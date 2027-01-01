@@ -1863,8 +1863,8 @@ mod tests {
 
     /// How a RouterOS line editor shows the command being typed.
     ///
-    /// Written by hand from what MikroTik's manual says of the two editors,
-    /// not recorded: one shows all of a long line over several rows, the
+    /// But for the last, written by hand from what MikroTik's manual says of the
+    /// two editors, not recorded: one shows all of a long line over several rows, the
     /// other one row, cut off around the cursor. Which of them a session gets
     /// depends on the terminal the device found.
     #[derive(Clone, Copy, Debug)]
@@ -1875,6 +1875,10 @@ mod tests {
         Rows,
         /// One row, drawn anew from the prompt every few characters.
         Cut,
+        /// The whole line with its prompt, drawn anew for every letter. This
+        /// one was seen on a real device: RouterOS 6.49.17 (CHR), signed in
+        /// to with `+ct511w4098h`, 1 January 2027.
+        Letters,
     }
 
     struct RouterTerminal {
@@ -1912,6 +1916,13 @@ mod tests {
         fn draw(&mut self) {
             let shown: Vec<char> = format!("{ROUTER_PROMPT}{}", self.line).chars().collect();
             match self.editor {
+                Editor::Letters => {
+                    for (at, letter) in self.line.char_indices() {
+                        let typed = &self.line[..at + letter.len_utf8()];
+                        self.outbox.push_back(format!("{letter}\r{ROUTER_PROMPT}"));
+                        self.outbox.push_back(format!("{typed}\u{1b}[K"));
+                    }
+                }
                 // The prompt stands there already.
                 Editor::Plain => self.outbox.push_back(self.line.clone()),
                 Editor::Rows => {
@@ -1986,7 +1997,7 @@ mod tests {
         line
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_echo_of_a_long_command_is_no_output_however_it_is_drawn() {
         // 511 columns are what the login options ask for; 200 what the SSH
         // session asks for without them; 80 what a console cable has.
@@ -2000,6 +2011,7 @@ mod tests {
             (80, Editor::Plain),
             (80, Editor::Rows),
             (80, Editor::Cut),
+            (511, Editor::Letters),
         ] {
             let mut session = RouterTerminal::session(width, editor).await;
             for length in [300, 490, 600, 300] {
