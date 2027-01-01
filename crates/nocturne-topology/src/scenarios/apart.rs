@@ -516,6 +516,55 @@ async fn what_is_said_of_a_lab_names_the_lab_and_what_is_said_of_the_real_networ
 }
 
 #[tokio::test]
+async fn the_age_of_a_drawing_is_that_of_the_oldest_and_the_newest_in_any_network() {
+    // Once with the older table in the real network and once in the lab.
+    for hours in [[9, 2], [2, 9]] {
+        let app = with_labs(CAMPUS).build();
+        let switches = [
+            device(&app, "SW1", "10.0.0.1", "access", "HQ"),
+            lab_device(&app, "campus", "Campus", "SW1", "access"),
+        ];
+        let now = now_ms();
+        for (switch, hours) in switches.iter().zip(hours) {
+            store(&app, switch, vec![(Kind::Neighbors, vec![])]);
+            let mut stored = collect::latest(&app, switch, Kind::Neighbors)
+                .expect("the store answers")
+                .expect("a table");
+            stored.collected_at = now - hours * 3_600_000;
+            app.store()
+                .put("collected.neighbors", switch, &stored)
+                .expect("stored");
+        }
+        let graph = call(&app, "topology.get", Value::Null).await;
+        let ages = json!({
+            "oldest_at": now - 9 * 3_600_000,
+            "newest_at": now - 2 * 3_600_000,
+        });
+        assert_eq!(graph["data_age"], ages);
+    }
+}
+
+#[tokio::test]
+async fn the_frame_of_a_lab_is_around_its_devices() {
+    let app = with_labs(CAMPUS).build();
+    small_campus(&app, REAL);
+    let twin = small_campus(&app, TWIN);
+    let graph = call(&app, "topology.get", Value::Null).await;
+    let frames: Vec<&Value> = rows(&graph, "groups")
+        .iter()
+        .filter(|group| group["kind"] == "lab")
+        .collect();
+    assert_eq!(frames.len(), 1, "the real network has none");
+    assert_eq!(frames[0]["id"], "lab:campus");
+    let inside: BTreeSet<&str> = rows(frames[0], "nodes")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    // Not the access point, which a switch of the lab has only heard of.
+    assert_eq!(inside, twin.ids());
+}
+
+#[tokio::test]
 async fn a_view_of_one_lab_shows_that_lab_and_nothing_real() {
     let app = with_labs(CAMPUS).build();
     small_campus(&app, REAL);
