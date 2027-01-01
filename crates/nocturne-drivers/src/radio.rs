@@ -31,12 +31,14 @@
 
 mod check;
 mod operation;
+#[cfg(test)]
+mod operation_tests;
 mod read;
 mod render;
 mod rows;
 mod schema;
 #[cfg(test)]
-mod section_tests;
+pub(crate) mod section_tests;
 
 use std::ops::Range;
 

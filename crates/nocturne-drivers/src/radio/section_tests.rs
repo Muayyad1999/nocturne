@@ -22,12 +22,13 @@ use crate::collect::{Collector, ProblemCode, Recorded, Snapshot};
 use crate::model::Radio;
 use crate::profile::{Origin, ProfileError, Registry};
 
-const ROUTER: &str = r##"
+pub(crate) const ROUTER: &str = r##"
 id: router_radio
 name: Router with radios
 interface_names: verbatim
 cli:
-  errors: ['^\s*(?:bad command name|expected end of command)\b']
+  errors: ['^\s*(?:bad command name|expected end of command)\b', '^\s*(?:failure: |no such item\b)']
+  typing: {characters: ascii, help_key: '?', help_as: '\3F', evaluates: '$', longest_line: 4096}
 policy:
   read_only:
     - '^/interface wireless (?:print|registration-table print|monitor|info (?:allowed-channels|country-info|scan-list))\b'
@@ -176,7 +177,7 @@ collect:
 
 /// The simulator's radio: no menu path, a date the other way round, the whole
 /// log for a mark.
-const BRIDGE: &str = r##"
+pub(crate) const BRIDGE: &str = r##"
 id: radio_bridge
 name: Radio bridge
 policy:
@@ -194,8 +195,8 @@ radio:
       layout: {"20/0": {width: 20, offset: 0}, "40/10": {width: 40, offset: 10}}
       scan_list: {split: ',', number: '[0-9]{4,5}'}
       values:
-        interface: '[A-Za-z]+[0-9]+(?:/[0-9]+)*'
-        default_name: '[A-Za-z]+[0-9]+(?:/[0-9]+)*'
+        interface: '[A-Za-z][A-Za-z0-9]*[0-9](?:/[0-9]+)*'
+        default_name: '[A-Za-z][A-Za-z0-9]*[0-9](?:/[0-9]+)*'
         control_mhz: '[0-9]{4,5}'
         scan_list: '(?:default|[0-9]{4,5})(?:,(?:default|[0-9]{4,5})){0,63}'
       requires: [mode, country, regulatory_mode, configured_frequency, configured_width,
@@ -245,7 +246,7 @@ fn add(yaml: &str, origin: Origin) -> Result<Arc<Platform>, ProfileError> {
     Registry::empty().add(yaml, origin)
 }
 
-fn load(yaml: &str) -> Arc<Platform> {
+pub(crate) fn load(yaml: &str) -> Arc<Platform> {
     add(yaml, Origin::Builtin).unwrap_or_else(|err| panic!("{:#?}", err.problems))
 }
 
@@ -256,7 +257,7 @@ fn refused(yaml: &str) -> Vec<String> {
 }
 
 /// The profile with one thing changed.
-fn with(yaml: &str, old: &str, new: &str) -> String {
+pub(crate) fn with(yaml: &str, old: &str, new: &str) -> String {
     assert!(yaml.contains(old), "the profile has no `{old}` to change");
     yaml.replacen(old, new, 1)
 }

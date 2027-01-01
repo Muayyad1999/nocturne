@@ -92,19 +92,27 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// The interval whose next multiple after `at` is the first that is `delay`
-/// seconds ahead or more, on a timer that began to count at `start`. Of those
-/// that come at the same moment it is the shortest, because after a restart
-/// the device waits one interval.
+/// The interval for an entry that is sent at `now` and runs no sooner than
+/// `delay` seconds after it is there, on a timer that began to count at `start`:
+/// the one whose next multiple is the nearest of those that leave `margin`
+/// seconds for the line to arrive and the delay after that. Of those that come
+/// at the same moment it is the shortest, because after a restart the device
+/// waits one interval.
 ///
-/// `None` when `start` is after `at`: then the two do not belong together.
-pub fn interval(start: i64, at: i64, delay: u32) -> Option<u32> {
-    let since = at.checked_sub(start).filter(|since| *since >= 0)?;
-    (delay.max(1)..=delay.max(1).saturating_mul(MOST))
+/// The multiple is counted from `now` and not from when the line should have
+/// arrived: with one in between, a line that is quicker than that would be run
+/// at once.
+///
+/// `None` when no interval up to [`MOST`] times the delay does it, and when
+/// `start` is after `now`: then the two do not belong together.
+pub fn interval(start: i64, now: i64, margin: u32, delay: u32) -> Option<u32> {
+    let since = now.checked_sub(start).filter(|since| *since >= 0)?;
+    let least = delay.max(1).saturating_add(margin);
+    (least..=delay.saturating_mul(MOST))
         .filter_map(|interval| {
             let every = i64::from(interval);
             let ahead = every - since % every;
-            (ahead >= i64::from(delay)).then_some((ahead, interval))
+            (ahead >= i64::from(least)).then_some((ahead, interval))
         })
         .min()
         .map(|(_, interval)| interval)
@@ -285,6 +293,7 @@ impl<'p> Guard<'p> {
 
     /// The device's clock, in its answer to [`Guard::clock_command`].
     pub fn read_clock(&self, answer: &str) -> Result<DeviceInstant, String> {
+        let answer = answer.trim();
         let unread = |why: String| format!("the device's time could not be read: {why}");
         if let Some(error) = self.platform.find_error(answer, false) {
             return Err(unread(format!("it answered {}", quoted(error))));
@@ -554,13 +563,16 @@ impl<'p> Guard<'p> {
         self.take_away(console, name).await.map_err(Failed::Other)?;
 
         let start = next.seconds - i64::from(self.spec.probe_s.unwrap_or_default());
-        let at = now.seconds + i64::from(*margin);
-        let interval_s = interval(start, at, delay_s).ok_or_else(|| {
-            Failed::Other(format!(
-                "the device's timer would have begun to count after now: an entry is next due {} and the clock says {}",
-                quoted(&next.text),
-                quoted(&now.text)
-            ))
+        let interval_s = interval(start, now.seconds, *margin, delay_s).ok_or_else(|| {
+            Failed::Other(if start > now.seconds {
+                format!(
+                    "the device's timer would have begun to count after now: an entry is next due {} and the clock says {}",
+                    quoted(&next.text),
+                    quoted(&now.text)
+                )
+            } else {
+                format!("{delay_s} s are too short for a revert on this device, which takes up to {margin} s to arm one")
+            })
         })?;
         let armed = self.send_and_look(console, name, interval_s, undo).await?;
         // A device that takes long over its lines gets the time it needs.
@@ -754,3 +766,6 @@ fn quoted(text: &str) -> String {
         None => format!("`{text}`"),
     }
 }
+
+#[cfg(test)]
+mod tests;
