@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a restart nobody could tell is said not to have happened",
+  "file": "ui/src/pages/changes/radio/ProofLine.tsx",
+  "old": "switch (proof.measured.blinked ?? undefined) {",
+  "new": "switch (proof.measured.blinked ?? false) {",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"dead-man was ever seen|reads the same whether\""
+ },
+ {
+  "name": "a planning that was stopped is called planned",
+  "file": "ui/src/pages/changes/ChangePage.tsx",
+  "old": "} else if (job.state !== 'succeeded') {",
+  "new": "} else if (job.state === 'failed') {",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"planning was stopped\""
+ },
+ {
+  "name": "the way back starts over at every step found",
+  "file": "ui/src/pages/changes/radio/order.ts",
+  "old": "const at = plan.indexOf(name, reached + 1);",
+  "new": "const at = plan.indexOf(name);",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/order.test.ts"
+ }
+]
