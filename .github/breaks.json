@@ -1,0 +1,121 @@
+[
+ {
+  "name": "a side beyond every level passes",
+  "file": "crates/nocturne-video/src/media.rs",
+  "old": "self.width.max(self.height) > MAX_SIDE",
+  "new": "false",
+  "test": "cargo test -p nocturne-video --lib -- pictures"
+ },
+ {
+  "name": "a picture left out is not said",
+  "file": "crates/nocturne-video/src/pictures.rs",
+  "old": "            self.missing.get_or_insert(0);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- pictures"
+ },
+ {
+  "name": "no such stream counts as no proof of the login",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "Some(404 | 453 | 461 | 551) => anew,",
+  "new": "Some(404 | 453 | 461 | 551) => false,",
+  "test": "cargo test -p nocturne-video --lib -- session"
+ },
+ {
+  "name": "signed OPTIONS counts for nothing",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "Some(200..=299) => anew || verb != Verb::Options,",
+  "new": "Some(200..=299) => verb != Verb::Options,",
+  "test": "cargo test -p nocturne-video --lib -- session"
+ },
+ {
+  "name": "sendonly at pictures is believed",
+  "file": "crates/nocturne-video/src/sdp.rs",
+  "old": "all.sections.iter_mut().for_each(|one| one.talk = false);",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- sdp"
+ },
+ {
+  "name": "the drift allowance is lost",
+  "file": "crates/nocturne-video/src/clock.rs",
+  "old": "* DRIFT / 1_000_000",
+  "new": "* 0 / 1_000_000",
+  "test": "cargo test -p nocturne-video --lib -- clock"
+ },
+ {
+  "name": "speech is kept for a camera that reads nothing",
+  "file": "crates/nocturne-video/src/rtsp/talk.rs",
+  "old": "        if !room {\n            return;\n        }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- session"
+ },
+ {
+  "name": "an address hides behind a later at-sign",
+  "file": "crates/nocturne-video/src/address.rs",
+  "old": "        return (None, text);\n    }\n    // `name:pa",
+  "new": "    }\n    // `name:pa",
+  "test": "cargo test -p nocturne-video --lib -- address"
+ },
+ {
+  "name": "samples counted together are mixed with others",
+  "file": "crates/nocturne-video/src/mp4/index.rs",
+  "old": "            if self.alike.is_some() && !self.chunks.is_empty() {\n                return None;\n            }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- mp4"
+ },
+ {
+  "name": "a far time ends the program",
+  "file": "crates/nocturne-video/src/mp4/film.rs",
+  "old": ".and_then(|at| at.checked_add_signed(TimeDelta::microseconds(unit.stream_us)))",
+  "new": ".map(|at| at + TimeDelta::microseconds(unit.stream_us))",
+  "test": "cargo test -p nocturne-video --lib -- mp4"
+ },
+ {
+  "name": "the last picture stands as long as the hole",
+  "file": "crates/nocturne-video/src/mp4/pieces.rs",
+  "old": "self.step = step.min(self.before);",
+  "new": "self.step = step;",
+  "test": "cargo test -p nocturne-video --lib -- mp4"
+ },
+ {
+  "name": "a stream that turns out reordered is not followed",
+  "file": "crates/nocturne-video/src/mp4/pieces.rs",
+  "old": "unit.description.as_ref().is_some_and(|new| new.reordered)",
+  "new": "false",
+  "test": "cargo test -p nocturne-video --lib -- mp4"
+ },
+ {
+  "name": "places of whole pictures without limit",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "if self.keys.len() >= MAX_KEYS {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-video --lib -- dav"
+ },
+ {
+  "name": "the old number of a request is never forgiven",
+  "file": "crates/nocturne-video/src/rtsp/reader.rs",
+  "old": " && arrived < since + UNDER_WAY",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- session"
+ },
+ {
+  "name": "film of the question before is let through",
+  "file": "crates/nocturne-video/src/rtsp/reader.rs",
+  "old": "over == replay.asked_by && arrived",
+  "new": "over != replay.asked_by && arrived",
+  "test": "cargo test -p nocturne-video --lib -- session"
+ },
+ {
+  "name": "signs nobody sees are shown",
+  "file": "crates/nocturne-video/src/error.rs",
+  "old": "'\\u{ad}' | '\\u{61c}' | ",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- error"
+ },
+ {
+  "name": "the workspace switches the other writers on",
+  "file": "Cargo.toml",
+  "old": "nocturne-video = { path = \"crates/nocturne-video\" }",
+  "new": "nocturne-video = { path = \"crates/nocturne-video\", features = [\"testing\"] }",
+  "test": "cargo test -p nocturne-video --lib -- manifest"
+ }
+]
