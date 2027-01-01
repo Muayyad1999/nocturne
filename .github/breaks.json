@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a certificate is forgotten without asking",
+  "file": "ui/src/pages/settings/certificates/DeviceTrust.tsx",
+  "old": "    if (!confirmed) return;\n    forget.mutate(",
+  "new": "    forget.mutate(",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/certificates"
+ },
+ {
+  "name": "all logins are used again without asking",
+  "file": "ui/src/pages/settings/certificates/DeviceTrust.tsx",
+  "old": "    if (!confirmed) return;\n    again.mutate(",
+  "new": "    again.mutate(",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/certificates"
+ },
+ {
+  "name": "HTTP is asked at the port of HTTPS",
+  "file": "ui/src/pages/settings/certificates/LoginDrawer.tsx",
+  "old": "portNumber === 443 ? undefined : portNumber",
+  "new": "portNumber",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/certificates"
+ }
+]
