@@ -97,6 +97,11 @@ pub fn init(builder: &mut nocturne_app::AppBuilder) {
         if let Err(err) = rules::ensure_builtins(app) {
             tracing::error!(%err, "the built-in alert rules could not be written");
         }
+        // After the rules, which it may join the channel to; before the
+        // scheduler, whose first announcements choose their screens from it.
+        if let Err(err) = notify::ensure_builtin_screens(app) {
+            tracing::error!(%err, "the built-in screen channel could not be written");
+        }
         if app.state::<state::MonitorState>().autostart {
             scheduler::spawn(app);
         }
