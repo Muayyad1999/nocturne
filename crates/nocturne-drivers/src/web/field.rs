@@ -259,7 +259,11 @@ fn read_one(field: &Field, is: Is, spot: &Spot<'_>, text: &str) -> Option<Value>
     }
     if let Some(grid) = field.grid {
         let theirs: f64 = text.parse().ok()?;
-        return number((theirs / grid).clamp(0.0, 1.0), 5);
+        // Off the grid is no place of ours: neither edge is where it stands.
+        return (0.0..=grid)
+            .contains(&theirs)
+            .then(|| number(theirs / grid, 5))
+            .flatten();
     }
     let text = cut(field, text)?;
     if let Some(sign) = &field.line_break {
@@ -875,7 +879,8 @@ pub fn write_one(
         let text = want.as_str().unwrap_or_default();
         return Ok(Value::from(text.replace('\n', sign)));
     }
-    if text.contains('\n') {
+    // `text` is trimmed; a line that ends the value goes out as well.
+    if want.as_str().is_some_and(|text| text.contains('\n')) {
         return Err("this device has one line here".into());
     }
     if field.only_address && !text.is_empty() && text.parse::<std::net::IpAddr>().is_err() {

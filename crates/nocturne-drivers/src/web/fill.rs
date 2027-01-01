@@ -31,8 +31,9 @@ pub const MAX_LINE: usize = 8 * 1024;
 /// What a request that only reads can never be called, whatever its file says:
 /// with two makes everything goes by `GET`, and one word turns a question into
 /// an order.
-const WRITING_WORDS: [&str; 9] = [
-    "set", "reboot", "reset", "delete", "add", "modify", "restore", "format", "upload",
+const WRITING_WORDS: [&str; 13] = [
+    "set", "reboot", "reset", "delete", "add", "modify", "restore", "format", "upload", "shutdown",
+    "remove", "erase", "clear",
 ];
 /// Answers the password of every camera in clear.
 const NEVER_ASKED: &str = "getcameraall";
@@ -826,8 +827,9 @@ impl Make {
                 })
         });
         match class {
+            Class::Read | Class::Use if is_order_verb(class, rendered.verb) => false,
             Class::Read => read && !writes(rendered),
-            Class::Use => used,
+            Class::Use => used && !writes(rendered),
             // Something the file would let through as a question is either no
             // change or a hole in the file.
             Class::Change | Class::Disruptive | Class::Dangerous => !read && !used,
@@ -856,7 +858,17 @@ fn body_says(body: &Sent, field: &str) -> Option<String> {
         .and_then(said)
 }
 
-/// Whether a request that is called a reading has the name of an order.
+/// Whether the verb alone says that something is changed. A dome is turned with
+/// `PUT`, so that one is open to a use; nothing is asked with it.
+pub(super) fn is_order_verb(class: Class, verb: Verb) -> bool {
+    match class {
+        Class::Read => matches!(verb, Verb::Put | Verb::Delete),
+        Class::Use => verb == Verb::Delete,
+        Class::Change | Class::Disruptive | Class::Dangerous => false,
+    }
+}
+
+/// Whether a request that is called a reading or a use has the name of an order.
 pub(super) fn writes(rendered: &Rendered) -> bool {
     let line = decoded(&rendered.line);
     if line.to_ascii_lowercase().contains(NEVER_ASKED) {
@@ -895,6 +907,7 @@ pub(super) fn writes(rendered: &Rendered) -> bool {
 fn is_deed(name: &str) -> bool {
     [
         "action",
+        "code",
         "method",
         "cmd",
         "command",

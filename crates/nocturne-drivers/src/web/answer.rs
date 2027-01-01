@@ -179,7 +179,19 @@ impl Make {
         if asks {
             self.hear_reading(request, &parsed, look, reply)
         } else {
-            self.hear_order(request, look, &text, reply)
+            let heard = self.hear_order(request, look, &text, reply);
+            // What was asked for did not come, whatever the status says: no
+            // empty frame, and no page that somebody takes for a picture.
+            match (request.answer, heard.outcome) {
+                (Answers::Words, _) => heard,
+                (Answers::Jpeg, Outcome::Done | Outcome::Unknown) => {
+                    Heard::of(Outcome::Broken, "it answered, and not with a picture")
+                }
+                (_, Outcome::Done | Outcome::Unknown) => {
+                    Heard::of(Outcome::Broken, "it answered, and not with a film")
+                }
+                _ => heard,
+            }
         }
     }
 

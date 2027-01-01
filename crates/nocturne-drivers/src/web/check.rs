@@ -826,15 +826,25 @@ impl Check<'_> {
                 return;
             }
         };
-        if request.class == Class::Read && fill::writes(&rendered) {
-            self.say(
-                place,
-                format_args!(
-                    "`{}` is called a read, and its line gives an order",
-                    request.name
-                ),
-            );
-            return;
+        if request.class < Class::Change {
+            let called = match request.class {
+                Class::Read => "a read",
+                _ => "a use",
+            };
+            let gives = if fill::is_order_verb(request.class, rendered.verb) {
+                "its verb changes something"
+            } else if fill::writes(&rendered) {
+                "its line gives an order"
+            } else {
+                ""
+            };
+            if !gives.is_empty() {
+                self.say(
+                    place,
+                    format_args!("`{}` is called {called}, and {gives}", request.name),
+                );
+                return;
+            }
         }
         if request.class >= Class::Change {
             self.writes_known_by_name(place, &rendered);
@@ -1122,11 +1132,10 @@ impl Check<'_> {
                 "`by` and `which` choose between places, and there is only one",
             );
         }
-        if let Some(paths) = several
+        if several.is_some()
             && field.table.is_none()
             && !matches!(field.form, Some(Form::Sizes | Form::Range))
         {
-            let _ = paths;
             self.say(place, "several places for one value need a table, `as`");
         }
         let ways = [
@@ -1367,10 +1376,17 @@ impl Check<'_> {
             path.match_indices('/')
                 .map(|(at, _)| path[at..].to_string()),
         );
-        if let Sent::Text { text, .. } = &rendered.body
-            && let Ok(body) = serde_json::from_str::<Value>(text)
-        {
-            super::spec::walk_texts(&body, &mut |text| words.push(text.to_string()));
+        if let Sent::Text { text, .. } = &rendered.body {
+            match serde_json::from_str::<Value>(text) {
+                Ok(body) => super::spec::walk_texts(&body, &mut |text| words.push(text.into())),
+                // In XML both the name of an element and what stands in it, and
+                // a document that is a way through folders has slashes.
+                Err(_) => words.extend(
+                    text.split(['<', '>'])
+                        .flat_map(|piece| [piece, piece.trim_end_matches('/')])
+                        .map(|piece| piece.trim().to_string()),
+                ),
+            }
         }
         words.sort_unstable();
         words.dedup();
@@ -1546,7 +1562,6 @@ fn is_of_digits(pattern: &str) -> bool {
     true
 }
 
-/// A name before an `@`, or a field that is called for a login.
 /// Only signs that a line of a request can hold. A line end in it would begin
 /// a second request.
 fn is_plain(line: &str) -> bool {
@@ -1554,6 +1569,7 @@ fn is_plain(line: &str) -> bool {
         .all(|sign| sign.is_ascii_graphic() && !matches!(sign, '@' | '#' | '\\'))
 }
 
+/// A name before an `@`, or a field that is called for a login.
 fn holds_login(address: &str) -> bool {
     let (path, query) = address.split_once('?').unwrap_or((address, ""));
     if address.contains('@') || path.contains("{secret") || path.contains("{user") {

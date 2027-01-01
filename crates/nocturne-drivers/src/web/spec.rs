@@ -1147,6 +1147,14 @@ pub mod known {
     pub const LIMITS: &[&str] = &["streams", "films", "users", "assumed"];
 }
 
+/// The same place, after saying what in it is none of these words: a table with
+/// a word nobody reads would load and mean less than it says.
+fn only<'p, 'f>(place: Option<&'p Place<'f>>, words: &[&str]) -> Option<&'p Place<'f>> {
+    place.inspect(|place| {
+        place.keys(words);
+    })
+}
+
 fn pairs(place: Option<&Place<'_>>) -> Vec<(String, Value)> {
     place
         .map(|place| {
@@ -1730,7 +1738,7 @@ fn login(place: &Place<'_>) -> Login {
                 unlock_s: keys.get("unlock_s").map(path),
                 locked: keys.get("locked").and_then(|place| {
                     let keys = place.keys(known::LOCKED);
-                    let table = pairs(keys.get("as"));
+                    let table = pairs(only(keys.get("as"), &["true", "false"]));
                     let of = |word: &str| {
                         table
                             .iter()
@@ -2673,8 +2681,7 @@ fn events(place: &Place<'_>) -> Option<EventsBy> {
         .and_then(|keys| keys.get("state"))
         .and_then(|place| {
             let keys = place.keys(known::EVENT_STATE);
-            let table = keys
-                .get("as")
+            let table = only(keys.get("as"), &["start", "stop"])
                 .map(|place| place.entries())
                 .unwrap_or_default();
             let of = |word: &str| {
@@ -2829,7 +2836,7 @@ impl From<Until_> for Until {
 
 fn days(place: &Place<'_>) -> Option<Days> {
     let keys = place.keys(known::DAYS);
-    let table = pairs(keys.get("as"));
+    let table = pairs(only(keys.get("as"), &["none", "event", "some"]));
     let of = |word: &str| {
         table
             .iter()

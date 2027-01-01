@@ -221,9 +221,8 @@ impl<'f> Place<'f> {
     /// The value as it goes into a request or is compared with an answer.
     pub fn value(&self) -> serde_json::Value {
         match serde_json::to_value(self.is) {
-            Ok(value @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) => {
+            Ok(serde_json::Value::Object(_) | serde_json::Value::Array(_)) => {
                 self.say("must be one value");
-                let _ = value;
                 serde_json::Value::Null
             }
             Ok(value) => value,

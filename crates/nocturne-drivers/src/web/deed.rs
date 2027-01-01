@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::answer::{Heard, Outcome, is_one_of};
 use super::ask::{Device, Gap, Question, Reading, Span, Standard, Visit};
 use super::field::{self, Target};
-use super::fill::{Ask, Piece, address, pieces};
+use super::fill::{Ask, Piece, address, decoded, pieces};
 use super::spec::{Arg, By, Clock, Look, Make, Step, Stream, StreamBy, Use, UseBy, Way, When};
 use super::time;
 use super::tree::{Path, said};
@@ -121,11 +121,13 @@ impl<D: Device> Visit<'_, D> {
                 }
             }
             let next = matches!(deed.heard.outcome, Outcome::Absent | Outcome::NotAsked);
-            if deed.sent > 0 && next {
+            if deed.sent > 0 && deed.heard.outcome != Outcome::Done {
                 // As with a setting: after the first of two requests the
                 // device is not as it was, whatever it says to the second.
                 let why = deed.heard.why.take().unwrap_or_default();
-                deed.heard.outcome = Outcome::Failed;
+                if next {
+                    deed.heard.outcome = Outcome::Failed;
+                }
                 deed.heard.why = Some(format!("a part of it is done, and then: {why}"));
             }
             if deed.sent > 0 || !next {
@@ -784,7 +786,7 @@ pub fn without_login(text: &str) -> Option<(String, bool)> {
     }
     // One family of cameras wants the login inside the path. It cannot be taken
     // out there without spoiling the address, so the address is not taken.
-    let inside = path.split('?').next().unwrap_or(path).to_ascii_lowercase();
+    let inside = decoded(path.split('?').next().unwrap_or(path)).to_ascii_lowercase();
     if ["password=", "passwd=", "pwd="]
         .iter()
         .any(|name| inside.contains(name))
@@ -799,7 +801,12 @@ pub fn without_login(text: &str) -> Option<(String, bool)> {
     let mut held = login;
     let mut kept = Vec::new();
     for pair in query.into_iter().flat_map(|query| query.split('&')) {
-        let name = pair.split('=').next().unwrap_or(pair).to_ascii_lowercase();
+        // Some devices divide by `;`. What stands behind one cannot be told from
+        // the rest of a value, so an address with a login there is none.
+        let text = decoded(pair).to_ascii_lowercase();
+        let mut names = text
+            .split(';')
+            .map(|piece| piece.split('=').next().unwrap_or(piece).trim().to_string());
         let of_login = [
             "user",
             "username",
@@ -813,8 +820,13 @@ pub fn without_login(text: &str) -> Option<(String, bool)> {
             "login",
             "token",
         ];
-        if of_login.contains(&name.as_str()) {
+        if names
+            .next()
+            .is_some_and(|name| of_login.contains(&name.as_str()))
+        {
             held = true;
+        } else if names.any(|name| of_login.contains(&name.as_str())) {
+            return None;
         } else {
             kept.push(pair);
         }

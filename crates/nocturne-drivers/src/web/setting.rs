@@ -627,14 +627,14 @@ impl<D: Device> Visit<'_, D> {
         let mut written = self.send(name, target, want, way).await;
         // "Nothing was sent" and "it does not have it" are said of a device
         // that is as it was. After the first of two requests it is not.
-        if written.sent > 0
-            && matches!(
+        if written.sent > 0 && written.outcome != Outcome::Done {
+            let why = written.why.take().unwrap_or_default();
+            if matches!(
                 written.outcome,
                 Outcome::NotAsked | Outcome::Absent | Outcome::Empty
-            )
-        {
-            let why = written.why.take().unwrap_or_default();
-            written.outcome = Outcome::Failed;
+            ) {
+                written.outcome = Outcome::Failed;
+            }
             written.why = Some(format!("a part of it is written, and then: {why}"));
         }
         written

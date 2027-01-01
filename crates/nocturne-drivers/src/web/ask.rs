@@ -88,12 +88,18 @@ impl Reading {
         if !self.rows.is_empty() {
             return Word::Value;
         }
-        if self.answered {
+        // Of two that were asked for one thing, the one that failed may be the
+        // one that has it: that is not "there is none".
+        let failed = self.gaps.iter().any(|gap| {
+            !gap.optional && !matches!(gap.word, Word::NotSupported | Word::NotAsked)
+        });
+        if self.answered && !failed {
             return Word::Empty;
         }
         self.gaps
             .iter()
-            .find(|gap| !gap.optional)
+            .filter(|gap| !gap.optional)
+            .find(|gap| !failed || !matches!(gap.word, Word::NotSupported | Word::NotAsked))
             .or_else(|| self.gaps.first())
             .map_or(Word::NotSupported, |gap| gap.word)
     }
@@ -273,6 +279,11 @@ impl<'v, D: Device> Visit<'v, D> {
         let mut reading = Reading::default();
         for read in reads {
             if is_answered(topic, read, &reading) {
+                continue;
+            }
+            // It adds to the rows of a list. Where that one gave none, its own
+            // answer would say "there are none" of a list nobody could read.
+            if read.merge_on.is_some() && reading.rows.is_empty() {
                 continue;
             }
             let (what, rows) = match &read.asks {
