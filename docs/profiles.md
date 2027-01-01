@@ -410,7 +410,7 @@ identifies it just as well. If nothing matches, the session stays on
 | `pager` | `pattern` of the "more" prompt and the `key` that continues (` `, the next page, on most). |
 | `newline` | What Enter is. `"\n"` by default, `"\r"` on RouterOS. Over Telnet a `"\n"` goes out as `"\r\n"`, the only line end the standard knows. |
 | `exit` | How to log out politely. |
-| `ping` | The command that has the device ping `{address}`, in a form that **ends by itself** and that the policy allows: `ping {address}` by default, `/ping {address} count=4` on RouterOS, where a bare one never stops. A change that expects a ping to answer uses it. |
+| `ping` | The command that has the device ping `{address}`, in a form that **ends by itself** and that the policy allows: `ping {address}` by default, `/ping {address} count=4` on RouterOS, where a bare one never stops. A change that expects a ping to answer uses it, and so does the assistant when it has a device ping something. |
 | `errors` | Output patterns that mean the command was refused. |
 | `answers` | `prompt`/`answer` pairs for questions the device asks on its own (`[confirm]`, a licence question). |
 | `unsolicited` | Lines the device prints by itself — console log messages. A prompt followed only by these still counts as the prompt. |
