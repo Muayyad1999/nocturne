@@ -646,8 +646,15 @@ async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Po
                 // It answered when it could last be asked. Whether it does
                 // now is not known, and that is shown as what it is.
                 (true, false) => None,
-                // Nor is it up because one failure does not yet make it down.
-                (false, false) if !poll.ok && device_state.reachable.is_none() => None,
+                // Nor is it up again because its first answer after that is
+                // a failure, and one does not yet make it down.
+                (false, false)
+                    if !poll.ok
+                        && device_state.reachable.is_none()
+                        && record.last_ok_at.is_some() =>
+                {
+                    None
+                }
                 (_, down) => Some(!down),
             };
             device_state.rtt_ms = rtt_ms;

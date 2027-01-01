@@ -552,6 +552,37 @@ async fn answer(mut request: TcpStream, status: u16) {
         .expect("answered");
 }
 
+/// A receiver that takes its time. The passes go on meanwhile, and none of
+/// them sends it the rest of the night next to what it has not answered yet.
+#[tokio::test]
+async fn what_waited_goes_to_a_channel_one_after_the_other() {
+    let (harness, _clock, _) = harness_with_a_channel().await;
+    let receiver = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let address = receiver.local_addr().expect("its address");
+    harness
+        .rpc(
+            "notify.channels.save",
+            json!({"id": the_channel(&harness).await["id"], "name": "hook", "kind": "webhook",
+                   "url": format!("http://{address}/hook"), "own_network": true}),
+        )
+        .await;
+    lock(&harness).await;
+    raise(&harness, "first").await;
+    raise(&harness, "second").await;
+    open(&harness).await;
+
+    held::release(&harness.app).expect("what waits is read");
+    let (asked, _) = request(&receiver).await;
+    for _ in 0..3 {
+        held::release(&harness.app).expect("what waits is read");
+    }
+    let early = tokio::time::timeout(Duration::from_millis(500), receiver.accept()).await;
+    assert!(early.is_err(), "it has not answered the first yet");
+    answer(asked, 200).await;
+    let (asked, _) = request(&receiver).await;
+    answer(asked, 200).await;
+}
+
 /// Somebody locks the vault while a receiver that is in trouble is being
 /// asked: first with a notice of that moment, then with one that had waited.
 /// What stands in the way of the next attempt is the lock, and neither is

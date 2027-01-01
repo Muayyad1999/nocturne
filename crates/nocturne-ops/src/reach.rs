@@ -456,6 +456,21 @@ mod tests {
     }
 
     #[test]
+    fn a_poll_somebody_asked_for_in_between_does_not_make_a_device_better() {
+        // Every 5 minutes, and once more by hand at 1 min.
+        let series = Series {
+            points: [(0, true), (1, true), (5, false), (10, true), (15, true)]
+                .map(|(minute, up)| sample(minute * MINUTE, up))
+                .to_vec(),
+            bucket_ms: 200,
+            resolution: Resolution::Raw,
+        };
+        let analysis = analyse(&series, 0, 20 * MINUTE, 5 * MINUTE);
+        let availability = analysis.availability.expect("it was observed");
+        assert!((availability - 16.0 / 21.0).abs() < 1e-9, "{availability}");
+    }
+
+    #[test]
     fn a_device_asked_again_at_once_after_a_failure_is_not_down_for_longer_than_it_was() {
         // Logged in to every 5 minutes. The login at 10 min failed, and so
         // did the one tried a minute later; the next, at 16 min, worked.
