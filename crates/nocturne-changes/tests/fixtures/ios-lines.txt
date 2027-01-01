@@ -251,6 +251,10 @@ interface GigabitEthernet0/0
  ip ospf dead-interval minimal hello-multiplier 4
  ip ospf bfd
  ip ospf mtu-ignore
+ ip ospf authentication-key 7 0701
+ ip ospf authentication null
+ ip ospf transmit-delay 1
+ ip ospf area 0.0.0.0
  ip pim sparse-mode
  ip pim dr-priority 10
  ip igmp version 3
@@ -288,9 +292,22 @@ interface GigabitEthernet0/0
  standby 10 authentication md5 key-string 7 0701
  standby 10 track 1 decrement 20
  standby 10 timers msec 250 msec 750
+ standby 10 authentication S3cret
+ standby 10 authentication text S3cret
+ standby 10 authentication md5 key-chain HSRP
+ standby authentication S3cret
  vrrp 1 ip 10.0.0.1
  vrrp 1 priority 110
+ vrrp 1 authentication md5 key-string 7 0701
+ vrrp 1 authentication text S3cret
+ vrrp 1 address-family ipv4
+ vrrp 1 advertisement interval 5
+ vrrp 1 priority-level 110
+ vrrp 1 ipv4 10.0.0.1
+ vrrp 1 session description core
  glbp 1 load-balancing host-dependent
+ glbp 1 authentication md5 key-string 7 0701
+ glbp 1 weighting 100 lower 90
  zone-member security INSIDE
  crypto map CM
  duplex auto
@@ -324,6 +341,10 @@ interface GigabitEthernet0/0
  pppoe-client dial-pool-number 1
  ppp authentication chap callin
  ppp chap hostname u
+ ppp chap password 7 0701
+ ppp pap sent-username u password 7 0701
+ ppp multilink group 1
+ ppp ipcp dns request
  dialer pool 1
  dialer-group 1
  dialer idle-timeout 0
@@ -457,6 +478,8 @@ router ospf 1
  area 0 authentication message-digest
  area 1 range 10.0.0.0 255.0.0.0
  area 1 virtual-link 2.2.2.2
+ area 1 virtual-link 2.2.2.2 authentication message-digest
+ area 1 virtual-link 2.2.2.2 message-digest-key 1 md5 7 0701
  timers throttle spf 50 100 5000
  timers throttle lsa 10 100 5000
  passive-interface default
@@ -536,6 +559,8 @@ ip http server
 ip http authentication local
 ip http secure-server
 ip http client source-interface Vlan99
+ip http client username u
+ip http client password 7 0701
 ip http access-class 10
 ip http access-class ipv4 10
 ip http timeout-policy idle 60 life 86400 requests 10000
@@ -660,6 +685,10 @@ snmp-server community S3cret RO SNMP
 snmp-server community S3cret RW 10
 snmp-server community S3cret view VIEW RO SNMP
 snmp-server user nms V3 v3 auth sha S3cret priv aes 128 S3cret
+snmp-server user nms V3 v3 access 10
+snmp-server user nms V3 v3 localized f5717f auth sha 0x0701 priv aes 0x0701
+snmp-server user nms V3 remote 10.1.1.1 v3 auth sha S3cret
+snmp-server user nms network-admin auth md5 0x0701 priv 0x0701 localizedkey
 snmp-server trap-source Loopback0
 snmp-server source-interface informs Loopback0
 snmp-server location rack 3
@@ -673,6 +702,13 @@ snmp-server enable traps bridge newroot topologychange
 snmp-server enable traps vlancreate
 snmp-server enable traps port-security trap-rate 5
 snmp-server host 10.1.1.1 version 2c S3cret
+snmp-server host 10.1.1.1 S3cret
+snmp-server host 10.1.1.1 traps S3cret
+snmp-server host 10.1.1.1 traps version 2c S3cret config cpu
+snmp-server host 10.1.1.1 informs version 2c S3cret udp-port 162
+snmp-server host 10.1.1.1 traps version 3 auth nms
+snmp-server host 10.1.1.1 use-vrf management
+snmp-server host 10.1.1.1 source-interface mgmt0
 snmp-server host 10.1.1.1 vrf MGMT version 2c S3cret
 snmp-server host 10.1.1.1 informs version 3 priv nms
 snmp mib persist cbqos
@@ -682,6 +718,10 @@ tacacs server ISE1
  timeout 5
  single-connection
 tacacs-server host 10.1.1.1
+tacacs-server host 10.1.1.1 port 49 timeout 3 key 7 0701
+tacacs-server host 10.1.1.1 single-connection
+tacacs-server host 10.1.1.1 vrf MGMT key 7 0701
+tacacs-server timeout 5
 tacacs-server directed-request
 tacacs-server key 7 0701
 radius server R1
@@ -696,6 +736,9 @@ radius-server attribute 8 include-in-access-req
 radius-server dead-criteria time 5 tries 3
 radius-server deadtime 15
 radius-server host 10.1.1.1 auth-port 1812 acct-port 1813 key 7 0701
+radius-server host 10.1.1.1 timeout 5 retransmit 3 key 7 0701
+radius-server host 10.1.1.1 vrf MGMT key 7 0701
+radius-server retransmit 3
 radius-server vsa send authentication
 control-plane
  service-policy input COPP
@@ -747,6 +790,8 @@ mac access-list extended MACS
  permit any any
  permit host 0011.2233.4455 any
 ntp authentication-key 1 md5 0701 7
+ntp authentication-key 2 hmac-sha2-256 S3cret
+ntp authentication-key 3 sha1 7 0701
 ntp authenticate
 ntp trusted-key 1
 ntp source Vlan99
@@ -829,6 +874,10 @@ call-home
   destination transport-method http
 username admin privilege 15 secret 9 $9$abc
 username admin privilege 15 password 7 0701
+username admin privilege 15 role network-admin secret sha512 $6$abc
+username admin privilege 15 algorithm-type sha256 secret S3cret
+username admin algorithm-type scrypt secret S3cret
+username admin privilege 1 common-criteria-policy P password 0 S3cret
 username oper privilege 5 secret 5 $1$abc
 username ro view READONLY secret 5 $1$abc
 privilege exec level 5 show running-config

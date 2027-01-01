@@ -203,7 +203,7 @@ const GLOBAL: &[&str] = &[
     "transceiver ...",
     "udld aggressive|enable|message|recovery|reset ...",
     "username * access-class|aaa|algorithm-type|autocommand|callback-dialstring|common-criteria-policy|dnis|formdata|group|mac|ma-uid|nocallback-verify|noescape|nohangup|nopassword|one-time|password|privilege|role|secret|sshkey|ssh-cert-dn|user-maxlinks|view|# ...",
-    "username * privilege # access-class|autocommand|nohangup|noescape|nopassword|password|role|secret|view ...",
+    "username * privilege # access-class|algorithm-type|autocommand|common-criteria-policy|nohangup|noescape|nopassword|password|role|secret|view ...",
     "username * algorithm-type * secret ...",
     "version ...",
     "virtual-service ...",

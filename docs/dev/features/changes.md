@@ -264,7 +264,10 @@ For each target, over one CLI session:
      service](#quality-of-service)).
    * `Intended`: `hier::remediate(running, intended, syntax)`, the intended
      configuration written the way the device writes it first; for
-     `exact: false` drop the removals.
+     `exact: false` drop the removals, and the entries of an access list the
+     device has already: what is missing in it is added at its end, and where
+     the configuration given has it in front of one that is there, a warning
+     says so.
    On platforms where `remediate` reports `supported: false`, `Intended` is
    refused with the reason; `Lines` still works.
 3. Predict the result by applying the commands to the tree (`ConfigTree`
