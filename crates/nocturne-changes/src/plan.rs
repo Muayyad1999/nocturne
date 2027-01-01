@@ -1100,6 +1100,26 @@ mod tests {
     }
 
     #[test]
+    fn what_a_device_keeps_apart_is_part_of_what_is_approved() {
+        let device = Device::default();
+        let hash = |apart: Option<&str>| {
+            plan_hash(
+                &device,
+                &lines(&["vlan 40"]),
+                &lines(&["no vlan 40"]),
+                "the-base",
+                apart,
+                &Options::default(),
+            )
+        };
+        // None known, none there and another one there are three plans.
+        let (unread, none, one) = (hash(None), hash(Some("")), hash(Some("vlan 20\n")));
+        assert_ne!(unread, none);
+        assert_ne!(none, one);
+        assert_ne!(one, hash(Some("vlan 20\nvlan 30\n")));
+    }
+
+    #[test]
     fn a_secret_is_a_value_not_a_keyword_and_a_refusal_does_not_quote_it() {
         // A secret made of lower-case letters used to be taken for a keyword
         // Nocturne does not know (and named in the reasons for the risk), or
