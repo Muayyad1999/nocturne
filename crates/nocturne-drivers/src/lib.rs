@@ -41,4 +41,5 @@ pub mod profile;
 pub mod radio;
 pub mod session;
 pub mod term;
+pub mod typed;
 pub mod web;
