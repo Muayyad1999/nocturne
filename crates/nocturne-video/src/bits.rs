@@ -107,13 +107,13 @@ impl BitWriter {
     }
 
     /// Zero bits up to the end of the byte.
-    #[cfg(any(test, feature = "camera"))]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn zeros_to_byte(&mut self) {
         self.used = 0;
     }
 
     /// Whole bytes, at the beginning of a byte.
-    #[cfg(any(test, feature = "camera"))]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn bytes(&mut self, bytes: &[u8]) {
         debug_assert_eq!(self.used, 0);
         self.bytes.extend_from_slice(bytes);

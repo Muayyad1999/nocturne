@@ -5,6 +5,7 @@
 mod address;
 mod bits;
 mod clock;
+pub mod dav;
 mod error;
 pub mod h264;
 pub mod h265;
@@ -21,6 +22,10 @@ mod unpack;
 
 #[cfg(any(test, feature = "camera"))]
 pub mod camera;
+#[cfg(test)]
+mod fuzz;
+#[cfg(test)]
+mod judges;
 #[cfg(test)]
 mod testkit;
 

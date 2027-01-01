@@ -1,6 +1,7 @@
 //! A camera that is none: for the lab, for this computer's own test, and for
 //! every test of this crate.
 
+mod dav;
 mod door;
 mod film;
 #[cfg(any(test, feature = "testing"))]

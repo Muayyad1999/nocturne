@@ -86,6 +86,23 @@ fn segments(mut head: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
     })
 }
 
+/// What there is to say about a picture that is a file of its own.
+pub(crate) fn describe((width, height): (u32, u32)) -> Description {
+    Description {
+        epoch: 1,
+        codec: Codec::Jpeg,
+        name: "jpeg".to_owned(),
+        record: Bytes::new(),
+        own_record: Bytes::new(),
+        width,
+        height,
+        fps: None,
+        rate: 0,
+        channels: 0,
+        reordered: false,
+    }
+}
+
 /// Puts JPEG files together out of packets.
 #[derive(Default)]
 pub(crate) struct Unpacker {
@@ -229,16 +246,7 @@ impl Unpacker {
         };
         let description = Description {
             epoch: self.description.as_ref().map_or(1, |old| old.epoch + 1),
-            codec: Codec::Jpeg,
-            name: "jpeg".to_owned(),
-            record: Bytes::new(),
-            own_record: Bytes::new(),
-            width,
-            height,
-            fps: None,
-            rate: 0,
-            channels: 0,
-            reordered: false,
+            ..describe((width, height))
         };
         if description.too_large() {
             return Err(Error::TooLarge { width, height });

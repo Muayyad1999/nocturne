@@ -75,8 +75,8 @@ impl Scene {
             && height >= 192
             && width <= 8192
             && height <= 8192
-            && width % 2 == 0
-            && height % 2 == 0
+            && width.is_multiple_of(2)
+            && height.is_multiple_of(2)
             && camera < 1 << CELLS;
         fits.then(|| Self {
             camera,
@@ -226,6 +226,7 @@ pub(crate) struct Block {
 impl Block {
     /// Its samples as both standards store them raw: 256 of brightness, 64
     /// and 64 of colour.
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn samples(&self) -> [u8; 384] {
         let mut samples = [0; 384];
         for (tile, half) in samples[..256].chunks_mut(8).enumerate() {

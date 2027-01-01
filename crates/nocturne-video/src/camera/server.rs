@@ -13,7 +13,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+#[cfg(any(test, feature = "testing"))]
 use base64::Engine as _;
+#[cfg(any(test, feature = "testing"))]
 use base64::engine::general_purpose::STANDARD;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
@@ -22,6 +24,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 
+use super::dav::{self, Holds};
 use super::door::{Door, Guard, Verdict};
 use super::film::{Film, Shot};
 use super::jpeg;
@@ -386,6 +389,57 @@ impl Camera {
         Some(jpeg::still(&scene, &self.0.moment(number, self.clock())))
     }
 
+    /// What it recorded between two moments, as a recorder hands it out: a
+    /// `.dav` file in its own local time. It begins with the whole picture at
+    /// or before the first moment. `None` where there is no such stream or
+    /// nothing was recorded.
+    pub fn film_file(&self, path: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> Option<Vec<u8>> {
+        let inner = &self.0;
+        let stream = (inner.setup.streams)(path)?;
+        let (scene, fps) = (inner.scene(&stream), stream.fps.max(1));
+        let recorded = &inner.setup.recorded;
+        let film = Film::new(recorded, fps, stream.every, from, Some(to), false, None)?;
+        let coding = match stream.coding {
+            Coding::Jpeg => 3,
+            #[cfg(any(test, feature = "testing"))]
+            Coding::H264(_) => 8,
+            #[cfg(any(test, feature = "testing"))]
+            Coding::H265 => 12,
+        };
+        let size = (scene.width(), scene.height());
+        let said = dav::of_picture(coding, fps, size);
+        let mut writer = Writer::new(&stream, &scene);
+        let mut out = Vec::new();
+        for (shot, number) in film.zip(0..) {
+            let moment = inner.moment(shot.number, shot.at);
+            let units = match &mut writer {
+                Writer::Jpeg => vec![jpeg::still(&scene, &moment).into()],
+                #[cfg(any(test, feature = "testing"))]
+                Writer::H264(writer) if shot.key => with_codes(writer.key(&moment)),
+                #[cfg(any(test, feature = "testing"))]
+                Writer::H264(writer) => with_codes(writer.next(&moment)),
+                #[cfg(any(test, feature = "testing"))]
+                Writer::H265(writer) if shot.key => with_codes(writer.key(&moment)),
+                #[cfg(any(test, feature = "testing"))]
+                Writer::H265(writer) => with_codes(writer.next(&moment)),
+            };
+            let holds = match shot.key || stream.coding == Coding::Jpeg {
+                true => Holds::Key,
+                false => Holds::Picture,
+            };
+            dav::frame(&mut out, holds, number, moment.clock, &said, &units);
+            if stream.sound {
+                let samples = |number: i64| number * 8000 / i64::from(fps);
+                let tone: Bytes = (samples(shot.number)..samples(shot.number + 1))
+                    .map(tone)
+                    .collect();
+                let said = &dav::OF_SOUND;
+                dav::frame(&mut out, Holds::Sound, number, moment.clock, said, &[tone]);
+            }
+        }
+        Some(out)
+    }
+
     /// Serves one connection until either side closes it. `from` is who is at
     /// the other end.
     pub async fn serve<S: AsyncRead + AsyncWrite + Send>(&self, io: S, from: &str) {
@@ -588,6 +642,10 @@ enum Writer {
 }
 
 impl Writer {
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        allow(unused_variables, reason = "a JPEG needs no writer that remembers")
+    )]
     fn new(stream: &Stream, scene: &Scene) -> Self {
         match stream.coding {
             Coding::Jpeg => Self::Jpeg,
@@ -1067,11 +1125,16 @@ impl Connection {
 
     /// When the next picture is to go, or the viewer is given up.
     fn due(&self) -> Option<Instant> {
-        let player = self.player.as_ref()?;
+        // Whoever takes the events of a web page has nothing more to say.
+        if self.events.is_some() {
+            return None;
+        }
         let gone = self.heard + TIMEOUT;
-        let next = player.due.filter(|_| !player.paused);
+        let playing = self.player.as_ref().filter(|player| !player.paused);
         // A film that hurries waits for room, which a write makes.
-        let next = next.filter(|_| !player.hurries || self.out.len() < FILM_WAITING);
+        let next = playing
+            .filter(|player| !player.hurries || self.out.len() < FILM_WAITING)
+            .and_then(|player| player.due);
         Some(next.map_or(gone, |next| next.min(gone)))
     }
 
@@ -1206,7 +1269,7 @@ impl Connection {
         }
         for (channel, packet) in packets {
             self.packets += 1;
-            if loses.is_some_and(|every| self.packets % every == 0) {
+            if loses.is_some_and(|every| self.packets.is_multiple_of(every)) {
                 continue;
             }
             interleave(&mut self.out, channel, &packet);
@@ -1310,6 +1373,16 @@ fn picture(
         }
     }
     packets
+}
+
+/// Units as a file holds them: a start code before each.
+#[cfg(any(test, feature = "testing"))]
+fn with_codes(units: Vec<Bytes>) -> Vec<Bytes> {
+    let code = Bytes::from_static(&[0, 0, 0, 1]);
+    units
+        .into_iter()
+        .flat_map(|unit| [code.clone(), unit])
+        .collect()
 }
 
 #[cfg(any(test, feature = "testing"))]

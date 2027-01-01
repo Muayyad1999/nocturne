@@ -18,6 +18,7 @@ mod pieces;
 
 pub use clip::{Clip, Made, Storage, finish};
 pub use film::Film;
+pub(crate) use film::MAX_FILE;
 pub use pieces::{Pieces, Pushed, Start};
 
 /// What can go wrong with a film file.

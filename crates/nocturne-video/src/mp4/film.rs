@@ -8,9 +8,9 @@ use chrono::{DateTime, TimeDelta, Utc};
 
 use super::Error;
 use super::boxes::Take;
-use super::entry::{self, Entry};
+use super::entry::Entry;
 use super::index::{Index, Track};
-use crate::media::{Codec, Description, Kind, MAX_UNIT, Unit};
+use crate::media::{Description, Kind, MAX_UNIT, Unit};
 
 /// A film file from elsewhere may be this large. It is never read whole; the
 /// limit is for what a person waits for by mistake.
@@ -54,32 +54,10 @@ impl<F: Read + Seek> Film<F> {
             ));
         }
         let mut index = Index::read(&mut file, length)?;
-        let mut parts = Vec::new();
-        let mut why = None;
         let length_us = index.micros();
-        for mut track in index
-            .tracks
-            .drain(..)
-            .filter(|track| !track.chunks.is_empty())
-        {
-            // The first track of each kind is the film.
-            let have = |part: &Part| part.track.pictures == track.pictures;
-            if parts.iter().any(have) {
-                continue;
-            }
-            let entries = std::mem::take(&mut track.entries);
-            match entry::read(Take(&entries), track.scale) {
-                Ok(entry) => parts.push(Part::new(track, entry)),
-                Err(name) => why = why.or(Some((track.pictures, name))),
-            }
-        }
-        if !parts.iter().any(|part| part.track.pictures) {
-            return Err(match why {
-                Some((true, name)) => Error::NotRead(format!(
-                    "the pictures in this film are coded as {name}, which nothing here reads"
-                )),
-                _ => Error::Empty,
-            });
+        let mut parts = Vec::new();
+        for (number, entry) in index.readable()? {
+            parts.push(Part::new(std::mem::take(&mut index.tracks[number]), entry));
         }
         let created = (index.created != 0)
             .then(|| DateTime::from_timestamp(i64::from(index.created) - 2_082_844_800, 0))
@@ -203,7 +181,7 @@ impl Part {
                 let Some((count, length, size)) = self.plain() else {
                     break;
                 };
-                if self.track.micros(self.at + length) > moment_us {
+                if self.track.micros(self.at.saturating_add(length)) > moment_us {
                     break;
                 }
                 self.step(count, length, size);
@@ -220,7 +198,9 @@ impl Part {
                 && let Some(chunk) = self.track.chunks.get(number)
             {
                 let sample = self.track.samples[chunk.first + self.within as usize];
-                let at = self.track.micros(self.at + i64::from(sample.shift));
+                let at = self
+                    .track
+                    .micros(self.at.saturating_add(sample.shift.into()));
                 let first = number == 0 && found.is_none();
                 if sample.key && (at <= moment_us || first) {
                     found = Some((self.within, self.offset, self.at, at));
@@ -260,7 +240,7 @@ impl Part {
                 return Ok(None);
             };
             let sample = self.track.samples[chunk.first + self.within as usize];
-            let at = (self.at + i64::from(sample.shift), self.offset);
+            let at = (self.at.saturating_add(sample.shift.into()), self.offset);
             self.step(1, sample.length.into(), sample.size.into());
             (at, sample.size.into())
         };
@@ -319,7 +299,7 @@ impl Part {
                 let measured = crate::jpeg::size(&body).unwrap_or(size);
                 let old = self.description.as_ref();
                 let same = old.is_some_and(|old| (old.width, old.height) == measured);
-                let description = jpeg(measured);
+                let description = crate::jpeg::describe(measured);
                 if description.too_large() {
                     let why = crate::Error::TooLarge {
                         width: measured.0,
@@ -354,21 +334,5 @@ impl Part {
             unit.description = self.description.clone();
         }
         Ok(Some(unit))
-    }
-}
-
-fn jpeg((width, height): (u32, u32)) -> Description {
-    Description {
-        epoch: 1,
-        codec: Codec::Jpeg,
-        name: "jpeg".to_owned(),
-        record: Bytes::new(),
-        own_record: Bytes::new(),
-        width,
-        height,
-        fps: None,
-        rate: 0,
-        channels: 0,
-        reordered: false,
     }
 }

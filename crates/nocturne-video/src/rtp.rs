@@ -126,7 +126,7 @@ pub(crate) fn moment(ntp: u64) -> Option<DateTime<Utc>> {
     if seconds < 1 << 31 {
         return None;
     }
-    let micros = (ntp & 0xffff_ffff) * 1_000_000 >> 32;
+    let micros = ((ntp & 0xffff_ffff) * 1_000_000) >> 32;
     DateTime::from_timestamp(seconds - SINCE_1900, 0)?
         .checked_add_signed(TimeDelta::microseconds(i64::try_from(micros).ok()?))
 }
@@ -135,7 +135,7 @@ pub(crate) fn moment(ntp: u64) -> Option<DateTime<Utc>> {
 #[cfg(any(test, feature = "camera"))]
 pub(crate) fn ntp(at: DateTime<Utc>) -> u64 {
     let seconds = (at.timestamp() + SINCE_1900) as u64;
-    seconds << 32 | (u64::from(at.timestamp_subsec_micros()) << 32) / 1_000_000
+    (seconds << 32) | ((u64::from(at.timestamp_subsec_micros()) << 32) / 1_000_000)
 }
 
 /// Seconds from 1900 to 1970.
@@ -294,7 +294,7 @@ impl Sequence {
         let step = match ahead {
             0 => Step::Follows,
             1..MAX_LOST => Step::Missing(ahead.unsigned_abs()),
-            _ if ahead < 0 && ahead >= -MAX_LATE => return Step::Again,
+            _ if (-MAX_LATE..0).contains(&ahead) => return Step::Again,
             _ => Step::Anew,
         };
         if step != Step::Anew {

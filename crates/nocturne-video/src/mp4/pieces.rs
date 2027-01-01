@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 
 use super::Error;
 use super::boxes::{Put, boxed, full};
@@ -101,6 +101,8 @@ pub struct Pieces {
     /// that was no gap.
     last: i64,
     step: i64,
+    /// When the last picture was filmed, and its place in the stream.
+    filmed: Option<(DateTime<Utc>, i64)>,
     /// Up to where pictures were written, in the order of decoding.
     written: i64,
     number: u32,
@@ -144,6 +146,7 @@ impl Pieces {
             held: 0,
             last: 0,
             step: USUAL,
+            filmed: None,
             written: 0,
             number: 0,
         })
@@ -244,8 +247,25 @@ impl Pieces {
         };
         let mut at = ticks(unit.stream_us - begins, CLOCK);
         let longest = ticks(self.start.longest_gap.as_micros() as i64, CLOCK);
-        if at - self.last > longest {
+        // A recorder leaves the holes of its film out, and only the moments of
+        // filming say that one was there. Of what is seen now they say
+        // nothing: a camera's clock can be set at any time.
+        let hole = match (self.filmed, unit.filmed) {
+            (Some((was, then)), Some(filmed)) if unit.behind.is_none() => {
+                let beside = TimeDelta::microseconds(unit.stream_us - then);
+                filmed - was - beside
+            }
+            _ => TimeDelta::zero(),
+        };
+        let too_long = hole
+            .abs()
+            .to_std()
+            .is_ok_and(|hole| hole > self.start.longest_gap);
+        if at - self.last > longest || too_long {
             return Pushed::Another;
+        }
+        if let Some(filmed) = unit.filmed {
+            self.filmed = Some((filmed, unit.stream_us));
         }
         // A stream that says it is in order has no two pictures at one time.
         let ordered = !self.description.reordered;

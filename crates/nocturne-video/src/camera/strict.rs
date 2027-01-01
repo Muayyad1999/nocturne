@@ -66,7 +66,7 @@ fn ends(plain: &[u8], r: &mut BitReader<'_>) {
 }
 
 fn aligned(r: &mut BitReader<'_>) {
-    while r.at() % 8 != 0 {
+    while !r.at().is_multiple_of(8) {
         assert_eq!(r.flag(), Some(false), "zero bits before raw samples");
     }
 }

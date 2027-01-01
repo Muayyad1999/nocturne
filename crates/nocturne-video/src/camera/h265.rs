@@ -361,7 +361,7 @@ impl Coder {
 fn start(value: i32) -> (usize, bool) {
     let slope = (value >> 4) * 5 - 45;
     let offset = ((value & 15) << 3) - 16;
-    let state = ((slope * 26 >> 4) + offset).clamp(1, 126);
+    let state = (((slope * 26) >> 4) + offset).clamp(1, 126);
     if state > 63 {
         (state as usize - 64, true)
     } else {

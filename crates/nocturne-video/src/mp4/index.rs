@@ -6,6 +6,7 @@ use std::io::{Read, Seek};
 
 use super::Error;
 use super::boxes::{Found, Put, Take, boxed, full};
+use super::entry::{self, Entry};
 use super::pieces::{FILM_CLOCK, Head, Tables, film_head};
 
 /// Pictures and units of sound in all tracks together: a day and a night at 50
@@ -76,7 +77,11 @@ impl Index {
     pub(super) fn read<F: Read + Seek>(file: &mut F, length: u64) -> Result<Self, Error> {
         let mut index = Self::default();
         let mut at = 0;
-        while let Some(found) = Found::at(file, at, length)? {
+        // A box can have eight bytes: nobody waits for a billion of them.
+        for _ in 0..MAX_SAMPLES {
+            let Some(found) = Found::at(file, at, length)? else {
+                break;
+            };
             at = found.end;
             match &found.kind {
                 b"moov" if index.tracks.is_empty() => {
@@ -116,7 +121,14 @@ impl Index {
     }
 
     fn samples(&self) -> usize {
-        self.tracks.iter().map(|track| track.samples.len()).sum()
+        let tracks = self.tracks.iter();
+        // Plain sound is counted in chunks, which cost as much.
+        tracks
+            .map(|track| match track.alike {
+                Some(_) => track.chunks.len(),
+                None => track.samples.len(),
+            })
+            .sum()
     }
 
     fn head(&mut self, film: Take<'_>) -> Option<()> {
@@ -191,11 +203,39 @@ impl Index {
             let mut offset = base;
             for (kind, run) in part.boxes() {
                 if kind == *b"trun" {
+                    if track.chunks.len() >= MAX_SAMPLES {
+                        return None;
+                    }
                     (at, offset) = track.run(run, usual, at, offset, base, end, room)?;
                 }
             }
         }
         Some(())
+    }
+
+    /// The first track of pictures and the first of sound that can be read.
+    /// They are the film; without pictures there is none.
+    pub(super) fn readable(&self) -> Result<Vec<(usize, Entry)>, Error> {
+        let (mut film, mut why): (Vec<(usize, Entry)>, _) = (Vec::new(), None);
+        for (number, track) in self.tracks.iter().enumerate() {
+            let same = |&(other, _): &(usize, Entry)| self.tracks[other].pictures == track.pictures;
+            if track.chunks.is_empty() || film.iter().any(same) {
+                continue;
+            }
+            match entry::read(Take(&track.entries), track.scale) {
+                Ok(entry) => film.push((number, entry)),
+                Err(name) if track.pictures => why = why.or(Some(name)),
+                Err(_) => {}
+            }
+        }
+        if film.iter().any(|&(number, _)| self.tracks[number].pictures) {
+            return Ok(film);
+        }
+        Err(why.map_or(Error::Empty, |name| {
+            Error::NotRead(format!(
+                "the pictures in this film are coded as {name}, which nothing here reads"
+            ))
+        }))
     }
 
     /// Forgets the last piece.
@@ -382,6 +422,9 @@ impl Track {
             if count == 0 {
                 break;
             }
+            if self.chunks.len() >= room {
+                return None;
+            }
             self.chunks.push(Chunk {
                 offset,
                 at,
@@ -514,7 +557,11 @@ impl Track {
             }
         }
         let own = (self.end() - begins).max(0) as u64;
-        let film = |ticks: u64| ticks * u64::from(FILM_CLOCK) / u64::from(self.scale);
+        let film = |ticks: u64| {
+            let film = u128::from(ticks) * u128::from(FILM_CLOCK) / u128::from(self.scale);
+            // Two of them are added up.
+            u64::try_from(film).unwrap_or(u64::MAX).min(u64::MAX / 4)
+        };
         let mut written = Vec::new();
         let out = &mut written;
         full(out, *b"stts", 0, 0, |out| lengths.write(out));

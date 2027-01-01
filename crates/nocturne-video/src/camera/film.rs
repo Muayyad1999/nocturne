@@ -114,7 +114,7 @@ impl Film {
         };
         let next = self.group_at(edge?)?;
         let inside = if self.backwards {
-            next.end - 1 >= self.end
+            next.end > self.end
         } else {
             next.start <= self.end
         };

@@ -297,7 +297,7 @@ fn not_played(name: &str) -> String {
 fn from_hex(digits: &str) -> Option<Vec<u8>> {
     let digits = digits.trim().as_bytes();
     // The setup of AAC has 2 to 7 bytes; an SDP line could bring any number.
-    if digits.is_empty() || digits.len() % 2 != 0 || digits.len() > 128 {
+    if digits.is_empty() || !digits.len().is_multiple_of(2) || digits.len() > 128 {
         return None;
     }
     digits
@@ -314,6 +314,25 @@ const RATES: [u32; 13] = [
     96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
     7_350,
 ];
+
+/// What there is to say about AAC that is set up with this.
+pub(crate) fn aac(setup: &[u8]) -> Result<Description, String> {
+    let mut description = Description {
+        epoch: 1,
+        codec: Codec::Aac,
+        name: String::new(),
+        record: Bytes::new(),
+        own_record: Bytes::new(),
+        width: 0,
+        height: 0,
+        fps: None,
+        rate: 0,
+        channels: 1,
+        reordered: false,
+    };
+    describe_aac(&mut description, setup)?;
+    Ok(description)
+}
 
 /// Reads what AAC is set up with (`AudioSpecificConfig`, 1.6.2.1). It is
 /// believed over what the stream's description says beside it.

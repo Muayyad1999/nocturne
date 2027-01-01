@@ -177,3 +177,9 @@ your RPC surface (field names as the backend's, `snake_case`; optional = `?`;
 timestamps `number`), with a one-line doc comment per method listing its
 name, params type and result type. The UI authors work from that file. Do
 not touch anything else under `ui/`.
+
+## Engines with a page here
+
+| Engine | Page |
+|---|---|
+| `nocturne-video` | [video.md](video.md): streams of cameras and recorders, clips, their files, and the lab's camera. No RPC and no settings; the features of cameras are built on it |

@@ -1,5 +1,6 @@
 //! Cuts into packets what the camera sends.
 
+#[cfg(any(test, feature = "testing"))]
 use bytes::Bytes;
 
 use super::jpeg;
@@ -155,7 +156,9 @@ impl Packer {
         scan: &[u8],
         ticks: u32,
     ) -> Vec<Vec<u8>> {
-        let side = |points: u32| (points % 8 == 0 && points <= 2040).then_some((points / 8) as u8);
+        let side = |points: u32| {
+            (points.is_multiple_of(8) && points <= 2040).then_some((points / 8) as u8)
+        };
         let sides = side(width).zip(side(height));
         let mut large = Vec::new();
         if sides.is_none() {
