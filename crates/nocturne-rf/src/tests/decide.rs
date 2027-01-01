@@ -1387,11 +1387,9 @@ fn the_answer_does_not_depend_on_the_order_of_surveys_radios_links_or_samples() 
 fn radios_told_apart_by_one_thing_alone_are_still_taken_in_one_order() {
     // Names are what a person typed and may be the same twice, and a level may
     // be the same figure: whatever it is that two radios differ in, the order
-    // they were listed in is not what decides. Six radios that share all but
+    // they were listed in is not what decides. Five radios that share all but
     // one thing, at the site's own master and as this link's own are heard at
     // another link.
-    let levels = [-60.2, -71.3, -59.4, -66.6, -63.7, -58.1];
-    let centres = [5725, 5745, 5765, 5785, 5805, 5825];
     let radio = |name: usize, centre: u32, coupled_dbm: Option<f64>, address: usize| OwnRadio {
         name: format!("MAST/{name}"),
         addresses: vec![format!("00:0C:42:DD:00:{address:02X}")],
@@ -1399,15 +1397,22 @@ fn radios_told_apart_by_one_thing_alone_are_still_taken_in_one_order() {
         coupled_dbm,
         synchronised: false,
     };
+    // No survey hears the address 99, so what the input says of it stands.
     let alike: [Vec<OwnRadio>; 4] = [
-        (0..6).map(|n| radio(n, 5765, None, 0)).collect(),
-        centres.map(|c| radio(0, c, Some(-60.2), 0)).to_vec(),
-        levels.map(|dbm| radio(0, 5765, Some(dbm), 0)).to_vec(),
+        (0..5).map(|n| radio(n, 5765, None, 99)).collect(),
+        [5725, 5745, 5765, 5785, 5805]
+            .map(|centre| radio(0, centre, Some(-60.2), 99))
+            .to_vec(),
+        [-60.2, -71.3, -59.4, -66.6, -63.7]
+            .map(|dbm| radio(0, 5765, Some(dbm), 99))
+            .to_vec(),
         // Each is heard by a survey at a level of its own.
-        (0..6).map(|n| radio(0, 5765, None, n)).collect(),
+        (0..5).map(|n| radio(0, 5765, None, n)).collect(),
     ];
-    let heard: Vec<_> = (0..6)
-        .map(|n| network(&format!("00:0C:42:DD:00:{n:02X}"), 5765, 20, -61 - 3 * n))
+    let heard: Vec<_> = [-61, -64, -68, -71, -63]
+        .iter()
+        .enumerate()
+        .map(|(n, &signal)| network(&format!("00:0C:42:DD:00:{n:02X}"), 5765, 20, signal))
         .collect();
     let hearing = |id: &str, here: Channel| {
         let walked = [5745, 5765, 5785, 5805, 5825];
@@ -1446,12 +1451,8 @@ fn radios_told_apart_by_one_thing_alone_are_still_taken_in_one_order() {
         };
         let first = listed(radios);
         assert!(first.current.is_some(), "{first:?}");
-        for turned in 0..6 {
-            let mut order = radios.clone();
-            order.rotate_left(turned);
-            assert_eq!(listed(&order), first, "{which}, turned by {turned}");
-            order.reverse();
-            assert_eq!(listed(&order), first, "{which}, reversed");
+        for order in permutations(radios) {
+            assert_eq!(listed(&order), first, "{which}: {order:?}");
         }
     }
 }

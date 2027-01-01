@@ -2419,3 +2419,22 @@ fn a_setting_that_is_no_figure_is_named() {
         );
     }
 }
+
+#[test]
+fn a_survey_that_failed_says_nothing_beside_one_that_did_not() {
+    // A scan that broke off after it had decoded a network on 5795/40: what it
+    // walked is not known, and neither is whom it heard.
+    let mut input = t1();
+    let without = evaluate(&input);
+    assert_eq!(without.best, Some(ch(5795, 40)));
+    let strangers = vec![network("4C:5E:0C:11:22:33", 5795, 40, -50)];
+    let mut broken = scan("broken", End::Slave, &[], -92, ch(5755, 40), strangers);
+    broken.covered.known = false;
+    broken.ok = false;
+    broken.error = Some("the session ended".to_string());
+    input.link.slave.surveys.push(fresh(broken));
+    assert_eq!(evaluate(&input), without);
+    // Nor does it ask whether that network was the link's own peer.
+    input.link.slave.peer.clear();
+    assert_eq!(evaluate(&input), without);
+}

@@ -268,6 +268,13 @@ fn a_deadline_over_the_limit_is_refused_with_the_figure_that_made_it() {
          1860 s: no deadline may exceed 1800 s, and a time this link has shown is never shortened"
     );
 
+    // The limit itself is allowed, and one second more is not.
+    let mut to_the_second = long_wait.clone();
+    to_the_second.leaving.waits = vec![figure(1440, "c-4")];
+    assert_eq!(timers(&to_the_second).unwrap().return_deadline_s, 1800);
+    to_the_second.leaving.waits = vec![figure(1441, "c-4")];
+    assert_eq!(timers(&to_the_second).unwrap_err().seconds, 1801);
+
     // Each deadline over the limit has figures of its own, and every one is
     // named: both have to be put right before the link can be moved.
     let mut two = plan();
