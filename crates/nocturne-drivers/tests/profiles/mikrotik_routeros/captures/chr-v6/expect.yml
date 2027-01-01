@@ -82,3 +82,12 @@ kinds:
         memory_used: 21181235           # 224.0MiB - 203.8MiB, rounded to whole bytes
         uptime_s: 1011
         temperature_c: null             # a virtual machine has no sensor
+# The VLAN table of the bridges and the IPv6 routes of this router were not recorded, and what is
+# missing is said to be missing.
+problems:
+  - kind: vlans
+    code: partial
+    contains: "`/interface bridge vlan print detail`"
+  - kind: routes
+    code: partial
+    contains: "`/ipv6 route print detail`"

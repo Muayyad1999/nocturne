@@ -1043,7 +1043,9 @@ one. Wrapped lines, comments that run over several lines and read like items,
 RouterOS 7's lower-case flags and items without an index are all handled. Bytes
 outside ASCII, which RouterOS prints in hex inside a property (`\D9\83`), are
 letters again; a name that holds a real backslash keeps it, unless what follows
-it happens to spell a letter: the listing looks the same then. A listing that has items but none in `key=value` form — a table,
+it happens to spell a letter: the listing looks the same then. RouterOS prints
+some names without quotes (`interface=`, `gateway=`); one that holds a blank and
+`word=` itself is read up to there, because nothing says where it ends. A listing that has items but none in `key=value` form — a table,
 which is what RouterOS prints where `detail` or `terse` is left out — fails
 the step: it is not an empty listing, and is not read as one.
 

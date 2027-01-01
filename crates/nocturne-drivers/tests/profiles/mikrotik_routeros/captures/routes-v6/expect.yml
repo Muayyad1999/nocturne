@@ -45,3 +45,9 @@ kinds:
         interface: ether5
         distance: 1
         vrf: ""
+# The IPv6 routes of this router were not recorded, and what is
+# missing is said to be missing.
+problems:
+  - kind: routes
+    code: partial
+    contains: "`/ipv6 route print detail`"
