@@ -1,0 +1,102 @@
+[
+ {
+  "name": "a grep may begin with a backslash or a quote",
+  "file": "crates/nocturne-drivers/src/policy/cli.rs",
+  "old": "(?:'?[^\\s\\-\"'\\\\|][^\\s|]*\"#",
+  "new": "(?:'?[^\\s\\-\"|][^\\s|]*\"#",
+  "test": "cargo test -p nocturne-drivers --test ways_through"
+ },
+ {
+  "name": "/tool fetch is an ordinary change",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "    - '^/?tool\\s+fe\\w*'\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --test ways_through --test profiles"
+ },
+ {
+  "name": "a script behind a blank is not looked at",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "(?:\\s*=\\s*|\\s+)']",
+  "new": "\\s*=\\s*']",
+  "test": "cargo test -p nocturne-drivers --test ways_through"
+ },
+ {
+  "name": "only the whole word remove takes a file away",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "'^/?file\\s+r(?:e(?:m\\w*)?)?(?:\\s|$)'",
+  "new": "'^/?file\\s+remove\\b'",
+  "test": "cargo test -p nocturne-drivers --test ways_through"
+ },
+ {
+  "name": "NX-OS takes a quoted option for a pattern",
+  "test": "cargo test -p nocturne-drivers --test gate",
+  "edits": [
+   [
+    "crates/nocturne-drivers/profiles/cisco_nxos.yaml",
+    "      egrep: '(?:(?:ignore-case|invert-match|line-exp|line-number|word-exp|count|(?:next|prev)\\s+\\d+|-[civnwxE]+|-[ABCab]\\s*\\d+)\\s+)*[\"'']?[^\\s\\-\"''\\\\]\\S*'",
+    "      egrep: '(?:(?:ignore-case|invert-match|line-exp|line-number|word-exp|count|(?:next|prev)\\s+\\d+|-[civnwxE]+|-[ABCab]\\s*\\d+)\\s+)*[^\\s\\-]\\S*'"
+   ],
+   [
+    "crates/nocturne-drivers/profiles/cisco_nxos.yaml",
+    "      grep: '(?:(?:ignore-case|invert-match|line-exp|line-number|word-exp|count|(?:next|prev)\\s+\\d+|-[civnwxE]+|-[ABCab]\\s*\\d+)\\s+)*[\"'']?[^\\s\\-\"''\\\\]\\S*'",
+    "      grep: '(?:(?:ignore-case|invert-match|line-exp|line-number|word-exp|count|(?:next|prev)\\s+\\d+|-[civnwxE]+|-[ABCab]\\s*\\d+)\\s+)*[^\\s\\-]\\S*'"
+   ]
+  ]
+ },
+ {
+  "name": "IOS knows an EEM action only by its full name",
+  "file": "crates/nocturne-drivers/profiles/_cli_ios_like.yaml",
+  "old": "'^ac(?:t\\w*)?\\s+\\S+\\s+cli?\\s+(?:com\\w*\\s+)?'",
+  "new": "'^action\\s+\\S+\\s+cli\\s+(?:command\\s+)?'",
+  "test": "cargo test -p nocturne-drivers --test ways_through"
+ },
+ {
+  "name": "a type that does not load opens as the built-in one",
+  "file": "crates/nocturne-app/src/profiles.rs",
+  "old": "stored.as_ref().filter(|_| refused)",
+  "new": "stored.as_ref().filter(|_| refused && shipped(app).get(id).is_none())",
+  "test": "cargo test -p nocturne-app --lib profiles"
+ },
+ {
+  "name": "the loss of a RouterOS ping is not read",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "packet-loss=(\\d+)%",
+  "new": "packet_loss=(\\d+)%",
+  "test": "cargo test -p nocturne-changes --lib verify"
+ },
+ {
+  "name": "the terminal judges pasted lines one by one",
+  "file": "crates/nocturne-terminal/src/api.rs",
+  "old": "        .classify_lines(&lines)\n        .into_iter()\n",
+  "new": "        .classify_lines(&lines[..0])\n        .into_iter()\n        .chain(lines.iter().map(|line| platform.policy.classify(line)))\n",
+  "test": "cargo test -p nocturne-terminal --test workbench"
+ },
+ {
+  "name": "a probe may reboot an unknown device",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "                    if verdict.class != crate::policy::CommandClass::ReadOnly {\n                        problems.push(format!(\n                            \"detect.probes[{index}].command: a probe",
+  "new": "                    if verdict.class == crate::policy::CommandClass::Dangerous {\n                        problems.push(format!(\n                            \"detect.probes[{index}].command: a probe",
+  "test": "cargo test -p nocturne-drivers"
+ },
+ {
+  "name": "a host name may carry a semicolon",
+  "file": "crates/nocturne-drivers/src/ping.rs",
+  "old": "matches!(c, '.' | '-' | '_' | ':');\n    if !text",
+  "new": "matches!(c, '.' | '-' | '_' | ':' | ';');\n    if !text",
+  "test": "cargo test -p nocturne-toolbox"
+ },
+ {
+  "name": "the fast open key of a kernel is shown",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "(?:stable_secret|tcp_fastopen_key)",
+  "new": "(?:stable_secret|tcp_fastopen)",
+  "test": "cargo test -p nocturne-ai --lib redact"
+ },
+ {
+  "name": "a command that printed without end leaves its session usable",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "                | DriverError::Endless { .. }\n                | DriverError::Ended(_)\n        )",
+  "new": "                | DriverError::Ended(_)\n        )",
+  "test": "cargo test -p nocturne-drivers"
+ }
+]
