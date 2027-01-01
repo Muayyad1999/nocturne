@@ -24,7 +24,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type Ref,
 } from 'react';
-import type { Graph, Group, Link, Node } from '@/api/types/topology';
+import type { Graph, Link, Node } from '@/api/types/topology';
 import { MenuPopup, type MenuEntry } from '@/design/Menu';
 import { Viewport, useViewport, type Bounds, type ViewportApi } from '@/design/Viewport';
 import { cx } from '@/lib/cx';
@@ -49,6 +49,7 @@ import {
   ribbonPath,
   sceneBounds,
   shortInterface,
+  type Outline,
   type Point,
 } from './graph';
 import {
@@ -275,11 +276,10 @@ function Scene({
         onPointerDown={() => onSelect(null)}
       />
 
-      {drawableGroups(graph.groups).map((group, depth) => (
+      {drawableGroups(graph.groups).map((group) => (
         <GroupOutline
           key={group.id}
           group={group}
-          depth={depth}
           nodes={graph.nodes}
           positions={positions}
         />
@@ -449,15 +449,16 @@ function boxCentre(element: SVGGElement): { x: number; y: number } {
 
 // ------------------------------------------------------------------ the groups
 
+/** About how wide a letter of an outline's name is, a little on the safe side. */
+const LABEL_LETTER_W = 6;
+
 interface GroupOutlineProps {
-  group: Pick<Group, 'id' | 'kind' | 'label' | 'nodes'>;
-  /** How many groups enclose this one: each is inset, so none hides another. */
-  depth: number;
+  group: Outline;
   nodes: readonly Node[];
   positions: ReadonlyMap<string, Point>;
 }
 
-function GroupOutline({ group, depth, nodes, positions }: GroupOutlineProps) {
+function GroupOutline({ group, nodes, positions }: GroupOutlineProps) {
   const members = nodes
     .filter((node) => group.nodes.includes(node.id))
     .map((node) => {
@@ -469,18 +470,22 @@ function GroupOutline({ group, depth, nodes, positions }: GroupOutlineProps) {
   if (members.length < 2 || members.length !== group.nodes.length) return null;
   const box = groupBounds(members);
   if (!box) return null;
-  const inset = depth * 12;
+  const inset = group.depth * 12;
+  const width = box.width - inset * 2;
+  // A lab may be called anything, and a name longer than its outline would be
+  // written across whatever stands beside it.
+  const letters = Math.max(12, Math.floor((width - 28) / LABEL_LETTER_W));
   return (
     <g className={styles.group} data-kind={group.kind} aria-hidden="true">
       <rect
         x={box.x + inset}
         y={box.y + inset}
-        width={box.width - inset * 2}
+        width={width}
         height={box.height - inset * 2}
         rx={16}
       />
       <text x={box.x + inset + 14} y={box.y + inset + 18}>
-        {group.label}
+        {fitName(group.label, letters)}
       </text>
     </g>
   );
