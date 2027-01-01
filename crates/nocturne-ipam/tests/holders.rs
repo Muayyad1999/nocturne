@@ -1233,4 +1233,9 @@ async fn before_anybody_is_kept_is_not_a_time_when_nobody_had_it() {
         .await;
     assert_eq!(answer["holders"], json!([]), "{answer:#}");
     assert_eq!(answer["at"]["state"], "not_kept", "{answer:#}");
+    let detail = answer["at"]["detail"].as_str().expect("a sentence");
+    assert!(
+        detail.contains("keep_holders_days") && detail.contains("19 days"),
+        "of everybody, and not only of phones: {detail}"
+    );
 }

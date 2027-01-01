@@ -170,10 +170,15 @@ that, or after somebody else, it is a second stay.
   `not_kept`, says for how many days they are kept and names the setting, and
   the list says since when nobody is missing (`private_kept_since`, with
   `keep_private_days`). Keeping them for longer brings back nobody who is gone.
-* **Size**, measured: 131 bytes a stay with its indexes. Two thousand clients
-  that come and go twice a day for 400 days are 1.6 million stays, 209 MB; an
-  office of two hundred is 21 MB. The answer about one address reads its own
-  rows by an index. A test holds the size of a row.
+* **Size and speed**, measured: 129 bytes a stay with its indexes. Two thousand
+  clients that come and go twice a day for 400 days are 1.6 million stays,
+  206 MB; an office of two hundred is 21 MB. With 5,000 addresses that each
+  go to somebody else every day for 400 days (two million stays, 250 MB) an
+  optimised build takes 0.02 s for `ipam.address.history`, 2.9 s for a sync,
+  1.3 s for `ipam.conflicts` (all 5,000 had two holders within a day, and each
+  is judged), and opens the application in 1 ms. `tests/performance.rs` does
+  it again with ten days, and with all 400 in a release build; other tests
+  hold the size of a row, and that an address is found by its key.
 
 `at` asks about one moment, and there are five answers:
 
