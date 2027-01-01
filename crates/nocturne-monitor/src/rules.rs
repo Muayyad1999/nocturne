@@ -937,7 +937,8 @@ fn apply_findings(
                     &rule.notify,
                 )?;
             }
-            Verdict::Hold | Verdict::Unknown => {}
+            Verdict::Hold => alerts::still_open(app, device, &key, now)?,
+            Verdict::Unknown => {}
         }
     }
     if complete {

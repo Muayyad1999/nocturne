@@ -666,7 +666,7 @@ pub fn screens_for(alert: &Alert, audience: &Audience, channels: &[Channel]) -> 
 /// resolve: the resolved notice reaches exactly the screens that heard the
 /// firing one. Done in place — no task, no network, no retry — and a channel
 /// deleted since is skipped.
-fn mark_screens(app: &App, alert: &Alert, stage: Stage) {
+pub(crate) fn mark_screens(app: &App, alert: &Alert, stage: Stage) {
     for id in &alert.screens {
         match app.store().get::<Channel>(SCREENS, id) {
             Ok(Some(channel)) => record(app, &channel, alert, stage, Ok(1)),

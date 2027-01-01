@@ -37,7 +37,7 @@ use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::db::collections::{DEVICES as POLLED, RULES, SCREENS};
+use crate::db::collections::{DEVICES as POLLED, RULES, SCREENS, SWITCH};
 use crate::model::{Alert, AlertRule, AlertState, Channel, Severity};
 use crate::notify::{Audience, Stage};
 use crate::settings::MonitorSettings;
@@ -502,6 +502,17 @@ enum Sighting {
     AlreadySeen,
 }
 
+/// What one call to [`fire`] has to tell anybody.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Notice {
+    None,
+    /// The firing notice, to everybody it is for ([`announce_if_due`]).
+    First,
+    /// To the screens, after a time in which nobody looked
+    /// ([`ring_again_if_due`]).
+    Again,
+}
+
 /// A simulated device: one a lab made, or one reached through the simulator.
 fn is_lab(device: &Device) -> bool {
     device.lab.is_some() || device.transport == Transport::Sim
@@ -525,6 +536,9 @@ struct Look {
     /// chooses the alert's `screens` from. Shared, because the scheduler's
     /// pass reads them once for every alert it looks at.
     screens: Arc<[Channel]>,
+    /// When monitoring was last switched on again for the whole
+    /// installation, while it is on ([`ring_again_if_due`]).
+    on_again: Option<i64>,
 }
 
 impl Look {
@@ -539,8 +553,48 @@ impl Look {
             // The setting is only read for the devices it is about.
             quiet_lab: device.is_some_and(is_lab) && !MonitorSettings::load(app).notify_for_lab,
             screens: screens_to_choose_from(app),
+            on_again: on_again(app)?,
         })
     }
+}
+
+/// What became of the switch for the whole installation, as the scheduler
+/// saw it. Stored, because whoever switches monitoring on again may close
+/// the application before the slowest device has been asked.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Switch {
+    off: bool,
+    on_again_at: Option<i64>,
+}
+
+const INSTALLATION: &str = "installation";
+
+/// Note whether monitoring is switched on, for [`ring_again_if_due`]. The
+/// scheduler says it before it asks the first device: a poll that set out
+/// before this moment has not looked since.
+pub(crate) fn monitoring_is(app: &App, on: bool, now: i64) -> AppResult<()> {
+    let before: Switch = app.store().get(SWITCH, INSTALLATION)?.unwrap_or_default();
+    if before.off != on {
+        // Nothing new: it was on and is, or was off and is.
+        return Ok(());
+    }
+    let after = Switch {
+        off: !on,
+        on_again_at: if on { Some(now) } else { before.on_again_at },
+    };
+    app.store().put(SWITCH, INSTALLATION, &after)?;
+    Ok(())
+}
+
+/// When monitoring was last switched on again, or `None` where it never was
+/// and while it is off: `monitor.poll_now` asks a device also then, and that
+/// is an answer for whoever asked.
+fn on_again(app: &App) -> AppResult<Option<i64>> {
+    let switch: Option<Switch> = app.store().get(SWITCH, INSTALLATION)?;
+    Ok(switch
+        .and_then(|switch| switch.on_again_at)
+        .filter(|_| MonitorSettings::load(app).enabled))
 }
 
 /// The screen channels an announcement chooses from: none, said in the log,
@@ -593,6 +647,74 @@ fn announce_if_due(alert: &mut Alert, look: &Look, rule_channels: &[String]) -> 
     alert.notified_at = Some(look.sent_at);
     alert.screens = notify::screens_for(alert, &audience(alert, rule_channels), &look.screens);
     true
+}
+
+/// Have a rule's alert ring on its screens as a new one would, if monitoring
+/// was switched off for the whole installation since they were told of it and
+/// it has now been found to hold all the same.
+///
+/// While nobody looked its repeats passed in silence. Were that all, whoever
+/// switches monitoring on again would hear nothing of what is still broken,
+/// and take it for good news. Not at the switch but at the first look after
+/// it (`looked_at`), which may as well find the alert over; and not once
+/// somebody has the alert in hand. What keeps a first notice back keeps this
+/// one back too, and it comes when that has ended.
+///
+/// The repeats count from `notified_at`, so that is what starts again. The
+/// screens stay those that heard of it ([`Alert::screens`]), and nobody is
+/// written to a second time: an e-mail or a message that was sent still says
+/// what is so.
+fn ring_again_if_due(alert: &mut Alert, look: &Look, looked_at: i64) -> bool {
+    let silent_since = look
+        .on_again
+        .is_some_and(|on| alert.notified_at.is_some_and(|told| told < on) && looked_at >= on);
+    let held = alert.rule_id.is_none()
+        || alert.state != AlertState::Firing
+        || alert.muted(look.now)
+        || look.quiet_lab
+        || alert.screens.is_empty();
+    if !silent_since || held {
+        return false;
+    }
+    alert.notified_at = Some(look.sent_at);
+    true
+}
+
+/// A rule has looked at what its open alert is about and found it neither
+/// over nor worth another sighting: a reading between the two thresholds.
+/// That is a look all the same, for [`ring_again_if_due`].
+pub(crate) fn still_open(app: &App, device: &Device, dedup_key: &str, now: i64) -> AppResult<()> {
+    // Most polls end here, without the windows and the channels being read.
+    let Some(on) = on_again(app)? else {
+        return Ok(());
+    };
+    if !open_by_key(app, dedup_key)?
+        .is_some_and(|alert| alert.notified_at.is_some_and(|told| told < on))
+    {
+        return Ok(());
+    }
+    let look = Look::at(app, Some(device), now)?;
+    let rung = app.store().transaction(|tx| {
+        let Some(mut alert) = open_with_key(tx, dedup_key)? else {
+            return Ok(None);
+        };
+        alert.muted_by_maintenance = look.in_maintenance;
+        if !ring_again_if_due(&mut alert, &look, now) {
+            return Ok(None);
+        }
+        write(tx, &alert)?;
+        Ok(Some(alert))
+    })?;
+    if let Some(alert) = rung {
+        say_again(app, &alert);
+    }
+    Ok(())
+}
+
+/// The screens hear a notice from the event that carries it.
+fn say_again(app: &App, alert: &Alert) {
+    publish(app, alert, Some(Stage::Firing));
+    notify::mark_screens(app, alert, Stage::Firing);
 }
 
 /// Who hears about an alert: whoever `alerts.raise` named for it, and
@@ -675,6 +797,13 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
     // announced with what was read for another it would go to everybody.
     let announces =
         |alert: &Alert| about(alert) && (alert.rule_id.is_none() || alert.rule_id == rule);
+    // Only the rule's own look: a script that raises under its key has not
+    // found out whether the rule still holds.
+    let rings_again = |alert: &mut Alert| {
+        spec.rule_id.is_some()
+            && announces(alert)
+            && ring_again_if_due(alert, &look, alert.last_seen_at)
+    };
 
     let told = app.store().transaction(|tx| {
         // The device was there when this call began, and can have been
@@ -703,11 +832,16 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
                 // knows of it, so this look pays what is owed.
                 let mut alert = seen.clone();
                 alert.muted_by_maintenance = muted;
-                if !announces(&alert) || !announce_if_due(&mut alert, &look, &rule_channels) {
-                    return Ok(Some((seen, Sighting::AlreadySeen, false)));
-                }
+                let notice =
+                    if announces(&alert) && announce_if_due(&mut alert, &look, &rule_channels) {
+                        Notice::First
+                    } else if rings_again(&mut alert) {
+                        Notice::Again
+                    } else {
+                        return Ok(Some((seen, Sighting::AlreadySeen, Notice::None)));
+                    };
                 write(tx, &alert)?;
-                return Ok(Some((alert, Sighting::AlreadySeen, true)));
+                return Ok(Some((alert, Sighting::AlreadySeen, notice)));
             }
             Some(mut alert) => {
                 alert.count += 1;
@@ -740,7 +874,7 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
                     && let Some(last) = last_with_key(tx, &spec.dedup_key)?
                     && observed < last.last_seen_at
                 {
-                    return Ok(Some((last, Sighting::AlreadySeen, false)));
+                    return Ok(Some((last, Sighting::AlreadySeen, Notice::None)));
                 }
                 let alert = Alert {
                     id: nocturne_app::util::new_id(),
@@ -773,11 +907,17 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
                 (alert, Sighting::Raised)
             }
         };
-        let announce = announces(&alert) && announce_if_due(&mut alert, &look, &rule_channels);
+        let notice = if announces(&alert) && announce_if_due(&mut alert, &look, &rule_channels) {
+            Notice::First
+        } else if rings_again(&mut alert) {
+            Notice::Again
+        } else {
+            Notice::None
+        };
         write(tx, &alert)?;
-        Ok(Some((alert, sighting, announce)))
+        Ok(Some((alert, sighting, notice)))
     })?;
-    let Some((alert, sighting, announce)) = told else {
+    let Some((alert, sighting, notice)) = told else {
         return Err(AppError::not_found(format!(
             "device `{}`",
             spec.device_id.as_deref().unwrap_or_default()
@@ -785,18 +925,22 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
     };
 
     match sighting {
-        Sighting::AlreadySeen if !announce => return Ok((alert, false)),
+        Sighting::AlreadySeen if notice == Notice::None => return Ok((alert, false)),
         Sighting::Raised => record(app, &alert, "raised"),
         Sighting::AlreadySeen | Sighting::Counted => {}
     }
-    publish(app, &alert, announce.then_some(Stage::Firing));
-    if announce {
-        notify::send(
-            app,
-            &alert,
-            Stage::Firing,
-            &audience(&alert, &rule_channels),
-        );
+    match notice {
+        Notice::None => publish(app, &alert, None),
+        Notice::First => {
+            publish(app, &alert, Some(Stage::Firing));
+            notify::send(
+                app,
+                &alert,
+                Stage::Firing,
+                &audience(&alert, &rule_channels),
+            );
+        }
+        Notice::Again => say_again(app, &alert),
     }
     Ok((alert, sighting == Sighting::Raised))
 }
@@ -864,6 +1008,8 @@ pub fn announce_owed(app: &App, now: i64) -> AppResult<Vec<Alert>> {
             quiet_lab: (owing.lab || device.as_ref().is_some_and(is_lab))
                 && !settings.notify_for_lab,
             screens: screens.clone(),
+            // What is owed has never rung.
+            on_again: None,
         };
         if look.in_maintenance
             || look.quiet_lab

@@ -138,6 +138,10 @@ pub struct Alert {
     /// not snoozed, and not about a lab device while those are kept quiet.
     /// `None` while nobody has been told — and then nobody is told when it
     /// resolves either.
+    ///
+    /// A rule's alert that still holds when monitoring is switched on again
+    /// for the whole installation rings on its screens as a new one would,
+    /// and this is then when it did (`alerts::ring_again_if_due`).
     pub notified_at: Option<i64>,
     /// The channels `alerts.raise` named for this alert. `None` is the usual
     /// routing (the rule's channels, or every enabled one), an empty list is

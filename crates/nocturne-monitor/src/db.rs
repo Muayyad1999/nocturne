@@ -223,6 +223,9 @@ pub mod collections {
     /// One per device that has answered SNMP: which ifIndex is which
     /// interface.
     pub const IFINDEX: &str = "monitor_ifindex";
+    /// One document: what became of the switch for the whole installation
+    /// (`alerts::monitoring_is`).
+    pub const SWITCH: &str = "monitor_switch";
 }
 
 /// The vault id of a channel's secret (its URL, or its SMTP password).
