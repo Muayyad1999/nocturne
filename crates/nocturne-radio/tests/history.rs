@@ -868,6 +868,22 @@ async fn a_move_while_nocturne_was_closed_is_found_when_it_starts() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn who_moved_a_link_is_in_the_list_after_a_restart_as_well() {
+    let dir = tempfile::tempdir().expect("a data directory");
+    let net = Net::on(dir.path()).await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.tuned(&pair, 5500, "5180").await;
+    let moved = net.links().await[0]["last_move"].clone();
+    assert_eq!(
+        (&moved["to_mhz"], &moved["by"]),
+        (&json!(5500), &json!("device"))
+    );
+    let left = crash_copy(dir.path());
+    let again = Net::on(left.path()).await;
+    assert_eq!(again.links().await[0]["last_move"], moved);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_move_that_is_found_again_after_a_stop_is_listed_once() {
     let dir = tempfile::tempdir().expect("a data directory");
     let net = Net::on(dir.path()).await;

@@ -396,6 +396,17 @@ async fn a_radio_whose_row_was_not_understood_can_be_named_all_the_same() {
     let saved = net.call("radio.link.save", json!({"ends": ends})).await;
     assert_eq!(saved["ends"][0]["interface"], "wlan2");
     assert_eq!(saved["held_by"], json!([]), "it is not said to be gone");
+
+    // A device of which nothing but that was read is not one without a radio.
+    let other = net.device("TOWER-B").await;
+    net.read_radios(&other, &[json!({"interface": "wlan1"})])
+        .await;
+    let ends = json!([at(&other, "wlan1"), {"mac": C}]);
+    let saved = net.call("radio.link.save", json!({"ends": ends})).await;
+    assert_eq!(
+        (&saved["ends"][0]["manageable"], &saved["control"]),
+        (&json!("yes"), &json!("master_only"))
+    );
 }
 
 #[tokio::test(start_paused = true)]

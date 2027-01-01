@@ -3,7 +3,9 @@
 
 mod common;
 
-use common::{A, B, C, Net, address, change, master, peer, radio_type, rows, slave, with};
+use common::{
+    A, B, C, Net, address, change, crash_copy, master, peer, radio_type, rows, slave, with,
+};
 use nocturne_app::{AppError, inventory, profiles};
 use nocturne_drivers::model::Facts;
 use pretty_assertions::assert_eq;
@@ -99,6 +101,31 @@ async fn the_list_is_in_the_order_of_names_and_its_pages_join_up() {
         names(&net.call("radio.links", json!({"limit": 0})).await).len(),
         1
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_holds_five_hundred_links_at_most_and_the_rest_follow() {
+    let dir = tempfile::tempdir().expect("a data directory");
+    let net = Net::on(dir.path()).await;
+    net.link_to("TOWER", 1, "far end", json!({})).await;
+    let store = net.app.store();
+    let stored: Vec<Value> = store.list("radio.links").expect("the links");
+    // The copies are stored and not made: five hundred pairings would be the
+    // slowest test here, and they are not what it is about.
+    for number in 0..500 {
+        let id = format!("copy-{number}");
+        let named = json!({"id": id, "name": format!("copy {number}")});
+        let copy = with(stored[0].clone(), named);
+        store.put("radio.links", &id, &copy).expect("stored");
+    }
+    let left = crash_copy(dir.path());
+    let again = Net::on(left.path()).await;
+    let first = again.call("radio.links", json!({"limit": 9000})).await;
+    assert_eq!(names(&first).len(), 500);
+    let next = json!({"limit": 9000, "cursor": first["next_cursor"]});
+    let second = again.call("radio.links", next).await;
+    assert_eq!(names(&second), ["TOWER – far end"]);
+    assert_eq!(second["next_cursor"], json!(null));
 }
 
 #[tokio::test(start_paused = true)]
