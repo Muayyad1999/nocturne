@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use common::{app, fast_ticks, start_example, until_rpc};
-use nocturne_app::App;
+use nocturne_app::{App, collect};
+use nocturne_drivers::model::{ArpEntry, Kind, MacEntry};
 use serde_json::{Value, json};
 
 async fn create(app: &App, example: &str, name: &str) -> String {
@@ -395,4 +396,72 @@ async fn a_list_and_an_example_say_which_nodes_are_devices() {
         },
     )
     .await;
+}
+
+#[tokio::test]
+async fn the_demo_network_is_read_once_it_runs_so_that_there_is_something_to_ask() {
+    let app = common::builder_with_backups().build();
+    fast_ticks(&app).await;
+    let lab = app
+        .rpc(
+            "labs.create",
+            json!({"example": "demo", "first_read": true}),
+        )
+        .await
+        .unwrap();
+    let rows = app.rpc("labs.list", Value::Null).await.unwrap();
+    assert_eq!(rows[0]["example"], "demo");
+    app.rpc("labs.start", json!({"id": lab["id"]}))
+        .await
+        .unwrap();
+    until_rpc(
+        &app,
+        Duration::from_secs(90),
+        "the first reading",
+        "jobs.list",
+        json!({"kind": "labs.first_read"}),
+        |jobs| jobs[0]["state"] == "succeeded",
+    )
+    .await;
+
+    // Where a PC is plugged in follows from two tables: the router's ARP
+    // table has its address, a switch's MAC table the port.
+    let view = get(&app, lab["id"].as_str().unwrap()).await;
+    let pcs: Vec<&Value> = view["snapshot"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| node["kind"] == "pc" || node["kind"] == "laptop")
+        .collect();
+    let read = |kind| collect::latest_all(&app, kind).unwrap();
+    let arp: Vec<ArpEntry> = read(Kind::Arp).iter().flat_map(|r| r.typed()).collect();
+    let macs: Vec<MacEntry> = read(Kind::MacTable)
+        .iter()
+        .flat_map(|r| r.typed())
+        .collect();
+    let found: Vec<&str> = pcs
+        .iter()
+        .filter(|pc| {
+            let address = pc["interfaces"][0]["ip"].as_str().unwrap_or_default();
+            let address = address.split('/').next().unwrap_or_default();
+            arp.iter()
+                .find(|entry| entry.ip == address)
+                .is_some_and(|entry| macs.iter().any(|row| row.mac == entry.mac))
+        })
+        .map(|pc| pc["name"].as_str().unwrap())
+        .collect();
+    assert!(!found.is_empty(), "no PC of the demo network can be found");
+}
+
+#[tokio::test]
+async fn a_lab_nobody_wants_read_is_left_alone() {
+    let app = common::builder_with_backups().build();
+    fast_ticks(&app).await;
+    let id = create(&app, "basic_switching", "Quiet").await;
+    app.rpc("labs.start", json!({ "id": id })).await.unwrap();
+    let jobs = app
+        .rpc("jobs.list", json!({"kind": "labs.first_read"}))
+        .await
+        .unwrap();
+    assert_eq!(jobs, json!([]));
 }

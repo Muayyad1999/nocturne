@@ -209,8 +209,8 @@ fn unread(app: &App, device_id: &str) -> AppResult<Vec<Kind>> {
     let needed = missing.iter().any(|kind| match kind {
         Kind::Interfaces | Kind::Neighbors => true,
         Kind::Vlans => switches(&interfaces),
-        // A hostname is in the configuration too, and routes are only
-        // compared: nobody has to wait for a device that does not answer.
+        // Without facts the device goes by its name here, and routes are only
+        // compared: nobody has to wait for them at a device that is silent.
         _ => false,
     });
     Ok(if needed { missing } else { Vec::new() })

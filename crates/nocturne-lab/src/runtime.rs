@@ -560,7 +560,11 @@ impl Place {
         let mut labs = state.labs.lock();
         if labs.running.len() + labs.loading.len() >= limit {
             return Err(AppError::conflict(format!(
-                "{limit} labs already run at once; stop one before starting `{}`",
+                "{} already, and no more may at once; stop one before starting `{}`",
+                match limit {
+                    1 => "1 lab runs".to_string(),
+                    limit => format!("{limit} labs run"),
+                },
                 record.name()
             )));
         }

@@ -130,14 +130,6 @@ pub(crate) fn node_as_shown(app: &App, lab_id: &str, node: &str) -> AppResult<No
     })
 }
 
-/// Store a new lab, create its devices and announce it.
-fn create_record(app: &App, spec: LabSpec, action: &str) -> AppResult<LabView> {
-    let nodes = words::count(spec.nodes.len(), "node", "nodes");
-    let record = LabRecord::new(spec);
-    let done = format!("Created lab `{}` ({nodes})", record.name());
-    insert_record(app, record, &BTreeMap::new(), action, done)
-}
-
 /// Store a new lab and create its devices, each with the credential
 /// `credentials` holds for its node; `action` and `done` are what the audit
 /// says of it.
@@ -256,6 +248,10 @@ struct CreateParams {
     name: Option<String>,
     /// An id from `labs.examples`; `demo` is the campus.
     example: Option<String>,
+    /// Read and back up its devices once, as soon as it runs for the first
+    /// time: for a lab somebody wants to look around in.
+    #[serde(default)]
+    first_read: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -598,7 +594,12 @@ async fn create(app: &App, params: CreateParams) -> AppResult<LabView> {
     };
     // Refuse a specification the simulator cannot load before it is stored.
     Lab::from_spec(&spec).map_err(model::sim_error)?;
-    create_record(app, spec, "labs.create")
+    let mut record = LabRecord::new(spec);
+    record.example = params.example;
+    record.first_read = params.first_read;
+    let nodes = words::count(record.spec.nodes.len(), "node", "nodes");
+    let done = format!("Created lab `{}` ({nodes})", record.name());
+    insert_record(app, record, &BTreeMap::new(), "labs.create", done)
 }
 
 async fn import(app: &App, params: ImportParams) -> AppResult<LabView> {
@@ -1163,6 +1164,7 @@ pub fn init(builder: &mut AppBuilder) {
                 devices: devices.get(&record.id).copied().unwrap_or(0),
                 links: record.spec.links.len(),
                 running: runtime::running(&app, &record.id).is_some(),
+                example: record.example,
                 id: record.id,
                 name: record.spec.name,
                 description: record.spec.description,

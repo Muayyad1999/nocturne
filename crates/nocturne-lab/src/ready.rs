@@ -171,11 +171,14 @@ async fn read_one(app: &App, lab_id: &str, target: Target) -> Reading {
     match snapshot {
         Ok(snapshot) => {
             // A kind the device has no command for is no failure: it has
-            // nothing of the sort.
+            // nothing of the sort. Nor is one that was read all but a detail
+            // the simulated device does not print.
             reading.problems = snapshot
                 .problems
                 .iter()
-                .filter(|problem| problem.code != ProblemCode::Unsupported)
+                .filter(|problem| {
+                    problem.code != ProblemCode::Unsupported && !snapshot.has(problem.kind)
+                })
                 .map(|problem| format!("{}: {}", problem.kind, problem.message))
                 .collect();
         }

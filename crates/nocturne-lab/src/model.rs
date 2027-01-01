@@ -71,6 +71,10 @@ pub struct LabRecord {
     /// the lab is redacted with them too (`redact.rs`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub source_profiles: Vec<String>,
+    /// Which of the simulator's teaching labs it was made from, by the id
+    /// `labs.examples` lists it with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub example: Option<String>,
     /// Node name → the real device it is a copy of (`labs.twin`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub copies: BTreeMap<String, CopyOf>,
@@ -78,8 +82,8 @@ pub struct LabRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login: Option<LabLogin>,
     /// Its devices are read and backed up once when the lab starts next: a
-    /// copied or a designed network is there to be worked with, and nothing
-    /// has been read from it yet.
+    /// copied, a designed or the demo network is there to be worked with, and
+    /// nothing has been read from it yet.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub first_read: bool,
 }
@@ -143,6 +147,9 @@ pub struct LabSummary {
     pub links: usize,
     pub running: bool,
     pub updated_at: i64,
+    /// The teaching lab it was made from; what a person has changed in it
+    /// since is not said here.
+    pub example: Option<String>,
 }
 
 /// Everything the lab screen needs about one lab.

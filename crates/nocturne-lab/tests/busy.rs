@@ -542,7 +542,11 @@ async fn a_lab_being_started_counts_against_the_limit() {
         other.result
     );
     assert_eq!(refused[0].code, "conflict", "{:?}", refused[0]);
-    assert!(refused[0].message.contains("1 labs"), "{:?}", refused[0]);
+    assert!(
+        refused[0].message.contains("1 lab runs"),
+        "{:?}",
+        refused[0]
+    );
     let list = app.rpc("labs.list", Value::Null).await.unwrap();
     assert_eq!(
         list.as_array()
