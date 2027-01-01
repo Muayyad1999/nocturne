@@ -14,6 +14,7 @@ import type { RpcError } from '@/api/errors';
 import { invalidateMethods, useHasMethod, useRpc } from '@/api/hooks';
 import type { Applied, Ref, SecretName, SecretSetParams, ShownSecret } from '@/api/types/places/door';
 import type { Rows } from '@/api/types/places/tree';
+import { sayNotConnected } from '@/app/wayBackIn';
 import { Button, IconButton } from '@/design/Button';
 import { Checkbox } from '@/design/Checkbox';
 import { confirm, Dialog } from '@/design/Dialog';
@@ -93,7 +94,7 @@ export function SecretsCard({ of, name, locked = false }: SecretsCardProps) {
       const { text } = await fetchText(one);
       if (alive.current) setShown({ key: keyOf(one), text, until: Date.now() + SHOWN_MS });
     } catch (error) {
-      toast.error(`${one.name} is not shown`, { description: (error as RpcError).message });
+      sayNotConnected(`${one.name} is not shown`, error as RpcError);
     }
   };
   const copy = async (one: SecretName) => {
@@ -102,7 +103,7 @@ export function SecretsCard({ of, name, locked = false }: SecretsCardProps) {
       if (await copyText(text)) toast.success(`${one.name} is copied`);
       else toast.error(`${one.name} is not copied`, { description: 'This window may not write to the clipboard.' });
     } catch (error) {
-      toast.error(`${one.name} is not copied`, { description: (error as RpcError).message });
+      sayNotConnected(`${one.name} is not copied`, error as RpcError);
     }
   };
   const remove = async (one: SecretName) => {
@@ -223,7 +224,7 @@ function useWriteSecret(of: Ref, owner: string) {
       await invalidateMethods(queryClient, ['places.']);
       return true;
     } catch (error) {
-      toast.error(`${secret.name ?? 'It'} is not saved`, { description: (error as RpcError).message });
+      sayNotConnected(`${secret.name ?? 'It'} is not saved`, error as RpcError);
       return false;
     }
   };

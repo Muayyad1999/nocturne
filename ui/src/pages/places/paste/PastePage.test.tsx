@@ -171,6 +171,24 @@ describe('a pasted list', () => {
     expect(document.body.textContent).toContain('the vault is locked');
   });
 
+  it('says why a list is gone in which a text was that had to be forgotten, and takes another', async () => {
+    await open();
+    await readIt();
+    const why = 'This list had a text in it that has been forgotten since, so the list was let go. Paste it again without that text.';
+    read = () => {
+      throw new RpcError('conflict', why);
+    };
+    press(at(2, -1), 'Delete');
+    await calm();
+    expect(document.body.textContent).toContain(why);
+    expect(document.body.textContent).not.toContain('kept for an hour');
+    // What was in it is not on the page either.
+    expect(document.querySelector('[role="grid"]')).toBeNull();
+    click(byName('button', 'Paste it again'));
+    await calm();
+    expect(field().value).toBe('');
+  });
+
   it('can be written as soon as the vault is unlocked, wherever that was done', async () => {
     list = listOfSwitches({ vault_locked: true });
     await open();

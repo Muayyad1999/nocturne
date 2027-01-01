@@ -35,7 +35,10 @@ export interface Reading {
   view: View;
   busy: boolean;
   error: RpcError | null;
-  /** It waited for more than an hour, or was pushed out by newer ones. */
+  /**
+   * It waited for more than an hour, was pushed out by newer ones, or was let
+   * go because a text in it was forgotten; then `error` says so.
+   */
   isGone: boolean;
   begin: (source: Source, said?: ReadChoices) => Promise<PlacesReading | null>;
   resume: (id: string) => Promise<PlacesReading | null>;
@@ -106,7 +109,7 @@ export function useReading(): Reading {
         if (age.current !== mine) return null;
         const failed = toRpcError(thrown);
         setError(failed);
-        setGone(failed.code === 'not_found' && params.id !== undefined);
+        setGone((failed.code === 'not_found' || failed.code === 'conflict') && params.id !== undefined);
         return null;
       }
     });

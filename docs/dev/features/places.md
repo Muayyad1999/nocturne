@@ -271,7 +271,9 @@ meanwhile, the list is read again and nothing is written until one has looked at
 cannot be put right here. A long list comes in parts of 500 rows, and a question
 leads to its row in whatever part that is. Once it is written, the page follows an
 Undo, wherever somebody made it; before that it is not read again while somebody
-looks at it. A vault that is unlocked elsewhere is noticed.
+looks at it. A vault that is unlocked elsewhere is noticed, and
+the page itself asks for the master password. A list that went because a text in it
+was forgotten says so and takes another; the page keeps nothing of it.
 
 **On other screens** (`ui/src/pages/places/at`, one line in each of theirs; nothing
 at all in a build without `places.of`):

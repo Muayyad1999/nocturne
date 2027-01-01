@@ -16,6 +16,7 @@ import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
 import { Panel } from '@/design/Panel';
 import { Skeleton } from '@/design/Skeleton';
 import { toast } from '@/design/Toast';
+import { plural } from '@/lib/format';
 import { useVerbs } from '../keys/verbs';
 import { ContactDialog } from '../people/ContactDialog';
 import { askPlace } from '../place/usePlaceActions';
@@ -221,7 +222,9 @@ export function ForgetButton({ of, what, name }: { of: Ref; what: ForgetParams['
     try {
       const done = await rpc<Forgotten>('places.forget', { ref: of, what });
       toast.success(`Forgotten: ${label} of ${apart(name)}`, {
-        description: [`“${done.instead}” stands there now.`, ...(done.kept_in?.length ? [`It still stands in ${listed(done.kept_in)}.`] : [])].join(' '),
+        description: [`“${done.instead}” stands there now.`,
+          ...(done.lists ? [`${plural(done.lists, 'pasted list')} that waited had it and ${done.lists === 1 ? 'is' : 'are'} gone: paste ${done.lists === 1 ? 'it' : 'them'} again without it.`] : []),
+          ...(done.kept_in?.length ? [`It still stands in ${listed(done.kept_in)}.`] : [])].join(' '),
       });
     } catch (error) {
       toast.error('Not forgotten', { description: toRpcError(error).message });

@@ -2,7 +2,9 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RpcError } from '@/api/errors';
 import { createQueryClient } from '@/api/queryClient';
+import { useVaultGate } from '@/app/VaultGate/gate';
 import { steps, useSteps } from '../door/steps';
 import { byName, click, mount, settle, type, unmount } from '../shared/testingDom';
 import { SecretsCard } from './SecretsCard';
@@ -51,6 +53,18 @@ async function show() {
   // `settle` waits by the clock, which stands still in the first test.
   await act(async () => void (await new Promise((done) => setImmediate(done))));
 }
+
+it('asks for the master password where the vault is locked, and does not only say so', async () => {
+  useVaultGate.setState({ sought: false });
+  await open();
+  const answer = backend.rpc.getMockImplementation();
+  backend.rpc.mockImplementation(async (method, params) => {
+    if (method === 'places.secret.show') throw new RpcError('conflict', 'The vault is locked.', { reason: 'vault_locked' });
+    return answer?.(method, params);
+  });
+  await show();
+  expect(useVaultGate.getState().sought).toBe(true);
+});
 
 describe('taking back after a code', () => {
   const write = async (open: string, save: string) => {

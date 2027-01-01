@@ -7,6 +7,7 @@ import { rpc } from '@/api/client';
 import { toRpcError } from '@/api/errors';
 import type { GearKind } from '@/api/types/places/door';
 import type { PlacesReading, ReadAbout, ReadChoices, ReadRest, RowStatus, Separator } from '@/api/types/places/read';
+import { openVaultGate } from '@/app/VaultGate';
 import { Button } from '@/design/Button';
 import { Field } from '@/design/Field';
 import { Select } from '@/design/Select';
@@ -127,8 +128,10 @@ export function Preview({ list, places, writing, isOvertaken, onWrite, onOther }
       )}
       {reading.vault_locked && (
         <p role="alert" className={styles.wrong}>
-          This list has codes or passwords for the vault, and the vault is locked. <Link to="/settings/security">Unlock it</Link>,
-          or leave those columns out.
+          This list has codes or passwords for the vault, and the vault is locked. Unlock it, or leave those columns out.{' '}
+          <Button size="sm" onClick={openVaultGate}>
+            Unlock…
+          </Button>
         </p>
       )}
 

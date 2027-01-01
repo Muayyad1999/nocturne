@@ -9,6 +9,7 @@
 import { Hourglass } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
+import type { RpcError } from '@/api/errors';
 import { useEvent } from '@/api/hooks';
 import { usePageHeader } from '@/app/Header';
 import { Page } from '@/app/Page';
@@ -113,16 +114,7 @@ export function PastePage() {
       <Page>
         {reading ? (
           list.isGone ? (
-            <EmptyState
-              icon={Hourglass}
-              title="This list does not wait any more"
-              description="A list is kept for an hour, and only in memory: it may have had passwords in it. Nothing of it was written since. Paste it once more."
-              action={
-                <Button variant="primary" onClick={other}>
-                  Paste it again
-                </Button>
-              }
-            />
+            <Gone error={list.error} hadRows onOther={other} />
           ) : (
             <Preview
               list={{ ...list, reading }}
@@ -139,16 +131,7 @@ export function PastePage() {
             <Skeleton height={240} />
           </div>
         ) : wanted !== null && list.isGone ? (
-          <EmptyState
-            icon={Hourglass}
-            title="This list does not wait any more"
-            description="A list is kept for an hour, and only in memory: it may have had passwords in it. Paste it once more."
-            action={
-              <Button variant="primary" onClick={other}>
-                Paste it again
-              </Button>
-            }
-          />
+          <Gone error={list.error} onOther={other} />
         ) : wanted !== null && list.error ? (
           <ErrorState title="The list could not be read" error={list.error} onRetry={() => void resume(wanted)} />
         ) : (
@@ -163,5 +146,25 @@ export function PastePage() {
         )}
       </Page>
     </>
+  );
+}
+
+function Gone({ error, hadRows, onOther }: { error: RpcError | null; hadRows?: boolean; onOther: () => void }) {
+  return (
+    <EmptyState
+      icon={Hourglass}
+      title="This list does not wait any more"
+      description={
+        // A text in it was forgotten: the engine says what to leave out, and never the text.
+        error?.code === 'conflict'
+          ? error.message
+          : `A list is kept for an hour, and only in memory: it may have had passwords in it.${hadRows ? ' Nothing of it was written since.' : ''} Paste it once more.`
+      }
+      action={
+        <Button variant="primary" onClick={onOther}>
+          Paste it again
+        </Button>
+      }
+    />
   );
 }
