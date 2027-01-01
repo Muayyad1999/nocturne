@@ -1,0 +1,9 @@
+[
+ {
+  "name": "a decision before the first scan takes nothing over",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "    take_over_now(app)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-insights --test alerts"
+ }
+]
