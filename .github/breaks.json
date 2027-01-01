@@ -1,0 +1,156 @@
+[
+ {
+  "name": "names: the interface the device has is not looked for",
+  "file": "crates/nocturne-changes/src/names.rs",
+  "old": "        if let Some(found) = self.interfaces.get(&ifname::key(name)) {",
+  "new": "        if let Some(found) = self.interfaces.get(name) {",
+  "test": "cargo test -p nocturne-changes --test names -- a_port_named_the_short_way the_management_interface"
+ },
+ {
+  "name": "names: a name in a line is sent as it was typed",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "            .map(|line| self.device.names.line(line))",
+  "new": "            .map(|line| Ok::<String, String>(line.clone()))",
+  "test": "cargo test -p nocturne-changes --test names -- a_port_named_in_a_line"
+ },
+ {
+  "name": "names: a description is read for ports",
+  "file": "crates/nocturne-drivers/src/ifname.rs",
+  "old": "        if TEXT_AFTER.contains(&word.to_ascii_lowercase().as_str()) {",
+  "new": "        if false && TEXT_AFTER.contains(&word.to_ascii_lowercase().as_str()) {",
+  "test": "cargo test -p nocturne-drivers --lib -- ifname && cargo test -p nocturne-changes --lib -- names typed"
+ },
+ {
+  "name": "plan: a port that is not there is not said",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "    doubts.extend(names.doubts(&commands));",
+  "new": "    let _ = names.doubts(&commands);",
+  "test": "cargo test -p nocturne-changes --test names -- a_port_the_device_does_not_have"
+ },
+ {
+  "name": "risk: a doubt does not raise the risk",
+  "file": "crates/nocturne-changes/src/risk.rs",
+  "old": "    if !inputs.doubts.is_empty() {",
+  "new": "    if false && !inputs.doubts.is_empty() {",
+  "test": "cargo test -p nocturne-changes --test names -- a_port_the_device_does_not_have"
+ },
+ {
+  "name": "plan: a doubt arms no dead-man switch",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "    let wants_one = left.is_some() || !doubts.is_empty();",
+  "new": "    let wants_one = left.is_some();",
+  "test": "cargo test -p nocturne-changes --test names -- a_port_the_device_does_not_have"
+ },
+ {
+  "name": "range: only the first port gets the lines",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "                self.out.commands.extend(body.iter().cloned());\n            }",
+  "new": "                self.out.commands.extend(body.iter().cloned());\n                break;\n            }",
+  "test": "cargo test -p nocturne-changes --test names -- a_range_is_a_section"
+ },
+ {
+  "name": "range: a port that is not there is taken",
+  "file": "crates/nocturne-changes/src/names.rs",
+  "old": "            let to = if there { &mut names } else { &mut missing };",
+  "new": "            let to = if there || true { &mut names } else { &mut missing };",
+  "test": "cargo test -p nocturne-changes --test names -- a_range_is_a_section"
+ },
+ {
+  "name": "short words: the first line ends it",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "    reader.set_apart();\n    let Reader { out, refused, .. } = reader;",
+  "new": "    reader.set_apart();\n    reader.refused.truncate(1);\n    let Reader { out, refused, .. } = reader;",
+  "test": "cargo test -p nocturne-changes --test names -- every_short_word"
+ },
+ {
+  "name": "short words: a hidden value is quoted",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "        let (given, full) = self.quotable(line, &read.text);",
+  "new": "        let (given, full) = (line.to_string(), read.text.clone());",
+  "test": "cargo test -p nocturne-changes --test names -- every_short_word"
+ },
+ {
+  "name": "way back: the plan's own is sent whatever the device holds",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    compare::differences(&predicted, &ConfigTree::parse(now, syntax)).is_empty()\n}",
+  "new": "    compare::differences(&predicted, &ConfigTree::parse(now, syntax)).is_empty() || true\n}",
+  "test": "cargo test -p nocturne-changes --test names -- where_the_device_holds_something_else"
+ },
+ {
+  "name": "way back: a port is reset instead of emptied",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "        let to = names::with_the_ports_of(&predicted_tree, &base_render);",
+  "new": "        let to = base_render.clone();",
+  "test": "cargo test -p nocturne-changes --test names -- a_port_the_device_does_not_have"
+ },
+ {
+  "name": "exact: a port that is not printed is reset",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "            if *exact && !platform.profile.config.lists_every_port {",
+  "new": "            if false && *exact && !platform.profile.config.lists_every_port {",
+  "test": "cargo test -p nocturne-changes --test names -- a_port_a_configuration_does_not_name"
+ },
+ {
+  "name": "sections: another number of the same process",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "            self.device.sections.header(path, &ifname::tidy(line))?\n",
+  "new": "            vec![ifname::tidy(line)]\n",
+  "test": "cargo test -p nocturne-changes --test names -- a_section_typed_in_other_words"
+ },
+ {
+  "name": "sections: leading noughts count (property)",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "            self.device.sections.header(path, &ifname::tidy(line))?\n",
+  "new": "            vec![ifname::tidy(line)]\n",
+  "test": "cargo test -p nocturne-changes --test property -- a_change_is_the_same"
+ },
+ {
+  "name": "check: a port by its text",
+  "file": "crates/nocturne-changes/src/compare.rs",
+  "old": "    match ifname::line_key(text).or_else(|| sections::family(text)) {",
+  "new": "    match sections::family(text) {",
+  "test": "cargo test -p nocturne-changes --lib -- compare"
+ },
+ {
+  "name": "check: a bare port is a difference",
+  "file": "crates/nocturne-changes/src/compare.rs",
+  "old": "        .filter(|(key, line)| !line.empty_port && !other.contains_key(*key))",
+  "new": "        .filter(|(key, _)| !other.contains_key(*key))",
+  "test": "cargo test -p nocturne-changes --lib -- compare"
+ },
+ {
+  "name": "blanks: a header with two is none (property)",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "            reader.read(index, &ifname::tidy(line));",
+  "new": "            reader.read(index, line);",
+  "test": "cargo test -p nocturne-changes --test property -- a_change_is_the_same"
+ },
+ {
+  "name": "names: a port typed in capitals in a line is refused (property)",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "                if is_name {\n                    continue;",
+  "new": "                if false && is_name {\n                    continue;",
+  "test": "cargo test -p nocturne-changes --test property -- a_change_is_the_same"
+ },
+ {
+  "name": "written: nothing is said of what is sent otherwise",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "        if !self.out.written.contains(&written) {",
+  "new": "        if false && !self.out.written.contains(&written) {",
+  "test": "cargo test -p nocturne-changes --test names -- a_range_is_a_section a_port_named_in_a_line"
+ },
+ {
+  "name": "redact: a view shows the written lines whole",
+  "file": "crates/nocturne-changes/src/redact.rs",
+  "old": "            *given = self.text(given);\n",
+  "new": "            let _ = given;\n",
+  "test": "cargo test -p nocturne-changes --lib -- what_a_line_was_given_as"
+ },
+ {
+  "name": "range: a kind in two words is a keyword cut short",
+  "file": "crates/nocturne-changes/src/abbrev.rs",
+  "old": "usize::from(words.get(at + 1) == Some(&\"range\"))",
+  "new": "0",
+  "test": "cargo test -p nocturne-changes --test names -- a_range_is_a_section"
+ }
+]
