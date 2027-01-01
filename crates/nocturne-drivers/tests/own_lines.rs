@@ -53,6 +53,36 @@ fn an_ordinary_type_is_taken_as_it_is() {
     load(TYPE).unwrap();
 }
 
+/// An answer and the key of a pager are typed at whatever looks like a question.
+#[test]
+fn an_answer_is_no_command() {
+    let answers =
+        |answer: &str| format!("enable: {{}}\n  answers: [{{prompt: 'x', answer: {answer}}}]");
+    refused(
+        "enable: {}",
+        &answers("reload"),
+        &["cli.answers[0]", "`reload`"],
+    );
+    refused(
+        "enable: {}",
+        &answers("\"yes\\nno shutdown\""),
+        &["cli.answers[0]", "line break"],
+    );
+    refused(
+        "enable: {}",
+        "enable: {}\n  pager: {pattern: '--More--', key: 'reload'}",
+        &["cli.pager.key", "`reload`"],
+    );
+    refused(
+        "syntax: ios",
+        "syntax: ios\n  answers: [{prompt: 'x', answer: 'erase flash:'}]",
+        &["config.answers[0]", "`erase flash:`"],
+    );
+    for harmless in ["'yes'", "''", "\"y\\n\"", "'no'"] {
+        load(&TYPE.replacen("enable: {}", &answers(harmless), 1)).expect(harmless);
+    }
+}
+
 /// One place after the other, each with a command that takes something away.
 #[test]
 fn a_type_sends_nothing_by_itself_that_its_place_is_not_for() {

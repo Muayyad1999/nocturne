@@ -13,7 +13,7 @@ use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::policy::{CommandClass, Policy};
-use crate::profile::Profile;
+use crate::profile::{Answer, Profile};
 
 #[derive(Deserialize)]
 struct Written {
@@ -77,7 +77,7 @@ pub fn reads_apart(mine: &Policy, other: &Policy) -> ReadsApart {
 
 /// Everything a type sends that it should not, and every read-only pattern that
 /// takes more than a read.
-pub(crate) fn check(profile: &Profile, policy: &Policy, problems: &mut Vec<String>) {
+pub(crate) fn check<'a>(profile: &'a Profile, policy: &Policy, problems: &mut Vec<String>) {
     let cli = &profile.cli;
     let config = &profile.config;
     let enable = cli.enable.iter().map(|enable| &enable.command);
@@ -124,6 +124,22 @@ pub(crate) fn check(profile: &Profile, policy: &Policy, problems: &mut Vec<Strin
             commands.iter(),
         );
     }
+    let answers = |place: &'static str, answers: &'a [Answer]| {
+        answers
+            .iter()
+            .enumerate()
+            .map(move |(index, answer)| (format!("{place}[{index}]"), answer.answer.as_str()))
+    };
+    let key = cli.pager.iter().map(|pager| {
+        let key = pager.key.as_str();
+        ("cli.pager.key".to_string(), key)
+    });
+    for (place, text) in answers("cli.answers", &cli.answers)
+        .chain(answers("config.answers", &config.answers))
+        .chain(key)
+    {
+        typed_by_itself(policy, problems, &place, text);
+    }
     let configuration = [
         ("config.running", Some(&config.running)),
         ("config.startup", config.startup.as_ref()),
@@ -151,6 +167,30 @@ pub(crate) fn check(profile: &Profile, policy: &Policy, problems: &mut Vec<Strin
         }
     }
     check_patterns(profile, policy, problems);
+}
+
+/// An answer is typed without anybody seeing it, at a question that a pattern
+/// found. `yes` is on no list of commands, so only what no answer is can be
+/// told: a second line, and a command that takes the device down when the
+/// question was none.
+fn typed_by_itself(policy: &Policy, problems: &mut Vec<String>, place: &str, text: &str) {
+    if text.trim().contains(['\n', '\r']) {
+        problems.push(format!(
+            "{place}: `{}` holds a line break, so what follows it would be a command of its own \
+             that nobody sees; write the answer alone",
+            text.trim().escape_debug()
+        ));
+        return;
+    }
+    let verdict = policy.classify(text);
+    if verdict.class > CommandClass::Change {
+        problems.push(format!(
+            "{place}: `{}` is typed without anybody seeing it first, and {}; write the answer \
+             the device waits for",
+            text.trim(),
+            verdict.reason
+        ));
+    }
 }
 
 fn sent<'a>(

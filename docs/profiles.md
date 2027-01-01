@@ -436,8 +436,10 @@ it before it is sent. Each line of `init`, `exit`, `enable.command` and of
 `config.enter`, `exit`, `commit`, `abort`, `save` and `guard` has to be one of
 the commands that place is for (they are listed in `profile_lines.yaml` of
 `nocturne-drivers`) or a read under the type's own policy. `config.running` and
-`config.startup` have to be reads. Anything else is an error that names the line,
-and the type is not used.
+`config.startup` have to be reads. An answer (`answers`) and the key of the pager
+are typed at whatever looks like the question, so none may hold a line break or be
+a command on `dangerous` or `disruptive`. Anything else is an error that names the
+line, and the type is not used.
 
 ### `config`
 
