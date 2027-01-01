@@ -1077,9 +1077,17 @@ const MASK: &str = "********";
 /// Asked about the message they would find our own words: "the `key=value`
 /// form" holds a RouterOS key.
 struct Secrets {
-    /// What to look for, and how many bytes of it stay: the key a value stands
-    /// behind.
-    spelled: Vec<(String, usize)>,
+    /// In the order of their text, each once.
+    spelled: Vec<Spelled>,
+}
+
+/// One text to look for.
+struct Spelled {
+    said: String,
+    /// How many bytes of it stay: the key a value stands behind.
+    stays: usize,
+    /// The place of the longest other one that this one begins with.
+    begins_with: Option<usize>,
 }
 
 impl Secrets {
@@ -1146,7 +1154,29 @@ impl Secrets {
             said.truncate(beginning(said, MESSAGE_LIMIT).len());
         }
         spelled.sort();
-        spelled.dedup();
+        // The first of two has less that stays.
+        spelled.dedup_by(|next, last| next.0 == last.0);
+        let mut places = Vec::with_capacity(spelled.len());
+        let mut open: Vec<usize> = Vec::new();
+        for (at, (said, _)) in spelled.iter().enumerate() {
+            while open
+                .last()
+                .is_some_and(|last| !said.starts_with(&spelled[*last].0))
+            {
+                open.pop();
+            }
+            places.push(open.last().copied());
+            open.push(at);
+        }
+        let spelled = spelled
+            .into_iter()
+            .zip(places)
+            .map(|((said, stays), begins_with)| Spelled {
+                said,
+                stays,
+                begins_with,
+            })
+            .collect();
         Secrets { spelled }
     }
 
@@ -1156,21 +1186,36 @@ impl Secrets {
     ///
     /// The secrets are looked for before the cut: with half of it gone, one
     /// would not be known for what it is. But no further than one that begins
-    /// before the cut can reach: a device can print a hundred thousand of them
-    /// and a line of many megabytes, and each would be looked for in all of it.
+    /// before the cut can reach, and not one after the other: a device can print
+    /// a hundred thousand of them, a line of many megabytes, and a refusal for
+    /// each of a thousand radios.
     fn hide(&self, message: &str) -> String {
         let cut = beginning(message, MESSAGE_LIMIT).len();
         let reach = beginning(message, 2 * MESSAGE_LIMIT);
-        let mut secret: Vec<Range<usize>> = self
-            .spelled
-            .iter()
-            .flat_map(|(said, stays)| {
-                reach
-                    .match_indices(said.as_str())
-                    .map(move |(at, found)| at + stays..at + found.len())
-            })
-            .filter(|at| at.start < at.end.min(cut))
-            .collect();
+        let mut secret: Vec<Range<usize>> = Vec::new();
+        for (at, _) in reach.char_indices().take_while(|(at, _)| *at < cut) {
+            let rest = &reach[at..];
+            // Whatever the rest of the message begins with sorts before it, and
+            // the last one that does so begins with all the others: the longest
+            // is that one, or what it begins with.
+            let before = self.spelled.partition_point(|one| *one.said <= *rest);
+            let mut next = before.checked_sub(1);
+            while let Some(one) = next.map(|place| &self.spelled[place]) {
+                if rest.starts_with(&one.said) {
+                    let range = at + one.stays..at + one.said.len();
+                    // Each further one is shorter: it only matters where it
+                    // leaves less of the key.
+                    if range.start < range.end.min(cut)
+                        && secret
+                            .last()
+                            .is_none_or(|last| range.start < last.start || last.end < range.end)
+                    {
+                        secret.push(range);
+                    }
+                }
+                next = one.begins_with;
+            }
+        }
         secret.sort_by_key(|at| at.start);
         let mut shown = String::with_capacity(cut);
         let mut from = 0;
@@ -3093,6 +3138,12 @@ collect:
                 "a table of ab1cd",
                 "a table of ********",
             ),
+            // However the device ends its lines.
+            (
+                "one line\r\nab1cd is the key\r\nanother",
+                "a table of ab1cd",
+                "a table of ********",
+            ),
             // Nor by what is left of one when its escapes are read.
             (
                 r#"0 passphrase="\"ab""#,
@@ -3104,6 +3155,18 @@ collect:
                 "0 key=horse-battery\n1 key=battery-staple",
                 "in horse-battery-staple",
                 "in ********",
+            ),
+            // One that begins like another, where only the shorter stands.
+            (
+                "0 key=horse\n1 key=horse-battery-staple",
+                "in horse-battery/2 and horse-battery-staple",
+                "in ********-battery/2 and ********",
+            ),
+            // One that runs into itself.
+            (
+                "0 key=coco",
+                "in cocococo and cococo",
+                "in ******** and ********",
             ),
             // Our own words look like a secret here, and are none.
             (

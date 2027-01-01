@@ -35,7 +35,7 @@ pub struct Recorded { /* command → output; unknown command → DriverError::Re
 impl Recorded {
     pub fn new() -> Recorded;
     pub fn with(self, command: &str, output: &str) -> Recorded;
-    /// The device refuses `command`, with this line.
+    /// The device refuses `command`, with this line and what it says after it.
     pub fn refusing(self, command: &str, error: &str) -> Recorded;
     pub fn commands_run(&self) -> &[String];
 }
@@ -144,14 +144,16 @@ Semantics (write them into the module docs and `docs/profiles.md`):
     run before the other steps of the kind, in their order, and a kind that has
     a `per: row` step is collected after the kinds that have none: a radio that
     does not answer costs the session, and must not cost a table.
-  * *Absent is empty.* `absent` on a listing step holds patterns for the
-    answers that mean the device has no such stack: zero rows, read, no
-    problem. The answer is the line the device refused the command with
-    (`cli.errors`), or a whole output of one line in which the parser and `map`
-    find nothing. Each pattern must hold the stack's word, as a word of its own,
-    and so must the command; what the pattern matched must hold it again when
-    the answer comes, because a device gives the same answer to any wrong word
-    and a mistyped sub-command is a failure.
+  * *Absent is empty.* `absent` on a listing step holds patterns for the answers
+    that mean the device has no such stack: zero rows, read, no problem. The
+    answer is the line the device refused the command with (`cli.errors`) when
+    nothing comes after it, or a whole output of one line in which the parser
+    and `map` find nothing; log lines echoed into either do not count. A listing
+    that goes on after such a line has it in a comment, and has failed: nobody
+    read it. Each pattern must hold the stack's word, as a word of its own, and
+    so must the command; what the pattern matched must hold it again when the
+    answer comes, because a device gives the same answer to any wrong word and a
+    mistyped sub-command is a failure.
   * *Anything else is a failure, and fails the kind.* When a listing fails (a
     timeout, "not enough permissions"), nothing is stored whatever the other
     stacks gave, and `optional` changes nothing: a table without that stack
@@ -174,10 +176,10 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   command sent has a `StepReport` of its own; a step with no radio to run for
   is reported once, `ok` and `skipped`.
   * A radio that is there has something to say. When its answer gives none of
-    the step's fields, the `Partial` problem of steps that added nothing names
-    the command: nothing else would tell the gap from a figure the platform
-    does not have. Not so when the step is `optional`, or when `when` left the
-    row out.
+    the step's fields (without a `map`, no field of the model), the `Partial`
+    problem of steps that added nothing names the command: nothing else would
+    tell the gap from a figure the platform does not have. Not so when the step
+    is `optional`, or when `when` left the row out.
   * A step is run for the first 1 000 radios it is for. How many commands a
     device is sent must not be for the device to say. A `Partial` problem says
     how many there were.
@@ -216,11 +218,12 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   escapes read, inside JSON. The patterns are asked about the output and not
   about the message, whose own words they would hide ("the `key=value` form").
   They are asked about a whole output at once, in multi-line mode: `^` and `$`
-  are the ends of any of its lines.
-  A value under four characters, a number under six digits and a value that is
-  part of one of the profile's own commands is hidden only where it stands
-  behind its key, as the device printed it. `map_output` does the same for the
-  error it returns.
+  are the ends of any of its lines. Where two patterns find more and less of one
+  secret, each is hidden, and so is a value without the `"`, `;` or `,` that
+  `\S+` took along: the message may quote any of them. A value under four
+  characters, a number under six digits and a value that is part of one of the
+  profile's own commands is hidden only where it stands behind its key, as the
+  device printed it. `map_output` does the same for the error it returns.
 * Interface names are canonicalised (`ifname::long`) in every model field
   that holds one (`Interface.name`, `Interface.parent`, `Interface.members`,
   `Neighbor.local_interface`, `MacEntry.interface`, `MacEntry.bridge`,
