@@ -61,7 +61,7 @@ struct Holder { mac?, vendor?, private_mac, shared_by?, name?, name_from?: inven
 struct Taken { why: hsrp|vrrp|glbp|anycast|dhcp_gateway|shut_interface|nat_pool|static_nat|planned_gateway,
     first, last, device_id?, device?, interface?, group?, pool?, read_at?, says }
 struct NotRead { device_id, device, reason }       // whose configuration could not be asked
-struct Conflict { id, kind: duplicate_ip|overlap|outside_any_prefix|gateway_mismatch, subject, detail,
+struct Conflict { id, kind: duplicate_ip|overlap|outside_any_prefix|gateway_mismatch|entered_twice, subject, detail,
     involved: [{kind: record|observation, device_id?, device?, interface?, ip?, cidr?, prefix_id?, mac?,
         collected_at?, holder?: Holder}],
     scope, lab?: LabName, prefix_id?, changes?, last_change_at?,
@@ -71,7 +71,9 @@ struct Vlan { id /* doc id, "" when only observed */, vid: u16, name, site?, des
     prefixes: [{id, cidr}], source, documented, observed, lab?: LabName, created_at, updated_at }
 ```
 
-`scope` is `""` for the real network and `lab:<lab id>` for a lab.
+`scope` is `""` for the real network and `lab:<lab id>` for a lab, by the
+core's one answer to which network a device is in (`Device::network`). A
+simulated device that names no lab is a network of its own.
 
 ## RPC (contract)
 
@@ -205,6 +207,13 @@ VRRP, GLBP) and addresses a configuration shares on purpose are no conflict
 either. An entry that no longer answers counts for as long as the router keeps
 it, by its age where the table prints one.
 
+**A device entered twice** is one holder. Entries of one network that share an
+address and a collected serial number are one device, and its addresses are no
+conflict. The list says that instead (`entered_twice`: the serial number and
+every entry, each a link; one finding a device, no alert). A word or zeros in
+place of a serial number is none. `ipam.reread` asks a device for its serial
+number when nobody has yet.
+
 It is over when the table has shown one holder for the window without a change
 (`detail` says so), or four hours in a table that is rarely read.
 
@@ -220,7 +229,8 @@ then. The dedup key is the conflict's id, `ipam:duplicate_ip:<ip>`, and in a
 lab `ipam:duplicate_ip:lab:<id>:<ip>`; whatever else hears of the same trouble
 — a router's own `%IP-4-DUPADDR` — uses the same key, so that nobody hears it
 twice. The ids of the other kinds: `ipam:overlap:<id>:<id>`,
-`ipam:outside:<scope>:<ip>`, `ipam:gateway:<prefix id>`.
+`ipam:outside:<scope>:<ip>`, `ipam:gateway:<prefix id>`,
+`ipam:entered_twice:<scope>:<serial>`.
 
 **Put aside.** A conflict can be dismissed until a day or for good, with a name
 and a reason. It stays in the list that asks for everything and in the

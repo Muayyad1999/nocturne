@@ -14,6 +14,7 @@
 
 import { CircleCheck, EyeOff, ShieldAlert } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import type { Conflict, ConflictKind, Involved } from '@/api/types/ipam';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
@@ -23,32 +24,43 @@ import { Icon } from '@/design/Icon';
 import { Skeleton } from '@/design/Skeleton';
 import { LabPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
+import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
 import styles from './Conflicts.module.css';
 import { useAllConflicts } from './data';
-import { HolderCard } from './HolderCard';
+import { devicePath, HolderCard } from './HolderCard';
 import { asideText, changesText, splitConflicts } from './put-aside';
 import { labLabel } from './tree';
 import { useNowFor } from './useNowFor';
 
-const KIND_WORDS: Record<ConflictKind, { label: string; about: string }> = {
+const KIND_WORDS: Record<ConflictKind, { label: string; tone: StatusTone; about: string }> = {
   duplicate_ip: {
     label: 'Two holders',
+    tone: 'crit',
     about:
       'One address with two holders at once. One that was handed on is not counted, and neither are the shared addresses of HSRP, VRRP and GLBP.',
   },
   overlap: {
     label: 'Overlapping blocks',
+    tone: 'crit',
     about: 'Two blocks that overlap without either containing the other.',
   },
   outside_any_prefix: {
     label: 'Outside its block',
+    tone: 'crit',
     about: 'A record of an address that sits outside the block it claims, or outside every block on record.',
   },
   gateway_mismatch: {
     label: 'Gateway mismatch',
+    tone: 'crit',
     about:
       'A block documents a gateway that nothing inside it is configured with. Only raised where something in the block really was read.',
+  },
+  entered_twice: {
+    label: 'Entered twice',
+    tone: 'warn',
+    about:
+      'Open both, keep the one whose address, login and history you want, and delete the other on its page.',
   },
 };
 
@@ -104,10 +116,14 @@ function Card({
   const others = conflict.involved.filter((side) => side.holder === undefined);
 
   return (
-    <article className={styles.card} aria-label={`${words.label}: ${conflict.subject}`}>
+    <article
+      className={styles.card}
+      data-tone={words.tone}
+      aria-label={`${words.label}: ${conflict.subject}`}
+    >
       <header className={styles.head}>
         <Icon icon={ShieldAlert} size={14} />
-        <Badge tone="crit" variant="soft">
+        <Badge tone={words.tone} variant="soft">
           {words.label}
         </Badge>
         <span className={styles.subject}>{conflict.subject}</span>
@@ -118,9 +134,12 @@ function Card({
           </>
         )}
         <span className={styles.actions}>
-          <Button size="sm" variant="ghost" onClick={() => onOpenSubject(conflict)}>
-            Look at it
-          </Button>
+          {/* This one is about the inventory: its entries below are what to open. */}
+          {conflict.kind !== 'entered_twice' && (
+            <Button size="sm" variant="ghost" onClick={() => onOpenSubject(conflict)}>
+              Look at it
+            </Button>
+          )}
           <Button size="sm" variant="ghost" icon={EyeOff} onClick={() => onPutAside(conflict)}>
             Put aside…
           </Button>
@@ -175,7 +194,13 @@ function Side({ side }: { side: Involved }) {
       )}
       {side.device && (
         <span className={styles.where}>
-          {side.device}
+          {side.device_id ? (
+            <Link to={devicePath(side.device_id)}>
+              {side.device}
+            </Link>
+          ) : (
+            side.device
+          )}
           {side.interface ? ` (${side.interface})` : ''}
         </span>
       )}
@@ -208,11 +233,12 @@ export function ConflictNote({
   return (
     <section
       className={styles.note}
+      data-tone={KIND_WORDS[conflict.kind].tone}
       data-aside={aside !== undefined || undefined}
       aria-label={KIND_WORDS[conflict.kind].label}
     >
       <p className={styles.detail}>
-        <Badge tone={aside ? 'idle' : 'crit'} variant="soft">
+        <Badge tone={aside ? 'idle' : KIND_WORDS[conflict.kind].tone} variant="soft">
           {KIND_WORDS[conflict.kind].label}
         </Badge>{' '}
         {conflict.detail}
@@ -283,9 +309,11 @@ export function PutAsideList({
               <span className={styles.subject}>{conflict.subject}</span>
               {conflict.lab && <span className={styles.where}>{labLabel(conflict.lab)}</span>}
               <span className={styles.actions}>
-                <Button size="sm" variant="ghost" onClick={() => onOpenSubject(conflict)}>
-                  Look at it
-                </Button>
+                {conflict.kind !== 'entered_twice' && (
+                  <Button size="sm" variant="ghost" onClick={() => onOpenSubject(conflict)}>
+                    Look at it
+                  </Button>
+                )}
                 <Button size="sm" variant="ghost" onClick={() => onTakeUp(conflict)}>
                   Take it up again
                 </Button>

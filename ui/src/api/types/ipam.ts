@@ -69,7 +69,9 @@ export type ConflictKind =
   | 'duplicate_ip'
   | 'overlap'
   | 'outside_any_prefix'
-  | 'gateway_mismatch';
+  | 'gateway_mismatch'
+  /** Entries of the inventory that are one device; its addresses are no conflict. */
+  | 'entered_twice';
 
 /** Settings section `ipam` (`settings.get {section: "ipam"}`). */
 export interface IpamSettings {

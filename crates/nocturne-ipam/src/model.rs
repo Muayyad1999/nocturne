@@ -666,6 +666,9 @@ pub enum ConflictKind {
     OutsideAnyPrefix,
     /// The gateway a prefix documents is not the one configured in it.
     GatewayMismatch,
+    /// Entries of the inventory that are one device. Its addresses are no
+    /// conflict, and this says so where somebody would look for one.
+    EnteredTwice,
 }
 
 /// Something that cannot be true at the same time. A conflict is a finding:

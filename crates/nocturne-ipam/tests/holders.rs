@@ -745,6 +745,70 @@ async fn a_conflict_raises_one_alert_and_clears_it_when_it_is_over() {
 }
 
 #[tokio::test]
+async fn a_device_that_was_entered_twice_is_said_to_be_one_and_raises_no_alert() {
+    let neighbours = Neighbours::default();
+    let mut network = with_neighbours(&neighbours, 0).await;
+    network.add("DS1 by its other address", None).await;
+    for name in ["DS1", "DS1 by its other address"] {
+        network.serial(name, "FOC1234X5YZ");
+        network
+            .configured(
+                name,
+                minutes_ago(10),
+                &[("Vlan10", "10.10.10.2/24"), ("Vlan20", "10.10.20.2/24")],
+            )
+            .await;
+    }
+
+    let found = network.ok("ipam.conflicts", json!({})).await;
+    let found = found.as_array().expect("a list");
+    assert_eq!(found.len(), 1, "one device, one finding: {found:#?}");
+    let finding = &found[0];
+    assert_eq!(finding["kind"], "entered_twice");
+    let detail = finding["detail"].as_str().expect("a text");
+    assert!(
+        detail.contains("are one device") && detail.contains("FOC1234X5YZ"),
+        "{detail}"
+    );
+    let entries: Vec<&Value> = finding["involved"]
+        .as_array()
+        .expect("both")
+        .iter()
+        .map(|side| &side["device_id"])
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            &json!(network.id("DS1")),
+            &json!(network.id("DS1 by its other address"))
+        ],
+        "both can be opened"
+    );
+    // Nor does the address itself claim anything else.
+    let address = network.address("10.10.20.2").await;
+    assert_ne!(address["address"]["status"], "conflict", "{address:#?}");
+    assert_eq!(address["conflicts"][0]["kind"], "entered_twice");
+    assert!(noted(&neighbours.raised).is_empty());
+
+    // A switch that only got the same address is another matter, and the one
+    // that was entered twice is one of two in it.
+    network.add("AS9", None).await;
+    network.serial("AS9", "FOC9999X9YZ");
+    network
+        .configured("AS9", minutes_ago(9), &[("Vlan10", "10.10.10.2/24")])
+        .await;
+    let found = network.ok("ipam.conflicts", json!({})).await;
+    let clash = found
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|row| row["kind"] == "duplicate_ip")
+        .expect("a conflict");
+    assert_eq!(clash["involved"].as_array().map(Vec::len), Some(2));
+    assert_eq!(noted(&neighbours.raised).len(), 1);
+}
+
+#[tokio::test]
 async fn nobody_hears_of_a_conflict_twice_when_insights_has_said_it() {
     let neighbours = Neighbours::default();
     let network = with_neighbours(&neighbours, 0).await;

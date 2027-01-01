@@ -109,6 +109,9 @@ never run at once: the second waits, and then finds the work done.
   the table is read rarely.
 - **What the neighbours remember of a shut interface is nobody.** An ARP entry with the MAC of an
   interface that has been shut down since is marked `left_over`: the table is right about the past.
+- **One serial number is one device.** `conflicts::Same` maps the entries of a device to one of
+  them, and everything that asks "who" goes through it. Only the devices of an address that looks
+  disputed are looked up (`identity::Serials`).
 - **Taken is read from the grammar.** `taken.rs` knows line forms (`standby N ip`, `vrrp N ip`,
   `glbp N ip`, `default-router`, `ip nat pool`, `/interface vrrp` with its address, …) of the two
   configuration grammars a profile can name, and never a make of device. A device without a stored

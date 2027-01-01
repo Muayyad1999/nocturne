@@ -7,7 +7,7 @@
 use nocturne_app::collect::Stored;
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppBuilder};
-use nocturne_drivers::model::Kind;
+use nocturne_drivers::model::{Facts, Kind};
 use serde_json::{Value, json};
 
 pub const MINUTE: i64 = 60_000;
@@ -124,6 +124,17 @@ impl Network {
             unverified: false,
         };
         store.put(&newest, &id, &table).expect("the store");
+    }
+
+    /// What a collection learned about the device itself.
+    pub fn serial(&self, name: &str, serial: &str) {
+        nocturne_app::inventory::update_state(&self.app, &self.id(name), |state| {
+            state.facts = Some(Facts {
+                serial: serial.to_string(),
+                ..Facts::default()
+            });
+        })
+        .expect("the store");
     }
 
     /// The ARP table of a router, read at `at`: `(address, MAC, age)`.

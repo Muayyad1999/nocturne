@@ -263,7 +263,7 @@ pub fn rows_of(
             .iter()
             .filter(|entry| entry.scope == *scope && entry.net.contains_addr(&address));
         let claims = Claims::on(store, scope, &address)?.planned(around);
-        let disputes = conflicts::disputes(store, settings, Span::One(scope, &address))?;
+        let disputes = conflicts::disputes(app, settings, Span::One(scope, &address))?;
         let besides = Besides {
             holders: match disputes.get(scope, ip) {
                 Some(dispute) => conflicts::holders_of(store, dispute)?,
@@ -313,7 +313,7 @@ pub fn in_prefix(
     let scope = entry.scope.as_str();
     let records = db::records_in(store, scope, &entry.net)?;
     let observations = db::observations_in(store, scope, &entry.net)?;
-    let disputes = conflicts::disputes(store, settings, Span::Block(scope, &entry.net))?;
+    let disputes = conflicts::disputes(app, settings, Span::Block(scope, &entry.net))?;
     let floor = prefixes::arp_floor(settings, now_ms());
     // The prefixes inside this one, so that a row's DHCP range and prefix id
     // come from the most specific block without walking the whole tree per

@@ -6,13 +6,13 @@
 //! comes from the switches' MAC tables, which belong to another feature: it is
 //! asked for by name, and where it is absent the answer says so.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::Instant;
 
 use nocturne_app::store::Store;
 use nocturne_app::util::now_ms;
-use nocturne_app::{App, AppResult, collect};
+use nocturne_app::{App, AppResult, collect, inventory};
 use nocturne_drivers::model::Kind;
 use serde::Deserialize;
 use serde_json::json;
@@ -103,6 +103,56 @@ pub fn label(holder: &Holder) -> String {
         },
         (None, None) => "somebody".to_string(),
     }
+}
+
+// ------------------------------------------------------ the serial number
+
+/// The serial numbers devices reported, looked up as they are asked for: only
+/// the few that share an address are ever wanted.
+pub struct Serials<'a> {
+    app: &'a App,
+    known: HashMap<String, Option<String>>,
+}
+
+impl<'a> Serials<'a> {
+    pub fn new(app: &'a App) -> Serials<'a> {
+        Serials {
+            app,
+            known: HashMap::new(),
+        }
+    }
+
+    /// The number of each of these devices that has one.
+    pub fn of<'d>(
+        &mut self,
+        device_ids: impl Iterator<Item = &'d String>,
+    ) -> AppResult<BTreeMap<String, String>> {
+        let mut found = BTreeMap::new();
+        for id in device_ids {
+            let serial = match self.known.get(id) {
+                Some(known) => known.clone(),
+                None => {
+                    let facts = inventory::state_of(self.app, id)?.facts;
+                    let serial = facts.and_then(|facts| serial(&facts.serial));
+                    self.known.insert(id.clone(), serial.clone());
+                    serial
+                }
+            };
+            if let Some(serial) = serial {
+                found.insert(id.clone(), serial);
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// A serial number that tells two devices apart. A machine without one prints
+/// a word or zeros in its place, and every other one like it prints the same.
+fn serial(text: &str) -> Option<String> {
+    let text = text.trim();
+    text.bytes()
+        .any(|byte| (b'1'..=b'9').contains(&byte))
+        .then(|| text.to_ascii_uppercase())
 }
 
 // --------------------------------------------------------------- the port
@@ -263,6 +313,14 @@ mod tests {
     fn a_mac_is_shown_the_way_every_screen_shows_it() {
         assert_eq!(colon("aabbccddeeff"), "aa:bb:cc:dd:ee:ff");
         assert_eq!(colon("aabbcc"), "aabbcc", "too short to be one: as it came");
+    }
+
+    #[test]
+    fn a_word_or_zeros_in_place_of_a_serial_number_is_none() {
+        assert_eq!(serial(" foc1234x5yz ").as_deref(), Some("FOC1234X5YZ"));
+        for none in ["", "  ", "Not Specified", "unknown", "0", "0000000"] {
+            assert_eq!(serial(none), None, "{none:?}");
+        }
     }
 
     #[test]
