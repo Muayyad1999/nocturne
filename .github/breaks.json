@@ -1,0 +1,16 @@
+[
+ {
+  "name": "labs.get never says that a lab is being started",
+  "file": "crates/nocturne-lab/src/api.rs",
+  "old": "starting: running.is_none() && runtime::starting(app, id)",
+  "new": "starting: false && runtime::starting(app, id)",
+  "test": "cargo test -p nocturne-lab --test busy"
+ },
+ {
+  "name": "a device that refused a line shows its own writing all the same",
+  "file": "crates/nocturne-netsim/src/device/ios/boot.rs",
+  "old": "            if node.boot_errors.is_empty() {\n",
+  "new": "            if true {\n",
+  "test": "cargo test -p nocturne-netsim --test tier1_lab"
+ }
+]
