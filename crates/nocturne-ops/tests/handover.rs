@@ -1880,3 +1880,297 @@ async fn planned_work_is_not_called_quiet_when_nobody_could_have_seen_it() {
         handover["unavailable"]
     );
 }
+
+#[tokio::test]
+async fn a_night_has_the_changes_that_a_long_history_pushed_down_the_list() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let one = lab.id("SW1");
+    let now = now_ms();
+    let since = now - HOUR;
+    let before = backup_at(app, &one, "hostname SW1\n", "scheduled", now - 50 * MINUTE);
+    let after = backup_at(
+        app,
+        &one,
+        "hostname SW1\nvlan 20\n",
+        "post-change",
+        now - 10 * MINUTE,
+    );
+    // Drafted weeks ago and applied tonight; six hundred were made since.
+    let old = now - 500 * HOUR;
+    {
+        let fixture = fixture(app);
+        let mut changes = fixture.changes.lock();
+        changes.push(wrote(
+            change(
+                "c-old",
+                "Add VLAN 20",
+                "applied",
+                &one,
+                old,
+                now - 10 * MINUTE,
+            ),
+            before,
+            Some(after),
+        ));
+        for index in 0..600 {
+            let at = old + index * MINUTE;
+            changes.push(change(
+                &format!("c{index}"),
+                "Something else",
+                "applied",
+                "another device",
+                at + 1,
+                at + 2,
+            ));
+        }
+    }
+    let period = json!({"since": since, "until": now});
+    let handover = rpc(app, "handover.generate", period.clone()).await;
+    assert_eq!(handover["changes"]["applied"][0]["id"], "c-old");
+    assert_eq!(handover["changes"]["truncated"], false);
+    let moved = handover["config_changes"].as_array().unwrap();
+    let row = moved
+        .iter()
+        .find(|row| row["version_id"] == json!(after))
+        .unwrap();
+    assert_eq!(row["made_by"]["id"], "c-old", "{row}");
+    assert_eq!(row["unplanned"], false);
+
+    // Past what one handover reads, it says so and accuses nobody.
+    {
+        let fixture = fixture(app);
+        let mut changes = fixture.changes.lock();
+        for index in 0..5_000 {
+            let at = old + HOUR + index * 1_000;
+            changes.push(change(
+                &format!("d{index}"),
+                "Something else",
+                "applied",
+                "another device",
+                at + 1,
+                now - 20 * MINUTE,
+            ));
+        }
+    }
+    let handover = rpc(app, "handover.generate", period).await;
+    assert_eq!(handover["changes"]["truncated"], true);
+    let moved = handover["config_changes"].as_array().unwrap();
+    let row = moved
+        .iter()
+        .find(|row| row["version_id"] == json!(after))
+        .unwrap();
+    assert_eq!(
+        (&row["made_by"], &row["unplanned"], &row["checked"]),
+        (&Value::Null, &json!(false), &json!(false)),
+        "{row}"
+    );
+    assert!(
+        told(&handover, "changes")
+            .iter()
+            .any(|line| line.starts_with("There are more changes than one handover reads")),
+        "{:#?}",
+        told(&handover, "changes")
+    );
+}
+
+#[tokio::test]
+async fn planned_work_whose_window_was_tidied_away_in_the_morning_is_still_told() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let (since, until) = (now - 9 * HOUR, now - HOUR);
+    let (starts_at, ends_at) = (since + HOUR, since + 2 * HOUR);
+    audited(
+        app,
+        since,
+        "maintenance.save",
+        None,
+        "Saved the maintenance window `Fibre cleaning`",
+        json!({"id": "w1", "starts_at": starts_at, "ends_at": ends_at}),
+    );
+    audited(
+        app,
+        until + 10 * MINUTE,
+        "maintenance.delete",
+        None,
+        "Deleted the maintenance window `Fibre cleaning`",
+        json!({"id": "w1"}),
+    );
+    let handover = rpc(
+        app,
+        "handover.generate",
+        json!({"since": since, "until": until}),
+    )
+    .await;
+    let planned = told(&handover, "planned");
+    assert_eq!(planned.len(), 1, "{planned:#?}");
+    assert!(
+        planned[0].starts_with("Fibre cleaning, agreed ")
+            && planned[0].contains(&format!(
+                "It was removed at {}",
+                utc().time(until + 10 * MINUTE)
+            )),
+        "{planned:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_night_nobody_recorded_is_not_a_quiet_night() {
+    let lab = lab(&["SW1", "SW2"], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let since = now - 4 * HOUR;
+    // Watched until an hour before the shift, and then Nocturne was closed.
+    for name in ["SW1", "SW2"] {
+        let id = lab.id(name);
+        backdate(app, &id, since - 10 * HOUR);
+        reachability(app, &id, since - 2 * HOUR, &"1".repeat(60));
+    }
+    let period = json!({"since": since, "until": now});
+    let handover = rpc(app, "handover.generate", period.clone()).await;
+    assert_eq!(
+        (
+            &handover["devices"]["measured"],
+            &handover["devices"]["not_recorded"],
+            &handover["devices"]["without_reachability_samples"],
+        ),
+        (&json!(0), &json!(2), &json!(0)),
+        "{}",
+        handover["devices"]
+    );
+    assert!(told(&handover, "devices").contains(
+        &"Nothing was recorded of 2 devices in this shift, so whether they went down is not known"
+            .to_string()
+    ));
+    assert!(
+        !told(&handover, "nothing")
+            .iter()
+            .any(|line| line.contains("outages")),
+        "{:#?}",
+        told(&handover, "nothing")
+    );
+
+    // One that was observed and stayed up is enough to have looked.
+    reachability(app, &lab.id("SW1"), since, &"1".repeat(239));
+    let handover = rpc(app, "handover.generate", period).await;
+    assert!(
+        told(&handover, "nothing")[0].contains("outages"),
+        "{:#?}",
+        told(&handover, "nothing")
+    );
+    assert!(
+        told(&handover, "devices").contains(
+            &"Nothing was recorded of 1 device in this shift, so whether it went down is not known"
+                .to_string()
+        )
+    );
+}
+
+#[tokio::test]
+async fn alerts_made_quiet_for_weeks_are_one_line_once_and_come_back_when_they_end() {
+    let lab = lab(&["SW1", "SW2", "SW3"], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let since = now - 8 * HOUR;
+    let long = now + 21 * 24 * HOUR;
+    for (index, name) in ["SW1", "SW2", "SW3"].into_iter().enumerate() {
+        let mut quiet = alert(
+            &format!("a{index}"),
+            &lab.id(name),
+            "low",
+            since + index as i64 * MINUTE,
+        );
+        quiet["device"] = json!(name);
+        quiet["rule_name"] = json!("Old firmware");
+        quiet["snoozed_until"] = json!(long);
+        fixture(app).alerts.lock().push(quiet);
+    }
+    let first = rpc(
+        app,
+        "handover.save",
+        json!({"since": since, "until": now - HOUR, "author": "Sara"}),
+    )
+    .await;
+    let taken = told(&first["data"], "taken");
+    assert_eq!(taken.len(), 1, "{taken:#?}");
+    assert!(
+        taken[0].starts_with("Quiet until ")
+            && taken[0].ends_with(": 3 × Old firmware: SW1, SW2 and SW3"),
+        "{taken:#?}"
+    );
+    let line = &section(&first["data"], "taken")[0];
+    assert_eq!(line["more"].as_array().unwrap().len(), 3, "{line}");
+
+    // The next shift has read it.
+    let next = json!({"since": now - HOUR, "until": now});
+    let handover = rpc(app, "handover.generate", next.clone()).await;
+    assert!(
+        told(&handover, "taken").is_empty(),
+        "{:#?}",
+        told(&handover, "taken")
+    );
+    assert!(
+        told(&handover, "known")
+            .iter()
+            .any(|line| line.contains("3 alerts that are quiet")),
+        "{:#?}",
+        told(&handover, "known")
+    );
+
+    // And the night before they come back, it stands there again.
+    let soon = now + 3 * HOUR;
+    for row in fixture(app).alerts.lock().iter_mut() {
+        row["snoozed_until"] = json!(soon);
+    }
+    rpc(
+        app,
+        "handover.save",
+        json!({"since": now - 2 * HOUR, "until": now - HOUR, "author": "Sara"}),
+    )
+    .await;
+    let handover = rpc(app, "handover.generate", next).await;
+    let taken = told(&handover, "taken");
+    assert_eq!(taken.len(), 1, "{taken:#?}");
+    assert!(
+        taken[0].contains("3 × Old firmware"),
+        "the last handover has it too, and they ring in this shift: {taken:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_time_no_shift_ever_had_is_refused_and_breaks_nothing() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    fixture(app).maintenance.lock().push(json!({
+        "id": "w1", "name": "Weekly", "recurring": "weekly", "note": "", "scope": {},
+        "starts_at": now_ms(), "ends_at": now_ms() + HOUR,
+    }));
+    for since in [i64::MIN, i64::MIN + 1, -1] {
+        for params in [
+            json!({"since": since}),
+            json!({"since": since, "until": since + 1}),
+        ] {
+            assert_eq!(
+                refused(app, "handover.generate", params).await.code,
+                "invalid"
+            );
+        }
+        let export = json!({"since": since, "format": "html"});
+        assert_eq!(
+            refused(app, "handover.export", export).await.code,
+            "invalid"
+        );
+        let save = json!({"since": since, "author": "Sara"});
+        assert_eq!(refused(app, "handover.save", save).await.code, "invalid");
+        let line = json!({"text": "x", "author": "Sara", "at": since});
+        assert_eq!(refused(app, "ops.log.add", line).await.code, "invalid");
+    }
+    // All there is, is asked for with the beginning of time.
+    rpc(
+        app,
+        "handover.export",
+        json!({"since": 0, "format": "html"}),
+    )
+    .await;
+}

@@ -193,6 +193,9 @@ pub async fn add(app: &App, params: AddParams) -> AppResult<Value> {
             "the shift log is about what has happened: the time is in the future",
         ));
     }
+    if at < 0 {
+        return Err(AppError::invalid("that is not the time of a shift"));
+    }
     let devices = Devices::load(app)?;
     let known_device = |id: &str| -> AppResult<DeviceRef> {
         devices

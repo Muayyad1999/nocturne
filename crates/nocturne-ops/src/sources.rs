@@ -654,6 +654,34 @@ pub async fn changes(app: &App, params: Value) -> Result<Vec<ChangeSummary>, Gap
     change_rows(call(app, "changes.list", params, BUDGET).await?)
 }
 
+/// The most `changes.list` answers at once, whatever it is asked for
+/// (`docs/dev/features/changes.md`).
+const CHANGES_PAGE: usize = 500;
+/// How many of its pages are gone through before the read stops.
+const CHANGES_PAGES: usize = 10;
+
+/// Every change, newest first, and whether there are more than were read.
+///
+/// The list is in the order the changes were made, and one that was applied
+/// last night may have been drafted months ago: the first page alone does not
+/// have all of a night.
+pub async fn all_changes(app: &App) -> Result<(Vec<ChangeSummary>, bool), Gap> {
+    let mut all: Vec<ChangeSummary> = Vec::new();
+    for _ in 0..CHANGES_PAGES {
+        let mut params = json!({"limit": CHANGES_PAGE});
+        if let Some(last) = all.last() {
+            params["cursor"] = json!(last.id);
+        }
+        let page = changes(app, params).await?;
+        let more = page.len() >= CHANGES_PAGE;
+        all.extend(page);
+        if !more {
+            return Ok((all, false));
+        }
+    }
+    Ok((all, true))
+}
+
 /// `changes.list`'s answer, for callers that made the call themselves.
 pub fn change_rows(value: Value) -> Result<Vec<ChangeSummary>, Gap> {
     rows("changes.list", value, "changes")

@@ -186,6 +186,13 @@ pub struct DevicesMoved {
     /// all, so they cannot appear in `went_down`.
     pub without_reachability_samples: usize,
     pub not_measured: usize,
+    /// These are watched, and there is no sample of them in the period:
+    /// monitoring was off, or the samples are gone by now.
+    pub not_recorded: usize,
+    /// How many were observed at all. "Nothing went down" is only true of
+    /// them; absent in a handover of a version that did not count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -252,7 +259,9 @@ pub struct GenerateParams {
 fn period_of(since: i64, until: Option<i64>) -> AppResult<Period> {
     let now = now_ms();
     let until = until.unwrap_or(now).min(now);
-    if until <= since {
+    // No shift was worked before the epoch, and a time that far off is a slip
+    // of whoever asks: the arithmetic on it would not hold either.
+    if since < 0 || until <= since {
         return Err(AppError::invalid(
             "a handover period needs `until` after `since`, and a `since` that has passed",
         ));
@@ -296,7 +305,7 @@ async fn gather(app: &App, period: Period, before: &Before) -> AppResult<Value> 
         // …and those that are open and have been silent since before it. An
         // alert nobody has looked at for two days is the one to hand over.
         sources::alerts(app, json!({"state": "open", "limit": SCAN})),
-        sources::changes(app, json!({"limit": SCAN})),
+        sources::all_changes(app),
         sources::config_devices(app, None),
     );
 
@@ -430,7 +439,7 @@ async fn gather(app: &App, period: Period, before: &Before) -> AppResult<Value> 
 
     // -------- changes
     match changes {
-        Ok(changes) => {
+        Ok((changes, truncated)) => {
             let keep = |want: fn(&sources::ChangeSummary) -> bool| {
                 changes
                     .iter()
@@ -452,7 +461,7 @@ async fn gather(app: &App, period: Period, before: &Before) -> AppResult<Value> 
                         .filter(|change| change.is_awaiting_approval())
                         .map(ChangeRef::from)
                         .collect(),
-                    truncated: changes.len() >= SCAN,
+                    truncated,
                 },
             )?;
         }
@@ -650,13 +659,13 @@ async fn config_section(
     devices: &Devices,
     moved: Vec<ConfigChange>,
     period: Period,
-    changes: &Result<Vec<sources::ChangeSummary>, Gap>,
+    changes: &Result<(Vec<sources::ChangeSummary>, bool), Gap>,
     before: &Before,
 ) -> Vec<Told<ConfigMoved>> {
     let listed = match changes {
-        Ok(listed) => coverage::Changes {
+        Ok((listed, cut)) => coverage::Changes {
             listed: Ok(listed),
-            cut: listed.len() >= SCAN,
+            cut: *cut,
         },
         Err(gap) => coverage::Changes {
             listed: Err(gap),
@@ -727,6 +736,7 @@ fn devices_section(
     let mut went_down: Vec<WentDown> = Vec::new();
     // Whether these went down is unknown — not "no".
     let mut unseen = Unseen::default();
+    let (mut measured, mut not_recorded, mut never) = (0, 0, 0);
     for (index, row) in devices.rows().iter().enumerate() {
         if index >= max_measured {
             unseen.not_measured.insert(row.device.id.clone());
@@ -735,9 +745,17 @@ fn devices_section(
         let Some((series, analysis)) =
             reach::of_device(app.store(), &row.device, period.since, period.until)?
         else {
+            never += 1;
             unseen.unwatched.insert(row.device.id.clone());
             continue;
         };
+        if analysis.observations == 0 {
+            // One that came after the period is nobody's gap in it.
+            not_recorded += usize::from(row.device.created_at < period.until);
+            unseen.unwatched.insert(row.device.id.clone());
+            continue;
+        }
+        measured += 1;
         for (index, outage) in analysis.outages.iter().enumerate() {
             // The first one may have been going on when the shift began.
             let at = match index {
@@ -771,8 +789,10 @@ fn devices_section(
                 .filter(|row| row.state.reachable == Some(false))
                 .map(DeviceRef::from)
                 .collect(),
-            without_reachability_samples: unseen.unwatched.len(),
+            without_reachability_samples: never,
             not_measured: unseen.not_measured.len(),
+            not_recorded,
+            measured: Some(measured),
         },
         unseen,
     ))

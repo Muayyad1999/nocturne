@@ -531,14 +531,14 @@ impl Composer {
     // ------------------------------------------------------- what happened
 
     fn happened(&mut self, devices: &Read<DevicesMoved>, events: &[Event]) {
-        match devices {
-            Read::Here(_) => {}
+        let devices = match devices {
+            Read::Here(devices) => devices,
             Read::Missing(why) => {
                 return self.missing("happened", "What happened", why.clone());
             }
             // "Nothing went down" is only said by who has looked.
             Read::Never => return,
-        }
+        };
         let mine: Vec<&Event> = events
             .iter()
             .filter(|event| event.planned.is_none())
@@ -547,7 +547,14 @@ impl Composer {
             mine.into_iter().partition(|event| event.known);
         let known: Vec<Line> = known.iter().map(|event| self.event(event)).collect();
         let new: Vec<Line> = new.iter().map(|event| self.event(event)).collect();
-        if known.is_empty() && new.is_empty() {
+        // Of a device that nobody observed it is not known, and that is said
+        // under the devices. A handover of a version that did not count them
+        // says it only when it names no such device.
+        let looked = match devices.measured {
+            Some(measured) => measured > 0,
+            None => devices.without_reachability_samples + devices.not_measured == 0,
+        };
+        if known.is_empty() && new.is_empty() && looked {
             self.nothing.push("outages");
         }
         self.fold(known.len(), "outage", "outages", known);
@@ -1015,37 +1022,21 @@ impl Composer {
             .map(|note| note.alert_id.as_str())
             .collect();
         let mut taken = self.taken(&alerts, &told_there, false);
-        for told in alerts.still_open.iter().filter(|told| quiet(&told.item)) {
-            let alert = &told.item;
-            let mut say = Say::default().words("Quiet until ");
-            if let Some(until) = alert.snoozed_until {
-                say = say.moment(self.moment(until));
-            }
-            say = say
-                .words(": ")
-                .link(&alert.title, Target::new("alert", &alert.id));
-            say = self.on_device(say, alert);
-            // Taken with a word first and made quiet afterwards: whoever
-            // sees it come back wants to know the word.
-            let written = alerts
-                .taken
-                .iter()
-                .filter(|told| told.item.alert_id == alert.id)
-                .map(|told| told.item.note.as_str())
-                .chain(alert.ack_note.as_deref());
-            let said = once_each(written);
-            if !said.is_empty() {
-                say = say.words(format!(": {}", in_quotes(&said)));
-            }
-            taken.push(
-                Line {
-                    when: self.since(alert.started_at),
-                    ..say.line()
-                }
-                .toned(Tone::Warn)
-                .lab(alert.lab),
-            );
-        }
+        // One that stays quiet for weeks is told once. In the handovers after
+        // that it is known, until the night before it comes back.
+        let soon = end.saturating_add(DAY_MS);
+        let (resting, quiet_ones): (Vec<&Told<AlertRef>>, Vec<&Told<AlertRef>>) = alerts
+            .still_open
+            .iter()
+            .filter(|told| quiet(&told.item))
+            .partition(|told| told.known && told.item.snoozed_until.is_some_and(|at| at > soon));
+        taken.extend(self.quiet(&alerts, &quiet_ones));
+        self.fold(
+            resting.len(),
+            "alert that is quiet",
+            "alerts that are quiet",
+            self.quiet(&alerts, &resting),
+        );
         let known_count = open(true)
             .filter(|alert| !quiet(alert) && is_taken(alert))
             .count();
@@ -1059,6 +1050,61 @@ impl Composer {
         if !taken.is_empty() {
             self.section("taken", "Taken", taken);
         }
+    }
+
+    /// Alerts that are quiet for a while, one line for those that somebody
+    /// made quiet together: until the same minute, of one kind, with the same
+    /// words.
+    fn quiet(&self, alerts: &Alerts, quiet: &[&Told<AlertRef>]) -> Vec<Line> {
+        let mut groups: BTreeMap<(i64, String, Vec<String>), Vec<&AlertRef>> = BTreeMap::new();
+        for told in quiet {
+            let alert = &told.item;
+            let until = alert.snoozed_until.unwrap_or_default();
+            // Taken with a word first and made quiet afterwards: whoever
+            // sees it come back wants to know the word.
+            let written = alerts
+                .taken
+                .iter()
+                .filter(|told| told.item.alert_id == alert.id)
+                .map(|told| told.item.note.as_str())
+                .chain(alert.ack_note.as_deref());
+            groups
+                .entry((until.div_euclid(MINUTE), kind_of(alert), once_each(written)))
+                .or_default()
+                .push(alert);
+        }
+        groups
+            .into_iter()
+            .map(|((_, kind, said), mut alerts)| {
+                alerts.sort_by_key(|alert| alert.started_at);
+                let until = alerts[0].snoozed_until.unwrap_or_default();
+                let mut say = Say::default()
+                    .words("Quiet until ")
+                    .moment(self.moment(until))
+                    .words(": ");
+                say = match alerts.as_slice() {
+                    [only] => {
+                        let say = say.link(&only.title, Target::new("alert", &only.id));
+                        self.on_device(say, only)
+                    }
+                    many => say.words(format!("{} × {kind}{}", many.len(), on_which(many))),
+                };
+                if !said.is_empty() {
+                    say = say.words(format!(": {}", in_quotes(&said)));
+                }
+                Line {
+                    when: self.since(alerts[0].started_at),
+                    ..say.line()
+                }
+                .toned(Tone::Warn)
+                .lab(alerts.iter().all(|alert| alert.lab))
+                .with(if alerts.len() > 1 {
+                    alerts.iter().map(|alert| self.alert(alert)).collect()
+                } else {
+                    Vec::new()
+                })
+            })
+            .collect()
     }
 
     fn on_device(&self, say: Say, alert: &AlertRef) -> Say {
@@ -1696,6 +1742,20 @@ impl Composer {
                         if unwatched == 1 { "it" } else { "they" }
                     ))
                     .line(),
+            );
+        }
+        let unrecorded = devices.not_recorded;
+        if unrecorded > 0 {
+            lines.push(
+                Say::default()
+                    .words(format!(
+                        "Nothing was recorded of {} in this shift, so whether {} went down is \
+                         not known",
+                        counted(unrecorded, "device", "devices"),
+                        if unrecorded == 1 { "it" } else { "they" }
+                    ))
+                    .line()
+                    .toned(Tone::Warn),
             );
         }
         if devices.not_measured > 0 {

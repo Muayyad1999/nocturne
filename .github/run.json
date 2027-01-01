@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-ops --no-fail-fast 2>&1 | grep -v \"^test .* ok$\" | tail -150"], "tests": [], "keep": []}

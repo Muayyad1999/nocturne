@@ -288,17 +288,27 @@ pub async fn lab(names: &[&str], with: With) -> Lab {
                 .get("state")
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            Ok(Value::Array(
-                changes
-                    .into_iter()
-                    .filter(|change| {
-                        state
-                            .as_deref()
-                            .is_none_or(|want| change["state"] == json!(want))
-                    })
-                    .map(summarise)
-                    .collect(),
-            ))
+            let mut rows: Vec<Value> = changes
+                .into_iter()
+                .filter(|change| {
+                    state
+                        .as_deref()
+                        .is_none_or(|want| change["state"] == json!(want))
+                })
+                .map(summarise)
+                .collect();
+            // Newest first, after the cursor, and never more than 500, whoever
+            // asks for more: as `nocturne-changes` answers it. A stub that gave
+            // everything hid that a longer history was cut without a word.
+            rows.sort_by_key(|change| std::cmp::Reverse(change["created_at"].as_i64()));
+            if let Some(cursor) = params.get("cursor").and_then(Value::as_str) {
+                let at = rows.iter().position(|change| change["id"] == json!(cursor));
+                let at = at.ok_or_else(|| AppError::invalid("no such cursor"))?;
+                rows.drain(..=at);
+            }
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(50);
+            rows.truncate(limit.clamp(1, 500) as usize);
+            Ok(Value::Array(rows))
         });
         stub!(builder, "changes.get", |app, params| {
             let changes = app.state::<Fixture>().changes.lock().clone();
