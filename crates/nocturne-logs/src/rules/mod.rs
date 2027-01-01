@@ -58,6 +58,7 @@ use self::track::{Ask, Key, OpenAlert, Opposite, Reason, Verdict};
 use crate::attribute::Index;
 use crate::db::Prepared;
 use crate::model::{LogRule, RuleStatus, RuleTest, Scope, Signal, SignalPreview};
+use crate::routeros::{Quotes, Words};
 use crate::state::LogsState;
 
 pub use self::builtin::builtins;
@@ -118,10 +119,13 @@ impl Compiled {
                 .map(Regex::new)
                 .transpose()
         };
+        // From the first word on, as the topics stand in front of it: `user
+        // op added by admin` is an account, and `hotspot user op added by
+        // admin` is none.
         let bare = |pattern: &str| {
             pattern
                 .strip_prefix(rule.topics.as_str())
-                .map(Regex::new)
+                .map(|words| Regex::new(&format!("^(?:{words})")))
                 .transpose()
         };
         let words = match rule.topics.is_empty() {
@@ -149,15 +153,27 @@ impl Compiled {
     /// What `line` is to this rule. `words` is the line without priority,
     /// time and host when it is known to be a RouterOS line that came
     /// without its topics, and `None` for every other line.
-    fn hit(&self, line: &str, words: Option<&str>, severity: Option<u8>) -> Option<Hit> {
+    fn hit(&self, line: &str, words: Option<Words>, severity: Option<u8>) -> Option<Hit> {
+        // A rule written for RouterOS reads such a line by its words: the
+        // rest of it is the router's name, and a router can be called `login
+        // failure for user x`. Every other rule sees the line as it came.
+        let words = words.filter(|_| self.rule.builtin && self.rule.platform == builtin::ROUTEROS);
+        if words.is_some_and(|words| words.quotes == Quotes::Client) {
+            return None;
+        }
+        let bare = self
+            .words
+            .as_ref()
+            .filter(|_| words.is_some_and(|words| words.quotes == Quotes::Nobody));
         let severe_enough = self
             .rule
             .min_severity
             .is_none_or(|min| severity.is_some_and(|severity| severity <= min));
-        let said = |written: &Regex, bare: Option<&Regex>| {
-            groups_of(written, line).or_else(|| groups_of(bare?, words?))
+        let said = |written: &Regex, bare: Option<&Regex>| match words {
+            None => groups_of(written, line),
+            Some(words) if self.rule.topics.is_empty() => groups_of(written, words.text),
+            Some(words) => groups_of(bare?, words.text),
         };
-        let bare = self.words.as_ref();
         if severe_enough && let Some(groups) = said(&self.pattern, bare.map(|(event, _)| event)) {
             return Some(Hit::Event(groups));
         }
@@ -644,7 +660,7 @@ pub fn evaluate(app: &App, index: &Index, batch: &[Prepared]) {
                 && device_id
                     .and_then(|id| index.device(id))
                     .is_some_and(|device| device.routeros))
-            .then_some(item.entry.message.as_str());
+            .then(|| Words::of(&item.entry.message));
             for compiled in rules.iter() {
                 let rule = &compiled.rule;
                 if rule.stream != item.entry.stream {
@@ -1138,7 +1154,10 @@ pub fn test(app: &App, rule: &LogRule, line: &str) -> AppResult<RuleTest> {
                 .is_some_and(|clear| clear.is_match(line))
             {
                 "this line is the rule's opposite event, but it says itself that the condition is not over: it raises nothing and clears nothing".into()
-            } else if compiled.hit(line, words.as_deref(), severity).is_some() {
+            } else if compiled
+                .hit(line, words.as_deref().map(Words::of), severity)
+                .is_some()
+            {
                 format!(
                     "the words match, but the line does not carry the topics RouterOS writes in front of them (`{}`). Without them (`bsd-syslog=yes`) the rule only counts it for a device whose type is RouterOS",
                     rule.topics.trim_start_matches(builtin::ROS_BEGINS).trim()

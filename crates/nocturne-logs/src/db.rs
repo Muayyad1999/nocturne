@@ -15,6 +15,8 @@
 //! user gets a list of "these addresses are logging at you, this one is not
 //! in your inventory".
 
+use std::collections::HashSet;
+
 use nocturne_app::AppResult;
 use nocturne_app::store::{LogEntry, Store};
 use rusqlite::params;
@@ -372,18 +374,27 @@ fn delete_oldest(
     })
 }
 
-/// Fingerprints of the lines already stored for a device, newest first: what
+/// Which of these fingerprints a device already has a stored line for: what
 /// a pull from the device's own buffer must not store a second time.
-pub fn fingerprints_of(store: &Store, device_id: &str, limit: usize) -> AppResult<Vec<i64>> {
+///
+/// All of its lines are looked at and not the newest few thousand: a device
+/// that also sends its log can send more than that between two pulls.
+pub fn known_of(
+    store: &Store,
+    device_id: &str,
+    fingerprints: &HashSet<i64>,
+) -> AppResult<HashSet<i64>> {
     store.with(|conn| {
         let mut statement = conn.prepare(
             "SELECT s.fp FROM logs l JOIN logs_syslog s ON s.log_id = l.id
-             WHERE l.device_id = ?1 AND l.stream = ?2
-             ORDER BY l.id DESC LIMIT ?3",
+             WHERE l.device_id = ?1 AND l.stream = ?2",
         )?;
-        let rows =
-            statement.query_map(params![device_id, STREAM, limit as i64], |row| row.get(0))?;
-        rows.collect()
+        let rows = statement.query_map(params![device_id, STREAM], |row| row.get::<_, i64>(0))?;
+        rows.filter(|row| {
+            row.as_ref()
+                .map_or(true, |found| fingerprints.contains(found))
+        })
+        .collect()
     })
 }
 
@@ -559,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn fingerprints_tell_lines_apart_and_are_listed_per_device() {
+    fn fingerprints_tell_lines_apart_and_are_known_per_device() {
         let store = Store::in_memory().unwrap();
         init(&store).unwrap();
         assert_ne!(fingerprint("a"), fingerprint("b"));
@@ -568,10 +579,11 @@ mod tests {
         let mut batch = vec![prepared("one", 10, "10.0.0.1")];
         batch[0].entry.device_id = Some("dev1".into());
         insert_batch(&store, &mut batch).unwrap();
+        let asked = HashSet::from([fingerprint("one"), fingerprint("two")]);
         assert_eq!(
-            fingerprints_of(&store, "dev1", 10).unwrap(),
-            vec![fingerprint("one")]
+            known_of(&store, "dev1", &asked).unwrap(),
+            HashSet::from([fingerprint("one")])
         );
-        assert!(fingerprints_of(&store, "dev2", 10).unwrap().is_empty());
+        assert!(known_of(&store, "dev2", &asked).unwrap().is_empty());
     }
 }

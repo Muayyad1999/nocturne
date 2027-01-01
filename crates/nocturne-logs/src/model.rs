@@ -550,8 +550,9 @@ pub struct LogRule {
     /// The part of `pattern` that stands for the topics RouterOS puts in
     /// front of a line (`system,info `); the pattern begins with it. A
     /// router set to `bsd-syslog=yes` sends the same line without them, so
-    /// on a line without topics of a device known to run RouterOS the rule
-    /// looks for the rest of its patterns in the words alone. Empty for
+    /// on a line without topics of a device known to run RouterOS the words
+    /// alone are compared, from the first on, with the rest of its patterns
+    /// (unless a stranger can have written some of them). Empty for
     /// every other rule: another maker's line is never read this way.
     pub topics: String,
     /// Only lines at least this severe (numerically ≤, as syslog counts).

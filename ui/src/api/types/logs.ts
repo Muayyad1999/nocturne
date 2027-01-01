@@ -785,6 +785,8 @@ export interface Pulled {
    * not stored. When *nothing* could be read the pull fails instead.
    */
   unread: number;
+  /** Lines older than log lines are kept: not stored, and `note` says so. */
+  too_old: number;
   /** Lines whose time came from the device rather than from the pull. */
   dated_by_device: number;
   oldest_at?: number | null;

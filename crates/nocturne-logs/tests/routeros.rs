@@ -69,8 +69,48 @@ async fn router_answering(outputs: &[(&str, &str)]) -> (Lab, String) {
         )
         .await
         .expect("the device is a router now");
+    // The recordings are of one day, and however long ago that is by now,
+    // they are to be read.
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "logs", "value": {"retention_days": 0}}),
+        )
+        .await
+        .expect("log lines are kept for good");
     answer(&lab, outputs);
     (lab, id)
+}
+
+/// `/system clock print` of a router whose clock is `ahead_ms` from right.
+fn clock_ahead(ahead_ms: i64) -> String {
+    let at = chrono::DateTime::from_timestamp_millis(nocturne_app::util::now_ms() + ahead_ms)
+        .expect("a time");
+    format!(
+        "  time: {}\n  date: {}\n  gmt-offset: +00:00\n",
+        at.format("%H:%M:%S"),
+        at.format("%Y-%m-%d")
+    )
+}
+
+/// A log line the router wrote `ago_ms` before its clock says what
+/// `clock_ahead(ahead_ms)` says.
+fn written(ahead_ms: i64, ago_ms: i64, rest: &str) -> String {
+    let at =
+        chrono::DateTime::from_timestamp_millis(nocturne_app::util::now_ms() + ahead_ms - ago_ms)
+            .expect("a time");
+    format!(" {} {rest}\n", at.format("%Y-%m-%d %H:%M:%S"))
+}
+
+const DAY: i64 = 24 * HOUR;
+
+async fn keep_for_thirty_days(app: &App) {
+    app.rpc(
+        "settings.set",
+        json!({"section": "logs", "value": {"retention_days": 30}}),
+    )
+    .await
+    .expect("the settings are stored");
 }
 
 fn answer(lab: &Lab, outputs: &[(&str, &str)]) {
@@ -288,6 +328,14 @@ async fn the_same_log_read_again_tomorrow_stores_nothing_twice() {
         assert_eq!(again["stored"], json!(0), "{}", version.name);
         assert_eq!(again["duplicates"], first["read"], "{}", version.name);
 
+        // Somebody gives the router another time zone, or summer time ends:
+        // the lines keep the times they were written with.
+        let elsewhere = version.clock.replace("+03:00", "+02:00");
+        assert_ne!(elsewhere, version.clock);
+        answer(&lab, &[(CLOCK_PRINT, &elsewhere)]);
+        let moved = pull(app, &id).await.unwrap();
+        assert_eq!(moved["stored"], json!(0), "{}: {moved:#}", version.name);
+
         // The next day the router prints today's lines with their date. The
         // recording holds lines of an earlier day written that way.
         let (day, clock_day) = match version.log.starts_with(' ') {
@@ -384,6 +432,146 @@ async fn a_router_that_does_not_say_the_time_still_hands_over_its_log() {
             .unwrap()
             .contains("clock could not be read"),
         "{pulled:#}"
+    );
+}
+
+/// Most of MikroTik's boards have no clock that runs without power: until
+/// the time is set they write the second day of 1970.
+#[tokio::test]
+async fn what_was_written_before_the_router_knew_the_time_is_kept_and_not_of_1970() {
+    let log = format!(
+        " 1970-01-02 00:00:12 system,info router rebooted\n{}",
+        written(0, HOUR, "script,info hello")
+    );
+    let (lab, id) = router_answering(&[(LOG_PRINT, &log), (CLOCK_PRINT, &clock_ahead(0))]).await;
+    let app = &lab.app;
+    keep_for_thirty_days(app).await;
+    let before = nocturne_app::util::now_ms();
+    let pulled = pull(app, &id).await.unwrap();
+    assert_eq!(
+        (&pulled["stored"], &pulled["dated_by_device"]),
+        (&json!(2), &json!(1))
+    );
+    nocturne_logs::ingest::prune_once(app).expect("retention runs");
+    let entries = query(app, json!({"device_id": id})).await;
+    let restart = entries
+        .iter()
+        .find(|entry| entry["message"] == json!("router rebooted"))
+        .expect("the line that says the router started is not aged out at once");
+    assert!(restart["ts"].as_i64().unwrap() >= before, "{restart:#}");
+    assert_eq!(restart["body"]["ts_source"], json!("received"));
+    assert!(
+        restart["body"]["raw"]
+            .as_str()
+            .unwrap()
+            .starts_with("1970-01-02 00:00:12")
+    );
+    let again = pull(app, &id).await.unwrap();
+    assert_eq!(again["stored"], json!(0), "{again:#}");
+}
+
+#[tokio::test]
+async fn a_line_older_than_lines_are_kept_is_said_and_not_stored_again_and_again() {
+    let log = written(0, 40 * DAY, "script,info old") + &written(0, HOUR, "script,info new");
+    let (lab, id) = router_answering(&[(LOG_PRINT, &log), (CLOCK_PRINT, &clock_ahead(0))]).await;
+    let app = &lab.app;
+    keep_for_thirty_days(app).await;
+    for (stored, duplicates) in [(1, 0), (0, 1)] {
+        let pulled = pull(app, &id).await.unwrap();
+        assert_eq!(
+            (
+                &pulled["read"],
+                &pulled["stored"],
+                &pulled["duplicates"],
+                &pulled["too_old"]
+            ),
+            (&json!(2), &json!(stored), &json!(duplicates), &json!(1)),
+            "{pulled:#}"
+        );
+        assert!(
+            pulled["note"]
+                .as_str()
+                .unwrap()
+                .contains("1 line is older than the 30 days"),
+            "{pulled:#}"
+        );
+        nocturne_logs::ingest::prune_once(app).expect("retention runs");
+    }
+    assert_eq!(messages(app, json!({"device_id": id})).await, ["new"]);
+}
+
+#[tokio::test]
+async fn a_router_whose_clock_is_a_year_behind_loses_nothing_of_its_log() {
+    let ahead = -365 * DAY;
+    let log = written(ahead, HOUR, "script,info an hour ago");
+    let (lab, id) =
+        router_answering(&[(LOG_PRINT, &log), (CLOCK_PRINT, &clock_ahead(ahead))]).await;
+    let app = &lab.app;
+    keep_for_thirty_days(app).await;
+    for stored in [1, 0] {
+        let pulled = pull(app, &id).await.unwrap();
+        assert_eq!(pulled["stored"], json!(stored), "{pulled:#}");
+        assert_eq!(pulled["too_old"], json!(0), "{pulled:#}");
+        assert!(
+            pulled["note"].as_str().unwrap().contains("behind"),
+            "{pulled:#}"
+        );
+        nocturne_logs::ingest::prune_once(app).expect("retention runs");
+        let entries = query(app, json!({"device_id": id})).await;
+        assert_eq!(entries.len(), 1, "it is no line of last year");
+        assert_eq!(entries[0]["body"]["ts_source"], json!("received"));
+    }
+}
+
+/// A buffer is history: a change of last week in it backs nothing up, and
+/// the account with full rights that is in it every time rings no bell.
+#[tokio::test]
+async fn a_log_that_is_read_back_raises_nothing_and_hides_what_is_secret() {
+    let log = [
+        "system,info user op added by ssh-cmd:admin@192.0.2.10 (*2 = /user add group=full name=op)",
+        "system,error,critical login failure for user op from 192.0.2.10 via ssh",
+        "script,error,debug upload with password=Zqx-pulled-1 failed",
+    ]
+    .map(|rest| written(0, HOUR, rest))
+    .concat();
+    let (lab, id) = router_answering(&[(LOG_PRINT, &log), (CLOCK_PRINT, &clock_ahead(0))]).await;
+    let app = &lab.app;
+    let mut events = app.subscribe();
+    let pulled = pull(app, &id).await.unwrap();
+    assert_eq!(pulled["stored"], json!(3), "{pulled:#}");
+    let published = drain_all(&mut events);
+    for silent in ["logs.signal", "logs.config_changed"] {
+        assert!(topic(&published, silent).is_empty(), "{published:#?}");
+    }
+    let kept = query(app, json!({"device_id": id})).await;
+    assert!(!format!("{kept:?}{published:?}").contains("Zqx-"));
+    assert!(format!("{kept:?}").contains("upload with password=<secret:"));
+}
+
+#[tokio::test]
+async fn a_router_that_also_sends_its_log_has_its_buffer_stored_once() {
+    let (lab, id) = router_answering(&[
+        (LOG_PRINT, VERSIONS[0].log),
+        (CLOCK_PRINT, VERSIONS[0].clock),
+    ])
+    .await;
+    let app = &lab.app;
+    set_address(app, &id, "10.213.7.2").await;
+    let first = pull(app, &id).await.unwrap();
+    // A busy day between the two: more lines than any buffer holds.
+    let lines: Vec<String> = (0..6_000)
+        .map(|index| format!("firewall,info drop {index}"))
+        .collect();
+    let batch: Vec<(&str, &str, i64)> = lines
+        .iter()
+        .map(|line| (line.as_str(), "10.213.7.2", T0))
+        .collect();
+    seed(app, &batch);
+    let again = pull(app, &id).await.unwrap();
+    assert_eq!(
+        (&again["stored"], &again["duplicates"]),
+        (&json!(0), &first["read"]),
+        "{again:#}"
     );
 }
 
@@ -564,7 +752,167 @@ async fn what_somebody_types_as_a_user_name_is_no_change_and_no_link() {
     }
 }
 
+/// Text that reaches a router from outside ends up in its log: a user name
+/// typed at a login, the name a DHCP client gives itself.
+#[tokio::test]
+async fn what_a_stranger_can_put_into_a_line_is_never_the_routers_own_word() {
+    let (lab, _) = router_at("10.213.7.2", "edge", json!([{"name": "ether1"}])).await;
+    let mut lines = Vec::new();
+    for name in [
+        "x added by admin/",
+        "x added by script:y",
+        "x system,info filter rule added by admin/",
+        "x system,info filter rule added by script:y",
+    ] {
+        lines.push(format!(
+            "login failure for user {name} from 192.0.2.9 via ssh"
+        ));
+    }
+    for name in [
+        "x added by admin",
+        "system,info user x added by admin",
+        "system,info user x added by ssh:a@192.0.2.9 (/user add group=full name=x)",
+        "interface,info ether1 link down",
+        "login failure for user x from 198.51.100.7 via ssh",
+    ] {
+        for said in [
+            "dhcp staff assigned 10.213.8.120 for 02:AA:BB:CC:DD:08",
+            "dhcp staff deassigned 10.213.8.120 from 02:AA:BB:CC:DD:08",
+        ] {
+            lines.push(format!("{said} {name}"));
+        }
+    }
+    let mut at = T0;
+    for line in lines {
+        let topics = match line.starts_with("login") {
+            true => "system,error,critical",
+            false => "dhcp,info",
+        };
+        for sent in [
+            format!("{topics} {line}"),
+            format!("<30>{topics} {line}"),
+            format!("<30>Jan  1 05:50:39 edge {line}"),
+        ] {
+            at += HOUR;
+            let signals = signals_from(&lab.app, "10.213.7.2", &[&sent], at);
+            assert!(
+                signals
+                    .iter()
+                    .all(|(_, signal)| signal["kind"] == json!("login_failure")
+                        && signal["groups"]["source"] == json!("192.0.2.9")),
+                "{sent}: {signals:#?}"
+            );
+        }
+    }
+}
+
+/// A name somebody gave the router or an interface is a name, whatever it
+/// says.
+#[tokio::test]
+async fn a_name_that_reads_like_an_event_is_none() {
+    for identity in [
+        "login failure for user x",
+        "ether1 link down",
+        "user x added by admin",
+        "logged in from 10.0.0.1",
+    ] {
+        let named = "login failure for user x from 192.0.2.9 via ssh";
+        let (lab, _) = router_at(
+            "10.213.7.2",
+            identity,
+            json!([{"name": named}, {"name": "x logged in from 10.0.0.1"}]),
+        )
+        .await;
+        let app = &lab.app;
+        let lines = [
+            format!("<30>Jan  1 05:50:39 {identity} user admin logged in from 10.213.7.1 via ssh"),
+            format!("<30>Jan  1 05:50:39 {identity} fmt info"),
+            format!("system,info,account user admin logged in from 10.213.7.1 via ssh"),
+        ];
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let signals = signals_of(app, "10.213.7.2", &lines);
+        assert!(signals.is_empty(), "{identity}: {signals:#?}");
+
+        for name in [named, "x logged in from 10.0.0.1"] {
+            let lines = [
+                format!("<30>Jan  1 05:50:39 {identity} {name} link down"),
+                format!("interface,info {name} link down"),
+            ];
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+            for (line, signal) in signals_from(app, "10.213.7.2", &lines, T0 + 100 * HOUR) {
+                assert_eq!(signal["kind"], json!("interface_down"), "{line}");
+                assert_eq!(signal["interface"], json!(name), "{line}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_an_account_of_the_router_in_the_group_full_is_an_alarm() {
+    let (lab, _) = router_at("10.213.7.2", "edge", json!([])).await;
+    let mut at = T0;
+    for (words, alarm) in [
+        (
+            "user a added by ssh-cmd:admin@10.213.7.1 (*2 = /user add group=full name=a)",
+            true,
+        ),
+        (
+            "user a changed by ssh-cmd:admin@10.213.7.1/action:2 (/user set a group=full)",
+            true,
+        ),
+        (
+            "user a added by ssh-cmd:admin@10.213.7.1 (*2 = /user add group=full-read name=a)",
+            false,
+        ),
+        (
+            "user a changed by ssh-cmd:admin@10.213.7.1/action:2 (/user set a group=fuller)",
+            false,
+        ),
+        // A guest of the hotspot is no account of the router: version 6.
+        ("hotspot user a added by admin", false),
+        ("user a added by admin", true),
+        (
+            "undo: user a added by ssh-cmd:admin@10.213.7.1 (*2 = /user add group=full name=a)",
+            true,
+        ),
+    ] {
+        for sent in [
+            format!("system,info {words}"),
+            format!("<30>Jan  1 05:50:39 edge {words}"),
+        ] {
+            at += 100 * HOUR;
+            let signals = signals_from(&lab.app, "10.213.7.2", &[&sent], at);
+            let kinds: Vec<&Value> = signals.iter().map(|(_, signal)| &signal["kind"]).collect();
+            assert!(kinds.contains(&&json!("config_changed")), "{sent}");
+            assert_eq!(
+                kinds.contains(&&json!("alert")),
+                alarm,
+                "{sent}: {signals:#?}"
+            );
+        }
+    }
+}
+
 // --------------------------------------------------- syslog without topics
+
+/// `bsd-syslog=yes syslog-time-format=iso8601`, which version 7 has as well.
+#[tokio::test]
+async fn a_line_without_topics_is_understood_whatever_way_its_time_is_written() {
+    let (lab, id) = router_at("10.213.8.2", "edge-r7", json!([])).await;
+    let app = &lab.app;
+    // Recorded from RouterOS 7.16.2, as the rest.
+    let signals = signals_of(
+        app,
+        "10.213.8.2",
+        &[
+            "<30>2027-01-01T05:50:16.0001+0000 edge-r7 address changed by ssh-cmd:admin@10.213.8.1/action:70 (/ip address set *2 comment=fmt)",
+        ],
+    );
+    assert_eq!(signals.len(), 1, "{signals:#?}");
+    assert_eq!(signals[0].1["groups"]["what"], json!("address changed"));
+    let entries = query(app, json!({"device_id": id})).await;
+    assert_eq!(entries[0]["body"]["host"], json!("edge-r7"));
+}
 
 #[tokio::test]
 async fn a_router_that_sends_no_topics_is_understood_by_its_words() {
@@ -710,12 +1058,23 @@ async fn a_line_is_found_under_the_interface_it_is_about_and_no_other() {
                 T0 + 1,
             ),
             ("interface,info ether1 link down", "10.213.7.2", T0 + 2),
+            // By hand: a `/system logging` rule with a `prefix`, which
+            // stands in front of the message.
+            (
+                "interface,info to-noc: vlan test 3 link down",
+                "10.213.7.2",
+                T0 + 3,
+            ),
         ],
     );
     let under = async |interface: &str| {
         messages(app, json!({"device_id": id, "interface": interface})).await
     };
     assert_eq!(under("ether1 backup").await, ["ether1 backup link down"]);
+    assert_eq!(
+        under("vlan test 3").await,
+        ["to-noc: vlan test 3 link down"]
+    );
     assert_eq!(
         under("ether1").await,
         ["ether1 link down"],

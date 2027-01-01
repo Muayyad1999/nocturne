@@ -35,11 +35,8 @@ use serde_json::json;
 
 use crate::db::{self, Prepared};
 use crate::routeros::{self, Clock};
+use crate::settings::LogsSettings;
 use crate::state::LogsState;
-
-/// How many of a device's stored lines are checked for duplicates. A buffer
-/// is a few hundred lines; this is several buffers' worth.
-const DEDUP_WINDOW: usize = 5_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pulled {
@@ -53,6 +50,10 @@ pub struct Pulled {
     /// Lines with something in them that could not be read as log lines.
     /// When *nothing* could be read the pull is an error instead.
     pub unread: usize,
+    /// Lines older than log lines are kept (`retention_days`). They are not
+    /// stored: they would be gone within the hour, and news again at the
+    /// next pull.
+    pub too_old: usize,
     /// Lines whose time came from the device rather than from the pull.
     pub dated_by_device: usize,
     pub oldest_at: Option<i64>,
@@ -337,9 +338,6 @@ pub fn store(
     let state = app.state::<LogsState>();
     let now = now_ms();
     let index = crate::attribute::refresh(app, now, 30_000)?;
-    let known: HashSet<i64> = db::fingerprints_of(app.store(), device_id, DEDUP_WINDOW)?
-        .into_iter()
-        .collect();
     let device = inventory::get(app, device_id)?;
     let source = device
         .address
@@ -357,6 +355,12 @@ pub fn store(
     );
     if lines.is_empty() && unread > 0 {
         // Never "the buffer is empty": something was in it.
+        app.audit(
+            "logs.pull",
+            Some(device_id),
+            format!("Could not read the log of `{}`", device.name),
+            json!({"command": command, "read": 0, "unread": unread}),
+        );
         return Err(AppError::new(
             "device_error",
             format!(
@@ -365,20 +369,42 @@ pub fn store(
             ),
         ));
     }
+    let printed = lines.iter().map(|line| line.fingerprint).collect();
+    let known = db::known_of(app.store(), device_id, &printed)?;
     let read = lines.len();
     let mut batch: Vec<Prepared> = Vec::new();
     let mut duplicates = 0;
     let mut dated_by_device = 0;
+    let mut too_old = 0;
+    let kept_days = LogsSettings::load(app).retention_days;
+    let kept_from = (kept_days > 0).then(|| now - i64::from(kept_days) * 86_400_000);
+    // A device whose clock is behind writes an old date on a new line.
+    let behind = match &clock {
+        Some(Ok(clock)) => (-clock.ahead_ms(now)).max(0),
+        _ => 0,
+    };
     let mut seen = HashSet::new();
     for line in lines {
         if known.contains(&line.fingerprint) || !seen.insert(line.fingerprint) {
             duplicates += 1;
             continue;
         }
+        let mut dated = line.at;
+        // Only where the device was asked for its clock can an old line be
+        // told from a line with a wrong date.
+        if clock.is_some()
+            && let (Some(at), Some(kept_from)) = (dated, kept_from)
+            && at < kept_from
+        {
+            if at + behind < kept_from {
+                too_old += 1;
+                continue;
+            }
+            dated = None;
+        }
         let mut prepared =
             crate::ingest::prepare(&state, &index, &line.message, now, "pull", Some(device_id));
         prepared.fp = line.fingerprint;
-        let dated = line.at;
         if let Some(at) = dated {
             prepared.entry.ts = at;
             dated_by_device += 1;
@@ -408,12 +434,24 @@ pub fn store(
     // Lines a device kept and never sent are lines a log platform has not
     // seen either. They say `via: pull` and carry the device's own time.
     crate::forward::offer(app, &index, batch.iter().map(|item| &item.entry));
-    let note = notes(command, read, unread, clock.as_ref(), now);
+    let mut note = notes(command, read, unread, clock.as_ref(), now);
+    if too_old > 0 {
+        let lines = match too_old {
+            1 => "1 line is".to_string(),
+            _ => format!("{too_old} lines are"),
+        };
+        if !note.is_empty() {
+            note.push(' ');
+        }
+        note.push_str(&format!(
+            "{lines} older than the {kept_days} days that log lines are kept, and not stored."
+        ));
+    }
     app.audit(
         "logs.pull",
         Some(device_id),
         format!("Read {stored} log lines from `{}`", device.name),
-        json!({"command": command, "read": read, "duplicates": duplicates, "unread": unread}),
+        json!({"command": command, "read": read, "duplicates": duplicates, "unread": unread, "too_old": too_old}),
     );
     Ok(Pulled {
         device_id: device_id.to_string(),
@@ -422,6 +460,7 @@ pub fn store(
         stored,
         duplicates,
         unread,
+        too_old,
         dated_by_device,
         oldest_at: batch.first().map(|item| item.entry.ts),
         newest_at: batch.last().map(|item| item.entry.ts),

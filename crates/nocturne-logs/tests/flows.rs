@@ -640,6 +640,50 @@ async fn a_rate_written_back_to_front_is_reported_as_it_was_meant_and_said() {
 }
 
 #[tokio::test]
+async fn an_unusual_rate_is_left_as_written_and_remarked_on() {
+    // By hand: 1 in 256 as RouterOS 6 writes it. One number is no proof of
+    // that: somebody else may mean it.
+    let (lab, _id, port) = exporting_switch().await;
+    let app = &lab.app;
+    let says = |rate: u32| {
+        v9(&[
+            v9_options_template(),
+            v9_sampling(rate),
+            v9_template(),
+            v9_data(),
+        ])
+    };
+    let exporter = async || app.rpc("flows.exporters", Value::Null).await.unwrap()[0].clone();
+    send_datagrams("127.0.0.1", port, &[says(65_536)]).await;
+    wait_until_flows_settled(app, 1).await;
+    let first = exporter().await;
+    assert_eq!(first["sampling"], json!([65_536]));
+    let note = first["notes"][0].as_str().unwrap();
+    assert!(
+        note.contains("1 packet in 65536, which is unusual") && note.contains("1 in 256"),
+        "{note}"
+    );
+}
+
+#[tokio::test]
+async fn a_usual_rate_is_nothing_to_remark_on() {
+    let (lab, _id, port) = exporting_switch().await;
+    let app = &lab.app;
+    for (index, rate) in [100u32, 4_096, 65_535, 100_000].into_iter().enumerate() {
+        let datagram = v9(&[
+            v9_options_template(),
+            v9_sampling(rate),
+            v9_template(),
+            v9_data(),
+        ]);
+        send_datagrams("127.0.0.1", port, &[datagram]).await;
+        wait_until_flows_settled(app, index as u64 + 1).await;
+    }
+    let exporters = app.rpc("flows.exporters", Value::Null).await.unwrap();
+    assert_eq!(exporters[0]["notes"], json!([]), "{exporters:#}");
+}
+
+#[tokio::test]
 async fn version_1_is_read_like_any_other() {
     let (lab, _id, port) = exporting_switch().await;
     let app = &lab.app;

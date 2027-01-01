@@ -257,6 +257,7 @@ describe('what reading a device’s own log buffer brought', () => {
     stored: 12,
     duplicates: 18,
     unread: 0,
+    too_old: 0,
     dated_by_device: 30,
     note: '',
   };

@@ -477,6 +477,18 @@ fn notes(exporter: &table::ExporterInfo) -> Vec<String> {
             "Writes its sampling rate with the bytes in reverse: {written} is read as 1 in {meant} (RouterOS 6 does this)."
         ));
     }
+    // RouterOS 6 writes 256 as 65536, and somebody else may mean it. Nothing
+    // is turned round on the strength of one number; it is said.
+    if exporter.reversed_rate.is_none() {
+        for &written in &exporter.rates {
+            let other = written.swap_bytes();
+            if written > u32::from(u16::MAX) && other <= u32::from(u16::MAX) {
+                notes.push(format!(
+                    "Says that it samples 1 packet in {written}, which is unusual. RouterOS 6 writes this number when 1 in {other} is set: compare with the exporter's own settings."
+                ));
+            }
+        }
+    }
     notes
 }
 

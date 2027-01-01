@@ -31,9 +31,10 @@ const REMEMBERED_MS: i64 = 600_000;
 /// How long records wait for the version that is followed to turn up beside
 /// them. The datagrams of one flush arrive within a few milliseconds.
 const WAIT_MS: i64 = 2_000;
-/// The most records that wait. A flush that long without the version that
-/// is followed is one that no longer comes.
-const MAX_WAITING: usize = 2_048;
+/// The most records that wait, of one family of one exporter. A flush that
+/// long without the version that is followed is one that no longer comes —
+/// and if it does, the version that waited is the one followed by then.
+const MAX_WAITING: usize = 512;
 /// The records remembered to know one of the same version again, in each of
 /// two generations.
 const MAX_SEEN: usize = 1_024;
@@ -68,17 +69,35 @@ struct Waiting {
     version: u8,
     sent: ExportClock,
     since: i64,
-    records: Vec<FlowRecord>,
+    /// Never an empty one.
+    datagrams: Vec<Vec<FlowRecord>>,
+}
+
+impl Waiting {
+    fn len(&self) -> usize {
+        self.datagrams.iter().map(Vec::len).sum()
+    }
 }
 
 /// What of a datagram is to be counted.
 #[derive(Debug, Default)]
 pub struct Admitted<'a> {
     /// Records of earlier datagrams that turned out to be news.
-    pub waited: Vec<FlowRecord>,
+    pub waited: Vec<Waited>,
     pub new: Vec<&'a FlowRecord>,
     /// How many, of this datagram and of those that waited, were counted
     /// before in another version.
+    pub repeated: u64,
+}
+
+/// Records that waited and are news after all.
+#[derive(Debug, PartialEq)]
+pub struct Waited {
+    /// When they were received: that is the minute they belong to, however
+    /// long it took until somebody asked.
+    pub since: i64,
+    pub records: Vec<FlowRecord>,
+    /// How many that waited with them were the same ones again.
     pub repeated: u64,
 }
 
@@ -87,8 +106,13 @@ fn family_of(record: &FlowRecord) -> usize {
 }
 
 /// A record by everything it says about its flow, its times among it: no two
-/// flows of one exporter agree in all of that.
-fn fingerprint(record: &FlowRecord) -> u64 {
+/// flows of one exporter agree in all of that. `None` when it does not say
+/// when the flow was: two questions to a name server may then look the same
+/// and be two.
+fn fingerprint(record: &FlowRecord) -> Option<u64> {
+    if (record.start_ms, record.end_ms) == (0, 0) {
+        return None;
+    }
     let mut hasher = DefaultHasher::new();
     (
         (record.version, &record.src, &record.dst),
@@ -98,7 +122,7 @@ fn fingerprint(record: &FlowRecord) -> u64 {
         (record.start_ms, record.end_ms, record.tcp_flags),
     )
         .hash(&mut hasher);
-    hasher.finish()
+    Some(hasher.finish())
 }
 
 impl Once {
@@ -131,7 +155,7 @@ impl Once {
             .as_ref()
             .is_some_and(|waiting| !waiting.sent.same_moment(&batch.sent))
         {
-            admitted.waited.append(&mut self.settle(family));
+            admitted.waited.extend(self.settle(family));
         }
         let several = self.several(now);
         let followed = &mut self.families[family];
@@ -139,15 +163,16 @@ impl Once {
         if version == batch.version {
             followed.heard = batch.sent;
             if let Some(waiting) = followed.waiting.take() {
-                admitted.repeated += waiting.records.len() as u64;
+                admitted.repeated += waiting.len() as u64;
                 self.note(now, [version, waiting.version]);
             }
-            for record in records {
-                if self.is_new(record) || !several {
-                    admitted.new.push(record);
-                } else {
+            let again = self.seen_before(&records);
+            for (record, again) in records.into_iter().zip(again) {
+                if again && several {
                     admitted.repeated += 1;
                     self.note(now, [version, version]);
+                } else {
+                    admitted.new.push(record);
                 }
             }
         } else if followed.heard.same_moment(&batch.sent) {
@@ -157,47 +182,55 @@ impl Once {
             // Its version was changed, as far as anybody can tell.
             followed.version = Some(batch.version);
             followed.heard = batch.sent;
-            for record in records {
-                self.is_new(record);
-                admitted.new.push(record);
-            }
+            self.seen_before(&records);
+            admitted.new.extend(records);
         } else {
             let waiting = followed.waiting.get_or_insert_with(|| Waiting {
                 version: batch.version,
                 sent: batch.sent,
                 since: now,
-                records: Vec::new(),
+                datagrams: Vec::new(),
             });
             if waiting.version != batch.version {
                 // One of them is enough to wait for.
                 admitted.repeated += records.len() as u64;
                 return;
             }
-            waiting.records.extend(records.into_iter().cloned());
-            if waiting.records.len() > MAX_WAITING {
-                admitted.waited.append(&mut self.settle(family));
+            waiting
+                .datagrams
+                .push(records.into_iter().cloned().collect());
+            if waiting.len() > MAX_WAITING {
+                admitted.waited.extend(self.settle(family));
             }
         }
     }
 
     /// The followed version did not come beside what waits: what waits is
     /// news, and its version is followed from now on.
-    fn settle(&mut self, family: usize) -> Vec<FlowRecord> {
+    fn settle(&mut self, family: usize) -> Option<Waited> {
         let followed = &mut self.families[family];
-        let Some(waiting) = followed.waiting.take() else {
-            return Vec::new();
-        };
+        let waiting = followed.waiting.take()?;
         followed.version = Some(waiting.version);
         followed.heard = waiting.sent;
-        waiting
-            .records
-            .into_iter()
-            .filter(|record| self.is_new(record))
-            .collect()
+        let mut waited = Waited {
+            since: waiting.since,
+            records: Vec::new(),
+            repeated: 0,
+        };
+        for datagram in waiting.datagrams {
+            let again = self.seen_before(&datagram.iter().collect::<Vec<_>>());
+            for (record, again) in datagram.into_iter().zip(again) {
+                match again {
+                    true => waited.repeated += 1,
+                    false => waited.records.push(record),
+                }
+            }
+        }
+        Some(waited)
     }
 
     /// Records that have waited long enough to be news.
-    pub fn overdue(&mut self, now: i64) -> Vec<FlowRecord> {
+    pub fn overdue(&mut self, now: i64) -> Vec<Waited> {
         let mut overdue = Vec::new();
         for family in 0..2 {
             if self.families[family]
@@ -205,7 +238,7 @@ impl Once {
                 .as_ref()
                 .is_some_and(|waiting| !(0..WAIT_MS).contains(&(now - waiting.since)))
             {
-                overdue.append(&mut self.settle(family));
+                overdue.extend(self.settle(family));
             }
         }
         overdue
@@ -216,7 +249,7 @@ impl Once {
         self.families
             .iter()
             .filter_map(|family| family.waiting.as_ref())
-            .map(|waiting| waiting.records.len())
+            .map(Waiting::len)
             .sum()
     }
 
@@ -245,18 +278,26 @@ impl Once {
         self.repeated_at = Some(now);
     }
 
-    /// Whether a record of the followed version has not been seen, and
-    /// remember it.
-    fn is_new(&mut self, record: &FlowRecord) -> bool {
-        let fingerprint = fingerprint(record);
-        if self.seen.iter().any(|half| half.contains(&fingerprint)) {
-            return false;
+    /// Which records of one datagram stood in an earlier one, and remember
+    /// them all.
+    ///
+    /// Two that are alike in the *same* datagram are two flows: a stream
+    /// that is sent twice over comes in datagrams of its own.
+    fn seen_before(&mut self, records: &[&FlowRecord]) -> Vec<bool> {
+        let prints: Vec<Option<u64>> = records.iter().map(|record| fingerprint(record)).collect();
+        let again = prints
+            .iter()
+            .map(|print| {
+                print.is_some_and(|print| self.seen.iter().any(|half| half.contains(&print)))
+            })
+            .collect();
+        for print in prints.into_iter().flatten() {
+            if self.seen[0].len() >= MAX_SEEN {
+                self.seen.swap(0, 1);
+                self.seen[0].clear();
+            }
+            self.seen[0].insert(print);
         }
-        if self.seen[0].len() >= MAX_SEEN {
-            self.seen.swap(0, 1);
-            self.seen[0].clear();
-        }
-        self.seen[0].insert(fingerprint);
-        true
+        again
     }
 }

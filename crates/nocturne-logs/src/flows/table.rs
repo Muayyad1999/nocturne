@@ -37,7 +37,7 @@ use std::sync::Arc;
 use nocturne_netprobe::flow::{FlowBatch, FlowRecord};
 use serde::Serialize;
 
-use super::once::Once;
+use super::once::{Once, Waited};
 use crate::attribute::Attribution;
 
 /// The width of a bucket.
@@ -437,6 +437,18 @@ impl Exporter {
             self.records += 1;
         }
     }
+
+    /// Count what had to wait, in the minute it was received in.
+    fn count_waited(&mut self, waited: Waited, released: &mut Released, keys: &mut usize) {
+        self.repeated += waited.repeated;
+        released.repeated_records += waited.repeated;
+        released.counted_records += waited.records.len() as u64;
+        if let Some(first) = waited.records.first() {
+            self.version = first.version;
+        }
+        let minute = waited.since.div_euclid(BUCKET_MS);
+        self.count(waited.records.iter(), minute, keys);
+    }
 }
 
 /// One exporter as `flows.exporters` lists it.
@@ -639,20 +651,23 @@ impl Table {
         let admitted = exporter.once.admit(batch, now);
         exporter.repeated += admitted.repeated;
         self.released.repeated_records += admitted.repeated;
-        let taken = (admitted.new.len() + admitted.waited.len()) as u64;
+        for waited in admitted.waited {
+            exporter.count_waited(waited, &mut self.released, &mut self.keys);
+        }
+        let taken = admitted.new.len() as u64;
         // The version shown is the one its numbers come from.
         if taken > 0 || batch.sets_without_template > 0 || exporter.records == 0 {
             exporter.version = batch.version;
         }
         if taken == 0 && batch.sets_without_template == 0 {
-            // Templates only, or flows that are counted already: nothing a
-            // bucket would say.
+            // Templates only, or flows that are counted already or wait:
+            // nothing a bucket would say of this datagram.
+            self.trim();
             return Taken::Counted;
         }
 
         let open = exporter.open_at(minute, &mut self.keys);
         open.summary.sets_without_template += u64::from(batch.sets_without_template);
-        exporter.count(admitted.waited.iter(), minute, &mut self.keys);
         exporter.count(admitted.new.into_iter(), minute, &mut self.keys);
         self.released.counted_records += taken;
         self.trim();
@@ -688,6 +703,8 @@ impl Table {
 
     fn forget(&mut self, address: IpAddr) {
         if let Some(exporter) = self.exporters.remove(&address) {
+            // What still waited goes with it, and is in no bucket.
+            self.released.refused_records += exporter.once.waiting() as u64;
             let held: usize = exporter.minutes.iter().map(|minute| minute.held()).sum();
             self.keys = self.keys.saturating_sub(held);
         }
@@ -701,9 +718,9 @@ impl Table {
         let oldest_kept = minute - KEEP_MINUTES;
         let mut gone = Vec::new();
         for (address, exporter) in &mut self.exporters {
-            let waited = exporter.once.overdue(now);
-            self.released.counted_records += waited.len() as u64;
-            exporter.count(waited.iter(), minute, &mut self.keys);
+            for waited in exporter.once.overdue(now) {
+                exporter.count_waited(waited, &mut self.released, &mut self.keys);
+            }
             if exporter
                 .open
                 .as_ref()
@@ -965,6 +982,82 @@ mod tests {
             }
         }
         (keys, other, total)
+    }
+
+    /// A datagram of `version` sent when the exporter's clock said `seconds`.
+    fn sent(version: u8, seconds: u32, records: Vec<FlowRecord>) -> FlowBatch {
+        let mut batch = batch("192.0.2.1", records);
+        batch.version = version;
+        batch.sent.seconds = seconds;
+        for record in &mut batch.records {
+            record.version = version;
+        }
+        batch
+    }
+
+    #[test]
+    fn what_waited_is_counted_in_the_minute_it_came_in_and_every_record_is_accounted_for() {
+        let mut table = Table::default();
+        let timed = |mut record: FlowRecord| {
+            record.start_ms = 5;
+            record.end_ms = 9;
+            record
+        };
+        let flow = || timed(record("10.0.0.1", "10.0.0.2", 100));
+        let other = || timed(record("10.0.0.3", "10.0.0.2", 7));
+        let mut take = |batch: FlowBatch, now: i64| {
+            table.add(&batch, now, 1, nobody, false);
+        };
+        // The same flow in two versions at once: one is followed.
+        take(sent(5, 1, vec![flow()]), T0);
+        take(sent(9, 1, vec![flow()]), T0);
+        // Then the one that is followed stops, and the other, which the
+        // exporter sends twice over, waits for it. Nobody asks for hours.
+        take(sent(9, 60, vec![other()]), T0 + BUCKET_MS);
+        take(sent(9, 60, vec![other()]), T0 + BUCKET_MS);
+        assert_eq!(table.waiting(), 2);
+        table.tidy(T0 + 180 * BUCKET_MS);
+        assert_eq!(table.waiting(), 0);
+        let released = table.released();
+        assert_eq!(
+            (released.counted_records, released.repeated_records),
+            (2, 2),
+            "four records, each counted or a repeat"
+        );
+        let minutes: Vec<(i64, u64)> = table
+            .slices(&Selection::default(), Dimension::Source, i64::MIN)
+            .iter()
+            .flat_map(|slice| &slice.minutes)
+            .map(|minute| (minute.summary.minute, minute.summary.total.bytes))
+            .collect();
+        let first = T0 / BUCKET_MS;
+        assert_eq!(minutes, [(first, 100), (first + 1, 7)]);
+        assert_eq!(table.exporters(T0)[0].version, 9);
+    }
+
+    #[test]
+    fn two_flows_that_are_alike_are_two_from_an_exporter_that_sends_several_versions_too() {
+        let mut table = Table::default();
+        let question = |at: u64| {
+            let mut record = record("10.0.0.1", "10.0.0.53", 70);
+            (record.start_ms, record.end_ms) = (at, at);
+            record
+        };
+        let mut take = |batch: FlowBatch| {
+            table.add(&batch, T0, 1, nobody, false);
+        };
+        take(sent(9, 1, vec![question(1)]));
+        take(sent(5, 1, vec![question(1)]));
+        // Alike in one datagram; and in two, from an exporter that does not
+        // say when a flow was.
+        take(sent(9, 2, vec![question(2), question(2)]));
+        take(sent(9, 2, vec![question(0)]));
+        take(sent(9, 2, vec![question(0)]));
+        let released = table.released();
+        assert_eq!(
+            (released.counted_records, released.repeated_records),
+            (5, 1)
+        );
     }
 
     fn address(text: &str) -> Key {

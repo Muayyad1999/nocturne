@@ -52,21 +52,26 @@ const IOS_LOGIN_FAILED: &str = r"%SEC_LOGIN-4-LOGIN_FAILED: ?Login failed \[user
 /// IOS `Login Success [user: …] [Source: …] [localport: …] at …`.
 const IOS_LOGIN_SUCCESS: &str = r"%SEC_LOGIN-5-LOGIN_SUCCESS: ?Login Success \[user: ?(?P<user>.*)\] \[Source: ?(?P<source>[^\]]*)\] \[localport: ?\d+\] at ";
 /// RouterOS `login failure for user … from … via …`, which ends the line. It
-/// needs no topics in front to be told from anything else.
-const ROS_LOGIN_FAILURE: &str =
-    r"login failure for user (?P<user>.*) from (?P<source>\S+) via (?P<service>\S+)\s*$";
+/// needs no topics in front to be told from anything else, but where there
+/// are some the words follow on them (or on the prefix of a `/system
+/// logging` rule): in `dhcp,info … assigned … login failure for user x …`
+/// they are the name a client gave itself.
+const ROS_LOGIN_FAILURE: &str = r"^(?:[^,]*[\s>])?(?:[a-z]+(?:,[a-z]+)+ (?:\S+: )?)?login failure for user (?P<user>.*) from (?P<source>\S+) via (?P<service>\S+)\s*$";
 
 // RouterOS marks a line with topics in front, and a router set to
 // `bsd-syslog=yes` leaves them out. Each pattern below is the topics and
 // then the words, so that a device known to run RouterOS can be matched by
 // the words alone (`LogRule::topics`). In front of the topics there is
-// nothing, a time and a name, or the priority (`<30>interface,info …`).
+// nothing, a time and a name, or the priority (`<30>interface,info …`) —
+// and never a comma, which is in every line's own topics. So only the first
+// topics of a line are its topics: a user name typed at a login or the name
+// a DHCP client gives itself can hold ` system,info … added by admin` too.
 
 /// How each of them begins; left out where the topics are shown to a person.
-pub(super) const ROS_BEGINS: &str = r"(?:^|[\s>])";
-const ROS_SYSTEM: &str = r"(?:^|[\s>])system,info ";
-const ROS_INTERFACE: &str = r"(?:^|[\s>])interface,info ";
-const ROS_OSPF: &str = r"(?:^|[\s>])\S*ospf\S* ";
+pub(super) const ROS_BEGINS: &str = r"^(?:[^,]*[\s>])?";
+const ROS_SYSTEM: &str = r"^(?:[^,]*[\s>])?system,info ";
+const ROS_INTERFACE: &str = r"^(?:[^,]*[\s>])?interface,info ";
+const ROS_OSPF: &str = r"^(?:[^,]*[\s>])?\S*ospf\S* ";
 
 /// Who did it, at the end of a line about the configuration.
 ///
@@ -497,7 +502,10 @@ fn ios() -> Vec<LogRule> {
 }
 
 fn routeros() -> Vec<LogRule> {
-    let account = r"(?P<account>\S+)";
+    // Something may stand in front of it: `undo: ` when a change is taken
+    // back, which gives a removed user all its rights again, and the prefix
+    // of a `/system logging` rule.
+    let account = r"(?:[^()]*: )?user (?P<account>\S+)";
     vec![
         rule(
             "builtin.routeros.config_changed",
@@ -514,7 +522,7 @@ fn routeros() -> Vec<LogRule> {
             "builtin.routeros.full_user",
             "RouterOS: a user was given full rights",
             &format!(
-                r"{ROS_SYSTEM}user {account} (?:added|changed) by (?:script:[^()]*?|(?:[a-z][\w-]*:)?(?P<by>[^\s()@/:+]+)[^\s()]*) \([^()]*/user (?:add|set) (?:.* )?group=full\b.*(?:\)|<secret:[^<>]*>)\s*$"
+                r"{ROS_SYSTEM}{account} (?:added|changed) by (?:script:[^()]*?|(?:[a-z][\w-]*:)?(?P<by>[^\s()@/:+]+)[^\s()]*) \([^()]*/user (?:add|set) (?:.* )?group=full(?: .*)?(?:\)|<secret:[^<>]*>)\s*$"
             ),
             alert("high", "User {account} was given full rights"),
             "system,info user intruder added by ssh-cmd:admin@192.0.2.10 (*4 = /user add group=full name=intruder)",
@@ -527,7 +535,7 @@ fn routeros() -> Vec<LogRule> {
         rule(
             "builtin.routeros.user_added",
             "RouterOS: a user was added, rights unknown",
-            &format!(r"{ROS_SYSTEM}user {account} added by (?P<by>[^\s()@/:+]+)\s*$"),
+            &format!(r"{ROS_SYSTEM}{account} added by (?P<by>[^\s()@/:+]+)\s*$"),
             alert(
                 "medium",
                 "User {account} was added by {by}; the router does not say with which rights",

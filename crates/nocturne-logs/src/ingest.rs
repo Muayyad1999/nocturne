@@ -127,7 +127,11 @@ pub fn prepare(
             .or_else(|| {
                 let found = match bare {
                     Some(_) => index.interface_behind(&device.id, name)?,
-                    None => index.interface_written(&device.id, name)?,
+                    None => index.interface_written(&device.id, name).or_else(|| {
+                        // The prefix a `/system logging` rule was given.
+                        let (_, name) = name.split_once(": ")?;
+                        index.interface_written(&device.id, name)
+                    })?,
                 };
                 Some((found, name.to_string()))
             }),

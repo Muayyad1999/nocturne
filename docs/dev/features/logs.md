@@ -42,12 +42,19 @@ Receivers restart when their settings change.
   called anything — `vlan test 3`, `sfp "مر" a`, `x link up y` — so the
   collected names that a pattern would cut short are looked for whole, the
   longest first, and a line that says `<name> link down` is about the
-  interface of exactly that name or about none that is known.
+  interface of exactly that name or about none that is known. (The `prefix`
+  of a `/system logging` rule, `to-noc: ether1 link down`, is not part of
+  the name.)
 * **RouterOS without topics.** A router set to `bsd-syslog=yes` sends the
   priority, the time, its own name and the words, and not the topics
   (`system,info`) its rules go by. The words alone could be anybody's, so
   they are only taken for RouterOS's on a line of a device whose profile is
-  a RouterOS one (`LogRule.topics`). Where the router's own name ends cannot
+  a RouterOS one (`LogRule.topics`), and compared from the first word on.
+  Lines that quote a stranger — the user name of a failed login, the name a
+  DHCP client gives itself — are no such words: whoever types `x added by
+  admin/` at a login would otherwise write the router's log. With topics it
+  is the first topics of a line that count, for the same reason. Where the
+  router's own name ends cannot
   be seen in the line when it holds a blank (`Core Router filter rule
   added`): it is looked up in what was collected, else the name ends at the
   first blank, as RFC 3164 has it. In this form RouterOS writes a `?` for
@@ -214,10 +221,13 @@ Receivers restart when their settings change.
     one version is counted, for IPv4 and IPv6 apart, and the rest are
     *repeats* (`drops.repeated`, and the exporter's `repeated`). From an
     exporter known to do it, records of another version wait up to two
-    seconds (at most 2,048 of them, counted as `queued`) for the one that is
-    followed, and are counted when it does not come; and a record of the
+    seconds (at most 512 of each address family, counted as `queued`) for
+    the one that is followed, and are counted when it does not come, in the
+    minute they were received in; and a record of the
     same version that is equal in every field, flow times included, to one
-    just counted is a repeat too. An exporter that merely changes its
+    just counted from *another* datagram is a repeat too (two that are alike
+    in one datagram are two flows, and so are any two of an exporter that
+    does not say when a flow was). An exporter that merely changes its
     version, and two behind one address, send at different moments, and
     nothing of theirs is left out. It is forgotten ten minutes after the
     last repeat.
@@ -238,7 +248,10 @@ Receivers restart when their settings change.
     as 33,554,432. A rate of 16,777,216 or more whose reverse is smaller is
     read in reverse, for nobody samples one packet in sixteen million; from
     an exporter that was caught at it, one of 65,536 or more is too, as long
-    as the application runs. The exporter's `notes` say it. IPFIX
+    as the application runs. The exporter's `notes` say it. A rate that
+    could be either (256 arrives as 65,536) is left as written and remarked
+    on in the `notes`: there is no setting to correct it by, and nothing is
+    multiplied by it. IPFIX
     from either RouterOS, and v5 from it, carries no rate, and none is made
     up.
   * **Memory is bounded whatever arrives** — a flow export is a UDP
@@ -337,7 +350,7 @@ Receivers restart when their settings change.
 | `logs.bursts` | `{..filter, min_count?: 5, limit?: 50}` → `[Burst]` — the same message from the same device many times, folded into one row with its count, first and last time |
 | `logs.around` | `{entry_id? \| at, device_id?, window_s?: 300, limit?: 100}` → what else happened around one moment: log lines, alerts and changes on that device, in time order |
 | `logs.follow` / `logs.unfollow` | `{filter, follow_id?}` → `{id}` / `{id}` → `{closed}` — a live tail with a filter applied on the server |
-| `logs.pull` | `{device_id}` → `{device_id, command, read, stored, duplicates, unread, dated_by_device, oldest_at?, newest_at?, note}` — reads the device's own log buffer over the CLI (read-only) and stores the lines it has not seen (below) |
+| `logs.pull` | `{device_id}` → `{device_id, command, read, stored, duplicates, unread, too_old, dated_by_device, oldest_at?, newest_at?, note}` — reads the device's own log buffer over the CLI (read-only) and stores the lines it has not seen (below) |
 | `logs.ingest` | `{device_id, lines: [String]}` → `{stored}` — for `nocturne-lab` only: refused (`forbidden`) unless the device is a lab device, so it is never a way to write log lines for hardware. `device_id` may be a device's id or name (or address: it is looked up as everywhere else, and it is the device that is found that is checked and written for — nothing else in the parameters can make a device pass for a lab's; an empty reference is `invalid`). At most 10,000 lines a call (`invalid` beyond, nothing stored); empty lines are skipped; a line may carry a `<PRI>` or not. Audited once per device per run of the application, not per call, and never with the lines |
 | `logs.sources` | → `[{address, device_id?, last_at, count}]` |
 | `logs.rules.list` / `.save` / `.delete` / `.test` | pattern rules, below. `.list` → `[LogRule]`; `.save` `LogRule` → `LogRule` (`invalid` with the reason when the rule cannot work: a `group_by` the pattern does not capture, a clearing pattern that does not capture it either, `after` naming no rule, an alert with no title); `.delete` `{id}` → `{deleted}`; `.test` `{rule, line}` → `{matched, reason, groups, signal?: {kind, title, severity?, interface?}, parsed, instance, note, clears}` |
@@ -361,6 +374,11 @@ day and how far its zone is from UTC.
   machine's zone and `note` says so; when it is more than two minutes wrong,
   the lines keep the times the router wrote and `note` says by how much.
   Blanks at either end and CR LF are the terminal's.
+* A date of 1970 is none: a board without a battery for its clock starts
+  there, and writes how long it has been running until it is told the time.
+  Such a line (`1970-01-02 00:00:12 system,info router rebooted`) is stored
+  with the time of the pull, `ts_source: received`, as an IOS line with an
+  uptime is; its `raw` keeps what the router wrote.
 * A console breaks a long entry into rows, in the middle of a word or an
   address, after 80 columns (81 in the first row) unless the session told
   the router otherwise. A row without a time behind a row that is full is
@@ -368,13 +386,23 @@ day and how far its zone is from UTC.
 * An interface whose name is not plain ASCII is printed in hexadecimal
   (`D985D8B1` by version 7, `\D9\85\D8\B1` by version 6); the message keeps
   that, and the entry is found under the interface.
+* A line older than log lines are kept (`retention_days`) is not stored: it
+  would be deleted within the hour and be news at every pull. It is counted
+  in `too_old`, and `note` says so. When the line is that old only because
+  the router's clock is behind, it is a new line with a wrong date, and is
+  stored with the time of the pull.
+* The lines keep the time of day they were written with when the router is
+  given another time zone or summer time begins or ends. They are still the
+  same lines at the next pull, but those from before it are shown an hour
+  off: the router says how far its zone is from UTC now, and not then.
 * **Not understood is never empty.** `unread` counts the lines with
   something in them that could not be read as log lines (they are not
   stored; `note` says so). When there are such lines and *nothing* was read,
-  the call fails (`device_error`, recorded as a failed read) and stores
-  nothing. `note` says "no log lines" only of a buffer that printed none.
+  the call fails (`device_error`), stores nothing, and the audit trail says
+  that the log could not be read. `note` says "no log lines" only of a buffer that printed none.
 * The same line twice in one second is two lines, as the device had it, and
-  reading the buffer again stores neither a second time.
+  reading the buffer again stores neither a second time, however many lines
+  the device has sent in between.
 
 Events (contract): `logs.appended {entries: [LogEntry]}` — batched, at most
 4 per second, capped at 200 entries per event with a `dropped` count (the
@@ -517,9 +545,9 @@ stream, and are labelled `Any SNMP agent (SNMPv2-MIB, IF-MIB)`.
 | `builtin.ios.dhcp_snooping` | a dropped DHCP message, per kind of drop (medium) | 1,800 s quiet |
 | `builtin.ios.arp_inspection` | invalid ARP packets, per port (high) | 1,800 s quiet |
 | `builtin.ios.flap_storm`, `builtin.routeros.flap_storm` | one port goes down 5 times in 300 s (high) | 900 s quiet |
-| `builtin.routeros.full_user` | a user is added, or changed, to the group `full` (RouterOS 7 prints the command) (high) | by hand |
-| `builtin.routeros.user_added` | RouterOS 6 says `user … added by …` and not with which rights, and the title says that (medium) | by hand |
-| `builtin.trap.link_down` | a `linkDown` trap, per ifIndex (low): `Link down: ifIndex 3 (GigabitEthernet0/3)`, or `Link down: ifIndex 3` when the interface has no name here | a `linkUp` trap for the same ifIndex that does not itself say `ifOperStatus=down(2)` |
+| `builtin.routeros.full_user` | a user is added, or changed, to the group `full` (RouterOS 7 prints the command), `undo:` of its removal included (high) | 86,400 s quiet |
+| `builtin.routeros.user_added` | RouterOS 6 says `user … added by …` and not with which rights, and the title says that (medium) | 86,400 s quiet |
+| `builtin.trap.link_down` | a `linkDown` trap, per ifIndex (low): `Link down: ifIndex 3 (GigabitEthernet0/3)`, or `Link down: ifIndex 3` when the interface has no name here | a `linkUp` trap for the same ifIndex that does not itself say that the port is down (`ifOperStatus` `down`, `notPresent` or `lowerLayerDown`) |
 | `builtin.trap.auth_failure_burst` | 8 `authenticationFailure` traps from one device in 60 s (high) | 600 s quiet |
 | `builtin.trap.cold_start`, `builtin.trap.warm_start` | — a `reload` signal, not an alert | — |
 

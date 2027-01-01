@@ -59,10 +59,11 @@ impl Clock {
             _ => return None,
         };
         let (hours, minutes) = rest.split_once(':')?;
-        let (hours, minutes): (i32, i32) = (hours.parse().ok()?, minutes.parse().ok()?);
+        let (hours, minutes): (u8, u8) = (hours.parse().ok()?, minutes.parse().ok()?);
+        let seconds = i32::from(hours) * 3600 + i32::from(minutes) * 60;
         Some(Clock {
             shown: date.and_time(time),
-            offset: FixedOffset::east_opt(sign * (hours * 3600 + minutes * 60))?,
+            offset: FixedOffset::east_opt(sign * seconds)?,
         })
     }
 
@@ -86,6 +87,9 @@ enum Written {
 /// `jan/01`, `jan/01/2027` (RouterOS 6), `01-01`, `2027-01-01` (RouterOS 7).
 fn written_date(text: &str) -> Option<Written> {
     let full = |year: &str, month: u32, day: &str| {
+        if year.len() != 4 {
+            return None;
+        }
         NaiveDate::from_ymd_opt(year.parse().ok()?, month, day.parse().ok()?).map(Written::Full)
     };
     if text.contains('/') {
@@ -112,6 +116,12 @@ fn written_date(text: &str) -> Option<Written> {
         _ => None,
     }
 }
+
+/// The year a board without a battery for its clock starts in: until it is
+/// told the time it writes `1970-01-02 00:00:12`. That is how long it has
+/// been running and no date, and a line filed under it would be older than
+/// anything that is kept, and gone within the hour.
+const NO_CLOCK_YET: i32 = 1970;
 
 fn time_of(text: &str) -> Option<NaiveTime> {
     NaiveTime::parse_from_str(text, "%H:%M:%S%.f").ok()
@@ -246,7 +256,9 @@ pub fn read_buffer(output: &str, clock: Option<&Clock>, now: i64) -> Buffer {
         buffer.lines.push(Printed {
             raw: line.trim_start().to_string(),
             stamp: found["stamp"].to_string(),
-            at: wall.and_then(|wall| moment(wall, clock)),
+            at: wall
+                .filter(|wall| wall.year() > NO_CLOCK_YET)
+                .and_then(|wall| moment(wall, clock)),
             content,
             key,
         });
@@ -330,6 +342,43 @@ pub fn name_and_words<'a>(text: &'a str, identity: &str) -> (Option<&'a str>, &'
     }
 }
 
+/// The words of a line without topics, without priority, time and the
+/// router's name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Words<'a> {
+    pub text: &'a str,
+    pub quotes: Quotes,
+}
+
+/// Whether a line holds something a stranger chose. Without topics in front
+/// nothing else tells where the router's own words end, and what such a line
+/// seems to say besides (`… x added by admin`) is nobody's word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quotes {
+    Nobody,
+    /// A user name typed at a login that failed.
+    Login,
+    /// The name a DHCP client gives itself.
+    Client,
+}
+
+impl Words<'_> {
+    pub fn of(text: &str) -> Words<'_> {
+        static QUOTING: LazyLock<Regex> = LazyLock::new(|| {
+            regex(
+                r"^(?:.*? )??(?:(?P<login>login failure for user .* from \S+ via \S+\s*$)|(?:de)?assigned \S+ (?:for|to|from) )",
+            )
+        });
+        // The first of the two: what comes after it may be the quotation.
+        let quotes = match QUOTING.captures(text) {
+            Some(found) if found.name("login").is_some() => Quotes::Login,
+            Some(_) => Quotes::Client,
+            None => Quotes::Nobody,
+        };
+        Words { text, quotes }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,6 +410,20 @@ mod tests {
         );
         assert_eq!(Clock::read("time: 11:20:00\ndate: 2027-01-01\n"), None);
         assert_eq!(Clock::read("expected end of command"), None);
+        // Whatever a device prints there, it is read or it is not.
+        for line in [
+            "gmt-offset: +999999999:00",
+            "gmt-offset: +-5:00",
+            "gmt-offset: +",
+            "gmt-offset: é",
+        ] {
+            let text = format!("time: 11:20:00\ndate: 2027-01-01\n{line}\n");
+            assert_eq!(Clock::read(&text), None, "{line}");
+        }
+        assert_eq!(
+            Clock::read("time: 11:20:00\ndate: 262142-12-31\ngmt-offset: +00:00\n"),
+            None
+        );
     }
 
     #[test]
