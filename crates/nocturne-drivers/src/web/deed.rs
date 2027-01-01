@@ -121,6 +121,13 @@ impl<D: Device> Visit<'_, D> {
                 }
             }
             let next = matches!(deed.heard.outcome, Outcome::Absent | Outcome::NotAsked);
+            if deed.sent > 0 && next {
+                // As with a setting: after the first of two requests the
+                // device is not as it was, whatever it says to the second.
+                let why = deed.heard.why.take().unwrap_or_default();
+                deed.heard.outcome = Outcome::Failed;
+                deed.heard.why = Some(format!("a part of it is done, and then: {why}"));
+            }
             if deed.sent > 0 || !next {
                 break;
             }

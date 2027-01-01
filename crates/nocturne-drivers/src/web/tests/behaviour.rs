@@ -1888,6 +1888,15 @@ fn an_operation_is_sent_once_and_watched_to_its_end() {
         bench.sent
     );
 
+    // It took the announcement and then knows no such address for the file:
+    // that is half a firmware, and not "this device does not have it".
+    let mut bench = Bench::new(make.clone());
+    bench.answers("upgrade", 404, "");
+    let deed = now(Visit::new(&make, &mut bench).operate("firmware", &told));
+    assert_eq!((deed.heard.outcome, deed.sent), (Outcome::Failed, 1));
+    let why = deed.heard.why.expect("a sentence");
+    assert!(why.starts_with("a part of it is done, and then: "), "{why}");
+
     // An order nobody answered may have been done: it is not sent again by
     // another way.
     let mut bench = Bench::new(make.clone());
