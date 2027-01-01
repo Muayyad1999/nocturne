@@ -341,6 +341,23 @@ test.describe('the plan of a radio change', () => {
     });
     await expect(page.getByTestId('guard-proof')).toContainText('no longer counts: the software on TOWER-A changed.');
 
+    // A later test that does not count, on another link perhaps, takes nothing from the one the plan rests on.
+    await open(page, {
+      changes: [radio.retune()],
+      proofs: [
+        radio.guardProof({
+          id: 'proof3proof3proo',
+          at: radio.NOW - 60_000,
+          valid: false,
+          invalid_because: 'it was made under another login',
+          measured: { fired_after_s: 75, blinked: false },
+        }),
+        radio.guardProof(),
+      ],
+    });
+    await expect(page.getByTestId('guard-proof')).toContainText('it ran 61 s after it was armed');
+    await expect(page.getByTestId('guard-proof')).not.toContainText('no longer counts');
+
     await open(page, { changes: [radio.retune()], proofs: [] });
     await expect(page.getByTestId('guard-proof')).toHaveText('No test of the dead-man on this radio is on record.');
   });
