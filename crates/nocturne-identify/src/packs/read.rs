@@ -1130,8 +1130,17 @@ fn read_finder(parts: &Parts, node: &Node<'_>, from: From<'_>) -> Option<Finder>
     };
     let bytes_are = bytes(&at)?;
     // The whole packet and not only its `text`: `head` is bytes as well, and
-    // nobody reads a password in them.
-    if let Some(word) = carries_a_login(&String::from_utf8_lossy(&bytes_are)) {
+    // nobody reads a password in them, least of all one with a zero behind
+    // every letter, as Windows writes them.
+    let plain = String::from_utf8_lossy(&bytes_are);
+    let mut narrow = String::new();
+    let mut letters = plain.chars().peekable();
+    while let Some(letter) = letters.next() {
+        narrow.push(letter);
+        letters.next_if(|next| letter != '\0' && *next == '\0');
+    }
+    let login = carries_a_login(&plain).or_else(|| carries_a_login(&narrow));
+    if let Some(word) = login {
         at.wrong(format!(
             "a question carries no login, and this one holds `{word}`"
         ));

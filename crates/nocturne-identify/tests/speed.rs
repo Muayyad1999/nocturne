@@ -5,8 +5,9 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{NOW, devices};
+use common::{NOW, devices, seen};
 use nocturne_identify::Packs;
+use nocturne_identify::join::{Sighting, things};
 
 /// Things that are identified again when a pack changes.
 const THINGS: usize = if cfg!(debug_assertions) { 200 } else { 20_000 };
@@ -50,4 +51,38 @@ fn a_whole_network_is_identified_again_within_a_second() {
     }
     held_to("all of them", start.elapsed(), Duration::from_secs(1));
     println!("the longest single one: {longest:?}");
+}
+
+/// A whole product line behind a router: one certificate on all of them, and
+/// the serial numbers alone tell that they are not one.
+#[test]
+fn a_whole_product_line_with_one_certificate_is_told_apart_in_time() {
+    let packs = Packs::built_in();
+    let line: Vec<_> = (0..THINGS)
+        .map(|at| {
+            [
+                seen("maker.brand", "Dahua"),
+                seen("maker.serial", format!("5A0ABCDPAG{at:05}")),
+                seen("tls.sha256", "ab".repeat(32)),
+            ]
+        })
+        .collect();
+    let all: Vec<Sighting<'_>> = line
+        .iter()
+        .map(|seen| Sighting {
+            mac: None,
+            network: "10.0.4.0/22",
+            lab: None,
+            seen,
+        })
+        .collect();
+    let start = Instant::now();
+    let joined = things(&packs, &all, &[], NOW);
+    held_to(
+        "telling them apart",
+        start.elapsed(),
+        Duration::from_secs(2),
+    );
+    assert_eq!(joined.things.len(), THINGS);
+    assert_eq!(joined.common[0].1, THINGS);
 }

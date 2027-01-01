@@ -176,11 +176,36 @@ fn a_private_address_joins_in_its_own_network_and_for_a_week() {
     assert_eq!(groups(&join(&[here, at(mac, &old)])), [vec![0], vec![1]]);
 }
 
+/// What the neighbours of a thing and the router that gave it its address have
+/// in their tables is as good a key as when it says it itself.
+#[test]
+fn what_a_switch_or_a_router_read_of_a_thing_joins_it() {
+    for (field, other, text) in [
+        ("lldp.chassis", "lldp.chassis", "FOC1234X0AB"),
+        ("lldp.system_name", "snmp.sys_name", "access-7"),
+        ("dhcp.host_name", "netbios.name", "kasse-3"),
+    ] {
+        let table = [seen(field, text).told()];
+        let itself = [seen(other, text)];
+        let joined = join(&[at(None, &table), at(None, &itself)]);
+        assert_eq!(groups(&joined), [[0, 1]], "{field}");
+        let twice = join(&[at(None, &table), at(None, &table)]);
+        assert_eq!(groups(&twice), [[0, 1]], "{field}");
+    }
+}
+
 /// Two routers show one address for both, and it moves from one to the other
 /// when the first fails.
 #[test]
 fn the_shared_address_of_two_routers_joins_nothing() {
-    for shared in ["00:00:5e:00:01:0a", "00:00:0c:07:ac:01"] {
+    for shared in [
+        "00:00:5e:00:01:0a",
+        "00:00:5e:00:02:0a",
+        "00:00:0c:07:ac:01",
+        "00:00:0c:9f:f0:01",
+        "00:05:73:a0:00:01",
+        "00:07:b4:00:01:02",
+    ] {
         let (one, two) = (
             [seen("lldp.chassis", "c4:ad:34:00:00:01")],
             [seen("lldp.chassis", "c4:ad:34:00:00:02")],

@@ -12,9 +12,9 @@ use crate::claims::{Claim, How};
 use crate::finder::SEARCH;
 use crate::identity::{Family, Question, Reason, Strength};
 use crate::kind::Kind;
-use crate::observation::{Observation, State};
+use crate::observation::{FIELD_MAX, Observation, State, text_of};
 use crate::packs::Packs;
-use crate::spelling::quote;
+use crate::spelling::{quote, tidy};
 
 /// How much of what a device wrote stands in a sentence.
 const QUOTED: usize = 80;
@@ -96,10 +96,28 @@ fn without_claim(packs: &Packs, seen: &Observation, says: String) -> Reason {
         strength: None,
         rule: None,
         field: seen.field.clone(),
-        value: seen.value.clone(),
+        value: kept(&seen.value),
         at: seen.at,
         via: seen.via.clone(),
         says,
+    }
+}
+
+/// A value nothing follows from. The observation holds it whole; here it stands
+/// under every question, so a page of nonsense would stand there six times, and
+/// with letters that turn a line round.
+fn kept(value: &Value) -> Value {
+    const ENTRIES: usize = 16;
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
+        Value::String(text) => Value::from(tidy(text)),
+        Value::Array(items) => items
+            .iter()
+            .filter_map(|item| text_of(item, FIELD_MAX))
+            .take(ENTRIES)
+            .map(|text| tidy(&text))
+            .collect(),
+        Value::Object(_) => Value::from(tidy(&value.to_string())),
     }
 }
 

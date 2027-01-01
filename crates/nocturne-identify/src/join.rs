@@ -19,7 +19,7 @@ use crate::certainty::FRESH_MS;
 use crate::claims::is_one_answer;
 use crate::finder::mac;
 use crate::identity::{Identity, Word};
-use crate::observation::{Asked, Observation, State};
+use crate::observation::{Observation, State};
 use crate::packs::Packs;
 use crate::spelling::plain;
 
@@ -32,8 +32,9 @@ pub struct Sighting<'a> {
     /// The network it stands in. A private MAC address and a name are worth
     /// something only within one.
     pub network: &'a str,
-    /// The lab it belongs to. What is simulated is never joined with what is
-    /// real.
+    /// The lab it belongs to, as the core says it: `Device::network()` of the
+    /// device that saw it, and nothing for the real network. What is simulated
+    /// is never joined with what is real.
     pub lab: Option<&'a str>,
     pub seen: &'a [Observation],
 }
@@ -102,9 +103,19 @@ pub struct Joined {
     pub common: Vec<(Key, usize)>,
 }
 
-/// The addresses routers share among each other (RFC 5798 and RFC 2281): they
-/// move from box to box within a second and are no box's own.
-const SHARED_MACS: &[&str] = &["00:00:5e:00:01:", "00:00:5e:00:02:", "00:00:0c:07:ac:"];
+/// The addresses routers share among each other: they move from box to box
+/// within a second and are no box's own.
+const SHARED_MACS: &[&str] = &[
+    // VRRP for IPv4 and for IPv6 (RFC 5798); CARP uses the first as well.
+    "00:00:5e:00:01:",
+    "00:00:5e:00:02:",
+    // HSRP (RFC 2281), its second version, and that for IPv6.
+    "00:00:0c:07:ac:",
+    "00:00:0c:9f:f",
+    "00:05:73:a0:0",
+    // GLBP.
+    "00:07:b4:00:",
+];
 
 /// Names that come with a system and that nobody gave.
 const COMMON_NAMES: &[&str] = &[
@@ -191,7 +202,10 @@ pub fn keys(packs: &Packs, sighting: &Sighting<'_>, identity: &Identity, now: i6
         }
     }
 
-    for seen in sighting.seen.iter().filter(|seen| counts(seen)) {
+    // What a switch or a router read of it counts as if the thing had said it
+    // (`Asked::Told`): its chassis and its name reach nobody else.
+    let said = |seen: &&Observation| seen.state == State::Value;
+    for seen in sighting.seen.iter().filter(said) {
         let Some(text) = seen.value.as_str().map(str::trim) else {
             continue;
         };
@@ -330,27 +344,31 @@ fn bare(key: &Key) -> Key {
 /// number stands under the brand and under the builder; sightings that share
 /// either are one.
 fn serial_groups(members: &BTreeSet<usize>, serials: &HashMap<usize, BTreeSet<&str>>) -> usize {
-    let mut groups: Vec<BTreeSet<&str>> = Vec::new();
-    for at in members {
-        let Some(own) = serials.get(at) else {
-            continue;
-        };
-        let mut own = own.clone();
-        groups.retain(|group| {
-            let same = !group.is_disjoint(&own);
-            if same {
-                own.extend(group);
-            }
-            !same
-        });
-        groups.push(own);
+    // The group each number is in, by the place of another in this list; who
+    // points at himself is the head of a group. Comparing every sighting with
+    // every group took ten seconds for 20,000 behind one certificate.
+    let mut heads: Vec<usize> = Vec::new();
+    let mut known: HashMap<&str, usize> = HashMap::new();
+    let head_of = |heads: &mut Vec<usize>, mut at: usize| {
+        while heads[at] != at {
+            heads[at] = heads[heads[at]];
+            at = heads[at];
+        }
+        at
+    };
+    for own in members.iter().filter_map(|at| serials.get(at)) {
+        let mut first = None;
+        for number in own {
+            let at = *known.entry(number).or_insert_with(|| {
+                heads.push(heads.len());
+                heads.len() - 1
+            });
+            let head = head_of(&mut heads, at);
+            let first = *first.get_or_insert(head);
+            heads[head] = head_of(&mut heads, first);
+        }
     }
-    groups.len()
-}
-
-/// Whether an observation is a word about this thing that holds now.
-fn counts(seen: &Observation) -> bool {
-    seen.state == State::Value && (seen.asked != Asked::Told && seen.source() != "told")
+    (0..heads.len()).filter(|at| heads[*at] == *at).count()
 }
 
 fn macs_of(sighting: &Sighting<'_>) -> BTreeSet<String> {

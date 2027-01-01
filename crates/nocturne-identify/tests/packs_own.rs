@@ -233,6 +233,14 @@ fn a_question_that_signs_in_or_prints_is_refused() {
             ]),
             "`password`",
         ),
+        // And with a zero behind every letter, as Windows writes them.
+        (
+            finder(&[
+                ("head: '00'", "head: '00 70006100730073007700640000'"),
+                ("'0067", "'007000610073007300770064000067"),
+            ]),
+            "`passwd`",
+        ),
         (finder(&[("udp: 4321", "udp: 9100")]), "9100"),
         (finder(&[("udp: 4321", "udp: 9107")]), "9107"),
         (web("/cgi/info?usr=admin"), "`usr`"),

@@ -317,6 +317,30 @@ fn a_flood_of_evidence_is_cut() {
     );
 }
 
+/// What nothing follows from is named under every question. A page of nonsense
+/// would stand there six times, in every list that is sent to a screen.
+#[test]
+fn a_page_nobody_understands_is_kept_short_under_the_answers() {
+    let packs = Packs::built_in();
+    let page = "\u{202e}<b>".repeat(PAGE_MAX);
+    let broken = |field: &str, value: Value| Observation {
+        value,
+        ..Observation::nothing(field, State::Broken, NOW, "")
+    };
+    let many = vec![page.clone(); 50];
+    for value in [json!(page), json!(many), json!({"a": page})] {
+        let all = [
+            broken("http.title", value.clone()),
+            broken("onvif.model", value),
+        ];
+        let identity = packs.identify(&all, NOW);
+        let text = serde_json::to_string(&identity).unwrap();
+        assert!(text.contains("makes no sense"), "it is told: {text}");
+        assert!(text.len() < 200_000, "{} bytes", text.len());
+        assert!(!text.contains('\u{202e}'), "and turns no line round");
+    }
+}
+
 /// Spoils bytes the way a bad line, a bad device or a bad person would.
 fn spoil(chance: &mut Chance, bytes: &mut Vec<u8>) {
     for _ in 0..1 + chance.below(6) {
