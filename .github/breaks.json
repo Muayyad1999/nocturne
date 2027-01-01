@@ -1,0 +1,16 @@
+[
+ {
+  "name": "the same text is stored at every backup after the clock was ahead",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "        return Ok((newest.id, false));",
+  "new": "        let _ = newest.id;",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "going back to what a misdated version holds goes unseen",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "        && misdated.is_some()\n",
+  "new": "        && misdated.is_none()\n",
+  "test": "cargo test -p nocturne-config --test versions "
+ }
+]
