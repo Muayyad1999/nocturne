@@ -106,4 +106,3 @@ function revertsAhead(peer: string, to: Channel | undefined, armed: ArmedThere, 
         });
   }
 }
-

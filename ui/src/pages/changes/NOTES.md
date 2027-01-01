@@ -110,6 +110,11 @@ Events: `changes.changed`, `changes.progress`, `jobs.changed`,
   the middle and compares). A record that says `applying` is therefore never
   taken for the whole of what was done. While a device is worked on, what
   each line answered is not known yet, and the card says so.
+* **How a change ended is told only from a read made after its job ended.** The
+  engine marks the change and then ends the job, and the page asks for both at
+  the same moment: where the job's answer came first, a change that had gone
+  well was reported as one that "did not finish". `useReadAfter` reads the
+  change once more, and again every two seconds while it cannot be read.
 * **No step is said to come next where there may have been more than are
   shown.** The job can be gone or unreadable, and a long log loses lines from
   its middle, which can be the rest of one device of many (`underwayOn`). The
