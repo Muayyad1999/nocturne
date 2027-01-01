@@ -657,7 +657,10 @@ pub fn apply(
         }
         _ => Interval::Unusable,
     };
-    let rebooted = elapsed == Interval::Rebooted;
+    let told = reading
+        .time_base
+        .is_some_and(|now| runtime.restarted(source, now, tick));
+    let rebooted = told || elapsed == Interval::Rebooted;
     let seconds = match elapsed {
         Interval::Elapsed(seconds) => Some(seconds),
         _ => None,

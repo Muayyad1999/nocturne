@@ -1019,3 +1019,49 @@ async fn without_a_single_device_the_reports_say_so_rather_than_claiming_a_clean
         "there is nothing to learn from"
     );
 }
+
+#[tokio::test]
+async fn an_address_a_router_holds_is_not_free_because_its_agent_does_not_serve_it() {
+    use nocturne_app::testing::snmp::{self, Mib, Network};
+
+    let app = app().await;
+    let network = Network::of(&app);
+    // RouterOS serves its IPv4 addresses over SNMP and no others.
+    let mut mib = Mib::named("R1", "Synthetic router");
+    mib.port(1, "ether1", "ether1").address(1, "10.35.1.1/24");
+    let _host = network.host("10.0.0.2", &mib).await;
+    let router = snmp::device(&app, "R1", "10.0.0.2", json!({"profile": "generic"})).await;
+    nocturne_app::collect::store(
+        &app,
+        &router,
+        nocturne_drivers::model::Kind::Interfaces,
+        vec![json!({"name": "ether1", "ipv4": ["10.35.1.1/24"], "ipv6": ["2001:db8:35::1/64"]})],
+        "cli",
+    )
+    .expect("stored");
+    let collected = snmp::collect(&app, &router, json!(["interfaces"])).await;
+    assert_eq!(collected["collected"], json!(["interfaces"]), "{collected}");
+    let now = ok(
+        &app,
+        "collect.get",
+        json!({"id": router, "kind": "interfaces"}),
+    )
+    .await;
+    assert_eq!(now["source"], "snmp");
+    assert_eq!(
+        now["rows"][0]["ipv6"],
+        json!(["2001:db8:35::1/64"]),
+        "{now}"
+    );
+    ok(&app, "ipam.sync", json!({})).await;
+
+    for (cidr, own, free) in [
+        ("10.35.1.0/24", "10.35.1.1", "10.35.1.2"),
+        ("2001:db8:35::/64", "2001:db8:35::1", "2001:db8:35::2"),
+    ] {
+        let saved = ok(&app, "ipam.prefix.save", json!({"cidr": cidr})).await;
+        let id = &saved["prefix"]["id"];
+        let next = ok(&app, "ipam.next_address", json!({"prefix_id": id})).await;
+        assert_eq!(list(&next["addresses"]), [json!(free)], "{own}: {next}");
+    }
+}

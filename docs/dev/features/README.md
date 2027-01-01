@@ -113,7 +113,7 @@ collect::unverified(app, device_id, Kind) -> AppResult<bool>       // the same, 
 collect::previous(app, device_id, Kind)                            // the generation before `latest` — for "what changed since last time"
 collect::latest_all(app, Kind) -> AppResult<Vec<Stored>>;  stored.typed::<T>() -> Vec<T>            // T = nocturne_drivers::model::{Interface, Neighbor, …}
 collect::store(app, device_id, Kind, rows, source) / store_many(..) // for feeders other than the CLI (SNMP, the lab); tests use it to hand-build data
-RPC: collect.get {id, kind, previous?} -> Stored | null / collect.status {id} -> [{kind, collected_at, source, rows, unverified?: true, missing?: [text]}] / collect.run {device_ids, kinds?} -> {job_id}
+RPC: collect.get {id, kind, previous?} -> Stored | null (`kept?: [{field, source, at, rows?}]`: columns of interfaces and facts this read does not say and the one before, made another way, did) / collect.status {id} -> [{kind, collected_at, source, rows, unverified?: true, missing?: [text]}] / collect.run {device_ids, kinds?} -> {job_id}
      collect.failures {id?, kind?} -> [Failure] / collect.absent {id?, kind?} -> [Absence];  events collect.updated, collect.failed and collect.absent (when that is news), each {device_id, kinds, at, source}
      // The tables of devices with an SNMP agent are read round after round by the monitor (monitor.md, "The tables"); everything else is read when somebody asks.
 

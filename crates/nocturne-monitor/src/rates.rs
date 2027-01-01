@@ -155,6 +155,28 @@ pub fn interval(previous: TimeBase, current: TimeBase, wall_elapsed_ms: i64) -> 
     }
 }
 
+/// Whether a device restarted between two readings of its uptime, however many polls in between
+/// went without one: a restart is over within minutes, and the polls meanwhile are the ones that
+/// fail.
+///
+/// [`interval`] takes a `sysUpTime` that is near its end for one that wrapped, and only for a
+/// day: what it is for is the length of the interval. Here the time that passed says whether the
+/// wrap was due.
+pub fn restarted(previous: TimeBase, current: TimeBase, wall_elapsed_ms: i64) -> bool {
+    match (previous, current) {
+        (TimeBase::Ticks(before), TimeBase::Ticks(now)) if now < before => {
+            // As far off as the agent's clock may be from the poller's.
+            let passed = u64::try_from(wall_elapsed_ms).unwrap_or(0) / 10;
+            let slack = passed / 100 + 6_000;
+            let due = u64::from(before) + passed;
+            let as_wrapped = u64::from(now) + (1 << 32);
+            due.abs_diff(as_wrapped) > slack
+        }
+        (TimeBase::Seconds(before), TimeBase::Seconds(now)) => now < before,
+        _ => false,
+    }
+}
+
 fn seconds(elapsed: f64) -> Interval {
     if elapsed > 0.0 && elapsed.is_finite() {
         Interval::Elapsed(elapsed)
@@ -239,6 +261,27 @@ pub fn utilisation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_uptime_that_ran_off_its_end_while_nobody_could_read_it_is_no_restart() {
+        let end = u32::MAX;
+        // Two days without an answer, and the wrap in between.
+        let two_days = 2 * i64::from(TICKS_PER_DAY) * 10;
+        let now = (TICKS_PER_DAY * 2).wrapping_sub(1_000);
+        let before = TimeBase::Ticks(end - 999);
+        assert!(!restarted(before, TimeBase::Ticks(now), two_days));
+        // The same, and only a minute up.
+        assert!(restarted(before, TimeBase::Ticks(6_000), two_days));
+        // Near the end, and then a minute later thirty seconds up.
+        let near = TimeBase::Ticks(end - TICKS_PER_DAY / 2);
+        assert!(restarted(near, TimeBase::Ticks(3_000), 60_000));
+        // Of two sources nothing can be said.
+        assert!(!restarted(
+            TimeBase::Seconds(9_000),
+            TimeBase::Ticks(3_000),
+            60_000
+        ));
+    }
 
     #[test]
     fn a_counter_that_only_goes_up_is_a_plain_difference() {

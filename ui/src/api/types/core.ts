@@ -652,6 +652,22 @@ export interface Stored<K extends Kind = Kind> {
    * the rows are true and not all there are. Absent when nothing is missing.
    */
   missing?: string[];
+  /**
+   * What this read does not say and the one before it, made another way, did.
+   * It is in `rows`, and older than they are. Interfaces and facts only;
+   * absent when nothing was kept.
+   */
+  kept?: KeptColumn[];
+}
+
+/** One column of a {@link Stored} that is older than the rest of it. */
+export interface KeptColumn {
+  /** The column, by its name in the row. */
+  field: string;
+  source: string;
+  at: number;
+  /** The interfaces it was kept for; absent in the facts. */
+  rows?: string[];
 }
 
 export interface CollectGetParams {

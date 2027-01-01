@@ -565,7 +565,7 @@ collect:
   mac_table:
     - {command: show mac address-table, parser: {regex: '(?m)^(?P<mac>\S+)$'}, map: {mac: mac}}
   neighbors:
-    - {command: show lldp neighbors, parser: {regex: '(?m)^(?P<name>\S+)$'}, map: {neighbor: name}}
+    - {command: show lldp neighbors, parser: {regex: '(?m)^(?P<name>\S+)$'}, map: {device: name}}
   poe:
     - {command: show power inline, parser: {regex: '(?m)^(?P<port>\S+)$'}, map: {interface: port}}
 "#;

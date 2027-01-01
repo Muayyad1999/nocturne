@@ -11,8 +11,10 @@
 //! ended: a table that was cut short looks exactly like a small one.
 
 use std::collections::{BTreeMap, HashSet};
+use std::time::Duration;
 
 use indexmap::IndexMap;
+use tokio::time::Instant;
 
 use super::Client;
 use crate::ber;
@@ -21,6 +23,33 @@ use crate::{Oid, SnmpError, Value, VarBind};
 
 /// The fewest rows per request [`TableWalk::ask_for_less`] goes down to.
 const FEWEST_REPETITIONS: u32 = 2;
+
+/// How long a [`Client`] knows a question its agent garbles the answer to. What makes it do so
+/// (a long comment on a port) stays for months, and now and then is taken away.
+const REMEMBER_GARBLED: Duration = Duration::from_secs(60 * 60);
+
+/// How many such questions it knows at once.
+const MOST_GARBLED: usize = 64;
+
+/// The questions an agent answered a GETBULK about with something that cannot be decoded.
+#[derive(Default)]
+pub(super) struct Garbled(Vec<(Vec<Oid>, Instant)>);
+
+impl Garbled {
+    fn add(&mut self, asked: &[Oid]) {
+        self.0.retain(|(known, _)| known != asked);
+        if self.0.len() >= MOST_GARBLED {
+            self.0.remove(0);
+        }
+        self.0.push((asked.to_vec(), Instant::now()));
+    }
+
+    fn has(&mut self, asked: &[Oid]) -> bool {
+        self.0
+            .retain(|(_, since)| since.elapsed() < REMEMBER_GARBLED);
+        self.0.iter().any(|(known, _)| known == asked)
+    }
+}
 
 /// How the walk of one column ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,6 +122,9 @@ pub struct TableWalk {
     repetitions: Option<u32>,
     /// Ask about one column at a time: this agent gets several in one request wrong.
     alone: bool,
+    /// How many more rows to ask for one by one, by GETNEXT: this agent garbles the GETBULK
+    /// answer that has them together.
+    singly: u32,
     octets: usize,
 }
 
@@ -136,6 +168,7 @@ impl TableWalk {
             columns: columns.to_vec(),
             repetitions: None,
             alone: false,
+            singly: 0,
             octets: 0,
         })
     }
@@ -206,7 +239,12 @@ impl TableWalk {
             .collect();
         // How many rows were asked for.
         let mut rounds = 1;
-        let mut binds = if client.is_v1() {
+        let bulk = !client.is_v1();
+        if bulk && self.singly == 0 && client.garbled.has(&cursors) {
+            self.singly = *self.repetitions.get_or_insert(client.max_repetitions);
+        }
+        let mut binds = if !bulk || self.singly > 0 {
+            self.singly = self.singly.saturating_sub(1);
             match client.successors(&cursors).await {
                 Ok(binds) => binds,
                 // SNMPv1 has no endOfMibView: running off the end fails the request with
@@ -221,7 +259,10 @@ impl TableWalk {
                     }
                     return Ok(!self.streams.is_empty());
                 }
-                Err(error) if error.is_too_big() && width > 1 => {
+                Err(error)
+                    if width > 1
+                        && (error.is_too_big() || matches!(error, SnmpError::Decode(_))) =>
+                {
                     self.alone = true;
                     return Ok(true);
                 }
@@ -242,6 +283,16 @@ impl TableWalk {
                 // says nothing about one column of it.
                 Err(error) if error.is_too_big() && width > 1 => {
                     self.alone = true;
+                    return Ok(true);
+                }
+                // RouterOS 6.49.17 leaves out the last octet of an interface comment of 255 or
+                // more and counts it all the same, so that nothing after it is where it should
+                // be. Its answers to GETNEXT are in order: these rows are read that way, and
+                // what comes after them as before. An agent that garbles those too has no
+                // third way to be asked, and its error stands.
+                Err(SnmpError::Decode(_)) => {
+                    client.garbled.add(&cursors);
+                    self.singly = granted.max(1);
                     return Ok(true);
                 }
                 outcome => outcome?,

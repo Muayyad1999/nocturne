@@ -283,6 +283,25 @@ Rules they share:
   begun with the same row twice; if it begins earlier when it has been read, it
   is read again. `Agent::doze_over` does the same, for tests, and
   `nocturne-app/src/snmp/tests/fixtures/` has what the two answered.
+* **What the other way said is kept.** A read replaces the document before it,
+  and neither way to a device says all that the other does: RouterOS serves no
+  IPv6 address and no version over SNMP. So a column this read says of no row
+  at all (`mode` and `vlan`: of no interface of the same kind) is taken over
+  from the document before, if that was read another way, in both directions:
+  of `interfaces` the description, MTU, MAC, addresses, kind, parent, members,
+  mode and VLANs, of `facts` the vendor, model, serial number and system. The
+  document says which, for which interfaces, from where and when (`kept`), and
+  that time stays as it goes from one document to the next. Nothing is kept of
+  an interface that is gone or has another MAC, of a device with another serial
+  number, of two interfaces of one name, of what the same way no longer says,
+  or of what moves by itself (states, speed); nor the version over a restart.
+* **A page that cannot be read is asked for again by the row.** RouterOS
+  6.49.17 leaves the last octet of an interface comment of 255 or more out of
+  its answer to GETBULK and counts it all the same, so that nothing behind it
+  can be decoded. Those rows are asked for by GETNEXT, and the next ones by
+  GETBULK again; the client knows such a question for an hour and does not ask
+  it meanwhile. An agent that garbles GETNEXT too has failed.
+  `Agent::miscount` does the same, for tests.
 * **Three answers.** A table with nothing in it is a document without rows; an
   agent without the table is `unsupported`; a read that broke off is `failed`.
   The second is kept with its reason and its time (`collect.absent`) until the

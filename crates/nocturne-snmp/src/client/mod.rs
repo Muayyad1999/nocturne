@@ -158,6 +158,7 @@ pub struct Client {
     security: Security,
     request_ids: IdSequence,
     max_repetitions: u32,
+    garbled: walk::Garbled,
 }
 
 impl fmt::Debug for Client {
@@ -213,6 +214,7 @@ impl Client {
             security,
             request_ids: IdSequence::random(),
             max_repetitions: config.max_repetitions.clamp(1, i32::MAX as u32),
+            garbled: walk::Garbled::default(),
         })
     }
 

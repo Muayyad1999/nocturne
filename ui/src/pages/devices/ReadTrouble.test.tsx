@@ -81,3 +81,24 @@ it('lists what the rows are without, in the words of the read', () => {
   expect(text).toContain('Not everything is here.');
   expect(text).toContain(sentence);
 });
+
+it('says which columns are older than the rest, and where they are from', () => {
+  const read = { source: 'cli', at: NOW - 2.5 * 3_600_000 };
+  const text = shown(
+    <ReadTrouble
+      failure={undefined}
+      kept={[
+        { field: 'ipv6', rows: ['ether1'], ...read },
+        { field: 'parent', rows: ['vlan10', 'vlan20'], ...read },
+        { field: 'os_version', source: 'lab', at: NOW - 60_000 },
+      ]}
+    />,
+  );
+  expect(text).toContain(
+    'Kept from an earlier read over the command line, 2h ago, because this one does not say it: ' +
+      'IPv6 addresses (1 interface), parent interfaces (2 interfaces).',
+  );
+  expect(text).toContain('over the command line of the lab');
+  expect(text).toContain('version.');
+  expect(shown(<ReadTrouble failure={undefined} kept={[]} />)).toBe('');
+});

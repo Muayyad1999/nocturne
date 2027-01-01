@@ -61,6 +61,8 @@ struct Inner {
     max_message_size: AtomicUsize,
     stumbles: RwLock<Option<Stumbles>>,
     dozes: Mutex<Option<Dozes>>,
+    /// See [`Agent::miscount`]; 0 for an agent that does not.
+    miscounts: AtomicUsize,
 }
 
 /// See [`Agent::doze_over`].
@@ -141,6 +143,7 @@ impl Agent {
                 max_message_size: AtomicUsize::new(MAX_UDP_PAYLOAD),
                 stumbles: RwLock::new(None),
                 dozes: Mutex::new(None),
+                miscounts: AtomicUsize::new(0),
             }),
         })
     }
@@ -233,6 +236,18 @@ impl Agent {
         });
     }
 
+    /// Leave the last octet out of every text of `octets` or more in an answer to GETBULK and
+    /// count it all the same, the way the agent of RouterOS 6.49.17 does with the comment of an
+    /// interface (seen with one of 627, whose binding says 644 octets and has 643; the lengths
+    /// around all the bindings are right). Its answers to GET and GETNEXT are in order.
+    ///
+    /// Not for fewer than 257 octets, where a length takes another number of octets itself.
+    pub fn miscount(&self, octets: usize) {
+        self.inner
+            .miscounts
+            .store(octets.max(257), Ordering::Relaxed);
+    }
+
     /// Serve until dropped/aborted. Only a failure of the socket itself ends the loop with
     /// an error; malformed and unauthorised datagrams are ignored.
     pub async fn run(self) -> Result<(), SnmpError> {
@@ -288,6 +303,7 @@ impl Inner {
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone(),
+            miscounts: self.miscounts.load(Ordering::Relaxed),
         };
         let stumbled = request
             .varbinds
@@ -315,6 +331,7 @@ struct Responder<'a> {
     community: &'a [u8],
     max_size: usize,
     stumbles: Option<Stumbles>,
+    miscounts: usize,
 }
 
 impl Responder<'_> {
@@ -443,7 +460,37 @@ impl Responder<'_> {
                 break;
             }
         }
+        if self.miscounts > 0 {
+            return self.miscounted(request, binds);
+        }
         self.reply(request, binds)
+    }
+
+    /// See [`Agent::miscount`].
+    fn miscounted(&self, request: &Pdu, mut binds: Vec<VarBind>) -> Vec<u8> {
+        let encoded = |bind: &VarBind| {
+            let mut w = Writer::new();
+            write_varbind(&mut w, bind);
+            w.into_bytes()
+        };
+        let mut wrong = Vec::new();
+        for bind in &mut binds {
+            let counted = encoded(bind);
+            if let Value::OctetString(text) = &mut bind.value
+                && text.len() >= self.miscounts
+            {
+                text.pop();
+                wrong.push((encoded(bind), counted));
+            }
+        }
+        let mut answer = self.reply(request, binds);
+        for (sent, counted) in wrong {
+            let place = answer.windows(sent.len()).position(|part| part == sent);
+            if let Some(at) = place {
+                answer[at..at + sent.len()].copy_from_slice(&counted[..sent.len()]);
+            }
+        }
+        answer
     }
 
     /// This agent is read-only.
@@ -572,6 +619,7 @@ mod tests {
             community: b"public",
             max_size,
             stumbles: None,
+            miscounts: 0,
         };
         let encoded = match kind {
             PduKind::Get => responder.get(&request),

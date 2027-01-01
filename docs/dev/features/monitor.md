@@ -172,6 +172,11 @@ rather than lasting for the size of the step.)
   card re-seated — and the interval is a gap. A counter read off CLI text
   has no known width and never wraps: `clear counters` is a gap, not
   10^17 bit/s.
+* **A restart is told however many polls it took.** The counters go with the
+  first poll that cannot read them; the last uptime each source gave stays,
+  so that the first answer after a restart is the one that tells it. A
+  `sysUpTime` that ran off the end of its 32 bits meanwhile is no restart:
+  the time that passed says whether that was due.
 * **An uptime printed to the minute** (`uptime is 3 hours, 12 minutes`, as
   IOS and a lab device print it) says whether the device restarted, but its
   difference is the real interval rounded by up to a minute either way: 0

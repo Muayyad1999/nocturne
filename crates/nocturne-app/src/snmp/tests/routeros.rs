@@ -10,6 +10,7 @@ use nocturne_snmp::Oid;
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::collect;
 
 const RECORDED: [(&str, &str); 2] = [
     ("6.49.17", include_str!("fixtures/routeros-6.49.17.snmp")),
@@ -189,4 +190,72 @@ async fn what_the_older_table_numbers_is_told_from_the_numbers_in_it() {
             "{version}: {table:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn what_the_command_line_of_a_router_said_is_not_wiped_by_its_agent() {
+    let (version, answers) = RECORDED[1];
+    let setup = router(&Mib::recorded(answers)).await;
+    let store = |kind, rows: Json| {
+        let rows = rows.as_array().unwrap().clone();
+        collect::store(&setup.app, &setup.id, kind, rows, "cli").unwrap();
+    };
+    // As the profile reads them off `/interface print` and its like.
+    let by_line = json!([
+        {"name": "ether1", "kind": "ether", "mtu": 1500, "ipv4": ["10.213.3.2/24"],
+         "ipv6": ["2001:db8::1/64"]},
+        {"name": "vlan10", "kind": "vlan", "vlan": 10, "parent": "bridge1",
+         "ipv4": ["192.0.2.1/24"]},
+        {"name": "access1", "kind": "eoip"},
+        {"name": "wireguard1", "kind": "wg", "ipv6": ["2001:db8:9::1/64"]},
+    ]);
+    store(Kind::Interfaces, by_line.clone());
+    store(
+        Kind::Facts,
+        json!([{"hostname": "MikroTik", "os": "RouterOS", "os_version": version}]),
+    );
+    // Long enough ago for the agent to bring them, on a router that has run
+    // for longer than that.
+    for kind in [Kind::Interfaces, Kind::Facts] {
+        let mut stored = collect::latest(&setup.app, &setup.id, kind)
+            .unwrap()
+            .unwrap();
+        stored.collected_at -= 1_000;
+        setup
+            .app
+            .store()
+            .put(&format!("collected.{}", kind.as_str()), &setup.id, &stored)
+            .unwrap();
+    }
+    for round in 1..=2 {
+        setup.collect(json!(["interfaces", "facts"])).await;
+        let stored = setup.stored("interfaces").await;
+        assert_eq!(stored["source"], "snmp");
+        let rows = stored["rows"].as_array().unwrap();
+        let named = |name: &str| rows.iter().find(|row| row["name"] == name);
+        let ether1 = named("ether1").unwrap();
+        assert_eq!(ether1["ipv6"], json!(["2001:db8::1/64"]), "round {round}");
+        assert_eq!(ether1["ipv4"], json!(["10.213.3.2/24"]), "its own word");
+        let vlan10 = named("vlan10").unwrap();
+        assert_eq!(
+            (&vlan10["vlan"], &vlan10["parent"]),
+            (&json!(10), &json!("bridge1")),
+            "round {round}"
+        );
+        assert_eq!(named("access1").unwrap()["vlan"], 10, "the agent's word");
+        assert_eq!(named("wireguard1"), None, "it is not there any more");
+        let kept = stored["kept"].as_array().unwrap();
+        let fields: Vec<&str> = kept.iter().filter_map(|it| it["field"].as_str()).collect();
+        assert_eq!(fields, ["ipv6", "parent", "vlan"]);
+        assert!(kept.iter().all(|it| it["source"] == "cli"));
+        let facts = setup.stored("facts").await;
+        assert_eq!(facts["rows"][0]["os_version"], version, "round {round}");
+    }
+
+    // And somebody logs in again: what only the agent said is there still.
+    store(Kind::Interfaces, by_line);
+    let stored = setup.stored("interfaces").await;
+    assert_eq!(stored["source"], "cli");
+    assert_eq!(stored["rows"][2]["vlan"], 10);
+    assert_eq!(stored["rows"].as_array().unwrap().len(), 4);
 }

@@ -205,6 +205,54 @@ async fn a_reboot_throws_the_interval_away_rather_than_inventing_a_spike() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_restart_that_took_longer_than_a_poll_is_told_all_the_same() {
+    let harness = Harness::new().await;
+    let id = switch(&harness, true).await;
+    harness.poll(&id).await;
+
+    // It is gone for three polls.
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        agent.fail = Some("timed out".into())
+    });
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert!(!harness.poll(&id).await.rebooted);
+    }
+
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        agent.fail = None;
+        agent.uptime_ticks = Some(3_600);
+        agent.interfaces[0].in_octets = 400_000;
+    });
+    let back = harness.poll(&id).await;
+    assert!(back.rebooted);
+    assert_eq!(back.interfaces[0].in_bps, None);
+    let told = |harness: &Harness| {
+        let events = harness.events_of(&id);
+        events
+            .iter()
+            .filter(|entry| entry.message.contains("restarted"))
+            .count()
+    };
+    assert_eq!(told(&harness), 1);
+
+    // Once, and not again when nothing but the next poll failed.
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        agent.fail = Some("timed out".into())
+    });
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    harness.poll(&id).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        agent.fail = None;
+        agent.uptime_ticks = Some(3_600 + 12_000);
+    });
+    assert!(!harness.poll(&id).await.rebooted);
+    assert_eq!(told(&harness), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_read_between_two_good_ones_does_not_stretch_a_rate() {
     let harness = Harness::new().await;
     let id = switch(&harness, true).await;

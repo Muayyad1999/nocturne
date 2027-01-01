@@ -48,6 +48,13 @@ pub struct DeviceRuntime {
     /// different cadences, so a poll in which SNMP failed says nothing about
     /// counters the CLI left, and the other way round.
     pub counters_from: Option<CounterSource>,
+    /// The last uptime each source gave, and the poller's clock at it. Kept
+    /// where the counters are not: a device that restarts misses polls, and
+    /// the first one it answers again is the one that has to tell. One per
+    /// source, because `sysUpTime` counts from the start of the agent and the
+    /// command line from the start of the device.
+    pub uptime_snmp: Option<(TimeBase, i64)>,
+    pub uptime_cli: Option<(TimeBase, i64)>,
     /// When this device was last polled and when its CLI was last read, as
     /// readings of [`Clock::monotonic_ms`] and `None` for never. Not times
     /// of day: these three only ever answer "is it due yet?", and that must
@@ -78,8 +85,30 @@ pub struct DeviceRuntime {
 }
 
 impl DeviceRuntime {
-    /// Forget the counters but keep the schedule: used after a reboot and
-    /// after a poll that could not read them.
+    /// Take in the uptime a source gave at `tick`; `true` when the device
+    /// restarted since the last one it gave.
+    pub fn restarted(&mut self, source: CounterSource, now: TimeBase, tick: i64) -> bool {
+        let last = match source {
+            CounterSource::Snmp => &mut self.uptime_snmp,
+            CounterSource::Cli => &mut self.uptime_cli,
+        };
+        let restarted =
+            last.is_some_and(|(before, at)| crate::rates::restarted(before, now, tick - at));
+        if restarted {
+            // Told once: what the other source said before is as old.
+            self.uptime_snmp = None;
+            self.uptime_cli = None;
+        }
+        let last = match source {
+            CounterSource::Snmp => &mut self.uptime_snmp,
+            CounterSource::Cli => &mut self.uptime_cli,
+        };
+        *last = Some((now, tick));
+        restarted
+    }
+
+    /// Forget the counters but keep the schedule and the last uptime: used
+    /// after a reboot and after a poll that could not read them.
     pub fn reset_counters(&mut self) {
         self.time_base = None;
         self.interfaces.clear();

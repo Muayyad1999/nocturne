@@ -1295,6 +1295,106 @@ async fn an_agent_that_puts_a_binding_in_front_of_its_answers_is_read_whole() {
     }
 }
 
+/// An agent with sixty ports, of which the third has a comment of `comment` letters, that
+/// miscounts the long ones, and the kinds of the requests it got.
+async fn miscounting_agent(comment: usize) -> (crate::Agent, JoinHandle<()>) {
+    let agent = crate::Agent::bind("127.0.0.1:0".parse().unwrap(), "public")
+        .await
+        .unwrap();
+    let text =
+        |port: u32, length: usize| Value::OctetString(vec![b'a' + (port % 20) as u8; length]);
+    agent.set_view(
+        (1..=60)
+            .flat_map(|port| {
+                let long = if port == 3 { comment } else { 12 };
+                [
+                    (oid(NAME_COLUMN).join(&[port]), text(port, 6)),
+                    (oid(COMMENT_COLUMN).join(&[port]), text(port, long)),
+                ]
+            })
+            .collect(),
+    );
+    agent.miscount(257);
+    let server = tokio::spawn({
+        let agent = agent.clone();
+        async move {
+            let _ = agent.run().await;
+        }
+    });
+    (agent, server)
+}
+
+const NAME_COLUMN: &str = "1.3.6.1.2.1.31.1.1.1.1";
+const COMMENT_COLUMN: &str = "1.3.6.1.2.1.31.1.1.1.18";
+
+#[tokio::test]
+async fn one_answer_that_cannot_be_read_does_not_cost_the_table() {
+    let (agent, server) = miscounting_agent(627).await;
+    let mut client = client_for(agent.local_addr(), public(), 500, 0).await;
+    let asked = oids(&[NAME_COLUMN, COMMENT_COLUMN]);
+
+    // As the real one: GETBULK garbled, GETNEXT and GET in order.
+    let garbled = client.get_bulk(&asked, 0, 5).await;
+    assert!(matches!(garbled, Err(SnmpError::Decode(_))), "{garbled:?}");
+    let third = oid(COMMENT_COLUMN).join(&[3]);
+    let got = client.get(std::slice::from_ref(&third)).await.unwrap();
+    assert_eq!(got[0].value.as_bytes().map(<[u8]>::len), Some(627));
+
+    let mut steps = Vec::new();
+    for _ in 0..2 {
+        let mut walk = TableWalk::new(&asked, 1_000).unwrap();
+        let mut count = 1;
+        while walk.step(&mut client).await.unwrap() {
+            count += 1;
+        }
+        steps.push(count);
+        assert_eq!(walk.cut_short(), None);
+        let lengths: Vec<usize> = walk
+            .into_rows()
+            .iter()
+            .map(|row| row.cells[1].as_ref().unwrap().as_bytes().unwrap().len())
+            .collect();
+        assert_eq!(lengths.len(), 60);
+        assert_eq!(lengths[2], 627, "whole, its last letter as well");
+        assert!(
+            lengths
+                .iter()
+                .enumerate()
+                .all(|(at, n)| at == 2 || *n == 12)
+        );
+    }
+    // One garbled answer and the twenty-five rows it was about, and the same once more where the
+    // names end: a GETBULK runs on into the comments. The second time nobody asks for the
+    // answers that cannot be read.
+    assert_eq!(steps[1], steps[0] - 2, "{steps:?}");
+    assert!(
+        steps[0] < 40,
+        "the other rows still come by the page: {steps:?}"
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn an_agent_whose_every_answer_is_garbled_is_not_asked_for_ever() {
+    let garbled = Responder::start(|datagram| {
+        let asked = request(datagram);
+        let mut answer = reply(&asked, 0, 0, asked.varbinds.clone());
+        let last = answer.len() - 2;
+        answer[last] = 0x1f;
+        vec![answer]
+    })
+    .await;
+    let mut client = v2c_client(&garbled).await;
+    let mut walk = TableWalk::new(&oids(&[PORT_COLUMN, STATUS_COLUMN]), 100).unwrap();
+    let error = loop {
+        match walk.step(&mut client).await {
+            Ok(more) => assert!(more && garbled.received().len() < 10),
+            Err(error) => break error,
+        }
+    };
+    assert!(matches!(error, SnmpError::Decode(_)), "{error}");
+}
+
 #[tokio::test]
 async fn columns_are_asked_for_one_by_one_only_once_and_only_where_there_are_several() {
     let mut walk = TableWalk::new(&oids(&[PORT_COLUMN, STATUS_COLUMN]), 10).unwrap();

@@ -724,7 +724,7 @@ function CollectedKind({
           </Button>
         )}
       </div>
-      <ReadTrouble failure={failure} missing={stored.data.missing} />
+      <ReadTrouble failure={failure} missing={stored.data.missing} kept={stored.data.kept} />
       <div className={fill ? styles.fill : undefined}>
         <KindTable
           kind={kind}

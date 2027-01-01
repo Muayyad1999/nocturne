@@ -42,6 +42,10 @@ use crate::model::{Credential, Device, Transport};
 use crate::util::now_ms;
 use crate::{inventory, profiles, snmp};
 
+mod kept;
+
+pub use kept::Kept;
+
 fn collection(kind: Kind) -> String {
     format!("collected.{}", kind.as_str())
 }
@@ -74,6 +78,11 @@ pub struct Stored {
     /// nothing is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
+    /// What the read that made the rows could not say, and an earlier one
+    /// made the other way did: it is in the rows, and older than they are.
+    /// Absent when there is nothing of the kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<Kept>,
 }
 
 fn is_false(flag: &bool) -> bool {
@@ -131,8 +140,19 @@ pub fn typed<T: DeserializeOwned>(stored: &Stored) -> Vec<T> {
     stored.typed()
 }
 
-fn put(app: &App, device_id: &str, reading: Reading, source: &str, at: i64) -> AppResult<Stored> {
+fn put(
+    app: &App,
+    device_id: &str,
+    mut reading: Reading,
+    source: &str,
+    at: i64,
+) -> AppResult<Stored> {
     let kind = reading.kind;
+    let current = latest(app, device_id, kind)?;
+    let kept = match &current {
+        Some(before) => kept::keep(kind, source, at, &mut reading.rows, before),
+        None => Vec::new(),
+    };
     let stored = Stored {
         device_id: device_id.to_string(),
         kind,
@@ -141,8 +161,9 @@ fn put(app: &App, device_id: &str, reading: Reading, source: &str, at: i64) -> A
         rows: reading.rows,
         unverified: reading.unverified,
         missing: reading.missing,
+        kept,
     };
-    if let Some(current) = app.store().get::<Stored>(&collection(kind), device_id)? {
+    if let Some(current) = current {
         app.store()
             .put(&previous_collection(kind), device_id, &current)?;
     }

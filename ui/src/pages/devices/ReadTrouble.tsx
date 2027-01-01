@@ -1,6 +1,7 @@
 /**
  * What is wrong with what was read of one kind: that the last read failed, and
- * why; and what the device has that could not be read into a row.
+ * why; what the device has that could not be read into a row; and which columns
+ * are older than the rest, because this way to the device does not say them.
  *
  * A failed read never replaces what an earlier one stored, so the rows on the
  * screen may be true and old. Saying only how old they are would leave the
@@ -10,7 +11,7 @@
 import { Info, TriangleAlert } from 'lucide-react';
 import { useMemo } from 'react';
 import { useRpc } from '@/api/hooks';
-import type { CollectFailure, CollectFailuresParams, Kind } from '@/api/types/core';
+import type { CollectFailure, CollectFailuresParams, KeptColumn, Kind } from '@/api/types/core';
 import { Icon } from '@/design/Icon';
 import { TimeAgo } from '@/design/TimeAgo';
 import { plural } from '@/lib/format';
@@ -41,14 +42,52 @@ export function oneReason(failures: readonly CollectFailure[]): CollectFailure |
   return rest.every(same) ? first : undefined;
 }
 
+/** What a column that was kept is called in a sentence. */
+const KEPT_LABEL: Readonly<Record<string, string>> = {
+  description: 'descriptions',
+  mtu: 'MTU',
+  mac: 'MAC addresses',
+  ipv4: 'IPv4 addresses',
+  ipv6: 'IPv6 addresses',
+  kind: 'kinds of interface',
+  parent: 'parent interfaces',
+  members: 'members',
+  mode: 'port modes',
+  vlan: 'VLANs',
+  vendor: 'vendor',
+  model: 'model',
+  serial: 'serial number',
+  os: 'operating system',
+  os_version: 'version',
+};
+
+/** The columns kept from one and the same read, in one line each. */
+function byRead(kept: readonly KeptColumn[]): { source: string; at: number; what: string }[] {
+  const reads = new Map<string, { source: string; at: number; names: string[] }>();
+  for (const { source, at, field, rows = [] } of kept) {
+    const key = `${source} ${at}`;
+    const read = reads.get(key) ?? { source, at, names: [] };
+    const label = KEPT_LABEL[field] ?? field;
+    read.names.push(rows.length > 0 ? `${label} (${plural(rows.length, 'interface')})` : label);
+    reads.set(key, read);
+  }
+  return [...reads.values()].map(({ source, at, names }) => ({
+    source,
+    at,
+    what: names.join(', '),
+  }));
+}
+
 export interface ReadTroubleProps {
   failure: CollectFailure | undefined;
   /** As `collect.get` and `collect.status` have it. */
   missing?: readonly string[];
+  /** As `collect.get` has it. */
+  kept?: readonly KeptColumn[];
 }
 
-export function ReadTrouble({ failure, missing = [] }: ReadTroubleProps) {
-  if (!failure && missing.length === 0) return null;
+export function ReadTrouble({ failure, missing = [], kept = [] }: ReadTroubleProps) {
+  if (!failure && missing.length === 0 && kept.length === 0) return null;
   return (
     <div className={styles.trouble} data-tone={failure ? 'warn' : 'note'}>
       <Icon icon={failure ? TriangleAlert : Info} size={14} className={styles.icon} />
@@ -88,6 +127,12 @@ export function ReadTrouble({ failure, missing = [] }: ReadTroubleProps) {
             </ul>
           </>
         )}
+        {byRead(kept).map(({ source, at, what }) => (
+          <p key={`${source} ${at}`}>
+            <strong>Kept from an earlier read</strong> over {SOURCE_LABEL[source] ?? source},{' '}
+            <TimeAgo at={at} />, because this one does not say it: {what}.
+          </p>
+        ))}
       </div>
     </div>
   );
