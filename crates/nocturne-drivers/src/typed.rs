@@ -53,6 +53,13 @@ pub struct Typing {
     /// hexadecimal digits as one byte, so a letter it does not take can be
     /// written as its bytes (`\D9\85`), which are plain letters to type.
     pub byte_escapes: bool,
+    /// The sign that ends a command in the middle of a line (`;`): what stands
+    /// after it in a description is run as the next command.
+    pub separator: Option<char>,
+    /// The sign that is not text between double quotation marks either: the
+    /// console puts something else in its place, and runs what follows it if
+    /// that is a command (`$[…]`). Behind a backslash it is text.
+    pub evaluates: Option<char>,
     /// The longest line the console takes; what is typed beyond it is lost.
     pub longest_line: usize,
     /// The kinds of `banner` (`motd`, `login`) whose text this console reads
@@ -69,6 +76,8 @@ impl Default for Typing {
             help_key: Some('?'),
             help_as: None,
             byte_escapes: false,
+            separator: None,
+            evaluates: None,
             longest_line: 253,
             banners: Vec::new(),
         }
@@ -91,6 +100,8 @@ pub enum Reason {
     Hidden,
     /// The help key.
     Help,
+    /// A sign that makes a command of what follows it.
+    Command,
     /// The line is longer than the console takes.
     Long,
     /// A banner whose text ends somewhere else than the line does.
@@ -162,6 +173,14 @@ impl Untypable {
                 match &self.instead {
                     Some(way) => way.clone(),
                     None => "Write the line without it.".to_string(),
+                }
+            ),
+            Reason::Command => format!(
+                "`{shown}` ({place}) is not text on {on}: it {}. {}",
+                self.effect,
+                match &self.instead {
+                    Some(way) => format!("Write `{way}` if it is meant as text."),
+                    None => "Give one command per line, and leave it out of a text.".to_string(),
                 }
             ),
             Reason::Hidden => format!(
@@ -294,9 +313,14 @@ impl Typing {
     ///
     /// A line break is the Enter key. It is taken only with `banners`, inside
     /// a complete `banner …`, which is one command in several lines on the
-    /// platforms that have it; the breaks are still `\n` in the answer.
+    /// platforms that have it; the breaks are still `\n` in the answer. With
+    /// it a sign that ends a command is refused as well: of a command that only
+    /// reads, each part is judged on its own (`policy.rs`).
     pub fn keys(&self, text: &str, banners: bool) -> Result<String, Box<Untypable>> {
         let mut banner = false;
+        if banners && let Some(word) = CUT_SHORT.captures(text) {
+            return Err(self.unknown_banner(text, word.get(1).map_or(0, |word| word.start())));
+        }
         if banners && let Some(found) = BANNER.captures(text) {
             if !self.reads_banner(&found[1]) {
                 self.other_banner(text, &found)?;
@@ -318,7 +342,9 @@ impl Typing {
                 }
                 out.push('\n');
             }
-            out.push_str(&self.row(row, (rows > 1).then_some(index + 1))?);
+            // The text of a banner is read as text.
+            let separator = self.separator.filter(|_| banners && !banner);
+            out.push_str(&self.row(row, (rows > 1).then_some(index + 1), separator)?);
         }
         Ok(out)
     }
@@ -340,7 +366,7 @@ impl Typing {
                 Err(problem) => problem,
             };
             let instead = problem.instead.as_deref()?;
-            if problem.reason != Reason::Letter {
+            if !matches!(problem.reason, Reason::Letter | Reason::Command) {
                 return None;
             }
             let (at, ch) = line.char_indices().nth(problem.letter - 1)?;
@@ -349,7 +375,12 @@ impl Typing {
         None
     }
 
-    fn row(&self, row_text: &str, row: Option<usize>) -> Result<String, Box<Untypable>> {
+    fn row(
+        &self,
+        row_text: &str,
+        row: Option<usize>,
+        separator: Option<char>,
+    ) -> Result<String, Box<Untypable>> {
         let mut out = String::with_capacity(row_text.len() + 2);
         let mut quoted = false;
         // Backslashes directly before this letter: an odd number of them
@@ -388,6 +419,26 @@ impl Typing {
             }
             if ch == '"' && !escaped {
                 quoted = !quoted;
+            }
+            let command = |effect: &str, instead: Option<String>| {
+                Box::new(Untypable {
+                    reason: Reason::Command,
+                    effect: effect.into(),
+                    instead,
+                    ..letter_problem(ch, letter, row, row_text, String::new())
+                })
+            };
+            if separator == Some(ch) {
+                return Err(command(
+                    "ends the command there, and what follows would be run as the next one",
+                    None,
+                ));
+            }
+            if self.evaluates == Some(ch) && quoted && !escaped {
+                return Err(command(
+                    "puts something else in its place, between quotation marks too, and runs what follows it if that is a command",
+                    Some(format!("\\{ch}")),
+                ));
             }
             if self.help_key != Some(ch) {
                 out.push(ch);
@@ -512,13 +563,16 @@ impl Typing {
         if !text.contains('\n') && ends {
             return Ok(());
         }
-        let at = found.get(1).map_or(0, |word| word.start());
+        Err(self.unknown_banner(text, found.get(1).map_or(0, |word| word.start())))
+    }
+
+    fn unknown_banner(&self, text: &str, at: usize) -> Box<Untypable> {
         let known: Vec<String> = self
             .banners
             .iter()
             .map(|kind| format!("`banner {kind}`"))
             .collect();
-        Err(Box::new(Untypable {
+        Box::new(Untypable {
             reason: Reason::Banner,
             effect: "its device type does not name this kind".into(),
             instead: Some(if known.is_empty() {
@@ -536,7 +590,7 @@ impl Typing {
                 text,
                 String::new(),
             )
-        }))
+        })
     }
 
     /// What is wrong with the values of this section of a profile.
@@ -574,6 +628,16 @@ impl Typing {
                 }
             }
         }
+        for (at, sign) in [("separator", self.separator), ("evaluates", self.evaluates)] {
+            if let Some(sign) = sign
+                && !(sign.is_ascii_punctuation() && !matches!(sign, '"' | '\\'))
+            {
+                problems.push(format!(
+                    "cli.typing.{at}: `{}` is not a sign a console could read this way",
+                    visible(&sign.to_string())
+                ));
+            }
+        }
         if self.longest_line < 40 {
             problems.push(format!(
                 "cli.typing.longest_line: {} letters is less than an ordinary command",
@@ -597,6 +661,13 @@ impl Typing {
 /// command and not the kind of this one.
 static BANNER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^ *banner +(\S+)(?: +(\S))?").expect("banner pattern"));
+
+/// `bann motd #…`: a console completes the word, and the lines after it become
+/// the text of a banner nobody saw as one. Alone, such a word opens nothing
+/// (`BA` can be the end of a certificate).
+static CUT_SHORT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^ *(b(?:a(?:n(?:n(?:e)?)?)?)?) +\S").expect("banner pattern")
+});
 
 fn caret(ch: char) -> String {
     match ch {
@@ -886,10 +957,19 @@ mod tests {
         }
     }
 
+    fn nxos() -> Typing {
+        Typing {
+            separator: Some(';'),
+            banners: vec!["motd".into()],
+            ..Typing::default()
+        }
+    }
+
     fn routeros() -> Typing {
         Typing {
             help_as: Some(r"\3F".into()),
             byte_escapes: true,
+            evaluates: Some('$'),
             ..Typing::default()
         }
     }
@@ -1166,6 +1246,10 @@ mod tests {
             "banner mot #him",
             "banner #him",
             "banner exec #hi there",
+            // Nor the word itself: a console completes it.
+            "bann motd #hi",
+            "BAN mo #hi#",
+            "b motd  #",
         ] {
             let problem = refused(&ios(), text);
             assert!(
@@ -1185,9 +1269,67 @@ mod tests {
             assert!(problem.to_string().contains("by hand"), "{problem}");
         }
         // On one line, and ended whichever way it is read.
-        for text in ["banner #Hi there#", "banner last-login", "no banner motd"] {
+        for text in [
+            "banner #Hi there#",
+            "banner last-login",
+            "no banner motd",
+            "  3082024B 308201B4",
+            "BA",
+            "bandwidth 100000",
+        ] {
             assert!(ios().check(text, true).is_ok(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_sign_that_starts_another_command_is_no_text() {
+        let problem = refused(&nxos(), "description uplink ; no shutdown");
+        assert_eq!((problem.reason, problem.letter), (Reason::Command, 20));
+        assert_eq!(
+            problem.sentence("`N9K`"),
+            "`;` (letter 20) is not text on `N9K`: it ends the command there, and what follows would be run as the next one. Give one command per line, and leave it out of a text."
+        );
+        for text in [
+            // Of a read each part is judged on its own.
+            ("show clock ; show version", false),
+            ("banner motd #a ; b\nc ; d#", true),
+        ] {
+            assert!(nxos().check(text.0, text.1).is_ok(), "{text:?}");
+        }
+
+        // Quotation marks do not make a text of it on RouterOS.
+        let line = r#"/interface set ether1 comment="$[/system reboot]""#;
+        let problem = refused(&routeros(), line);
+        assert_eq!((problem.reason, problem.letter), (Reason::Command, 32));
+        assert!(
+            problem
+                .sentence("`R1`")
+                .ends_with(r"Write `\$` if it is meant as text."),
+            "{problem}"
+        );
+        for (line, written) in [
+            (
+                line,
+                r#"/interface set ether1 comment="\$[/system reboot]""#,
+            ),
+            (
+                r#"comment="\\$5 caf\C3\A9""#,
+                r#"comment="\\\$5 caf\C3\A9""#,
+            ),
+            (
+                r#"comment="$5 مكتب""#,
+                r#"comment="\$5 \D9\85\D9\83\D8\AA\D8\A8""#,
+            ),
+        ] {
+            assert_eq!(routeros().written(line).as_deref(), Some(written));
+            assert!(routeros().check(written, true).is_ok(), "{written}");
+        }
+        // Outside them it is a command to whoever reads it, and is meant.
+        assert!(
+            routeros()
+                .check("/ip address set [find interface=$port] disabled=yes", true)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -1250,6 +1392,20 @@ mod tests {
                     ..Typing::default()
                 },
                 "help_key",
+            ),
+            (
+                Typing {
+                    separator: Some('a'),
+                    ..Typing::default()
+                },
+                "separator",
+            ),
+            (
+                Typing {
+                    evaluates: Some('"'),
+                    ..Typing::default()
+                },
+                "evaluates",
             ),
             (
                 Typing {

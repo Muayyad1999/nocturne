@@ -369,7 +369,7 @@ every command through one function (`send_line`), and that function asks
 * the answer is what to type: the command itself, or the command with its help
   key typed the way the platform takes it for a letter (`cli.typing.help_as`);
 * or an `Untypable`: `{reason: key | tab | break | letter | hidden | help |
-  long | banner, letter, row?, character, code, effect, instead?, length?}`,
+  command | long | banner, letter, row?, character, code, effect, instead?, length?}`,
   the letter counted from 1, a key shown as `^U`. `sentence(on)` says it to a
   person: what it is and where, what the console would make of it, and the way
   out. It never quotes the line, which may hold a secret.
@@ -380,6 +380,13 @@ bytes (`instead`), which somebody then approves as they are typed and as the
 device will show them. `Typing::written(line)` is the whole line with every
 such letter written the way its refusal says, where that makes a line that can
 be typed.
+
+A sign that makes a command of a part of the line is `command`: in a change
+the `cli.typing.separator` (NX-OS runs what follows a `;`, in a description
+too), and everywhere the `cli.typing.evaluates` between double quotation marks
+without a backslash before it (RouterOS runs `"$[/system reboot]"`). Whoever
+approves a text does not expect it to run. Outside quotation marks a RouterOS
+line is a command to whoever reads it, and stays one.
 
 `configure` asks about **every** line before it enters configuration mode, so
 a refusal (`DriverError::Untypable {index, problem}`; `AppError` code
@@ -393,7 +400,8 @@ and some read the `^` alone. What the word after `banner` is matters as much:
 IOS takes `banner #Hi#` without a kind, and a console that does not know a kind
 answers its first line with an error and runs the lines of the text. So a
 banner whose kind the device type does not name is typed only when it is one
-line whose text ends on it, whichever way it is read.
+line whose text ends on it, whichever way it is read. `banner` cut short
+(`bann motd #`), which a console completes, is not typed at all.
 
 Not held to this: a password typed at the question for one (a line break
 inside it is refused, its letters are not looked at, and the error does not

@@ -433,6 +433,8 @@ The rest is the platform's:
 | `help_key` | `'?'` | The key that is answered with help at once. `null` where there is none (a shell). |
 | `help_as` | `null` | What to type to have the help key taken as a letter: `"\x16?"` (Ctrl+V, then `?`), or an escape of the platform's quoted strings that begins with a backslash, such as `'\3F'`, which is then used only between double quotation marks. `null`: a line with the help key in it is refused. |
 | `byte_escapes` | `false` | `true` where the console reads a backslash and two hexadecimal digits between double quotation marks as one byte. A letter it does not take is still refused, and the refusal offers it as its bytes (`م` is `\D9\85`). |
+| `separator` | `null` | The sign that ends a command in the middle of a line, such as `';'`: what stands after it would be run as the next command, in a description too. A line of a change with it in it is refused. |
+| `evaluates` | `null` | The sign that is not text between double quotation marks either, such as RouterOS's `'$'` (`"$name"`, `"$[command]"`). It is refused there unless a backslash stands before it, and offered as `\$`. |
 | `longest_line` | `253` | The longest line the console takes; what is typed beyond it would be lost, so a longer one is refused. |
 | `banners` | `[]` | For `syntax: ios`: the kinds of `banner` (`[motd, login]`) whose text the console reads from one sign to the next, over several lines too. A banner of another kind is typed only when it is one line whose text ends on it. Name only what every release you use knows: on one that does not know the kind, the lines of its text are run as commands. |
 
@@ -447,6 +449,9 @@ comments of the profiles themselves:
 | `hp_procurve`, `generic` | `ascii` | refused | 253 |
 | `mikrotik_routeros` | `ascii`, others as `\D9\85` in quotation marks | `\3F`, in quotation marks | 4096 |
 | `linux` | `ascii` | a letter like any other | 4095 |
+
+`;` ends a command on `cisco_nxos`, and `$` between double quotation marks is
+evaluated by `mikrotik_routeros`.
 
 Banners of several lines: `motd`, `login`, `exec` and `incoming` on `cisco_ios`
 and `cisco_xr`, `motd` on `cisco_nxos` and `hp_procurve`, none on `arista_eos`,

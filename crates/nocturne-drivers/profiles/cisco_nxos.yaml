@@ -50,6 +50,12 @@ cli:
     # Not known either, but an SSH public key is typed on one line (`username …
     # sshkey ssh-rsa …`), up to 800 letters, so it is more than IOS's.
     longest_line: 1024
+    # "The semicolon (;) is the command separator in both Cisco NX-OS and tcl."
+    # (Nexus 9000 NX-OS Programmability Guide, "Scripting with Tcl",
+    # https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/6-x/programmability/guide/b_Cisco_Nexus_9000_Series_NX-OS_Programmability_Guide/b_Cisco_Nexus_9000_Series_NX-OS_Programmability_Guide_chapter_0111.html).
+    # Whether one in a description is text is not said anywhere, so a line of a
+    # change with one in it is refused.
+    separator: ';'
     # Ctrl+V in front of it, as on IOS: "Prepend a 'ctrl-v' key combination
     # before each \"?\" character" (the makers' advice for passwords on MDS
     # switches with NX-OS, passed on by Dell as knowledge base article

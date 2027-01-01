@@ -341,7 +341,9 @@ fn refusal(
     let on = format!("`{device}`");
     // The whole line as it could be typed, unless there is a secret in it.
     let written = platform
-        .filter(|_| problem.reason == Reason::Letter && hide.line(line) == line)
+        .filter(|_| {
+            matches!(problem.reason, Reason::Letter | Reason::Command) && hide.line(line) == line
+        })
         .and_then(|platform| platform.profile.cli.typing.written(line));
     let strange = line.chars().filter(|ch| !ch.is_ascii()).count();
     let (line, told) = shown(line, problem, hide);
@@ -352,7 +354,7 @@ fn refusal(
         problem.sentence(&on)
     } else {
         format!(
-            "The secret value in this line holds a letter or sign that cannot be typed on {on} as it stands. Use one of plain Latin letters, digits and signs, and without the help key (`?`)."
+            "The secret value in this line holds a letter or sign that cannot be typed on {on} as it stands. Use one of plain Latin letters, digits and signs, and without those its console reads as a key or a command (such as `?`, `;` or `$`)."
         )
     };
     let origin = if index.is_some() {
@@ -424,5 +426,85 @@ ntp server 192.0.2.1
                 && lost[1].starts_with("`policy-map WAN / class caf\u{e9}`"),
             "{lost:?}"
         );
+    }
+
+    #[test]
+    fn a_secret_of_any_device_type_is_told_neither_in_the_refusal_nor_in_the_way_out() {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        for (profile, lines) in [
+            (
+                "cisco_ios",
+                &[
+                    "username ops secret @",
+                    "enable secret @",
+                    "snmp-server community @ RO",
+                    "tacacs-server key @",
+                    "neighbor 192.0.2.1 password @",
+                    "crypto isakmp key @ address 192.0.2.1",
+                ][..],
+            ),
+            (
+                "cisco_xr",
+                &["snmp-server community @ RO", "username ops secret @"],
+            ),
+            (
+                "cisco_nxos",
+                &["username ops password @", "snmp-server community @ ro"],
+            ),
+            (
+                "arista_eos",
+                &["username ops secret @", "snmp-server community @ ro"],
+            ),
+            (
+                "hp_procurve",
+                &[
+                    "snmp-server community \"@\" unrestricted",
+                    "password manager plaintext @",
+                ],
+            ),
+            (
+                "juniper_junos",
+                &[
+                    "set snmp community @ authorization read-only",
+                    "set security ike policy a pre-shared-key ascii-text \"@\"",
+                ],
+            ),
+            (
+                "mikrotik_routeros",
+                &[
+                    "/user add name=ops password=\"@\"",
+                    "/user add name=ops password=@",
+                    "/ppp secret add name=ops password=\"@\"",
+                    "/ip ipsec identity add secret=\"@\"",
+                    "/radius add address=192.0.2.1 secret=\"@\"",
+                    "/interface wireless security-profiles set default wpa2-pre-shared-key=\"@\"",
+                ],
+            ),
+        ] {
+            let platform = registry.get(profile).unwrap();
+            let hide = Hider::for_platform(&platform);
+            for line in lines {
+                for secret in [
+                    "Vault\u{e9}Door9",
+                    "Vault\u{2019}Door9",
+                    "Vault$Door9",
+                    "Vault;Door9",
+                    "Vault?Door9",
+                ] {
+                    let line = line.replace('@', secret);
+                    let Err(refused) = check_lines(&[line], Some(&platform), "SW1", &hide) else {
+                        continue;
+                    };
+                    let said = format!(
+                        "{} {}",
+                        refused.message,
+                        refused.details.unwrap_or_default()
+                    );
+                    for part in ["Vault", "Door9", "instead", "\u{e9}", "\u{2019}", "\\\\C3"] {
+                        assert!(!said.contains(part), "{profile}: {said}");
+                    }
+                }
+            }
+        }
     }
 }
