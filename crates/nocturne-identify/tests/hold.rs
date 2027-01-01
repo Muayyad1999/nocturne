@@ -95,8 +95,9 @@ fn evidence_that_supports_nothing_never_raises_a_word() {
     assert!(rose > 100, "{rose} rose");
 }
 
-/// A statement that says something else than all a device said so far.
-fn against(question: &str, was: &Said) -> Observation {
+/// A statement that says something else than all a device said so far; none
+/// when it is torn between all the kinds that stand here.
+fn against(question: &str, was: &Said) -> Option<Observation> {
     let kinds = [
         ("printer", "_ipp._tcp"),
         ("recorder", "_axis-nvr._tcp"),
@@ -106,7 +107,7 @@ fn against(question: &str, was: &Said) -> Observation {
     let (field, value) = match question {
         "kind" => {
             let other = |(kind, _): &&(&str, &str)| !was.values().iter().any(|one| one == kind);
-            ("mdns.type", kinds.iter().find(other).unwrap().1)
+            ("mdns.type", kinds.iter().find(other)?.1)
         }
         "brand" => ("maker.brand", "Nobody Else Ltd"),
         "model" => ("onvif.scope.hardware", "QZX-0000-NOBODY"),
@@ -114,7 +115,7 @@ fn against(question: &str, was: &Said) -> Observation {
     };
     let mut one = seen(field, value);
     one.via = "the one against".to_owned();
-    one
+    Some(one)
 }
 
 fn one_less(word: Word) -> Word {
@@ -145,8 +146,10 @@ fn what_excludes_an_answer_always_lowers_it_by_one_word() {
             if was.word == Word::Unknown || was.by.is_some() {
                 continue;
             }
-            let mut with = known.clone();
-            with.push(against(question, &was));
+            let Some(one) = against(question, &was) else {
+                continue;
+            };
+            let with = [&known[..], &[one]].concat();
             let is = said(&packs.identify(&with, NOW));
             if was
                 .values()

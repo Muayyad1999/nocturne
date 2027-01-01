@@ -509,6 +509,17 @@ fn what_nobody_filled_in_is_no_serial_number_and_no_maker() {
     assert_eq!(identify(&real).serial.word, Word::Sure);
 }
 
+/// The collection goes from the narrow to the wide: what it knows by its whole
+/// name comes before "anything else that says NETGEAR".
+#[test]
+fn of_the_collection_only_the_first_that_fits_has_a_word() {
+    let nas = identify(&[seen("http.title", "NETGEAR ReadyNAS")]);
+    assert_eq!(answer(&nas.kind), (Some("storage"), Word::Likely));
+    assert!(nas.kind.against.is_empty(), "{:?}", nas.kind.against);
+    let other = identify(&[seen("http.title", "NETGEAR GS724T")]);
+    assert_eq!(answer(&other.kind), (Some("switch"), Word::Likely));
+}
+
 /// One system runs on all three, and its name alone tells them not apart.
 #[test]
 fn a_switch_that_runs_ios_is_no_router() {
