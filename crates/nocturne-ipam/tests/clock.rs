@@ -547,6 +547,14 @@ async fn it_can_be_taken_back_for_a_week_and_a_lab_that_went_stays_gone() {
     let lab = json!({"address": "10.9.9.9", "scope": "lab:x3yf9q"});
     let lab = network.ok("ipam.address.history", lab).await;
     assert_eq!(lab["total"], 0, "{lab:#}");
+    let of_nobody = network.app.store().with(|conn| {
+        conn.query_row(
+            "SELECT COUNT(*) FROM ipam_holder WHERE watch NOT IN (SELECT id FROM ipam_watch)",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+    });
+    assert_eq!(of_nobody.expect("the store"), 0, "nor is it kept unseen");
     let gone = history(&network, "10.10.10.70").await;
     assert_eq!(gone["holders"][0]["current"], false, "{gone:#}");
     for address in [NEW_ONE, "10.10.10.90"] {
