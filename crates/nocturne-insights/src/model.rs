@@ -204,6 +204,11 @@ pub struct Insight {
     /// the first one was. Absent on one that samples or log lines decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_found_at: Option<i64>,
+    /// With `not_found_at`: the documents it went by, each of which has to be
+    /// read again. A configuration is read by a backup and by nothing else, so
+    /// whoever waits for the end has to know.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_found_in: Vec<Source>,
     /// When a dismissal ends; absent while dismissed means "for good".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dismissed_until: Option<i64>,

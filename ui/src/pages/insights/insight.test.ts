@@ -233,6 +233,17 @@ describe('a finding’s history', () => {
       /^Not found in the last reading \(.*2026.*\); ends with the next one that does not find it\.$/,
     );
     expect(waiting(insight({ state: 'dismissed', not_found_at }))).not.toBeNull();
+    // Only a backup reads a configuration: reading the device again, as often
+    // as somebody likes, does not end this one.
+    expect(waiting(insight({ not_found_at, not_found_in: ['config'] }))).toMatch(
+      /^Not found in the last backup \(.*2026.*\); ends with the next backup that does not find it\.$/,
+    );
+    expect(waiting(insight({ not_found_at, not_found_in: ['interfaces', 'config'] }))).toMatch(
+      /ends with the next reading and the next backup that do not find it\.$/,
+    );
+    expect(waiting(insight({ not_found_at, not_found_in: ['interfaces'] }))).toMatch(
+      /ends with the next one that does not find it\.$/,
+    );
     expect(waiting(insight())).toBeNull();
     expect(waiting(insight({ state: 'resolved', not_found_at }))).toBeNull();
   });

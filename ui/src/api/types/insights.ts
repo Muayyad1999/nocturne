@@ -26,6 +26,17 @@
 
 // --------------------------------------------------------------------- model
 
+/** A document a check goes by. `config` is read by a backup and by nothing else. */
+export type ReadingSource =
+  | 'facts'
+  | 'interfaces'
+  | 'neighbors'
+  | 'vlans'
+  | 'mac_table'
+  | 'arp'
+  | 'routes'
+  | 'config';
+
 export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
 export type Category =
@@ -96,6 +107,8 @@ export interface Insight {
   ended?: string;
   /** While the finding waits for the second reading without it: as of when the first one was. */
   not_found_at?: number;
+  /** With `not_found_at`: the documents it went by. Each has to be read again. */
+  not_found_in?: ReadingSource[];
   /** When a dismissal ends; absent while `dismissed` means for good. */
   dismissed_until?: number;
   dismissed_at?: number;
@@ -116,6 +129,8 @@ export interface CheckInfo {
   default_severity: Severity;
   /** The collected kinds and other sources it reads. */
   needs: string[];
+  /** The documents that have to be read twice without a finding before it ends. Empty where samples, log lines or a backup decide. */
+  judges: ReadingSource[];
   enabled: boolean;
   /** What it looks for, and what it deliberately stays quiet about. */
   description: string;

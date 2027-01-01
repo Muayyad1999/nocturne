@@ -20,6 +20,7 @@ import type {
   Insight,
   InsightState,
   InsightsSettingsRefusal,
+  ReadingSource,
   Severity,
 } from '@/api/types/insights';
 import type { StatusTone } from '@/design/tone';
@@ -333,14 +334,41 @@ export function ending(insight: Insight): string | null {
   return ended === '' ? null : `${ended.charAt(0).toUpperCase()}${ended.slice(1)}.`;
 }
 
+/** What reads these documents: a collection, a backup, or it takes both. */
+function readBy(sources: readonly ReadingSource[]): 'reading' | 'backup' | 'both' {
+  if (!sources.includes('config')) return 'reading';
+  return sources.every((source) => source === 'config') ? 'backup' : 'both';
+}
+
 /**
  * What a finding waits for that the last reading of its device did not show.
  * Scanning again changes nothing about it, and somebody who has just repaired
- * the thing has to be told that reading again does. `null` for every other.
+ * the thing has to be told what does: reading the device again, or backing it
+ * up, which is all that reads a configuration. `null` for every other.
  */
 export function waiting(insight: Insight): string | null {
   if (insight.state === 'resolved' || insight.not_found_at == null) return null;
-  return `Not found in the last reading (${formatTimestamp(insight.not_found_at)}); ends with the next one that does not find it.`;
+  const at = formatTimestamp(insight.not_found_at);
+  switch (readBy(insight.not_found_in ?? [])) {
+    case 'reading':
+      return `Not found in the last reading (${at}); ends with the next one that does not find it.`;
+    case 'backup':
+      return `Not found in the last backup (${at}); ends with the next backup that does not find it.`;
+    case 'both':
+      return `Not found in the last reading (${at}); ends with the next reading and the next backup that do not find it.`;
+  }
+}
+
+/** The same rule, before anything has been read without it. */
+export function endsWith(judges: readonly ReadingSource[]): string {
+  switch (readBy(judges)) {
+    case 'reading':
+      return 'It ends when two readings in a row do not find it.';
+    case 'backup':
+      return 'It ends when two backups in a row do not find it: only a backup reads the configuration.';
+    case 'both':
+      return 'It ends when two readings in a row do not find it, and two backups where a configuration is stored: only a backup reads that.';
+  }
 }
 
 /**

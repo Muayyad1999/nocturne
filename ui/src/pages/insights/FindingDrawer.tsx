@@ -29,6 +29,7 @@ import {
   waiting,
 } from './insight';
 import styles from './Findings.module.css';
+import { Repaired } from './Repaired';
 
 export interface FindingDrawerProps {
   insight: Insight | null;
@@ -232,6 +233,10 @@ export function FindingDrawer({
               />
             )}
           </section>
+        )}
+
+        {insight.state === 'open' && entry !== undefined && entry.judges.length > 0 && (
+          <Repaired key={insight.id} insight={insight} judges={entry.judges} />
         )}
 
         <section>

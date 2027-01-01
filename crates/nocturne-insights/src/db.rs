@@ -355,6 +355,7 @@ fn end(
     insight.resolved_at = Some(now);
     insight.ended = Some(why);
     insight.not_found_at = None;
+    insight.not_found_in.clear();
     judged(conn, &insight.id)?;
     forget_first_without(conn, &insight.id)?;
     write(conn, insight, clean_scans)
@@ -487,6 +488,7 @@ pub(crate) fn reconcile(
                             insight.occurrences = insight.occurrences.saturating_add(1);
                         }
                         insight.not_found_at = None;
+                        insight.not_found_in.clear();
                         judged(tx, &insight.id)?;
                         forget_first_without(tx, &insight.id)?;
                         write(tx, &insight, 0)?;
@@ -499,7 +501,9 @@ pub(crate) fn reconcile(
                         changed.resolved.push(insight);
                     }
                     Fate::Clean(_) => {
-                        insight.not_found_at = reading_of(&insight, outcome, scan).oldest();
+                        let reading = reading_of(&insight, outcome, scan);
+                        insight.not_found_at = reading.oldest();
+                        insight.not_found_in = reading.sources();
                         judged(tx, &insight.id)?;
                         write(tx, &insight, 1)?;
                     }

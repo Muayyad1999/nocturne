@@ -91,6 +91,51 @@ async fn a_scan_is_a_job_and_its_findings_are_listed_filtered_and_counted() {
     );
 }
 
+/// Reading a device again collects everything but its configuration, which is
+/// what the page would otherwise send somebody to do.
+#[tokio::test]
+async fn a_finding_in_the_configuration_says_that_it_waits_for_a_backup() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let (app, one) = (&lab.app, lab.id("SW1"));
+    app.rpc(
+        "settings.set",
+        json!({"section": "insights", "value": {"auto_scan": false}}),
+    )
+    .await
+    .unwrap();
+    let vty = |input: &str| format!("hostname SW1\nline vty 0 4\n transport input {input}\nend\n");
+    config(app.store(), &one, "running", &vty("telnet ssh"));
+    scan(app, json!({})).await;
+    let listed = app
+        .rpc("insights.list", json!({"check": "telnet_enabled"}))
+        .await
+        .unwrap();
+    let id = listed["insights"][0]["id"].clone();
+    assert!(id.is_string(), "{listed:#}");
+
+    config(app.store(), &one, "running", &vty("ssh"));
+    scan(app, json!({})).await;
+    common::read_again(app).await;
+    scan(app, json!({})).await;
+    let waiting = app.rpc("insights.get", json!({"id": id})).await.unwrap();
+    assert_eq!(
+        waiting["state"], "open",
+        "the device was read, not its backup"
+    );
+    assert_eq!(waiting["not_found_in"], json!(["config"]));
+
+    let checks = app.rpc("insights.checks", json!({})).await.unwrap();
+    let judges = |id: &str| {
+        let all = checks.as_array().expect("the catalogue");
+        all.iter()
+            .find(|check| check["id"] == id)
+            .expect("the check")["judges"]
+            .clone()
+    };
+    assert_eq!(judges("telnet_enabled"), json!(["config"]));
+    assert_eq!(judges("high_cpu"), json!([]));
+}
+
 #[tokio::test]
 async fn a_finding_keeps_its_id_and_resolves_after_two_clean_readings() {
     let lab = mismatched(With::all()).await;
@@ -119,6 +164,7 @@ async fn a_finding_keeps_its_id_and_resolves_after_two_clean_readings() {
         assert_eq!(waiting["state"], "open");
         let read = waiting["not_found_at"].as_i64().expect("as of when");
         assert!(read <= now_ms() && read >= first["first_seen"].as_i64().unwrap() - 60_000);
+        assert_eq!(waiting["not_found_in"], json!(["interfaces", "neighbors"]));
     }
     common::read_again(app).await;
     let second = scan(app, json!({})).await;
@@ -126,6 +172,7 @@ async fn a_finding_keeps_its_id_and_resolves_after_two_clean_readings() {
     let resolved = app.rpc("insights.get", json!({"id": id})).await.unwrap();
     assert_eq!(resolved["state"], "resolved");
     assert_eq!(resolved.get("not_found_at"), None);
+    assert_eq!(resolved.get("not_found_in"), None);
     assert!(resolved["resolved_at"].as_i64().is_some());
     assert!(
         open_subjects(app, "duplex_mismatch").await.is_empty(),

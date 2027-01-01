@@ -115,6 +115,13 @@
   min-width: 0;
 }
 
+.repaired {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  margin-top: var(--sp-8);
+}
+
 .ended {
   margin: 0 0 var(--sp-4);
   color: var(--text-1);

@@ -36,6 +36,7 @@ const CATALOGUE: CheckInfo[] = [
     category: 'config',
     default_severity: 'medium',
     needs: ['config backups'],
+    judges: [],
     enabled: true,
     description: 'A device whose newest stored configuration is older than the threshold.',
     not_evaluated: 'never.',

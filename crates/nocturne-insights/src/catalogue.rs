@@ -45,6 +45,8 @@ pub struct CheckInfo {
     pub category: Category,
     pub default_severity: Severity,
     pub needs: &'static [&'static str],
+    /// As [`Check::judges`]: what has to be read twice for a finding to end.
+    pub judges: &'static [Source],
     pub enabled: bool,
     pub description: &'static str,
     pub not_evaluated: &'static str,
@@ -68,6 +70,7 @@ pub fn info(settings: &Settings) -> Vec<CheckInfo> {
             category: check.category,
             default_severity: check.severity,
             needs: check.needs,
+            judges: check.judges,
             enabled: settings.enabled(check.id),
             description: check.description,
             not_evaluated: check.not_evaluated,

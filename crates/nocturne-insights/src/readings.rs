@@ -6,7 +6,7 @@
 //! listing that was cut short are one look at the network, and the alert about
 //! trouble that goes on would end with the second.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -123,6 +123,12 @@ impl Reading {
 
     fn at(&self, device_id: &str, source: Source) -> Option<i64> {
         self.0.get(device_id)?.get(&source).copied()
+    }
+
+    /// The documents it is made of, on whichever device.
+    pub fn sources(&self) -> Vec<Source> {
+        let all: BTreeSet<Source> = self.0.values().flat_map(BTreeMap::keys).copied().collect();
+        all.into_iter().collect()
     }
 
     /// The oldest of its documents: as of when it says what it says.

@@ -163,6 +163,7 @@ pub(crate) fn to_insight(
         resolved_at: None,
         ended: None,
         not_found_at: None,
+        not_found_in: Vec::new(),
         dismissed_until: None,
         dismissed_at: None,
         dismiss_note: None,

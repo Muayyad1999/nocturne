@@ -210,6 +210,7 @@ pub fn register(router: &mut Router) {
         insight.resolved_at = None;
         insight.ended = None;
         insight.not_found_at = None;
+        insight.not_found_in.clear();
         db::save(app.store(), &insight)?;
         app.audit(
             "insights.reopen",

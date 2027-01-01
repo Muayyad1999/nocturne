@@ -66,7 +66,8 @@ struct Insight { id,                               // stable: hash of (check, de
     state: open|dismissed|resolved,
     first_seen, last_seen, resolved_at?, dismissed_until?, lab: bool,
     ended: Option<String>,                         // with `resolved`: how it ended, as the end of a sentence ("the class is not on WAN1 any more"); absent on findings that ended before it was recorded
-    not_found_at: Option<i64> }                    // while it waits for the second reading without it: as of when the first one was
+    not_found_at: Option<i64>,                     // while it waits for the second reading without it: as of when the first one was
+    not_found_in: Vec<Source> }                    // with it: the documents that one went by (facts|interfaces|neighbors|vlans|mac_table|arp|routes|config)
 ```
 
 | Method | Params → Result |
@@ -75,7 +76,7 @@ struct Insight { id,                               // stable: hash of (check, de
 | `insights.list` | `{state?: open, severity?, category?, check?, device_id?, query?, limit?, cursor?}` → `{insights, counts: {by_severity, by_category}}` |
 | `insights.get` | `{id}` |
 | `insights.dismiss` | `{id, days?: null /* forever */, note?}` / `insights.reopen {id}` |
-| `insights.checks` | → `[{id, title, category, default_severity, needs: [kinds], enabled, description, not_evaluated, thresholds: [names], problems?: [{key, value, message}]}]` — the catalogue, with what data each needs, the thresholds it compares against, and the settings it reads that cannot be used (absent when there are none; while there is one the check does not run) |
+| `insights.checks` | → `[{id, title, category, default_severity, needs: [kinds], judges: [documents], enabled, description, not_evaluated, thresholds: [names], problems?: [{key, value, message}]}]` — the catalogue, with what data each needs, which documents have to be read twice before a finding of it ends, the thresholds it compares against, and the settings it reads that cannot be used (absent when there are none; while there is one the check does not run) |
 | `insights.settings` | via settings section `insights`: `{enabled_checks: {id: bool}, thresholds: {.., qos_drop_ps: 10.0}, include_lab: true, raise_alerts_from: "high", auto_scan: true, auto_scan_delay_ms: 5000}` — see "Settings" below |
 | `insights.fix` | `{id}` → `{change_id}` — `changes.create` with the suggestion's config lines (origin `user`, titled from the insight); `invalid` when the insight has no config fix |
 | `insights.coverage` | → `null` before the first scan, then `{scanned_at, devices, scanned, full_at, oldest_at, link_source, links, checks: [{check, title, category, enabled, evaluated, skipped, findings, reasons: [{reason, devices}], scanned_at}], missing_sources, took_ms, settings_problems: [{key, value, message}]}` — what is known about the whole network, so "no findings" is never mistaken for "checked"; see [Coverage](#coverage) |
@@ -97,9 +98,15 @@ or a device that was not part of the scan — nothing.
   (its oldest document), and the card and the drawer say "Not found in the last
   reading (2026-12-25 04:10:00); ends with the next one that does not find it".
   Somebody who has just repaired it reads the device and scans, twice, or
-  dismisses the finding. What to know about it:
+  dismisses the finding: the finding's page has *Read now*, which reads every
+  device it names and scans them. What to know about it:
   * a configuration counts as read when a backup last read it, changed or not
-    (`config.devices`), so a finding that goes by one waits for two backups;
+    (`config.devices`), so a finding that goes by one waits for two backups.
+    It says so ("Not found in the last backup (…); ends with the next backup
+    that does not find it"; where it goes by both, "the next reading and the
+    next backup"), from `not_found_in`, and its page offers *Back up now* —
+    beside *Read now* where that counts as well, and alone where nothing but
+    the configuration does;
   * the documents are counted from the first scan without the finding on. A
     setting that makes a finding pointless (a threshold, labs that are left out
     of a comparison) ends it with the next reading;
@@ -142,8 +149,9 @@ or a device that was not part of the scan — nothing.
   out is noticed here as well, though no scan finds the problem anew.
 * **Not judged for a week.** A hold is for a gap and not for ever. A finding
   nothing could judge for seven days, or that the last reading did not show and
-  whose device nobody has read again for seven days, is over, and `ended` says since when and
-  why ("no scan since 2026-12-25 04:10 UTC could say whether it is still so (no
+  whose device nobody has read again for seven days, is over. Of the time between
+  two scans no more than a day counts: nobody tried while Nocturne was closed.
+  `ended` says since when and why ("no scan since 2026-12-25 04:10 UTC could say whether it is still so (no
   interface data collected), so it is not kept open any longer; it comes back
   if it is found again"). One that somebody dismissed stays dismissed, and one
   that somebody reopened has a week again.
@@ -551,7 +559,7 @@ clean readings, never after two scans of one, never while a document of either
 end is still the old one, never on scans that could not judge the subject, and
 after two scans where a line in the log proves it; a port or a class that one
 reading lacks held and one that two lack over; over after a week that could not
-judge it; what puts two holders of an address on one network, each kind of
+judge it, not counting the time Nocturne was closed; what puts two holders of an address on one network, each kind of
 evidence and the case next to it that is none;
 every row of the table under [Alerts](#alerts), with a stand-in for the monitor
 (`tests/alerts.rs`) and once with the real one, from the cable to the change

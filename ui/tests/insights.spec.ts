@@ -959,11 +959,17 @@ test('one that the last reading did not show says what ends it, and ends with th
     /Not found in the last reading \(.+\); ends with the next one that does not find it\./,
   );
   await duplex.getByRole('button', { name: 'Details' }).click();
-  await expect(page.getByRole('dialog')).toContainText('ends with the next one');
-  await page.keyboard.press('Escape');
+  const drawer = page.getByRole('dialog');
+  await expect(drawer).toContainText('ends with the next one');
+  // Nothing here goes by the configuration, so there is nothing to back up.
+  await expect(drawer.getByRole('button', { name: 'Back up now' })).toHaveCount(0);
 
-  await read();
-  await scan();
+  // The second reading, from the page: it reads both ends and scans them.
+  await drawer.getByRole('button', { name: 'Read now' }).click();
+  await expect(drawer).toContainText('Two readings in a row did not show it any more.', {
+    timeout: 60_000,
+  });
+  await page.keyboard.press('Escape');
   await expect(duplex).toHaveCount(0);
 
   expect(console.messages).toEqual([]);

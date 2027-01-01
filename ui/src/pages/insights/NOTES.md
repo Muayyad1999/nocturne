@@ -73,7 +73,12 @@ Events: `insights.changed`, `jobs.changed`, `settings.changed`,
   as its first line, the drawer in the record; findings that ended before the
   engine recorded it say nothing rather than something general. One that the
   last reading did not show is still open, and says so with the time and what
-  ends it (`waiting`): another scan of the same data does not.
+  ends it (`waiting`): another scan of the same data does not. Where the check
+  goes by the configuration that is a backup, and it says "backup". The drawer
+  offers what counts (`Repaired.tsx`): *Read now*, *Back up now*, or both, on
+  every device the finding names, and scans them when the job has stopped. A
+  check that only goes by the configuration gets no *Read now*: it would look
+  like progress and be none.
 * **Evidence is on the card.** A finding with no evidence on screen is an
   accusation; where a finding carries none, the card says so in `--warn` rather
   than showing an empty box.
