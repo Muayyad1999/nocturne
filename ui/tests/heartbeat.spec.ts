@@ -132,6 +132,9 @@ test('what was missed is read over a connection that lives, and not over one the
   // The page has read its list, so the browser keeps connections to read it over.
   await raise('Uplink of AS6 is down');
   await expect(page.getByText('Uplink of AS6 is down').first()).toBeVisible();
+  // A call under way when the wire is cut takes its connection with it when it
+  // is given up. This is about the idle ones, which nobody gives up.
+  await page.waitForTimeout(2_000);
 
   relay.freeze();
   await raise('Uplink of AS4 is down');
