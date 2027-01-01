@@ -87,7 +87,9 @@ product's AI and is fixed here:
   restored just before `changes.create`. An answer is redacted as a whole,
   in two passes — the rules over every text of it, then the values hidden
   everywhere — so a secret a rule recognises in one row is hidden in the
-  rows before it too, and the cost does not grow with the chat's table. A test with the `scripted`
+  rows before it too, and the cost does not grow with the chat's table. The name of a
+  field is read with its text, because in the rows of a parsed table it is all that says
+  that `{"community": "…"}` holds one. A test with the `scripted`
   provider records every request sent "to the model" over a conversation
   that reads a fake device's full config and asserts no secret substring
   appears anywhere in any request.
