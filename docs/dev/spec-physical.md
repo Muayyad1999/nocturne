@@ -432,7 +432,8 @@ take the most give up their oldest.
   said of the columns is remembered, for each person, when the list is written,
   for the next table with that header. One row may make several things. A row
   that is left out takes along what stands in it; one that hangs on a row left
-  out is named. One table a building, each with its name above the same
+  out is named. A contact that comes again with another number is stopped in
+  its second row: one person or two, no number is lost. One table a building, each with its name above the same
   headings, is one list. One blank is enough between the name of a device, an
   address or a MAC address and the place behind it; an address by which nothing
   is found is said to be one, and is not written. One thing in several lines

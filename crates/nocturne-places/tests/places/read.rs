@@ -4,11 +4,13 @@
 
 use std::path::Path;
 
+use nocturne_app::inventory;
+use nocturne_drivers::model::Facts;
 use nocturne_places::door::Door;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
-use super::common::{World, names, next, rows, text};
+use super::common::{World, names, next, rows, text, until};
 use super::labs::{lab_and_campus, with_a_lab};
 
 impl World {
@@ -283,6 +285,16 @@ async fn a_password_column_is_never_stored_as_text() {
         )
         .await;
     assert_eq!(counts(&again), is(&[("same", 3)]), "{again}");
+    // Nor does one more camera with the login the others have.
+    let more = world
+        .read(
+            "Camera;Building;User;Password\nCAM-4;Building C;admin;hunter2\n",
+            json!({"columns": {"3": "credentials"}}),
+        )
+        .await;
+    world.write_reading(&more).await;
+    let logins = world.ask("credentials.list", json!({})).await;
+    assert_eq!(rows(&logins).len(), 2, "{logins}");
 
     world.app.shutdown();
     drop(world);
@@ -578,6 +590,56 @@ async fn what_was_said_of_the_blank_holds_for_the_next_list_from_the_phone() {
     let next = world.read("UM-4 C\nUM-5 C\n", json!({})).await;
     assert_eq!(blank(&next)["taken"], "building");
     assert_eq!(counts(&next), is(&[("new", 2)]));
+}
+
+#[tokio::test]
+async fn a_building_its_floor_and_its_closet_come_with_the_switch_in_them() {
+    let world = World::new();
+    world.campus().await;
+    world
+        .write_list("UM-1;Building D / Floor 2 / Closet 2B\nUM-2;Building D / Floor 2\n")
+        .await;
+    let path = world.path("UM-1").await;
+    assert_eq!(path, "Building D / Floor 2 / Closet 2B");
+    assert_eq!(world.path("UM-2").await, "Building D / Floor 2");
+}
+
+#[tokio::test]
+async fn a_serial_number_that_the_device_said_itself_is_not_written_over() {
+    let world = World::new();
+    world.campus().await;
+    let id = world.device("SW-1").await;
+    inventory::update_state(&world.app, &id, |state| {
+        state.facts = Some(Facts {
+            serial: "FCW2140L0GH".into(),
+            ..Facts::default()
+        });
+    })
+    .unwrap();
+    until("the serial number is known", async || {
+        let found = world.rpc("places.get", json!({"ref": "FCW2140L0GH"})).await;
+        found.is_ok()
+    })
+    .await;
+    let list = "Name;Building;Serial\nSW-1;Building B;FOC9999ZZZZ\n";
+    let reading = world.read(list, json!({})).await;
+    let said = cell(&row(&reading, 2), 2);
+    assert_eq!(said["there"], "FCW2140L0GH", "{said}");
+    world.write_reading(&reading).await;
+    let page = world.get("SW-1").await;
+    assert!(!page.to_string().contains("FOC9999ZZZZ"), "{page}");
+}
+
+#[tokio::test]
+async fn a_cable_from_a_socket_into_itself_is_stopped_in_its_row() {
+    let world = World::new();
+    world.campus().await;
+    world.device("SW-1").await;
+    let list = "From;Port;To;Port\nSW-1;5;SW-1;5\nSW-1;6;SW-1;7\n";
+    let reading = world.read(list, json!({"as": "cables"})).await;
+    assert_eq!(counts(&reading), is(&[("new", 1), ("stopped", 1)]));
+    let row = row(&reading, 2);
+    assert!(text(&row["say"]).contains("one cable"), "{row}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

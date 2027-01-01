@@ -763,6 +763,27 @@ fn a_second_number_of_one_person_is_not_lost() {
 }
 
 #[test]
+fn a_chain_of_rows_waits_to_its_end_for_the_one_that_asks() {
+    // Each hangs on the next, so the first is looked at before the last is
+    // known to wait.
+    let list = "Name;Building;Uplink\nUM-1;Building B;UM-2\nUM-2;Building B;UM-3\n\
+                UM-3;Building B;UM-4\nUM-4;Libary;\n";
+    let reading = read_list(list, json!({}));
+    assert_eq!(counts(&reading), is(&[("ask", 4), ("skipped", 1)]));
+    assert_eq!(row(&reading, 2).say, "Waits for row 3");
+    assert!(row(&reading, 2).ops.is_empty());
+}
+
+#[test]
+fn a_cable_through_a_panel_leaves_it_at_the_rear() {
+    let list = "From;Port;Panel;Panel port;To;Port\nSW-B2;3;PP-A;4;SW-A1;5\n";
+    let told = super::lists::became(&read_list(list, json!({})));
+    assert!(told.contains("port:ppa|f|4"), "{told}");
+    assert!(told.contains("port:ppa|r|4"), "{told}");
+    assert!(told.contains("makes 2 cables"), "{told}");
+}
+
+#[test]
 fn an_arabic_semicolon_parts_cells_too() {
     let reading = read_list("مفتاح 1؛ مبنى 1\nمفتاح 2؛ مبنى 2\n", json!({}));
     assert_eq!(counts(&reading), is(&[("new", 2)]));
