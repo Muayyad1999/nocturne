@@ -68,7 +68,11 @@ pub(super) async fn ask(
     let answer = match tokio::time::timeout(limits.answer(), work).await {
         Ok(Ok(answer)) => answer,
         Ok(Err(error)) => return Err(Fail::of(&error)),
-        Err(_) => return Err(Fail::silent("it took the question and gave no answer in time")),
+        Err(_) => {
+            return Err(Fail::silent(
+                "it took the question and gave no answer in time",
+            ));
+        }
     };
     read(&answer, at, via).map(Told::answered)
 }
@@ -92,7 +96,10 @@ pub(crate) fn read(answer: &[u8], at: i64, via: &str) -> Result<Vec<Observation>
         _ => return Err(Fail::broken("it speaks a file sharing we never offered")),
     };
     let mut seen = vec![Observation::value("smb.dialect", name, at, via)];
-    if let Some(number) = body.get(8..24).filter(|number| number.iter().any(|b| *b != 0)) {
+    if let Some(number) = body
+        .get(8..24)
+        .filter(|number| number.iter().any(|b| *b != 0))
+    {
         seen.push(Observation::value("smb.guid", guid(number), at, via));
     }
     Ok(seen)

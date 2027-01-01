@@ -83,7 +83,9 @@ pub(super) async fn get(
         (_, Some((head, body))) => Ok(finished(head, body, at_most.min(limits.bytes))),
         (Ok(Err(fail)), None) => Err(fail),
         (Ok(Ok(())), None) => Err(Fail::broken("it gave no answer")),
-        (Err(_), None) => Err(Fail::silent("it took the question and gave no answer in time")),
+        (Err(_), None) => Err(Fail::silent(
+            "it took the question and gave no answer in time",
+        )),
     }
 }
 
@@ -109,7 +111,13 @@ async fn exchange(
     )
     .into_bytes();
     if let Some((kind, body)) = asked.post {
-        question.extend(format!("Content-Type: {kind}\r\nContent-Length: {}\r\n\r\n", body.len()).bytes());
+        question.extend(
+            format!(
+                "Content-Type: {kind}\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            )
+            .bytes(),
+        );
         question.extend_from_slice(body);
     } else {
         question.extend_from_slice(b"\r\n");
@@ -363,7 +371,11 @@ fn cookie(text: &str) -> String {
     let Some((name, value)) = pair.split_once('=') else {
         return util::cut(text, FIELD_MAX).to_owned();
     };
-    let value = if value.len() > COOKIE_MAX { "…" } else { value };
+    let value = if value.len() > COOKIE_MAX {
+        "…"
+    } else {
+        value
+    };
     util::cut(&format!("{name}={value}{rest}"), FIELD_MAX).to_owned()
 }
 
@@ -417,7 +429,7 @@ pub(super) async fn icon(
 /// The number the open lists of icons use: MurmurHash3 with 32 bits, as a signed number, over the
 /// picture in Base64 the way Python's `encodebytes` writes it, in lines of 76 letters with an end
 /// of line after each, the last one too.
-fn icon_number(picture: &[u8]) -> i32 {
+pub(super) fn icon_number(picture: &[u8]) -> i32 {
     let flat = STANDARD.encode(picture);
     let mut text = Vec::with_capacity(flat.len() + flat.len() / 76 + 1);
     for line in flat.as_bytes().chunks(76) {
@@ -478,7 +490,9 @@ pub(super) async fn question(
         port,
         tls,
         path: &question.path,
-        post: question.post.then_some(("application/json", body.as_bytes())),
+        post: question
+            .post
+            .then_some(("application/json", body.as_bytes())),
     };
     let reply = get(dial, limits, &asked, PAGE_MAX).await?;
     let seen = question
@@ -546,6 +560,3 @@ fn document(reply: Reply) -> Result<Vec<u8>, Fail> {
         ))),
     }
 }
-
-#[cfg(test)]
-mod tests;

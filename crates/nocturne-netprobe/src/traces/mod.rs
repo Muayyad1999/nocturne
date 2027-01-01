@@ -18,6 +18,7 @@ mod video;
 pub(crate) mod web;
 mod windows;
 
+use std::borrow::Cow;
 use std::io;
 use std::time::Duration;
 
@@ -171,9 +172,11 @@ impl Fail {
 
     pub fn of(error: &io::Error) -> Fail {
         let (state, end, why) = match error.kind() {
-            io::ErrorKind::ConnectionRefused => {
-                (State::Closed, End::Closed, "nobody listens there".to_owned())
-            }
+            io::ErrorKind::ConnectionRefused => (
+                State::Closed,
+                End::Closed,
+                "nobody listens there".to_owned(),
+            ),
             io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
                 return Fail::silent("no answer in time");
             }
@@ -238,7 +241,7 @@ pub async fn ask(dial: &dyn Dial, what: &Trace, limits: &Limits) -> Told {
             end: End::Other,
             why,
         };
-        return fail.told(what.field(), at, &via);
+        return fail.told(&what.field(), at, &via);
     }
     let result = match what {
         Trace::Page { port, tls } => web::page(dial, limits, *port, *tls, at, &via).await,
@@ -290,26 +293,21 @@ pub async fn ask(dial: &dyn Dial, what: &Trace, limits: &Limits) -> Told {
             Err(error) => Err(Fail::of(&error)),
         },
     };
-    result.unwrap_or_else(|fail| fail.told(what.field(), at, &via))
+    result.unwrap_or_else(|fail| fail.told(&what.field(), at, &via))
 }
 
 impl Trace {
     /// The field that says whether this question was answered.
-    pub fn field(&self) -> &'static str {
-        match self {
+    pub fn field(&self) -> Cow<'static, str> {
+        let field = match self {
             Trace::Page { .. } => "http.status",
             Trace::Icon { .. } => "http.icon.mmh3",
             Trace::Certificate { .. } => "tls.version",
             Trace::Greeting { port } => greeting::field_of(*port),
             Trace::Video { .. } => "rtsp.status",
             Trace::OnvifClock { .. } => "onvif.clock",
-            // The name of the question stands in the field, and the packs may hold any.
-            Trace::Web { question, .. } => match question.0.id.as_str() {
-                "uniview_lapi" => "ask.uniview_lapi.status",
-                "hikvision_isapi" => "ask.hikvision_isapi.status",
-                "dahua_cgi" => "ask.dahua_cgi.status",
-                _ => "maker.model",
-            },
+            // Every question of the packs has its own fields, by its name.
+            Trace::Web { question, .. } => return format!("ask.{}.status", question.0.id).into(),
             Trace::Description { .. } => "ssdp.model",
             Trace::WsDescription { .. } => "wsd.model",
             Trace::Ports(_) => "ports.tcp",
@@ -319,7 +317,8 @@ impl Trace {
             Trace::Smb => "smb.dialect",
             Trace::SnmpEngine => "snmp.engine_id",
             Trace::ReverseName => "dns.reverse",
-        }
+        };
+        field.into()
     }
 
     /// The word in settings, where each sort of question has a switch of its own. A question of the
@@ -480,9 +479,9 @@ async fn knock(dial: &dyn Dial, limits: &Limits, ports: &[u16], at: i64) -> Told
     let open = of(&|result| result.is_ok());
     let closed = of(&|result| matches!(result, Err(fail) if fail.state == State::Closed));
     let left = of(&|result| matches!(result, Err(fail) if fail.state == State::NotAsked));
-    let silent = of(&|result| {
-        matches!(result, Err(fail) if !matches!(fail.state, State::Closed | State::NotAsked))
-    });
+    let silent = of(
+        &|result| matches!(result, Err(fail) if !matches!(fail.state, State::Closed | State::NotAsked)),
+    );
     // "None of these is open" and "nothing came back at all" are two different things.
     let note = [
         ("closed", &closed),
@@ -539,4 +538,4 @@ fn list(ports: &[u16]) -> String {
 #[cfg(test)]
 pub(crate) mod testing;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

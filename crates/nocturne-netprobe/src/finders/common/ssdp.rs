@@ -51,7 +51,9 @@ pub(super) fn read(heard: &Heard, via: &str) -> Result<Read, Unread> {
         return Err(Unread::NotAnAnswer);
     }
     if !announced && first.split(' ').nth(1) != Some("200") {
-        return Err(Unread::Broken("it answers a search with an error".to_owned()));
+        return Err(Unread::Broken(
+            "it answers a search with an error".to_owned(),
+        ));
     }
     let header = |name: &str| {
         text.split('\n')
@@ -66,10 +68,13 @@ pub(super) fn read(heard: &Heard, via: &str) -> Result<Read, Unread> {
     }
     let kind = header(if announced { "NT" } else { "ST" })
         .filter(|kind| kind.starts_with("urn:") && kind.contains(":device:"));
-    let mut seen: Vec<Observation> = [("ssdp.server", header("SERVER")), ("ssdp.device_type", kind)]
-        .into_iter()
-        .filter_map(|(field, value)| Some(Observation::value(field, value?, heard.at, via)))
-        .collect();
+    let mut seen: Vec<Observation> = [
+        ("ssdp.server", header("SERVER")),
+        ("ssdp.device_type", kind),
+    ]
+    .into_iter()
+    .filter_map(|(field, value)| Some(Observation::value(field, value?, heard.at, via)))
+    .collect();
     if announced {
         seen = seen.into_iter().map(Observation::announced).collect();
     }
@@ -98,9 +103,7 @@ pub(crate) fn read_description(
     via: &str,
 ) -> Result<Vec<Observation>, String> {
     let root = xml::read(bytes).map_err(|error| error.to_string())?;
-    let device = root
-        .child("device")
-        .ok_or("it describes no device")?;
+    let device = root.child("device").ok_or("it describes no device")?;
     let said = |name: &str| device.said(name).map(str::to_owned);
     // `modelName` is sometimes a word like "Network Camera" and the number stands beside it.
     let model = match (said("modelName"), said("modelNumber")) {
@@ -117,7 +120,12 @@ pub(crate) fn read_description(
     ]
     .into_iter()
     .filter_map(|(field, value)| {
-        Some(Observation::value(field, one_or_all(vec![value?])?, at, via))
+        Some(Observation::value(
+            field,
+            one_or_all(vec![value?])?,
+            at,
+            via,
+        ))
     })
     .collect();
     if seen.is_empty() {

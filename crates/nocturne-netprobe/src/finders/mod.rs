@@ -385,18 +385,21 @@ impl Running {
         let own = card::own_networks();
         let mut once = HashSet::new();
         let (asked, left) = manners::askable(
-            addresses.into_iter().filter(|address| once.insert(*address)),
+            addresses
+                .into_iter()
+                .filter(|address| once.insert(*address)),
             &[],
             &own,
         );
         report
             .troubles
-            .extend(left.into_iter().map(|(address, why): (_, NotAsked)| {
-                Trouble::LeftOut {
-                    address,
-                    why: why.to_string(),
-                }
-            }));
+            .extend(
+                left.into_iter()
+                    .map(|(address, why): (_, NotAsked)| Trouble::LeftOut {
+                        address,
+                        why: why.to_string(),
+                    }),
+            );
         let mut ears = [None, None];
         for v6 in [false, true] {
             if !asked.iter().any(|address| address.is_ipv6() == v6) {

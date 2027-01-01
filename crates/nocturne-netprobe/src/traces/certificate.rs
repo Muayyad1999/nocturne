@@ -105,7 +105,13 @@ fn name_of(version: u16) -> String {
     }
 }
 
-fn say(version: String, leaf: &[u8], note: Option<&str>, at: i64, via: &str) -> Vec<Observation> {
+pub(super) fn say(
+    version: String,
+    leaf: &[u8],
+    note: Option<&str>,
+    at: i64,
+    via: &str,
+) -> Vec<Observation> {
     let mut first = Observation::value("tls.version", version, at, via);
     if let Some(note) = note {
         first = first.because(note);
@@ -157,9 +163,7 @@ fn say(version: String, leaf: &[u8], note: Option<&str>, at: i64, via: &str) -> 
             ("tls.names", crate::finders::common::one_or_all(names)),
             (
                 "tls.not_after",
-                Some(
-                    util::format_unix_utc(certificate.validity().not_after.timestamp()).into(),
-                ),
+                Some(util::format_unix_utc(certificate.validity().not_after.timestamp()).into()),
             ),
         ]
         .into_iter()
@@ -292,8 +296,8 @@ impl OldWords {
         }
         let mut rest = messages.as_slice();
         while let Some((front, more)) = rest.split_first_chunk::<4>() {
-            let length = usize::from(front[1]) << 16
-                | usize::from(u16::from_be_bytes([front[2], front[3]]));
+            let length =
+                usize::from(front[1]) << 16 | usize::from(u16::from_be_bytes([front[2], front[3]]));
             let Some((content, more)) = more.split_at_checked(length) else {
                 break;
             };

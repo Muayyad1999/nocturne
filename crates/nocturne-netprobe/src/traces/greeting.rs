@@ -110,9 +110,9 @@ pub(super) async fn hear(
             at,
             via,
         )])),
-        None if raw.is_empty() => Err(ended.unwrap_or_else(|| {
-            Fail::silent("it took the connection and said nothing")
-        })),
+        None if raw.is_empty() => {
+            Err(ended.unwrap_or_else(|| Fail::silent("it took the connection and said nothing")))
+        }
         None => Err(Fail::broken("its greeting is of no sort we know")),
     }
 }

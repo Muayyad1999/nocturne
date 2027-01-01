@@ -366,10 +366,7 @@ impl Round<'_> {
             };
             let Told { seen, then, end } = told;
             if matches!(end, Some(End::Closed | End::Silent | End::Reset)) {
-                let mut gave_up = self
-                    .gave_up
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
+                let mut gave_up = self.gave_up.lock().unwrap_or_else(PoisonError::into_inner);
                 *gave_up.entry(family).or_default() += 1;
             }
             self.seen
@@ -399,9 +396,7 @@ impl Round<'_> {
     }
 
     fn identity(&self) -> Identity {
-        self.look
-            .packs
-            .identify(&self.everything(), util::now_ms())
+        self.look.packs.identify(&self.everything(), util::now_ms())
     }
 
     fn kinds(&self) -> Vec<Kind> {
@@ -631,3 +626,6 @@ impl AsyncWrite for Counted {
         Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
+
+#[cfg(test)]
+mod tests;

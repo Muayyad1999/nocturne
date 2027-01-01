@@ -210,7 +210,10 @@ mod tests {
 
     #[test]
     fn what_is_never_asked_is_left_out_with_its_reason_wherever_it_lies() {
-        let never = ["10.9.0.0/24".parse().unwrap(), "10.1.1.7/32".parse().unwrap()];
+        let never = [
+            "10.9.0.0/24".parse().unwrap(),
+            "10.1.1.7/32".parse().unwrap(),
+        ];
         let list = ["10.1.1.6", "10.1.1.7", "10.9.0.200", "9.9.9.9"].map(address);
         let (asked, left) = askable(list, &never, &[]);
         assert_eq!(asked, [address("10.1.1.6")]);
@@ -231,7 +234,11 @@ mod tests {
         for _ in 0..33 {
             pace.turn().await;
         }
-        assert_eq!(started.elapsed().as_millis() / 100, 20, "32 gaps of 62.5 ms");
+        assert_eq!(
+            started.elapsed().as_millis() / 100,
+            20,
+            "32 gaps of 62.5 ms"
+        );
         tokio::time::sleep(Duration::from_secs(60)).await;
         let later = Instant::now();
         pace.turn().await;

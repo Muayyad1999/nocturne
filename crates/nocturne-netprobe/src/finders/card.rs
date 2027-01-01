@@ -226,7 +226,10 @@ mod tests {
         assert_eq!(named("10.20.4.0/24"), ["cameras"], "a part of its network");
         assert_eq!(named("10.0.0.0/8"), ["office", "cameras"], "a wider one");
         assert_eq!(named("192.168.0.0/16"), [""; 0]);
-        assert!(cards_in(&all, &[]).is_empty(), "nothing named, nothing asked");
+        assert!(
+            cards_in(&all, &[]).is_empty(),
+            "nothing named, nothing asked"
+        );
     }
 
     #[test]

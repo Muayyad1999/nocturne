@@ -54,7 +54,9 @@ pub(super) async fn ask(
     };
     let result = match tokio::time::timeout(limits.answer(), work).await {
         Ok(result) => result.map_err(Fail::from),
-        Err(_) => Err(Fail::silent("it took the question and gave no answer in time")),
+        Err(_) => Err(Fail::silent(
+            "it took the question and gave no answer in time",
+        )),
     };
     // A server that closes after the first answer has said what it is all the same.
     let (head, body) = match (shown, options) {

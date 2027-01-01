@@ -175,16 +175,15 @@ pub(super) fn read(heard: &Heard, via: &str) -> Result<Read, Unread> {
         }
     }
     let is_elsewhere = |host: &String| {
-        addresses
-            .get(host)
-            .is_some_and(|known| !known.contains(&from) && known.iter().any(|ip| ip.is_ipv4() == from.is_ipv4()))
+        addresses.get(host).is_some_and(|known| {
+            !known.contains(&from) && known.iter().any(|ip| ip.is_ipv4() == from.is_ipv4())
+        })
     };
-    let of_another =
-        |kind: &str, name: &str| {
-            hosts
-                .get(&(kind.to_owned(), name.to_owned()))
-                .is_some_and(is_elsewhere)
-        };
+    let of_another = |kind: &str, name: &str| {
+        hosts
+            .get(&(kind.to_owned(), name.to_owned()))
+            .is_some_and(is_elsewhere)
+    };
 
     let mut kinds = BTreeSet::new();
     let mut names = BTreeSet::new();

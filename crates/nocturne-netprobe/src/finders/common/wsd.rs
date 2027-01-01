@@ -141,8 +141,7 @@ fn read_match(about: &Element, from: IpAddr, at: i64, via: &str) -> Read {
         .split_ascii_whitespace()
         .filter_map(scope)
         .collect();
-    let is_onvif = !scopes.is_empty()
-        || types.iter().any(|name| name.starts_with("NetworkVideo"));
+    let is_onvif = !scopes.is_empty() || types.iter().any(|name| name.starts_with("NetworkVideo"));
 
     let mut seen = Vec::new();
     let mut say = |field: &str, value: Option<serde_json::Value>| {
@@ -310,9 +309,7 @@ pub(crate) fn read_description(
         ("wsd.friendly_name", device, "FriendlyName"),
     ]
     .into_iter()
-    .filter_map(|(field, part, name)| {
-        Some(Observation::value(field, part?.said(name)?, at, via))
-    })
+    .filter_map(|(field, part, name)| Some(Observation::value(field, part?.said(name)?, at, via)))
     .collect();
     if seen.is_empty() {
         return Err("it describes neither its model nor itself".to_owned());

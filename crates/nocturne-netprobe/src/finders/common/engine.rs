@@ -87,7 +87,9 @@ pub(super) fn question() -> Question {
 pub(crate) fn read(bytes: &[u8], at: i64, via: &str) -> Result<Vec<Observation>, Unread> {
     let engine = engine_in(bytes).ok_or(Unread::NotAnAnswer)?;
     if engine.is_empty() {
-        return Err(Unread::Broken("it keeps its engine number to itself".to_owned()));
+        return Err(Unread::Broken(
+            "it keeps its engine number to itself".to_owned(),
+        ));
     }
     if engine.len() > ENGINE_MAX {
         return Err(Unread::Broken("no engine number is that long".to_owned()));
