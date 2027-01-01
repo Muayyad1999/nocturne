@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a floor is made before its building",
+  "file": "crates/nocturne-cabling/src/read/tally.rs",
+  "old": "for tmp in chain.into_iter().rev() {",
+  "new": "for tmp in chain {",
+  "test": "cargo test -p nocturne-places --test places -- read::"
+ },
+ {
+  "name": "a login that is there is made once more",
+  "file": "crates/nocturne-places/src/read/logins.rs",
+  "old": ".filter(|((username, password), _)| !there.has(username, password))",
+  "new": ".filter(|((username, password), _)| !there.has(password, username))",
+  "test": "cargo test -p nocturne-places --test places -- read::"
+ },
+ {
+  "name": "a serial number of the inventory is not known to the reader",
+  "file": "crates/nocturne-places/src/read/records.rs",
+  "old": "            serial: seen.serial.clone(),",
+  "new": "            serial: None,",
+  "test": "cargo test -p nocturne-places --test places -- read::"
+ }
+]
