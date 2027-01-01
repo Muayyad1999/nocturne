@@ -1,0 +1,4 @@
+0  C comment=printer, 2nd floor address=192.0.2.7 mac-address=02:00:5E:00:53:07 interface=bridge-lan published=no status=permanent
+1 X  address=192.0.2.8 mac-address=02:00:5E:00:53:08 interface=bridge-lan published=no
+2 PC address=192.0.2.9 mac-address=00:00:00:00:00:00 interface=bridge-lan published=yes status=permanent
+3 DC address=10.213.3.1 mac-address=A2:7D:C4:36:25:27 interface=ether1 published=no status=reachable

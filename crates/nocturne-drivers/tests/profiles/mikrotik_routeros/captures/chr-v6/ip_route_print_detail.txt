@@ -1,0 +1,9 @@
+Flags: X - disabled, A - active, D - dynamic, C - connect, S - static, r - rip, b - bgp, o - ospf, m - mme, B - blackhole, U - unreachable, P - prohibit
+ 0 ADC  dst-address=10.213.2.0/24 pref-src=10.213.2.2 gateway=ether1 gateway-status=ether1 reachable distance=0 scope=10
+
+ 1 ADC  dst-address=192.0.2.0/24 pref-src=192.0.2.1 gateway=bridge-lan gateway-status=bridge-lan reachable distance=0 scope=10
+
+ 2 A SB dst-address=198.51.100.128/25 type=blackhole distance=1
+
+ 3 A S  ;;; far side
+        dst-address=203.0.113.0/24 gateway=10.213.2.1 gateway-status=10.213.2.1 reachable via  ether1 distance=1 scope=30 target-scope=10

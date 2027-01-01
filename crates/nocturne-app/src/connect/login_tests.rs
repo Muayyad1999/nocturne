@@ -225,19 +225,55 @@ async fn a_raw_session_and_sftp_sign_in_with_the_plain_name() {
 }
 
 #[tokio::test]
-async fn a_device_gets_the_options_from_the_session_after_it_was_identified() {
+async fn a_device_is_identified_with_the_plain_name_and_read_with_the_options() {
     let router = Router::default();
     let server = router.serve(&["admin", WITH_OPTIONS]).await;
     let (app, credential) = app_as("admin").await;
     let id = device(&app, &credential, &server, json!({"profile": ""})).await;
 
-    for (detected, names) in [(true, vec!["admin"]), (false, vec!["admin", WITH_OPTIONS])] {
-        let session = cli(&app, &id, CliOptions::default()).await.unwrap();
+    // The session handed on is the second one: what the first would have
+    // listed is broken at 80 columns. Known from then on, one is enough.
+    for (detected, names) in [
+        (true, vec!["admin", WITH_OPTIONS]),
+        (false, vec!["admin", WITH_OPTIONS, WITH_OPTIONS]),
+    ] {
+        let mut session = cli(&app, &id, CliOptions::default()).await.unwrap();
         assert_eq!(session.platform.profile.id, "mikrotik_routeros");
         assert_eq!(session.detected, detected);
+        assert_eq!(session.detection.is_some(), detected);
+        let identity = session.read("/system identity print").await.unwrap();
+        assert!(identity.output.contains("name:"), "{}", identity.output);
         session.close().await;
         assert_eq!(router.signed_in(), names);
     }
+}
+
+#[tokio::test]
+async fn a_device_that_refuses_the_options_after_it_was_identified_says_so_and_stays_known() {
+    let router = Router::default();
+    let server = router.serve(&["admin"]).await;
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({"profile": ""})).await;
+
+    // Not the first session after all: its listings may be broken, and nobody
+    // would be told.
+    let refused = cli(&app, &id, CliOptions::default()).await.err().unwrap();
+    assert_eq!(refused.code, "auth");
+    assert!(refused.message.contains(WITH_OPTIONS), "{refused:?}");
+    let known = inventory::state_of(&app, &id).unwrap().detected_profile;
+    assert_eq!(known.as_deref(), Some("mikrotik_routeros"));
+}
+
+#[tokio::test]
+async fn a_name_with_its_own_options_is_signed_in_once_to_be_identified() {
+    let router = Router::default();
+    let server = router.serve(&["admin+ct511w"]).await;
+    let (app, credential) = app_as("admin+ct511w").await;
+    let id = device(&app, &credential, &server, json!({"profile": ""})).await;
+    let session = cli(&app, &id, CliOptions::default()).await.unwrap();
+    assert!(session.detected);
+    session.close().await;
+    assert_eq!(router.signed_in(), ["admin+ct511w"]);
 }
 
 #[tokio::test]

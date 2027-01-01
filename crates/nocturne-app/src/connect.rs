@@ -775,14 +775,8 @@ async fn cli_staged(
     let credential = resolved_credential(app, &device).map_err(connecting)?;
     let logging_in = |err: AppError| ("login", err);
     // Before connecting, because the device type has a say in the name to sign
-    // in with. A device nobody has identified yet gets the plain name, and the
-    // session after the one that identifies it gets the options.
+    // in with. A device nobody has identified yet gets the plain name.
     let known = which_platform(app, &device).map_err(logging_in)?;
-    let connection = open_as(app, &device, &OpenOptions::default(), known.as_deref())
-        .await
-        .map_err(connecting)?;
-    let info = connection.info().clone();
-
     let driver_credentials = Credentials {
         username: Some(credential.username.clone()).filter(|name| !name.is_empty()),
         password: credential
@@ -800,26 +794,37 @@ async fn cli_staged(
         init: true,
     };
     let (tap, transcript) = tokio::sync::mpsc::unbounded_channel();
-    let channel = Box::new(ConnChannel { connection });
-    let (mut session, detection) = match known {
-        Some(platform) => {
-            let session = CliSession::start(
-                channel,
-                platform,
-                &driver_credentials,
-                &session_options,
-                Some(tap.clone()),
-            )
+    let sign_in = async |platform: Arc<Platform>| {
+        let connection = open_as(app, &device, &OpenOptions::default(), Some(&platform))
             .await
-            .map_err(|err| logging_in(login_error(&device, err)))?;
-            (session, None)
+            .map_err(connecting)?;
+        let info = connection.info().clone();
+        let session = CliSession::start(
+            Box::new(ConnChannel { connection }),
+            platform,
+            &driver_credentials,
+            &session_options,
+            Some(tap.clone()),
+        )
+        .await
+        .map_err(|err| logging_in(login_error(&device, err)))?;
+        Ok((session, info))
+    };
+    let (mut session, info, detection) = match known {
+        Some(platform) => {
+            let (session, info) = sign_in(platform).await?;
+            (session, info, None)
         }
         // Nothing says what this device is: log in with the permissive profile,
         // ask it, and rebind the session to whatever answers.
         None => {
+            let connection = open_as(app, &device, &OpenOptions::default(), None)
+                .await
+                .map_err(connecting)?;
+            let info = connection.info().clone();
             let registry = profiles::registry(app);
             let (session, detection) = detect::probe_session(
-                channel,
+                Box::new(ConnChannel { connection }),
                 &registry,
                 &driver_credentials,
                 &session_options,
@@ -827,21 +832,37 @@ async fn cli_staged(
             )
             .await
             .map_err(|err| logging_in(login_error(&device, err)))?;
-            (session, Some(detection))
+            let platform = session.platform().clone();
+            if is_identified(&detection) {
+                let id = platform.profile.id.clone();
+                inventory::update_state(app, &device.id, |state| state.detected_profile = Some(id))
+                    .map_err(logging_in)?;
+            }
+            // A session without the options its type takes is good for finding
+            // the type and for nothing else. Seen on RouterOS 7.16.2 and
+            // 6.49.17: without them it breaks every row at 80 columns, in the
+            // middle of a word, and no reader can tell `interface=bridge-lan
+            // publi` from a name. So it is ended and the device signed in to
+            // again, once, with the credential it has just accepted. Not on a
+            // serial line, where hanging up does not end a session.
+            let login = &platform.profile.cli.login;
+            if is_identified(&detection)
+                && matches!(device.transport, Transport::Ssh | Transport::Telnet)
+                && login.login_name(&credential.username) != credential.username
+            {
+                session.close().await;
+                let (session, info) = sign_in(platform).await?;
+                (session, info, Some(detection))
+            } else {
+                (session, info, Some(detection))
+            }
         }
     };
     // `probe_session` keeps no transcript of its own probing; from here on it is tapped.
     session.set_tap(Some(tap));
 
     let platform = session.platform().clone();
-    let detected = detection
-        .as_ref()
-        .is_some_and(|detection| detection.profile_id != GENERIC_PROFILE);
-    if detected {
-        let id = platform.profile.id.clone();
-        inventory::update_state(app, &device.id, |state| state.detected_profile = Some(id))
-            .map_err(logging_in)?;
-    }
+    let detected = detection.as_ref().is_some_and(is_identified);
     Ok(Cli {
         device,
         platform,
@@ -852,6 +873,11 @@ async fn cli_staged(
         transcript,
         _permit: permit,
     })
+}
+
+/// Whether probing found out what the device is, rather than that nothing fits.
+fn is_identified(detection: &Detection) -> bool {
+    detection.profile_id != GENERIC_PROFILE
 }
 
 /// Say which device a login failure belongs to; the driver only knows the session.

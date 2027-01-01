@@ -23,13 +23,17 @@
 #
 # `+` is not among the characters a RouterOS user name may hold (same manual,
 # "User"), so a credential whose name has one carries options already and is
-# sent as it stands. What the manual does not say: how large `w` and `h` may
-# be, and whether the options are off the name before a RADIUS server is
-# asked about it. Should a site's RADIUS server refuse the longer name, the
-# error says which name was sent.
+# sent as it stands. The manual does not say how large `w` and `h` may be, nor
+# what a RADIUS server is asked for; real routers showed it (CHR, 6.49.17 and
+# 7.16.2): the values above are taken, and the server gets the name without the
+# options.
 #
-# Without the options — the first session to a device nobody has identified
-# yet — the pager below is the fallback: `d` dumps the rest in one go.
+# Without the options a real router (6.49.17 and 7.16.2) asks the terminal for
+# its size, waits ten seconds for the answer, and then breaks every row at 80
+# columns in the middle of a word. Nothing read that way is used: a device
+# nobody has identified yet is asked what it is in such a session, and then
+# signed in to again with the options. The pager below is the fallback there:
+# `d` dumps the rest in one go.
 #
 # Listings are read with the `kv` parser rather than ntc-templates: RouterOS
 # `print detail` / `print terse` output is already `key=value`, and the kv
@@ -406,9 +410,13 @@ collect:
     - command: /ip arp print detail without-paging
       parser: kv
       # An entry without a MAC address is an address that never answered, an
-      # invalid one (I) is stale or on an interface that is off, and one that
-      # is switched off (X; RouterOS 6 marks it XI) is not used.
-      when: "mac_address and 'I' not in flags and 'X' not in flags"
+      # invalid one (I) is stale or on an interface that is off, one that is
+      # switched off (RouterOS 6 marks it `XI`, RouterOS 7 only `X`) is not used,
+      # and one of all zeros is an address the router answers for itself
+      # (`published=yes`), not a station.
+      when: >-
+        mac_address and mac_address != '00:00:00:00:00:00'
+        and 'I' not in flags and 'X' not in flags
       map:
         ip: address
         mac: mac_address | mac
