@@ -129,14 +129,19 @@ pub(super) fn find(text: &str, found: &mut Vec<Range<usize>>) {
 }
 
 fn properties(text: &str, found: &mut Vec<Range<usize>>) {
+    // The line of the last one: a list of every entry is one long line, and
+    // looking for its ends anew for each property would take all day.
+    let (mut start, mut end) = (0, 0);
     for name in PROPERTY.find_iter(text) {
         let value = name.end();
+        if name.start() >= end {
+            start = line_start(text, name.start());
+            end = line_end(text, value);
+        }
         let named = &text[..value - 1];
         if NO_SECRET.iter().any(|public| named.ends_with(public)) {
             continue;
         }
-        let start = line_start(text, name.start());
-        let end = line_end(text, value);
         let line = &text[start..end];
         let list = line.trim_start().starts_with(".id=*");
         let Some(first) = LINE
