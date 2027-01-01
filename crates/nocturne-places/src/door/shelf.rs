@@ -408,6 +408,24 @@ mod tests {
         assert_eq!(shelf.waiting(&ana).len(), 1);
     }
 
+    /// An hour later the network may be another one, and the page says so.
+    #[test]
+    fn what_was_read_is_gone_after_its_hour() {
+        let shelf = Shelf::default();
+        let ana = who("ana");
+        let (id, until) = shelf.keep(&ana, Sheet::default());
+        assert!((now_ms()..=now_ms() + KEPT_MS).contains(&until));
+        assert!(shelf.get(&ana, &id).is_ok());
+        shelf.age(KEPT_MS + 1);
+        for err in [
+            shelf.get(&ana, &id).map(|_| ()),
+            shelf.replace(&ana, &id, Sheet::default()).map(|_| ()),
+        ] {
+            assert_eq!(err.expect_err("its hour is over").code, "not_found");
+        }
+        assert!(shelf.waiting(&ana).is_empty());
+    }
+
     #[test]
     fn a_shelf_that_is_full_lets_the_oldest_of_the_same_person_go() {
         let shelf = Shelf::default();
@@ -461,31 +479,5 @@ mod tests {
         let empty = sheet.weight();
         sheet.rows.insert(1, SheetRow::default());
         assert!(sheet.weight() > empty);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pretty_assertions::assert_eq;
-
-    /// An hour later the network may be another one, and the page says so.
-    #[test]
-    fn what_was_read_is_gone_after_its_hour() {
-        let shelf = Shelf::default();
-        let (id, until) = shelf.keep(Sheet::default());
-        assert!((now_ms()..=now_ms() + KEPT_MS).contains(&until));
-        assert!(shelf.get(&id).is_ok());
-        let wanted = FromReading {
-            id: id.clone(),
-            ..FromReading::default()
-        };
-        shelf.0.lock().get_mut(&id).expect("it is there").until = now_ms() - 1;
-        for err in [
-            shelf.get(&id).expect_err("its hour is over"),
-            shelf.items(&wanted).expect_err("and nothing is written"),
-        ] {
-            assert_eq!(err.code, "not_found", "{err}");
-        }
     }
 }
