@@ -331,8 +331,7 @@ pub fn claim(app: &App, change: &Change, what: &str) -> AppResult<Claim> {
 
 /// What the step says that stands for what nobody lived to write down. It is
 /// named `apply`, which is what makes the device one that can be undone.
-const NOT_KNOWN: &str =
-    "nothing was written down after this began: how much of the change the device took is not known";
+const NOT_KNOWN: &str = "nothing was written down after this began: how much of the change the device took is not known";
 
 /// Write into a device's result that nobody works on it any more (`how`), and
 /// whether the device may hold some of the change. Says whether it does.

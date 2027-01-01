@@ -142,10 +142,7 @@ fn killed_after(n: usize, options: &Value) -> Option<()> {
                 ["failed", "guard_fired"].contains(&state_of(&change, 0)),
                 "{here}"
             );
-            says(
-                &error,
-                &["Nocturne was closed", "check it", "Roll back…"],
-            );
+            says(&error, &["Nocturne was closed", "check it", "Roll back…"]);
             let undo = undo_of(&app, &id, json!([])).await;
             assert_eq!(
                 undo["targets"][0]["device_id"], device_id,
@@ -160,7 +157,11 @@ fn killed_after(n: usize, options: &Value) -> Option<()> {
             assert_eq!(state_of(&change, 0), "guard_fired", "{here}");
             says(
                 &error,
-                &["The reload timer of `SW1`", "fires at about", "`reload cancel`"],
+                &[
+                    "The reload timer of `SW1`",
+                    "fires at about",
+                    "`reload cancel`",
+                ],
             );
         }
         if !changed && !said("reload in 10") && !said("configure terminal") {
@@ -370,7 +371,11 @@ async fn a_record_that_cannot_be_read_does_not_hide_the_other_interrupted_change
     let change = over(app, &lab.ids(), json!({})).await;
     let id = change["id"].as_str().unwrap();
     app.store()
-        .put("changes", "broken", &json!({"id": "broken", "state": "applying", "targets": 5}))
+        .put(
+            "changes",
+            "broken",
+            &json!({"id": "broken", "state": "applying", "targets": 5}),
+        )
         .unwrap();
     let mut stored: Value = app.store().get("changes", id).unwrap().unwrap();
     stored["state"] = json!("applying");

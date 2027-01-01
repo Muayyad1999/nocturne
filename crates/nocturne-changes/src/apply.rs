@@ -39,7 +39,8 @@ use crate::apart;
 use crate::compare;
 use crate::db;
 use crate::model::{
-    Change, ChangeState, ChangeSummary, Check, GuardPlan, Options, Plan, Step, TargetResult, TargetState,
+    Change, ChangeState, ChangeSummary, Check, GuardPlan, Options, Plan, Step, TargetResult,
+    TargetState,
 };
 use crate::redact::Hider;
 use crate::settings::Settings;
@@ -675,9 +676,7 @@ async fn apply_device(
         .filter(|left| left.needed)
         .map(|left| left.armed.clone());
     // One this change does not replace still fires, whatever becomes of this.
-    let other = left
-        .map(|left| left.armed)
-        .filter(|_| plan.guard.is_none());
+    let other = left.map(|left| left.armed).filter(|_| plan.guard.is_none());
     // From here on the device may be changed, and a machine that loses its
     // power does not write anything down any more.
     if let Err(err) = run.reached() {
@@ -1356,7 +1355,8 @@ impl Undo<'_> {
 
     /// The same, as long as it can still be armed on a device that answers.
     fn still_guarded(&self) -> Option<(&Armed, &GuardPlan)> {
-        self.guarded().filter(|(armed, guard)| !armed.is_gone(guard))
+        self.guarded()
+            .filter(|(armed, guard)| !armed.is_gone(guard))
     }
 }
 

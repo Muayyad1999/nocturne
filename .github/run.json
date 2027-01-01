@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-changes --test guard --test interrupted --test orchestration --test applying --test failed_rollback --test undo", "cargo clippy -p nocturne-changes --all-targets -- -D warnings"], "tests": [], "keep": []}

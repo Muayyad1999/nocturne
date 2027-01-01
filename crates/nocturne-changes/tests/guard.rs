@@ -1148,12 +1148,7 @@ async fn a_change_that_arms_none_says_at_its_end_that_the_earlier_switch_still_f
     lab.fake("SW1")
         .with(|state| state.reject.push("no ntp server".into()));
     let stuck = apply(app, &stuck).await;
-    assert_eq!(
-        target_state(&stuck),
-        "rollback_failed",
-        "{}",
-        story(&stuck)
-    );
+    assert_eq!(target_state(&stuck), "rollback_failed", "{}", story(&stuck));
     let error = error_of(&stuck);
     says(
         &error,
