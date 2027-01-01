@@ -1079,7 +1079,8 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   says when it is not kept any more. Where it could not be read again, what was
   known of it stays, with the time it is from.
   An alert acknowledged, resolved or snoozed here stops ringing on this screen
-  when the engine has answered, as from the strip (`reach.ts`).
+  when the engine has answered, as from the strip (`reach.ts`); so does one
+  acknowledged on the Overview.
   Names in this screen's tables keep their own direction
   (`dir="auto"`): one in Arabic is cut at its end.
 * **Settings → This screen** (delivery 3; section id `screen`, shown when
@@ -1312,7 +1313,8 @@ In `ui/src/pages/monitoring/`:
   fetched, gone, unreadable, and changed by somebody else while it is open or
   since it was last looked at; and a screen that rings, with the event stream
   cut, silent at once after an acknowledgement, a resolve, a snooze or a
-  `conflict`
+  `conflict`; `ui/src/pages/overview/data.test.tsx` (new) the same for the
+  Overview's Acknowledge
 * `Rules.test.tsx` (new): the table of channels — words, badges, no Delete
   for the built-in one, the question before a test, a list that could not be
   read (in the rule editor too), a vault that was locked

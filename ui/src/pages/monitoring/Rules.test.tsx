@@ -136,6 +136,26 @@ it('the rule editor does not take channels it could not read for none', async ()
   expect(words(dialog())).not.toContain('No channels yet');
 });
 
+it('two quick presses on a rule’s switch are presses on the switch, and open no editor', async () => {
+  engine.answers['alerts.rules.list'] = [
+    {
+      id: 'r1', name: 'Core down', enabled: true, severity: 'critical', for_s: 0, builtin: false, notify: [],
+      condition: { type: 'device_down' }, scope: { device_ids: [], sites: [], roles: [], tags: [], include_lab: false },
+    },
+  ];
+  await page.open(<RulesTab />);
+  const twice = async (on: Element | null | undefined) => {
+    act(() => void on?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    await settle();
+  };
+  const toggle = document.querySelector('input[role="switch"]');
+  await twice(toggle);
+  await twice(toggle?.closest('label')?.querySelector('span'));
+  expect(dialog()).toBeUndefined();
+  await twice([...document.querySelectorAll('td')].find((td) => words(td).includes('Core down')));
+  expect(words(dialog()?.querySelector('h2'))).toContain('Core down');
+});
+
 it('rules sort by how bad their alerts are, not by the alphabet', async () => {
   const scope = { device_ids: [], sites: [], roles: [], tags: [], include_lab: false };
   engine.answers['alerts.rules.list'] = ['low', 'critical', 'info', 'medium', 'high'].map((severity) => ({
