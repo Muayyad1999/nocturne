@@ -1030,4 +1030,190 @@ mod tests {
             let _ = parse_colon(junk);
         }
     }
+
+    /// One item as RouterOS prints it with `detail` on a console this wide. The
+    /// layout is the one recorded from 6.49.17 and 7.16.2; see [`read_kv`].
+    fn printed(
+        index: usize,
+        flags: &str,
+        comment: &str,
+        pairs: &[(&str, String)],
+        width: usize,
+    ) -> String {
+        let column = 7;
+        let mut out = format!("{index:>2} {flags:<3} ");
+        if index > 99 {
+            assert_eq!(out.len(), column + 1, "what has no blank in front moves");
+        }
+        let words = |line: &mut String, out: &mut String, text: &str| {
+            for word in text.split_inclusive(' ') {
+                if line.len() + word.trim_end().len() >= width && line.trim() != "" {
+                    out.push_str(line);
+                    out.push('\n');
+                    *line = " ".repeat(column);
+                }
+                line.push_str(word);
+            }
+        };
+        let mut line = std::mem::take(&mut out);
+        if !comment.is_empty() {
+            line.push_str(";;; ");
+            // Cut at the edge, whatever stands there, and on in the first column.
+            for letter in comment.chars() {
+                if line.len() + letter.len_utf8() > width {
+                    out.push_str(&line);
+                    out.push('\n');
+                    line.clear();
+                }
+                line.push(letter);
+            }
+            out.push_str(&line);
+            out.push('\n');
+            line = " ".repeat(column);
+        }
+        for (key, value) in pairs {
+            words(&mut line, &mut out, &format!("{key}={value} "));
+        }
+        out.push_str(&line);
+        out.push_str("\n\n");
+        out
+    }
+
+    #[test]
+    fn every_item_printed_is_read_whatever_its_names_and_comments_hold() {
+        let names = [
+            "ether1",
+            "a b",
+            "b\u{fc}ro",
+            "\u{62c}\u{633}\u{631} 7",
+            "C:\\temp",
+            "lab \"A\" pc",
+            "12 X",
+            "R",
+            "",
+            "x;;;y",
+            "100%",
+            "D - dynamic",
+            "\u{1f4e1}",
+        ];
+        let comments = [
+            "",
+            "",
+            "uplink",
+            "0 R name of it",
+            "Flags: X - disabled",
+            ";;; twice",
+            "a=b and c=d",
+            "\u{645}\u{643}\u{62a}\u{628} \u{627}\u{644}\u{645}\u{62f}\u{64a}\u{631}",
+            "a very long remark somebody typed about this port, which goes on and on, far past the edge of any console there is, 3 R and DRS included",
+        ];
+        let flags = ["", "R", "X", "RS", "DRS", "XI"];
+        // Numbers that look picked by chance and are the same each time.
+        let mut seed: usize = 7;
+        let mut pick = |of: usize| {
+            seed = (seed.wrapping_mul(1_103_515_245).wrapping_add(12_345)) & 0x7fff_ffff;
+            (seed >> 12) % of
+        };
+        for count in [0, 1, 2, 9, 11, 99, 100, 101, 130] {
+            let width = [80, 97, 131, 200][pick(4)];
+            let mut output =
+                "Flags: D - dynamic, X - disabled, R - running, S - slave \n".to_string();
+            let mut wanted = Vec::new();
+            for index in 0..count {
+                let item = (
+                    names[pick(names.len())],
+                    comments[pick(comments.len())],
+                    flags[pick(flags.len())],
+                );
+                // The way each of the two writes letters in a property.
+                let bytes: String = item
+                    .0
+                    .bytes()
+                    .map(|byte| match byte {
+                        0x80.. => format!("\\{byte:02X}"),
+                        _ => char::from(byte).to_string(),
+                    })
+                    .collect();
+                let pairs = [
+                    ("name", format!("\"{bytes}\"")),
+                    ("mtu", "1500".to_string()),
+                    ("mac-address", "02:AA:00:00:00:01".to_string()),
+                    ("type", "\"vlan\"".to_string()),
+                ];
+                output.push_str(&printed(index, item.2, item.1, &pairs, width));
+                wanted.push(item);
+            }
+            let listing = read_kv(&output);
+            assert_eq!(listing.unread, Vec::<String>::new(), "{output}");
+            assert_eq!(listing.rows.len(), count, "{output}");
+            for (index, (row, (name, comment, flags))) in
+                listing.rows.iter().zip(&wanted).enumerate()
+            {
+                assert_eq!(row["index"], index.to_string());
+                assert_eq!(row["name"], *name, "{output}");
+                assert_eq!(row["flags"], *flags);
+                assert_eq!(
+                    row.get("comment").map_or("", |c| c.as_str().unwrap()),
+                    *comment
+                );
+                assert_eq!(row["mac_address"], "02:AA:00:00:00:01");
+            }
+        }
+    }
+
+    #[test]
+    fn letters_are_put_together_from_their_bytes_and_other_backslashes_stay() {
+        // The names as 7.16.2 printed them (CHR, 1 January 2027).
+        assert_eq!(
+            letters("jisr-\\D8\\AC\\D8\\B3\\D8\\B1"),
+            "jisr-\u{62c}\u{633}\u{631}"
+        );
+        assert_eq!(letters("b\\C3\\BCro"), "b\u{fc}ro");
+        assert_eq!(letters("\\F0\\9F\\93\\A1 mast"), "\u{1f4e1} mast");
+        for plain in [
+            "C:\\temp",
+            "\\\\server\\AB",
+            "caf\\E9",
+            "\\D8",
+            "\\D8\\41",
+            "a\\",
+            "\\C3\\",
+            "\\c3\\bc",
+            "b\u{fc}ro",
+        ] {
+            assert_eq!(letters(plain), plain);
+        }
+    }
+
+    #[test]
+    fn a_word_the_console_cut_in_two_is_put_together_without_a_blank() {
+        // Cut at the edge inside a word: the line ends without a blank.
+        let long = "x".repeat(60);
+        let first = format!(" 0   ;;; note\n       name=\"{long}");
+        let output = format!("{first}yyyyy\n       zzz\" mtu=1500 \n       actual-mtu=1500 \n\n");
+        let rows = parse_kv(&output);
+        assert_eq!(rows[0]["name"], format!("{long}yyyyyzzz"));
+        assert_eq!(rows[0]["actual_mtu"], "1500");
+    }
+
+    #[test]
+    fn what_is_no_part_of_an_item_is_named_and_not_dropped() {
+        let listing = read_kv(
+            " 0 R name=\"ether1\" mtu=1500 \n\n 1 R a line in a form nobody knows\n\n 2   name=\"ether2\" \n",
+        );
+        assert_eq!(listing.rows.len(), 2);
+        assert_eq!(listing.unread, [" 1 R a line in a form nobody knows"]);
+    }
+
+    #[test]
+    fn of_a_property_that_stands_twice_the_routers_own_counts() {
+        // A host may call itself `x address=9.9.9.9`.
+        let rows = parse_kv(
+            " 0   address=10.0.0.5 mac-address=02:AA:00:00:00:05 host-name=\"x address=9.9.9.9\" \n",
+        );
+        assert_eq!(rows[0]["address"], "10.0.0.5");
+        assert_eq!(rows[0]["host_name"], "x address=9.9.9.9");
+        let rows = parse_kv(" 0   address=10.0.0.5 host-name=\"y\" address=9.9.9.9\" \n");
+        assert_eq!(rows[0]["address"], "10.0.0.5");
+    }
 }

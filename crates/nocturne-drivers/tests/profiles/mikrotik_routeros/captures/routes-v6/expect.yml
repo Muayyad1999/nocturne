@@ -10,6 +10,8 @@ kinds:
         interface: lte1                 # "192.168.8.1 reachable via  lte1"
         distance: 2
         vrf: ""
+        active: true
+        action: forward
       - prefix: 10.160.1.228/30         # 1, flags ADC: the gateway is the port
         protocol: connected
         next_hop: ""
@@ -32,6 +34,8 @@ kinds:
         vrf: Free_Wi-Fi
       - prefix: 10.0.0.0/8              # 5, flags "A SB": a static blackhole
         protocol: static
+        action: blackhole
+        active: true
         next_hop: ""                    # no gateway at all
         interface: ""
         distance: 100

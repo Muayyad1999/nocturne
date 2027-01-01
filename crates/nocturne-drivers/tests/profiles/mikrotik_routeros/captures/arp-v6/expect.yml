@@ -1,4 +1,4 @@
-# Read from ip_arp_print_terse_without-paging.txt.
+# Read from ip_arp_print_detail_without-paging.txt.
 kinds:
   arp:
     count: 2

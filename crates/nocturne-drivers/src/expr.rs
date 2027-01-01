@@ -858,4 +858,22 @@ mod tests {
             .unwrap_err();
         assert!(overflow.contains("out of range"), "{overflow}");
     }
+
+    #[test]
+    fn lists_with_commas_and_ranges_are_written_out_or_refused() {
+        let row =
+            json!({"ports": " ether1, trunk ,", "ids": "1,100-103", "bad": "1,x", "all": "0-4096"});
+        assert_eq!(
+            eval("ports | parts", row.clone()),
+            json!(["ether1", "trunk"])
+        );
+        assert_eq!(eval("missing | parts", row.clone()), json!([]));
+        assert_eq!(
+            eval("ids | numbers", row.clone()),
+            json!([1, 100, 101, 102, 103])
+        );
+        for wrong in ["bad | numbers", "all | numbers", "'5-2' | numbers"] {
+            assert!(Expressions::new().eval(wrong, &row).is_err(), "{wrong}");
+        }
+    }
 }

@@ -20,6 +20,8 @@ const KINDS: &[&str] = &[
     "routes",
     "health",
     "inventory",
+    "leases",
+    "address_pools",
 ];
 
 // ----------------------------------------------------------- collect_data
@@ -29,7 +31,7 @@ pub const COLLECT_DATA: Tool = Tool {
     title: "Collect data",
     description: "Read structured data from devices now, over their CLI, and store it: facts, \
                   interfaces, neighbours, VLANs, MAC table, ARP table, routes, health, hardware \
-                  inventory. Use it when what is stored is too old to answer the question; use \
+                  inventory, DHCP leases, address pools. Use it when what is stored is too old to answer the question; use \
                   get_collected first to see what is already there. Takes time — one session \
                   per device.",
     brief: "Read fresh structured data (interfaces, VLANs, neighbours, routes …) from devices.",
@@ -151,8 +153,8 @@ pub const GET_COLLECTED: Tool = Tool {
     name: "get_collected",
     title: "Stored data",
     description: "What was last read from a device, without talking to it: interfaces, \
-                  neighbours, VLANs, MAC table, ARP, routes, facts, health or hardware \
-                  inventory. Always says when it was collected — say so too if the answer \
+                  neighbours, VLANs, MAC table, ARP, routes, facts, health, hardware inventory, \
+                  DHCP leases or address pools. Always says when it was collected — say so too if the answer \
                   depends on it. Ask for `previous: true` to see the generation before, which \
                   is how you answer 'what changed since last time'.",
     brief: "The interfaces, VLANs, neighbours or routes last read from a device, with when they \
@@ -242,6 +244,39 @@ async fn get_collected(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
     ))
 }
 
+/// Columns put together from several fields, so that a route nobody uses is not
+/// one cell away from reading like one that carries traffic.
+const ROUTE_STATE: &str = "@route";
+const LEASE_STATE: &str = "@lease";
+
+fn route_state(row: &Value) -> String {
+    let action = row["action"].as_str().unwrap_or("forward");
+    let what = (action != "forward").then(|| format!("{action}: leads nowhere"));
+    let used = match (row["disabled"].as_bool(), row["active"].as_bool()) {
+        (Some(true), _) => Some("switched off"),
+        (_, Some(false)) => Some("not in use"),
+        (_, Some(true)) => Some("in use"),
+        _ => None,
+    };
+    let parts = used.map(String::from).into_iter().chain(what);
+    parts.collect::<Vec<_>>().join(", ")
+}
+
+fn lease_state(row: &Value) -> String {
+    let is = |field: &str| row[field].as_bool() == Some(true);
+    let mut parts = vec![shape::text_of(row, "state")];
+    if is("reserved") && parts[0] != "reserved" {
+        parts.push("reserved".into());
+    }
+    if is("disabled") {
+        parts.push("switched off".into());
+    }
+    if is("blocked") {
+        parts.push("blocked".into());
+    }
+    parts.join(", ")
+}
+
 /// One table per kind, with the columns that matter for that kind.
 fn render_rows(kind: &str, rows: &[Value], limit: usize) -> String {
     let columns: &[(&str, &str)] = match kind {
@@ -253,6 +288,7 @@ fn render_rows(kind: &str, rows: &[Value], limit: usize) -> String {
             ("mode", "mode"),
             ("vlan", "vlan"),
             ("ipv4", "ipv4"),
+            ("not in use", "addresses_off"),
             ("speed", "speed_bps"),
         ],
         "neighbors" => &[
@@ -266,8 +302,10 @@ fn render_rows(kind: &str, rows: &[Value], limit: usize) -> String {
         "vlans" => &[
             ("id", "id"),
             ("name", "name"),
+            ("on", "parent"),
             ("status", "status"),
             ("interfaces", "interfaces"),
+            ("without tag on", "untagged"),
         ],
         "mac_table" => &[
             ("vlan", "vlan"),
@@ -283,6 +321,7 @@ fn render_rows(kind: &str, rows: &[Value], limit: usize) -> String {
         ],
         "routes" => &[
             ("prefix", "prefix"),
+            ("state", ROUTE_STATE),
             ("via", "protocol"),
             ("next hop", "next_hop"),
             ("interface", "interface"),
@@ -294,6 +333,24 @@ fn render_rows(kind: &str, rows: &[Value], limit: usize) -> String {
             ("description", "description"),
             ("part", "part_id"),
             ("serial", "serial"),
+        ],
+        "leases" => &[
+            ("address", "address"),
+            ("pool", "pool"),
+            ("mac", "mac"),
+            ("client id", "client_id"),
+            ("name", "name"),
+            ("comment", "comment"),
+            ("state", LEASE_STATE),
+            ("interface", "interface"),
+            ("seconds left", "expires_in_s"),
+            ("until", "expires"),
+        ],
+        "address_pools" => &[
+            ("name", "name"),
+            ("ranges", "ranges"),
+            ("interfaces", "interfaces"),
+            ("then", "next_pool"),
         ],
         // Facts and health are one row about the device: a list reads better.
         _ => {
@@ -320,11 +377,11 @@ fn render_rows(kind: &str, rows: &[Value], limit: usize) -> String {
     let mut table =
         Table::new(&headers, limit).narrow_with("use `filter` to pick out the rows you need");
     for row in rows {
-        table.push(
-            columns
-                .iter()
-                .map(|(_, field)| render_cell(row.get(field).unwrap_or(&Value::Null))),
-        );
+        table.push(columns.iter().map(|(_, field)| match *field {
+            ROUTE_STATE => route_state(row),
+            LEASE_STATE => lease_state(row),
+            field => render_cell(row.get(field).unwrap_or(&Value::Null)),
+        }));
     }
     table.render()
 }
@@ -854,5 +911,40 @@ mod tests {
         let rendered = render_rows("facts", &facts, 50);
         assert!(rendered.contains("hostname: SW1"), "{rendered}");
         assert!(!rendered.contains("serial"), "{rendered}");
+    }
+
+    #[test]
+    fn a_route_nobody_uses_does_not_read_like_one_that_carries_traffic() {
+        let rows = [
+            json!({"prefix": "0.0.0.0/0", "next_hop": "10.0.0.1", "active": true, "action": "forward", "disabled": false}),
+            json!({"prefix": "10.7.0.0/16", "next_hop": "10.0.0.2", "active": false, "action": "forward", "disabled": true}),
+            json!({"prefix": "10.8.0.0/16", "next_hop": "", "active": true, "action": "blackhole", "disabled": false}),
+            json!({"prefix": "10.9.0.0/16", "next_hop": "10.0.0.9"}),
+        ];
+        let states: Vec<String> = rows.iter().map(route_state).collect();
+        assert_eq!(
+            states,
+            [
+                "in use",
+                "switched off",
+                "in use, blackhole: leads nowhere",
+                ""
+            ]
+        );
+        let table = render_rows("routes", &rows, 50);
+        assert!(table.contains("switched off"), "{table}");
+    }
+
+    #[test]
+    fn a_lease_says_whether_somebody_keeps_the_address() {
+        let rows = [
+            json!({"address": "10.0.0.5", "mac": "02:aa:00:00:00:05", "state": "active", "reserved": true, "blocked": false, "disabled": false}),
+            json!({"address": "10.0.0.6", "mac": "02:aa:00:00:00:06", "state": "reserved", "reserved": true, "blocked": true, "disabled": true}),
+        ];
+        let states: Vec<String> = rows.iter().map(lease_state).collect();
+        assert_eq!(
+            states,
+            ["active, reserved", "reserved, switched off, blocked"]
+        );
     }
 }

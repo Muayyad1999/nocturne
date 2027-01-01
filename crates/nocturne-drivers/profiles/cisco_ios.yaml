@@ -312,6 +312,59 @@ collect:
         part_id: PID
         serial: SN
 
+  # Who has an address from this device's DHCP server. The bundled template
+  # takes one word for the time a lease ends, which is four (`Mar 01 2027
+  # 12:00 AM`), and knows neither the columns State and Interface of IOS XE nor
+  # an identifier that goes on in the next lines. A line of no known form stops
+  # the read.
+  leases:
+    - command: show ip dhcp binding
+      parser:
+        textfsm: |
+          Value Required ADDRESS (\d+\.\d+\.\d+\.\d+)
+          Value List CLIENT ((?:[0-9A-Fa-f]{1,4}\.)*[0-9A-Fa-f]{0,4})
+          Value USER (\S+)
+          Value EXPIRES (Infinite|[A-Z][a-z]{2}[ -]+\d{1,2}[ -]+\d{4}[ _]+\d{1,2}:\d{2} *[AP]M)
+          Value TYPE (Automatic|Manual|Relay|Remote|On-demand|Selecting|Relinquished)
+          Value STATE ([A-Za-z]+)
+          Value INTERFACE (\S+)
+
+          Start
+            ^\s*$$
+            ^\s*Bindings from .*:\s*$$
+            ^\s*IP\s+address\s+Client-ID -> Bindings
+            ^. -> Error
+
+          Bindings
+            ^\s*$$
+            ^\s*Bindings from .*:\s*$$
+            ^\s*IP\s+address\s+Client-ID
+            ^\s*Hardware\s+address/\s*$$
+            ^\s*User\s+name\s*$$
+            ^\d -> Continue.Record
+            ^${ADDRESS}\s+${CLIENT}\s+${EXPIRES}\s+${TYPE}\s*$$
+            ^${ADDRESS}\s+${CLIENT}\s+${EXPIRES}\s+${TYPE}\s+${STATE}\s+${INTERFACE}\s*$$
+            ^\s+${CLIENT}\s*$$
+            ^\s+${USER}\s*$$
+            ^. -> Error
+      map:
+        address: ADDRESS
+        # `01` and the MAC address is what most clients call themselves; an
+        # address alone is that of a client that said nothing else.
+        mac: >-
+          (CLIENT | join | regex_replace('\.', '')
+          | regex_search('^(?:01)?([0-9A-Fa-f]{12})$')) | mac
+        client_id: CLIENT | join
+        name: USER
+        reserved: TYPE == 'Manual'
+        # Without the column a binding the server made stands for a client that
+        # has it. One somebody wrote down is listed whether it is used or not.
+        state: >-
+          ('active' if STATE == 'Active' else ('offered' if STATE == 'Selecting' else 'expired'))
+          if STATE else ('reserved' if TYPE == 'Manual' else ('offered' if TYPE == 'Selecting' else 'active'))
+        expires: EXPIRES
+        interface: INTERFACE
+
   qos:
     # Per-class statistics of every policy attached to an interface (MQC).
     # A device with no policy attached answers with nothing, which is a

@@ -12,7 +12,7 @@ async fn main() {
             let name = path.file_name().unwrap().to_string_lossy().to_string();
             if let Some(stem) = name.strip_suffix(".txt") {
                 match recorded_command(&platform, stem) {
-                    Ok(command) => device = device.with(&command, &std::fs::read_to_string(&path).unwrap()),
+                    Ok(command) => device = device.with(&command, &nocturne_drivers::term::Utf8Pieces::new().push(&std::fs::read(&path).unwrap())),
                     Err(err) => println!("{name}: {err}"),
                 }
             }

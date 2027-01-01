@@ -58,6 +58,7 @@ kinds:
         vlan: 1
         ipv4: [100.64.5.1/30]
         ipv6: []                                    # its IPv6 address is disabled (X)
+        addresses_off: ["2001:db8:0:1::1/64"]
       - name: vlan2@bond1
         vlan: 2
         ipv4: [1.1.1.121/30]

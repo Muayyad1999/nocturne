@@ -501,7 +501,9 @@ const LEASE_COLUMNS: TableColumn<Lease>[] = [
       row.expires_in_s != null
         ? formatDuration(row.expires_in_s * 1000)
         : row.expires
-          ? `until ${row.expires}`
+          ? /^infinite$/i.test(row.expires)
+            ? 'No end'
+            : `until ${row.expires}`
           : EMPTY,
   },
   {

@@ -1,0 +1,575 @@
+# Read from the files beside it, and for the long comments from what was typed
+# on the router to make them. Every kind, from one router without the package
+# `ipv6`, which knows neither of the two menus of it: no address and no route of
+# IPv6, and nothing wrong.
+# 29 interfaces; 24 routes, of which one has two gateways; 14 ARP entries, of
+# which 3 are in use and have a MAC address; 23 bridge hosts, of which 21 are the
+# router's own and the others switched off or invalid; 13 leases; 4 neighbours.
+kinds:
+  facts:
+    count: 1
+    rows:
+      - hostname: "Kuliyya-كلية"
+        vendor: "MikroTik"
+        model: "CHR"
+        os_version: "6.49.17"
+        serial: ""
+        uptime_s: 1576
+  interfaces:
+    count: 29
+    rows:
+      - name: "ether1"
+        admin_up: true
+        oper_up: true
+        mac: "52:54:00:d5:03:02"
+        ipv4: ["10.213.3.2/24"]
+        ipv6: []
+      - name: "access-b2"
+        admin_up: true
+        oper_up: false
+        vlan: 30
+      - name: "bك$x \"q\" = y"
+        description: "a real backslash in the name"
+      - name: "c-arabic"
+        description: "طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-طابعة-"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "c-back"
+        description: "C:\\D9\\83 and \\\\server\\share \\n end\\"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "c-empty"
+        description: ""
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "c-hash"
+        description: "# Flags: X - disabled"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "c-key"
+        description: "name=\"evil3\" type=ether mtu=7"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "c-lines"
+        description: "first line second line 9  R  name=\"evil\" mtu=1500"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "c-semi"
+        description: ";;; x ;;; y"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "c-solid"
+        description: "000000010002000300040005000600070008000900100011001200130014001500160017001800190020002100220023002400250026002700280029003000310032003300340035003600370038003900400041004200430044004500460047004800490050005100520053005400550056005700580059006000610062006300640065006600670068006900700071007200730074007500760077007800790080008100820083008400850086008700880089009000910092009300940095009600970098009901000101010201030104010501060107010801090110011101120113011401150116011701180119012001210122012301240125012601270128012901300131013201330134013501360137013801390140014101420143014401450146014701480149015001510152015301540155015601570158015901600161016201630164016501660167016801690170017101720173017401750176017701780179018001810182018301840185018601870188018901900191019201930194019501960197019801990200020102020203020402050206020702080209021002110212021302140215021602170218021902200221022202230224022502260227022802290230023102320233023402350236023702380239024002410242024302440245024602470248024902500251025202530254025502560257025802590260026102620263026402650266026702680269027002710272027302740275027602770278027902800281028202830284028502860287028802890290029102920293029402950296029702980299"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "c-words"
+        description: "word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 word14 word15 word16 word17 word18 word19 word20 word21 word22 word23 word24 word25 word26 word27 word28 word29 word30 word31 word32 word33 word34 word35 word36 word37 word38 word39 word40 word41 word42 word43 word44 word45 word46 word47 word48 word49 word50 word51 word52 word53 word54 word55 word56 word57 word58 word59 word60 word61 word62 word63 word64 word65 word66 word67 word68 word69 word70 word71 word72 word73 word74 word75 word76 word77 word78 word79 word80 word81 word82 word83 word84 word85 word86 word87 word88 word89 word90 word91 word92 word93 word94 word95 word96 word97 word98 word99 word100 word101 word102 word103 word104 word105 word106 word107 word108 word109 word110 word111 word112 word113 word114 word115 word116 word117 word118 word119 word120 word121 word122 word123 word124 word125 word126 word127 word128 word129 word130 word131 word132 word133 word134 word135 word136 word137 word138 word139 word140 word141 word142 word143 word144 word145 word146 word147 word148 word149 word150 word151 word152 word153 word154 word155 word156 word157 word158 word159 word160 word161 word162 word163 word164 word165 word166 word167 word168 word169 word170 word171 word172 word173 word174 word175 word176 word177 word178 word179 word180 word181 word182 word183 word184 word185 word186 word187 word188 word189 word190 word191 word192 word193 word194 word195 word196 word197 word198 word199 word200 word201 word202 word203 word204 word205 word206 word207 word208 word209 word210 word211 word212 word213 word214 word215 word216 word217 word218 word219 word220 word221 word222 word223 word224 word225 word226 word227 word228 word229 word230 word231 word232 word233 word234 word235 word236 word237 word238 word239 word240 word241 word242 word243 word244 word245 word246 word247 word248 word249 word250 word251 word252 word253 word254 word255 word256 word257 word258 word259"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "d-letters"
+        description: "طططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططط"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "d-letters1"
+        description: "xطططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططط"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "d-space0"
+        description: "ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd end"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "d-space1"
+        description: "zab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd end"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "d-space2"
+        description: "zzab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd end"
+        kind: "bridge"
+        admin_up: true
+        oper_up: true
+        mtu: 1500
+      - name: "c-tab"   # its comment holds a carriage return
+        kind: "bridge"
+        admin_up: true
+      - name: "jisr-جسر"
+        ipv4: ["10.60.0.1/24"]
+        description: "0 R name=looks like an item"
+      - name: "pptp-hq"
+        description: "my own words"
+        admin_up: false
+        oper_up: false
+      - name: "vlan 40 staff"
+        vlan: 40
+        mtu: 1458
+        ipv4: ["10.40.0.1/24"]
+      - name: "vlan30-students"
+        vlan: 30
+        ipv4: ["10.30.0.1/24", "10.30.1.1/24"]
+        addresses_off: ["10.30.2.1/24"]
+      - name: "vlan50-off"
+        admin_up: false
+        oper_up: false
+        mac: ""
+        vlan: 50
+        ipv4: []
+        addresses_off: ["10.50.0.1/24"]
+      - name: "vrrp7"
+        description: "vip"
+  neighbors:
+    count: 4
+    rows:
+      - device: "sw-lib-1"   # 6 does not say who found it
+        local_interface: "ether1"
+        remote_interface: "GigabitEthernet1/0/24"
+        address: "10.213.3.101"
+        protocol: ""
+        platform: "Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(2)E7, RELEASE SOFTWARE (fc3)"
+      - device: "محول \"2\""
+        local_interface: "ether1"
+        remote_interface: "port 1/1 up=down"
+      - device: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        remote_interface: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        platform: "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+      - address: "10.213.3.106"
+        device: "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"
+        remote_interface: "Gi1, 2, 3,4"
+  vlans:
+    count: 209
+    rows:
+      - id: 30   # its interface, the table, and a port by its pvid
+        parent: "br-campus"
+        name: "vlan30-students"
+        status: "active"
+        tagged: ["br-campus", "trunk-b1"]
+        untagged: ["access-b2"]
+        interfaces: ["br-campus", "trunk-b1", "access-b2"]
+      - id: 40
+        parent: "br-campus"
+        name: "vlan 40 staff"
+        status: "active"
+        tagged: ["br-campus", "trunk-b1"]
+        interfaces: ["br-campus", "trunk-b1"]
+      - id: 1   # the bridge itself and a port by its pvid
+        parent: "br-campus"
+        name: ""
+        untagged: ["br-campus", "trunk-b1"]
+        tagged: []
+        interfaces: ["br-campus", "trunk-b1"]
+      - id: 100   # from `vlan-ids=100-103,110`
+        parent: "br-campus"
+        tagged: ["trunk-b1"]
+        untagged: []
+        interfaces: ["trunk-b1"]
+      - id: 101
+        parent: "br-campus"
+        tagged: ["trunk-b1"]
+        untagged: []
+        interfaces: ["trunk-b1"]
+      - id: 102
+        parent: "br-campus"
+        tagged: ["trunk-b1"]
+        untagged: []
+        interfaces: ["trunk-b1"]
+      - id: 103
+        parent: "br-campus"
+        tagged: ["trunk-b1"]
+        untagged: []
+        interfaces: ["trunk-b1"]
+      - id: 110
+        parent: "br-campus"
+        tagged: ["trunk-b1"]
+        untagged: []
+        interfaces: ["trunk-b1"]
+      - id: 1000   # the list goes on over three lines
+        parent: "br-campus"
+        interfaces: []
+      - id: 1190
+        parent: "br-campus"
+        interfaces: []
+      - id: 1192
+        parent: "br-campus"
+        interfaces: []
+      - id: 1398
+        parent: "br-campus"
+        interfaces: []
+      - id: 50
+        name: "vlan50-off"
+        status: "disabled"
+  mac_table:
+    count: 0
+  arp:
+    count: 3
+    rows:
+      - ip: "10.30.0.70"
+        mac: "02:aa:30:00:00:70"
+        interface: "vlan30-students"
+      - ip: "10.60.0.70"
+        mac: "02:aa:30:00:00:72"
+        interface: "jisr-جسر"
+      - ip: "10.213.3.1"
+        mac: "2e:0d:76:90:5e:63"
+        interface: "ether1"
+  routes:
+    count: 25
+    rows:
+      - prefix: "0.0.0.0/0"   # 0
+        next_hop: "10.40.0.99"
+        interface: "vlan 40 staff"
+        protocol: "static"
+        active: true
+        disabled: false
+        action: "forward"
+        distance: 1
+        vrf: "guests"
+      - prefix: "172.31.7.0/24"   # 1
+        next_hop: "10.40.0.99"
+        interface: "vlan 40 staff"
+        protocol: "static"
+        active: true
+        disabled: false
+        action: "forward"
+        distance: 1
+        vrf: "guests"
+      - prefix: "0.0.0.0/0"   # 2
+        next_hop: "10.213.3.1"
+        interface: "ether1"
+        protocol: "static"
+        active: true
+        disabled: false
+        action: "forward"
+        distance: 1
+        vrf: ""
+      - prefix: "0.0.0.0/0"   # 3, S without A: it stands by
+        next_hop: "10.40.0.99"
+        interface: "vlan 40 staff"
+        protocol: "static"
+        active: false
+        disabled: false
+        action: "forward"
+        distance: 200
+        vrf: ""
+      - prefix: "10.30.0.0/24"   # 4
+        next_hop: ""
+        interface: "vlan30-students"
+        protocol: "connected"
+        active: true
+        disabled: false
+        action: "forward"
+        distance: 0
+        vrf: ""
+      - prefix: "10.60.0.0/24"   # 7
+        next_hop: ""
+        interface: "jisr-جسر"
+        protocol: "connected"
+        active: true
+        disabled: false
+        action: "forward"
+        distance: 0
+        vrf: ""
+      - prefix: "10.99.0.0/30"   # 8
+        next_hop: ""
+        interface: "link-r5"
+        protocol: "connected"
+        active: false
+        disabled: false
+        action: "forward"
+        distance: 255
+        vrf: ""
+      - prefix: "172.16.0.0/16"   # 10
+        next_hop: "10.99.0.2"
+        interface: ""
+        protocol: "static"
+        active: false
+        disabled: false
+        action: "forward"
+        distance: 1
+        vrf: ""
+      - prefix: "172.17.0.0/16"   # 11: two gateways, each with its interface
+        next_hop: "10.213.3.1"
+        interface: "ether1"
+        protocol: "static"
+        active: true
+        disabled: false
+        action: "forward"
+        distance: 1
+        vrf: ""
+      - prefix: "172.17.0.0/16"
+        next_hop: "10.40.0.99"
+        interface: "vlan 40 staff"
+        protocol: "static"
+        active: true
+        disabled: false
+        action: "forward"
+        distance: 1
+        vrf: ""
+      - prefix: "172.18.0.0/16"   # 12
+        next_hop: ""
+        interface: ""
+        protocol: "static"
+        active: true
+        disabled: false
+        action: "blackhole"
+        distance: 1
+        vrf: ""
+      - prefix: "172.19.0.0/16"   # 13, X S
+        next_hop: "10.40.0.98"
+        interface: ""
+        protocol: "static"
+        active: false
+        disabled: true
+        action: "forward"
+        distance: 1
+        vrf: ""
+      - prefix: "172.20.0.0/16"   # 14
+        next_hop: "10.60.0.99"
+        interface: "jisr-جسر"
+        protocol: "static"
+        active: true
+        disabled: false
+        action: "forward"
+        distance: 1
+        vrf: ""
+      - prefix: "172.21.0.0/16"   # 15
+        next_hop: "10.40.0.99"
+        interface: "vlan 40 staff"
+        protocol: "static"
+        active: true
+        disabled: false
+        action: "forward"
+        distance: 1
+        vrf: ""
+      - prefix: "172.22.0.0/16"   # 16
+        next_hop: "192.0.2.77"
+        interface: ""
+        protocol: "static"
+        active: false
+        disabled: false
+        action: "forward"
+        distance: 1
+        vrf: ""
+      - prefix: "172.23.0.0/16"   # 17
+        next_hop: ""
+        interface: "vlan 40 staff"
+        protocol: "static"
+        active: true
+        disabled: false
+        action: "forward"
+        distance: 1
+        vrf: ""
+      - prefix: "172.24.0.0/16"   # 18
+        next_hop: "10.40.0.97"
+        interface: ""
+        protocol: "static"
+        active: false
+        disabled: false
+        action: "forward"
+        distance: 1
+        vrf: ""
+      - prefix: "172.25.0.0/16"   # 19
+        next_hop: ""
+        interface: "vlan50-off"
+        protocol: "static"
+        active: false
+        disabled: false
+        action: "forward"
+        distance: 1
+        vrf: ""
+      - prefix: "172.26.0.0/16"   # 20
+        next_hop: ""
+        interface: ""
+        protocol: "static"
+        active: false
+        disabled: true
+        action: "blackhole"
+        distance: 1
+        vrf: ""
+      - prefix: "172.27.0.0/16"   # 21
+        next_hop: ""
+        interface: ""
+        protocol: "static"
+        active: true
+        disabled: false
+        action: "unreachable"
+        distance: 1
+        vrf: ""
+      - prefix: "172.28.0.0/16"   # 22
+        next_hop: ""
+        interface: ""
+        protocol: "static"
+        active: true
+        disabled: false
+        action: "prohibit"
+        distance: 1
+        vrf: ""
+      - prefix: "172.29.0.0/16"   # 23
+        next_hop: ""
+        interface: ""
+        protocol: "static"
+        active: false
+        disabled: true
+        action: "unreachable"
+        distance: 1
+        vrf: ""
+  leases:
+    count: 13
+    rows:
+      - address: "10.30.0.50"   # a reservation whose client is not there
+        mac: "02:aa:30:00:00:50"
+        state: "reserved"
+        reserved: true
+        disabled: false
+        comment: "printer طابعة"
+        interface: "vlan30-students"
+        server: "dhcp30"
+        pool: null
+        name: null
+        expires_in_s: null
+      - address: "10.30.0.51"   # X
+        state: "reserved"
+        reserved: true
+        disabled: true
+        comment: "left the building"
+      - address: "10.30.0.52"   # B
+        state: "reserved"
+        reserved: true
+        blocked: true
+      - mac: "02:aa:30:00:00:53"   # any address of a pool
+        address: ""
+        pool: "pool30"
+        state: "reserved"
+        reserved: true
+        comment: "any address"
+        server: null
+      - address: "10.40.0.60"   # known by its client id alone
+        mac: ""
+        client_id: "1:2:aa:30:0:0:60"
+        interface: "vlan 40 staff"
+        server: "dhcp40"
+      - address: "10.213.3.110"   # a name with quotes in it
+        mac: "02:aa:30:00:01:01"
+        name: "lab \"A\" pc"
+        state: "active"
+        reserved: false
+        disabled: false
+        blocked: false
+        expires_in_s: 6919
+        interface: "ether1"
+        server: "dhcp3"
+        pool: "pool3"
+      - address: "10.213.3.109"   # letters outside ASCII
+        mac: "02:aa:30:00:01:02"
+        name: "طالب-2"
+        state: "active"
+        reserved: false
+        disabled: false
+        blocked: false
+        expires_in_s: 6920
+        interface: "ether1"
+        server: "dhcp3"
+        pool: "pool3"
+      - address: "10.213.3.108"   # a name that looks like properties
+        mac: "02:aa:30:00:01:03"
+        name: "pc address=10.9.9.9 status=bound x=\"y\""
+        state: "active"
+        reserved: false
+        disabled: false
+        blocked: false
+        expires_in_s: 6920
+        interface: "ether1"
+        server: "dhcp3"
+        pool: "pool3"
+      - address: "10.213.3.107"   # a backslash, and a letter
+        mac: "02:aa:30:00:01:04"
+        name: "back\\slashك"
+        state: "active"
+        reserved: false
+        disabled: false
+        blocked: false
+        expires_in_s: 6921
+        interface: "ether1"
+        server: "dhcp3"
+        pool: "pool3"
+      - address: "10.213.3.106"   # a name of several lines
+        mac: "02:aa:30:00:01:05"
+        name: "two\\nlines\\n 7 D address=10.8.8.8"
+        state: "active"
+        reserved: false
+        disabled: false
+        blocked: false
+        expires_in_s: 6921
+        interface: "ether1"
+        server: "dhcp3"
+        pool: "pool3"
+      - address: "10.213.3.105"   # a byte that is no letter
+        mac: "02:aa:30:00:01:06"
+        name: "caf\\E9"
+        state: "active"
+        reserved: false
+        disabled: false
+        blocked: false
+        expires_in_s: 6922
+        interface: "ether1"
+        server: "dhcp3"
+        pool: "pool3"
+      - address: "10.213.3.104"
+        mac: "02:aa:30:00:01:07"
+        name: "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+        state: "active"
+        reserved: false
+        disabled: false
+        blocked: false
+        expires_in_s: 6922
+        interface: "ether1"
+        server: "dhcp3"
+        pool: "pool3"
+      - address: "10.213.3.103"   # a client without a name
+        mac: "02:aa:30:00:01:08"
+        name: null
+        state: "active"
+        reserved: false
+        disabled: false
+        blocked: false
+        expires_in_s: 6923
+        interface: "ether1"
+        server: "dhcp3"
+        pool: "pool3"
+  address_pools:
+    count: 3
+    rows:
+      - name: "pool30"
+        ranges: ["10.30.0.100-10.30.0.200"]
+        next_pool: null
+        interfaces: ["vlan30-students"]
+      - name: "pool40"
+        ranges: ["10.40.0.100-10.40.0.150", "10.40.0.180-10.40.0.200"]
+        next_pool: "pool30"
+        interfaces: ["vlan 40 staff"]
+      - name: "pool3"
+        ranges: ["10.213.3.100-10.213.3.110"]
+        interfaces: ["ether1"]

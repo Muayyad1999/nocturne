@@ -11,7 +11,9 @@ kinds:
         platform: MikroTik RB750UPr2    # platform= and board= together
         address: ""                     # this neighbour advertised no address
         capabilities: bridge,router
-        protocol: mndp
+        protocol: ""                    # this release does not say who found it
+        version: 6.49.14 (stable)
+        uptime_s: 117437                # 1d8h37m17s
       - device: Device_1
         local_interface: ether10        # from "ether10,bridge_255_mgmt"
         remote_interface: ether1

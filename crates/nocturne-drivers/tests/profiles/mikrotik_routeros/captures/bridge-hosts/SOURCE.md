@@ -10,6 +10,9 @@ Every `.txt` file here is a verbatim copy of a real device capture from the
 
 | file | copied from |
 |---|---|
-| `interface_bridge_host_print_terse_without-paging.txt` | `tests/mikrotik_routeros/interface_bridge_host_print_terse_without-paging/interface_bridge_host_print_terse_without-paging.raw` |
+| `interface_bridge_host_print_detail_without-paging.txt` | `tests/mikrotik_routeros/interface_bridge_host_print_terse_without-paging/interface_bridge_host_print_terse_without-paging.raw` |
 
 The expected values in `expect.yml` were written by reading these files.
+
+The command typed was the one of the original file name, with `terse`; the profile asks the same
+menu with `detail`. Both print the same properties, and the reader takes both.

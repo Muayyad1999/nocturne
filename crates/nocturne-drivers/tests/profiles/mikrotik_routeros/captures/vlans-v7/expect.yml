@@ -8,6 +8,9 @@ kinds:
         name: vlan1@vlan602@interface
         status: active
         interfaces: [vlan602@interface]
+        parent: vlan602@interface
+        tagged: [vlan602@interface]
+        untagged: null
       - id: 6
         name: vlan6@bond1
         interfaces: [bond1]

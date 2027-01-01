@@ -12,7 +12,8 @@ use nocturne_drivers::collect::{
     Collector, Recorded, Snapshot, command_slug as slug, recorded_command,
 };
 use nocturne_drivers::model::Kind;
-use nocturne_drivers::profile::InterfaceNames;
+use nocturne_drivers::profile::{InterfaceNames, Platform};
+use nocturne_drivers::term::Screen;
 use serde_json::Value;
 
 use super::cases::{Expect, KindExpect, Origin};
@@ -149,7 +150,9 @@ pub async fn run(subject: &mut Subject<'_>) -> Coverage {
                 Some((slug, _)) => format!("{slug}@<interface>"),
                 None => stem.to_string(),
             };
-            match std::fs::read_to_string(&path) {
+            // As a session has it: a console that cuts a letter in two at its
+            // edge does so in the capture as well.
+            match std::fs::read(&path).map(|bytes| as_received(&platform, &bytes)) {
                 Ok(output) => {
                     device = device.with(&command, &output);
                     recorded.push((file, name, command));
@@ -412,4 +415,22 @@ fn differ(path: &str, have: &Value, want: &Value, out: &mut Vec<String>) {
         _ if same(have, want) => {}
         _ => out.push(format!("`{path}` is {have}, expected {want}")),
     }
+}
+
+/// What a device sent, as the text a session makes of it: letters the console
+/// cut in two put together, the blanks at the ends of lines kept where they
+/// mean something (`cli.wraps_lines`).
+fn as_received(platform: &Platform, bytes: &[u8]) -> String {
+    let mut screen = Screen::new();
+    screen.feed(bytes);
+    let whole = bytes.is_empty() || bytes.ends_with(b"\n");
+    if !whole {
+        screen.feed(b"\n");
+    }
+    let lines = if platform.profile.cli.wraps_lines {
+        screen.take_lines_verbatim()
+    } else {
+        screen.take_lines()
+    };
+    lines.iter().map(|line| format!("{line}\n")).collect()
 }
