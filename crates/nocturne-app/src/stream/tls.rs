@@ -186,6 +186,19 @@ mod tests {
 
     use super::*;
 
+    /// Most web servers say "bad request" to it, in clear.
+    #[tokio::test]
+    async fn a_port_that_speaks_http_only_is_called_that() {
+        use tokio::io::AsyncWriteExt;
+        let (ours, mut theirs) = tokio::io::duplex(4096);
+        theirs
+            .write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+            .await
+            .unwrap();
+        let why = handshake(Box::new(ours), "192.0.2.7").await.err().unwrap();
+        assert_eq!(why, "what answers there speaks no TLS");
+    }
+
     /// The first field of these bytes, all of it, and what comes after.
     fn field(bytes: &[u8]) -> (&[u8], &[u8]) {
         bytes.split_at(header(bytes) + length(bytes))
