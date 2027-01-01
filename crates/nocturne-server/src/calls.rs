@@ -354,6 +354,9 @@ mod tests {
         let (running, _) = first(begin(&calls, "running"));
         let small = answer("1").await;
         for n in 0..=MAX_CALLS {
+            if n == 1 {
+                tokio::time::advance(Duration::from_secs(1)).await;
+            }
             first(begin(&calls, &n.to_string())).0.finish(small.clone());
         }
         assert!(calls.lock().calls.len() <= MAX_CALLS);

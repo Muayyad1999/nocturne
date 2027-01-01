@@ -99,7 +99,6 @@ const READS = new Set(
   design.validate
   detections.list
   detections.recent
-  dev.snippets.list
   devices.facets
   devices.get
   devices.list

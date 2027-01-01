@@ -470,7 +470,10 @@ async fn a_change_the_browser_sends_twice_is_carried_out_once() {
             .post(server.url("/api/rpc"))
             .bearer_auth(&server.token)
             .header("X-Nocturne-Call", call)
-            .body(json!({"method": "devices.create", "params": {"name": name}}).to_string())
+            .body(
+                json!({"method": "devices.create", "params": {"name": name, "address": "10.0.0.1"}})
+                    .to_string(),
+            )
             .send()
     };
     let first: Value = json_of(create("a", "sw1").await.unwrap()).await;
