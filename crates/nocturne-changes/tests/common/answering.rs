@@ -1,6 +1,6 @@
 //! Simulated devices that answer one command in other words than their own: a
-//! table that broke off, a switch that refuses to show something. Everything
-//! else is the simulator's.
+//! table that broke off, a switch that refuses to show something, a session
+//! that ends there. Everything else is the simulator's.
 
 use std::sync::Arc;
 
@@ -17,7 +17,14 @@ use super::simulator::{Devices, Simulator};
 struct Instead {
     command: String,
     as_usual: u32,
-    text: String,
+    with: With,
+}
+
+#[derive(Clone)]
+enum With {
+    Text(String),
+    /// The session ends, this once.
+    TheEnd,
 }
 
 struct Answering {
@@ -28,6 +35,16 @@ struct Answering {
 /// From now on every device answers `command` with `text`, once it has given
 /// its own answer `as_usual` times.
 pub fn answer_instead(devices: &Devices, command: &str, as_usual: u32, text: &str) {
+    instead(devices, command, as_usual, With::Text(text.into()));
+}
+
+/// The session is lost over `command`, once it has been answered `as_usual`
+/// times. The device is there again at once.
+pub fn lose_the_session(devices: &Devices, command: &str, as_usual: u32) {
+    instead(devices, command, as_usual, With::TheEnd);
+}
+
+fn instead(devices: &Devices, command: &str, as_usual: u32, with: With) {
     devices
         .app()
         .state::<ConnectState>()
@@ -38,7 +55,7 @@ pub fn answer_instead(devices: &Devices, command: &str, as_usual: u32, text: &st
             instead: Arc::new(Mutex::new(Instead {
                 command: command.into(),
                 as_usual,
-                text: text.into(),
+                with,
             })),
         }));
 }
@@ -69,7 +86,7 @@ impl SimConnector for Answering {
                     input = backend.input.recv() => match input {
                         Some(Input::Data(bytes)) => {
                             let typed = String::from_utf8_lossy(&bytes).trim().to_string();
-                            let text = {
+                            let with = {
                                 let mut instead = instead.lock();
                                 if typed.is_empty() || typed != instead.command {
                                     None
@@ -77,11 +94,20 @@ impl SimConnector for Answering {
                                     instead.as_usual -= 1;
                                     None
                                 } else {
-                                    Some(instead.text.replace('\n', "\r\n"))
+                                    let with = instead.with.clone();
+                                    if matches!(with, With::TheEnd) {
+                                        instead.command.clear();
+                                    }
+                                    Some(with)
                                 }
                             };
-                            let sent = match text {
-                                Some(text) => {
+                            let sent = match with {
+                                Some(With::TheEnd) => {
+                                    let _ = backend.output.send(Output::Closed { reason: None }).await;
+                                    break;
+                                }
+                                Some(With::Text(text)) => {
+                                    let text = text.replace('\n', "\r\n");
                                     let said = format!("{typed}\r\n{text}\r\n{node}#");
                                     let said = Output::Data(said.into_bytes().into());
                                     backend.output.send(said).await.is_ok()

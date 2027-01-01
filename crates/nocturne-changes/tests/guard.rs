@@ -617,6 +617,29 @@ async fn a_device_put_right_by_hand_has_nothing_left_for_its_switch_to_undo() {
     });
 }
 
+/// What the device held before the failed change is not there to compare with
+/// any more. That does not say that the device is back.
+#[tokio::test]
+async fn a_switch_is_still_the_way_back_when_nobody_can_tell_what_it_goes_back_to() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    left_to_its_switch(&lab).await;
+    app.store()
+        .config_delete_device(&lab.id("SW1"))
+        .expect("the versions are gone");
+    let next = planned(app, &lab.id("SW1"), put_right(), json!({})).await;
+    assert_eq!(plan(&next)["risk"]["level"], "high", "{}", plan(&next));
+    let warnings = warnings(&next);
+    says(
+        &warnings,
+        &["From then on nothing takes away what `test change` left on the device"],
+    );
+    assert!(
+        !warnings.contains("nothing is left for it to undo"),
+        "{warnings}"
+    );
+}
+
 /// The reload is the way back a person was told not to take away. Applied by
 /// the assistant, which may apply such a change to any other lab device, the
 /// next change would cancel it and save what the failed one left.
@@ -1183,6 +1206,31 @@ async fn a_switch_that_is_refused_leaves_the_earlier_one_on_record() {
         &warnings(&after),
         &["`test change` left the reload timer of `SW1` armed"],
     );
+}
+
+/// And where there was no earlier one, there is none: the next change must
+/// not be told of a reload that nobody asked the device for.
+#[tokio::test]
+async fn a_switch_that_is_refused_is_not_one_that_was_left_armed() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        desk_change(),
+        json!({"guard_minutes": 10}),
+    )
+    .await;
+    lab.fake("SW1").with(|state| {
+        state
+            .outputs
+            .insert("reload in 10".into(), "% Unable to do that now".into());
+    });
+    let applied = apply(app, &change).await;
+    assert_eq!(target_state(&applied), "failed", "{}", story(&applied));
+    let after = planned(app, &lab.id("SW1"), desk_change(), json!({})).await;
+    assert!(!warnings(&after).contains("armed"), "{}", warnings(&after));
+    assert_eq!(plan(&after)["risk"]["level"], "low");
 }
 
 // --------------------------------- no switch, and the way in is gone

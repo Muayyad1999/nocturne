@@ -916,7 +916,7 @@ renamed; no secrets in it, so `hidden` is 0):
 
 Once planned (somebody had added `ntp server 192.0.2.99` since), its plan's
 commands were `["interface GigabitEthernet0/2","description desk 12","exit","no ntp server 192.0.2.99"]`
-with the warning ``"`SW1` has changed since `test change` left it (added since: `ntp server 192.0.2.99`). Undoing the change takes that back as well: what this puts back is the configuration from before that change."``.
+with, as the first of its warnings, ``"`SW1` has changed since `test change` left it (added since: `ntp server 192.0.2.99`). Undoing the change takes that back as well: what this puts back is the configuration from before that change."``.
 The original then read `"undone_by":"43hw5s4mbp4w2h7o"` and stayed
 `applied`; after the undo was applied it read `rolled_back`, its device
 `rolled_back` with the last step
@@ -1453,8 +1453,9 @@ applied, a switch that holds some of it is named with its way back, which is
 then planned, one whose reload timer runs is `guard_fired` with the time, and
 the second is said not to have been touched; a fault on one device does not
 drop the session of another; a store that refuses to write for two seconds
-costs neither the other device nor the record; nothing is sent to a device
-while it cannot be written down that it is; and a record that cannot be read
+costs neither the other device nor the record, and where it refuses until the
+apply has given up, the change is closed, with its way back, once it writes
+again; nothing is sent to a device while it cannot be written down that it is; and a record that cannot be read
 does not keep the others from being closed.
 
 The guard when something goes wrong with it, or with the session that has to
@@ -1484,7 +1485,8 @@ back, not put back, never reached again; tokio's clock stands in for the
 minutes), and its time is by the PC's clock as it is set now; a change planned
 before an earlier one left its guard is sent back to planning, one that arms
 none on purpose says at its end that the earlier one fires, and a guard the
-switch refuses leaves the earlier one on record; a session that dies while the
+switch refuses leaves the earlier one on record, or none where there was none;
+a guard whose configuration from before is gone is still the way back; a session that dies while the
 checks are read, with no guard, is not a change that passed them, and the way
 back is there once the switch answers; a change that could not be saved says
 so; a plan that arms a guard names the unsaved lines a reload would take
@@ -1521,7 +1523,8 @@ undone.
 Of the same, what a switch says or is told that is easily misread: an answer to
 `show vlan` that is no list of VLANs (nothing, a sentence, a table that broke
 off) refuses the plan, and in the middle of a change leaves it
-`rollback_failed` rather than "back as it was"; VLAN 1 and its like are refused
+`rollback_failed` rather than "back as it was"; a session that dies over `show
+vlan`, after the change or after its undo, is opened again; VLAN 1 and its like are refused
 alone, in a list, and on a switch that prints the others; a VLAN named `VLAN40`
 is made and put back with that name, and the default name typed is applied; a
 line with a blank too many is about its VLAN; `vtp mode server` is applied; the

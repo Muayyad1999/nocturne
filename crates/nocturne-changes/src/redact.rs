@@ -1118,6 +1118,26 @@ mod tests {
     }
 
     #[test]
+    fn what_a_device_keeps_apart_is_shown_without_its_secrets_too() {
+        let mut plan = secret_plan();
+        plan.apart = Some("vlan 30\n name N0ctComm-R0\n".into());
+        let mut intent = Intent::Intended {
+            config: "snmp-server community N0ctComm-R0 RO\n".into(),
+            exact: true,
+            apart: plan.apart.clone(),
+        };
+        let shown = Shown::of(&[], plan_lines(&plan));
+        shown.plan(&mut plan);
+        shown.intent(&mut intent);
+        let hidden = Some("vlan 30\n name <secret:1>\n");
+        assert_eq!(plan.apart.as_deref(), hidden);
+        let Intent::Intended { apart, .. } = intent else {
+            unreachable!("it was one");
+        };
+        assert_eq!(apart.as_deref(), hidden);
+    }
+
+    #[test]
     fn the_hash_is_of_the_lines_that_are_sent_whatever_is_shown() {
         use crate::model::Options;
         use crate::plan::plan_hash;

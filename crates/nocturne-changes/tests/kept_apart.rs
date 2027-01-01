@@ -269,6 +269,30 @@ async fn an_undo_asked_for_later_takes_back_the_vlans_of_the_change_and_names_th
             "`vlan 50 / name guests`",
         ],
     );
+    // It is the first thing to read, and however many there are, each is named.
+    let first = |undo: &Value| {
+        plan(undo)["warnings"][0]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert_eq!(first(&undo).find("`SW1` has changed since"), Some(0));
+    let id_of_undo = undo["id"].clone();
+    lab.app()
+        .rpc("changes.cancel", json!({"id": id_of_undo}))
+        .await
+        .expect("cancelled");
+    for vlan in 51..56 {
+        lab.by_hand(
+            "SW1",
+            &[format!("vlan {vlan}"), format!(" name floor{vlan}")],
+        );
+    }
+    let undo = undo_of(lab.app(), &id, json!([])).await;
+    says(
+        &first(&undo),
+        &["(added since: `vlan 50`, `vlan 51`, `vlan 52`, `vlan 53`, `vlan 54`, `vlan 55`)"],
+    );
     let undone = apply(lab.app(), &undo).await;
     assert_eq!(target_state(&undone), "applied", "{}", story(&undone));
     assert_eq!(
@@ -536,6 +560,23 @@ async fn an_answer_that_is_not_the_list_of_vlans_is_not_an_empty_list() {
         &error_of(&after),
         &["they could not be read on their own", "is not known"],
     );
+}
+
+/// The session dies over `show vlan` once the change is in, or once it was
+/// taken back. That is a session lost, which is opened again, and not a switch
+/// whose VLANs cannot be read and which nobody then knows the state of.
+#[tokio::test]
+async fn a_session_lost_while_the_vlans_are_read_is_opened_again_to_finish() {
+    for (read_before, options) in [(1, json!({})), (2, doomed())] {
+        let lab = office_switch().await;
+        let before = vlans(&lab, "SW1");
+        let change = planned_lines(&lab, &["vlan 40"], options).await;
+        answering::lose_the_session(&lab, "show vlan", read_before);
+        let after = apply(lab.app(), &change).await;
+        assert_eq!(target_state(&after), "rolled_back", "{}", story(&after));
+        assert!(story(&after).contains("reconnect ok"), "{}", story(&after));
+        assert_eq!(vlans(&lab, "SW1"), before);
+    }
 }
 
 /// `VLAN40` in VLAN 40 is a name somebody chose; what one without a name is
