@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a notice is sent to a channel that was switched off meanwhile",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "    if !channel.enabled || alert.severity < channel.min_severity {",
+  "new": "    if alert.severity < channel.min_severity {",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "an agent behind the lock is taken for one that never answers",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "                || (snmp_locked && record.answered.is_some_and(|before| before.snmp)),",
+  "new": "                || (snmp_locked && record.answered.is_none()),",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "coverage counts every observation as one",
+  "file": "crates/nocturne-ops/src/reach.rs",
+  "old": "coverage: (observed / expected as f64).min(1.0),",
+  "new": "coverage: (observations as f64 / expected as f64).min(1.0),",
+  "test": "cargo test -p nocturne-ops"
+ }
+]
