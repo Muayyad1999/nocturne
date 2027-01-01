@@ -1173,7 +1173,7 @@ pub struct Platform {
     pub(crate) config_answers: Vec<(Regex, String)>,
     pub(crate) config_ignore: Vec<Regex>,
     /// `config.grouped`: the menu, the remark, the command.
-    config_grouped: Option<[Regex; 3]>,
+    pub(crate) config_grouped: Option<[Regex; 3]>,
     pub(crate) unsolicited: Vec<Regex>,
     pub(crate) banner: Vec<Regex>,
     pub(crate) sysdescr: Vec<Regex>,

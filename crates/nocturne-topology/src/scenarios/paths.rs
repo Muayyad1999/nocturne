@@ -207,6 +207,65 @@ async fn the_default_route_is_used_and_the_edge_is_an_honest_stop() {
 }
 
 #[tokio::test]
+async fn a_route_that_is_not_used_carries_no_path_and_a_blackhole_ends_it() {
+    let net = routed_network();
+    let with = |prefix: &str, more: serde_json::Value| {
+        let mut row = route(prefix, "static", "10.10.1.2", "Te1/1/2");
+        for (key, value) in more.as_object().expect("fields") {
+            row[key] = value.clone();
+        }
+        row
+    };
+    store(
+        &net.app,
+        &net.r1,
+        vec![(
+            Kind::Routes,
+            vec![
+                route("10.10.1.0/30", "connected", "", "Te1/1/2"),
+                with("10.30.0.0/16", json!({"disabled": true, "active": false})),
+                with("10.31.0.0/16", json!({"active": false})),
+                with(
+                    "10.32.0.0/16",
+                    json!({"active": true, "action": "blackhole", "next_hop": "", "interface": ""}),
+                ),
+            ],
+        )],
+    );
+
+    let off = trace(&net.app, "R1", "10.30.0.9").await;
+    assert!(!off.complete);
+    assert_eq!(off.hops.len(), 1, "it goes nowhere: {:?}", off.hops);
+    assert_eq!(
+        off.stopped_because.as_deref(),
+        Some("R1 has no route to 10.30.0.9 in use: 10.30.0.0/16 by 10.10.1.2 is switched off")
+    );
+    let idle = trace(&net.app, "R1", "10.31.0.9").await;
+    assert_eq!(idle.hops.len(), 1, "{:?}", idle.hops);
+    assert!(
+        idle.stopped_because
+            .as_deref()
+            .is_some_and(|because| because.ends_with("10.31.0.0/16 by 10.10.1.2 is not in use")),
+        "{:?}",
+        idle.stopped_because
+    );
+
+    let hole = trace(&net.app, "R1", "10.32.0.9").await;
+    assert!(!hole.complete);
+    assert_eq!(
+        hole.hops.last().map(|hop| hop.node.as_str()),
+        Some("R1"),
+        "{:?}",
+        hole.hops
+    );
+    let because = hole.stopped_because.expect("a reason");
+    assert!(
+        because.contains("10.32.0.0/16 that leads nowhere") && because.contains("blackhole"),
+        "{because}"
+    );
+}
+
+#[tokio::test]
 async fn missing_route_data_stops_the_walk_and_names_the_device() {
     let net = routed_network();
     // R1's routing table is replaced by one that reaches R3 but has no default
