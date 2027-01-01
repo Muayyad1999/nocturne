@@ -1,6 +1,6 @@
 //! What the stored configurations say about how the devices are looked after.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 use nocturne_ai::Redactor;
@@ -56,6 +56,23 @@ fn meaningful(text: &str, data: &DeviceData) -> BTreeMap<String, usize> {
         *lines.entry(line.trim_end().to_string()).or_insert(0) += 1;
     }
     lines
+}
+
+/// The lines of a configuration that hold a secret, and how each may be
+/// shown. Asked of the whole text: a line out of the middle of a private key
+/// has nothing on it that says what it is.
+fn hidden_lines(redactor: &Redactor, text: &str) -> HashMap<String, String> {
+    let shown = redactor.redact_line_for_line(text);
+    text.lines()
+        .map(str::trim)
+        .zip(shown.lines().map(str::trim))
+        .filter(|(line, shown)| line != shown)
+        .map(|(line, shown)| {
+            // All of the line was part of a value that began above it.
+            let shown = if shown.is_empty() { "<hidden>" } else { shown };
+            (line.to_string(), shown.to_string())
+        })
+        .collect()
 }
 
 // ----------------------------------------------------------- unsaved config
@@ -117,11 +134,16 @@ pub fn unsaved_config(world: &World, settings: &Settings, report: &mut CheckRepo
         if added.is_empty() && removed.is_empty() {
             continue;
         }
+        let mut hidden = hidden_lines(&redactor, &running.tree.render());
+        hidden.extend(hidden_lines(&redactor, &startup.text));
         let sample = |lines: &[String]| -> String {
             let shown: Vec<String> = lines
                 .iter()
                 .take(5)
-                .map(|line| redactor.redact(line.trim()))
+                .map(|line| match hidden.get(line.trim()) {
+                    Some(shown) => shown.clone(),
+                    None => line.trim().to_string(),
+                })
                 .collect();
             let more = lines.len().saturating_sub(shown.len());
             if more > 0 {

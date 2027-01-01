@@ -6,6 +6,9 @@ use crate::settings::Settings;
 use crate::testdata::*;
 use crate::world::{AppliedChange, World};
 
+#[path = "../../../nocturne-ai/tests/secrets/mod.rs"]
+mod secrets;
+
 const RUNNING: &str = "\
 hostname SW1
 ip domain-name lab.example
@@ -102,6 +105,45 @@ fn unsaved_config_table() {
     );
     assert!(apart.findings.is_empty());
     assert_eq!(apart.skips().count(), 1);
+}
+
+#[test]
+fn an_unsaved_line_is_shown_without_the_secret_it_sets_whatever_line_of_it_is_shown() {
+    let mut asked = 0;
+    for entry in secrets::corpus() {
+        // These devices speak IOS: a section of another maker's configuration
+        // is none to them, and only its opening line says what it holds.
+        let its_own = entry.platform == "cisco_ios" || entry.text.contains("-----");
+        if !entry.is_one_line() && !its_own {
+            continue;
+        }
+        // Each line by itself, as only a few of many are shown.
+        let lines: Vec<&str> = entry.text.lines().collect();
+        for missing in 0..lines.len() {
+            let saved: Vec<&str> = (0..lines.len())
+                .filter(|line| *line != missing)
+                .map(|line| lines[line])
+                .collect();
+            let found = run(
+                "unsaved_config",
+                &world(vec![
+                    device("a", "SW1")
+                        .config(&format!("{RUNNING}{}\n", entry.text))
+                        .startup(&format!("{RUNNING}{}\n", saved.join("\n"))),
+                ]),
+            );
+            for finding in &found.findings {
+                asked += 1;
+                for shown in &finding.evidence {
+                    for value in &entry.values {
+                        let piece = secrets::survivor(value, &shown.value);
+                        assert!(piece.is_none(), "{piece:?} of {entry:?} in {}", shown.value);
+                    }
+                }
+            }
+        }
+    }
+    assert!(asked > 1_000, "{asked} lines were reported");
 }
 
 // --------------------------------------------------------- no recent backup
