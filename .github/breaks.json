@@ -1,0 +1,5 @@
+[
+{"name":"a stranger under strict hides the changed key it is later","file":"crates/nocturne-app/src/connect/hostkeys.rs","old":"            known: mismatch.known.as_ref().map(|key| key.fingerprint.clone()),\n            presented","new":"            known: mismatch.known.as_ref().map(|key| key.fingerprint.clone()).filter(|_| false),\n            presented","test":"cargo test -p nocturne-app --lib -- hostkeys"},
+{"name":"the count of a decision is kept for the host","file":"crates/nocturne-app/src/connect/hostkeys.rs","old":"met.retain(|met, _| met.id != id)","new":"met.retain(|met, _| met.id != id || !id.is_empty())","test":"cargo test -p nocturne-app --lib -- hostkeys"},
+{"name":"what waits is news after a day although it still waits","file":"crates/nocturne-app/src/connect/hostkeys.rs","old":"            && waiting.is_none_or(|waiting| Met::of(id, &waiting.mismatch) != met);","new":"            && waiting.is_none_or(|_| true);","test":"cargo test -p nocturne-app --lib -- hostkeys"}
+]
