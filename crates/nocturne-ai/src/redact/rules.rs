@@ -10,6 +10,9 @@
 //! | `{T}` | the word that may stand before a value and says how it is written: `7`, `ENC`, `encrypted`, `cipher`, … |
 //! | `{TT}` | the same word, and it has to be there |
 //! | `{Q}` | a name: a word, or words in quotes |
+//! | `{N}` | a name whose value is a secret, whatever stands before it in the name |
+//! | `{W}`, `{AR}` | what a person calls a password in a sentence, in English and German, and in Arabic |
+//! | `{A}` | the name of an algorithm |
 //! | `{C}` | where a command may begin: the line's start, after a prompt, after `command:`, in quotes |
 //! | `{E}` | where a command ends |
 //!
@@ -72,13 +75,17 @@ const TYPES: &str = concat!(
 );
 
 /// What a password is called where somebody writes about one.
-const WRITTEN: &str = r"(?:pass-?(?:word|wd|phrase|code)|passwort|kennwort|pin|pw|pwd|psk|secret)";
+const WRITTEN: &str = concat!(
+    r"(?:(?:pass-?(?:word|wd|phrase|code)|passwort|kennwort|pin|pw|pwd|psk|secret)s?",
+    r"|(?:wi-?fi|wlan|wireless|wpa\d?|pre-?shared|shared|encryption) key)",
+);
 
 /// The same in Arabic, with the article and without. There is no end of a
 /// word to ask for: `والباسورد` is `and the password`, in one.
 const ARABIC: &str = concat!(
     r"(?:كلم[ةه] ?(?:ال)?(?:مرور|سر|دخول)|با?سو?ورد|باس ?وورد",
-    r"|رمز (?:ال)?(?:سري|سر|دخول|مرور)|رقم (?:ال)?سري)",
+    r"|رمز (?:ال)?(?:سري|سر|دخول|مرور|واي|شبك[ةه])|رقم (?:ال)?سري",
+    r"|مفتاح (?:ال)?(?:واي|شبك[ةه]))",
 );
 
 /// How an algorithm is called where one may stand before a key.
@@ -581,11 +588,17 @@ const RULES: &[(Sure, &str)] = &[
     (Told, r"\b(?:pass|pwd)(?: (?:is|was|now|[:=]))+ {V}"),
     (
         Given,
-        r"(?:^|[^\w]){W}(?: (?:for|of|on|at|to)(?: [^\s:=]+){1,3}?)? (?:is|was|ist|war|lautet)(?: (?:now|still|today|jetzt|the|default))*(?: ?:)? {V}",
+        r"(?:^|[^\w]){W}(?:'s| (?:(?:for|of|on|at|to|für|von|auf)(?: [^\s:=]+){1,3}? )?(?:is|are|was|were|ist|sind|war|lautet|(?:will|should) be))(?: (?:now|still|today|jetzt|the|default))*(?: ?:)? {V}",
     ),
     (
         Given,
-        r"(?:^|[^\w]){W}(?: (?:for|of|on|at)(?: [^\s:=]+){1,3}?)? ?(?::|=|[-=]>|→|➜) ?{V}",
+        r"(?:^|[^\w]){W}(?: (?:for|of|on|at|für|von|auf)(?: [^\s:=]+){1,3}?)?(?: \([^()\r\n]{1,40}\))? ?(?::|=|[-=]>|→|➜) ?{V}",
+    ),
+    (Given, r"(?:^|[^\w]){W} (?:-|–|—) {V}"),
+    // `is tulips or daisies`: the second of two, if the first was one.
+    (
+        Given,
+        r"(?:^|[^\w]){W} (?:is|are|ist|sind) [^\s]+ (?:or|and|oder|und) {V}",
     ),
     (
         Given,
@@ -606,6 +619,15 @@ const RULES: &[(Sure, &str)] = &[
         r"{AR}(?: [^\s:=]+){0,3}?(?: (?:هي|هو|هى)(?: ?:)? | ?(?::|=|[-=]>|[→←]) ?)[\x20\u{200e}\u{200f}\u{2066}-\u{2069}]*{V}",
     ),
     (Told, r"{AR} {V}"),
+    // A word in other letters, in the middle of an Arabic sentence.
+    (
+        Given,
+        r"(?:{AR}|(?:^|[^\u{600}-\u{6ff}])(?:ال)?باس) (?P<secret>[A-Za-z0-9]\S*)",
+    ),
+    (
+        Given,
+        r"(?:^|[^\u{600}-\u{6ff}])(?:ال)?باس(?: هو)? ?[:=]? ?(?P<secret>[A-Za-z0-9]\S*)",
+    ),
     (Told, r"(?:^|[^\w=-])pw {V}"),
     // What a RouterOS hands out may be anything, a provisioning password too.
     (
@@ -662,7 +684,7 @@ const WORDS: &str = concat!(
     r"|aaa-server|identity=|mail server|unsupported-transceiver|syscon|mobility-manager",
     r"|security model|event manager env|mail-server|mysql|mariadb|ipmitool|redis-cli|smbclient|useradd|usermod",
     r"|create account|net-snmp-c|mgmtuser|netuser|v3user|enablesecret",
-    r"|kennwort|كلم|ورد|رمز|رقم|\bC=|/p:|echo |plink|pscp|psftp|putty|docker|podman|nerdctl|helm|skopeo|oras|ncftp|lftp",
+    r"|kennwort|كلم|ورد|رمز|رقم|باس|مفتاح|\bC=|/p:|echo |plink|pscp|psftp|putty|docker|podman|nerdctl|helm|skopeo|oras|ncftp|lftp",
     r"|net use|net user|rasdial|ssh-keygen|openssl|option (?:43|125) ascii|\bpin\b",
     r"|common-pw|\bpw\b|md5keys|private|shared|\beap\b|md5 |privacy-mode|session-key|community|xauth|[ \t]\*[ \t]",
 );
@@ -1204,7 +1226,7 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
 /// a sentence about it?
 fn is_given(before: &str, value: &str, quoted: bool) -> bool {
     let word = value
-        .trim_end_matches(|ch: char| !ch.is_alphanumeric())
+        .trim_matches(|ch: char| !ch.is_alphanumeric())
         .to_lowercase();
     // `-`, `***`, `?`: there is nothing here.
     if word.is_empty() || is_a_variable(value) || is_of_a_route(value) {
@@ -1216,6 +1238,15 @@ fn is_given(before: &str, value: &str, quoted: bool) -> bool {
         return false;
     }
     if value.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    // `is wrong or expired`: the second word is what the first one was.
+    let mut words = before.split_whitespace().rev();
+    if words
+        .next()
+        .is_some_and(|last| matches!(&*last.to_lowercase(), "or" | "and" | "oder" | "und"))
+        && !words.next().is_some_and(|first| is_given("", first, false))
+    {
         return false;
     }
     if quoted || looks_like_a_credential(value) {
@@ -1249,6 +1280,10 @@ pub(super) fn is_a_variable(value: &str) -> bool {
 /// Several words that are one password, and not a password with the rest of
 /// its command, or a sentence. One word alone is for the other rules.
 fn is_a_sentence_of_secrets(before: &str, value: &str) -> bool {
+    // `Password (console): …`: where it is for, and then the password.
+    if value.starts_with('(') && value.contains("):") {
+        return false;
+    }
     let words: Vec<String> = value
         .split_whitespace()
         .map(str::to_ascii_lowercase)
