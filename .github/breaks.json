@@ -1,0 +1,79 @@
+[
+ {
+  "name": "a refusal nobody waited for is not counted",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "state.given_up > GIVEN_UP",
+  "new": "state.given_up > GIVEN_UP + 90",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "a refusal that was waited for counts as given up",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "state.given_up = state.given_up.saturating_sub(1);",
+  "new": "state.given_up = state.given_up.saturating_sub(0);",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "the camera gets the address of this computer",
+  "file": "crates/nocturne-onvif/src/setup/address.rs",
+  "old": "if sheet.device.call().reached().from == Some(IpAddr::V4(address)) {",
+  "new": "if sheet.device.call().reached().from == Some(IpAddr::V4(address)) && dhcp {",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "a reason by its code alone",
+  "file": "crates/nocturne-onvif/src/fault.rs",
+  "old": "|| [\"not authorized\", \"unauthorized\", \"authentication failed\"]",
+  "new": "|| [\"not authorized at all\"]",
+  "test": "cargo test -p nocturne-onvif --test answers"
+ },
+ {
+  "name": "a redirect to a stranger is his other door",
+  "file": "crates/nocturne-onvif/src/contact.rs",
+  "old": "    Some(if address.is_own(reached) {\n        Failure::Moved",
+  "new": "    Some(if address.port() > 0 {\n        Failure::Moved",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "a triangle is a rectangle",
+  "file": "crates/nocturne-onvif/src/setup/masks.rs",
+  "old": "        && points.iter().all(|p| corners.iter().any(|c| is_at(p, c)));",
+  "new": "        && points.len() > 3;",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "an event of one of two lenses",
+  "file": "crates/nocturne-onvif/src/events.rs",
+  "old": "(true, 1) => self.lenses",
+  "new": "(true, _) => self.lenses",
+  "test": "cargo test -p nocturne-onvif --test events"
+ },
+ {
+  "name": "basic before digest",
+  "file": "crates/nocturne-onvif/src/contact.rs",
+  "old": "    if offers(\"digest\") {\n        Wants::Digest\n    } else if offers(\"basic\") {\n        Wants::Basic",
+  "new": "    if offers(\"basic\") {\n        Wants::Basic\n    } else if offers(\"digest\") {\n        Wants::Digest",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "summer time the other way round",
+  "file": "crates/nocturne-onvif/src/clock.rs",
+  "old": "-offset(&mut rest)? - offset_min",
+  "new": "offset(&mut rest)? - offset_min",
+  "test": "cargo test -p nocturne-onvif --test answers"
+ },
+ {
+  "name": "turned by itself is upright",
+  "file": "crates/nocturne-onvif/src/setup/turn.rs",
+  "old": "        _ => return None,\n    };\n    Some((degrees",
+  "new": "        _ => 0,\n    };\n    Some((degrees",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "the other interface",
+  "file": "crates/nocturne-onvif/src/setup/address.rs",
+  "old": ".chain(&reached.also)\n        .find(|known|",
+  "new": ".chain(reached.also.iter().take(0))\n        .find(|known|",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ }
+]
