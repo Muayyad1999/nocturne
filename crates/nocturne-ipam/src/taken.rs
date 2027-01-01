@@ -1404,7 +1404,7 @@ mod tests {
     }
 
     // The line forms below are the ones the vendors' command references give;
-    // none of them was recorded from a device.
+    // where one was recorded from a device, the test says so.
 
     #[test]
     fn the_shared_address_of_two_routers_is_read_in_every_indented_grammar() {
@@ -1571,6 +1571,45 @@ mod tests {
                 "static_nat 203.0.113.60",
             ]
         );
+    }
+
+    #[test]
+    fn an_export_recorded_from_a_router_is_read() {
+        // Lines of `/export terse` of a RouterOS 7.16.2, recorded on
+        // 1 January 2027.
+        let text = "\
+# 2027-01-01 06:38:42 by RouterOS 7.16.2
+/interface vlan add comment=users interface=bridge1 name=vlan10 vlan-id=10
+/interface vlan add interface=bridge1 name=vlan20 vlan-id=20
+/ip pool add name=pool10 ranges=10.20.10.100-10.20.10.200
+/ip address add address=10.213.6.2/24 interface=ether1 network=10.213.6.0
+/ip address add address=10.20.10.1/24 comment=\"users gw\" interface=vlan10 network=10.20.10.0
+/ip address add address=10.20.20.1/24 disabled=yes interface=vlan20 network=10.20.20.0
+/ip address add address=10.255.0.1 interface=loop0 network=10.255.0.1
+/ip dhcp-server add address-pool=pool10 interface=vlan10 name=dhcp10
+/ip dhcp-server network add address=10.20.10.0/24 dns-server=10.20.10.1 gateway=10.20.10.1
+/ip firewall address-list add address=10.0.0.0/8 list=mgmt
+/ip firewall nat add action=masquerade chain=srcnat out-interface=ether1
+/ip route add comment=\"to lab\" dst-address=10.99.0.0/16 gateway=10.20.10.254
+/ip service set winbox address=10.213.0.0/16
+/system identity set name=edge-6
+";
+        assert_eq!(
+            every_claim(text, Syntax::Routeros),
+            [
+                "configured 10.213.6.2 ether1",
+                "configured 10.20.10.1 vlan10",
+                "shut_interface 10.20.20.1 vlan20",
+                "configured 10.255.0.1 loop0",
+                "dhcp_gateway 10.20.10.1 10.20.10.0/24",
+            ]
+        );
+        let served: Vec<String> =
+            served(&ConfigTree::parse(text, Syntax::Routeros), Syntax::Routeros)
+                .into_iter()
+                .map(|(_, block)| block.cidr())
+                .collect();
+        assert_eq!(served, ["10.20.10.0/24"]);
     }
 
     #[test]
