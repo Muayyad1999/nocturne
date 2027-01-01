@@ -1681,7 +1681,10 @@ on SW-CORE Gi1/0/5", or "Place not set" [Set]. The inventory knows no places: an
 import hands the texts of that column back with the devices (`places` in the answer
 of `devices.import`), the screen shows what each of them is before anything is
 written and writes them in one step after it; a place follows the device that was
-saved, as a step with an Undo of its own. Nothing of it is offered for a device of
+saved, as a step with an Undo of its own. What is added and is written down by hand
+under the same name already is one thing and not two: the form and the preview say so
+beforehand, and in the same step the thing becomes that device (`gear.save {device_id}`)
+and keeps its place and its cables. Nothing of it is offered for a device of
 a lab, and the preview of an import says beforehand that it gets no place. The Overview says "31 of 40
 cameras have switch and building". Alerts gain *Leads to* and the photo, and a
 rule or a maintenance window may name a building; Devices the columns Place and

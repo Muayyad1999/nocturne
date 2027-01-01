@@ -362,6 +362,68 @@ describe('a pasted list', () => {
     expect(address).toBe('/places/paste');
   });
 
+  it('stays in the list with the keys when the row one was in leaves it', async () => {
+    await open();
+    await readIt();
+    // As the engine does: what is left out waits no more.
+    const left = (rows: number[]) =>
+      listOfSwitches({
+        rows: listOfSwitches().rows.map((row) => (rows.includes(row.n) ? { ...row, status: 'left' as const } : row)),
+        counts: { ...NO_COUNTS, new: 3, ask: 4 - rows.length, left: rows.length, skipped: 1 },
+        choices: { leave: rows },
+      });
+    read = ({ leave }) => left(leave ?? []);
+    act(() => at(4, -1)?.focus());
+    press(document.activeElement, 'Delete');
+    await calm();
+    expect(rowNumbers()).toEqual([2, 6, 8]);
+    expect(document.activeElement).toBe(at(6, -1));
+    press(document.activeElement, 'Delete');
+    await calm();
+    // The last one is gone: back to the one above it.
+    act(() => at(8, -1)?.focus());
+    press(document.activeElement, 'Delete');
+    await calm();
+    expect(document.activeElement).toBe(at(2, -1));
+  });
+
+  it('takes the focus from nobody who has gone elsewhere', async () => {
+    await open();
+    await readIt();
+    act(() => at(4, -1)?.focus());
+    act(() => byName('button', 'Another list').focus());
+    act(() => byName('button', 'Another list').blur());
+    click(byName('button', 'Use SW-CORE for all 4'));
+    await calm();
+    expect(document.querySelector('[role="grid"]')?.contains(document.activeElement)).toBe(false);
+  });
+
+  it('says of a list that is gone only what this page knows: nothing, or that some of it is written', async () => {
+    const gone = () => {
+      throw new RpcError('not_found', 'What was read was not found');
+    };
+    await open();
+    await readIt();
+    apply = gone;
+    read = gone;
+    click(byName('button', 'Write 3, leave 4'));
+    await calm();
+    expect(document.body.textContent).toContain('This list does not wait any more');
+    // Another window may have written it.
+    expect(document.body.textContent).not.toMatch(/written since|stays/);
+    // The page says it, and trying again would only be refused again.
+    expect(useToasts.getState().toasts).toEqual([]);
+
+    read = () => listOfSwitches({ step: 7 });
+    click(byName('button', 'Paste it again'));
+    await calm();
+    await readIt();
+    read = gone;
+    press(at(2, -1), 'Delete');
+    await calm();
+    expect(document.body.textContent).toContain('What was written of it stays, and is in the history.');
+  });
+
   it('offers a list that waits, and forgets it only when asked to', async () => {
     waiting = [
       { id: 'old', at: Date.now(), until: Date.now() + 60_000, as: 'things', begins: 'switches.csv', lines: 9, counts: { ...NO_COUNTS, ask: 4, new: 5 } },

@@ -31,7 +31,7 @@ export const INVALIDATION_WINDOW_MS = 50;
 
 const pendingInvalidations = new WeakMap<QueryClient, Map<string, QueryKey>>();
 
-function scheduleInvalidation(queryClient: QueryClient, queryKey: QueryKey): void {
+export function scheduleInvalidation(queryClient: QueryClient, queryKey: QueryKey): void {
   let pending = pendingInvalidations.get(queryClient);
   if (!pending) {
     pending = new Map();

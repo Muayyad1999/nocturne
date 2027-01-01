@@ -108,6 +108,97 @@ describe('a device that is added with its place', () => {
   });
 });
 
+/** What somebody pasted in Places before the switch had an address. */
+const byHand = (name: string, more: object = {}) => ({
+  ref: `gear:${name.toLowerCase()}`,
+  name,
+  kind: 'switch',
+  place: { id: 'c1a', ref: 'place:c1a', kind: 'closet', name: 'Closet 1' },
+  state: { word: 'not_asked' },
+  keep_off: false,
+  basis: { mark: 'written' },
+  ...more,
+});
+const writtenDown = (...rows: object[]) => {
+  answers['app.methods'] = () => ['places.list', 'places.of', 'places.set', 'places.apply', 'places.contents', 'devices.test'];
+  answers['places.contents'] = ({ tray }: { tray?: string }) => ({ rows: tray ? [] : rows, total: tray ? 0 : rows.length });
+};
+
+describe('a device that is written down in Places already', () => {
+  const made = (name = 'SW-41') => deviceRow({ name, id: 'new', monitor: deviceRow().monitor });
+  const add = async (place?: string) => {
+    type(field(/^Name/), 'sw-41');
+    type(field(/^Address/), '10.20.0.51');
+    if (place) {
+      type(field(/^Place/), place);
+      press(field(/^Place/), 'Enter');
+    }
+    await calm();
+    answers['devices.list'] = () => [made()];
+  };
+
+  it('is that one, which is said before, and keeps its place where none is chosen', async () => {
+    writtenDown(byHand('SW-41'), byHand('SW-42'));
+    const onClose = vi.fn();
+    await show(<DeviceDrawer open device={null} devices={[]} onClose={onClose} />);
+    await add();
+    expect(document.body.textContent).toContain('SW-41 is written down in Places already, in Closet 1: it becomes this device');
+    click(byName('button', 'Add device'));
+    await calm();
+    expect(asked<ApplyParams>('places.apply').map((step) => step.ops)).toEqual([[{ op: 'gear.save', ref: 'gear:sw-41', device_id: 'new' }]]);
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('goes to the place that was chosen in the same step', async () => {
+    writtenDown(byHand('SW-41'));
+    await show(<DeviceDrawer open device={null} devices={[]} onClose={() => undefined} />);
+    await add('Closet 2A');
+    click(byName('button', 'Save and test connection'));
+    await calm();
+    expect(asked('places.set')).toEqual([]);
+    expect(asked<ApplyParams>('places.apply').map((step) => step.ops)).toEqual([
+      [
+        { op: 'gear.save', ref: 'gear:sw-41', device_id: 'new' },
+        { op: 'gear.put', ref: 'gear:sw-41', place: 'place:b2a' },
+      ],
+    ]);
+  });
+
+  it('is not taken for one of two that are called so, nor for what is a device, retired or of a lab', async () => {
+    const campusWithLab = [...campus(), { ...place('lab', 'building', 'Lab'), lab_id: 'demo' }];
+    answers['places.list'] = () => ({ places: campusWithLab, without_place: 0, nowhere: 0 });
+    const inLab = { place: { id: 'lab', ref: 'place:lab', kind: 'building', name: 'Lab' } };
+    for (const rows of [
+      [byHand('SW-41'), byHand('SW-41', { ref: 'gear:other' })],
+      [byHand('SW-41', { device_id: 'old' })],
+      [byHand('SW-41', { standing: 'retired' })],
+      [byHand('SW-41', inLab)],
+    ]) {
+      writtenDown(...rows);
+      await show(<DeviceDrawer open device={null} devices={[]} onClose={() => undefined} />);
+      await add();
+      expect(document.body.textContent).not.toContain('written down in Places already');
+      click(byName('button', 'Add device'));
+      await calm();
+      expect(asked('places.apply')).toEqual([]);
+      unmount();
+    }
+    expect(asked('devices.create')).toHaveLength(4);
+  });
+
+  it('says so where nobody could compare it', async () => {
+    writtenDown(byHand('SW-41'));
+    await show(<DeviceDrawer open device={null} devices={[]} onClose={() => undefined} />);
+    await add();
+    answers['places.contents'] = () => {
+      throw new RpcError('internal', 'the store is busy');
+    };
+    click(byName('button', 'Add device'));
+    await calm();
+    expect(useToasts.getState().toasts.map((toast) => toast.title)).toContain('Not compared with what is written in Places');
+  });
+});
+
 describe('a list of devices with their places', () => {
   const row = (name: string, place?: string): ImportRow => ({ input: { name, address: '10.0.0.1' }, status: 'new', ...(place ? { place } : {}) }) as ImportRow;
   const rows = [row('SW-1', 'Building B / Closet 2A'), row('SW-2', 'Building D'), row('SW-3', 'Closet 1'), row('SW-4')];
@@ -153,5 +244,25 @@ describe('a list of devices with their places', () => {
     await calm();
     expect(asked('places.apply')).toEqual([]);
     expect(useToasts.getState().toasts.map((toast) => toast.title)).toContain('3 devices without the place the list says');
+  });
+
+  it('makes nothing twice of what is written down in Places, and says so before and after', async () => {
+    writtenDown(byHand('SW-1'), byHand('SW-4'));
+    await openWith();
+    expect(document.body.textContent).toContain('2 are written down in Places already, and become the devices with their places and cables: SW-1 and SW-4.');
+    answers['devices.list'] = () => rows.map((one, n) => deviceRow({ name: one.input.name ?? '', id: String(n + 1) }));
+    click(byName('button', 'Import 4 devices'));
+    await calm();
+    const steps = asked<ApplyParams>('places.apply');
+    expect(steps).toHaveLength(1);
+    expect(steps[0]?.ops).toEqual([
+      { op: 'gear.save', ref: 'gear:sw-1', device_id: '1' },
+      // One without a place in the list keeps the one it has.
+      { op: 'gear.save', ref: 'gear:sw-4', device_id: '4' },
+      expect.objectContaining({ op: 'place.save' }),
+      expect.objectContaining({ op: 'gear.put', ref: 'gear:sw-1' }),
+      expect.objectContaining({ op: 'gear.put', ref: 'gear:dev:2' }),
+    ]);
+    expect(useToasts.getState().toasts.map((toast) => toast.description)).toContain('2 devices were written down in Places already, and are those now.');
   });
 });

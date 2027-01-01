@@ -116,7 +116,7 @@ export function PastePage() {
       <Page>
         {reading ? (
           list.isGone ? (
-            <Gone error={list.error} hadRows onOther={other} />
+            <Gone error={list.error} isWritten={reading.step !== undefined} onOther={other} />
           ) : (
             <Preview
               list={{ ...list, reading }}
@@ -151,7 +151,14 @@ export function PastePage() {
   );
 }
 
-function Gone({ error, hadRows, onOther }: { error: RpcError | null; hadRows?: boolean; onOther: () => void }) {
+interface GoneProps {
+  error: RpcError | null;
+  /** Some of it was. Missing: this page did not have the list, and cannot say. */
+  isWritten?: boolean;
+  onOther: () => void;
+}
+
+function Gone({ error, isWritten, onOther }: GoneProps) {
   return (
     <EmptyState
       icon={Hourglass}
@@ -160,7 +167,7 @@ function Gone({ error, hadRows, onOther }: { error: RpcError | null; hadRows?: b
         // A text in it was forgotten: the engine says what to leave out, and never the text.
         error?.code === 'conflict'
           ? error.message
-          : `A list is kept for an hour, and only in memory: it may have had passwords in it.${hadRows ? ' Nothing of it was written since.' : ''} Paste it once more.`
+          : `A list is kept for an hour, and only in memory: it may have had passwords in it.${isWritten ? ' What was written of it stays, and is in the history.' : ''} Paste it once more.`
       }
       action={
         <Button variant="primary" onClick={onOther}>

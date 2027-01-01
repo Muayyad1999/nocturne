@@ -362,7 +362,7 @@ export function useDoor(): Door {
           say(outcome.applied, words);
         } else if (outcome.is === 'failed') {
           // Sending the same again would be refused again: the page says what to do.
-          if (!(words.quiet && outcome.error.code === 'conflict')) failed(outcome, words);
+          if (!(words.quiet && ['conflict', 'not_found'].includes(outcome.error.code))) failed(outcome, words);
         } else if (outcome.is !== 'left') toast.error(`Not saved: ${words.title}`, { description: outcome.text });
         return outcome;
       },

@@ -268,7 +268,8 @@ its hour, is offered by this page (*Go on*), and goes back as CSV. The list's id
 in the address, so a page that is loaded again shows it. Did somebody write
 meanwhile, the list is read again and nothing is written until one has looked at it
 (`conflict`). A cell that reads like a password says so and shows nothing of it, and
-cannot be put right here. A long list comes in parts of 500 rows, and a question
+cannot be put right here. Whoever works with the keys and answers or leaves out the
+row one is in stands in the next one. A long list comes in parts of 500 rows, and a question
 leads to its row in whatever part that is. Once it is written, the page follows an
 Undo, wherever somebody made it; before that it is not read again while somebody
 looks at it. A vault that is unlocked elsewhere is noticed, and
@@ -288,6 +289,13 @@ at all in a build without `places.of`):
   writes them all in one step afterwards. A name that several places have is said
   and left. So is that a simulated device gets no place (`lab` in a row of the
   preview), and a device that stays as it is makes none.
+* What is added to the inventory and is written down here by hand already, under the
+  same name, is one thing and not two (`at/written.ts`): forty switches pasted in
+  Places and imported to Devices afterwards are forty. Add device, Discovery's *Add*
+  and the import say so beforehand, and write it in the step that gives the place:
+  the thing becomes the device and keeps its cables, and its place where none is
+  chosen. Two of one name, a retired one and one of a lab are left as they are. The
+  other way round, a list pasted in Places finds the devices by their names itself.
 * Devices has the columns *Place* and *Hangs on* and *Place…* for the selection; a
   dash is "not written", "not read" is another thing. A device's page has the line
   *Where*.

@@ -214,7 +214,7 @@ function OpenDrawer({
   const loginTyped = !monitorOnly && Boolean(newLogin?.username || newLogin?.password);
   const snmpTyped =
     snmp.draft !== null && form.monitor_snmp && !simulated && draftTouched(snmp.draft);
-  const place = usePlaceField({ device: stored });
+  const place = usePlaceField({ device: stored, names: [form.name] });
   const unsaved =
     stored === null ||
     !sameForm(form, fromDevice(stored)) ||
@@ -368,7 +368,9 @@ function OpenDrawer({
     setTest(null);
     ping.clear();
     const subject = stored && !unsaved ? stored : await save();
-    if (!subject || (place.isChanged && !(await place.put([subject])))) return;
+    // One that was just added can be written down in Places already, whatever was chosen here.
+    const isDue = place.isChanged || subject !== stored;
+    if (!subject || (isDue && !(await place.put([subject])))) return;
     try {
       setTest({ result: await runTest.mutateAsync({ id: subject.id }), login });
     } catch {

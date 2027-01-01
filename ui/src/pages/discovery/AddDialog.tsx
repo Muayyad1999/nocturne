@@ -215,7 +215,6 @@ export function AddDialog({ open, scanId, what, running = false, onClose, onAdde
   const devices = useDevices();
   const add = useAdd();
   const listId = useId();
-  const place = usePlaceField({ hint: 'One for all of them. Empty: none.' });
 
   // A new set of finds is a new question: what was typed for the last one
   // does not carry over, and neither does its answer.
@@ -234,6 +233,8 @@ export function AddDialog({ open, scanId, what, running = false, onClose, onAdde
   const asking = open && (what === 'all' || what.length > 0) && result === null;
   const preview = usePreview(asking ? params : null);
   const stale = settled !== defaults;
+  const names = (preview.data?.rows ?? []).flatMap((row) => (row.status === 'new' ? [row.name] : []));
+  const place = usePlaceField({ names, hint: 'One for all of them. Empty: none.' });
 
   const credentialOptions: ComboboxOption[] = (credentials.data ?? []).map((credential) => ({
     value: credential.id,

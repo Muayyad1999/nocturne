@@ -3,6 +3,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { INVALIDATION_WINDOW_MS } from '@/api/hooks';
 import { createQueryClient } from '@/api/queryClient';
 import type { ImportResult } from '@/api/types/core';
 import type { ApplyParams } from '@/api/types/places/door';
@@ -185,6 +186,9 @@ describe('the columns Place and Hangs on', () => {
     of = [{ device_id: '1', on: { ...core, name: 'CORE-NEW' } }];
     // It was renamed in the inventory; nothing of the places changed.
     act(() => backend.handlers.get('devices.changed')?.forEach((handler) => handler({ payload: { ids: ['core'] } })));
+    await calm();
+    // What comes together is asked for once, after a moment.
+    await act(() => new Promise((done) => setTimeout(done, INVALIDATION_WINDOW_MS + 20)));
     await calm();
     expect(cells()[0]?.[2]).toBe('CORE-NEW Gi1/0/5');
   });

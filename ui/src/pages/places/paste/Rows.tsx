@@ -6,7 +6,7 @@
  * row one is in come next with Tab; those of the other rows do not.
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { type FocusEvent, useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from 'react';
 import type { ColumnAs, PlacesReading, ReadCell, ReadColumn, ReadRow, RowStatus } from '@/api/types/places/read';
 import { Button } from '@/design/Button';
 import { Select } from '@/design/Select';
@@ -41,8 +41,12 @@ export function Rows({ reading, rows, disabled, goTo, onColumn, onCell, onLeave,
   const [at, setAt] = useState<At | null>(null);
   const [editing, setEditing] = useState<At | null>(null);
   const first = rows[0];
-  const isThere = at !== null && rows.some((row) => row.n === at.n);
-  const here: At | null = isThere ? at : first ? { n: first.n, column: -1 } : null;
+  /** Which line one was in: a row that leaves the list leaves one in the next. */
+  const [line, setLine] = useState(0);
+  const now = at === null ? -1 : rows.findIndex((row) => row.n === at.n);
+  if (now >= 0 && now !== line) setLine(now);
+  const instead = rows[Math.min(line, rows.length - 1)] ?? first;
+  const here: At | null = now >= 0 ? at : instead ? { n: instead.n, column: at?.column ?? -1 } : null;
   const taken = { columns: new Set(choices.take?.columns ?? []), rows: new Set(choices.take?.rows ?? []) };
 
   const focus = ({ n, column }: At) => gridRef.current?.querySelector<HTMLElement>(`[data-at="${n}:${column}"]`)?.focus();
@@ -59,11 +63,23 @@ export function Rows({ reading, rows, disabled, goTo, onColumn, onCell, onLeave,
     row?.focus();
   }, [goTo]);
 
+  /** The focus is in the grid, or was until what had it went or was switched off. */
+  const isIn = useRef(false);
+  const onBlur = (event: FocusEvent<HTMLElement>) => {
+    const { target, relatedTarget } = event;
+    if (relatedTarget ? !event.currentTarget.contains(relatedTarget) : target.isConnected && !target.matches(':disabled')) isIn.current = false;
+  };
+  const stay = useEffectEvent(() => {
+    if (!isIn.current || disabled || here === null || (document.activeElement ?? document.body) !== document.body) return;
+    go(here);
+  });
+  useEffect(() => stay(), [rows, disabled]);
+
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     // A field or a button in the grid has its own keys.
     if (here === null || !(event.target as HTMLElement).hasAttribute('data-at') || event.ctrlKey || event.metaKey || event.altKey) return;
-    const line = rows.findIndex((row) => row.n === here.n);
-    const row = rows[line];
+    const from = rows.findIndex((row) => row.n === here.n);
+    const row = rows[from];
     if (!row) return;
     const order = [-1, ...columns.map((column) => column.index)];
     const place = order.indexOf(here.column);
@@ -75,7 +91,7 @@ export function Rows({ reading, rows, disabled, goTo, onColumn, onCell, onLeave,
       const column = order[place + (isRtl ? -side : side)];
       if (column !== undefined) go({ n: here.n, column });
     } else if (down !== 0) {
-      const next = rows[Math.min(rows.length - 1, Math.max(0, line + down))];
+      const next = rows[Math.min(rows.length - 1, Math.max(0, from + down))];
       if (next) go({ n: next.n, column: here.column });
     } else if (event.key === 'Home') go({ n: event.shiftKey ? (first?.n ?? here.n) : here.n, column: -1 });
     else if (event.key === 'End') go({ n: here.n, column: order.at(-1) ?? -1 });
@@ -108,7 +124,7 @@ export function Rows({ reading, rows, disabled, goTo, onColumn, onCell, onLeave,
             ))}
           </tr>
         </thead>
-        <tbody ref={gridRef} onKeyDown={onKeyDown}>
+        <tbody ref={gridRef} onKeyDown={onKeyDown} onFocus={() => void (isIn.current = true)} onBlur={onBlur}>
           {rows.map((row) => (
             <tr key={row.n} data-status={row.status}>
               <th

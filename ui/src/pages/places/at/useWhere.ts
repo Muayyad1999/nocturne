@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import { rpc } from '@/api/client';
 import type { RpcError } from '@/api/errors';
-import { useEvent, useHasMethod } from '@/api/hooks';
+import { scheduleInvalidation, useEvent, useHasMethod } from '@/api/hooks';
 import type { Ref } from '@/api/types/places/door';
 import type { OfRow, Rows } from '@/api/types/places/tree';
 import { useFade } from '../shared/Known';
@@ -42,7 +42,8 @@ export function useWhere(deviceIds: readonly string[]): Where {
     // One device more is another question: what is known stays until it is answered.
     placeholderData: (before) => before,
   });
-  const readAgain = () => void queryClient.invalidateQueries({ queryKey: ['places.of'] });
+  // Once for a burst: forty devices that are added one by one are forty events.
+  const readAgain = () => scheduleInvalidation(queryClient, queryKey);
   useEvent('places.changed', readAgain);
   // The name of the switch something hangs on is the inventory's.
   useEvent('devices.changed', readAgain);

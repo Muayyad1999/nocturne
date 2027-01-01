@@ -7,7 +7,7 @@
 import { useMemo } from 'react';
 import { useHasMethod } from '@/api/hooks';
 import type { ImportResult, ImportRow } from '@/api/types/core';
-import type { Op, PlaceKind } from '@/api/types/places/door';
+import type { Op, PlaceKind, Ref } from '@/api/types/places/door';
 import type { TableColumn } from '@/design/Table';
 import { toast } from '@/design/Toast';
 import { plural } from '@/lib/format';
@@ -21,6 +21,7 @@ import { usePlaces } from '../shared/usePlaces';
 import styles from './at.module.css';
 import { refOfDevice } from './useWhere';
 import { OUTSIDE, shortened } from './words';
+import { afterwards, beforehand, joins, useCanJoin, useWritten, writtenOf } from './written';
 
 /** Every text once: forty rows with one new building are one new building. */
 export function choicesOf(texts: Iterable<string>, places: Places): Map<string, Choice | null> {
@@ -32,10 +33,14 @@ export function choicesOf(texts: Iterable<string>, places: Places): Map<string, 
   return found;
 }
 
-/** What puts the devices into their places, the names of those, and the texts nobody can tell a place of. */
+/**
+ * What puts the devices into their places, the names of those, and the texts
+ * nobody can tell a place of. `are`: what some of them are, by device id.
+ */
 export function importOps(
   rows: readonly { device_id: string; name: string; place: string }[],
   places: Places,
+  are: ReadonlyMap<string, { ref: Ref }> = new Map(),
 ): { ops: Op[]; placed: string[]; unclear: string[] } {
   const choices = choicesOf(rows.map((row) => row.place), places);
   const made = new NewPlaces();
@@ -46,7 +51,7 @@ export function importOps(
     const choice = choices.get(doorName(row.place));
     if (!choice || choice.is === 'nowhere') unclear.add(row.place);
     else {
-      puts.push({ op: 'gear.put', ref: refOfDevice(row.device_id), place: made.said(choice) });
+      puts.push({ op: 'gear.put', ref: are.get(row.device_id)?.ref ?? refOfDevice(row.device_id), place: made.said(choice) });
       placed.push(row.name);
     }
   }
@@ -88,7 +93,11 @@ export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | un
   const simulated = (rows ?? []).filter((row) => row.place && row.lab && isWritten(row, updates)).length;
   const offered = useHasMethod('places.apply');
   const isAsked = offered === true && texts.length > 0;
-  const { places, query } = usePlaces({ enabled: isAsked });
+  const added = useMemo(() => (rows ?? []).flatMap((row) => (row.status === 'new' && row.input.name ? [row.input.name] : [])), [rows]);
+  const canJoin = useCanJoin();
+  const { places, query } = usePlaces({ enabled: isAsked || (canJoin && added.length > 0) });
+  /** Written down by hand already, and the same one. */
+  const already = useWritten(added, places);
   const door = useDoor();
   const choices = useMemo(
     () => (isAsked && query.data ? choicesOf(texts, places) : null),
@@ -132,43 +141,48 @@ export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | un
 
   const unclear = choices ? [...new Set(texts.filter((text) => choices.get(doorName(text)) === null))] : [];
   const made = choices ? new Set([...choices.values()].flatMap((one) => (one?.is === 'new' ? [choiceText(one, places)] : []))) : null;
+  const ofPlaces = (): string => {
+    if (texts.length + simulated === 0) return '';
+    if (offered === false) return 'This build has no places: what the column Place says is not used.';
+    if (query.isError) return 'The places could not be read: what the column Place says is not used.';
+    return [
+      made && made.size > 0 ? `Makes ${plural(made.size, 'place')}: ${listed([...made], 5)}.` : '',
+      unclear.length > 0 ? `${listed(unclear, 5)}: no place or more than one is called so, and these stay without one.` : '',
+      simulated > 0
+        ? `${plural(simulated, 'device')} of the list ${simulated === 1 ? 'is' : 'are'} simulated and ${simulated === 1 ? 'gets' : 'get'} no place.`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  };
   return {
     columns,
-    note:
-      texts.length + simulated === 0
-        ? null
-        : offered === false
-          ? 'This build has no places: what the column Place says is not used.'
-          : query.isError
-            ? 'The places could not be read: what the column Place says is not used.'
-            : [
-                made && made.size > 0 ? `Makes ${plural(made.size, 'place')}: ${listed([...made], 5)}.` : '',
-                unclear.length > 0
-                  ? `${listed(unclear, 5)}: no place or more than one is called so, and these stay without one.`
-                  : '',
-                simulated > 0
-                  ? `${plural(simulated, 'device')} of the list ${simulated === 1 ? 'is' : 'are'} simulated and ${simulated === 1 ? 'gets' : 'get'} no place.`
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' ') || null,
+    note: [beforehand(already), ofPlaces()].filter(Boolean).join(' ') || null,
     async put(result) {
-      if (!result.places?.length || offered !== true) return;
-      if (!choices) {
-        toast.warning(`${plural(result.places.length, 'device')} without the place the list says`, {
+      if (offered !== true) return;
+      const names = new Set(added.map((name) => name.toLowerCase()));
+      const are = canJoin && result.created > 0 ? await writtenOf((device) => names.has(device.name.toLowerCase()), places) : new Map();
+      const said = result.places ?? [];
+      if (said.length > 0 && !choices) {
+        toast.warning(`${plural(said.length, 'device')} without the place the list says`, {
           description: 'The places could not be read. Import the same list again, or choose the places in Devices.',
         });
-        return;
       }
-      const { ops, placed } = importOps(result.places, places);
+      const { ops, placed } = importOps(choices ? said : [], places, are);
+      if (are.size + ops.length === 0) return;
       const [first] = placed;
-      if (first === undefined) return;
-      const only = placed.length === 1 ? result.places.find((one) => one.name === first) : undefined;
-      const title = only ? `${only.name} to ${only.place}` : `${placed.length} devices of an import to their places`;
-      await door.apply(
-        { ops },
-        { title, done: only ? `${only.name} is in ${only.place}` : `${placed.length} devices are in their places` },
-      );
+      const only = placed.length === 1 ? said.find((one) => one.name === first) : undefined;
+      const title = only
+        ? `${only.name} to ${only.place}`
+        : placed.length > 0
+          ? `${placed.length} devices of an import to their places`
+          : `${plural(are.size, 'device')} of an import: written down already`;
+      const done = only
+        ? `${only.name} is in ${only.place}`
+        : placed.length > 0
+          ? `${placed.length} devices are in their places`
+          : afterwards(are.size);
+      await door.apply({ ops: [...joins(are), ...ops] }, { title, done, ...(placed.length > 0 ? { more: () => afterwards(are.size) } : {}) });
     },
   };
 }

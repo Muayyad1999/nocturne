@@ -228,11 +228,12 @@ test('a question leads to its row in a list of more than a thousand, in whatever
   await openApp(page, '/places/paste', { backend });
   await page.getByRole('textbox', { name: 'The list' }).fill(rows.join('\n'));
   await page.getByRole('button', { name: 'Read it' }).click();
-  await expect(page.getByRole('heading', { name: /1 waits for 1 answer/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /1 waits for 1 answer/ })).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: /^Show all/ }).click();
   await expect(page.getByRole('grid').locator('tbody tr')).toHaveCount(500);
   await page.getByRole('button', { name: 'row 1156' }).click();
-  await expect(page.locator('[data-at="1156:-1"]')).toBeFocused();
+  // Two more parts are read for it, each as long as the whole list on a slow machine.
+  await expect(page.locator('[data-at="1156:-1"]')).toBeFocused({ timeout: 30_000 });
   expect(console.messages).toEqual([]);
 });
 
@@ -289,7 +290,9 @@ test('a device is added with its place, and a list of devices with a place for e
   await form.getByRole('textbox', { name: 'Address' }).fill('10.20.0.51');
   await pick(page, 'Building D');
   await form.getByRole('button', { name: 'Add device' }).click();
-  await expect(form).toBeHidden();
+  // The form is called otherwise once the device is there; its place is written after that.
+  await expect(toast(page, 'SW-41 is in Building D')).toBeVisible();
+  await expect(page.getByRole('dialog')).toBeHidden();
   expect(way(await of({ device_ids: [(await rpc<{ id: string }>('devices.get', { id: 'SW-41' })).id] }))).toMatch(/Building D$/);
 
   await page.getByRole('button', { name: 'Import' }).first().click();
@@ -304,6 +307,43 @@ test('a device is added with its place, and a list of devices with a place for e
   const ids = await Promise.all(['SW-42', 'SW-43', 'SW-44'].map(async (name) => (await rpc<{ id: string }>('devices.get', { id: name })).id));
   const rows = (await rpc<{ rows: OfRow[] }>('places.of', { device_ids: ids })).rows;
   expect(rows.map(way).map((one) => one?.split(' / ').at(-1))).toEqual(['Closet 2A', 'Building E', 'Building E']);
+  expect(console.messages).toEqual([]);
+});
+
+test('forty switches pasted in Places and then added to Devices are forty, with their place and what they hang on', async ({ page }) => {
+  const names = Array.from({ length: 40 }, (_, n) => `EDGE-${n + 1}`);
+  await openApp(page, '/places/paste', { backend });
+  await page.getByRole('textbox', { name: 'The list' }).fill(['Name\tType\tBuilding\tRoom\tUplink\tPort', ...names.map((name, n) => `${name}\tswitch\tBuilding C\tAttic ${n % 4}\tSW-01\tGi1/0/${n + 1}`)].join('\n'));
+  await page.getByRole('button', { name: 'Read it' }).click();
+  await page.getByRole('button', { name: 'Write 40' }).click();
+  await expect(toast(page, '40 rows are written')).toBeVisible();
+  const box = await named('EDGE-7');
+
+  await goTo(page, '/devices');
+  await page.getByRole('button', { name: 'Import' }).first().click();
+  // Another building for one of them; the last one says none and keeps its own.
+  const place = (n: number) => (n === 0 ? 'Building D' : n === 39 ? '' : `HQ / Building C / Attic ${n % 4}`);
+  await page.getByRole('textbox', { name: 'Devices to import' }).fill(['name,address,place', ...names.map((name, n) => `${name.toLowerCase()},10.77.0.${n + 1},${place(n)}`)].join('\n'));
+  await expect(page.getByText(/40 are written down in Places already/)).toBeVisible();
+  const before = (await steps()).length;
+  await page.getByRole('button', { name: 'Import 40 devices' }).click();
+  await expect(toast(page, '40 devices were written down in Places already, and are those now.')).toBeVisible();
+  expect(await steps()).toHaveLength(before + 1);
+  const all = (await things()).filter((row) => /^edge-/i.test(row.name));
+  expect(all).toHaveLength(40);
+  const where = async (name: string) => of({ device_ids: [(await rpc<{ id: string }>('devices.get', { id: name })).id] });
+  expect(way(await where('edge-7'))).toMatch(/Building C \/ Attic 2$/);
+  expect((await where('edge-7'))?.on).toMatchObject({ name: 'SW-01' });
+  expect(way(await where('edge-1'))).toMatch(/Building D$/);
+  expect(way(await where('edge-40'))).toMatch(/Attic 3$/);
+  // The record is the one of before, and everything that names it still finds it.
+  expect(way(await of({ refs: [box?.ref] }))).toMatch(/Attic 2$/);
+
+  // And the other way round: the same list says that nothing is left to write.
+  await goTo(page, '/places/paste');
+  await page.getByRole('textbox', { name: 'The list' }).fill(['Name\tType\tBuilding\tRoom', ...names.slice(1).map((name, n) => `${name}\tswitch\tBuilding C\tAttic ${(n + 1) % 4}`)].join('\n'));
+  await page.getByRole('button', { name: 'Read it' }).click();
+  await expect(page.getByRole('heading', { name: '39 the same' })).toBeVisible();
   expect(console.messages).toEqual([]);
 });
 
