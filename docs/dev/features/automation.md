@@ -31,6 +31,15 @@ template exists; no template → `parsed` absent (not an error).
 Outputs are stored per run (documents, capped at 2 MiB per device/command
 with a truncation marker; keep the last 50 runs by default).
 
+The refusal of a command that is not a read says where such a command belongs:
+in a change. A command the device type lists under `policy.disruptive` (a
+radio survey, which takes the radio off the air) configures nothing, so it is
+refused with its classification's reason alone, which names the screen a
+survey is run from. That reason is given as soon as one selected device's type
+lists the command, wherever that device stands in the selection: to a switch
+beside the radio the same line is only not a read. Saved tasks and templates
+of kind `commands` go through the same check.
+
 A run whose process ended before it did (a crash, a kill, a power cut) is
 closed at the next start, before the scheduler and the triggers start:
 `finished_at` is set, `cancelled` is `true`, and every device its job had
@@ -380,6 +389,13 @@ created at the end — the playbook's result links to it; nothing is applied),
 `assert` or step stops that device (other devices continue) unless
 `ignore_errors: true`.
 
+A command that no device type of the build reads with is a problem when the
+playbook is validated, and the message says to use a `template` step instead.
+Where one of the device types lists the command under `policy.disruptive` it
+gives that reason and suggests no other step: a survey configures nothing. A
+command that reads on some device type passes, and is judged again by the
+policy of each device it runs on.
+
 | Method | Params → Result |
 |---|---|
 | `playbooks.list` / `.get` / `.save` / `.delete` | `{id?, name, yaml, updated_at}` |
@@ -404,7 +420,7 @@ makes the schedule invalid at save time with a clear message.
 
 | Method | Params → Result |
 |---|---|
-| `schedules.list` / `.save` / `.delete` | CRUD (`save` validates `when` and `action`, computes `next_run_at`) |
+| `schedules.list` / `.save` / `.delete` | CRUD (`save` validates `when` and `action`, computes `next_run_at`). `list` adds `waits_for_vault: true` to one that is due and held back by a locked vault (below) |
 | `schedules.run_now` | `{id}` → the action's result |
 | `schedules.preview` | `{when}` → next 5 run times |
 
@@ -430,8 +446,20 @@ between them. At start, a schedule whose run was started and never got an
 outcome (the process ended) gets `last_ok: false` and `last_error` "Nocturne
 was closed while this was running".
 
-Event: `schedules.changed` (when a run starts and when it ends, too),
-`schedules.fired {id, job_id?}`.
+**A locked vault holds a run back** (`locked.rs`). After a start with a
+master password nothing that logs in to a device works until somebody has
+typed it; a nightly backup due in those hours would fail at every device,
+count as run, and come again a day later. So a schedule whose action needs a
+secret from the vault stays due and starts with the first tick after the vault
+was opened, once, for as long as a missed run is caught up on
+(`catch_up_within_s`); after that it moves on to its next slot like any other.
+What decides is what the action is for: the devices it would log in to, or the
+SNMP credentials a scan names. A backup of a lab, a report, a compliance run
+over stored configurations need nothing and run. `schedules.run_now` does not
+wait: a person is there to read why it did not work.
+
+Event: `schedules.changed` (when a run starts and when it ends, and when it
+starts to wait for the vault), `schedules.fired {id, job_id?}`.
 
 ## Triggers (contract)
 
@@ -447,7 +475,7 @@ struct Trigger { id, name, enabled,
 
 | Method | Params → Result |
 |---|---|
-| `triggers.list` / `.get` / `.save` / `.delete` | CRUD (`save` validates the topic, the filter and the action) |
+| `triggers.list` / `.get` / `.save` / `.delete` | CRUD (`save` validates the topic, the filter and the action). `list` and `get` add `waits_for_vault: true` to one whose burst is held back by a locked vault (below) |
 | `triggers.fire_now` | `{id}` → the action's result, with no device from an event |
 
 A trigger may not watch what its own run publishes: the topics of this crate
@@ -480,10 +508,13 @@ firing counted (`fired_count`, `last_fired_at`) on the stored trigger before
 the action is called, so a process that dies in the action does not fire the
 same burst again; `last_job_id` is written onto the trigger as stored when the
 action returns — deleted meanwhile, it stays deleted; edited, it keeps the
-edit.
+edit. A burst whose action would log in to a device behind a locked vault is
+kept like a schedule that is due (above), goes on collecting, and fires when
+the vault is opened, unless the last it heard is longer ago than
+`catch_up_within_s`.
 
-Events: `triggers.changed`, `triggers.fired {id, topic, events, job_id?,
-device_ids}`.
+Events: `triggers.changed` (also when a burst starts to wait for the vault),
+`triggers.fired {id, topic, events, job_id?, device_ids}`.
 
 ## Tasks (contract)
 
@@ -509,7 +540,11 @@ node — so this is interop, not a dependency.
 
 ## Tests
 
-Runner: read-only gate (whole run refused, nothing sent), per-device
+Runner: read-only gate (whole run refused, nothing sent; a command hidden
+behind a control character, by the runner and by `devices.exec`; a radio
+survey in its own words, with no change suggested, however it is written, also
+when a switch comes before the radio and when a `commands` template renders
+it), per-device
 failures isolated, compare grouping with volatile-line trimming, parse with
 and without a template, output cap, retention. Templates: strict undefined,
 each variable kind's validation, render context from collected data and the
@@ -554,7 +589,8 @@ an escape sequence or a `^`, and a value with a second word, a `;` or a
 bracket in it is turned away by every older built-in. Device types: a device
 with no type yet is refused, a detected one is followed, a playbook's
 template step is refused the same way. Playbooks:
-validation errors with step numbers, each step kind, `when`, `register`,
+validation errors with step numbers (a survey called one, and no `template`
+step suggested), each step kind, `when`, `register`,
 assert failure isolates the device, accumulated template lines become one
 change per run. Schedules: every `When` form's next-run computation incl.
 DST and month ends, allow-list, catch-up-once, no overlap, disabled, injected

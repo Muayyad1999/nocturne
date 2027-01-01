@@ -45,19 +45,36 @@ backend contract for a screen is the feature spec named in its heading
   three doors, one sentence each — *Explore the demo network* (creates the
   demo campus lab: in ten seconds the user has devices, a topology, traffic,
   alerts and something safe to configure), *Add a device*, *Discover my
-  network*. No tour, no carousel.
+  network* (opens Discovery, where this machine's own networks are offered
+  as places to start; a build without `discovery.*` shows the other two
+  doors only). No tour, no carousel.
 * **Jobs**: the status bar shows running jobs (count + the newest one's
   progress); clicking opens a drawer with running and recent jobs, each with
   progress, log tail, result summary, Cancel. A finished job the user
   started produces a toast with its outcome and a link.
 * **Notifications bell**: open alerts and failed jobs, newest first; badge =
   unseen count.
-* **Vault**: when `vault.state` is `locked`, a blocking unlock dialog (the
-  app is useless without credentials); wrong password says so and stays.
-* **Host key changed** (`connect.host_key_changed`): a dialog that cannot be
-  missed — host, both fingerprints, when the old one was first seen, and two
-  buttons: *Keep refusing* (default) and *Trust the new key* (`hostkeys.trust`).
-  Explains in one sentence when each is right.
+* **Vault** (`ui/src/app/VaultGate`): while `vault.state` is `locked`, "Unlock
+  Nocturne" over whatever page is open; a wrong password says so and stays.
+  *Carry on without it* leaves a band at the top of every page that says what
+  does not happen, with [Unlock…].
+* **Host keys** (`ui/src/app/HostKeyDialog`): a changed one is a dialog that
+  cannot be missed — the device, both fingerprints, when the old one was first
+  seen, when each answer is right — with *Keep refusing* (which has the focus)
+  and *Trust the new key* (which takes the device's name). A new device under
+  the policy `strict` is a toast that leads to the same dialog.
+
+  An alert about a device whose key is refused leads to it as well, whatever the
+  alert is about. *Keep refusing* is about this key in the place of that one: the
+  same key is asked about again after another was trusted for the host.
+
+  Somebody who opens a **terminal**, from its page or the map, and is stopped by
+  one of the two gets the question itself, whatever they answered before, and no
+  error that stays and lies on its buttons. A message to the **assistant** stays in
+  its field while the vault is locked. A button to a question that is settled by
+  now says so.
+
+  Both, with what the engine does behind them: `docs/dev/spec-way-back-in.md`.
 * **Device picker** (shared component): search + filters + multi-select with
   "select all matching", used by every screen that targets devices.
 * **Ask the assistant** (shared): a small `--ai` button on device headers,
@@ -106,6 +123,87 @@ outline, history timeline, diff between any two; Back up now);
 traps); **Data** (each collected kind as a table with its age and a
 Collect button; never-collected kinds say so); **Notes**. Tabs whose
 feature is absent are not shown.
+
+## Discovery — `discovery.md`
+
+"What is on my network?": the first question on a real network, and the one
+way besides typing that devices join the inventory. Reached from the rail
+(`/discovery`, `/discovery/:scan`), the Devices toolbar (*Discover*) and the
+first-run door. Two tabs: **Scans** and the **Ignore list**. Scans: a list
+of the scans kept (newest first: sweep or crawl, what it covered, its note,
+when, state, and what it found *when it ran* — labelled so, because the
+inventory has moved since) beside the open scan: the newest, unless the
+address names another. One that somebody else starts joins the list as it
+starts, and leaves the open one alone. Primary action **New
+scan**, a drawer with two kinds. *Sweep*: targets typed (blocks, ranges,
+addresses, names) or taken from `discovery.suggest` — this machine's own
+networks with their size, one too large for the settings or outside private
+space saying so instead of being one click away, and in server mode labelled
+as the server's networks, not the reader's; echo requests; TCP ports (the
+settings' list unless changed; empty means none, and the field says what is
+then left that could find anything); the SNMP credentials to try, **chosen
+by name** in the order tried (only credentials with SNMP access are offered;
+a community is never shown) and asked of every address, so that with one
+chosen a sweep needs neither echo requests nor ports; SSH identification and
+reverse DNS; under *More*, rate, timeout, address cap, SNMP port and a note,
+each with the settings' bound beside it. *Crawl*: seed devices picked from
+the inventory, never an empty choice (a LAB seed is labelled, and the drawer
+says that the addresses its tables name exist only inside the lab, that
+nothing is sent to them on the real network, and that each is matched to the
+lab's own devices), depth up to `max_crawl_depth`, SNMP credentials, ARP and
+routing tables, public address space when the settings allow it, and *Add
+what is identified* — off by default, and spelled out when on. A refused scan
+(too large, public space, a bad target, nothing to probe with) shows the
+engine's sentence at the form, and nothing was sent.
+
+The open scan: header with the targets, kind, state, when, and the counters
+of the scan as it ran (a sweep: planned, probed, answered; a crawl: devices
+read, finds, probed; both: identified, new then, probes sent). A crawl that
+could not read a device says how many, because what those know is missing
+from the finds; so does one that was told of more addresses than it may
+probe. While it runs: the job's progress (`jobs.changed`), finds
+appearing as `discovery.found` arrives (and, past the engine's cap on those
+events, from `discovery.progress` and re-reads; a filtered list is always
+what the engine answers, read again as finds arrive), the job log on request,
+and **Stop** (`jobs.cancel`; what was found is kept). The finds table: address
+(mono), how it answered (`via`, RTT), its own name (sysName) and its
+reverse-DNS name as two claims, what it is (the matched device type and how
+it matched, or *Unknown device* — never a guess from ports, MAC vendor or a
+name), open ports with what they said (as text), MAC and vendor, and its
+standing **now**: *New*, *In the inventory* (a link to the device), *Only in
+a lab* or *Ignored* — in the order the engine skips them. An address inside
+a lab carries the LAB pill, whether or not a device of the lab holds it; one
+address can be a find in a lab and another on the real network, and both are
+listed. A crawl's table shows which device each address is (the inventory's
+name for one that is managed, else the name the reporting device's table
+gives it, on that device's word) and who told us (device, table, interface);
+the find itself adds the path from the seed and, from a neighbour table, the
+far interface, or from a routing table the network that lies behind that next
+hop. One that answered no probe says so; one nothing was sent to says that,
+and why in the engine's words: it is already managed, exists only inside a
+lab, or the settings keep discovery away from it. A field nothing measured is
+empty, not "none". An address, its standing and what answered there are never
+cut off, whatever the window, and what a device said is shown letter by
+letter: the interface's face would otherwise print `x86_64` after a digit as
+`×86_64`. A row opens the find with every field's evidence and, in words, what
+each line rests on. *Only new* and a search; a scan with more finds than one
+page states its coverage ("1 000 of 4 096") with *Load more*.
+
+Nothing joins the inventory without a person choosing it. Selecting finds
+offers **Add N…** — the preview (`discovery.preview`): site, role, tags,
+the CLI credential to attach (by name; it is not tried, that would be a
+login), a transport override, whether to monitor them (on unless unticked),
+then the rows the engine would create (name, type, transport, how each will
+be watched) and every row it would skip with its reason; the button names the
+count and sends exactly the ticked addresses. **Add every new find…** is the
+same dialog for all of them, the ones past the loaded page included: it
+previews with `all: true` and adds the addresses that preview listed, so a
+scan that is still finding cannot add more than was on screen. Afterwards:
+what was created, linked, and what was skipped and why. **Ignore N…** takes an
+optional note in a dialog; the Ignore list tab has the addresses, notes,
+when, and *Stop ignoring*. Deleting a scan asks first and says that devices
+added from it stay. A build without `discovery.*` says the feature is not in
+this build, and the *Discover* entry and the first-run door are left out.
 
 ## Terminal — `terminal.md`
 
@@ -327,8 +425,8 @@ these screens offers to suspend a service: arrears are a record.
 ## Settings — core + each feature's settings section
 
 Sections: **General** (theme, density, time format) · **Security** (vault
-state and master password; known SSH host keys with forget; host-key
-policy) · **Credentials** (list; editor that never shows a stored secret —
+state and master password, [Unlock…] while it is locked; the SSH host keys that
+were refused, each with [Look at it…]; the known ones with forget) · **Credentials** (list; editor that never shows a stored secret —
 only "set / not set" with replace and clear) · **Device types** (the profile
 list with maturity badges; a YAML editor with validation as you type, the
 resolved view, and *Test against pasted output* per collector; duplicate a

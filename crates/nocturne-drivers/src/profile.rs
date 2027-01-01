@@ -18,7 +18,7 @@
 //! reported together, each with the place in the file it came from.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use indexmap::IndexMap;
 use regex::{Regex, RegexBuilder};
@@ -63,12 +63,33 @@ pub struct Profile {
     pub cli: Cli,
     pub config: ConfigSpec,
     pub policy: PolicySpec,
+    #[serde(skip_serializing_if = "Operations::is_empty")]
+    pub operations: Operations,
     pub collect: IndexMap<Kind, Vec<CollectStep>>,
     /// What is particular to the platform's radios, per radio stack, and the
     /// revert that guards a change of one.
     #[serde(skip_serializing_if = "RadioSpec::is_empty")]
     pub radio: RadioSpec,
     pub snmp: SnmpSpec,
+}
+
+/// What a person does on the device itself: text to be shown, never sent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Operations {
+    /// The command that prints the device's own SSH host key or its
+    /// fingerprint, for whoever has to decide whether a key Nocturne was
+    /// shown is really the device's. It is only worth something typed where
+    /// nobody can be in between — at the console, at the machine — so
+    /// Nocturne never runs it over the connection that is in doubt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_key: Option<String>,
+}
+
+impl Operations {
+    fn is_empty(&self) -> bool {
+        *self == Operations::default()
+    }
 }
 
 impl Profile {
@@ -1219,6 +1240,15 @@ impl Platform {
             .pager
             .as_ref()
             .and_then(|pager| compile_one(&mut problems, "cli.pager.pattern", &pager.pattern));
+        // Shown to be copied and pasted at a prompt, so a second line would
+        // be run too.
+        if let Some(command) = &profile.operations.host_key
+            && (command.trim().is_empty() || command.contains(['\n', '\r']))
+        {
+            problems.push(
+                "operations.host_key: must be one line with the command, or be left out".into(),
+            );
+        }
         let exec_errors = compile_list(&mut problems, "cli.errors", &cli.errors);
         let config_errors = compile_list(&mut problems, "config.errors", &profile.config.errors);
         let config_ignore = compile_list(&mut problems, "config.ignore", &profile.config.ignore);
@@ -1612,10 +1642,14 @@ pub struct ProfileSummary {
 }
 
 /// All known platforms.
+///
+/// A copy is cheap: the compiled platforms are shared, and what is added to a
+/// copy stays in it.
+#[derive(Clone)]
 pub struct Registry {
     platforms: IndexMap<String, Arc<Platform>>,
     /// Fully merged YAML per profile, the base for children.
-    merged: IndexMap<String, Yaml>,
+    merged: IndexMap<String, Arc<Yaml>>,
     expressions: Arc<Expressions>,
 }
 
@@ -1630,7 +1664,16 @@ impl Registry {
 
     /// The profiles shipped with Nocturne. Problems in a bundled profile are
     /// returned rather than hidden, and are a test failure in this crate.
+    ///
+    /// They are part of the program, so they are compiled once while it runs:
+    /// the core asks for them at every start, for every profile a feature
+    /// brings along and for every one a person saves.
     pub fn builtin() -> (Registry, Vec<ProfileError>) {
+        static COMPILED: OnceLock<(Registry, Vec<ProfileError>)> = OnceLock::new();
+        COMPILED.get_or_init(Registry::compile_builtin).clone()
+    }
+
+    fn compile_builtin() -> (Registry, Vec<ProfileError>) {
         let mut registry = Registry::empty();
         let mut pending: Vec<(String, String)> = BUILTIN
             .files()
@@ -1755,7 +1798,7 @@ impl Registry {
                 let base = self.merged.get(parent).ok_or_else(|| {
                     fail(&id, format!("extends: unknown parent profile `{parent}`"))
                 })?;
-                merge(base.clone(), document).map_err(|problem| fail(&id, problem))?
+                merge(Yaml::clone(base), document).map_err(|problem| fail(&id, problem))?
             }
             None => {
                 let mut found = Vec::new();
@@ -1792,7 +1835,7 @@ impl Registry {
             yaml.to_string(),
             &self.expressions,
         )?);
-        self.merged.insert(id.clone(), merged);
+        self.merged.insert(id.clone(), Arc::new(merged));
         self.platforms.insert(id, platform.clone());
         Ok(platform)
     }
@@ -2204,6 +2247,50 @@ config:
     }
 
     #[test]
+    fn the_command_that_prints_a_host_key_is_shown_as_written_and_is_one_line() {
+        let mut registry = Registry::empty();
+        registry.add(BASE, Origin::Builtin).unwrap();
+        registry
+            .add(
+                "id: keyed\nextends: _switch_base\noperations: {host_key: show ip ssh}\n",
+                Origin::User,
+            )
+            .unwrap();
+        let child = registry
+            .add("id: keyed_child\nextends: keyed\n", Origin::User)
+            .unwrap();
+        assert_eq!(
+            child.profile.operations.host_key.as_deref(),
+            Some("show ip ssh"),
+            "a child is the same kind of device"
+        );
+        assert_eq!(
+            serde_json::to_value(&child.profile).unwrap()["operations"],
+            serde_json::json!({"host_key": "show ip ssh"})
+        );
+
+        // A type that does not name one says nothing, rather than an empty
+        // command somebody would copy.
+        let silent = registry.add(CHILD, Origin::User).unwrap();
+        let silent = serde_json::to_value(&silent.profile).unwrap();
+        assert!(silent.get("operations").is_none(), "{silent}");
+
+        // What follows a line end would be run as well where it is pasted.
+        for host_key in ["''", "'  '", "\"show ip ssh\\nreload\""] {
+            let refused = registry
+                .add(
+                    &format!(
+                        "id: bad\nextends: _switch_base\noperations: {{host_key: {host_key}}}\n"
+                    ),
+                    Origin::User,
+                )
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains("operations.host_key"), "{refused}");
+        }
+    }
+
+    #[test]
     fn detection_prefers_the_highest_priority_match() {
         let mut registry = Registry::empty();
         registry.add(BASE, Origin::Builtin).unwrap();
@@ -2399,6 +2486,30 @@ collect:
         assert!(failures[0].0.ends_with("c_broken.yaml"));
         assert_eq!(registry.get("acme_os").unwrap().origin, Origin::User);
         assert!(registry.remove("acme_os") && registry.get("acme_os").is_none());
+    }
+
+    #[test]
+    fn the_bundled_device_types_are_compiled_once_for_the_whole_process() {
+        let (first, _) = Registry::builtin();
+        let (second, _) = Registry::builtin();
+        assert!(first.platforms.len() > 5);
+        for (id, platform) in &first.platforms {
+            assert!(
+                Arc::ptr_eq(platform, &second.platforms[id]),
+                "{id} was compiled a second time"
+            );
+        }
+    }
+
+    #[test]
+    fn a_device_type_added_to_one_registry_is_in_no_other() {
+        let (mut first, _) = Registry::builtin();
+        first.add(BASE, Origin::User).unwrap();
+        first.add(CHILD, Origin::User).unwrap();
+        first.remove("cisco_ios");
+        let (second, _) = Registry::builtin();
+        assert!(first.get("acme_os").is_some() && first.get("cisco_ios").is_none());
+        assert!(second.get("acme_os").is_none() && second.get("cisco_ios").is_some());
     }
 
     #[test]

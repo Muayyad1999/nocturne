@@ -404,7 +404,7 @@ identifies it just as well. If nothing matches, the session stays on
 | `login` | `username_prompt`, `password_prompt`, `failure`, and `username_suffix` — appended to the user name when the driver authenticates (RouterOS's `+ct511w4098h`, which turns colour, terminal detection and paging off). |
 | `init` | Commands sent once after login. |
 | `pager` | `pattern` of the "more" prompt and the `key` that continues (` ` on most, `d` on RouterOS). |
-| `newline` | What Enter is. `"\n"` by default, `"\r"` on RouterOS. |
+| `newline` | What Enter is. `"\n"` by default, `"\r"` on RouterOS. Over Telnet a `"\n"` goes out as `"\r\n"`, the only line end the standard knows. |
 | `exit` | How to log out politely. |
 | `errors` | Output patterns that mean the command was refused. |
 | `answers` | `prompt`/`answer` pairs for questions the device asks on its own (`[confirm]`, a licence question). |
@@ -440,6 +440,14 @@ network CLI, `|` is an output filter, so `show run | include vlan` stays
 read-only — but `| redirect`, `| tee`, `| save` and the like write somewhere
 and make it a change.
 
+Write one space where the device takes any number of them: `dangerous` and
+`disruptive` are also tried with every run of blanks as one, so a second space
+does not take a command off its list. A control character in a command is a key
+press on the device: Ctrl+U takes back what was typed before it, Ctrl+L takes
+back nothing. So what stands on either side of one is judged as a command by
+itself, and both sides together as one, and a line that holds one is never
+read-only.
+
 The four classes go from harmless to worst — read-only, change, disruptive,
 dangerous — and a line with several commands on it is as bad as its worst
 command. `dangerous` and `disruptive` are tested before `read_only`, so a
@@ -471,6 +479,23 @@ Write the read-only patterns tightly. `^/ip route print` is read-only;
 `^/ip route print file=routes` writes a file and must not be. Because there
 is no "not" in these patterns, the trick is to anchor the end and list the
 arguments the read action really takes.
+
+### `operations`
+
+What a person types on the device itself. Nocturne shows it and never sends
+it, so it does not have to be read-only under `policy`.
+
+| Key | Meaning |
+|---|---|
+| `host_key` | The command that prints the device's own SSH host key or its fingerprint. Shown when Nocturne has refused the key a device presented, for whoever has to find out whether it is really the device's. One line. |
+
+Name it only where you know what the device prints: the SHA-256 fingerprint
+(`SHA256:…`), the older MD5 one (`43:91:80:…`) or the key itself. All three can
+be pasted beside the key that was refused, and are compared there. Say in a
+comment which of them it is and where you know it from. Leave it out for a type
+that has no such command; the question is then asked without it. The command is
+for the console or the machine itself: read over the connection that is in
+doubt, the answer is worth as much as the connection.
 
 ### `collect`
 
@@ -1486,6 +1511,8 @@ anonymise and cite it.
       without changing anything (a radio survey) are in `disruptive`.
 - [ ] `config.ignore` makes two fetches of an untouched device compare equal.
 - [ ] `config.guard` is filled in, or its absence is explained in a comment.
+- [ ] `operations.host_key` names the command that prints the device's own SSH
+      key, where there is one.
 - [ ] Each collector checked against real output of several devices — a
       stack, a chassis, a port that is down, a sub-interface, an interface
       with no address, a VRF.

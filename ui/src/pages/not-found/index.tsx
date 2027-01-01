@@ -12,6 +12,9 @@ export default function NotFoundPage() {
   const navigate = useNavigate();
   const openPalette = usePalette((state) => state.open);
   usePageHeader({ title: 'Not found' });
+  // A mistyped link to the server can carry its access token this far, and a
+  // page is what people photograph when they ask for help.
+  const shown = pathname.replace(/token=.*/s, 'token=…');
 
   return (
     <Page>
@@ -20,7 +23,7 @@ export default function NotFoundPage() {
         title="There is no screen at this address"
         description={
           <>
-            Nothing lives at <code>{pathname}</code>. The link may be out of date.
+            Nothing lives at <code>{shown}</code>. The link may be out of date.
           </>
         }
         action={

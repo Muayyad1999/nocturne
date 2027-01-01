@@ -69,6 +69,8 @@ pub struct Fakes {
     pub windows_fail: Arc<Mutex<Option<String>>>,
     /// The parameters of every `alerts.raise`, in order.
     pub raised: Arc<Mutex<Vec<Value>>>,
+    /// The `dedup_key` of every `alerts.clear`, in order.
+    pub cleared: Arc<Mutex<Vec<String>>>,
     /// Version id → when a fetch last returned exactly that configuration,
     /// which the config feature keeps and the core's store does not. A
     /// version that is not here was last seen when it was first stored.
@@ -150,6 +152,17 @@ fn register_fakes(builder: &mut AppBuilder, build: Build) -> Fakes {
             });
     }
     if build.alerts {
+        let cleared = fakes.cleared.clone();
+        builder
+            .router
+            .add("alerts.clear", move |_app: App, params: Value| {
+                let cleared = cleared.clone();
+                async move {
+                    let key = params["dedup_key"].as_str().unwrap_or_default();
+                    cleared.lock().push(key.to_string());
+                    Ok(json!({"cleared": true}))
+                }
+            });
         let raised = fakes.raised.clone();
         builder
             .router

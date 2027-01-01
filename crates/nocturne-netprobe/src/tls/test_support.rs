@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
-    KeyUsagePurpose, date_time_ymd,
+    KeyUsagePurpose, SerialNumber, date_time_ymd,
 };
 use rustls::ServerConfig;
 use rustls::client::danger::ServerCertVerifier;
@@ -151,6 +151,19 @@ pub(crate) fn self_signed(names: &[&str], from: Date, until: Date) -> Identity {
     let certificate = params(names, names[0], from, until)
         .self_signed(&key)
         .unwrap();
+    Identity {
+        chain: vec![certificate.der().clone()],
+        key: private_key(&key),
+    }
+}
+
+/// A self-signed certificate whose serial number is `serial`, big-endian. rcgen
+/// writes it as DER requires: with a 0x00 in front when its top bit is set.
+pub(crate) fn self_signed_with_serial(names: &[&str], serial: &[u8]) -> Identity {
+    let key = KeyPair::generate().unwrap();
+    let mut params = params(names, names[0], valid_from(), valid_until());
+    params.serial_number = Some(SerialNumber::from_slice(serial));
+    let certificate = params.self_signed(&key).unwrap();
     Identity {
         chain: vec![certificate.der().clone()],
         key: private_key(&key),

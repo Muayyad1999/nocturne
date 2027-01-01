@@ -138,10 +138,10 @@ focus (`:focus-visible`).
 
   | Group | Destinations (route) |
   |---|---|
-  | Operate | Overview (`/`), Devices (`/devices`, `/devices/:id`), Terminal (`/terminal`), Topology (`/topology`), Monitoring (`/monitoring/:tab?`) |
+  | Operate | Overview (`/`), Devices (`/devices`, `/devices/:id`), Discovery (`/discovery`, `/discovery/:scan`), Terminal (`/terminal`), Topology (`/topology`), Monitoring (`/monitoring/:tab?`) |
   | Change | Config (`/config/:tab?`), Changes (`/changes`, `/changes/:id`), Automation (`/automation/:tab?`) |
   | Plan | Lab (`/lab`, `/lab/:id`), IPAM (`/ipam`), Tools (`/tools/:tool?`) |
-  | Record | Operations (`/ops/:tab?`) — incidents, shift handover, reports, audit log |
+  | Record | Operations (`/ops/:tab?`) — incidents, shift handover, reports, audit log; ISP (`/isp/:tab?`, `/isp/customer/:id`) in the edition that has it, and no sign of it in the one that does not |
   | (bottom) | Assistant (toggles the dock; `/assistant` is the full-page history), Settings (`/settings/:section?`) |
 
   Items can show a count badge (open alerts on Monitoring, pending approvals
@@ -156,6 +156,9 @@ focus (`:focus-visible`).
   `Ctrl/⌘ J`, state remembered): the foundation ships the dock frame with a
   header, a scrollable transcript area and a composer; the Assistant slice
   fills it in. Uses `--ai` for its accents.
+
+* **Above every page**: the question for the master password and the band of a
+  locked vault, and the question about a host key (`docs/dev/spec-way-back-in.md`).
 
 * **Status bar** (24px): small, quiet, always true. Slots are filled from a
   `useStatusItems()` store that slices register into.
@@ -173,7 +176,9 @@ focus (`:focus-visible`).
   removed, the focus goes to the nearest control left there that is not a
   text field, else to the layer or `main` itself, never to the page: until
   the user's next key or press. A screen that moves the focus on purpose, in
-  the same commit, is left alone.
+  the same commit, is left alone. A dialog that comes by itself, over whatever
+  somebody was doing (the vault, a host key), does not close for a press beside
+  it (`closeOnPressOutside={false}`): that press was meant for the page.
 
 ## Component library (`src/design/`)
 

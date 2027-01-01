@@ -13,10 +13,12 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::stubs::{SECRETS, back_up_everything, config_with_secrets};
 use common::{Harness, Options};
 use nocturne_ai::provider::scripted::Step;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The vault's own values, which are not in any configuration rule's way.
 const VAULT_SECRETS: &[&str] = &["Str0ngDevicePassword", "En4bleS3cretValue"];
@@ -192,6 +194,71 @@ async fn an_error_message_from_a_device_is_redacted_too() {
     }
 }
 
+/// What somebody types is given to the model as it is, so what the model wants
+/// to run can hold a secret all the same. The question about it is put in an
+/// event and kept with the chat until it is answered: it says what would run,
+/// and in the secret's place that there is one.
+#[tokio::test]
+async fn a_question_about_a_call_does_not_repeat_a_secret_that_is_in_it() {
+    let harness = harness_with_secrets().await;
+    let app = harness.app();
+    app.rpc(
+        "settings.set",
+        json!({"section": "assistant",
+               "value": {"confirm_reads": true, "approval_timeout_s": 60}}),
+    )
+    .await
+    .expect("settings");
+    let command = format!("show logging | include {}", VAULT_SECRETS[0]);
+    harness.script(vec![
+        Step::tool(
+            "run_commands",
+            json!({"devices": ["SW1"], "commands": [command]}),
+        ),
+        Step::text("Then I leave it at that."),
+    ]);
+
+    let mut events = app.subscribe();
+    harness
+        .start(&harness.chat_id, "does anybody still log in with it?")
+        .await
+        .expect("the turn starts");
+    let mut asked = 0;
+    loop {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
+            .await
+            .expect("an event arrived")
+            .expect("the bus is open");
+        let said = &event.payload["event"];
+        match said["type"].as_str() {
+            Some("approval_needed") => {
+                asked += 1;
+                let view = app
+                    .rpc("ai.chats.get", json!({"id": harness.chat_id}))
+                    .await
+                    .expect("the chat is readable");
+                for question in [said, &view["approvals"][0]] {
+                    let detail = question["detail"].as_str().expect("a question has words");
+                    assert!(!detail.contains(VAULT_SECRETS[0]), "{detail}");
+                    assert!(
+                        detail.contains("show logging | include <secret:"),
+                        "it still says what would run: {detail}"
+                    );
+                }
+                app.rpc(
+                    "ai.approve",
+                    json!({"chat_id": harness.chat_id, "call_id": said["call_id"], "allow": false}),
+                )
+                .await
+                .expect("the answer is taken");
+            }
+            Some("done") => break,
+            _ => {}
+        }
+    }
+    assert_eq!(asked, 1);
+}
+
 #[tokio::test]
 async fn restoring_a_placeholder_cannot_be_turned_into_a_way_of_reading_it() {
     let harness = harness_with_secrets().await;
@@ -340,6 +407,141 @@ async fn a_placeholder_the_model_invented_is_not_quietly_sent_to_a_device() {
             .to_string()
             .contains("<secret:4096>")
     );
+}
+
+/// A start with a master password: the redactor knows no password by its
+/// value then, and not what the chat's own stand-ins stand for.
+#[tokio::test]
+async fn no_message_goes_to_the_model_while_the_vault_is_locked() {
+    let harness = harness_with_secrets().await;
+    harness.script(vec![Step::text("Hello."), Step::text("Still here.")]);
+    harness.send("hello").await;
+    let before = harness.messages().await;
+    let sent = harness.sent_to_model();
+
+    for (method, params) in [
+        (
+            "vault.set_password",
+            json!({"new": "correct horse battery"}),
+        ),
+        ("vault.lock", json!({})),
+    ] {
+        harness.app().rpc(method, params).await.expect(method);
+    }
+    // On the user's screen, and no pattern a configuration has: only
+    // somebody who knows the vault's values can tell that it is one.
+    let on_screen = json!({"selection": format!("login failed: {} is wrong", VAULT_SECRETS[0])});
+    let refused = harness
+        .app()
+        .rpc(
+            "ai.send",
+            json!({"chat_id": harness.chat_id, "text": "why?", "context": on_screen}),
+        )
+        .await
+        .expect_err("nothing could be hidden from the model");
+    assert!(refused.is_vault_locked(), "{refused:?}");
+    assert_eq!(harness.messages().await, before, "and nothing was kept");
+    assert_eq!(harness.sent_to_model(), sent, "nothing went out");
+
+    harness
+        .app()
+        .rpc("vault.unlock", json!({"password": "correct horse battery"}))
+        .await
+        .expect("vault.unlock");
+    harness.send_with("why?", on_screen).await;
+    let sent = harness.sent_to_model();
+    assert!(sent.contains("login failed: <secret:"), "{sent}");
+    assert!(!sent.contains(VAULT_SECRETS[0]), "{sent}");
+}
+
+/// Somebody presses "Lock now" in the moment between the message and the
+/// turn that answers it, which is where the passwords are learned.
+#[tokio::test]
+async fn a_vault_locked_right_after_the_message_ends_the_turn_before_the_model_hears_of_it() {
+    let harness = harness_with_secrets().await;
+    harness.script(vec![Step::text("Hello.")]);
+    harness
+        .app()
+        .rpc(
+            "vault.set_password",
+            json!({"new": "correct horse battery"}),
+        )
+        .await
+        .expect("vault.set_password");
+    let mut events = harness.app().subscribe();
+    let text = format!("login failed: {} is wrong", VAULT_SECRETS[0]);
+    harness
+        .app()
+        .rpc("ai.send", json!({"chat_id": harness.chat_id, "text": text}))
+        .await
+        .expect("the vault is open");
+    harness.app().vault().lock();
+
+    let refused = tokio::time::timeout(Duration::from_secs(20), async {
+        let mut refused = None;
+        loop {
+            let event = events.recv().await.expect("the event bus stays open");
+            if event.topic == "ai.event" {
+                match event.payload["event"]["type"].as_str() {
+                    Some("error") => refused = Some(event.payload["event"]["message"].clone()),
+                    Some("done") => break refused,
+                    _ => {}
+                }
+            }
+        }
+    })
+    .await
+    .expect("the turn ends");
+    assert!(
+        refused
+            .as_ref()
+            .and_then(Value::as_str)
+            .is_some_and(|message| message.contains("vault is locked")),
+        "{refused:?}"
+    );
+    assert!(!harness.sent_to_model().contains(VAULT_SECRETS[0]));
+}
+
+/// Locked while the model was answering. The chat says `<secret:1>` by now,
+/// so what that stands for has to be known when the chat goes on.
+#[tokio::test]
+async fn what_the_stand_ins_of_a_chat_mean_survives_a_vault_locked_during_the_turn() {
+    let harness = harness_with_secrets().await;
+    harness
+        .app()
+        .rpc(
+            "vault.set_password",
+            json!({"new": "correct horse battery"}),
+        )
+        .await
+        .expect("vault.set_password");
+    let app = harness.app().clone();
+    harness.script(vec![
+        Step::tool("get_config", json!({"device": "SW1"})),
+        Step::Dynamic(Box::new(move |_| {
+            app.vault().lock();
+            Step::text("read")
+        })),
+    ]);
+    harness.send("read the config of SW1").await;
+
+    harness
+        .app()
+        .rpc("vault.unlock", json!({"password": "correct horse battery"}))
+        .await
+        .expect("vault.unlock");
+    let id = format!("ai:chat:{}:redaction", harness.chat_id);
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let stored = harness.app().vault().get(&id).expect("the vault is open");
+            if stored.is_some_and(|table| table.contains(SECRETS[0])) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the table is kept once the vault is open");
 }
 
 #[tokio::test]

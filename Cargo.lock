@@ -3675,6 +3675,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hex",
  "indexmap 2.14.2",
+ "md-5",
  "nocturne-ai",
  "nocturne-drivers",
  "nocturne-transport",
@@ -3859,6 +3860,7 @@ dependencies = [
  "nocturne-netprobe",
  "nocturne-snmp",
  "nocturne-tools",
+ "nocturne-transport",
  "parking_lot",
  "pretty_assertions",
  "serde",
@@ -3890,6 +3892,21 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "nocturne-identify"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hex",
+ "quick-xml 0.42.0",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.11.1",
+ "tempfile",
 ]
 
 [[package]]
@@ -4009,6 +4026,7 @@ dependencies = [
  "nocturne-netprobe",
  "nocturne-netsim",
  "nocturne-snmp",
+ "nocturne-transport",
  "parking_lot",
  "pretty_assertions",
  "rcgen",
@@ -4059,6 +4077,30 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "nocturne-onvif"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "getrandom 0.3.4",
+ "hex",
+ "md-5",
+ "nocturne-transport",
+ "pretty_assertions",
+ "quick-xml 0.42.0",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "zeroize",
 ]
 
 [[package]]
@@ -4297,7 +4339,10 @@ name = "nocturne-transport"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "bytes",
+ "getrandom 0.3.4",
+ "md-5",
  "portable-pty",
  "pretty_assertions",
  "russh",
@@ -4305,11 +4350,13 @@ dependencies = [
  "serde",
  "serde_json",
  "serialport",
+ "sha2 0.11.1",
  "socket2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
