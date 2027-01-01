@@ -52,6 +52,12 @@ describe('how old a mark is', () => {
     expect(isOld(written(now - 366 * day), 365, now)).toBe(true);
   });
 
+  it('fades at once when what was read is not so any more, however lately that was', () => {
+    const seen = (current: boolean) => ({ mark: 'seen', by: 'SW-1', at: now, current }) as unknown as Basis;
+    expect(isOld(seen(true), 365, now)).toBe(false);
+    expect(isOld(seen(false), 365, now)).toBe(true);
+  });
+
   it('is fresh again once somebody looked', () => {
     expect(isOld(written(now - 900 * day, now - day), 365, now)).toBe(false);
   });

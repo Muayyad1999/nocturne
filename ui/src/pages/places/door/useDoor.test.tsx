@@ -331,6 +331,16 @@ describe('taking back', () => {
     ]);
   });
 
+  it('is not done again once something else was written', async () => {
+    answers(applied(7), undone(8), applied(9));
+    await door.apply({ ops: [move] }, { title: 'first' });
+    await door.undoLast();
+    await door.apply({ ops: [move] }, { title: 'second' });
+    await door.redoLast();
+    expect(sent()).toHaveLength(3);
+    expect(useSteps.getState().made.map((one) => one.title)).toEqual(['second']);
+  });
+
   it('knows a step as soon as it is written, also while the lists are still being read again', async () => {
     answers(applied(7));
     let saidBefore: number | undefined;
