@@ -165,3 +165,55 @@ async fn a_step_that_ended_leaves_nothing_to_put_back() {
     }
     assert!(db::unfinished(&net.app).unwrap().is_empty());
 }
+
+/// One thing that cannot be put back neither keeps the others from it nor is
+/// tried again at every start, over whatever people have written since.
+#[tokio::test]
+async fn what_cannot_be_put_back_does_not_keep_the_rest_from_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let net = net_in(AppConfig::at(folder.path()));
+    let yard = net.camera(json!({"name": "Yard"})).await;
+    let before = Before {
+        at: nocturne_app::util::now_ms(),
+        devices: vec![inventory::get(&net.app, &yard).unwrap()],
+        makes: vec!["Gate".into()],
+        logins: vec!["Cameras out of a list".into()],
+    };
+    let other = net.camera(json!({"name": "Roof"})).await;
+    let of_roof = Before {
+        devices: vec![inventory::get(&net.app, &other).unwrap()],
+        ..Before::default()
+    };
+    db::begin(&net.app, "a", &before).unwrap();
+    db::begin(&net.app, "b", &of_roof).unwrap();
+    net.rpc(
+        "credentials.create",
+        json!({"name": "Cameras out of a list", "username": "v", "password": "x"}),
+    )
+    .await;
+    // Something else is reached through what the list added: it cannot go.
+    let gate = net
+        .rpc(
+            "devices.create",
+            json!({"name": "Gate", "role": "camera", "address": "192.0.2.14"}),
+        )
+        .await;
+    net.rpc(
+        "devices.create",
+        json!({"name": "Behind", "address": "192.0.2.15", "jump_device_id": gate["id"]}),
+    )
+    .await;
+    for id in [&yard, &other] {
+        net.rpc(
+            "devices.update",
+            json!({"id": id, "name": format!("Half {id}")}),
+        )
+        .await;
+    }
+
+    let net = started_again(net, folder.path()).await;
+    assert_eq!(net.row(&yard).await["name"], "Yard");
+    assert_eq!(net.row(&other).await["name"], "Roof");
+    assert_eq!(net.rpc("credentials.list", json!({})).await, json!([]));
+    assert!(db::unfinished(&net.app).unwrap().is_empty());
+}

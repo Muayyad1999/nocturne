@@ -199,3 +199,32 @@ async fn tags_typed_with_their_sign_are_taken_back_like_any_other() {
     assert_eq!(undone["conflicts"], json!([]), "{undone:#}");
     assert_eq!(net.row(&id).await["tags"], json!(["old"]));
 }
+
+/// A device that was here as something else is made a camera by a wrong press.
+/// What it was before is a word of the inventory, and no kind of camera.
+#[tokio::test]
+async fn a_switch_made_a_camera_by_mistake_is_a_switch_again() {
+    let net = net();
+    for role in ["access", "core", ""] {
+        let made = net
+            .rpc(
+                "devices.create",
+                json!({"name": format!("SW-{role}"), "address": "198.51.100.9", "role": role}),
+            )
+            .await;
+        let id = made["id"].as_str().unwrap();
+        let saved = net
+            .rpc(
+                "cameras.save",
+                json!({"rows": [{"device_id": id, "rev": made["updated_at"],
+                                 "set": {"kind": "camera", "number": 7}}]}),
+            )
+            .await;
+        assert_eq!(net.row(id).await["number"], 7, "{saved:#}");
+        let undone = net.step_back(&saved).await;
+        assert_eq!(undone["conflicts"], json!([]), "{undone:#}");
+        let device = net.rpc("devices.get", json!({"id": id})).await;
+        assert_eq!(device["role"].as_str().unwrap_or_default(), role);
+        net.rpc("devices.delete", json!({"ids": [id]})).await;
+    }
+}
