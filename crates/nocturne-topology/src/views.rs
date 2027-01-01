@@ -89,6 +89,7 @@ pub struct Unseen {
     pub places: BTreeMap<String, Position>,
     /// What there is to keep clear of: not the places of devices and labs that
     /// were deleted, which are kept until the whole view is arranged again.
+    /// Empty when the view has no place for a device of another network.
     pub standing: BTreeMap<String, Position>,
 }
 
@@ -109,6 +110,7 @@ pub fn unseen(app: &App, graph: &Graph, stored: &BTreeMap<String, Position>) -> 
             .into_iter()
             .map(|row| (row.device.id.clone(), row.device.network()))
             .collect();
+    let mut devices = false;
     let labs: BTreeSet<&str> = networks.values().flatten().map(String::as_str).collect();
     for (id, at) in stored {
         // What is no device has its lab in the id; see `Collected::own_id`.
@@ -125,8 +127,12 @@ pub fn unseen(app: &App, graph: &Graph, stored: &BTreeMap<String, Position>) -> 
         }
         unseen.places.insert(id.clone(), *at);
         if stands {
+            devices |= networks.contains_key(id);
             unseen.standing.insert(id.clone(), *at);
         }
+    }
+    if !devices {
+        unseen.standing.clear();
     }
     Ok(unseen)
 }
@@ -145,9 +151,13 @@ pub fn replace_positions(
 /// neighbours without moving anything that is already placed.
 pub fn apply_positions(app: &App, view: &str, graph: &mut Graph) -> AppResult<()> {
     let mut stored = positions(app, view)?;
-    keep_former_places(graph, &mut stored);
-    let config: Settings = nocturne_app::settings::get(app, SETTINGS_SECTION)?;
     let unseen = unseen(app, graph, &stored)?;
+    if unseen.standing.is_empty() {
+        // On a narrowed drawing the real `u:ap-lobby` is not seen, and its
+        // place would be taken for the lab's.
+        keep_former_places(graph, &mut stored);
+    }
+    let config: Settings = nocturne_app::settings::get(app, SETTINGS_SECTION)?;
     let placed = layout::complete(graph, &stored, &unseen.standing, config.default_algorithm);
     for node in &mut graph.nodes {
         if let Some(position) = placed.get(&node.id) {
