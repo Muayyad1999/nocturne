@@ -125,3 +125,22 @@ impl From<nocturne_ai::AiError> for AppError {
         AppError::new(code, err.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_that_could_not_be_typed_is_the_callers_to_repair_and_says_where() {
+        let problem = nocturne_drivers::typed::key_press("description x\u{15}y").unwrap();
+        let err = AppError::from(nocturne_drivers::session::DriverError::Untypable {
+            index: Some(1),
+            problem: Box::new(problem),
+        });
+        assert_eq!(err.code, "invalid");
+        let details = err.details.unwrap();
+        assert_eq!(details["index"], 1);
+        assert_eq!(details["letter"], 14);
+        assert_eq!(details["character"], "^U");
+    }
+}

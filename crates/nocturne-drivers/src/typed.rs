@@ -373,6 +373,10 @@ impl Typing {
                 reason: Reason::Long,
                 length: Some((length, self.longest_line)),
                 effect: "loses the rest of the line".into(),
+                // Not named: nothing is wrong with the letter that happens to
+                // stand there, and it may be one of a secret.
+                character: String::new(),
+                code: String::new(),
                 ..letter_problem(
                     row_text.chars().nth(self.longest_line).unwrap_or(' '),
                     self.longest_line + 1,

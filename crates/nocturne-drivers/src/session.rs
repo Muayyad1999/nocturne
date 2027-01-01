@@ -1498,6 +1498,36 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn what_follows_a_line_break_in_a_password_is_not_typed_at_the_prompt_after_it() {
+        let login = |password: &str, username: &str| {
+            CliSession::start(
+                Box::new(FakeDevice::console("SW1")),
+                platform(),
+                &Credentials {
+                    password: Some(password.into()),
+                    username: Some(username.into()),
+                    ..credentials()
+                },
+                &SessionOptions::default(),
+                None,
+            )
+        };
+        // The end of the line a password was copied with is no part of it.
+        assert!(login("pw\r\n", "admin").await.is_ok());
+        // With the right password in front the login would succeed and the
+        // rest would be the first command.
+        let refused = login("pw\nreload", "admin").await.err().unwrap();
+        assert!(
+            matches!(&refused, DriverError::AuthFailed(why) if why.contains("line break")),
+            "{refused}"
+        );
+        assert!(!refused.to_string().contains("reload"), "{refused}");
+        // A user name is shown as it is typed, and is text like a command.
+        let refused = login("pw", "x\u{15}admin").await.err().unwrap();
+        assert!(refused.to_string().contains("`^U` (letter 2)"), "{refused}");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn wrong_password_is_an_auth_failure_with_the_device_message() {
         let mut device = FakeDevice::console("SW1");
         device.password = "different".into();

@@ -409,6 +409,58 @@ identifies it just as well. If nothing matches, the session stays on
 | `answers` | `prompt`/`answer` pairs for questions the device asks on its own (`[confirm]`, a licence question). |
 | `unsolicited` | Lines the device prints by itself — console log messages. A prompt followed only by these still counts as the prompt. |
 | `timeout_s` | Seconds of silence before a command is called hung. |
+| `typing` | How the console reads what is typed to it; see [Typing](#typing-what-the-console-takes-as-text). Leave it out and the strictest reading holds. |
+
+#### Typing: what the console takes as text
+
+To a console's line editor some characters are keys and not text. Ctrl+U takes
+the line back, a tab completes the word before it, `?` is answered with help,
+and a console that reads seven bits of a byte takes the letter `ي` for `Y` and
+Enter. So every command is looked at before it is typed: it is typed whole, or
+nothing is sent and the refusal says which letter it was and what it would
+have done.
+
+Some things are refused on every platform, whatever the profile says: control
+characters, tabs (in a change a tab between words becomes a blank before the
+plan is made), characters nobody can see, and a line break, except inside a
+`banner` in configuration mode on `syntax: ios`. The rest is the platform's:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `characters` | `ascii` | `ascii`: only plain Latin letters, digits and signs are typed. `utf8`: letters of every script are. Say `utf8` only for a console you have seen take them on the command line, not merely show them. |
+| `help_key` | `'?'` | The key that is answered with help at once. `null` where there is none (a shell). |
+| `help_as` | `null` | What to type to have the help key taken as a letter: `"\x16?"` (Ctrl+V, then `?`), or an escape of the platform's quoted strings that begins with a backslash, such as `'\3F'`, which is then used only between double quotation marks. `null`: a line with the help key in it is refused. |
+| `longest_line` | `253` | The longest line the console takes; what is typed beyond it would be lost, so a longer one is refused. |
+
+What the built-in types say, and the page each value comes from, is in the
+comments of the profiles themselves:
+
+| | `characters` | `?` as text | `longest_line` |
+|---|---|---|---|
+| `cisco_ios`, `cisco_nxos`, `arista_eos` | `ascii` | Ctrl+V | 253 |
+| `cisco_xr`, `juniper_junos`, `hp_procurve`, `generic` | `ascii` | refused | 253 |
+| `mikrotik_routeros` | `ascii` | `\3F`, in quotation marks | 253 |
+| `linux` | `ascii` | a letter like any other | 4095 |
+
+253 is measured on IOS only. For the other types no published limit was found
+and the strict default stands; if yours takes longer lines (a long key, a
+script), set it in a profile of your own:
+
+```yaml
+# profile
+id: my_junos
+name: Junos, long lines
+extends: juniper_junos
+maturity: experimental
+cli:
+  typing:
+    longest_line: 1000
+```
+
+A profile's own commands (`init`, `collect`, `save`, answers, the dead-man
+switch) are held to the same rules when the profile is loaded, so a command
+that could not be typed is a problem of the profile and not a surprise on the
+first device.
 
 ### `config`
 
