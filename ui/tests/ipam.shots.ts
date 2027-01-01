@@ -8,10 +8,12 @@
  * documented and seen, one documented and never seen in a block nobody has
  * collected from, a record that contradicts the network, a gateway nothing
  * has, a record in no block at all, a VLAN the switches call something else
- * and an IPv6 /64 whose utilisation is not a percentage.
+ * and an IPv6 /64 whose utilisation is not a percentage. Two hosts of the lab
+ * have one address, so there is a conflict with both its holders.
  *
  * Both sizes are taken (1440×900 and 1280×720) and one with the assistant
- * dock open, because the tree and the grid have to survive 900px of content.
+ * dock open, because the tree and the grid have to survive 900px of content;
+ * and a phone (390×844), which somebody in front of a rack has in their hand.
  */
 
 import { execFile } from 'node:child_process';
@@ -62,11 +64,8 @@ async function waitForJob(id: string): Promise<void> {
 /**
  * Wait for the feature's own debounced sync, rather than asking for one.
  *
- * `ipam` re-reads the collected data 1.5 s after `collect.updated` settles.
- * Calling `ipam.sync` as well races that watcher: both runs read "no block
- * covers this address" and both insert one, which leaves two `discovered`
- * blocks for the same CIDR (see `ui/src/pages/ipam/NOTES.md`). So the seed
- * waits for the automatic one and only asks if it never comes.
+ * `ipam` works the tables through 1.5 s after `collect.updated` settles; the
+ * seed waits for that and only asks if it never comes.
  */
 async function waitForSync(): Promise<void> {
   for (let attempt = 0; attempt < 30; attempt += 1) {
@@ -81,10 +80,23 @@ async function seed(): Promise<void> {
   const lab = await rpc<{ id: string }>('labs.create', { name: 'Campus', example: 'demo' });
   await rpc('labs.start', { id: lab.id });
   const devices = await rpc<{ id: string; name: string }[]>('devices.list');
+  for (const node of ['Printer1', 'Staff-Laptop']) {
+    await rpc('labs.node.update', {
+      lab_id: lab.id,
+      node,
+      host: { dhcp: false, ip: '10.10.10.50', mask: '255.255.255.0', gateway: '10.10.10.1' },
+    });
+    await rpc('labs.probe', { lab_id: lab.id, from: node, to: '10.10.10.2', kind: 'ping' });
+  }
   const started = await rpc<{ job_id: string }>('collect.run', {
     device_ids: devices.map((device) => device.id),
   });
   await waitForJob(started.job_id);
+  const routers = devices.filter((device) => /\/(HQ-EDGE|DS\d|AS\d)$/.test(device.name));
+  const backup = await rpc<{ job_id: string }>('config.backup', {
+    device_ids: routers.map((device) => device.id),
+  });
+  await waitForJob(backup.job_id);
   await waitForSync();
 
   await rpc('ipam.prefix.save', {
@@ -241,10 +253,18 @@ for (const theme of THEMES) {
     await expect(
       page.getByRole('dialog', { name: `Free space in ${labStaffCidr}` }),
     ).toBeVisible();
-    await expect(page.getByText('is not known to be free', { exact: false })).toBeVisible({
+    await expect(page.getByText('The newest table was read', { exact: false })).toBeVisible({
       timeout: 30_000,
     });
     await shoot(page, theme, 'free-space');
+    await page.keyboard.press('Escape');
+
+    // Several side by side, with the names they will have.
+    await page.getByRole('button', { name: 'Reserve…' }).first().click();
+    const reserve = page.getByRole('dialog', { name: `Reserve addresses in ${labStaffCidr}` });
+    await reserve.getByLabel('How many').fill('4');
+    await reserve.getByLabel('Hostname').fill('camera');
+    await shoot(page, theme, 'reserve-several');
     await page.keyboard.press('Escape');
 
     // ----------------------------------------------------------------- splits
@@ -284,6 +304,16 @@ for (const theme of THEMES) {
       timeout: 30_000,
     });
     await shoot(page, theme, 'conflicts');
+    await page.getByRole('button', { name: 'Put aside…' }).first().click();
+    await shoot(page, theme, 'put-aside');
+    await page.keyboard.press('Escape');
+
+    // The devices are really asked, and the answer says who was silent.
+    await page.getByRole('button', { name: 'Re-read the devices' }).click();
+    await expect(
+      page.getByRole('region', { name: 'What came of reading the devices' }),
+    ).toBeVisible({ timeout: 120_000 });
+    await shoot(page, theme, 'reread');
 
     // ---------------------------------------------------------- reconcile
     await openIpam(page, theme, 'reconcile');
@@ -338,6 +368,21 @@ for (const theme of THEMES) {
 
     await page.setViewportSize({ width: 1280, height: 720 });
     await shoot(page, theme, 'grid-dock-1280');
+
+    // ------------------------------------------------------------- the phone
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openIpam(page, theme);
+    await shoot(page, theme, 'phone-list');
+    await block(page, labStaffCidr).click();
+    await expect(page.getByRole('heading', { name: labStaffCidr })).toBeVisible();
+    await shoot(page, theme, 'phone-block');
+    await page.locator('[role="gridcell"][data-ip="10.10.10.50"]').click();
+    await expect(page.getByRole('dialog', { name: '10.10.10.50' })).toBeVisible();
+    await shoot(page, theme, 'phone-address');
+    await page.keyboard.press('Escape');
+    await openIpam(page, theme, 'conflicts');
+    await expect(page.getByRole('article').first()).toBeVisible({ timeout: 30_000 });
+    await shoot(page, theme, 'phone-conflicts');
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 }
