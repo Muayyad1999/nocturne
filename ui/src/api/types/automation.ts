@@ -212,12 +212,21 @@ export interface RunnerGetParams {
   run_id: string;
   /** Only this device's result. */
   device_id?: string;
+  /**
+   * Hide passwords, keys and communities behind `<secret:N>` placeholders.
+   * The default. `false` is audited, for every device that has some.
+   */
+  redact?: boolean;
 }
 
 /** `runner.get` / `playbooks.run_get` result. */
 export interface RunDetail {
   run: Run;
   results: DeviceResult[];
+  /** Whether the secrets in it are placeholders. */
+  redacted: boolean;
+  /** How many different values there are to hide, hidden or not. */
+  hidden: number;
 }
 
 /** `runner.compare` params. */
@@ -226,6 +235,8 @@ export interface CompareParams {
   command: string;
   /** Extra regular expressions whose lines are ignored when grouping. */
   ignore?: string[];
+  /** Hide the secrets; they are compared all the same. The default. */
+  redact?: boolean;
 }
 
 /** A device in a comparison group. */
@@ -246,6 +257,8 @@ export interface CompareGroup {
   output: string;
   /** Against the largest group; empty for the largest group itself. */
   diff: DiffLine[];
+  /** Some line differs in nothing but a hidden password, key or community. */
+  hidden_differs: boolean;
 }
 
 /** A device in the run with no output for the command being compared. */
@@ -266,6 +279,8 @@ export interface Comparison {
   groups: CompareGroup[];
   /** The regular expressions whose lines were left out of the comparison. */
   ignored_patterns: string[];
+  /** Whether the secrets in it are placeholders. */
+  redacted: boolean;
 }
 
 /** `runner.search` params. */
@@ -274,6 +289,8 @@ export interface SearchParams {
   query: string;
   /** Treat `query` as a regular expression. */
   regex?: boolean;
+  /** Search what is shown: a hidden value is never found. The default. */
+  redact?: boolean;
 }
 
 /** One matching line. */
@@ -290,11 +307,17 @@ export interface SearchMatch {
 export interface ExportParams {
   run_id: string;
   format?: 'csv' | 'json' | 'text';
+  /** Hide the secrets. The default. `false` is audited. */
+  redact?: boolean;
 }
 
 /** `runner.export` result. */
 export interface Exported {
   text: string;
+  /** Whether the secrets in it are placeholders. */
+  redacted: boolean;
+  /** How many different values there are to hide, hidden or not. */
+  hidden: number;
 }
 
 /** `runner.delete` params. */
@@ -310,7 +333,7 @@ export interface Removed {
 /**
  * - `runner.run` {@link RunnerRunParams} → {@link Started}. The run is refused
  *   up front, with nothing sent, if any command is not read-only on any
- *   target's device type.
+ *   target's device type, or if one holds a `<secret:N>` or `<hidden>`.
  * - `runner.runs` {@link RunnerRunsParams} → {@link Run}[] (newest first)
  * - `runner.get` {@link RunnerGetParams} → {@link RunDetail}
  * - `runner.compare` {@link CompareParams} → {@link Comparison}
@@ -560,7 +583,7 @@ export interface PlaybookRunParams extends Selector {
  * - `playbooks.validate` `{yaml}` → {@link PlaybookValidation}
  * - `playbooks.run` {@link PlaybookRunParams} → {@link Started}
  * - `playbooks.runs` `{limit?}` → {@link Run}[]
- * - `playbooks.run_get` `{run_id}` → {@link RunDetail}
+ * - `playbooks.run_get` `{run_id, redact?}` → {@link RunDetail}
  */
 export type PlaybookMethods = never;
 

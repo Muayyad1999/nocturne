@@ -20,7 +20,6 @@
 
 import { ChevronDown, Equal, Search, Server, SplitSquareHorizontal } from 'lucide-react';
 import { useState } from 'react';
-import { useRpc } from '@/api/hooks';
 import type { Comparison, CompareGroup, DeviceState, DiffLine, Run } from '@/api/types/automation';
 import { Badge } from '@/design/Badge';
 import { CodeBlock } from '@/design/CodeBlock';
@@ -33,29 +32,34 @@ import { Skeleton } from '@/design/Skeleton';
 import { StatusPill } from '@/design/StatusPill';
 import { Switch } from '@/design/Switch';
 import { formatCount, plural } from '@/lib/format';
+import { RedactedLine } from '@/pages/config/Redacted';
 import styles from './Automation.module.css';
 import { comparableCommands, diffSummary, headline, interestingLines } from './comparison';
+import { useStored } from './data';
 import { given } from './given';
+import { marked } from './Secrets';
 import { stateWords } from './vocab';
 
 export interface CompareViewProps {
   run: Run;
   /** Lab device ids, so a simulated device carries its pill here too. */
   labDevices: ReadonlySet<string>;
+  /** Show the answers as the devices wrote them, secrets and all. */
+  inClear: boolean;
 }
 
-export function CompareView({ run, labDevices }: CompareViewProps) {
+export function CompareView({ run, labDevices, inClear }: CompareViewProps) {
   const commands = comparableCommands(run.commands);
   const [command, setCommand] = useState(commands[0] ?? '');
   const [whole, setWhole] = useState(false);
   const chosen = commands.includes(command) ? command : (commands[0] ?? '');
 
-  const comparison = useRpc<Comparison>(
+  // The results are written when the run ends, so a comparison asked for
+  // while it was still going is worked out again when they land.
+  const comparison = useStored<Comparison>(
     'runner.compare',
     { run_id: run.id, command: chosen },
-    // The results are written when the run ends, so a comparison asked for
-    // while it was still going has to be worked out again when they land.
-    { enabled: chosen !== '', invalidateOn: ['automation.runs.changed'] },
+    { enabled: chosen !== '', inClear },
   );
 
   if (commands.length === 0) {
@@ -207,6 +211,7 @@ function Group({
                 : 'the answer everything else is compared against — open it to read it'
               : diffSummary(group.diff)}
           </span>
+          {group.hidden_differs && <Badge tone="maint">A hidden value is different</Badge>}
         </button>
       </div>
 
@@ -222,9 +227,20 @@ function Group({
       {open && (
         <div className={styles.groupBody}>
           {majority ? (
-            <CodeBlock title={`${command} — as ${plural(group.devices.length, 'device')} answered it`} code={group.output} maxHeight={320} />
+            <CodeBlock
+              title={`${command} — as ${plural(group.devices.length, 'device')} answered it`}
+              code={group.output}
+              draw={marked}
+              maxHeight={320}
+            />
           ) : (
             <>
+              {group.hidden_differs && (
+                <p className={styles.hint}>
+                  At least one line is the same on both sides except for a password, key or community. Two markers with
+                  different numbers are two different values; neither is shown.
+                </p>
+              )}
               <Diff lines={shown} />
               {!whole && hidden > 0 && (
                 <p className={styles.hint}>
@@ -234,7 +250,7 @@ function Group({
               )}
               <details className={styles.full}>
                 <summary>What this group printed, in full</summary>
-                <CodeBlock code={group.output} maxHeight={320} />
+                <CodeBlock code={group.output} draw={marked} maxHeight={320} />
               </details>
             </>
           )}
@@ -268,7 +284,7 @@ function Diff({ lines }: { lines: readonly DiffLine[] }) {
             <span aria-hidden="true">{SIGN[line.op]}</span>
             <span className="visually-hidden">{SPOKEN[line.op]}</span>
           </span>
-          <code>{line.text === '' ? '\u00a0' : line.text}</code>
+          <code>{line.text === '' ? '\u00a0' : <RedactedLine line={line.text} />}</code>
         </li>
       ))}
     </ul>
@@ -301,7 +317,7 @@ function Missing({ comparison }: { comparison: Comparison }) {
               {devices.map((device) => (
                 <li key={device.device_id}>
                   <strong>{device.name}</strong>
-                  {given(device.reason) && <span className={styles.reason}> — {device.reason}</span>}
+                  {given(device.reason) && <span className={styles.reason}> — <RedactedLine line={device.reason} /></span>}
                 </li>
               ))}
             </ul>

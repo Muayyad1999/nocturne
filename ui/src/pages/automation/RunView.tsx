@@ -53,15 +53,20 @@ import { TimeAgo } from '@/design/TimeAgo';
 import { download } from '@/lib/download';
 import { formatCount, plural } from '@/lib/format';
 import { formatTimestamp } from '@/lib/time';
+import { RedactedLine } from '@/pages/config/Redacted';
 import styles from './Automation.module.css';
 import { CaveatLine } from './Caveat';
 import { CompareView } from './Compare';
-import { useDevices, useLabDevices, useRun } from './data';
+import { useDevices, useLabDevices, useRun, useStored } from './data';
 import { given } from './given';
 import { RunDevices } from './RunDevices';
 import { SentCommands, Tally } from './RunTab';
+import { askToExportSecrets, askToShowAnswers, canBeSent, marked, SecretsNote } from './Secrets';
 import { generalLines, liveDevices } from './useRun';
 import { describeRun, kindLabel, originLabel, runElapsed } from './vocab';
+
+type Format = NonNullable<ExportParams['format']>;
+const FORMATS: readonly Format[] = ['text', 'csv', 'json'];
 
 export interface RunViewProps {
   runId: string;
@@ -74,10 +79,12 @@ const TABS: readonly TabItem[] = [
 ];
 
 export function RunView({ runId }: RunViewProps) {
-  const detail = useRun(runId);
+  // Chosen for this run and forgotten with it: the next one opens hidden.
+  const [inClear, setInClear] = useState(false);
+  const detail = useRun(runId, inClear);
   const labDevices = useLabDevices();
   const [tab, setTab] = useState('compare');
-  const [exported, setExported] = useState<{ format: string; text: string } | null>(null);
+  const [exported, setExported] = useState<(Exported & { format: Format }) | null>(null);
   const navigate = useNavigate();
 
   const exportRun = useRpcMutation<Exported, ExportParams>('runner.export');
@@ -101,7 +108,13 @@ export function RunView({ runId }: RunViewProps) {
     );
   }
 
-  const { run, results } = detail.data;
+  const { run, results, redacted, hidden } = detail.data;
+  const sendable = canBeSent(run.commands);
+  const exportAs = (format: Format, redact: boolean) =>
+    exportRun.mutate(
+      { run_id: run.id, format, redact },
+      { onSuccess: (result) => setExported({ ...result, format }) },
+    );
   const outcome = describeRun(run);
   const running = !given(run.finished_at);
 
@@ -110,7 +123,9 @@ export function RunView({ runId }: RunViewProps) {
       <section className={styles.runHead} aria-label="This run">
         <div className={styles.runHeadTop}>
           <StatusPill tone={outcome.tone}>{outcome.title}</StatusPill>
-          <h2 className={styles.runName}>{run.name}</h2>
+          <h2 className={styles.runName}>
+            <RedactedLine line={run.name} />
+          </h2>
           <Badge variant="outline">{kindLabel(run.kind)}</Badge>
           {run.dry_run && <Badge tone="info">Dry run — nothing was sent</Badge>}
           <span className={styles.spacer} />
@@ -136,23 +151,22 @@ export function RunView({ runId }: RunViewProps) {
               <DropdownMenu
                 aria-label="Export this run"
                 trigger={<Button icon={Download}>Export…</Button>}
-                items={(['text', 'csv', 'json'] as const).map((format) => ({
+                items={FORMATS.map((format) => ({
                   label: `as ${format.toUpperCase()}`,
-                  onSelect: () =>
-                    exportRun.mutate(
-                      { run_id: run.id, format },
-                      { onSuccess: (result) => setExported({ format, text: result.text }) },
-                    ),
+                  // Hidden whatever the screen shows: a file goes further.
+                  onSelect: () => exportAs(format, true),
                 }))}
               />
               <Button
                 icon={Play}
                 loading={again.isPending}
-                disabled={run.kind !== 'commands' || results.length === 0}
+                disabled={run.kind !== 'commands' || results.length === 0 || !sendable}
                 title={
-                  run.kind === 'commands'
-                    ? 'Send the same commands to the same devices again'
-                    : 'Only a command run can be repeated from here'
+                  run.kind !== 'commands'
+                    ? 'Only a command run can be repeated from here'
+                    : sendable
+                      ? 'Send the same commands to the same devices again'
+                      : 'One of its commands has a password, key or community in it that is hidden. Show the secrets to send it again.'
                 }
                 onClick={async () => {
                   const ok = await confirm({
@@ -166,7 +180,9 @@ export function RunView({ runId }: RunViewProps) {
                     {
                       device_ids: results.map((result) => result.device_id),
                       commands: run.commands,
-                      name: run.name,
+                      // A name with something hidden in it is its commands': the
+                      // backend makes the same one again.
+                      ...(canBeSent([run.name]) ? { name: run.name } : {}),
                     },
                     {
                       onSuccess: (result) => {
@@ -244,6 +260,16 @@ export function RunView({ runId }: RunViewProps) {
         )}
       </section>
 
+      <SecretsNote
+        redacted={redacted}
+        hidden={hidden}
+        busy={inClear === redacted}
+        onToggle={async () => {
+          if (inClear) setInClear(false);
+          else if (await askToShowAnswers()) setInClear(true);
+        }}
+      />
+
       {running && <Live run={detail.data} />}
       <SentCommands commands={run.commands} />
 
@@ -251,9 +277,9 @@ export function RunView({ runId }: RunViewProps) {
         <>
           <Tabs id="run" aria-label="This run" tabs={TABS} value={tab} onChange={setTab} />
           <TabPanel tabs="run" value={tab}>
-            {tab === 'compare' && <CompareView run={run} labDevices={labDevices} />}
+            {tab === 'compare' && <CompareView run={run} labDevices={labDevices} inClear={inClear} />}
             {tab === 'devices' && <RunDevices run={run} results={results} labDevices={labDevices} />}
-            {tab === 'search' && <SearchOutput runId={run.id} />}
+            {tab === 'search' && <SearchOutput runId={run.id} inClear={inClear} />}
           </TabPanel>
         </>
       )}
@@ -273,7 +299,10 @@ export function RunView({ runId }: RunViewProps) {
                 icon={Download}
                 // `download` says what became of it, a failure included.
                 onClick={() =>
-                  download(`${run.name || 'run'}.${exported.format === 'text' ? 'txt' : exported.format}`, exported.text)
+                  download(
+                    `${run.name || 'run'}${exported.redacted ? '' : ' with secrets'}.${exported.format === 'text' ? 'txt' : exported.format}`,
+                    exported.text,
+                  )
                 }
               >
                 Save to a file
@@ -284,7 +313,18 @@ export function RunView({ runId }: RunViewProps) {
             </>
           }
         >
-          <CodeBlock code={exported.text} maxHeight={420} />
+          <div className={styles.stack}>
+            <SecretsNote
+              redacted={exported.redacted}
+              hidden={exported.hidden}
+              busy={exportRun.isPending}
+              onToggle={async () => {
+                if (!exported.redacted) exportAs(exported.format, true);
+                else if (await askToExportSecrets()) exportAs(exported.format, false);
+              }}
+            />
+            <CodeBlock code={exported.text} draw={marked} maxHeight={420} />
+          </div>
         </Dialog>
       )}
     </div>
@@ -361,22 +401,19 @@ function Live({ run: detail }: { run: RunDetail }) {
 // ------------------------------------------------------------------ search
 
 /** Every line of this run's output that matches, with the device it came from. */
-function SearchOutput({ runId }: { runId: string }) {
+function SearchOutput({ runId, inClear }: { runId: string; inClear: boolean }) {
   const [query, setQuery] = useState('');
   const [regex, setRegex] = useState(false);
   const [asked, setAsked] = useState<{ query: string; regex: boolean } | null>(null);
 
-  const matches = useRpc<SearchMatch[]>(
-    'runner.search',
-    asked === null ? undefined : ({ run_id: runId, query: asked.query, regex: asked.regex } satisfies SearchParams),
-    { enabled: asked !== null },
-  );
+  const params: SearchParams = { run_id: runId, query: asked?.query ?? '', regex: asked?.regex ?? false };
+  const matches = useStored<SearchMatch[]>('runner.search', { ...params }, { enabled: asked !== null, inClear });
 
   const columns: TableColumn<SearchMatch>[] = [
     { id: 'device', header: 'Device', width: 180, required: true, sortValue: (match) => match.name, cell: (match) => match.name },
-    { id: 'command', header: 'Command', width: 180, mono: true, sortValue: (match) => match.command, cell: (match) => match.command },
+    { id: 'command', header: 'Command', width: 180, mono: true, sortValue: (match) => match.command, cell: (match) => <RedactedLine line={match.command} /> },
     { id: 'line_no', header: 'Line', width: 70, align: 'right', sortValue: (match) => match.line_no, cell: (match) => match.line_no },
-    { id: 'line', header: 'What it says', mono: true, cell: (match) => <span title={match.line}>{match.line}</span> },
+    { id: 'line', header: 'What it says', mono: true, cell: (match) => <span title={match.line}><RedactedLine line={match.line} /></span> },
   ];
 
   return (
@@ -420,12 +457,13 @@ function SearchOutput({ runId }: { runId: string }) {
           }
         />
       )}
-      {asked === null && (
-        <p className={styles.hint}>
-          Searches the output already stored for this run — no device is touched. A regular expression is matched line by
-          line.
-        </p>
-      )}
+      <p className={styles.hint}>
+        Searches the output already stored for this run — no device is touched. A regular expression is matched line by
+        line.{' '}
+        {inClear
+          ? 'Passwords, keys and communities are searched too, and a search that shows one is recorded in the audit trail.'
+          : 'It is searched as it is shown: a hidden password, key or community is never found, and nothing says so when it was there.'}
+      </p>
     </div>
   );
 }

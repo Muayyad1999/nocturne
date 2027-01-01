@@ -19,12 +19,14 @@ export interface RedactedNoteProps {
   redacted: boolean;
   /** The text as it is being shown. */
   text: string;
+  /** What to say of it, where the text is not a configuration. */
+  sentence?: string;
   /** Offered only where an unredacted read makes sense (one stored version). */
   onToggle?: () => void;
   busy?: boolean;
 }
 
-export function RedactedNote({ redacted, text, onToggle, busy }: RedactedNoteProps) {
+export function RedactedNote({ redacted, text, sentence, onToggle, busy }: RedactedNoteProps) {
   const summary = summarise(text);
   const tone = redacted ? (summary.weak > 0 ? 'warn' : 'maint') : 'crit';
 
@@ -35,7 +37,7 @@ export function RedactedNote({ redacted, text, onToggle, busy }: RedactedNotePro
         <strong className={styles.lead}>
           {redacted ? 'Secrets hidden' : 'Secrets shown'}
         </strong>
-        {redactionSentence(redacted, summary)}
+        {sentence ?? redactionSentence(redacted, summary)}
       </p>
       {onToggle && (
         <Button

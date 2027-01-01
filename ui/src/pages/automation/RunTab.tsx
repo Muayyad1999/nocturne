@@ -31,11 +31,13 @@ import { Switch } from '@/design/Switch';
 import { Table, type TableColumn } from '@/design/Table';
 import { TimeAgo } from '@/design/TimeAgo';
 import { formatCount, formatDuration, plural } from '@/lib/format';
+import { RedactedLine } from '@/pages/config/Redacted';
 import styles from './Automation.module.css';
 import { CodeEditor } from './CodeEditor';
 import { useRuns } from './data';
 import { DeviceSelect } from './DeviceSelect';
 import { given } from './given';
+import { marked } from './Secrets';
 import { EMPTY_SELECTION, toSelector, type SelectionDraft } from './selector';
 import { TaskDrawer } from './TaskDrawer';
 import { useRunJob } from './useRun';
@@ -198,7 +200,7 @@ export function RunHistory({ onOpenRun, taskId }: { onOpenRun: (runId: string) =
       cell: (entry) => (
         <span className={styles.cell}>
           <span className={styles.cellText} title={entry.name}>
-            {entry.name}
+            <RedactedLine line={entry.name} />
           </span>
           {entry.kind !== 'commands' && <Badge variant="outline">{kindLabel(entry.kind)}</Badge>}
           {entry.dry_run && (
@@ -344,6 +346,7 @@ export function SentCommands({ commands }: { commands: readonly string[] }) {
     <CodeBlock
       title={`${plural(commands.length, 'command')} sent, in this order`}
       code={commands.join('\n')}
+      draw={marked}
       lineNumbers
     />
   );

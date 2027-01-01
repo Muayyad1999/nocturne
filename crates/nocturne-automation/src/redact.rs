@@ -543,7 +543,13 @@ impl Spoken {
 
     fn line(&mut self, line: &str) -> String {
         if let Some(gone_by) = self.in_key {
-            self.in_key = (!ends_key(line) && gone_by < Self::KEY_LINES).then_some(gone_by + 1);
+            let ends = ends_key(line);
+            self.in_key = (!ends && gone_by < Self::KEY_LINES).then_some(gone_by + 1);
+            // The last line stays, so that whoever reads the kept lines again
+            // finds the end of the key as well as its beginning.
+            if ends && line.trim_start().starts_with("-----END") {
+                return line.to_string();
+            }
             return HIDDEN.to_string();
         }
         let redactor = &self.hidden.redactor;
@@ -569,7 +575,12 @@ impl Spoken {
             }
         }
         if begins_key(line) && !ends_key(line) {
+            // What follows the key is read afresh: below its first line alone
+            // everything would pass for more of the key.
             self.in_key = Some(1);
+            self.above.clear();
+            self.above_bytes = 0;
+            return without_numbers(&said);
         }
         self.above_bytes += line.len() + 1;
         self.above.push_back(line.to_string());
@@ -606,4 +617,126 @@ pub fn job(app: &App, mut job: Job) -> Job {
         }
     }
     job
+}
+
+#[cfg(test)]
+#[path = "../../nocturne-ai/tests/secrets/mod.rs"]
+mod secrets;
+
+#[cfg(test)]
+mod tests {
+    use super::secrets::{
+        PLACES, Place, Wanted, corpus, hides_what_routeros_prints, hold, hold_together,
+        leaves_ordinary_lines,
+    };
+    use super::*;
+    use crate::model::CommandResult;
+    use pretty_assertions::assert_eq;
+
+    fn app() -> App {
+        let mut builder = nocturne_app::testing::builder();
+        builder.state(Rules::default());
+        builder.build()
+    }
+
+    fn answer(output: &str) -> DeviceResult {
+        DeviceResult {
+            outputs: vec![CommandResult {
+                command: "show running-config".into(),
+                output: output.into(),
+                ..CommandResult::default()
+            }],
+            ..DeviceResult::default()
+        }
+    }
+
+    fn as_shown(hidden: &Hidden, output: &str) -> String {
+        let mut results = [answer(output)];
+        hidden.results(&mut results);
+        std::mem::take(&mut results[0].outputs[0].output)
+    }
+
+    #[test]
+    fn what_a_device_of_any_maker_answered_is_shown_without_its_secrets_and_whole_otherwise() {
+        let app = app();
+        let hidden = Hidden::everywhere(&app);
+        hold_together("an output", &corpus(), PLACES, |text| {
+            as_shown(&hidden, text)
+        });
+        leaves_ordinary_lines("an output", |text| as_shown(&hidden, text));
+        hides_what_routeros_prints("an output", |text| as_shown(&hidden, text));
+    }
+
+    #[test]
+    fn a_line_written_down_as_it_comes_holds_no_value_of_any_maker() {
+        let app = app();
+        // Each line by itself, and only the line before it known: what a
+        // program prints cannot be read to its end first.
+        let places = [Place::Middle, Place::Log, Place::Alone];
+        hold("a stream", &corpus(), &places, Wanted::NoValue, |text| {
+            let mut spoken = Spoken::new(&app);
+            let lines: Vec<String> = text.lines().map(|line| spoken.next(line)).collect();
+            lines.join("\n")
+        });
+    }
+
+    #[test]
+    fn the_rules_are_compiled_once_and_again_when_a_device_type_is_added() {
+        let app = app();
+        let text = "squeak Wh1skers\n";
+        assert_eq!(as_shown(&Hidden::everywhere(&app), text), text);
+        let yaml = "id: cat\nname: Cat\nvendor: Test\nos: Cat\n\
+                    cli:\n  prompt: '^cat# '\n\
+                    config:\n  running: 'show run'\n  secrets: ['squeak (?P<secret>\\S+)']\n";
+        profiles::save(&app, yaml).expect("the device type loads");
+        assert_eq!(
+            as_shown(&Hidden::everywhere(&app), text),
+            "squeak <secret:1>\n"
+        );
+    }
+
+    #[test]
+    fn a_value_known_from_an_answer_is_hidden_where_nothing_says_what_it_is() {
+        let app = app();
+        let hidden = Hidden::everywhere(&app);
+        let mut result = answer(
+            "snmp-server community Cedar-Fallow-88 RO\n\
+             snmp-server community public RO\n\
+             line con 0\n password 2024\n password walnut\n\
+             walk by Cedar-Fallow-88 at 10:00\nvlan 2024 walnut\n",
+        );
+        result.error = Some("no answer to walnut in 2024 (public)".into());
+        result.outputs[0].parsed = Some(vec![json!({
+            "NAME": "walnut", "VLAN": "2024", "TYPE": "public", "PASSWORD": "abc",
+            "LINE": "password Cedar-Fallow-88", "KEY": "off",
+        })]);
+        hidden.results(std::slice::from_mut(&mut result));
+        let shown = &result.outputs[0];
+        // What is told from every other word is hidden in all of the answer, an
+        // ordinary word only where something says that it is a password.
+        assert!(shown.output.contains("walk by <secret:1> at 10:00\n"));
+        assert!(shown.output.ends_with("vlan 2024 walnut\n"));
+        assert_eq!(
+            result.error.as_deref(),
+            Some("no answer to <secret:4> in 2024 (public)")
+        );
+        assert_eq!(
+            shown.parsed.as_ref().expect("its rows")[0],
+            json!({
+                "NAME": "<secret:4>", "VLAN": "2024", "TYPE": "public", "PASSWORD": "<hidden>",
+                "LINE": "password <secret:1>", "KEY": "off",
+            })
+        );
+    }
+
+    #[test]
+    fn a_key_whose_end_never_comes_does_not_hide_the_rest_of_the_log() {
+        let app = app();
+        let mut spoken = Spoken::new(&app);
+        spoken.next("-----BEGIN RSA PRIVATE KEY-----");
+        for _ in 0..Spoken::KEY_LINES {
+            assert_eq!(spoken.next("MIIEpAIBAAKCAQEAyf0xQ3mY7pZrT4"), HIDDEN);
+        }
+        assert_eq!(spoken.next("PLAY RECAP"), "PLAY RECAP");
+    }
 }

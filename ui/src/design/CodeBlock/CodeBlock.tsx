@@ -1,5 +1,5 @@
 import { Check, Copy } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { copyText } from '@/lib/clipboard';
 import { cx } from '@/lib/cx';
 import { splitLines } from '@/lib/diff';
@@ -24,6 +24,11 @@ export interface CodeBlockProps {
   wrap?: boolean;
   /** Caps the height (a number is pixels); the block then scrolls inside. */
   maxHeight?: number | string;
+  /**
+   * How a piece of the text is drawn, to mark something in it. It has to read
+   * as the text does: what is copied is always `code`.
+   */
+  draw?: (text: string) => ReactNode;
   className?: string;
 }
 
@@ -38,6 +43,7 @@ export function CodeBlock({
   copyable = true,
   wrap = false,
   maxHeight,
+  draw = (text) => text,
   className,
 }: CodeBlockProps) {
   const [copied, setCopied] = useState(false);
@@ -85,13 +91,13 @@ export function CodeBlock({
                 <span className={styles.number} style={gutter} aria-hidden="true">
                   {index + firstLine}
                 </span>
-                <span className={styles.text}>{line}</span>
+                <span className={styles.text}>{draw(line)}</span>
                 {'\n'}
               </span>
             ))}
           </code>
         ) : (
-          <code>{code}</code>
+          <code>{draw(code)}</code>
         )}
       </pre>
       <span className="visually-hidden" role="status">

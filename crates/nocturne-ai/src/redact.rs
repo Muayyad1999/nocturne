@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 use serde::{Deserialize, Serialize};
@@ -105,7 +105,7 @@ pub struct Restored {
 /// almost none has a secret in it. Sixty rules each reading every row took
 /// longer than all the rest; asked together they read it once. In a long
 /// text some of them always find something, and asking first saves nothing.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Extra {
     rules: Vec<Regex>,
     together: OnceLock<Option<RegexSet>>,
@@ -138,7 +138,7 @@ impl Extra {
 }
 
 pub struct Redactor {
-    extra: Extra,
+    extra: Arc<Extra>,
     table: Mutex<Table>,
 }
 
@@ -151,7 +151,7 @@ impl Default for Redactor {
 impl Redactor {
     pub fn new() -> Redactor {
         Redactor {
-            extra: Extra::default(),
+            extra: Arc::default(),
             table: Mutex::new(Table::default()),
         }
     }
@@ -165,10 +165,10 @@ impl Redactor {
             .map(|pattern| per_line(pattern.as_ref()))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Redactor {
-            extra: Extra {
+            extra: Arc::new(Extra {
                 rules: extra,
                 together: OnceLock::new(),
-            },
+            }),
             table: Mutex::new(Table::default()),
         })
     }

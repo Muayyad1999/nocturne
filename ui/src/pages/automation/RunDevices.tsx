@@ -18,8 +18,10 @@ import { Icon } from '@/design/Icon';
 import { StatusPill } from '@/design/StatusPill';
 import { Table, type TableColumn } from '@/design/Table';
 import { formatCount, formatDuration, plural } from '@/lib/format';
+import { RedactedLine } from '@/pages/config/Redacted';
 import styles from './Automation.module.css';
 import { given } from './given';
+import { marked } from './Secrets';
 import { STATE_ORDER, stateWords } from './vocab';
 
 export interface RunDevicesProps {
@@ -130,12 +132,13 @@ function DeviceRow({ device, lab }: { device: DeviceResult; lab: boolean }) {
 
       {given(device.error) && (
         <p className={styles.deviceError}>
-          <strong>{device.state === 'unreached' ? 'Never reached:' : 'The device said:'}</strong> {device.error}
+          <strong>{device.state === 'unreached' ? 'Never reached:' : 'The device said:'}</strong>{' '}
+          <RedactedLine line={device.error} />
         </p>
       )}
       {given(device.reason) && (
         <p className={styles.deviceReason}>
-          <strong>Why:</strong> {device.reason}
+          <strong>Why:</strong> <RedactedLine line={device.reason} />
         </p>
       )}
 
@@ -159,8 +162,12 @@ function Step({ step }: { step: StepResult }) {
     <section className={styles.step}>
       <header className={styles.stepHead}>
         <StatusPill tone={tone}>{step.state === 'ok' ? 'Done' : step.state === 'failed' ? 'Failed' : 'Skipped'}</StatusPill>
-        <strong>{step.name}</strong>
-        <span className={styles.hint}>{step.detail}</span>
+        <strong>
+          <RedactedLine line={step.name} />
+        </strong>
+        <span className={styles.hint}>
+          <RedactedLine line={step.detail} />
+        </span>
       </header>
       {step.outputs.map((output, index) => (
         <Output key={`${index}-${output.command}`} output={output} />
@@ -176,7 +183,9 @@ function Output({ output }: { output: CommandResult }) {
   return (
     <div className={styles.output}>
       <div className={styles.outputHead}>
-        <code className={styles.sent}>{output.command}</code>
+        <code className={styles.sent}>
+          <RedactedLine line={output.command} />
+        </code>
         <span className={styles.spacer} />
         {output.truncated && (
           <Badge tone="warn" title="The output was longer than the cap in Settings → Automation; the marker saying how much was dropped is in the text itself">
@@ -192,13 +201,13 @@ function Output({ output }: { output: CommandResult }) {
       </div>
       {given(output.error) && (
         <p className={styles.deviceError}>
-          <strong>Rejected:</strong> {output.error}
+          <strong>Rejected:</strong> <RedactedLine line={output.error} />
         </p>
       )}
       {parsed && given(rows) ? (
         <ParsedTable rows={rows} command={output.command} />
       ) : (
-        output.output !== '' && <CodeBlock code={output.output} maxHeight={320} />
+        output.output !== '' && <CodeBlock code={output.output} draw={marked} maxHeight={320} />
       )}
     </div>
   );
@@ -214,7 +223,7 @@ function ParsedTable({ rows, command }: { rows: readonly Record<string, string |
     sortValue: (row) => String(row[key] ?? ''),
     cell: (row) => {
       const value = row[key];
-      return Array.isArray(value) ? value.join(', ') : (value ?? '');
+      return <RedactedLine line={Array.isArray(value) ? value.join(', ') : (value ?? '')} />;
     },
   }));
   return (

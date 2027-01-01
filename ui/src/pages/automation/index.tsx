@@ -293,7 +293,7 @@ function Automation() {
  * report arrives even if the person has moved to another tab meanwhile.
  */
 function Reporter({ runId, onReported }: { runId: string; onReported: () => void }) {
-  const detail = useRun(runId);
+  const detail = useRun(runId, false);
   const done = useRef(false);
   const run = detail.data?.run;
 

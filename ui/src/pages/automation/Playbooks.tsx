@@ -38,6 +38,7 @@ import { Table, type TableColumn } from '@/design/Table';
 import { Textarea } from '@/design/Textarea';
 import { TimeAgo } from '@/design/TimeAgo';
 import { plural } from '@/lib/format';
+import { RedactedLine } from '@/pages/config/Redacted';
 import styles from './Automation.module.css';
 import { CodeEditor } from './CodeEditor';
 import { usePlaybooks } from './data';
@@ -333,7 +334,9 @@ function PlaybookRuns({ onOpenRun }: { onOpenRun: (runId: string) => void }) {
       required: true,
       cell: (run) => (
         <span className={styles.cell}>
-          <span className={styles.cellText}>{run.name}</span>
+          <span className={styles.cellText}>
+            <RedactedLine line={run.name} />
+          </span>
           {run.dry_run && <Badge tone="info">Dry run</Badge>}
           {run.change_ids.length > 0 && (
             <Badge tone="accent" title="Drafted by this run; nothing has been applied">

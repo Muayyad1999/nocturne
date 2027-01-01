@@ -8,6 +8,9 @@
  * publishes `schedules.fired` / `triggers.fired`.
  */
 
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { rpc } from '@/api/client';
+import type { RpcError } from '@/api/errors';
 import { useRpc } from '@/api/hooks';
 import type {
   AnsibleStatus,
@@ -52,25 +55,41 @@ export function useRuns(limit = 50) {
   return useRpc<Run[]>('runner.runs', { limit }, { invalidateOn: ['automation.runs.changed'] });
 }
 
-export function useRun(runId: string | null) {
-  return useRpc<RunDetail>(
-    'runner.get',
-    { run_id: runId },
-    { enabled: runId !== null, invalidateOn: ['automation.runs.changed'] },
-  );
+/**
+ * A read of what a run stored, with its secrets hidden or, `inClear`, as the
+ * devices wrote it.
+ *
+ * Each read in clear is an entry of the audit trail, so it is made once for
+ * one look: not again because the window was focused or some other run ended.
+ * A run that is over does not change. Nor is it kept: the text leaves memory
+ * with the view that showed it.
+ */
+export function useStored<T>(
+  method: string,
+  params: Record<string, unknown>,
+  { inClear, enabled = true }: { inClear: boolean; enabled?: boolean },
+): UseQueryResult<T, RpcError> {
+  const hidden = useRpc<T>(method, params, {
+    enabled: enabled && !inClear,
+    invalidateOn: ['automation.runs.changed'],
+  });
+  const asked = { ...params, redact: false };
+  const clear = useQuery<T, RpcError>({
+    // Another key while it is not wanted: a query that is still watched is kept.
+    queryKey: inClear ? ['in-clear', method, asked] : ['in-clear'],
+    queryFn: () => rpc<T>(method, asked),
+    enabled: enabled && inClear,
+    staleTime: 'static',
+    gcTime: 0,
+  });
+  // While it is being read, what is on screen stays: whoever opened a device
+  // or searched for something keeps their place.
+  const waiting = clear.data === undefined && clear.error === null && hidden.data !== undefined;
+  return inClear && !waiting ? clear : hidden;
 }
 
-/**
- * One playbook run. `playbooks.run_get` answers the same `RunDetail` as
- * `runner.get`; a playbook run is read through its own feature's method so a
- * build that gains or loses one of the two still works.
- */
-export function usePlaybookRun(runId: string | null) {
-  return useRpc<RunDetail>(
-    'playbooks.run_get',
-    { run_id: runId },
-    { enabled: runId !== null, invalidateOn: ['automation.runs.changed'] },
-  );
+export function useRun(runId: string, inClear: boolean) {
+  return useStored<RunDetail>('runner.get', { run_id: runId }, { inClear });
 }
 
 export function useTasks() {

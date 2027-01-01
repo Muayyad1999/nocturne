@@ -21,14 +21,14 @@ export const useReveal = create<RevealState>(() => ({ allowed: false }));
 
 /**
  * Asks for permission if it has not been given in this session. Resolves
- * true when secrets may be shown.
+ * true when secrets may be shown. `of` names what they are in, when that is
+ * not a stored configuration.
  */
-export async function askToReveal(): Promise<boolean> {
+export async function askToReveal(of?: { title: string; record: string }): Promise<boolean> {
   if (useReveal.getState().allowed) return true;
   const ok = await confirm({
-    title: 'Show the secrets in this configuration?',
-    description:
-      'The passwords, keys and community strings will be shown as the device stores them. Nocturne records every unredacted view in the audit trail, with the configuration it was. You will be asked once per session.',
+    title: of?.title ?? 'Show the secrets in this configuration?',
+    description: `The passwords, keys and community strings will be shown as the device stores them. Nocturne records every unredacted view in the audit trail, with ${of?.record ?? 'the configuration it was'}. You will be asked once per session.`,
     confirmLabel: 'Show secrets',
   });
   if (ok) useReveal.setState({ allowed: true });

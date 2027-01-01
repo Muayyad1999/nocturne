@@ -6,6 +6,7 @@ const group = (names: string[], diff: DiffLine[] = []): CompareGroup => ({
   devices: names.map((name) => ({ device_id: name, name })),
   output: 'output',
   diff,
+  hidden_differs: false,
 });
 
 const comparison = (over: Partial<Comparison> = {}): Comparison => ({
@@ -14,6 +15,7 @@ const comparison = (over: Partial<Comparison> = {}): Comparison => ({
   missing: [],
   groups: [group(['a', 'b', 'c'])],
   ignored_patterns: ['(?i)uptime is'],
+  redacted: true,
   ...over,
 });
 
