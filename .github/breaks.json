@@ -1,0 +1,107 @@
+[
+ {
+  "name": "the assistant's list forgets a method",
+  "file": "crates/nocturne-assistant/src/tools/boundary.rs",
+  "old": "            \"radio.history\",\n",
+  "new": "",
+  "test": "cargo test -p nocturne-suite --test radio -- nothing_about_a_radio"
+ },
+ {
+  "name": "a gap is told of devices that are never asked",
+  "file": "crates/nocturne-radio/src/list.rs",
+  "old": "Err(_) if covered.iter().all(|it| it.state == ReadState::Unsupported) => {}",
+  "new": "Err(_) if covered.iter().all(|it| it.state == ReadState::Held) => {}",
+  "test": "cargo test -p nocturne-suite --test radio -- without_a_device_type"
+ },
+ {
+  "name": "a deleted lab leaves its link",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": ".filter(|link| link.ends.iter().all(|end| end.device(air).is_none()))",
+  "new": ".filter(|link| link.ends.iter().all(|end| end.device(air).is_some() && end.device(air).is_none()))",
+  "test": "cargo test -p nocturne-suite --test radio -- a_link_is_found"
+ },
+ {
+  "name": "a gap names a method",
+  "file": "crates/nocturne-radio/src/calls.rs",
+  "old": "\"does not read radios by itself\"",
+  "new": "\"has no `monitor.radio`\"",
+  "test": "cargo test -p nocturne-suite --test radio -- a_link_is_found"
+ },
+ {
+  "name": "a link nobody read is read and recorded",
+  "file": "ui/src/pages/monitoring/radio/words.ts",
+  "old": "if (state === 'observing' && neitherRead) return NEITHER_READ;",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "a state from the address hides links",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "oneOf(search.get('state'), states)",
+  "new": "oneOf(search.get('state'), STATES)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx"
+ },
+ {
+  "name": "a refused reading is offered on a link",
+  "file": "ui/src/pages/monitoring/radio/LinkPage.tsx",
+  "old": "canRead && types.any !== false && ours",
+  "new": "canRead && ours",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "the list does not say that nothing reads",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "types.any === false && links.rows.length > 0 &&",
+  "new": "types.any === false && links.rows.length > 99 &&",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx"
+ },
+ {
+  "name": "the list calls two unread ends one seen",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "row.master.read_at == null && row.slave.read_at == null",
+  "new": "false && row.slave.read_at == null",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx"
+ },
+ {
+  "name": "a pair is said to be checked",
+  "file": "ui/src/pages/monitoring/radio/PairDrawer.tsx",
+  "old": "useTypesReadRadios().any !== false",
+  "new": "useTypesReadRadios().any !== null",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/PairDrawer.test.tsx"
+ },
+ {
+  "name": "not writable is news where nothing can be",
+  "file": "ui/src/pages/monitoring/radio/EndCard.tsx",
+  "old": "(end.manageable === 'read_only' && !plans)",
+  "new": "(end.manageable === 'read_only' && plans)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "the list does not follow the inventory",
+  "file": "ui/src/pages/monitoring/radio/data.ts",
+  "old": "'devices.changed', 'profiles.changed'], anyEvent",
+  "new": "'profiles.changed'], anyEvent",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx"
+ },
+ {
+  "name": "a refresh that worked for none succeeded",
+  "file": "crates/nocturne-radio/src/refresh.rs",
+  "old": "device.error.is_some()",
+  "new": "device.error.is_none()",
+  "test": "cargo test -p nocturne-radio --test refresh"
+ },
+ {
+  "name": "a failed reading says only how many",
+  "file": "ui/src/pages/monitoring/radio/data.ts",
+  "old": "const why = failed?.length ? theFirst(failed) :",
+  "new": "const why = failed?.length === 99 ? theFirst(failed) :",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "the refusal names a screen that is not there",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "\"takes the radio off the air while it runs, and everything behind it; Nocturne does not do that in this version\"",
+  "new": "\"takes the radio off the air; it can only be run as a survey, from Monitoring \u2192 Radio links\"",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ }
+]
