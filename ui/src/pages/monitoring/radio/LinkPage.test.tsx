@@ -774,6 +774,16 @@ describe('a build with a part of the feature missing', () => {
     expect([...world.unknown]).toEqual([]);
   });
 
+  it('does not say how the way to a radio was worked out where nobody works one out', async () => {
+    await open();
+    expect(text(panel('Slave: TOWER-B'))).toContain('How that was worked out');
+    unmount();
+    world.methods.delete('changes.reach');
+    await open();
+    expect(text(panel('Slave: TOWER-B'))).not.toContain('How that was worked out');
+    expect(text(panel('Slave: TOWER-B'))).not.toContain('From what the devices said');
+  });
+
   it('promises no history where nothing records one', async () => {
     world.methods.delete('monitor.radio');
     world.overrides['metrics.series'] = () => [];

@@ -74,6 +74,10 @@ for (const theme of ['dark', 'light'] as const) {
       await radioType(rpc);
       await open();
       await shoot(page, theme, 'no-radio-device');
+      const found = await rpc<{ id: string }>('devices.create', { name: 'Found by a scan', address: '192.0.2.9' });
+      await open();
+      await shoot(page, theme, 'type-not-known');
+      await rpc('devices.delete', { ids: [found.id] });
       const tower = await radioConsole(rpc, 'TOWER-A', masterRows());
       const house = await radioConsole(rpc, 'HOUSE-7', slaveRows());
       consoles.push(tower, house);

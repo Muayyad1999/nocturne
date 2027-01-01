@@ -22,12 +22,18 @@ link is `observing` or `held` and nothing else.
 (`nocturne-suite`), and three things about it are true only for now:
 
 * No device type that ships collects `radio`, so every device is
-  `unsupported` and there is no link, until a person writes a type that does.
-  The page says exactly that, and offers no reading then.
+  `unsupported`, also one whose type has not been found out yet: whatever it
+  is, no type would read its radios. There is no link until a person writes a
+  type that does. The page says that it is the version of Nocturne and not the
+  radios, that nothing was sent to them, and offers no reading.
 * Nothing reads radios by itself: `monitor.radio` is not there yet. They are
   read by `radio.links.refresh`, which only a person calls, or by any
   `collect.run` that includes the two kinds, which a schedule may call. A
-  pair takes `pair_after_reads` of either.
+  pair takes `pair_after_reads` of either. Both send the commands the device
+  type lists for the two kinds and no others. A type that lists a command its
+  policy does not take for a read, as a scan is under every type that ships,
+  is refused when it is saved. A type of one's own that calls a scan a read in
+  its own policy is believed.
 * Neither a schedule, nor a trigger, nor the assistant reaches a method of
   this feature, the reads included. The suite's test holds that
   (`nocturne-suite/tests/radio.rs`).

@@ -219,7 +219,16 @@ function ReachFacts({ detail, side }: { detail: LinkDetail; side: Side }) {
   const way = detail.reach[side];
   // Blind is said of an end against one that can be surveyed: without surveys every end is.
   const canSurvey = useHasMethod('radio.survey.request') !== false;
+  // Where nobody works a way out, nothing the devices said led to it being unknown.
+  const told = useHasMethod('changes.reach') !== false;
   if (end.manageable === 'not_in_inventory') return null;
+  if (!told) {
+    return end.manageable === 'yes' ? null : (
+      <div className={styles.row}>
+        <StatusPill tone="warn">{MANAGEABLE[end.manageable]}</StatusPill>
+      </div>
+    );
+  }
   const test = way.last_test;
 
   return (

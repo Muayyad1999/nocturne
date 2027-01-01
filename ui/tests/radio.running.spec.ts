@@ -124,6 +124,7 @@ test('a device type of one’s own fills the list: read by hand, paired, and its
   await expect(main(page)).toContainText('keeps no record of the hours in which a radio was read');
   await expect(main(page)).not.toContainText('What has been shown to work');
   await expect(main(page)).not.toContainText('blind end');
+  await expect(main(page)).not.toContainText('From what the devices said');
   // The names of methods mean nothing to whoever looks at a link.
   await expect(main(page)).not.toContainText(/(radio|monitor|changes)\.[a-z]/);
   expect(errors.messages).toEqual([]);

@@ -58,7 +58,9 @@ loses the button or the panel and says so; it is never asked for what
   (`usePlansChanges` in `data.ts`, `useHasMethod` in the panels).
 * **Why there is no link is told from the device types.** With none that reads
   a radio, no device, credential or reading would help, so that is what the
-  empty list says, and it offers no reading.
+  empty list says, and it offers no reading. Nor is one offered where a type
+  can and no device is known to be of it: the engine would refuse it
+  (`anyToAsk` in `coverage.ts`).
 * **A disabled button has its reason beside it, in sight.** It takes no focus,
   so a tooltip would never reach the keyboard. Neighbours one thing stops
   share the sentence.
