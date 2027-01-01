@@ -416,6 +416,8 @@ flow alike and counted as output drops), and a service policy polices, shapes
 and queues it (*Quality of service* below). What is dropped at one point is not
 offered to the points behind it, and the return traffic answers what arrived:
 a tenth of the delivered rate, not of the offered one.
+`FlowState` says both: `current_bps` is what the flow offers in this tick, and
+`delivered_bps` what of it reaches its destination.
 
 When the last flow is removed the tick goes on until nothing shows its traffic
 any more: link rates and queue depths are zero a tick later, and the smoothed

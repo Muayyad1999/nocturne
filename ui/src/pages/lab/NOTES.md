@@ -24,6 +24,19 @@ CableDialog.tsx     cabling with the ports named by hand
 ConsoleDock.tsx     tabs of `terminal.*` sessions, xterm lent from the Terminal screen
 Reachability.tsx    `labs.probe` (path + why it died) and `labs.connectivity` (matrix)
 TablesDrawer.tsx    `labs.node.tables` as nine tabs
+PacketPanel.tsx     *Follow packets*, the right side: filters, the list, the player, one event in full
+PacketList.tsx      20,000 lines of fixed height, drawn as they are seen; follows its end or stays put
+PacketDetail.tsx    one event: the decision, the way, the layers
+PacketOverlay.tsx   the chosen event on the canvas: way, cable, device, the packet that walks
+TestPacket.tsx      *Follow packets*, the left side: `labs.trace`
+TrafficDrawer.tsx   `labs.flow.*`
+FaultsDrawer.tsx    `labs.fault.*`, and the repair that every other place uses (`useRepair`)
+Destination.tsx     a device of the lab or any address
+recorder.ts         the recording of one lab, a store beside React       (unit tested)
+packets.ts          numbers that wrap, filters, the way of a packet      (unit tested)
+player.ts           stepping, playing and their keys      (in `PacketPanel.test.tsx`)
+faults.ts           the faults a person can choose, and where they are   (unit tested)
+traffic.ts          markings by name, and the form that describes traffic (unit tested)
 model.ts            geometry, icons, lights, addresses, the sim clock   (unit tested)
 twin.ts             the steps of a twin and the words for how true a copy is (unit tested)
 suggestions.ts      the switch, the cable and the PCs the three lines speak of (unit tested)
@@ -35,8 +48,10 @@ consoles.ts         which `terminal.list` sessions belong to this lab   (unit te
 Tests: one `*.test.ts` beside each tested module,
 `ui/tests/lab.spec.ts` and `ui/tests/lab-truth.spec.ts` (against a real
 engine and the real simulator; the copies are of switches reached over SSH),
-`ui/tests/lab.shots.ts` (`pnpm shots`, 20 PNGs into `tests/shots/lab/`).
-Both Playwright files build the UI and start a real `nocturne-server`: the
+`ui/tests/lab-packets.spec.ts` (packets, traffic, faults),
+`ui/tests/lab.shots.ts` and `ui/tests/lab-packets.shots.ts` (`pnpm shots`, PNGs
+into `tests/shots/lab/` and `tests/shots/lab-packets/`).
+The Playwright files build the UI and start a real `nocturne-server`: the
 simulator is the thing being tested, so there is nothing worth mocking.
 
 ## Decisions
@@ -116,15 +131,32 @@ simulator is the thing being tested, so there is nothing worth mocking.
 * **The twin belongs to the engine.** Closing the drawer does not stop the
   job; opening it again while one runs shows that one.
 
+* **The recording is a store beside React.** Ten batches a second would render
+  the whole editor; only the list and the canvas' overlay look at it. It asks for
+  what it missed before it goes on (`seq` has no holes, so a hole is a batch this
+  page did not hear), and turning it on and off stand in line per lab, or leaving
+  and coming back could end the recording that had just begun.
+* **A way is what the lab says it is**: the events each event names as the one
+  before it. Hops are the cables on that way. Where the beginning is gone from
+  the recording the way begins later, and no number is given.
+* **A test packet is played as it goes.** It plays by itself after Send, and what
+  it plays is the filter, so the same buttons play one protocol or one device.
+* **← → and Space belong to the packets while they are followed**, also on the
+  canvas, which otherwise moves with the arrows; not in a field, on a button
+  (Space), in a console or behind a drawer.
+* **Repair is one thing** (`useRepair`): the inspector, the menu and the drawer
+  call the same, and each offers to break it again from its message.
+* **The menu of a device or a cable holds nothing that is only there.** A cable is
+  no stop for the Tab key: what can be done to one from the keyboard starts in
+  *Faults*, whose list of cables is complete.
+
 ## Not built (and why)
 
 The feature spec's lab section is larger than this slice. Left out
-deliberately, with no stub and no fake: packet capture and the
-simulation-mode event list (`labs.capture` / `labs.trace` / `labs.packets`),
-traffic flows (`labs.flow.*`), faults (`labs.fault.*`), import/export,
-duplicate, canvas notes editing, and the design page (`design.*` answers, and
-no screen calls it yet). The login of a designed lab is shown in the inspector
-by name; its password is in the vault.
+deliberately, with no stub and no fake: what a node is configured with and the
+settings of a host, import/export, duplicate, canvas notes editing, and the
+design page (`design.*` answers, and no screen calls it yet). The login of a
+designed lab is shown in the inspector by name; its password is in the vault.
 `labs.expose` is not surfaced either: it belongs next to the Terminal
 screen's "connect with your own client", not on the canvas.
 
@@ -142,6 +174,12 @@ screen's "connect with your own client", not on the canvas.
 * **A probe needs a running lab**; tables and metrics too. The backend's
   `unavailable` message says so and the screen offers Start rather than
   showing empty tables.
+* **The first packet to a neighbour nobody has asked for dies waiting for ARP**,
+  as on many real routers, and the trace says so; the second arrives.
+* **The end of a trace can be told before its last packets**: the page waits for
+  neither, and shows each when it comes.
+* **A trace, a recording and a fault end with the run**, and the numbers begin
+  again: the page drops a filter on one packet when the lab starts anew.
 * **A twin cannot be made of a lab device** (the backend refuses: "this is
   already a simulated device"), so the picker only offers real ones.
 

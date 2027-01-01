@@ -32,6 +32,7 @@ function shown(rows: CompareRow[], more: Partial<CompareTable> = {}): string {
     explained: count('explained'),
     different: count('different'),
     left_out: 0,
+    left_out_differing: 0,
     ...more,
   };
   return renderToStaticMarkup(<Side table={table} device="south-core" copy="SOUTH-CORE" />);
@@ -48,6 +49,12 @@ describe('a copy beside its device', () => {
     const html = shown([same]);
     expect(html).toContain('the same');
     expect(html).not.toContain('Compared');
+  });
+
+  it('says how many rows that differ it does not show', () => {
+    expect(shown([nameless])).not.toContain('not shown');
+    expect(shown([nameless], { left_out_differing: 1 })).toContain('1 more row differs and is not shown');
+    expect(shown([nameless], { left_out_differing: 700 })).toContain('700 more rows differ and are not shown');
   });
 
   it('compares nothing where one of the two was never read, and says which', () => {

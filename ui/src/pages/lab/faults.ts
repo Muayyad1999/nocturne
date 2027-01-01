@@ -6,6 +6,7 @@
  */
 
 import type { Fault, FaultRow, LabSnapshot, LinkView, NodeView } from '@/api/types/lab';
+import { formatCount } from '@/lib/format';
 import { nodeIndex, portLabel } from './model';
 
 export type FaultKind =
@@ -120,7 +121,7 @@ export function faultOf(draft: FaultDraft): { fault: Fault } | { field: string; 
     const text = draft.amount.trim();
     const value = Number(text);
     if (!/^\d+$/.test(text) || value < 1 || value > amount.max) {
-      return { field: amount.field, missing: `A whole number from 1 to ${amount.max.toLocaleString('en-US')}.` };
+      return { field: amount.field, missing: `A whole number from 1 to ${formatCount(amount.max)}.` };
     }
     where[amount.field] = value;
   }

@@ -201,6 +201,14 @@ export function useDemoLab(): UseMutationResult<{ id: string }, RpcError, void> 
       await invalidateMethods(queryClient, ['overview.', 'devices.', 'labs.', 'topology.']);
     },
     onError: (error) => {
+      // Somebody pressed Stop while it was loading, here or in another
+      // window: that is what was asked for, and the lab is there.
+      if (error.code === 'cancelled') {
+        toast.info('The demo network was stopped before it ran', {
+          description: 'It is in the Lab, and starts there.',
+        });
+        return;
+      }
       toast.error('The demo network could not be started', { description: error.message });
     },
   });

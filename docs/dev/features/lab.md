@@ -171,17 +171,21 @@ clock; this crate gives it a life: real-time ticking, consoles as
 | `labs.node.remove` | `{lab_id, node}` |
 | `labs.node.config` | `{lab_id, node, kind: running|startup, redact?: true}` → `{text, redacted}`; `labs.node.config_set {.., startup: text, redact?: true}` → `{text, accepted, rejected: [{line, error}], redacted}` (replaces the startup-config and reboots the node; a text holding redaction placeholders is refused before the node is touched, naming the lines). Both answers redacted unless `redact: false`, which is audited — see *Secrets* |
 | `labs.node.tables` | `{lab_id, node}` → `NodeTables`; `labs.node.metrics` → `NodeMetrics` |
-| `labs.node.compare` | `{lab_id, node}` → `{lab_id, node, of: CopyOf, device: {device_id, name}, copy: {device_id, name}, tables: [{kind: vlans\|interfaces\|routes, command, columns, device_at, copy_at, rows: [{key, device: [value] \| null, copy: [value] \| null, state: different\|explained\|same, why}], same, explained, different, left_out}]}`: a copied node beside the device it was made from, `show vlan brief`, `show ip interface brief` and `show ip route`, as each was last read; see *How true a copy is*. Refused for a node that is no copy |
+| `labs.node.compare` | `{lab_id, node}` → `{lab_id, node, of: CopyOf, device: {device_id, name}, copy: {device_id, name}, tables: [{kind: vlans\|interfaces\|routes, command, columns, device_at, copy_at, rows: [{key, device: [value] \| null, copy: [value] \| null, state: different\|explained\|same, why}], same, explained, different, left_out, left_out_differing}]}`: a copied node beside the device it was made from, `show vlan brief`, `show ip interface brief` and `show ip route`, as each was last read; see *How true a copy is*. Refused for a node that is no copy |
 | `labs.link.add` | `{lab_id, a: {node, interface?}, b: {node, interface?}, cable?}` → `LinkView` — a missing interface picks the first free one that suits the cable; refusals explain (no free port, same node, interface busy) |
 | `labs.link.remove` | `{lab_id, link}` |
 | `labs.links` | `{lab_id?}` → links of running/stored labs as `{lab_id, lab, link, a: {device_id, node, interface}, b: {..}, up, running}` (the topology feature's source of truth for lab nodes). `up` is `false` while the lab is stopped, and `null` (unknown) while it runs but is being reset: its links are still listed then, from its specification |
 | `labs.probe` | `{lab_id, from, to, kind: ping|tcp, port?}` → `ProbeResult` (instant; `to` = node name or IP) |
 | `labs.connectivity` | `{lab_id, nodes?: [..]}` → `{nodes: [..], matrix: [[{ok, reason}]], reachable_pct}` — every host/SVI to every other, the before/after check for a rehearsal |
-| `labs.capture` | `{lab_id, on}`; `labs.trace {lab_id, from, to, pdu: icmp|tcp|udp, port?}` → `{trace_id}`; `labs.packets {lab_id, after_seq?, limit?}` → `{events: [PacketEvent], next_seq}`: the events after `after_seq` (without it, every one kept), oldest first; `next_seq` is what to pass as `after_seq` next time — the last event's `seq`, or the `after_seq` asked with when nothing is newer. `seq` is the simulator's u32 and wraps after 2³² captured events; "after" is taken modulo 2³² (less than 2³¹ ahead), so capture and paging carry on across the wrap |
-| `labs.flow.add` | `{lab_id, flow: FlowSpec}` → `{flow_id}` — background traffic (moves counters, lights up utilisation). `FlowSpec` = `{name, src, dst_ip, bps, pattern?: "constant" \| {sine: {period_s}} \| {burst: {on_s, off_s}}, enabled?: true, dscp?: 0-63}`. `dscp` is the marking the traffic carries (46 = EF), which a simulated device's QoS policy classifies on (`docs/dev/spec-qos.md`); leave it out for traffic that states none, which goes out unmarked: DSCP 0, what `match dscp default` matches. It is absent from every result and from the lab document when unset — not `null`, not 0 — so documents written before it existed load and export unchanged. A value above 63 is refused, here and in `labs.import`, naming the flow |
-| `labs.flow.remove` | `{lab_id, flow_id}` |
-| `labs.flow.list` | `{lab_id}` → `[{id, flow: FlowSpec, state: {active, current_bps, delivered_octets, path: [node], reason}}]` — `current_bps` is what the flow offers; `delivered_octets` is what arrived, after whatever a policy or a full interface on the path dropped |
-| `labs.fault.inject` / `.clear` / `.list` | `Fault` as the simulator defines it (link down, packet loss, node power) |
+| `labs.capture` | `{lab_id, on}` → `{capture}`: record everything that moves; `labs.changed` (`updated`) says so to everybody when it changes, and turning it off empties the recording. Without it only what belongs to a trace is recorded |
+| `labs.trace` | `{lab_id, from, to, pdu?: icmp\|tcp\|udp, port?}` → `{trace_id}`: one packet sent on purpose, from a node to a node or an address; what it causes carries the id as `trace`. A refusal names the parameter (`details.field`) |
+| `labs.packets` | `{lab_id, after_seq?, limit?: 500 (at most 5000)}` → `{events: [PacketEvent], next_seq, capacity, forgotten, capture, traces: [{trace_id, ok, summary}]}`: the events after `after_seq` (without it, every one kept), oldest first; `next_seq` is what to pass as `after_seq` next time: the last event's `seq`, or the `after_seq` asked with when nothing is newer. `seq` is the simulator's u32 and wraps after 2³² captured events; "after" is taken modulo 2³² (less than 2³¹ ahead), so capture and paging carry on across the wrap. It is one more for each event of the lab, so a gap between two batches is one that somebody missed. `capacity` is how many are kept (`labs.capture_events`) and `forgotten` how many had to go since the recording began; `traces` is how the last fifty traces ended, for whoever missed `labs.trace_done` |
+| `labs.flow.add` | `{lab_id, flow: FlowSpec}` → `{flow_id}`: background traffic (moves counters, lights up utilisation). `FlowSpec` = `{name?, src, dst_ip, bps, pattern?: "constant" \| {sine: {period_s}} \| {burst: {on_s, off_s}}, enabled?: true, dscp?: 0-63}`. Without a name it is called after its two ends. `dscp` is the marking the traffic carries (46 = EF), which a simulated device's QoS policy classifies on (`docs/dev/spec-qos.md`); leave it out for traffic that states none, which goes out unmarked: DSCP 0, what `match dscp default` matches. It is absent from every result and from the lab document when unset (not `null`, not 0), so documents written before it existed load and export unchanged. A value above 63 is refused, here and in `labs.import`, naming the flow; so are a rate of 0, a wave or a burst of 0 seconds, a source that is no node and a destination that is no address, naming the field (`details.field`) |
+| `labs.flow.remove` | `{lab_id, flow_id}` → `{removed}`, `false` when it was not there |
+| `labs.flow.list` | `{lab_id}` → `[{id, flow: FlowSpec, state: {active, current_bps, delivered_bps, delivered_octets, path: [node], reason}}]`: `current_bps` is what the flow offers right now and `delivered_bps` what arrives of it right now, after whatever a policy, a full interface or a lossy cable on the path held back; `delivered_octets` is what arrived since it was added |
+| `labs.fault.inject` | `{lab_id, fault: Fault}` → `{fault_id, replaced}`: break something on purpose; `Fault` as the simulator defines it (`link_down`, `packet_loss`, `flapping`, `duplex_mismatch`, `interface_errors`, `high_cpu`, `power_off`, and what a practice radio can be made to do). The same thing at the same place again takes the place of the first (`replaced`): a cable loses 40 % and not 10 % and 40 %. A share of 0 or over 100 percent, or a period or a number of errors of 0, is refused and names the field |
+| `labs.fault.clear` | `{lab_id, fault_id}` or `{lab_id, all: true}` → `{cleared, count}`: repair one fault, or every one; `cleared: false` when there was nothing to repair. A device whose power was taken is switched on again |
+| `labs.fault.list` | `{lab_id}` → `[{id, fault, at, what}]`: what is broken right now, with its place and its effect in words (`the cable AS1 Gi1/0/24 – DS1 Gi1/0/3`, `40 % of what crosses it is lost`) |
 | `labs.expose` | `{lab_id, node, protocol: ssh|telnet, port?: 0, bind?: "127.0.0.1"}` → `{id, lab_id, lab, node, protocol, address, opened_at, asks_login}` — a real TCP port bridged to the node's console so PuTTY, Ansible or a monitoring tool can connect; `labs.exposed`, `labs.unexpose`. Non-loopback bind needs local access and is audited. **The port takes any user name and any password**, and says so to whoever connects (the SSH banner): it stands for the cable to the console, and the login that counts is the device's own, asked for behind it. `asks_login` says whether the device asks for one; `false` means that whoever reaches the port works on the device, `null` that it could not be asked |
 | `design.generate` | `Requirements` → `Design` (see `spec-design.md`; pure, nothing is created) |
 | `design.create_lab` | `{requirements, name?, show_login?: false}` → `LabView` — makes the lab and nothing else: starting it and checking it (`labs.start`, `labs.connectivity`) are calls of their own. Its devices get a login Nocturne makes, see *A lab that is ready to work with*; with `show_login` the answer's `login` has the `password` too, this once |
@@ -195,10 +199,41 @@ links?: [{id, up, a_light, b_light, bps_ab, bps_ba}]}` (≤ 4 per second per
 running lab while a light or a rate changes, with every cable in `links`;
 otherwise about once a second for the clock alone, without `links`; none
 while the lab is paused), `labs.packets {lab_id, events,
-next_seq}` (capture on; batched ≤ 10 per second; each event once, across
+next_seq, forgotten}` (capture on; batched ≤ 10 per second; each event once, across
 the sequence-number wrap too; `next_seq` is the last event's `seq`, what
-`labs.packets` takes as `after_seq` to carry on from the batch),
-`labs.trace_done {lab_id, trace_id, ok, summary}`.
+`labs.packets` takes as `after_seq` to carry on from the batch; `forgotten` as
+in its answer),
+`labs.trace_done {lab_id, trace_id, ok, summary}` (it can come before the last
+batch of packets of its trace).
+
+## Packets, traffic and faults on the screen
+
+**What ends with the run.** A recording, a trace and a fault belong to the run
+of the lab: stopping it ends all three, and the numbers of packets and traces
+begin again with the next start. Traffic is part of the lab and is saved with
+it. A device that a fault left without power is written into the lab as one that
+has it, so it is lit when the lab runs next; one that somebody switched off
+stays off. Switching a device on repairs the fault that took its power.
+
+**Follow packets** (`/lab/:id?mode=packets`) records while it is open and ends
+the recording when it is left. In the place of the palette stands *Send a test
+packet*, in the place of the inspector the list of events, with the filters
+(protocol, device, one packet, the test packet, only dropped) in the address. The
+list, the way drawn on the canvas and the number of hops are all the lab's own
+events and the events they name as the ones before them (`parent`); where those
+are gone, the way begins later and says so, and no number of hops is given. It
+has the buttons and the keys of a player: `←` and `→` step, Space plays; the
+packet walks along the cable it crossed, or jumps where the system asks for less
+motion. Who turns the recording off elsewhere is told on, and the list says when
+older events are gone.
+
+**Traffic** and **Faults** are drawers (`?panel=traffic`, `?panel=faults`), and
+*Break something…* is in the menu of a device and of a cable (right button, menu
+key or a long press) and in the inspector. What is broken is marked on the canvas
+and named in the inspector, each with its repair; *Repair everything* is one
+press, and can be taken back from its message. Breaking and repairing, adding and
+removing traffic are in the audit trail with the lab, the place and the fault in
+words.
 
 ## A copy of the real network
 
@@ -270,8 +305,12 @@ or `different`, and that one is worth a look before a rehearsal is trusted. So a
 learned route whose router was copied, and has the network, is `different`: the
 two do not talk to each other as the real ones do. A table that one of the two
 was never read for has no rows and compares nothing. Rows that differ come
-first; beyond a thousand, rows that are the same are left out and counted
-(`left_out`).
+first, and at most five hundred of them are handed out (a copy that took
+nothing of a device with a full table of routes differs in all of them): how
+many more differ is `left_out_differing`. Beyond a thousand rows in all, rows
+that are the same are left out and counted (`left_out`). A twin holds all its
+copies beside their devices in one go and reads each node once for it, not once
+for every other node.
 
 ## A lab that is ready to work with
 
@@ -384,7 +423,13 @@ interactive consoles on one node; typing latency (input →
 echo without waiting for a tick); `labs.probe`/`connectivity` on the demo
 campus (expected reachability from the example's own description, then
 inject a fault and see it change); capture + trace events in order with
-monotonic `seq`; syslog lines handed to `logs.ingest` (a stand-in method
+monotonic `seq`; packets, traffic and faults as their screen uses them
+(`tests/traffic.rs`): a recording that says what it has forgotten and who it is
+on for, the ends of traces for whoever came late, a fault said in words, a
+repeated one that takes the place of the first, everything repaired in one go
+and nothing repaired that was not broken, a device that is switched on or whose
+lab has stopped and is no longer listed as dark, what arrives of the traffic
+that is offered, and the field each refusal is about; syslog lines handed to `logs.ingest` (a stand-in method
 registered by the test, since features do not link) with the right device
 and not also written directly, a refusal from it not worked around, a flood
 of more lines than one call takes arriving whole and in order, and
