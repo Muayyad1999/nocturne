@@ -309,6 +309,45 @@ async fn what_stands_there_twice_is_said_with_its_line() {
     assert_eq!(outcome["added"].as_array().unwrap().len(), 2);
 }
 
+/// A lab is often a copy of the network, addresses and serial numbers and all.
+#[tokio::test]
+async fn a_list_is_about_the_real_camera_and_never_joins_its_copy_in_a_lab() {
+    let net = net();
+    let copy = net
+        .camera(
+            json!({"name": "Twin/gate", "address": "192.0.2.14", "serial": "SN-14",
+                       "mac": mac(14)}),
+        )
+        .await;
+    nocturne_app::inventory::update(
+        &net.app,
+        &copy,
+        nocturne_app::inventory::DeviceInput {
+            lab: Some(nocturne_app::model::LabRef {
+                lab_id: "twin".into(),
+                node: "gate".into(),
+            }),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (name, row) in [
+        ("Gate", json!({"address": "192.0.2.14"})),
+        ("Yard", json!({"serial": "sn-14"})),
+        ("Roof", json!({"mac": mac(14)})),
+    ] {
+        let mut row = row;
+        row["name"] = json!(name);
+        let outcome = net.add(json!({"rows": [row]})).await;
+        assert_eq!(
+            outcome["added"].as_array().map(Vec::len),
+            Some(1),
+            "{name}: {outcome:#}"
+        );
+    }
+    assert_eq!(net.row(&copy).await["name"], "Twin/gate");
+}
+
 #[tokio::test]
 async fn a_switch_nobody_knows_is_kept_in_the_note_and_not_invented() {
     let net = net();
