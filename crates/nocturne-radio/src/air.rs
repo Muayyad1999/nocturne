@@ -144,16 +144,8 @@ impl Device {
     pub fn of(row: DeviceRow) -> Device {
         let DeviceRow { device, state } = row;
         let profile = filled(&device.profile);
-        let world = match &device.lab {
-            Some(lab) => World::Lab(lab.lab_id.clone()),
-            // Nothing in Nocturne makes a simulated device of no lab, but a
-            // record can say so. It is no hardware, and whose twin it is is
-            // not known: it is in a world of its own.
-            None if device.transport == Transport::Sim => World::Lab(format!("sim:{}", device.id)),
-            None => World::Real,
-        };
         let mut known = Device {
-            world,
+            world: World::from_lab_id(device.network().as_deref()),
             site: filled(&device.site),
             detects: profile.is_none(),
             profile,

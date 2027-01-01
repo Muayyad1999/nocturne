@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{A, B, C, D, Net, access_point, change, master, peer, rows, slave, with};
+use common::{A, B, C, D, Net, access_point, address, change, master, peer, rows, slave, with};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -1129,11 +1129,13 @@ async fn a_device_that_leaves_the_inventory_holds_its_link_and_can_come_back() {
 
 #[tokio::test(start_paused = true)]
 async fn a_device_that_is_moved_to_another_world_holds_its_link() {
-    // To no lab: an empty id.
+    // To no lab: an empty id, and a way to real hardware.
     let held = async |net: &Net, device: &str, lab: &str| {
-        let lab = json!({"lab_id": lab, "node": "R2"});
-        net.call("devices.update", json!({"id": device, "lab": lab}))
-            .await;
+        let transport = if lab.is_empty() { "ssh" } else { "sim" };
+        let node = json!({"lab_id": lab, "node": "R2"});
+        let moved = json!({"id": device, "lab": node, "transport": transport,
+                           "address": address("R2")});
+        net.call("devices.update", moved).await;
         net.link().await["held_by"].clone()
     };
     let net = Net::start().await;
@@ -1153,14 +1155,13 @@ async fn a_device_that_is_moved_to_another_world_holds_its_link() {
         net.read_radios(&house, &[slave("wlan1", B, A)]).await;
     }
     assert_eq!(net.link().await["held_by"], json!([]));
-    assert_eq!(
-        held(&net, &house, "lab-2").await,
-        json!(["R2 is in another lab than this link"])
-    );
-    assert_eq!(
-        held(&net, &house, "").await,
-        json!(["R2 is not in this link's lab any more"])
-    );
+    for elsewhere in ["lab-2", ""] {
+        assert_eq!(
+            held(&net, &house, elsewhere).await,
+            json!(["R2 is not in this link's lab any more"]),
+            "{elsewhere:?}"
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

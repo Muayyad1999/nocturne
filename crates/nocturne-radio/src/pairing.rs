@@ -255,8 +255,7 @@ impl<'a> Judge<'a> {
                 Some(device) if device.world != self.world => {
                     let moved = match (&self.world, &device.world) {
                         (World::Real, _) => "is in a lab now, and this link is not",
-                        (_, World::Real) => "is not in this link's lab any more",
-                        _ => "is in another lab than this link",
+                        _ => "is not in this link's lab any more",
                     };
                     self.out.against.push(format!("{place} {moved}"));
                 }

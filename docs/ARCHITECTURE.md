@@ -46,7 +46,7 @@ This document is the map. Each box below has its own specification under
 │  tools     subnet/VLSM maths, MAC/OUI, secret decoders, converters, references   │
 │  netsim    deterministic network simulator with an IOS-style CLI                 │
 │  design    requirements → complete network design, proven in the simulator       │
-│  rf        radio-link arithmetic: channels, surveys, the timers of a change      │
+│  rf        radio links: channels, surveys, a channel's score, a change's timers  │
 │  ai        model providers (Anthropic, OpenAI-compatible, Ollama), agent loop,   │
 │            secret redaction                                                      │
 └─────────────────────────────────────────────────────────────────────────────────┘

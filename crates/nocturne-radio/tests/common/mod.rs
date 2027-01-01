@@ -38,9 +38,13 @@ pub fn radio_type() -> String {
         .replace("id: test_ios", "id: test_radio")
         .replace("name: Test IOS", "name: Test radio");
     assert_ne!(named, LAB_IOS, "the core's test device type has another id");
+    let stacks = "\nradio:\n  stacks:\n    wireless: {}\ncollect:\n";
+    let with_radios = named.replace("\ncollect:\n", stacks);
+    assert_ne!(with_radios, named, "what it collects stands elsewhere");
     format!(
-        "{named}  radio:\n    - command: show radios\n      parser: json\n  \
-         radio_peers:\n    - command: show radio peers\n      parser: json\n"
+        "{with_radios}  radio:\n    - command: show radios\n      stack: wireless\n      \
+         parser: json\n  radio_peers:\n    - command: show radio peers\n      \
+         stack: wireless\n      parser: json\n"
     )
 }
 
