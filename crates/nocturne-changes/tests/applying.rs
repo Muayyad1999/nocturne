@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use nocturne_app::testing::Lab;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// A low-risk change to a port, which needs no guard and no confirmation.
 fn desk_change() -> serde_json::Value {
@@ -357,6 +357,11 @@ async fn a_check_without_an_answer_is_followed_by_a_new_session_that_undoes_the_
     let applied = apply(app, &change).await;
 
     assert_eq!(target_state(&applied), "rolled_back", "{applied:#}");
+    let error = applied["targets"][0]["result"]["error"].to_string();
+    assert!(
+        error.contains("the ping was not made") && error.contains("ping 10.0.0.1 repeat 5"),
+        "{error}"
+    );
     assert!(
         steps(&applied).contains(&"reconnect".to_string()),
         "{:?}",
@@ -780,5 +785,114 @@ async fn a_read_without_an_answer_does_not_undo_a_right_change() {
         lab.fake("SW1")
             .running_config()
             .contains("description desk 14")
+    );
+}
+
+/// Every check of the result by name, as `(passed, not made, what it says)`.
+fn checks(applied: &Value) -> Vec<(String, bool, bool, String)> {
+    applied["targets"][0]["result"]["verification"]
+        .as_array()
+        .expect("the checks")
+        .iter()
+        .map(|check| {
+            (
+                check["name"].as_str().unwrap_or_default().to_string(),
+                check["ok"] == true,
+                check["not_run"] == true,
+                check["detail"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// That one check hung says nothing about the ones behind it, and one of those
+/// may be the one that finds the damage.
+#[tokio::test]
+async fn the_checks_behind_one_that_hung_are_made_in_a_new_session() {
+    let lab = hasty_lab().await;
+    let app = &lab.app;
+    let before = lab.fake("SW1").running_config();
+    let fake = lab.fake("SW1").clone();
+    when_step(app, "backup", move || {
+        fake.with(|state| {
+            state.silent.push("show cdp neighbors detail".into());
+            state.link_down.push("GigabitEthernet0/1".into());
+        });
+    });
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        desk_change(),
+        json!({"guard_minutes": 0, "verify": {"pings": ["10.0.0.1"]}}),
+    )
+    .await;
+    let sessions = lab.fake("SW1").with(|state| state.sessions);
+    let applied = apply(app, &change).await;
+
+    assert_eq!(target_state(&applied), "rolled_back", "{applied:#}");
+    let error = applied["targets"][0]["result"]["error"].to_string();
+    assert!(error.contains("GigabitEthernet0/1"), "{error}");
+    let checks = checks(&applied);
+    let said: Vec<(&str, bool, bool)> = checks
+        .iter()
+        .map(|(name, ok, not_run, _)| (name.as_str(), *ok, *not_run))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("configuration", true, false),
+            ("neighbours", true, true),
+            ("interfaces", false, false),
+            ("ping 10.0.0.1", true, false),
+        ]
+    );
+    assert!(
+        checks[1].3.contains("could not be read after the change")
+            && checks[1].3.contains("show cdp neighbors detail"),
+        "the one that hung has to say so: {}",
+        checks[1].3
+    );
+    lab.fake("SW1")
+        .with(|state| assert_eq!(state.sessions - sessions, 2, "one more session and no more"));
+    assert_eq!(lab.fake("SW1").running_config(), before);
+}
+
+/// A device that hangs again is not kept waiting for every check there is, and
+/// a ping that nobody could make has not proved what it was asked to prove.
+#[tokio::test]
+async fn after_a_second_check_that_hangs_the_rest_is_not_made() {
+    let lab = hasty_lab().await;
+    let app = &lab.app;
+    let before = lab.fake("SW1").running_config();
+    let fake = lab.fake("SW1").clone();
+    when_step(app, "backup", move || {
+        fake.with(|state| {
+            state.silent.push("show cdp neighbors detail".into());
+            state.silent.push("show ip interface brief".into());
+        });
+    });
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        desk_change(),
+        json!({"guard_minutes": 0, "verify": {"pings": ["10.0.0.1"]}}),
+    )
+    .await;
+    lab.fake("SW1").clear_seen();
+    let applied = apply(app, &change).await;
+
+    assert_eq!(target_state(&applied), "rolled_back", "{applied:#}");
+    assert_eq!(lab.fake("SW1").running_config(), before);
+    let checks = checks(&applied);
+    let ping = checks.last().expect("the ping");
+    assert!(
+        !ping.1 && ping.3.contains("not checked") && ping.3.contains("show ip interface brief"),
+        "{checks:?}"
+    );
+    assert!(checks[2].2, "the interfaces hung: {checks:?}");
+    let seen = lab.fake("SW1").seen();
+    assert!(
+        !seen.iter().any(|line| line.starts_with("ping")),
+        "{seen:?}"
     );
 }

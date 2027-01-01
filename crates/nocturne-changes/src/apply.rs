@@ -828,12 +828,12 @@ async fn apply_device(
                 // What the device holds now may be somebody else's doing,
                 // and is as secret as what it held before.
                 run.hide.learn(&after);
-                let checks = verify::run_checks(
+                let (mut checks, mut behind) = verify::run_checks(
                     app,
                     &mut cli,
                     plan,
                     exact,
-                    &options.verify,
+                    verify::looks(&options.verify),
                     &baseline,
                     &before,
                     &after,
@@ -842,16 +842,19 @@ async fn apply_device(
                 )
                 .await;
                 // A check that got no answer ended its session. The change
-                // itself went through, so what follows (undoing it, or
-                // disarming and saving) is done in another one, and that it
-                // opens says that the change left the way in. A connection
-                // that broke is a loss like any other, further down.
-                if cli.session().hung_up()
+                // itself went through, so what follows (the checks behind
+                // that one, then undoing it, or disarming and saving) is done
+                // in another one, and that it opens says that the change left
+                // the way in. A connection that broke is a loss like any other,
+                // further down.
+                let mut caught_up = false;
+                while cli.session().hung_up()
                     && let Some(why) = cli.session().ended().map(str::to_string)
                 {
                     cli = match reconnect(&mut run, cli, &undo).await {
                         Some(fresh) => fresh,
                         None => {
+                            checks.extend(verify::not_made(&behind, &why, &run.hide));
                             run.result.verification = checks;
                             let story = format!(
                                 "the session was lost while the change was being checked ({why})"
@@ -859,6 +862,20 @@ async fn apply_device(
                             return out_of_reach(run, &undo, &story, None);
                         }
                     };
+                    // One more session for the checks, and no more: a device
+                    // that hangs again would be kept waiting for each of them.
+                    if caught_up || behind.is_empty() {
+                        checks.extend(verify::not_made(&behind, &why, &run.hide));
+                        break;
+                    }
+                    caught_up = true;
+                    let (more, left) = verify::run_checks(
+                        app, &mut cli, plan, exact, behind, &baseline, &before, &after, syntax,
+                        &run.hide,
+                    )
+                    .await;
+                    checks.extend(more);
+                    behind = left;
                 }
                 let bad: Vec<String> = checks
                     .iter()
