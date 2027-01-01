@@ -25,8 +25,9 @@ link is `observing` or `held` and nothing else.
   `unsupported`, also one whose type has not been found out yet: whatever it
   is, no type would read its radios. There is no link until a person writes a
   type that does, or pairs two radios by hand; such a pair is kept as it was
-  entered, has never been read, and is said to be that. The page says that it is the version of Nocturne and not the
-  radios, that nothing was sent to them, and offers no reading.
+  entered, has never been read, and is said to be that. The page says that it
+  is the version of Nocturne and not the radios, that nothing was sent to
+  them, and offers no reading.
 * Nothing reads radios by itself: `monitor.radio` is not there yet. They are
   read by `radio.links.refresh`, which only a person calls, or by any
   `collect.run` that includes the two kinds, which a schedule may call. A
