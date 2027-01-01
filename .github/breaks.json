@@ -1,0 +1,170 @@
+[
+ {
+  "name": "a reader may write a change",
+  "file": "crates/nocturne-onvif/src/ask.rs",
+  "old": "    if !purpose.allows(op.class()) {",
+  "new": "    if !purpose.allows(op.class()) && op.class() == crate::op::Class::Dangerous {",
+  "test": "cargo test -p nocturne-onvif --test questions"
+ },
+ {
+  "name": "a change without an answer is called failed",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "            Err(no) if writes && !no.is_unheard() => {",
+  "new": "            Err(no) if writes && no.is_unheard() => {",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "a broken answer to a change is a refusal",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "            Kind::Broken if writes => Failure::Unknown {",
+  "new": "            Kind::Broken if writes && reply.status == 999 => Failure::Unknown {",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "the clock is taken for our own",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "        if !fresh {\n",
+  "new": "        if !fresh && now.utc.timestamp() == 0 {\n",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "a moved clock is a wrong password",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "        if by_token && let Some(moved_ms) = self.read_clock().await {",
+  "new": "        if !by_token && let Some(moved_ms) = self.read_clock().await {",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "three questions are three tries",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "            Some(self.first.lock().await)",
+  "new": "            Some(self.first.try_lock().ok())",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "an address elsewhere is believed",
+  "file": "crates/nocturne-onvif/src/address.rs",
+  "old": "            .any(|own| plain(own) == host)",
+  "new": "            .any(|own| !plain(own).is_empty())",
+  "test": "cargo test -p nocturne-onvif --test answers"
+ },
+ {
+  "name": "the address goes before the gateway",
+  "file": "crates/nocturne-onvif/src/setup/address.rs",
+  "old": "    if in_old_network {\n        let mut fields",
+  "new": "    if !in_old_network {\n        let mut fields",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "set from where nobody can send the second one",
+  "file": "crates/nocturne-onvif/src/setup/address.rs",
+  "old": "Some(IpAddr::V4(from)) if !same_network(from, address, prefix) => {",
+  "new": "Some(IpAddr::V4(from)) if from.is_loopback() && !same_network(from, address, prefix) => {",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "a pull point is renewed when it has ended",
+  "file": "crates/nocturne-onvif/src/events.rs",
+  "old": "left(listening) < WAIT + SPARE)",
+  "new": "left(listening).is_zero())",
+  "test": "cargo test -p nocturne-onvif --test events"
+ },
+ {
+  "name": "the third dialect is unknown",
+  "file": "crates/nocturne-onvif/src/events.rs",
+  "old": "\"RuleEngine/MotionRegionDetector/Motion\"",
+  "new": "\"RuleEngine/MotionRegionDetector/Moved\"",
+  "test": "cargo test -p nocturne-onvif --test events"
+ },
+ {
+  "name": "any value is a yes",
+  "file": "crates/nocturne-onvif/src/events.rs",
+  "old": "question || matches!",
+  "new": "!question || matches!",
+  "test": "cargo test -p nocturne-onvif --test events"
+ },
+ {
+  "name": "an axis that stands still is left out",
+  "file": "crates/nocturne-onvif/src/ptz.rs",
+  "old": "        if self.zooms {\n            args = args.with(\"zoom\", laid",
+  "new": "        if self.zooms && speed.zoom != 0.0 {\n            args = args.with(\"zoom\", laid",
+  "test": "cargo test -p nocturne-onvif --test steering"
+ },
+ {
+  "name": "a move lasts as long as somebody asks",
+  "file": "crates/nocturne-onvif/src/ptz.rs",
+  "old": "asked.min(LONGEST)",
+  "new": "asked",
+  "test": "cargo test -p nocturne-onvif --test steering"
+ },
+ {
+  "name": "a maker's own attribute is lost",
+  "file": "crates/nocturne-onvif/src/xml/read.rs",
+  "old": "            self.lean(&mut element, &value);\n            element.attributes.push",
+  "new": "            self.lean(&mut element, &value);\n            if space.starts_with(\"urn:\") { continue; }\n            element.attributes.push",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "a document type is skipped",
+  "file": "crates/nocturne-onvif/src/xml/read.rs",
+  "old": "                    Unreadable::DocumentType\n                });",
+  "new": "                    continue\n                });",
+  "test": "cargo test -p nocturne-onvif --test answers"
+ },
+ {
+  "name": "any depth is read",
+  "file": "crates/nocturne-onvif/src/xml/read.rs",
+  "old": "if self.open.len() >= MAX_DEPTH {",
+  "new": "if self.open.len() >= MAX_DEPTH * 2 {",
+  "test": "cargo test -p nocturne-onvif --test answers"
+ },
+ {
+  "name": "a name that is none is written back",
+  "file": "crates/nocturne-onvif/src/xml/read.rs",
+  "old": "} else if is_name(&key) {",
+  "new": "} else {",
+  "test": "cargo test -p nocturne-onvif --test hostile"
+ },
+ {
+  "name": "half an answer is an answer",
+  "file": "crates/nocturne-onvif/src/http.rs",
+  "old": "                while self.held.len() < length {\n                    if !self.more().await {\n                        return Err(NoAnswer::BrokenOff);",
+  "new": "                while self.held.len() < length {\n                    if !self.more().await {\n                        return Ok(std::mem::take(&mut self.held));",
+  "test": "cargo test -p nocturne-onvif --test http"
+ },
+ {
+  "name": "a broken line writes a header",
+  "file": "crates/nocturne-onvif/src/http.rs",
+  "old": "matches!(b, b'\\r' | b'\\n' | 0)",
+  "new": "matches!(b, 0)",
+  "test": "cargo test -p nocturne-onvif --test http"
+ },
+ {
+  "name": "the gaps of the sound count as film",
+  "file": "crates/nocturne-onvif/src/film.rs",
+  "old": "pictures.is_empty() || track.is_empty() || pictures.contains(&track)",
+  "new": "!pictures.is_empty() || track.is_empty() || pictures.contains(&track)",
+  "test": "cargo test -p nocturne-onvif --test looking"
+ },
+ {
+  "name": "a search is left open",
+  "file": "crates/nocturne-onvif/src/film.rs",
+  "old": "if !matches!(&found, Err(Failure::NoAnswer(_))) {",
+  "new": "if matches!(&found, Err(Failure::NoAnswer(_))) {",
+  "test": "cargo test -p nocturne-onvif --test looking"
+ },
+ {
+  "name": "the last administrator may go",
+  "file": "crates/nocturne-onvif/src/device.rs",
+  "old": "administrators == 1",
+  "new": "administrators == 0",
+  "test": "cargo test -p nocturne-onvif --test accounts"
+ },
+ {
+  "name": "a secret is found as it stands only",
+  "file": "crates/nocturne-onvif/src/secrets.rs",
+  "old": "[rest.strip_prefix(sign), unescaped(rest, sign)]",
+  "new": "[rest.strip_prefix(sign), rest.strip_prefix(sign)]",
+  "test": "cargo test -p nocturne-onvif --test answers"
+ }
+]
