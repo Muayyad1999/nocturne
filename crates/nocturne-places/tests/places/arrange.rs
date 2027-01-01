@@ -250,7 +250,11 @@ async fn a_remark_about_a_port_goes_with_its_thing() {
     let err = world
         .refused("places.undo", json!({"step": made["step"]}))
         .await;
-    assert!(err.message.contains("a remark about SW-1 7"), "{err}");
+    assert!(
+        err.message
+            .contains("a remark about SW-1 7 is on it since then"),
+        "{err}"
+    );
 
     let gone = world
         .write(json!([{"op": "gear.remove", "ref": "SW-1"}]))
