@@ -94,8 +94,11 @@ that was not a second, quieter history screen; it is the obvious next piece.
   nowhere, labelled "the path stops here". `notes` (equal-cost choices, a
   non-default VRF) are shown, never dropped.
 * **`locate.host` is shown with its workings.** The port it decided on, the
-  sightings it dismissed under the backend's own words ("the path frames take,
-  not where it is plugged in"), and `how` printed in full. When `best` is
+  sightings on trunks and uplinks under the backend's own words ("the path
+  frames take, not where it is plugged in"), and `how` printed in full. A
+  sighting on another edge port is never called the path: nothing says so.
+  With `together_with` the panel says beside the port that something not read
+  stands between, because "where is this camera" has no better answer there. When `best` is
   absent the panel says no port could be decided on instead of picking the
   first sighting.
 * **"Refresh data" is a `collect.run`**, because the topology feature touches
