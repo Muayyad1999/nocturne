@@ -625,6 +625,13 @@ async fn a_finding_about_a_class_that_monitoring_no_longer_lists_ends() {
             }))
         });
     let lab = nocturne_app::testing::lab(builder, &["WAN1"]).await;
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "insights", "value": {"raise_alerts_from": "medium"}}),
+        )
+        .await
+        .unwrap();
     let (app, wan1) = (&lab.app, lab.id("WAN1"));
     let other = "GigabitEthernet2/0/4.223415|out|VIPSIP_POLICY_2048_OUT/class-default";
     sampled(app, &wan1, "qos.queue_drop_ps", VOICE, 42.0);

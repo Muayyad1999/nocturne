@@ -411,13 +411,19 @@ async fn alerts_left_by_an_older_version_end_at_the_first_scan() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_update_raises_nothing_again_that_had_its_alert() {
     let dir = tempfile::tempdir().expect("a directory");
+    // No map: the links are worked out from what the two switches report,
+    // which is in the store like the rest.
+    let with = With {
+        alerts: true,
+        ..With::default()
+    };
     let start = || {
-        let builder = builder_at(AppConfig::at(dir.path()), With::all());
+        let builder = builder_at(AppConfig::at(dir.path()), with);
         builder.build()
     };
     let (id, one) = {
         let lab = {
-            let builder = builder_at(AppConfig::at(dir.path()), With::all());
+            let builder = builder_at(AppConfig::at(dir.path()), with);
             nocturne_app::testing::lab(builder, &["SW1", "SW2"]).await
         };
         setting(&lab.app, json!({"auto_scan": false})).await;
