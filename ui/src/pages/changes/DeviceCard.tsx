@@ -120,7 +120,7 @@ export function DeviceCard({
                   {plural(hits.length, 'protected resource')}
                 </Badge>
               )}
-              {withoutSwitch(plan) && <Badge tone="crit">No dead-man switch</Badge>}
+              {withoutSwitch(plan) && !result && <Badge tone="crit">No dead-man switch</Badge>}
               {plan.maturity !== 'verified' && (
                 <Tooltip
                   content={`The \`${plan.profile}\` device type is ${plan.maturity}: it has not been checked against real hardware.`}

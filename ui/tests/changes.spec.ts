@@ -483,7 +483,13 @@ test.describe('a device type nothing is worked out for', () => {
     // no dead-man switch, saves by itself and refuses computed commands.
     const why = 'Nothing is worked out for this switch. Type the lines you want.';
     await rpc('profiles.save', { yaml: byHandProfile(why) });
-    await rpc('devices.update', { id: device, profile: 'e2e_by_hand' });
+    // Nobody checked this one on hardware, and the lab is none.
+    await rpc('settings.set', { section: 'changes', value: { allow_unverified_writes: true } });
+    const inventory = await rpc<{ id: string; name: string }[]>('devices.list');
+    await rpc('devices.update', {
+      id: inventory.find((entry) => entry.name === device)?.id,
+      profile: 'e2e_by_hand',
+    });
 
     const id = await planned(rpc, 'Two time servers', device, [
       'ntp server 192.0.2.1',
@@ -529,9 +535,7 @@ test.describe('a device type nothing is worked out for', () => {
     const unchecked = card.getByTestId('verify-check').filter({ hasText: 'configuration' });
     await expect(unchecked).toContainText('not checked against a prediction', { timeout: 120_000 });
     await expect(unchecked).toHaveAttribute('data-ok', 'not-run');
-    await expect(
-      page.getByText('Not every configuration could be checked against a prediction'),
-    ).toBeVisible();
+    await expect(page.getByText('Applied: every line was accepted. Not every')).toBeVisible();
     await expect(card.getByText('keeps what it accepted by itself')).toBeVisible();
     await expect(
       card.getByRole('heading', { name: `What is different in the configuration of ${device}` }),

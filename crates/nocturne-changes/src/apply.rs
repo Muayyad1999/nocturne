@@ -1005,6 +1005,8 @@ async fn leave_as_is(
         Err(err) => Err(err.to_string()),
     };
     let on_it = what_is_in(plan.commands.len(), accepted, run.result.failed_line);
+    // It may end in the device's own words, full stop and all.
+    let failure = failure.trim_end_matches('.');
     if accepted == Some(0) && changed == Ok(false) {
         run.fail(
             TargetState::Failed,

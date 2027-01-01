@@ -171,7 +171,13 @@ test.beforeAll(async ({ request }) => {
   });
   const campus = device;
   device = byHand;
-  await rpc('devices.update', { id: device, profile: 'shots_by_hand' });
+  // Nobody checked this one on hardware, and the lab is none.
+  await rpc('settings.set', { section: 'changes', value: { allow_unverified_writes: true } });
+  const inventory = await rpc<{ id: string; name: string }[]>('devices.list');
+  await rpc('devices.update', {
+    id: inventory.find((entry) => entry.name === device)?.id,
+    profile: 'shots_by_hand',
+  });
   ids.byHand = await plan(rpc, 'Time servers for the yard', [
     'ntp server 192.0.2.1',
     'ntp server 192.0.2.2',
