@@ -94,6 +94,23 @@ impl Sheet {
         rows + self.shared.len() * size_of::<Shared>() + words
     }
 
+    /// Whether a text is somewhere in it: in the list as it was pasted, in
+    /// what a person corrected, or in what was made of it.
+    fn has(&self, has_it: impl Fn(&str) -> bool) -> bool {
+        let in_the_paper = self.paper.as_deref().is_some_and(|paper| {
+            let said = &paper.choices;
+            has_it(&paper.text)
+                || paper.name.as_deref().is_some_and(&has_it)
+                || said.cells.iter().any(|cell| has_it(&cell.text))
+                || said.answers.values().any(|answer| has_it(answer))
+        });
+        in_the_paper
+            || self
+                .rows
+                .values()
+                .any(|row| row.quote.as_deref().is_some_and(&has_it))
+    }
+
     /// The rows of a reading that write something, but for those in `without`.
     pub fn of(reading: &Reading, without: &HashSet<u32>) -> Sheet {
         let rows = reading
@@ -207,7 +224,12 @@ struct Kept {
 }
 
 #[derive(Default)]
-pub struct Shelf(Mutex<HashMap<String, Kept>>);
+pub struct Shelf {
+    lists: Mutex<HashMap<String, Kept>>,
+    /// Lists that went because a text in them was forgotten, whose they were
+    /// and until when that is said.
+    forgotten: Mutex<HashMap<String, (String, i64)>>,
+}
 
 /// Let lists go until the rest may stay. Never `new`, which is being looked
 /// at: a list that somebody has just pasted is not gone at once.
@@ -270,7 +292,7 @@ impl Shelf {
     pub fn keep(&self, who: &Who, sheet: Sheet) -> (String, i64) {
         let id = new_id();
         let now = now_ms();
-        let mut shelf = self.0.lock();
+        let mut shelf = self.lists.lock();
         shelf.retain(|_, kept| kept.until > now);
         let until = now + KEPT_MS;
         let kept = Kept {
@@ -289,11 +311,11 @@ impl Shelf {
     /// The same sheet with other rows in it: a column was read as something
     /// else. Its hour begins again.
     pub fn replace(&self, who: &Who, id: &str, sheet: Sheet) -> AppResult<i64> {
-        let mut shelf = self.0.lock();
+        let mut shelf = self.lists.lock();
         let kept = shelf
             .get_mut(id)
             .filter(|kept| kept.of == who.id)
-            .ok_or_else(gone)?;
+            .ok_or_else(|| self.why_gone(who, id))?;
         kept.weight = sheet.weight();
         kept.sheet = Arc::new(sheet);
         kept.until = now_ms() + KEPT_MS;
@@ -304,19 +326,64 @@ impl Shelf {
 
     pub fn get(&self, who: &Who, id: &str) -> AppResult<Waiting> {
         let now = now_ms();
-        let mut shelf = self.0.lock();
+        let mut shelf = self.lists.lock();
         shelf.retain(|_, kept| kept.until > now);
         shelf
             .get(id)
             .filter(|kept| kept.of == who.id)
             .map(|kept| kept.waiting(id))
-            .ok_or_else(gone)
+            .ok_or_else(|| self.why_gone(who, id))
+    }
+
+    /// Let every list go in which a text is that is to be gone from
+    /// everywhere, whoever pasted it. Answers with how many those were.
+    pub(crate) fn forget(&self, has_it: impl Fn(&str) -> bool) -> usize {
+        // Looking through eight megabytes keeps nobody else from their list.
+        let all: Vec<(String, Arc<Sheet>)> = self
+            .lists
+            .lock()
+            .iter()
+            .map(|(id, kept)| (id.clone(), kept.sheet.clone()))
+            .collect();
+        let with: Vec<String> = all
+            .into_iter()
+            .filter(|(_, sheet)| sheet.has(&has_it))
+            .map(|(id, _)| id)
+            .collect();
+        // Never both locks here: whoever asks for a list has the first one
+        // when they ask for the second.
+        let gone: Vec<(String, Kept)> = {
+            let mut lists = self.lists.lock();
+            with.into_iter()
+                .filter_map(|id| lists.remove_entry(&id))
+                .collect()
+        };
+        let now = now_ms();
+        let count = gone.len();
+        let mut forgotten = self.forgotten.lock();
+        forgotten.retain(|_, (_, until)| *until > now);
+        forgotten.extend(
+            gone.into_iter()
+                .map(|(id, kept)| (id, (kept.of, now + KEPT_MS))),
+        );
+        count
+    }
+
+    /// Why there is no such list, for the person who pasted it.
+    fn why_gone(&self, who: &Who, id: &str) -> AppError {
+        match self.forgotten.lock().get(id) {
+            Some((of, _)) if *of == who.id => AppError::conflict(
+                "This list had a text in it that has been forgotten since, so the list was let \
+                 go. Paste it again without that text.",
+            ),
+            _ => gone(),
+        }
     }
 
     /// Those of one person, the latest first.
     pub fn waiting(&self, who: &Who) -> Vec<Waiting> {
         let now = now_ms();
-        let mut shelf = self.0.lock();
+        let mut shelf = self.lists.lock();
         shelf.retain(|_, kept| kept.until > now);
         let mut all: Vec<Waiting> = shelf
             .iter()
@@ -330,15 +397,20 @@ impl Shelf {
     /// It is written. It stays for its hour: what was left of it can still be
     /// taken along, or answered.
     pub(crate) fn written(&self, who: &Who, id: &str, step: i64) {
-        if let Some(kept) = self.0.lock().get_mut(id).filter(|kept| kept.of == who.id) {
+        if let Some(kept) = self
+            .lists
+            .lock()
+            .get_mut(id)
+            .filter(|kept| kept.of == who.id)
+        {
             kept.step = Some(step);
         }
     }
 
     pub fn drop(&self, who: &Who, id: &str) -> AppResult<()> {
-        let mut shelf = self.0.lock();
+        let mut shelf = self.lists.lock();
         if shelf.get(id).is_none_or(|kept| kept.of != who.id) {
-            return Err(gone());
+            return Err(self.why_gone(who, id));
         }
         shelf.remove(id);
         Ok(())
@@ -347,7 +419,7 @@ impl Shelf {
     /// As if so much time had gone by.
     #[doc(hidden)]
     pub fn age(&self, ms: i64) {
-        for kept in self.0.lock().values_mut() {
+        for kept in self.lists.lock().values_mut() {
             kept.until -= ms;
         }
     }
@@ -387,6 +459,44 @@ mod tests {
             id: id.into(),
             name: id.to_uppercase(),
         }
+    }
+
+    #[test]
+    fn a_list_with_a_forgotten_text_is_gone_and_only_its_owner_hears_why() {
+        let shelf = Shelf::default();
+        let (ana, ben) = (who("ana"), who("ben"));
+        let with = |quote: &str| Sheet {
+            rows: BTreeMap::from([(
+                1,
+                SheetRow {
+                    quote: Some(quote.into()),
+                    ..SheetRow::default()
+                },
+            )]),
+            ..Sheet::default()
+        };
+        let (gone_one, _) = shelf.keep(&ana, with("PC of Eve;Building B"));
+        let (stays, _) = shelf.keep(&ben, with("SW-1;Building B"));
+        assert_eq!(shelf.forget(|text| text.contains("Eve")), 1);
+        assert_eq!(shelf.forget(|text| text.contains("Eve")), 0);
+        let why = |of: &Who| shelf.get(of, &gone_one).unwrap_err().message;
+        assert!(why(&ana).contains("Paste it again"), "{}", why(&ana));
+        assert_eq!(why(&ben), gone().message);
+        assert!(shelf.get(&ben, &stays).is_ok());
+        assert!(shelf.replace(&ana, &gone_one, with("SW-2")).is_err());
+    }
+
+    #[test]
+    fn a_list_somebody_is_working_on_has_its_hour_before_it_again() {
+        let shelf = Shelf::default();
+        let ana = who("ana");
+        let (id, _) = shelf.keep(&ana, Sheet::default());
+        shelf.age(KEPT_MS * 3 / 4);
+        shelf.replace(&ana, &id, Sheet::default()).unwrap();
+        shelf.age(KEPT_MS * 3 / 4);
+        assert!(shelf.get(&ana, &id).is_ok(), "the answer began it anew");
+        shelf.age(KEPT_MS / 2);
+        assert!(shelf.get(&ana, &id).is_err());
     }
 
     #[test]

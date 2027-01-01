@@ -14,7 +14,7 @@ use super::around::Around;
 use super::asks::NONE;
 use super::grid::{Grid, Line, Separator, without_bullet};
 use super::layout::could_be_a_heading;
-use super::lexicon::{core, place_name, senses};
+use super::lexicon::{Sense, core, place_name, senses};
 use super::profile::is_bare;
 use super::role::{About, Plain, Role};
 use super::types::{Choices, Question};
@@ -26,6 +26,8 @@ const BUILDING: &str = "building";
 
 /// A list in which the question stands, and the answer there is by now.
 pub(super) struct Behind {
+    /// How many lines above the list say what it is about.
+    pub titles: usize,
     remembered: Option<&'static str>,
     answer: Option<String>,
 }
@@ -34,9 +36,10 @@ impl Behind {
     /// Whether the question stands in this list.
     pub fn of(grid: &Grid, around: &Around<'_>, choices: &Choices) -> Option<Behind> {
         let is_about_things = matches!(choices.about, None | Some(About::Things));
-        if !is_about_things || choices.separator.is_some() || !stands_in(grid, around) {
+        if !is_about_things || choices.separator.is_some() {
             return None;
         }
+        let titles = stands_in(grid, around)?;
         let remembered =
             (around.remembered)(Some(ASK), ASK).map(|role| match role.is(Plain::Building) {
                 true => BUILDING,
@@ -47,7 +50,11 @@ impl Behind {
             .get(ASK)
             .filter(|answer| [BUILDING, NONE].contains(&answer.as_str()))
             .cloned();
-        Some(Behind { remembered, answer })
+        Some(Behind {
+            titles,
+            remembered,
+            answer,
+        })
     }
 
     pub fn is_a_building(&self) -> bool {
@@ -90,10 +97,11 @@ fn in_two(line: &Line) -> Option<(&str, &str)> {
 }
 
 /// Whether every line that is no title has this shape, and what stands behind
-/// the blank comes again in the list or is a building there is.
-fn stands_in(grid: &Grid, around: &Around<'_>) -> bool {
+/// the blank comes again in the list or is a building there is. Answers with
+/// how many titles there are.
+fn stands_in(grid: &Grid, around: &Around<'_>) -> Option<usize> {
     if grid.separator != Separator::Line || grid.columns != 1 {
-        return false;
+        return None;
     }
     // Above such a list stands what it is about, in words.
     let is_title = |line: &&Line| {
@@ -106,19 +114,18 @@ fn stands_in(grid: &Grid, around: &Around<'_>) -> bool {
     for line in &grid.lines[titles..] {
         // Twice the same name with another letter: the letter tells them
         // apart, and belongs to them.
-        let Some((_, last)) = in_two(line).filter(|(name, _)| names.insert(fold(name).key)) else {
-            return false;
-        };
+        let (_, last) = in_two(line).filter(|(name, _)| names.insert(fold(name).key))?;
         which.push(core(last));
     }
     if which.len() < 2 {
-        return false;
+        return None;
     }
     let different: HashSet<&String> = which.iter().collect();
-    different.len() < which.len() || {
+    let comes_again = different.len() < which.len() || {
         let buildings = buildings(around);
         different.iter().all(|core| buildings.contains(*core))
-    }
+    };
+    comes_again.then_some(titles)
 }
 
 /// Which the buildings are that there are: `b` for *Building B*.
@@ -148,10 +155,14 @@ pub(super) fn apart(grid: &mut Grid) {
     grid.separator = Separator::Spaces;
 }
 
-/// `Switch Building` above them.
+/// `Switch Building` above them, and not `Switches campus`: the answer was that
+/// the letters are buildings.
 fn headings(line: &Line) -> Option<(&str, &str)> {
     let (_, text) = line.filled().next()?;
     let (one, other) = text.trim().split_once(' ')?;
     let is_heading = |text: &str| could_be_a_heading(text) && senses(text).sure;
-    (is_heading(one) && is_heading(other)).then_some((one, other))
+    let says_which = senses(other);
+    let is_building = says_which.place() == Some(PlaceKind::Building)
+        || says_which.place().is_none() && says_which.has(Sense::AnyPlace);
+    (is_heading(one) && is_heading(other) && is_building).then_some((one, other))
 }

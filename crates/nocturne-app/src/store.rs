@@ -394,6 +394,36 @@ impl Store {
         Ok(value)
     }
 
+    /// Like [`transaction`](Self::transaction), and what it replaces or
+    /// deletes is overwritten in the file and not only given up: for texts
+    /// that somebody may later ask to be gone. SQLite leaves them where they
+    /// were until the room is needed. Not for everything, because every page
+    /// that becomes free is written once more.
+    pub fn scrubbed<T>(
+        &self,
+        work: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<T>,
+    ) -> AppResult<T> {
+        let conn = self.conn.lock();
+        conn.query_row("PRAGMA secure_delete = ON", [], |_| Ok(()))?;
+        let mut conn = ScrubbedUntil(conn);
+        let tx = conn.0.transaction()?;
+        let value = work(&tx)?;
+        tx.commit()?;
+        Ok(value)
+    }
+
+    /// Bring everything from the write-ahead log into the file and empty the
+    /// log, which has every page as it was at the last commits. `false` where
+    /// another program is reading: then it goes with a later checkpoint.
+    pub fn empty_log(&self) -> AppResult<bool> {
+        self.with(|conn| {
+            conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            })
+        })
+        .map(|busy| busy == 0)
+    }
+
     // ------------------------------------------------------------ documents
 
     /// Insert or replace a document.
@@ -1112,6 +1142,20 @@ impl Drop for SyncedAfter<'_> {
     }
 }
 
+/// The connection, set back to giving up what it deletes as it is.
+struct ScrubbedUntil<'a>(parking_lot::MutexGuard<'a, Connection>);
+
+impl Drop for ScrubbedUntil<'_> {
+    fn drop(&mut self) {
+        let off = self
+            .0
+            .query_row("PRAGMA secure_delete = OFF", [], |_| Ok(()));
+        if let Err(err) = off {
+            tracing::warn!(%err, "the database goes on overwriting what it deletes");
+        }
+    }
+}
+
 fn version_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConfigVersion> {
     Ok(ConfigVersion {
         id: row.get(0)?,
@@ -1417,6 +1461,51 @@ mod tests {
             .unwrap();
         assert_eq!(journal, "wal");
         assert_eq!(synchronous, 2, "FULL: the log is synced at every commit");
+    }
+
+    #[test]
+    fn what_is_scrubbed_is_in_no_file_any_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nocturne.db");
+        let store = Store::open(&path).unwrap();
+        // In a page with others, and in pages of its own.
+        let (short, long) = ("WORDS-IN-A-ROW", "WORDS-OVER-PAGES ".repeat(2_000));
+        let write = |text: &str| {
+            store.scrubbed(|tx| {
+                tx.execute(
+                    "INSERT INTO kv (key, value) VALUES ('k', ?1)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![text],
+                )
+            })
+        };
+        let in_files = |text: &str| {
+            let log = dir.path().join("nocturne.db-wal");
+            [&path, &log].into_iter().any(|file| {
+                let bytes = std::fs::read(file).unwrap_or_default();
+                bytes
+                    .windows(text.len())
+                    .any(|part| part == text.as_bytes())
+            })
+        };
+        for text in [short, long.as_str(), "other"] {
+            write(text).unwrap();
+        }
+        assert!(in_files(short), "the log has every page as it was");
+        assert!(store.empty_log().unwrap());
+        assert!(!in_files(short) && !in_files("WORDS-OVER-PAGES"));
+        assert!(in_files("other"));
+
+        // And everybody else's work is as quick as before, however it ended.
+        let scrubs = || -> i64 {
+            store
+                .with(|conn| conn.query_row("PRAGMA secure_delete", [], |row| row.get(0)))
+                .unwrap()
+        };
+        assert_eq!(scrubs(), 0);
+        let refused = store.scrubbed(|tx| tx.execute("no SQL", []));
+        assert!(refused.is_err());
+        assert_eq!(scrubs(), 0);
     }
 
     #[test]

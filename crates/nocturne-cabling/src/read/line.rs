@@ -393,6 +393,24 @@ pub(super) fn without_addresses(name: &str) -> (String, Vec<Part>) {
     )
 }
 
+/// `8 ports Building B` in its two halves.
+fn without_a_place(text: String, is_a_place: impl Fn(&str) -> bool) -> (Part, Option<Part>) {
+    let blanks = text.match_indices(' ').map(|(at, _)| at);
+    let place = blanks.into_iter().find(|at| {
+        let (many, place) = (&text[..*at], text[*at..].trim());
+        sockets(many).is_some()
+            && many.contains(char::is_alphabetic)
+            && (is_a_place(place) || levels(place).is_some())
+    });
+    match place {
+        Some(at) => (
+            Part::Ports(text[..at].trim_end_matches([' ', ',']).to_owned()),
+            Some(Part::In(text[at..].trim().to_owned())),
+        ),
+        None => (Part::Ports(text), None),
+    }
+}
+
 /// A whole sentence about one thing, `ATTIC-B 8 ports in Building C hangs on
 /// SW-CORE Gi1/0/5`: its name, and what else it says. Nothing where there is
 /// only a name. `is_there`: whether something is called so.
@@ -418,6 +436,12 @@ pub(super) fn sentence(
         }
         let found = part(piece, is_a_place).filter(|part| !matches!(part, Part::Kind(_)));
         if let Some(part) = found {
+            // `8 ports Building B`: how many, and then where.
+            let (part, place) = match part {
+                Part::Ports(text) => without_a_place(text, is_a_place),
+                part => (part, None),
+            };
+            parts.extend(place);
             // "24 ports" and not the "4 ports" behind a number: a part begins
             // at a word, so that cannot happen here.
             parts.push(part);
@@ -436,7 +460,14 @@ pub(super) fn sentence(
         parts.push(Part::In(place));
         end = at;
     }
-    let name = text[..end].trim_matches([' ', ',', ':', '-']).to_owned();
+    let name = text[..end].trim_matches([' ', ',', ':', '-']);
+    // `POE-01 is in Building B`
+    let name = [" is", " ist"]
+        .iter()
+        .find_map(|verb| name.strip_suffix(verb))
+        .unwrap_or(name)
+        .trim_end()
+        .to_owned();
     if parts.is_empty() || name.is_empty() {
         return None;
     }
@@ -532,6 +563,11 @@ mod tests {
         );
         let (name, parts) = sentence("SW-B2 in building b", is_a_place, nobody).unwrap();
         assert_eq!((name.as_str(), parts.len()), ("SW-B2", 1));
+        let said = sentence("POE-01 8 ports Building B", is_a_place, nobody).unwrap();
+        let what = [Part::Ports("8 ports".into()), Part::In("Building B".into())];
+        assert_eq!(said, ("POE-01".into(), what.to_vec()));
+        let said = sentence("POE-01 is in Building B", is_a_place, nobody).unwrap();
+        assert_eq!(said, ("POE-01".into(), vec![Part::In("Building B".into())]));
         assert_eq!(sentence("Switch in the hallway", is_a_place, nobody), None);
     }
 

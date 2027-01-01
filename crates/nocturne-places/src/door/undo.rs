@@ -21,7 +21,7 @@ use super::types::{Applied, AppliedOp, Status, day};
 use super::{Make, hash, through};
 use crate::ops::{self, SecretMove, counted, not_there};
 use crate::out::Caller;
-use crate::picture::{self, Draft, Picture};
+use crate::picture::{self, Draft, Picture, View};
 use crate::settings;
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -166,6 +166,15 @@ fn prepare(
     let moment = moment(caller, How::Typed, &settings);
 
     let only: Option<BTreeSet<&Ref>> = params.only.as_ref().map(|only| only.iter().collect());
+    // Said, and not taken for "everything is as it was before".
+    if let Some(only) = &only
+        && !detail.rows.iter().any(|row| only.contains(&row.of))
+    {
+        return Err(not_there(format!(
+            "Nothing that `only` names was changed in step {}",
+            params.step
+        )));
+    }
     let mut found = Found::default();
     let mut kept: BTreeMap<Ref, KeptRow> = BTreeMap::new();
     let mut open: Vec<(Ref, Option<Body>)> = Vec::new();
@@ -229,7 +238,7 @@ fn prepare(
         let mut stay: BTreeMap<Ref, KeptRow> = BTreeMap::new();
         for (of, before) in &open {
             if before.is_none()
-                && let Some(why) = hangs_on_it(&draft, of)
+                && let Some(why) = hangs_on_it(&base.view(), &draft, of)
             {
                 stay.insert(of.clone(), stays(&detail, of, why));
             }
@@ -342,10 +351,13 @@ fn changed(app: &App, detail: &Detail, of: &Ref, is_there: bool) -> AppResult<Ke
 }
 
 /// What came to be there since, on something this step had made.
-fn hangs_on_it(draft: &Draft, of: &Ref) -> Option<String> {
+///
+/// `now` is for the names: in the draft it is gone already, and what hangs on
+/// it may be called by it.
+fn hangs_on_it(now: &View<'_>, draft: &Draft, of: &Ref) -> Option<String> {
     let records = draft.records();
-    let view = draft.view();
     let mut on_it: Vec<String> = Vec::new();
+    let mut is_one = false;
     let mut say = |count: usize, one: &str| {
         if count > 0 {
             on_it.push(counted(count, one));
@@ -368,16 +380,17 @@ fn hangs_on_it(draft: &Draft, of: &Ref) -> Option<String> {
             .named_by(of)
             .iter()
             .filter(|who| records.row(who).is_some())
-            .map(|who| view.name(who))
+            .map(|who| now.name(who))
             .collect();
         if !named_by.is_empty() {
+            is_one = on_it.is_empty() && named_by.len() == 1;
             on_it.push(listing(&named_by, 2));
         }
     }
     (!on_it.is_empty()).then(|| {
         format!(
             "{} on it since then",
-            if on_it.len() == 1 && on_it[0].starts_with("1 ") {
+            if is_one || (on_it.len() == 1 && on_it[0].starts_with("1 ")) {
                 format!("{} is", on_it[0])
             } else {
                 format!("{} are", listing(&on_it, 4))

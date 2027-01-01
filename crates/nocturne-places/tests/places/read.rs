@@ -309,10 +309,8 @@ async fn a_locked_vault_is_said_before_and_writes_nothing() {
     let world = World::at(dir.path()).await;
     world.campus().await;
     world
-        .app
-        .vault()
-        .set_password(None, Some("a long one"))
-        .unwrap();
+        .ask("vault.set_password", json!({"new": "a long one"}))
+        .await;
     world.app.vault().lock();
     let list = "Camera;Building;Password\nCAM-1;Building B;hunter2\n";
     let reading = world
@@ -327,7 +325,9 @@ async fn a_locked_vault_is_said_before_and_writes_nothing() {
         .await;
     assert!(!err.message.contains("hunter2"), "{err}");
     world.refused("places.get", json!({"ref": "CAM-1"})).await;
-    world.app.vault().unlock("a long one").unwrap();
+    world
+        .ask("vault.unlock", json!({"password": "a long one"}))
+        .await;
     world.write_reading(&reading).await;
     let shown = world
         .ask(
@@ -1061,4 +1061,49 @@ async fn a_site_somebody_wrote_stays_and_is_said() {
     world.write_reading(&reading).await;
     assert_eq!(world.site(&own).await, "Old campus");
     assert_eq!(world.site(&empty).await, "Building B");
+}
+
+#[tokio::test]
+async fn a_forgotten_name_is_in_no_list_that_waits_either() {
+    let world = World::new();
+    world.campus().await;
+    world
+        .write(json!([
+            {"op": "gear.save", "name": "PC Ann Miller", "kind": "computer", "place": "Closet 2A"},
+        ]))
+        .await;
+    let other = world
+        .read("SW-1;Building B\nAnnex-2;Building B\n", json!({}))
+        .await;
+    let list = "SW-7;Building B\npc ann miller;Building B\n";
+    let with = world.read(list, json!({})).await;
+    let corrected = world
+        .read(
+            "SW-8;Building B\nSW-9;Building B\n",
+            json!({"cells": [{"n": 2, "column": 0, "text": "PC Ann Miller"}]}),
+        )
+        .await;
+
+    let forgotten = world
+        .ask(
+            "places.forget",
+            json!({"ref": "PC Ann Miller", "what": "name"}),
+        )
+        .await;
+    assert_eq!(forgotten["lists"], 2, "{forgotten}");
+    let waiting = rows(&world.ask("places.readings", json!({})).await);
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0]["id"], other["id"]);
+    for (method, params) in [
+        ("places.read", json!({"id": with["id"]})),
+        ("places.read.rest", json!({"id": corrected["id"]})),
+        (
+            "places.apply",
+            json!({"reading": {"id": with["id"]}, "hash": with["hash"]}),
+        ),
+    ] {
+        let err = world.refused(method, params).await;
+        assert!(err.message.contains("Paste it again"), "{method}: {err}");
+        assert!(!err.message.contains("Miller"), "{err}");
+    }
 }

@@ -277,7 +277,8 @@ pub(super) fn is_port(text: &str) -> bool {
 pub(super) fn says_how_many(text: &str) -> bool {
     let is_called_so = text.trim_start().starts_with(char::is_alphabetic)
         && text.split_whitespace().next().is_some_and(|word| {
-            word.contains(['-', '_']) && word.ends_with(char::is_numeric)
+            word.contains(['-', '_'])
+                && (word.ends_with(char::is_numeric) || word.len() == text.trim().len())
                 || word.chars().all(char::is_alphabetic)
                     && text.split_whitespace().count() > 1
                     && !text.contains(['+', ',', ':'])

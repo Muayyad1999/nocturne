@@ -60,6 +60,74 @@ fn forty_switches_get_their_buildings_without_a_question() {
 }
 
 #[test]
+fn what_stands_above_a_list_from_a_phone_is_neither_a_switch_nor_a_place() {
+    let list = "\nPOE-01 B\nPOE-02 B\nPOE-03 C\n";
+    let yes = json!({ "answers": { "behind the blank": "building" } });
+    for title in [
+        "Switches",
+        "Switches:",
+        "Switches campus",
+        "Our switches on the campus",
+        "Building B",
+        "Switch building",
+        "HQ",
+    ] {
+        let reading = read_list(&format!("{title}{list}"), yes.clone());
+        assert_eq!(
+            counts(&reading),
+            is(&[("new", 3), ("skipped", 1)]),
+            "{title}"
+        );
+        assert!(reading.will_make.places.is_empty(), "{title}");
+        let places: Vec<Option<&str>> = reading
+            .rows
+            .iter()
+            .filter_map(|row| match row.ops.as_slice() {
+                [Op::Gear(GearOp::Save(save))] => Some(save.set.text("place")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            places,
+            [Some("place:b"), Some("place:b"), Some("place:c")],
+            "{title}"
+        );
+    }
+}
+
+#[test]
+fn cameras_on_the_same_port_of_two_switches_hang_there() {
+    let text = "Camera;Switch;Port\nCAM-1;SW-CORE;8\nCAM-2;SW-B2;8\nCAM-3;SW-CORE;5\n";
+    let reading = read_list(text, json!({}));
+    assert_eq!(reading.will_make.cables, 3);
+    let told = format!("{:?}", reading.rows);
+    assert!(!told.contains("\"ports\""), "{told}");
+    for at in ["port:core|f|Gi1/0/8", "port:b2|f|Gi1/0/8"] {
+        assert!(told.contains(at), "{at}: {told}");
+    }
+}
+
+#[test]
+fn a_row_that_is_held_back_as_a_whole_is_not_called_read() {
+    let text = "SW-1 Building B\nSW-2 Building C password hunter3\nSW-3 Building C\n\
+                SW-4 Building C\n";
+    let reading = read_list(text, json!({}));
+    assert_eq!(row(&reading, 2).status, RowStatus::Stopped);
+    assert!(
+        reading.open()[&2].contains("password"),
+        "{:?}",
+        reading.open()
+    );
+    assert!(!everything(&reading).contains("hunter3"));
+}
+
+#[test]
+fn a_switch_called_after_what_it_gives_is_a_switch() {
+    let reading = read_list("POE-01-B\nPOE-02-B\nPOE-03-C\n", json!({}));
+    assert_eq!(counts(&reading), is(&[("new", 3)]));
+}
+
+#[test]
 fn a_slip_is_asked_once_and_answered_for_all_its_rows() {
     let text = "Name;Hangs on;Port\nCAM-1;SW-COER;5\nCAM-2;SW-COER;6\nCAM-3;SW-CORE;7\n";
     let reading = read_list(text, json!({}));

@@ -74,6 +74,9 @@ pub struct HistoryPage {
     pub next: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<HistoryChange>>,
+    /// How many more rows the step changed than are answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cut: Option<usize>,
 }
 
 impl From<Line> for HistoryRow {
@@ -174,7 +177,7 @@ pub fn history(app: &App, params: HistoryParams) -> AppResult<HistoryPage> {
             .then(|| lines.last().map(|line| line.id.to_string()))
             .flatten(),
         rows: lines.into_iter().map(HistoryRow::from).collect(),
-        changes: None,
+        ..HistoryPage::default()
     })
 }
 
@@ -197,7 +200,9 @@ pub(super) fn whose(app: &App, said: &Said) -> AppResult<Ref> {
 fn one(app: &App, step: i64) -> AppResult<HistoryPage> {
     let line = step::line(app.store(), step)?
         .ok_or_else(|| not_there(format!("There is no step {step}")))?;
+    let mut cut = None;
     let changes = step::detail(app.store(), step)?.map(|detail| {
+        cut = detail.rows.len().checked_sub(ROWS).filter(|more| *more > 0);
         let names = detail.names;
         detail
             .rows
@@ -210,6 +215,7 @@ fn one(app: &App, step: i64) -> AppResult<HistoryPage> {
         rows: vec![line.into()],
         next: None,
         changes,
+        cut,
     })
 }
 

@@ -109,3 +109,25 @@ async fn what_was_removed_can_still_be_asked_about() {
         .await;
     assert_eq!(err.code, "not_found");
 }
+
+#[tokio::test]
+async fn a_step_with_more_rows_than_are_answered_says_how_many_are_missing() {
+    let world = World::new();
+    let ops: Vec<Value> = (0..2_003)
+        .map(|n| json!({"op": "place.save", "name": format!("Room {n}"), "kind": "room"}))
+        .collect();
+    let large = world.write(json!(ops)).await;
+    let page = world
+        .ask("places.history", json!({"step": large["step"]}))
+        .await;
+    assert_eq!(page["changes"].as_array().unwrap().len(), 2_000);
+    assert_eq!(page["cut"], 3);
+
+    let small = world
+        .write(json!([{"op": "place.save", "ref": "Room 1", "number": "1"}]))
+        .await;
+    let page = world
+        .ask("places.history", json!({"step": small["step"]}))
+        .await;
+    assert!(page.get("cut").is_none(), "{page}");
+}

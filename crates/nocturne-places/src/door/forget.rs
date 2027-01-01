@@ -8,8 +8,8 @@
 //! meanwhile are read inside it. Two of these at once would each write back
 //! what the other just took out, so there is one at a time.
 
-use std::cmp::Reverse;
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::sync::Arc;
 
 use nocturne_app::store::Store;
@@ -32,6 +32,13 @@ use crate::settings;
 
 /// So many steps are read before somebody else gets at the database.
 const AT_ONCE: i64 = 200;
+
+/// The sentence that stands there instead begins with it, and ends with a day.
+const REMOVED_ON: &str = "removed on ";
+
+/// What of an answer is no text of anybody's. A place may be called "new", and
+/// its answer would not be one any more without the word.
+const NO_TEXTS: [&str; 6] = ["ref", "rest", "status", "level", "code", "hash"];
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,6 +85,14 @@ pub struct Forgotten {
     /// Where it still stands: the audit trail is never rewritten.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub kept_in: Vec<String>,
+    /// How many pasted lists that wait to be written had it in them. They are
+    /// gone, whoever pasted them: each has to be pasted again, without it.
+    #[serde(skip_serializing_if = "is_none")]
+    pub lists: usize,
+}
+
+fn is_none(count: &usize) -> bool {
+    *count == 0
 }
 
 /// One step of the history as it reads from now on.
@@ -97,6 +112,8 @@ pub(crate) struct Forgetting {
     /// Records that keep their step: only the words of an import, kept beside
     /// them, had the text in it, or the loose end of a cable.
     pub(super) rows: Vec<Arc<Row>>,
+    /// What is gone, for the lists that wait on the shelf.
+    texts: BTreeSet<String>,
 }
 
 /// One at a time.
@@ -108,7 +125,7 @@ pub async fn forget(app: &App, caller: &Caller, params: ForgetParams) -> AppResu
     let _one = one.0.lock().await;
     let what = params.what;
     let of = super::history::whose(app, &params.of)?;
-    let instead = format!("removed on {}", day(nocturne_app::util::now_ms()));
+    let instead = format!("{REMOVED_ON}{}", day(nocturne_app::util::now_ms()));
 
     // Every text that ever stood there. What stands there now may change
     // until it is written, and is asked for again then.
@@ -136,16 +153,41 @@ pub async fn forget(app: &App, caller: &Caller, params: ForgetParams) -> AppResu
         read_until,
     };
     let (_, prepared) = through(app, None, &gone).await?;
-    let forgetting = prepared.forgetting.unwrap_or_default();
+    let emptied = {
+        let app = app.clone();
+        blocking(move || app.store().empty_log()).await
+    };
+    match emptied {
+        Ok(true) => {}
+        // It is out of the record either way, and the log is emptied by the
+        // next one that can.
+        Ok(false) => tracing::warn!("another program reads the database: its log is still there"),
+        Err(err) => tracing::warn!("the log of the database could not be emptied: {err}"),
+    }
+    let Forgetting { steps, texts, .. } = prepared.forgetting.unwrap_or_default();
+    // A list that waits would bring it back when it is written. Those of
+    // everybody are looked through, and they can be many megabytes.
+    let lists = {
+        let app = app.clone();
+        let texts: Vec<String> = texts.iter().map(|one| one.to_lowercase()).collect();
+        blocking(move || {
+            Ok(app.state::<super::Door>().shelf.forget(|text| {
+                let text = text.to_lowercase();
+                texts.iter().any(|one| found_in(&text, None, one).is_some())
+            }))
+        })
+        .await?
+    };
     let titles = erase.what == What::Name && !is_a_person(&erase.of);
     Ok(Forgotten {
         instead,
-        steps: forgetting.steps.len(),
-        kept_in: if titles && !forgetting.steps.is_empty() {
+        steps: steps.len(),
+        kept_in: if titles && !steps.is_empty() {
             vec!["the audit trail, in the titles of what was done to it".into()]
         } else {
             Vec::new()
         },
+        lists,
     })
 }
 
@@ -300,7 +342,11 @@ async fn prepare(
     prepared.action = "places.forget";
     prepared.for_good = Some("What is forgotten is gone for good".into());
     prepared.about = vec![erase.of.clone()];
-    prepared.forgetting = Some(Forgetting { steps, rows });
+    prepared.forgetting = Some(Forgetting {
+        steps,
+        rows,
+        texts: erase.stood.texts.clone(),
+    });
     prepared.answer.hash = hash::of(prepared.base.records.step, ops_hash, &prepared.changes);
     prepared.answer.counts.count(Status::Changed);
     prepared.answer.ops.push(AppliedOp {
@@ -445,7 +491,7 @@ fn texts_in(body: &Body, what: &What, texts: &mut Stood) {
 
 /// "removed on 25 Dec 2026", as it is written here.
 fn is_a_mark(text: &str) -> bool {
-    text.strip_prefix("removed on ").is_some_and(|day| {
+    text.strip_prefix(REMOVED_ON).is_some_and(|day| {
         let day = day.split(" (").next().unwrap_or(day);
         chrono::NaiveDate::parse_from_str(day, "%d %b %Y").is_ok()
     })
@@ -516,23 +562,24 @@ impl Erase {
             })?
             .collect()
         })?;
-        lines
-            .into_iter()
-            .filter(|(_, title, head)| {
-                let mut own = self.stood.with.iter().chain([&self.of]);
-                self.is_in(title) || own.any(|of| head.contains(of.as_str()))
-            })
-            .map(|(step, title, head)| {
-                let mut line: Head = serde_json::from_str(&head).unwrap_or_default();
-                self.in_head(&mut line);
-                Ok(Rewritten {
+        let mut rewritten = Vec::new();
+        for (step, title, head) in lines {
+            // Not only its own name there: a cable without a number is called
+            // by what it connects, and a remark by what it is about.
+            let was: Head = serde_json::from_str(&head).unwrap_or_default();
+            let mut line = was.clone();
+            self.in_head(&mut line);
+            let without = self.all_out(&title);
+            if without != title || line != was {
+                rewritten.push(Rewritten {
                     step,
-                    title: self.all_out(&title),
+                    title: without,
                     head: serde_json::to_string(&line)?,
                     body: Vec::new(),
-                })
-            })
-            .collect()
+                });
+            }
+        }
+        Ok(rewritten)
     }
 
     fn step(
@@ -752,44 +799,88 @@ impl Erase {
             Value::String(text) => *text = self.all_out(text),
             Value::Array(items) => items.iter_mut().for_each(|item| self.in_every_text(item)),
             Value::Object(fields) => fields
-                .values_mut()
-                .for_each(|value| self.in_every_text(value)),
+                .iter_mut()
+                .filter(|(key, _)| !NO_TEXTS.contains(&key.as_str()))
+                .for_each(|(_, value)| self.in_every_text(value)),
             _ => {}
         }
     }
 
     fn is_in(&self, text: &str) -> bool {
-        self.stood
-            .texts
-            .iter()
-            .any(|one| found_in(text, one).is_some())
+        !self.found(text).is_empty()
     }
 
-    /// A sentence without any of them. The longest first: with "PC" gone out
-    /// of "PC Ann Miller", nothing would find the rest of it.
+    /// A sentence without any of them.
     fn all_out(&self, text: &str) -> String {
-        let mut text = text.to_owned();
-        let mut stood: Vec<&String> = self.stood.texts.iter().collect();
-        stood.sort_by_key(|one| Reverse(one.len()));
-        for one in stood {
+        let mut without = String::with_capacity(text.len());
+        let mut from = 0;
+        for part in self.found(text) {
+            without.push_str(&text[from..part.start]);
+            without.push_str(&self.instead);
+            from = part.end;
+        }
+        without.push_str(&text[from..]);
+        without
+    }
+
+    /// Where any of them stands. Two that overlap are one: with "PC" gone out
+    /// of "PC Ann Miller", nothing would find the rest of it. What an earlier
+    /// one left behind is no text of anybody's, also when somebody is called
+    /// "May".
+    fn found(&self, text: &str) -> Vec<Range<usize>> {
+        let mut found: Vec<Range<usize>> = Vec::new();
+        for one in &self.stood.texts {
             let mut from = 0;
-            while let Some(at) = found_in(&text[from..], one) {
-                let at = from + at;
-                text.replace_range(at..at + one.len(), &self.instead);
-                from = at + self.instead.len();
+            while let Some(at) = found_in(&text[from..], text[..from].chars().next_back(), one) {
+                let start = from + at;
+                from = start + one.len();
+                found.push(start..from);
             }
         }
-        text
+        if found.is_empty() {
+            return found;
+        }
+        let marks = marks_in(text);
+        found.retain(|part| {
+            !marks
+                .iter()
+                .any(|mark| mark.start <= part.start && part.end <= mark.end)
+        });
+        found.sort_by_key(|part| part.start);
+        let mut apart: Vec<Range<usize>> = Vec::new();
+        for part in found {
+            match apart.last_mut() {
+                Some(last) if part.start < last.end => last.end = last.end.max(part.end),
+                _ => apart.push(part),
+            }
+        }
+        apart
     }
 }
 
-/// Where it stands as words of its own: `Ann` is not in `Annex`.
-fn found_in(text: &str, one: &str) -> Option<usize> {
+/// Every "removed on 25 Dec 2026" in a text.
+fn marks_in(text: &str) -> Vec<Range<usize>> {
+    let mut marks = Vec::new();
+    for (start, _) in text.match_indices(REMOVED_ON) {
+        // The day has two digits or one.
+        let day = start + REMOVED_ON.len();
+        let end = ["25 Dec 2026", "5 Dec 2026"]
+            .iter()
+            .map(|like| day + like.len())
+            .find(|end| text.get(start..*end).is_some_and(is_a_mark));
+        marks.extend(end.map(|end| start..end));
+    }
+    marks
+}
+
+/// Where it stands as words of its own: `Ann` is not in `Annex`. `before` is
+/// what stands in front of the text, which may be the rest of a longer one.
+fn found_in(text: &str, before: Option<char>, one: &str) -> Option<usize> {
     let word = |ch: Option<char>| ch.is_some_and(char::is_alphanumeric);
     let mut from = 0;
     while let Some(at) = text[from..].find(one) {
         let (start, end) = (from + at, from + at + one.len());
-        let before = text[..start].chars().next_back();
+        let before = text[..start].chars().next_back().or(before);
         let after = text[end..].chars().next();
         let inside = (word(before) && word(one.chars().next()))
             || (word(after) && word(one.chars().next_back()));

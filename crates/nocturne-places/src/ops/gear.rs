@@ -302,10 +302,33 @@ impl Doing<'_> {
     /// Write what is known of a thing. Where nothing is any more, a device of
     /// the inventory has no row here.
     pub(super) fn write_gear(&mut self, of: &Ref, gear: Gear) {
+        let place = gear.place.clone();
         if of.device_id().is_some() && gear.is_blank() {
             self.draft.remove(of);
         } else {
             self.write(of, Body::Gear(gear));
+        }
+        self.what_is_on_it_goes_along(of, place.as_ref());
+    }
+
+    /// Left where it was, a thing would stand on another one in a closet where
+    /// that is not, and nobody could write anything about it any more.
+    fn what_is_on_it_goes_along(&mut self, of: &Ref, place: Option<&Ref>) {
+        for thing in self.draft.records().named_by(of).to_vec() {
+            let Some(old) = self.view().gear(&thing).cloned() else {
+                continue;
+            };
+            let is_on_it = matches!(&old.at, Some(At::On { on, .. }) if on == of);
+            if !is_on_it || old.place.as_ref() == place {
+                continue;
+            }
+            let mut gear = old.clone();
+            gear.place = place.cloned();
+            if place.is_none() {
+                gear.at = None;
+            }
+            self.in_use_or_spare(&old, &mut gear);
+            self.write_gear(&thing, gear);
         }
     }
 
