@@ -54,7 +54,7 @@ beforeEach(() => {
       case 'places.mine':
         return { favourites: [], recent: [], views: {}, shows: {} };
       case 'settings.get':
-        return { fill_site: true, fade_after_days: 365, keep_steps_days: 730, fields: [] };
+        return { fill_site: true, fade_after_days: 365, keep_steps_days: 730, uses: [], fields: [] };
       case 'places.get': {
         const { ref } = params as { ref: string };
         return {

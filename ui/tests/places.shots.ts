@@ -54,6 +54,7 @@ for (const theme of ['dark', 'light'] as const) {
   for (const size of SIZES) {
     test(`places, ${theme}, ${size.name}`, async ({ page }) => {
       await page.setViewportSize(size);
+      const navCollapsed = size.width < 600;
       const pages: [string, string, string?][] = [
         ['overview', '/places'],
         ['now', `/places/p/${id('b')}`],
@@ -68,11 +69,11 @@ for (const theme of ['dark', 'light'] as const) {
         ['settings', '/settings/places'],
       ];
       for (const [name, route] of pages) {
-        await openApp(page, route, { backend, theme });
+        await openApp(page, route, { backend, theme, navCollapsed });
         await page.waitForTimeout(400);
         await shoot(page, theme, `places-${name}-${size.name}`);
       }
-      await openApp(page, '/places', { backend: first, theme });
+      await openApp(page, '/places', { backend: first, theme, navCollapsed });
       await page.getByRole('link', { name: 'Set buildings' }).waitFor();
       await shoot(page, theme, `places-first-${size.name}`);
     });

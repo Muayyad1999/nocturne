@@ -12,11 +12,21 @@ export interface OwnField {
   choices?: string[];
 }
 
+/** What a port or a thing may be for; a record keeps its id. */
+export interface Use {
+  id: string;
+  name: string;
+}
+
+/** The name of what something is for; one that was taken out of the settings is told by its id. */
+export const useName = (id: string, uses: readonly Use[]) => uses.find((use) => use.id === id)?.name ?? id;
+
 /** `settings.get {section: 'places'}`: the keys that do something already. */
 export interface PlacesSettings {
   fill_site: boolean;
   fade_after_days: number;
   keep_steps_days: number;
+  uses: Use[];
   fields: OwnField[];
 }
 

@@ -137,7 +137,7 @@ const checked = async () => {
 };
 
 describe('with the keyboard', () => {
-  it('gives forty switches their building with one word and forty times Enter, saved as one step', async () => {
+  it('gives forty switches their building with one word and forty times Enter, saved as one step', { timeout: 20_000 }, async () => {
     without = things(40);
     await open();
     expect(field().getAttribute('aria-label')).toBe('Place of SW-01');

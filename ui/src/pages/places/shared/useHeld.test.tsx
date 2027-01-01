@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { click, mount, unmount } from './testingDom';
-import { hold, useHeld } from './useHeld';
+import { hold, useHeld, wroteMyself } from './useHeld';
 
 const same = (key: string) => key;
 
@@ -56,5 +56,13 @@ describe('a list somebody moves in', () => {
     focus();
     mount(<List rows={['a', 'b']} why="search" />);
     expect([shown(), waiting()]).toEqual(['a b', null]);
+  });
+
+  it('shows at once what the person wrote or took back, wherever the pointer is', () => {
+    mount(<List rows={['a', 'c']} />);
+    focus();
+    mount(<List rows={['a', 'b', 'c']} />);
+    act(wroteMyself);
+    expect([shown(), waiting()]).toEqual(['a b c', null]);
   });
 });

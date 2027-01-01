@@ -21,7 +21,7 @@ import { OwnFields, ownChanges, ownTexts } from '../shared/OwnFields';
 import type { Placed, Places } from '../shared/places';
 import { Suggest } from '../shared/Suggest';
 import { apart } from '../shared/text';
-import { useSettings } from '../shared/useSettings';
+import { type Use, useSettings } from '../shared/useSettings';
 import styles from './ThingForm.module.css';
 
 const KINDS = (Object.entries(GEAR_LABELS) as [GearKind, string][])
@@ -35,6 +35,13 @@ const BELONGS = [
   { value: 'customer', label: 'a customer' },
 ];
 
+/** Those of the settings, and the one it has, should that no longer be among them. */
+function useOptions(uses: readonly Use[], has: string) {
+  const all = uses.map(({ id, name }) => ({ value: id, label: name }));
+  if (has !== '' && !uses.some((use) => use.id === has)) all.unshift({ value: has, label: `${has} (no longer in the settings)` });
+  return [{ value: '', label: 'not said' }, ...all];
+}
+
 export interface ThingFormProps {
   places: Places;
   onClose: () => void;
@@ -46,7 +53,8 @@ export interface ThingFormProps {
 
 export function ThingForm({ into, thing, places, onClose }: ThingFormProps) {
   const door = useDoor();
-  const own = useSettings()?.fields ?? [];
+  const settings = useSettings();
+  const own = settings?.fields ?? [];
   const record = thing?.record;
   const isDevice = thing?.ref.startsWith('gear:dev:') === true;
   const before = {
@@ -191,7 +199,13 @@ export function ThingForm({ into, thing, places, onClose }: ThingFormProps) {
             onChange={(event) => setFields({ ...fields, belongs: event.target.value as typeof fields.belongs })}
           />
         </Field>
-        {input('use', 'What it is for')}
+        <Field label="What it is for">
+          <Select
+            value={fields.use}
+            options={useOptions(settings?.uses ?? [], before.use)}
+            onChange={(event) => setFields({ ...fields, use: event.target.value })}
+          />
+        </Field>
         <OwnFields fields={own} values={ownValues} onChange={setOwnValues} />
         <Field label="Notes">
           <Textarea

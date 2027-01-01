@@ -3,7 +3,7 @@
 import type { HistoryChange } from '@/api/types/places/history';
 import { dayOf, momentOf } from '../shared/days';
 import { GEAR_LABELS, PLACE_KINDS } from '../shared/kinds';
-import type { OwnField } from '../shared/useSettings';
+import { type OwnField, type Use, useName } from '../shared/useSettings';
 
 const FIELD_WORDS: Record<string, string> = {
   name: 'Name',
@@ -69,6 +69,7 @@ export interface Words {
   /** The name of a record, as far as somebody knows it. */
   nameOf: (ref: string) => string | undefined;
   own: readonly OwnField[];
+  uses: readonly Use[];
 }
 
 /** One value as it is read. Nothing there is an empty text: the page says "nothing". */
@@ -80,6 +81,7 @@ export function valueText(field: string, value: unknown, words: Words): string {
     if (field === 'kind') {
       return (PLACE_KINDS as Record<string, { label: string } | undefined>)[value]?.label ?? (GEAR_LABELS as Record<string, string>)[value] ?? value;
     }
+    if (field === 'use') return useName(value, words.uses);
     return isRef(value) ? (words.nameOf(value) ?? 'something that is gone') : value;
   }
   if (Array.isArray(value)) return value.map((one) => valueText(field, one, words)).filter(Boolean).join(', ');

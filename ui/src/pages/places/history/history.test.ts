@@ -72,6 +72,7 @@ describe('before and after', () => {
   const words: Words = {
     nameOf: (ref) => ({ 'place:b2': 'Floor 2', 'contact:s': 'Sara' })[ref],
     own: [{ key: 'cost', name: 'Cost centre', kind: 'text' }],
+    uses: [{ id: 'access_point', name: 'Access point' }],
   };
   const change = (before: object | undefined, after: object | undefined, fields: string[]) =>
     ({ ref: 'place:b2a', name: 'Closet 2A', before, after, fields }) as unknown as HistoryChange;
@@ -98,6 +99,8 @@ describe('before and after', () => {
 
   it('reads how one gets in, and the fields of one’s own by their names', () => {
     expect(valueText('access', { key: 'K 114', holder: 'contact:s' }, words)).toBe('key: K 114; has the key: Sara');
+    expect(valueText('use', 'access_point', words)).toBe('Access point');
+    expect(valueText('use', 'gone', words)).toBe('gone');
     expect(valueText('fields', { cost: '4200' }, words)).toBe('Cost centre: 4200');
   });
 

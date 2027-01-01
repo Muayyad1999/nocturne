@@ -1,7 +1,7 @@
 /** The history: one line a step, when, who, what. Enter shows it before and after. */
 
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, Ellipsis, History as HistoryIcon, Undo2, X } from 'lucide-react';
+import { ChevronRight, ClipboardCopy, Download, Ellipsis, History as HistoryIcon, Undo2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { rpc } from '@/api/client';
@@ -20,18 +20,23 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { Skeleton } from '@/design/Skeleton';
 import { toast } from '@/design/Toast';
-import { Toolbar } from '@/design/Toolbar';
+import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { copyText } from '@/lib/clipboard';
+import { saveFile, tellSaved } from '@/lib/download';
 import { formatCount, plural } from '@/lib/format';
 import { useDoor } from '../door/useDoor';
 import { useContacts } from '../people/PersonField';
+import { csvFile, pasteText } from '../shared/csv';
 import { dayOf, momentOf } from '../shared/days';
 import { placePath } from '../shared/doors';
 import type { Placed, Places } from '../shared/places';
 import { apart, listed } from '../shared/text';
+import { useHeld, wroteMyself } from '../shared/useHeld';
 import { allRows } from '../shared/usePlaces';
 import { useSettings } from '../shared/useSettings';
 import { Name } from '../shared/Way';
 import styles from './Steps.module.css';
+import { asLine, HOW_WORDS, LINE_HEADS } from './lines';
 import { toTakeBack, undoFrom } from './undoFrom';
 import { differences, type Words } from './values';
 
@@ -43,15 +48,6 @@ const KINDS: readonly { value: RefKind; label: string }[] = [
   { value: 'contact', label: 'People' },
   { value: 'cable', label: 'Cables' },
 ];
-
-const HOW: Partial<Record<HistoryRow['how'], string>> = {
-  import: 'from a list',
-  taken: 'taken from what was seen',
-  test: 'by a port test',
-  photo: 'from a photo',
-  ticket: 'with a ticket',
-  pattern: 'by a pattern',
-};
 
 export interface StepsProps {
   places: Places;
@@ -104,7 +100,9 @@ export function Steps({ places, placed }: StepsProps) {
   });
   useEvent('places.changed', () => void queryClient.invalidateQueries({ queryKey: ['places.history'] }));
 
-  const rows = useMemo(() => query.data?.pages.flatMap((page) => page.rows) ?? [], [query.data]);
+  const loaded = useMemo(() => query.data?.pages.flatMap((page) => page.rows) ?? [], [query.data]);
+  const held = useHeld(loaded, (row) => String(row.step), `${JSON.stringify(asked)} ${query.data?.pages.length ?? 0}`);
+  const { rows } = held;
   // Whoever did something in what is loaded; who is chosen stays among them.
   const everybody = useRpc<HistoryPage>(
     'places.history',
@@ -141,12 +139,30 @@ export function Steps({ places, placed }: StepsProps) {
     const result = await undoFrom(back, (done) => setWorking(`Taking back ${done} of ${back.length}…`));
     setWorking(null);
     await invalidateMethods(queryClient, ['places.', 'devices.']);
+    wroteMyself();
     if (!result.stopped) toast.success(`${plural(result.done.length, 'step')} taken back`);
     else {
       toast.warning(`${formatCount(result.done.length)} of ${formatCount(back.length)} taken back`, {
         description: `“${result.stopped.row.title}” stays, and what was before it. ${result.stopped.why}.`,
       });
     }
+  };
+
+  /** The whole list as it is filtered, not only what was scrolled to. */
+  const take = async (how: 'copy' | 'save') => {
+    setWorking('Reading the whole list…');
+    try {
+      const lines = (await allRows<HistoryRow>('places.history', asked)).map(asLine);
+      if (how === 'copy') {
+        if (await copyText(pasteText(LINE_HEADS, lines))) toast.success('Copied', { description: plural(lines.length, 'step') });
+      } else {
+        const name = `History${placed ? ` of ${placed.row.name}` : ''} as of ${momentOf(Date.now()).replace(':', '.')}.csv`;
+        tellSaved(saveFile(name, csvFile(LINE_HEADS, lines), 'text/csv;charset=utf-8'));
+      }
+    } catch (error) {
+      toast.error('The list could not be read to its end', { description: (error as RpcError).message });
+    }
+    setWorking(null);
   };
 
   let lastDay = '';
@@ -193,6 +209,22 @@ export function Steps({ places, placed }: StepsProps) {
           </Button>
         )}
         {working && <span role="status">{working}</span>}
+        <ToolbarSpacer />
+        {held.waiting > 0 && (
+          <Button size="sm" variant="ghost" onClick={held.show}>
+            {formatCount(held.waiting)} new
+          </Button>
+        )}
+        {rows.length > 0 && (
+          <>
+            <Button size="sm" variant="ghost" icon={ClipboardCopy} disabled={working !== null} onClick={() => void take('copy')}>
+              Copy
+            </Button>
+            <Button size="sm" variant="ghost" icon={Download} disabled={working !== null} onClick={() => void take('save')}>
+              Save as CSV
+            </Button>
+          </>
+        )}
       </Toolbar>
       {query.isError && rows.length > 0 && (
         <p className={styles.stale} role="status">
@@ -211,7 +243,7 @@ export function Steps({ places, placed }: StepsProps) {
           description={isFiltered ? 'Of this person, kind and time there is no step.' : 'Each change will stand here with who, when and what, and can be taken back.'}
         />
       ) : (
-        <ol className={styles.steps}>
+        <ol className={styles.steps} {...held.busy}>
           {rows.map((row) => {
             const today = dayOf(row.at);
             const isNewDay = today !== lastDay;
@@ -235,7 +267,7 @@ export function Steps({ places, placed }: StepsProps) {
                     <span className={styles.title}>{row.title}</span>
                   </button>
                   <span className={styles.end}>
-                    {HOW[row.how] && <span className={styles.quiet}>{HOW[row.how]}</span>}
+                    {HOW_WORDS[row.how] && <span className={styles.quiet}>{HOW_WORDS[row.how]}</span>}
                     {row.undone_by !== undefined && <Badge variant="outline">taken back</Badge>}
                     <span className={styles.quiet}>{plural(row.count, 'record')}</span>
                     {row.can_undo ? (
@@ -277,14 +309,14 @@ export function Steps({ places, placed }: StepsProps) {
 function StepDetail({ row, places }: { row: HistoryRow; places: Places }) {
   const detail = useRpc<HistoryPage>('places.history', { step: row.step });
   const contacts = useContacts();
-  const own = useSettings()?.fields;
+  const settings = useSettings();
   const names = useMemo(() => {
     const known = new Map<string, string>(contacts.rows.map((one) => [one.ref, one.name]));
     for (const placed of places.all) known.set(placed.row.ref, placed.row.name);
     for (const one of row.refs) if (!known.has(one.ref)) known.set(one.ref, one.name);
     return known;
   }, [contacts.rows, places, row.refs]);
-  const words: Words = { nameOf: (ref) => names.get(ref), own: own ?? [] };
+  const words: Words = { nameOf: (ref) => names.get(ref), own: settings?.fields ?? [], uses: settings?.uses ?? [] };
 
   if (detail.isError) {
     return (
