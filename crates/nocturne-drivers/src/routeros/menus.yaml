@@ -33,8 +33,10 @@
 #   unique      no two items may share all of these
 #   filled      what the router fills in by itself when nobody says it
 #   secrets     values RouterOS 7 leaves out of an export, and when an item is no
-#               good without them: always, generated (the router makes one) or a
-#               condition
+#               good without them: always, optional (without one nobody can tell
+#               whether it had one, and it would be open), harmless (it does not
+#               work without, and lets nobody in), generated (the router makes
+#               one) or a condition
 #   sets        lists whose order means nothing
 #   find_as     how a value has to be written to be found
 #   fixed       items the router always has, and what they are when untouched
@@ -211,7 +213,7 @@ menus:
   key: [name]
   unique: [[interface, vrid, v3-protocol]]
   secrets:
-    password: optional
+    password: when authentication not none
   defaults: {arp: enabled, arp-timeout: auto, authentication: none, disabled: 'no', group-authority: '',
     interval: 1s, mtu: '1500', on-backup: '', on-fail: '', on-master: '', preemption-mode: 'yes',
     priority: '100', sync-connection-tracking: 'no', v3-protocol: ipv4, version: '3'}
@@ -856,8 +858,8 @@ menus:
   key: [interface, public-key]
   filled: [name]
   secrets:
-    private-key: optional
-    preshared-key: optional
+    private-key: harmless
+    preshared-key: harmless
   defaults: {client-endpoint: '', disabled: 'no', endpoint-address: '', endpoint-port: '0'}
 - menu: /ip address
   key: [address, interface]

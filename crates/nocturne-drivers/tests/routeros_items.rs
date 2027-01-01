@@ -546,3 +546,29 @@ fn what_stands_on_something_goes_first_even_when_that_has_to_go_early() {
     assert!(place("/ip dhcp-server remove") < vlan);
     assert!(vlan < place("/interface bridge add"));
 }
+
+#[test]
+fn a_password_given_for_one_user_says_nothing_about_the_others() {
+    // What version 7 exports, and one line written behind it by hand. That it
+    // holds one password does not mean that the others have none.
+    let export = "/ppp secret add name=u1 service=pppoe\n/ppp secret add name=u2 service=pppoe\n";
+    let router = "/ppp secret add name=u1 password=pwAlpha service=pppoe\n/ppp secret add name=u2 password=pwBeta service=pppoe\n";
+    let wanted = format!("{export}/ppp secret add name=u3 password=three service=pppoe\n");
+    for running in [export, router] {
+        let way = work_out(running, &wanted, Mode::Exact);
+        assert_eq!(
+            way.commands,
+            vec!["/ppp secret add name=u3 password=three service=pppoe"]
+        );
+        assert!(
+            way.notes
+                .iter()
+                .all(|note| !note.contains("pwAlpha") && !note.contains("pwBeta"))
+        );
+    }
+    // And one that would have to be made without is not made.
+    let way = work_out("", &wanted, Mode::Exact);
+    assert_eq!(way.commands.len(), 1, "{:#?}", way.commands);
+    assert!(way.left.iter().any(|left| left.contains("name=u1")));
+    assert!(way.left.iter().any(|left| left.contains("name=u2")));
+}

@@ -566,7 +566,6 @@ struct Work<'a> {
     /// Items that are to be removed.
     going: BTreeSet<usize>,
     have_secrets: bool,
-    want_secrets: bool,
 }
 
 /// Work out the way from `running` to `wanted`.
@@ -580,7 +579,6 @@ pub fn work_out(running: &str, wanted: &str, mode: Mode) -> Way {
         mode,
         next: state.entries.len() + 1,
         have_secrets: shows_secrets(&state),
-        want_secrets: mode == Mode::Exact && shows_secrets(&wanted),
         state,
         wanted: &wanted,
         way: Way::default(),
@@ -1064,9 +1062,9 @@ impl Work<'_> {
                                 what()
                             ));
                         }
-                    } else if self.want_secrets {
-                        out.push((name.clone(), Value::Is(String::new())));
                     } else {
+                        // Nobody knows why it is missing there, and an empty
+                        // one would let anybody in.
                         self.note(format!(
                             "`{}` keeps the `{name}` it has: the wanted configuration does not say one.",
                             what()
@@ -1164,11 +1162,19 @@ impl Work<'_> {
             return false;
         }
         for (name, when) in &menu.secrets {
-            if item.get(name).is_some() || self.want_secrets {
+            if item.get(name).is_some() {
                 continue;
             }
             let needed = match when.as_str() {
                 "always" | "optional" => true,
+                "harmless" => {
+                    if !self.have_secrets {
+                        self.note(format!(
+                            "`{what}` is made without a `{name}`: the wanted configuration does not say one. If it had one, set it, or nothing will connect."
+                        ));
+                    }
+                    continue;
+                }
                 "generated" => {
                     self.note(format!(
                         "`{what}` gets a `{name}` of the router's own making: the wanted configuration does not say one. Whoever knew the old one has to be given the new."
@@ -1620,6 +1626,7 @@ fn holds(menu: &Menu, item: &Item, condition: &str) -> bool {
     match item.is(menu, name) {
         Untold::Is(is) => match *how {
             "is" => same_form(menu, name, &is).text() == *value,
+            "not" => same_form(menu, name, &is).text() != *value,
             _ => is.text().split(',').any(|part| part.contains(value)),
         },
         Untold::NotKnown => false,
