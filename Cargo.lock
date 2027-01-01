@@ -3749,6 +3749,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "nocturne-cabling"
+version = "0.1.0"
+dependencies = [
+ "csv",
+ "encoding_rs",
+ "icu_normalizer",
+ "nocturne-drivers",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nocturne-cameras"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "csv",
+ "nocturne-app",
+ "nocturne-drivers",
+ "nocturne-tools",
+ "parking_lot",
+ "pretty_assertions",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
 name = "nocturne-changes"
 version = "0.1.0"
 dependencies = [
@@ -3891,6 +3927,7 @@ dependencies = [
  "pretty_assertions",
  "quick-xml 0.42.0",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -3938,6 +3975,7 @@ dependencies = [
 name = "nocturne-ipam"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "csv",
  "nocturne-app",
  "nocturne-drivers",
@@ -4139,6 +4177,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "nocturne-places"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "flate2",
+ "hex",
+ "nocturne-app",
+ "nocturne-cabling",
+ "nocturne-drivers",
+ "parking_lot",
+ "pretty_assertions",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "nocturne-radio"
 version = "0.1.0"
 dependencies = [
@@ -4234,6 +4295,7 @@ dependencies = [
  "nocturne-app",
  "nocturne-assistant",
  "nocturne-automation",
+ "nocturne-cameras",
  "nocturne-changes",
  "nocturne-config",
  "nocturne-detect",
@@ -4245,6 +4307,7 @@ dependencies = [
  "nocturne-logs",
  "nocturne-monitor",
  "nocturne-ops",
+ "nocturne-places",
  "nocturne-terminal",
  "nocturne-toolbox",
  "nocturne-topology",

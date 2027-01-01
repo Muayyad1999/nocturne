@@ -89,6 +89,9 @@ methods! {
     TOPOLOGY_NEIGHBORS => "topology.neighbors",
     TOPOLOGY_PATH => "topology.path",
     LOCATE_HOST => "locate.host",
+    // --- cameras: what is known, never a picture ----------------------------
+    CAMERAS_LIST => "cameras.list",
+    CAMERAS_GET => "cameras.get",
     IPAM_SEARCH => "ipam.search",
     IPAM_NEXT_ADDRESS => "ipam.next_address",
     TOOLS_SUBNET => "tools.subnet",
@@ -327,8 +330,8 @@ pub const NEVER: &[(&str, &[&str])] = &[
     ),
     (
         "Hides a problem from a person, or undoes their decision about one: clearing, resolving \
-         or snoozing an alert, dismissing or reopening an insight. Raising an alert is for rules \
-         and detections, not for a model.",
+         or snoozing an alert, dismissing or reopening an insight or an address conflict. Raising \
+         an alert is for rules and detections, not for a model.",
         &[
             "alerts.clear",
             "alerts.resolve",
@@ -336,6 +339,8 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "alerts.raise",
             "insights.dismiss",
             "insights.reopen",
+            "ipam.conflict.dismiss",
+            "ipam.conflict.reopen",
         ],
     ),
     (
@@ -384,6 +389,11 @@ pub const NEVER: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "Reads a list somebody already has, from a file of theirs: such lists hold passwords, \
+         and what is in one is not for a model before a person has looked at it.",
+        &["cameras.import.read"],
+    ),
+    (
         "Changes the inventory, the address plan, the topology, a lab or another store a person \
          keeps, or stops a person's job. A lab is changed like any network: through a change.",
         &[
@@ -406,7 +416,13 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "ipam.vlan.delete",
             "ipam.import",
             "ipam.learn",
+            "ipam.reread",
+            "ipam.clock.confirm",
+            "ipam.clock.undo",
             "ipam.sync",
+            "cameras.save",
+            "cameras.undo",
+            "cameras.add",
             "topology.layout.save",
             "topology.manual.save",
             "topology.manual.delete",
@@ -573,6 +589,32 @@ pub const NEVER: &[(&str, &[&str])] = &[
         &["terminal.snippets.render"],
     ),
     (
+        "Where things are is written down by people: the assistant may propose, never write; \
+         codes and contacts never reach a model; the methods that only read move to the allowed \
+         list with the tool that looks places up.",
+        &[
+            "places.apply",
+            "places.contacts",
+            "places.contents",
+            "places.forget",
+            "places.get",
+            "places.history",
+            "places.list",
+            "places.mine",
+            "places.of",
+            "places.secret.names",
+            "places.secret.set",
+            "places.secret.show",
+            "places.set",
+            "places.summary",
+            "places.undo",
+        ],
+    ),
+    (
+        "A list may have passwords in it, and a person says yes to what it does.",
+        &["places.read", "places.read.rest", "places.readings"],
+    ),
+    (
         "A read no tool is built on. A method joins the allow-list together with a tool that \
          shapes its answer for a model, never on its own.",
         &[
@@ -581,6 +623,7 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "alerts.summary",
             "ansible.status",
             "app.info",
+            "cameras.switches",
             "checks.get",
             "checks.history",
             "checks.kinds",
@@ -611,6 +654,7 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "insights.coverage",
             "insights.get",
             "ipam.address.get",
+            "ipam.address.history",
             "ipam.conflicts",
             "ipam.next_prefix",
             "ipam.prefix.get",
@@ -626,10 +670,13 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "labs.flow.list",
             "labs.get",
             "labs.links",
+            "labs.node.compare",
             "labs.node.config",
             "labs.node.metrics",
             "labs.node.tables",
             "labs.packets",
+            "labs.twin.preview",
+            "locate.hosts",
             "logs.device_setup",
             "logs.histogram",
             "logs.rules.list",
@@ -845,6 +892,8 @@ mod tests {
                 "alerts.ack",
                 "alerts.get",
                 "alerts.list",
+                "cameras.get",
+                "cameras.list",
                 "changes.assistant_apply",
                 "changes.create",
                 "changes.get",

@@ -1,0 +1,36 @@
+about places | cells parted by line | no headings
+column "-" is place
+rows: 11 new
+makes site "North campus" in "" for 11 rows
+makes building "Building N" in "North campus" for 7 rows
+makes floor "Floor 1" in "North campus / Building N" for 4 rows
+makes closet "Closet N1" in "North campus / Building N / Floor 1" for 1 rows
+makes room "Room 101" in "North campus / Building N / Floor 1" for 1 rows
+makes room "Room 102" in "North campus / Building N / Floor 1" for 1 rows
+makes floor "Floor 2" in "North campus / Building N" for 2 rows
+makes closet "Closet N2" in "North campus / Building N / Floor 2" for 1 rows
+makes building "Sports hall" in "North campus" for 2 rows
+makes floor "Ground floor" in "North campus / Sports hall" for 1 rows
+makes outdoor "Gate" in "North campus" for 1 rows
+
+1 new: Makes a site
+
+2 new: Makes a building in North campus
+
+3 new: Makes a floor in Building N
+
+4 new: Makes a closet in Floor 1
+
+5 new: Makes a room in Floor 1
+
+6 new: Makes a room in Floor 1
+
+7 new: Makes a floor in Building N
+
+8 new: Makes a closet in Floor 2
+
+9 new: Makes a building in North campus
+
+10 new: Makes a floor in Sports hall
+
+11 new: Makes an outdoor place in North campus

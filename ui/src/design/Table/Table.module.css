@@ -145,6 +145,19 @@ th[aria-sort='descending'] .sortIcon {
   outline-offset: -2px;
 }
 
+/* A group's heading: a line of the table, the same height as its rows. */
+.grid .group > * {
+  position: static;
+  height: var(--row-height);
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+
+.grid .group > th {
+  color: var(--text-1);
+}
+
 .grid .checkCell {
   padding: 0 0 0 var(--sp-12);
 }

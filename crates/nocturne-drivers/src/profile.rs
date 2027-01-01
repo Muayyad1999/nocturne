@@ -32,6 +32,7 @@ use crate::model::Kind;
 use crate::parse;
 use crate::policy::Policy;
 use crate::radio::{self, RadioSpec};
+use crate::typed::{Typing, Untypable};
 
 static BUILTIN: include_dir::Dir<'static> =
     include_dir::include_dir!("$CARGO_MANIFEST_DIR/profiles");
@@ -67,7 +68,8 @@ pub struct Profile {
     #[serde(skip_serializing_if = "Operations::is_empty")]
     pub operations: Operations,
     pub collect: IndexMap<Kind, Vec<CollectStep>>,
-    /// What is particular to the platform's radios, per radio stack.
+    /// What is particular to the platform's radios, per radio stack, and the
+    /// revert that guards a change of one.
     #[serde(skip_serializing_if = "RadioSpec::is_empty")]
     pub radio: RadioSpec,
     pub snmp: SnmpSpec,
@@ -206,6 +208,9 @@ pub struct Cli {
     pub unsolicited: Vec<String>,
     /// Seconds without output before a command is considered hung.
     pub timeout_s: u64,
+    /// How the console reads what is typed to it: which letters it takes,
+    /// its help key, the longest line. Strict when nothing is said.
+    pub typing: Typing,
 }
 
 impl Default for Cli {
@@ -224,6 +229,7 @@ impl Default for Cli {
             answers: Vec::new(),
             unsolicited: Vec::new(),
             timeout_s: 30,
+            typing: Typing::default(),
         }
     }
 }
@@ -1167,6 +1173,16 @@ impl Platform {
         &self.policy
     }
 
+    /// What to type so that this platform's console is left with exactly this
+    /// command, or what makes that impossible. `config`: the command is typed
+    /// in configuration mode, the one place where a command may have several
+    /// lines (a banner, on the platforms whose configuration is read the way
+    /// IOS writes it, of the kinds `cli.typing.banners` names).
+    pub fn keys_for(&self, command: &str, config: bool) -> Result<String, Box<Untypable>> {
+        let banners = config && self.profile.config.syntax == Syntax::Ios;
+        self.profile.cli.typing.keys(command, banners)
+    }
+
     /// Whether a line is one of this platform's prompts, in any mode.
     pub fn is_prompt(&self, line: &str) -> bool {
         self.prompt.is_match(line)
@@ -1482,6 +1498,8 @@ impl Platform {
         if profile.cli.newline.is_empty() {
             problems.push("cli.newline: must not be empty".into());
         }
+        problems.extend(profile.cli.typing.problems());
+        check_typed(&mut problems, &profile);
         if !profile.config.enter.is_empty() && profile.cli.config_prompt.is_none() {
             problems.push("cli.config_prompt: required when config.enter is set, so the driver can tell it is in configuration mode".into());
         }
@@ -1508,6 +1526,13 @@ impl Platform {
         }
 
         for (index, kind) in profile.unverified.iter().enumerate() {
+            if matches!(kind, Kind::Radio | Kind::RadioPeers) {
+                // One recording of one stack would take the caveat off all.
+                problems.push(format!(
+                    "unverified[{index}]: `{kind}` is labelled per radio stack and role; list the roles in `radio.stacks.<stack>.unverified.reads`"
+                ));
+                continue;
+            }
             if profile.unverified[..index].contains(kind) {
                 problems.push(format!("unverified[{index}]: `{kind}` is listed twice"));
             } else if !profile
@@ -1557,7 +1582,13 @@ impl Platform {
         if let Some(apart) = &profile.config.apart {
             check_apart(&mut problems, apart, expressions);
         }
-        radio::check_section(&mut problems, &profile.radio);
+        radio::check_section(
+            &mut problems,
+            &profile,
+            policy_usable.then_some(&policy),
+            origin,
+            expressions,
+        );
         check_snmp(&mut problems, &profile.snmp);
 
         if !problems.is_empty() {
@@ -1597,6 +1628,66 @@ impl Platform {
             origin,
             source,
         })
+    }
+}
+
+/// Every command a profile has the driver type, held to the profile's own
+/// account of what its console takes: one that cannot be typed would be
+/// refused on the first device, in the middle of a login or a backup.
+fn check_typed(problems: &mut Vec<String>, profile: &Profile) {
+    let cli = &profile.cli;
+    let config = &profile.config;
+    let mut commands: Vec<(String, &str)> = vec![
+        ("cli.exit".into(), &cli.exit),
+        ("config.running".into(), &config.running),
+    ];
+    if let Some(enable) = &cli.enable {
+        commands.push(("cli.enable.command".into(), &enable.command));
+    }
+    if let Some(startup) = &config.startup {
+        commands.push(("config.startup".into(), startup));
+    }
+    let guard = config.guard.as_ref();
+    for (at, list) in [
+        ("cli.init", Some(&cli.init)),
+        ("config.enter", Some(&config.enter)),
+        ("config.exit", Some(&config.exit)),
+        ("config.commit", Some(&config.commit)),
+        ("config.abort", Some(&config.abort)),
+        ("config.save", Some(&config.save)),
+        ("config.guard.arm", guard.map(|guard| &guard.arm)),
+        ("config.guard.disarm", guard.map(|guard| &guard.disarm)),
+    ] {
+        for (index, command) in list.into_iter().flatten().enumerate() {
+            commands.push((format!("{at}[{index}]"), command));
+        }
+    }
+    for (at, answers) in [
+        ("cli.answers", &cli.answers),
+        ("config.answers", &config.answers),
+    ] {
+        for (index, answer) in answers.iter().enumerate() {
+            commands.push((format!("{at}[{index}].answer"), &answer.answer));
+        }
+    }
+    for (index, probe) in profile.detect.probes.iter().enumerate() {
+        commands.push((format!("detect.probes[{index}].command"), &probe.command));
+    }
+    for (kind, steps) in &profile.collect {
+        for (index, step) in steps.iter().enumerate() {
+            commands.push((
+                format!("collect.{}[{index}].command", kind.as_str()),
+                &step.command,
+            ));
+        }
+    }
+    for (at, command) in commands {
+        if let Err(problem) = cli.typing.check(command, false) {
+            problems.push(format!(
+                "{at}: {}",
+                problem.sentence("the console `cli.typing` describes")
+            ));
+        }
     }
 }
 
@@ -1691,30 +1782,7 @@ fn check_step(
         }
     }
 
-    match &step.parser {
-        Parser::Regex(pattern) => {
-            if let Some(regex) = compile_one(problems, &format!("{at}.parser.regex"), pattern)
-                && regex.capture_names().flatten().next().is_none()
-            {
-                problems.push(format!(
-                    "{at}.parser.regex: the pattern has no named groups, so its rows would have no fields; name what you capture, e.g. `(?P<name>\\S+)`"
-                ));
-            }
-        }
-        Parser::Ntc(name) if !command.is_empty() => {
-            if let Err(reason) =
-                parse::ntc_templates(profile.ntc_platform.as_deref(), command, name)
-            {
-                problems.push(format!("{at}.parser.ntc: {reason}"));
-            }
-        }
-        Parser::Textfsm(source) => {
-            if let Err(err) = nocturne_textfsm::Template::parse(source) {
-                problems.push(format!("{at}.parser.textfsm: {err}"));
-            }
-        }
-        Parser::Ntc(_) | Parser::Kv | Parser::Colon | Parser::Json(_) | Parser::Raw => {}
-    }
+    check_parser(problems, at, &step.parser, command, profile);
 
     let model = kind.empty_row();
     for (field, expression) in &step.map {
@@ -1742,6 +1810,41 @@ fn check_step(
                 field_list(&model)
             ));
         }
+    }
+}
+
+/// What can be wrong with the parser of a command, a collector's or an
+/// operation's of the `radio:` section.
+pub(crate) fn check_parser(
+    problems: &mut Vec<String>,
+    at: &str,
+    parser: &Parser,
+    command: &str,
+    profile: &Profile,
+) {
+    match parser {
+        Parser::Regex(pattern) => {
+            if let Some(regex) = compile_one(problems, &format!("{at}.parser.regex"), pattern)
+                && regex.capture_names().flatten().next().is_none()
+            {
+                problems.push(format!(
+                    "{at}.parser.regex: the pattern has no named groups, so its rows would have no fields; name what you capture, e.g. `(?P<name>\\S+)`"
+                ));
+            }
+        }
+        Parser::Ntc(name) if !command.is_empty() => {
+            if let Err(reason) =
+                parse::ntc_templates(profile.ntc_platform.as_deref(), command, name)
+            {
+                problems.push(format!("{at}.parser.ntc: {reason}"));
+            }
+        }
+        Parser::Textfsm(source) => {
+            if let Err(err) = nocturne_textfsm::Template::parse(source) {
+                problems.push(format!("{at}.parser.textfsm: {err}"));
+            }
+        }
+        Parser::Ntc(_) | Parser::Kv | Parser::Colon | Parser::Json(_) | Parser::Raw => {}
     }
 }
 
@@ -1994,6 +2097,11 @@ impl Registry {
         // A profile is only as checked as its own author says: a child does
         // not become `verified` because its parent is.
         let own_maturity = document.get("maturity").cloned();
+        // Nor are its radios the simulator's because its parent's are.
+        let own_simulated = document
+            .get("radio")
+            .and_then(|radio| radio.get("simulated"))
+            .cloned();
         let mut merged = match document.get("extends").and_then(Yaml::as_str) {
             Some(parent) if parent == id => {
                 return Err(fail(&id, "extends: a profile cannot extend itself".into()));
@@ -2037,6 +2145,12 @@ impl Registry {
                 Some(maturity) => map.insert("maturity".into(), maturity),
                 None => map.remove("maturity"),
             };
+            if let Some(Yaml::Mapping(radio)) = map.get_mut("radio") {
+                match own_simulated {
+                    Some(simulated) => radio.insert("simulated".into(), simulated),
+                    None => radio.remove("simulated"),
+                };
+            }
         }
 
         // A camera's blocks are read by their own module, which knows the place

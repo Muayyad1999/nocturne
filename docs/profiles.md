@@ -414,6 +414,77 @@ identifies it just as well. If nothing matches, the session stays on
 | `answers` | `prompt`/`answer` pairs for questions the device asks on its own (`[confirm]`, a licence question). |
 | `unsolicited` | Lines the device prints by itself — console log messages. A prompt followed only by these still counts as the prompt. |
 | `timeout_s` | Seconds of silence before a command is called hung. |
+| `typing` | How the console reads what is typed to it; see [Typing](#typing-what-the-console-takes-as-text). Leave it out and the strictest reading holds. |
+
+#### Typing: what the console takes as text
+
+To a console's line editor some characters are keys and not text. Ctrl+U takes
+the line back, a tab completes the word before it, `?` is answered with help,
+and a console that reads seven bits of a byte takes the letter `ي` for `Y` and
+Enter. So every command is looked at before it is typed: it is typed whole, or
+nothing is sent and the refusal says which letter it was and what it would
+have done.
+
+Some things are refused on every platform, whatever the profile says: control
+characters, tabs (in a change a tab between words becomes a blank before the
+plan is made), characters nobody can see, and a line break, except inside a
+`banner` in configuration mode on `syntax: ios`, of a kind the profile names.
+The rest is the platform's:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `characters` | `ascii` | `ascii`: only plain Latin letters, digits and signs are typed. `utf8`: letters of every script are. Say `utf8` only for a console you have seen take them on the command line, not merely show them. |
+| `help_key` | `'?'` | The key that is answered with help at once. `null` where there is none (a shell). |
+| `help_as` | `null` | What to type to have the help key taken as a letter: `"\x16?"` (Ctrl+V, then `?`), or an escape of the platform's quoted strings that begins with a backslash, such as `'\3F'`, which is then used only between double quotation marks. `null`: a line with the help key in it is refused. |
+| `byte_escapes` | `false` | `true` where the console reads a backslash and two hexadecimal digits between double quotation marks as one byte. A letter it does not take is still refused, and the refusal offers it as its bytes (`م` is `\D9\85`). It also says what becomes of a letter that is typed all the same: it is left out without a word, as RouterOS does. |
+| `separator` | `null` | The sign that ends a command in the middle of a line, such as `';'`: what stands after it would be run as the next command, in a description too. A line of a change with it in it is refused. |
+| `evaluates` | `null` | The sign that is not text between double quotation marks either, such as RouterOS's `'$'` (`"$name"`, `"$[command]"`). It is refused there unless a backslash stands before it, and offered as `\$`. |
+| `recalls` | `null` | The sign a shell puts an earlier command in the place of: `'!'` (`!reboot`, `!?reboot?`). It is refused in every line, quoted or not, except before a blank, before `=` and at the end. |
+| `longest_line` | `253` | The longest line the console takes; what is typed beyond it would be lost, so a longer one is refused. |
+| `banners` | `[]` | For `syntax: ios`: the kinds of `banner` (`[motd, login]`) whose text the console reads from one sign to the next, over several lines too. A banner of another kind is typed only when it is one line whose text ends on it. Name only what every release you use knows: on one that does not know the kind, the lines of its text are run as commands. |
+
+What the built-in types say, and the page each value comes from, is in the
+comments of the profiles themselves:
+
+| | `characters` | `?` as text | `longest_line` |
+|---|---|---|---|
+| `cisco_ios` | `ascii` | Ctrl+V | 253 |
+| `cisco_nxos`, `arista_eos` | `ascii` | Ctrl+V | 1024 |
+| `cisco_xr`, `juniper_junos` | `ascii` | refused | 1024 |
+| `hp_procurve`, `generic` | `ascii` | refused | 253 |
+| `mikrotik_routeros` | `ascii`, others as `\D9\85` in quotation marks | `\3F`, in quotation marks | 4096 |
+| `linux` | `ascii` | a letter like any other | 4095 |
+
+`;` ends a command on `cisco_nxos`, and `$` between double quotation marks is
+evaluated by `mikrotik_routeros`. `!` brings an earlier command back on `linux`.
+
+Banners of several lines: `motd`, `login`, `exec` and `incoming` on `cisco_ios`
+and `cisco_xr`, `motd` on `cisco_nxos` and `hp_procurve`, none on `arista_eos`,
+whose console asks for the text and ends it at a line `EOF`; there a banner is
+set by hand in the terminal.
+
+253 is measured on IOS, 1024 is Cisco's own figure for IOS XR, and a RouterOS 6
+and 7 have stored a line of 4096 letters whole. For NX-OS, EOS and Junos no
+published limit was found, only longer lines that their makers have people type
+(an SSH key): 1024 lets those through and is not a limit anybody has measured. A line that a console did cut
+is found by the check of the configuration after the change. If yours takes
+longer lines, say so in a profile of your own:
+
+```yaml
+# profile
+id: my_junos
+name: Junos, long lines
+extends: juniper_junos
+maturity: experimental
+cli:
+  typing:
+    longest_line: 4000
+```
+
+A profile's own commands (`init`, `collect`, `save`, answers, the dead-man
+switch) are held to the same rules when the profile is loaded, so a command
+that could not be typed is a problem of the profile and not a surprise on the
+first device.
 
 ### `config`
 
@@ -624,7 +695,7 @@ problem:
 |---|---|
 | `interface` | The radio interface. |
 | `stack` | Which of the platform's radio stacks the row was read from (RouterOS: `wireless`, `wifi`, `w60g`). The collector writes it, from the step's own `stack`; leave it out of `map`. |
-| `role` | `master` (the end that owns the frequency: an access point, a bridge), `slave` (the end that looks for it: a station) or `other` (a mode that is neither, such as a sniffer or an alignment mode). Map the platform's mode words onto these three, and give nothing when the mode was not read: any other word is refused, and a mode nobody read is not `other`. |
+| `role` | `master` (the end that owns the frequency: an access point, a bridge), `slave` (the end that looks for it: a station) or `other` (a mode that is neither, such as a sniffer or an alignment mode). Say which mode word is which in the stack's `roles` and map `mode`; the collector writes the role. A stack without `roles` maps it itself, onto these three words, and gives nothing when the mode was not read: any other word is refused, and a mode nobody read is not `other`. |
 
 Everything else is optional, and a figure the device does not print is left
 out, never written as zero:
@@ -633,23 +704,23 @@ out, never written as zero:
 |---|---|
 | `default_name` | The factory name the configuration export addresses the radio by. |
 | `mode` | The platform's own word for the mode. |
-| `single_peer` | The master serves one station only (its mode, or a cap of one read from the device). |
+| `single_peer` | The master serves one station only (its mode, or a cap of one read from the device). Written by the collector from the stack's `single_peer`; leave it out of `map`. Absent is "cannot be told". |
 | `virtual_of` | The physical radio a virtual interface sits on; `none` for a physical one. |
 | `enabled`, `mac`, `ssid`, `band` | As the device prints them. |
 | `bssid` | A station's own statement of the access point it is connected to. |
 | `name` | What the peer sees this radio as. |
 | `protocol` | `802.11`, `nv2`, `nstreme`. |
-| `state`, `radar_wait` | The live status word, and whether it is one of the words for waiting out a radar check. |
+| `state`, `radar_wait` | The live status word, and whether it is one of the stack's `radar_wait_states`. |
 | `frequency_mhz` | The control frequency in use now. |
-| `width_mhz`, `offset_mhz` | The width of the whole channel, and its centre minus the control frequency (may be negative). |
+| `width_mhz`, `offset_mhz` | The width of the whole channel, and its centre minus the control frequency (may be negative). For a master they come from `configured_width` through the stack's `layout`, where it has one; map what the device says of its channel now all the same, and a radio on which the two disagree is named. For a slave, map them only from a live figure. |
 | `configured_frequency`, `configured_width` | As written in the configuration: a number, `auto`, a channel name. |
 | `scan_list` | A station's list of places to look, as written (`default,5560`). |
-| `scan_numbers`, `scan_opaque` | The plain frequencies in that list, comma separated, and the entries that are not plain frequencies (`default`, a list name, a range). |
+| `scan_numbers`, `scan_opaque` | The plain frequencies in that list, comma separated, and the entries that are not plain frequencies (`default`, a list name, a range). Written by the collector where the stack has a `scan_list`. |
 | `scan_effective` | The list the device says it will walk, where it prints one. |
 | `country`, `regulatory_mode`, `installation` | The regulatory settings, as written. |
 | `tx_power_dbm`, `noise_floor_dbm` | Where the platform prints them. |
 | `peers` | How many peers are registered. |
-| `auto_channel` | The radio chooses its own channel. |
+| `auto_channel` | A master chooses its own channel. The collector writes `false` for a slave, and leaves it out for a master whose channel is in doubt. |
 | `managed_by` | What else owns the radio's settings (`capsman`, `nv2-sync`); `none` when nothing does. |
 
 **"No" is an answer.** Where a field answers a question, map the device's
@@ -657,14 +728,14 @@ out, never written as zero:
 false`. Left out, the field says "not read", and a radio whose answer was not
 read is never taken for one that said no.
 
-A `radio_peers` row must name its `interface` and the peer's `peer_mac`; a
-row without the MAC is dropped and counted as a problem. The rest is
-optional: `peer_name`, `signal_dbm` (what this end receives), `signal_chains`
-(per chain, `-61,-63`), `remote_signal_dbm` (what the peer says it
-receives), `noise_floor_dbm`, `snr_db`, `tx_rate_bps`, `rx_rate_bps`,
-`tx_mcs`, `rx_mcs`, `tx_quality_pct`, `rx_quality_pct`, `quality_kind`,
-`tx_frames`, `tx_retries`, `uptime_s` and `distance_m`. Two of them need
-care:
+A `radio_peers` row must name its `interface` and the peer's `peer_mac`; a row
+without the MAC is dropped and counted as a problem. `stack` is written by the
+collector, as in `radio`. The rest is optional: `peer_name`, `signal_dbm`
+(what this end receives), `signal_chains` (per chain, `-61,-63`),
+`remote_signal_dbm` (what the peer says it receives), `noise_floor_dbm`,
+`snr_db`, `tx_rate_bps`, `rx_rate_bps`, `tx_mcs`, `rx_mcs`, `tx_quality_pct`,
+`rx_quality_pct`, `quality_kind`, `tx_frames`, `tx_retries`, `uptime_s` and
+`distance_m`. Two of them need care:
 
 * `quality_kind` says what the quality figures are: `ccq`, where 100 is good,
   or `per`, an error rate, where 0 is good. Fill it wherever you fill them; an
@@ -771,6 +842,199 @@ The steps that list a stack are run first, wherever they stand, and then the
 others in their order; and a kind that has a `per: row` step is collected after
 the other kinds. A radio that does not answer ends the session: this way it
 costs the details that were still to be asked for, and never a table.
+
+#### What the words of a stack mean
+
+A stack says more than its name. Its tables turn the words the device prints
+into the fields everything else works with, so that no expression and no Rust
+has to know them:
+
+| Key of a stack | Meaning |
+|---|---|
+| `roles: {master, slave}` | The platform's mode words for each end. Any other mode is `other`. |
+| `single_peer: {modes, cap}` | The modes in which a master takes one station only, and the cap on its stations that means the same: `{property, equals}`, the property and the number as the listing prints them for one station. Give both: a 0 is "no limit" on many devices. |
+| `layout` | Configured width → `{width, offset}` in MHz: the width of the whole channel, and its centre minus the control frequency. Leave out the forms in which the device chooses. A width that is in no row, on a master that does not choose, is named in a **partial** problem. |
+| `scan_list: {split, number}` | What stands between two entries, and what the whole of an entry matches when it is a plain frequency. Every other entry is *opaque* and covers nothing, whatever it looks like: what `default` stands for only the device knows. |
+| `radar_wait_states` | The words of `state` for waiting out a radar check. |
+| `provides` | Per protocol, the figures the platform gives: `signal`, `remote_signal`, `noise_floor`, `snr`, `quality`, `retries`, `rates`, `uptime`, `distance`. One that is not listed is "not available", which is not the same as one that was not read. |
+| `rates` | Band → `ht` or `vht`, the rate table. |
+| `owner` | `master` (the default), or `both` where each end is configured with the frequency; such a pair is only read. |
+| `follow` | How the slave arrives after the master moved: `scan` (it walks its list) or `protocol` (the master announces the move). |
+| `since` | The software version the stack's lines exist from, as numbers and dots. |
+
+And three keys hold for every stack of the profile: `radio.reach` lists the
+interface kinds that are `wired`, `bridges`, `vlans` and `bonds`, which is how
+Nocturne tells whether it reaches a device over the very link it is about to
+move; `radio.guard` is described below; and `radio.simulated` belongs to the
+simulator's own profile. A profile of yours cannot set it, and a profile that
+`extends` one that does is not given it.
+
+#### What is asked of a radio, and what is changed on it
+
+Everything a change of channel needs is data too. This is an invented
+platform; no profile Nocturne ships has such a section yet:
+
+```yaml
+# profile
+id: example_radio_change
+name: Example (a radio that can be moved)
+description: A radio whose channel can be changed, with a revert the device runs by itself.
+maturity: experimental
+policy:
+  read_only: ['^show\b']
+  disruptive: ['^radio \S+ scan\b']
+radio:
+  stacks:
+    radio:
+      menu: '^radio '                      # the configuration lines of this stack
+      line: '^radio {default_name} '       # the one line that is a radio
+      line_parser: {regex: '(?P<key>[a-z-]+)=(?P<value>\S+)'}   # takes it apart
+      roles: {master: [root], slave: [non-root]}
+      follow: scan
+      layout:
+        "20": {width: 20, offset: 0}
+        "40-above": {width: 40, offset: 10}
+      scan_list: {split: ',', number: '[0-9]{4,5}'}
+      values:                              # what may be put into a command
+        interface: '[a-z]+[0-9]+'
+        default_name: '[a-z]+[0-9]+'
+        control_mhz: '[0-9]{4,5}'
+        scan_list: '[a-z0-9,]{1,200}'
+      refuse:
+        - {when: "managed_by != 'none'", why: "{managed_by} owns this radio's settings"}
+        - {when: auto_channel, why: this radio is choosing its own channel}
+      requires: [mode, country, regulatory_mode, configured_frequency, configured_width,
+                 managed_by, auto_channel, virtual_of, default_name]
+      config_fields: [configured_frequency, configured_width, scan_list, country, mode]
+      allowed:                             # what the device says it may use
+        steps:
+          - command: show radio channels {interface}
+            parser: {regex: '(?m)^(?P<mhz>\d{4}) +(?P<widths>\S+) +(?P<radar>yes|no)'}
+            map: {control_mhz: mhz, widths: "widths | split(',')", radar: "radar == 'yes'"}
+      survey:
+        - id: scan
+          command: radio {interface} scan
+          link_effect: down
+          measures: networks
+          max_s: 60
+          parser: {regex: '(?m)^(?P<mac>[0-9a-f:]{17}) +(?P<ssid>\S+) +(?P<mhz>\d{4})'}
+          map: {address: mac, ssid: ssid, control_mhz: mhz}
+      change:
+        set_channel: {lines: ['radio {interface} set channel {control_mhz}'], keys: [channel]}
+        set_scan: {lines: ['radio {interface} set scan-list {scan_list}'], keys: [scan-list]}
+      never: ['\bset (?:country|power|width)\b']
+      timing: {follow_estimate_s: 120, management_return_s: 60, measured: false}
+      unverified:
+        reads: [master, slave]
+        operations: {allowed: [master], scan: [master, slave], set_channel: [master], set_scan: [slave]}
+  reach: {wired: [ethernet], bridges: [bridge], vlans: [vlan], bonds: [bond]}
+  guard:
+    name: scheduled revert
+    body: ['schedule remove {name}', '{rollback}', 'log mark "{name} ran"']
+    join: '; '
+    escape: [['\', '\\'], ['"', '\"']]
+    arm: ['schedule add {name} every {delay} run "{body}"']
+    delay: '{seconds}s'
+    clock:
+      command: show clock
+      fields: {now: '^(\S+ \S+)'}
+      instant: '{now}'
+      formats: ['%Y-%m-%d %H:%M:%S']
+    check: show schedule {name}
+    armed: {run_count: 'runs=(\d+)', next_run: 'next=(\S+ \S+)', formats: ['%Y-%m-%d %H:%M:%S']}
+    tolerance_s: 10
+    mark_read: {command: show log marks, present: '{name} ran'}
+    disarm: ['schedule remove {name}']
+    leftover: {command: show schedule, name: '(?m)^(nocturne-guard-\S+)'}
+    line: '^schedule add nocturne-guard-'
+    effect: the device sets the old values back by itself
+    unverified: [master, slave]
+```
+
+| Key of a stack | Meaning |
+|---|---|
+| `menu`, `line`, `line_parser` | The stack's lines in the configuration, the one of a radio (`{default_name}` is put in as a literal), and a `regex` that takes that line apart: each match is one property, its groups are `key` and `value`. A match with an empty `key` is passed over. |
+| `values` | The pattern the **whole** of each value must match before it goes into a command: fields of the `radio` row, and `control_mhz`. A pattern that admits a space serves only where the value stands between double quotes, and one that admits a `"` or a `$` serves nowhere. Keep `,` out of a radio's name: `a,b` is two radios. Whatever the pattern, a value with a letter beyond ASCII is not put into a command: RouterOS 7 drops such letters as they are typed, and what is left can be another radio's name. |
+| `allowed`, `effective_scan_list` | Reads: the channels the device says it may use (`control_mhz`, `widths`, `radar`, `max_power_dbm`, `restrictions`), and the list a slave will walk (`control_mhz`). `steps` have a `command`, a `parser`, a `map` and, from the second on, `merge_on`. Map `radar` to nothing when the device prints no mark: that is not "no radar". `allowed.indoor_only` lists the restriction words that mean "not outdoors". |
+| `survey` | Measurements that take the radio off the air: `link_effect` is `down`, `none` or `unknown` (the default, treated as `down`), `measures` is `networks`, `max_s` the longest it may take. Rows: `address`, `ssid`, `name`, `control_mhz`, `width_mhz`, `offset_mhz`, `signal_dbm`, `noise_floor_dbm`. |
+| `change` | The two things that are ever changed: `set_channel` on a master and `set_scan` on a slave. `keys` are the properties of the radio's line the change may alter, and no other. |
+| `never` | What no line sent to a radio may match, in any case. Put every regulatory setting here: most are ordinary writable properties, and "the device accepted it" protects nothing. |
+| `refuse`, `requires` | Radios nothing is planned for, each with a sentence in which `{field}` is the row's value; and the fields without which nothing is planned. |
+| `config_fields` | The fields of the row that are configuration, not live figures. |
+| `unbounded_power` | Regulatory modes in which the device does not lower its power by itself. |
+| `timing` | How long a slave takes to follow and the device to answer again, and whether that was `measured`. |
+| `unverified` | What has not met a real device (below). |
+
+`radio.guard` is the revert the *device* runs when nobody confirms in time. It
+differs from `config.guard` in that it carries the lines that undo the change:
+`{rollback}` in `body`. The body first removes its own entry, with the line
+`disarm` has for it, so that it runs once whatever becomes of the rest, and last
+leaves a mark, which is the only proof that it ran. The joined body goes through `escape`, one replacement after
+the other, and into `arm`. Its four reads (`clock`, `check`, `mark_read`,
+`leftover`) have patterns of their own, whose first group is the value. Every
+guard's name begins with `nocturne-guard-`, and `leftover.name` and `line` must
+hold that, or they would find somebody else's entries. The first group of
+`leftover.name` takes the whole name, with the `-1` or `-2` some end in: an
+entry is removed by it. A date
+format is written with `%Y %m %d %e %b %a %H %M %S` and literal text, and
+gives a whole date and time; one of `armed.formats` may leave out the year or
+the whole date, and then means the next such moment from the device's clock on.
+
+Two things to try on a real device before anything else, because what looks
+right is not on RouterOS:
+
+* **What its timer goes by.** Set the device's clock back an hour while the
+  revert is armed, and cut its power: it must come all the same. On RouterOS an
+  entry without a start time is due one interval after it was added, by the
+  *calendar*. With the clock set back it came late by the whole step, and on a
+  router that started again with its clock lost (many boards have no battery
+  for it) it was due days later. An entry with
+  `start-time=startup` goes by the time since the router started, and neither
+  moves it. But it runs at whole numbers of its interval after that start, so
+  the first run can come a second after it was armed: the interval has to be
+  chosen so that it does not. That count begins when the scheduler comes up, 20
+  to 40 seconds after the router's `uptime` does on the routers tried, and not
+  the same at every start: read it off an entry's `next-run`, not off `uptime`.
+* **Whether the mark is there before the revert ran.** RouterOS 7 logs a new
+  scheduler entry with its whole script, so a body with
+  `:log info "{name} ran"` in it leaves its mark by being armed. Write the mark
+  so that the body does not hold its text:
+  `:log info ("{name}" . " ran")`.
+
+The loader refuses, among other things:
+
+* an `allowed`, `effective_scan_list` or guard read that `policy` does not class
+  as read-only, a survey it does not class as `disruptive`, and a line of
+  `change`, `arm` or `disarm` that is anything but a change;
+* a line of the guard's `body` that `policy` classes as dangerous or disruptive:
+  the device runs it with nobody watching;
+* a `{name}` with no pattern under `values`, and a command that does not name
+  its radio;
+* a pattern under `values` that lets more than the value into a command, the
+  command of a `per: row` step among them;
+* a `layout` whose centre no 20 MHz piece of the channel can have (80 MHz wide
+  and 20 from the control frequency);
+* a `map` with a field the rows do not have, or without the one that makes it a
+  row;
+* a `refuse` rule over a field that is not in `requires`: a field nobody read is
+  empty, an empty one reads as "no", and the rule would let through the radio it
+  is there to stop;
+* a `change` in a stack that lacks anything the change rests on: `menu`, `line`,
+  `line_parser`, `never`, `timing`, `follow`, the `roles`, `layout` and `allowed`
+  for a channel, `scan_list` where the slave scans, and `radio.guard`; or that
+  does not require `mode`, `country`, `regulatory_mode`, `configured_frequency`,
+  `configured_width`, `managed_by`, `auto_channel`, `virtual_of` and
+  `default_name`.
+
+**Labels are by stack and by role.** A recording of a master says nothing about
+a slave, nor one of `wireless` about `wifi`. So neither `radio` nor
+`radio_peers` may stand in the profile's own `unverified` list. Each stack has
+`unverified.reads`, the roles whose reads have met no device, and
+`unverified.operations`, for each of `allowed`, `effective_scan_list`, a
+survey's `id`, `set_channel`, `set_scan`, `config_check` and `single_peer` the
+roles it was not checked on; the guard has a list of its own. While
+`single_peer` is listed, that field is left out of every row; while `slave` is
+listed under `reads`, a slave's row has no `width_mhz` and no `offset_mhz`.
 
 ### `snmp`
 
@@ -1307,6 +1571,9 @@ What follows from it:
 * **The test fails as soon as a `recorded` capture covers a kind that is
   still listed.** The caveat comes off the day a recording arrives, in the
   same change — not whenever somebody remembers.
+
+The two radio kinds are labelled in the `radio:` section, per stack and role,
+and not here: see [`radio`](#radio-the-radio-stacks).
 
 `cisco_ios` and `mikrotik_routeros` list `qos`. If you have such a device,
 recording the command is read-only and takes a minute;

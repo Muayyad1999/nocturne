@@ -66,7 +66,8 @@ crates/
   nocturne-suite/      assembles the core and every feature: start(config)
   feature crates       each exposes `pub fn init(&mut AppBuilder)`:
                        terminal config changes lab monitor assistant topology
-                       insights ops discovery automation logs ipam toolbox
+                       insights ops discovery automation logs ipam toolbox places
+                       cameras
   engines (no app knowledge):
   nocturne-drivers     profiles, CLI session driver, collectors, detection,
                        hierarchical config diff and remediation, command policy
@@ -83,6 +84,8 @@ crates/
   nocturne-tools       subnet maths, MAC/OUI, secret decoders, converters
   nocturne-netsim      deterministic simulator with an IOS-style CLI
   nocturne-design      requirements → a network design, proven in the simulator
+  nocturne-cabling     what a cable, a port and a name of a place are: kinds, rules,
+                       ways through panels, spellings; no store
   nocturne-rf          point-to-point radio links: channels, surveys, the score of
                        a channel, how long a change may take
   nocturne-ai          model providers, agent loop, secret redaction

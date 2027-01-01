@@ -22,6 +22,7 @@ pub mod risk;
 pub mod rollback;
 pub mod rpc;
 pub mod settings;
+pub mod typed;
 pub mod verify;
 
 pub use model::{Change, ChangeState, Intent, Options, Plan, Risk, RiskLevel};

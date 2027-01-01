@@ -49,6 +49,7 @@ import { FirstRun } from './FirstRun';
 import { NeedsAttention, NeedsAttentionSkeleton } from './NeedsAttention';
 import { freshness, needsAttention, readPart, sitesLine, tiles } from './overview';
 import styles from './Overview.module.css';
+import { TryIt } from '../lab/TryIt';
 import { Running } from './Running';
 import { Tiles, TilesSkeleton } from './Tiles';
 
@@ -198,6 +199,8 @@ export default function OverviewPage() {
             again since. Nothing below is necessarily true now.
           </p>
         )}
+
+        <TryIt />
 
         <Tiles tiles={tiles(data)} />
 

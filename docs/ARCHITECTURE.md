@@ -26,7 +26,8 @@ This document is the map. Each box below has its own specification under
 ├─────────────────────────────────────────────────────────────────────────────────┤
 │ Feature crates (each: pub fn init(&mut AppBuilder); talk only via RPC + events)  │
 │  terminal  discovery  monitor  logs  insights  topology  ipam  toolbox           │
-│  config    changes    automation    lab    assistant    ops    radio             │
+│  config    changes    automation    lab    assistant    ops    places  cameras   │
+│  radio                                                                           │
 │  isp — ISP edition only, compiled in behind an optional feature, absent from     │
 │        the free build; see docs/dev/spec-editions.md                             │
 ├─────────────────────────────────────────────────────────────────────────────────┤

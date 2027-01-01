@@ -1,0 +1,5 @@
+Device;;Uplink;;Location
+Name;Type;Switch;Port;
+UM-41;8 port switch;SW-CORE;Gi1/0/11;Building C
+UM-42;5 port switch;SW-CORE;Gi1/0/12;Building C
+CAM-42;Dome camera;UM-41;3;Building C

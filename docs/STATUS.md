@@ -44,7 +44,7 @@ specification in `docs/dev/` and tested against something real.
 | Crate | Status | Tests | |
 |---|---|---|---|
 | `nocturne-app` | **done** | 53 | The RPC router and event bus, SQLite store, the encrypted vault, settings, credentials, the device inventory with CSV / SSH-config / Ansible import and export, jobs, the device-type registry, the connection layer (host-key trust, jump hosts, the read-only command gate, probe-based identification) and the collected-data store. |
-| `nocturne-drivers` | **done** | 103 | Collectors, platform detection, hierarchical configuration diff and remediation, the command policy, nine built-in profiles. |
+| `nocturne-drivers` | **done** | 429 | Collectors, platform detection, hierarchical configuration diff and remediation, the command policy, nine built-in profiles. Every line is looked at before it is typed: what a console would take for a key, a help request or another command is refused, not sent. Tried with changes on real RouterOS 6.49.17 and 7.16.2; the other makers' rules come from their documentation and a console that misbehaves on purpose. |
 
 ### Device types
 
@@ -88,7 +88,7 @@ output and the simulator. Nobody has pointed this at a production switch yet.
 | `nocturne-terminal` | **done** | 79 | Sessions live in the backend with scrollback and re-attach; SFTP tested against a real sshd it starts itself. |
 | `nocturne-config` | **done** | 80 | Backups, diff, network-wide search, two built-in hardening policies, intended-state drift. |
 | `nocturne-changes` | **done** | 58 | Plan, approve against a plan hash, apply, verify, roll back; risk and protected resources. |
-| `nocturne-lab` | **done** | 40 | Virtual labs on the simulator, consoles, exposure as ordinary devices, the digital twin, and the `design.*` surface including `design.export`. |
+| `nocturne-lab` | **done** | 124 | Virtual labs on the simulator, consoles, exposure as ordinary devices, and the `design.*` surface including `design.export`. A copy of real devices is read, built, started, signed in to and backed up in one job, and says what it lacks; the simulator speaks Cisco IOS only, so the copy of a MikroTik is an empty device of its name. Tried against a real RouterOS 7.16.2, never against a real Cisco. |
 | `nocturne-monitor` | **done** | 195 | Polling, time series, alert rules with hysteresis and damping, maintenance windows, five notification channels. Rates are computed from device time, never the poller's clock. Per-host service checks (ICMP, TCP, DNS, HTTP, HTTPS, TLS, NTP, SNMP) on the same scheduler, each with its own state, history and alert; a check that *could not run* is a fifth state, never an outage, and tested against servers the tests start on loopback — including certificates generated to expire in nine days and three days ago. |
 | `nocturne-assistant` | **done** | 75 | 43 tools behind a 45-method allow-list the model cannot name, redaction at the gate, approvals, four provider kinds including local models. |
 | `nocturne-insights` | **done** | 109 | 34 checks with measured precision and recall on a planted campus, and no false positive on a clean 500-device fleet. |
@@ -97,16 +97,17 @@ output and the simulator. Nobody has pointed this at a production switch yet.
 | `nocturne-automation` | **done** | 94 | The command runner with comparison, templates, playbooks, saved tasks, schedules, event triggers, Ansible interoperability — which states on every run which of the change pipeline's guarantees do not apply to it. |
 | `nocturne-logs` | **done** | 68 | A syslog receiver and the log store, queries, histograms, live follow, rules. |
 | `nocturne-ops` | **done** | 96 | The overview, incidents with a timeline, shift handover, reports, notes, audit and job history. |
-| `nocturne-ipam` | **done** | 48 | A plan and a network kept in different tables that never merge: records written only by a person, observations only by a sync, and `reconcile` reporting what it refuses to decide. |
+| `nocturne-ipam` | **done** | 193 | A plan and a network kept in different tables that never merge: records written only by a person, observations only by a sync, and `reconcile` reporting what it refuses to decide. Every address remembers who had it for 400 days, a conflict names both holders, and a computer clock that is surely wrong moves and deletes nothing. Re-read from real RouterOS 7 and 6; DHCP leases are not read yet, and the plan says so beside the free addresses. |
 | `nocturne-toolbox` | **done** | 78 | 52 methods: offline calculators, probes from this machine and from a device, a TFTP server, a syslog staging window, and a history. `reversible` and `decodable` are answered separately, because Cisco type 6 is the first and not the second. |
 | `nocturne-rf`, `nocturne-radio` | **planned** | — | Radio links (`docs/dev/spec-radio.md`): the best channel for a point-to-point link, both ends changed safely. Built so far: the arithmetic of levels, channels, surveys and timers, and the score that says which channel would carry most and what that rests on, which nothing calls yet; a lab radio bridge whose links form and follow, with neighbours in its air, radar and a scan; radios and their peers in the common model; and a class of commands that take a radio off the air, which the terminal asks about in its own words and which the runner, playbooks, command templates, the configuration backup and the assistant refuse with the reason. No device type that ships lists such a command yet, there is no screen, and nothing has met a real radio. |
-| `nocturne-places`, `nocturne-cabling` | **planned** | — | Buildings, racks, ports and cables (`docs/dev/spec-physical.md`). Nothing of it is in the program yet. |
-| `nocturne-cameras` | **planned** | — | IP cameras of any make (`docs/dev/spec-cameras.md`, `docs/dev/spec-identify.md`). In the program so far: signing in by digest (`nocturne-transport`), and the engines of the open standard (`nocturne-onvif`, above), of telling what a device is (`nocturne-identify`, above) and of video (`nocturne-video`, above), and what Dahua, Uniview, Hikvision, the open standard and plain RTSP streams are asked, as eleven device types written from the makers' documents (`nocturne-drivers`, `web`). Nothing uses them yet. Nothing has met a real camera. |
+| `nocturne-places`, `nocturne-cabling` | **partly** | 184 + 154 | Buildings, closets, racks, the things in them, ports and cables (`docs/dev/features/places.md`). In the program: the record with one door for every write (looked at first, done once, taken back), names in any spelling, door codes in the vault, forgetting a name for good, and pasted lists in five languages that become rows, questions and one step. No screen for it yet, and the assistant reaches none of it. Nothing here sends anything to a device. |
+| `nocturne-cameras` | **partly** | 122 | IP cameras of any make (`docs/dev/spec-cameras.md`, `docs/dev/spec-identify.md`). Built: the page of every camera with number, name, state, building, switch and port, or why one of them is not known; lists pasted or read from a file, looked at first and taken back in one step; names for the small switches nobody can ask. The place follows from what the switches have learnt and from the site a person wrote on them, and no camera is asked for it. Beneath it, for the pieces that follow: signing in by digest (`nocturne-transport`), and the engines of the open standard (`nocturne-onvif`, above), of telling what a device is (`nocturne-identify`, above) and of video (`nocturne-video`, above), and what Dahua, Uniview, Hikvision, the open standard and plain RTSP streams are asked, as eleven device types written from the makers' documents (`nocturne-drivers`, `web`). Nothing uses those yet: no login is tried and no picture is opened. Nothing has met a real camera, and the list no real switch. |
 | `nocturne-app`, `access/` | **planned** | — | People, rights and visits of limited time, kept in the core so that every call passes one door (`docs/dev/spec-people.md`). |
 
-`nocturne-suite` assembles the core and all fourteen features: **413 RPC
-methods across 46 namespaces, with no duplicate name**, and its tests assert
-every feature's methods are registered. One of them joins the two halves
+`nocturne-suite` assembles the core and all sixteen features: **479 RPC
+methods across 52 namespaces, with no duplicate name** (445 counted on the built
+program on 1 January 2027, the 18 of places, two of the lab, six of the address
+plan, seven of the cameras and one of the topology), and its tests assert every feature's methods are registered. One of them joins the two halves
 nothing else can: a prompt reaches the real assistant, which calls the real
 change engine, which configures a simulated switch — and the switch is read
 back.
@@ -154,9 +155,9 @@ What has been checked about it, specifically:
   late suspension. Usage is read through two method names, both reads.
 
 The edition line itself is checked from both sides: the free build registers
-**413** methods and none beginning `isp.` and declares no `isp` settings
-section; the same source with `--features isp` registers **447** — the same
-413 plus exactly 34. Reading the two binaries agrees: the free one contains
+**479** methods and none beginning `isp.` and declares no `isp` settings
+section; the same source with `--features isp` registers 38 more, all of
+them `isp.` (counted on two built programs on 1 January 2027). Reading the two binaries agrees: the free one contains
 no `isp.` method string and no currency table. A tag builds both and the
 release refuses an artefact that is not the edition it is named for.
 

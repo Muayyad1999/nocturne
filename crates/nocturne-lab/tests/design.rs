@@ -2,8 +2,11 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::*;
-use serde_json::json;
+use nocturne_app::App;
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn a_design_is_generated_validated_and_booted_as_a_lab() {
@@ -146,4 +149,149 @@ async fn a_design_is_exported_as_a_document_or_as_configurations() {
         .await
         .unwrap();
     assert_eq!(again, document);
+}
+
+/// The first example of the engine's own requirements.
+async fn requirements(app: &App) -> Value {
+    let examples = app.rpc("design.examples", json!(null)).await.unwrap();
+    examples[0]["requirements"].clone()
+}
+
+/// What `labs.node.config` answers, whole.
+async fn whole_config(app: &App, lab: &Value, node: &str) -> String {
+    let config = app
+        .rpc(
+            "labs.node.config",
+            json!({"lab_id": lab["id"], "node": node, "kind": "startup", "redact": false}),
+        )
+        .await
+        .unwrap();
+    config["text"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn a_designed_lab_has_a_login_that_is_kept_in_the_vault_and_shown_once() {
+    let app = builder_with_backups().build();
+    fast_ticks(&app).await;
+    let requirements = requirements(&app).await;
+    let lab = app
+        .rpc(
+            "design.create_lab",
+            json!({"requirements": requirements, "name": "Office", "show_login": true}),
+        )
+        .await
+        .unwrap();
+    let password = lab["login"]["password"]
+        .as_str()
+        .expect("shown")
+        .to_string();
+    assert_eq!(lab["login"]["credential"], "Lab: Office");
+    let username = lab["login"]["username"].as_str().unwrap();
+
+    // Once: nothing else that is asked about the lab has it, and its
+    // configurations hold what a device stores, never the password or the
+    // design's placeholder.
+    let view = app.rpc("labs.get", json!({"id": lab["id"]})).await.unwrap();
+    assert_eq!(view["login"]["password"], Value::Null);
+    assert_eq!(
+        view["login"]["credential_id"],
+        lab["login"]["credential_id"]
+    );
+    let network: Vec<String> = view["snapshot"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| node["cli"] == "ios")
+        .map(|node| node["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!network.is_empty());
+    for name in &network {
+        let config = whole_config(&app, &lab, name).await;
+        assert!(!config.contains(&password), "{config}");
+        assert!(
+            config.contains(&format!("username {username} "))
+                && config.contains("enable secret 5 "),
+            "{config}"
+        );
+        assert!(!config.contains("secret CHANGEME"), "{config}");
+    }
+    let audit = app
+        .rpc("audit.list", json!({"limit": 1000}))
+        .await
+        .unwrap()
+        .to_string();
+    assert!(audit.contains("design.create_lab"), "{audit}");
+    assert!(!audit.contains(&password));
+
+    // Every network device logs in with it, and is read and backed up as soon
+    // as the lab runs.
+    app.rpc("labs.start", json!({"id": lab["id"]}))
+        .await
+        .unwrap();
+    let job = until_rpc(
+        &app,
+        Duration::from_secs(60),
+        "the first reading",
+        "jobs.list",
+        json!({"kind": "labs.first_read"}),
+        |jobs| jobs[0]["state"] == "succeeded",
+    )
+    .await[0]["id"]
+        .clone();
+    let job = app.rpc("jobs.get", json!({"id": job})).await.unwrap();
+    assert!(!job.to_string().contains(&password));
+    assert_eq!(job["result"]["backed_up"], network.len(), "{job:#}");
+    for reading in job["result"]["read"].as_array().unwrap() {
+        assert_eq!(reading["error"], Value::Null, "{reading}");
+        assert_eq!(reading["opened"], Value::Null, "the login works: {reading}");
+    }
+
+    // The credential goes by the lab's name, and goes with the lab.
+    app.rpc(
+        "labs.update",
+        json!({"id": lab["id"], "name": "Branch office"}),
+    )
+    .await
+    .unwrap();
+    let named = async || {
+        let credentials = app.rpc("credentials.list", json!(null)).await.unwrap();
+        credentials
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|credential| credential["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(named().await, ["Lab: Branch office"]);
+    let deleted = app
+        .rpc("labs.delete", json!({"id": lab["id"]}))
+        .await
+        .unwrap();
+    assert_eq!(deleted["credential_removed"], true);
+    assert_eq!(named().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_designed_labs_password_is_handed_out_only_to_who_asks_for_it() {
+    let app = app();
+    let requirements = requirements(&app).await;
+    let lab = app
+        .rpc("design.create_lab", json!({"requirements": requirements}))
+        .await
+        .unwrap();
+    assert!(lab["login"]["credential_id"].is_string());
+    assert!(lab["login"].get("password").is_none(), "{}", lab["login"]);
+    // Somebody's device uses the login now: it is not taken away with the lab.
+    app.rpc(
+        "devices.create",
+        json!({"name": "other", "address": "192.0.2.7",
+               "credential_id": lab["login"]["credential_id"]}),
+    )
+    .await
+    .unwrap();
+    let deleted = app
+        .rpc("labs.delete", json!({"id": lab["id"]}))
+        .await
+        .unwrap();
+    assert_eq!(deleted["credential_removed"], false);
 }
