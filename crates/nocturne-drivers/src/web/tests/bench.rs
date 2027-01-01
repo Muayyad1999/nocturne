@@ -9,6 +9,7 @@ use std::sync::Arc;
 use super::super::fill::{Know, Rendered, Sent};
 use super::super::spec::{Language, Make, Request, Verb};
 use super::super::{Device, Heard, Outcome, Question, Reply, Standard};
+use super::chance::{Dice, spoilt};
 use crate::camera::{Class, Purpose};
 use serde_json::{Value, json};
 
@@ -161,6 +162,8 @@ pub struct Bench {
     pub silent: Vec<String>,
     /// It has none of the maker's own requests, as another make.
     pub other: bool,
+    /// Spoils what it answers now and then.
+    pub mangle: Option<Dice>,
     /// What was written, by the line that reads it.
     kept: BTreeMap<String, Documented>,
     pub refused: Vec<String>,
@@ -188,6 +191,7 @@ impl Bench {
             common: BTreeMap::new(),
             silent: Vec::new(),
             other: false,
+            mangle: None,
             kept: BTreeMap::new(),
             refused: Vec::new(),
         }
@@ -218,13 +222,15 @@ impl Bench {
             .count()
     }
 
-    fn judge(&self, request: &Request, answer: &Documented) -> Heard {
+    fn judge(&mut self, request: &Request, answer: &Documented) -> Heard {
+        let mut body = answer.body.clone();
+        spoilt(&mut self.mangle, &mut body);
         self.make.judge(
             request,
             &Reply {
                 status: answer.status,
                 kind: &answer.kind,
-                body: &answer.body,
+                body: &body,
             },
         )
     }
@@ -275,9 +281,9 @@ impl Bench {
                 return self.judge(request, &ok);
             }
             if rendered.name == store.read
-                && let Some(kept) = doc.as_ref().and_then(|doc| self.kept.get(doc))
+                && let Some(kept) = doc.as_ref().and_then(|doc| self.kept.get(doc)).cloned()
             {
-                return self.judge(request, kept);
+                return self.judge(request, &kept);
             }
         }
         match documented(&make.id, &rendered.name, doc.as_deref()) {

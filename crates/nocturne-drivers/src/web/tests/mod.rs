@@ -2,7 +2,10 @@
 
 mod behaviour;
 mod bench;
+mod chance;
+mod events;
 mod files;
+mod packs;
 mod refused;
 mod tables;
 

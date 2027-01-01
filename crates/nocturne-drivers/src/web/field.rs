@@ -310,7 +310,10 @@ fn typed(text: &str, is: Is) -> Option<Value> {
             "false" | "0" => Value::Bool(false),
             _ => return None,
         },
-        Is::Whole(..) => number(text.parse::<f64>().ok().filter(|n| n.fract() == 0.0)?, 0)?,
+        Is::Whole(..) => {
+            let whole = |n: &f64| n.fract() == 0.0 && n.abs() < 9e15;
+            number(text.parse().ok().filter(whole)?, 0)?
+        }
         Is::Number | Is::Percent | Is::Place => number(text.parse().ok()?, 5)?,
         Is::Word(words) => {
             let word = words.iter().find(|word| **word == text)?;

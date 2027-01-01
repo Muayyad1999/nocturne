@@ -53,6 +53,9 @@ pub struct Listener<'m> {
     way: &'m EventsBy,
     tells_from: u32,
     buffer: Vec<u8>,
+    /// Up to here the buffer was looked through for the end of a part without
+    /// a length: a device that sends byte by byte costs no more than another.
+    searched: usize,
     /// What is thrown away until the next boundary.
     lost: bool,
 }
@@ -68,6 +71,7 @@ impl Make {
                     way,
                     tells_from: self.api.tells_from,
                     buffer: Vec::new(),
+                    searched: 0,
                     lost: false,
                 },
             )),
@@ -101,7 +105,7 @@ impl Listener<'_> {
             }
             // Nothing that is whole is longer than this.
             if self.buffer.len() > MAX_PART + 2 * MAX_HEAD {
-                self.buffer.clear();
+                self.drop_to(self.buffer.len());
                 self.lost = true;
                 told.push(Report::Unreadable);
             }
@@ -113,15 +117,37 @@ impl Listener<'_> {
     /// its name is not looked at, because two makes announce one name and send
     /// another.
     fn part(&mut self) -> Option<Report> {
-        let begin = self.boundary(0)?;
-        if begin > 0 {
-            self.buffer.drain(..begin);
+        match self.boundary(0) {
+            Some(0) => {}
+            Some(begin) => {
+                self.drop_to(begin);
+                self.lost = false;
+            }
+            // What stands before a boundary is nobody's. Its first two signs
+            // may be here already.
+            None => {
+                if self.buffer.len() > 2 {
+                    self.drop_to(self.buffer.len() - 2);
+                    self.lost = true;
+                }
+                return None;
+            }
         }
-        let line = find(&self.buffer, b"\n")? + 1;
+        let near = self.buffer.len().min(MAX_HEAD);
+        let Some(line) = find(&self.buffer[..near], b"\n") else {
+            if near == MAX_HEAD {
+                self.drop_to(near);
+                self.lost = true;
+                return Some(Report::Unreadable);
+            }
+            return None;
+        };
+        let line = line + 1;
         let (head, body) = match self.head(line) {
             Some(found) => found,
             None if self.buffer.len() - line > MAX_HEAD => {
-                self.buffer.drain(..line);
+                self.drop_to(line);
+                self.lost = true;
                 return Some(Report::Unreadable);
             }
             None => return None,
@@ -137,7 +163,7 @@ impl Listener<'_> {
             });
         let end = match length {
             Some(length) if length > MAX_PART => {
-                self.buffer.drain(..body);
+                self.drop_to(body);
                 self.lost = true;
                 return Some(Report::Unreadable);
             }
@@ -149,12 +175,28 @@ impl Listener<'_> {
                 end
             }
             // Without a length only the next boundary says where it ends.
-            None => self.boundary(body)?,
+            None => {
+                let from = body.max(self.searched.saturating_sub(2));
+                let Some(end) = self.boundary(from) else {
+                    self.searched = self.buffer.len();
+                    return None;
+                };
+                if end - body > MAX_PART {
+                    self.drop_to(end);
+                    return Some(Report::Unreadable);
+                }
+                end
+            }
         };
         let part = self.buffer[body..end].to_vec();
-        self.buffer.drain(..end);
+        self.drop_to(end);
         self.lost = false;
         Some(self.read(&part))
+    }
+
+    fn drop_to(&mut self, at: usize) {
+        self.buffer.drain(..at);
+        self.searched = 0;
     }
 
     /// Where the next boundary begins, from a place on. After something was
@@ -169,7 +211,9 @@ impl Listener<'_> {
 
     /// Where the head of a part ends and its body begins.
     fn head(&self, from: usize) -> Option<(usize, usize)> {
-        let here = &self.buffer[from..];
+        // Four signs more than the longest: the empty line may end there.
+        let to = self.buffer.len().min(from + MAX_HEAD + 4);
+        let here = &self.buffer[from..to];
         // A part without a head begins with the empty line.
         if here.starts_with(b"\r\n") {
             return Some((from, from + 2));
