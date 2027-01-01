@@ -334,7 +334,7 @@ seconds or as soon as the window is behind another.
 | `places.forget` | `{ref, what: 'name' \| 'notes' \| 'sits' \| 'field:…'}` → `{instead, steps, kept_in?}` | arrange | thing |
 | `places.list` | `{}` → `{places, without_place, nowhere, rev, unreadable?}`, the whole tree in its order | see | narrow |
 | `places.get` | `{ref}` → a place, or anything else that has a name: record, path, children, what holds here, coverage, state | see | thing |
-| `places.of` | `{refs? \| device_ids? \| macs?}`, 2,000 at most → `{rows, total}` in the order asked; cheap, for a column of another list; besides the place, `at` ("U41", "above the door") and `on`, what a thing hangs on | see | narrow |
+| `places.of` | `{refs? \| device_ids? \| macs?}`, 2,000 at most → `{rows, total}` in the order asked; cheap, for a column of another list; besides the place, `at` ("U41", "above the door") and `on`, what a thing hangs on; for a MAC also the `ref` of whose it is | see | narrow |
 | `places.contents` | `{ref? \| tray?, deep?, kinds?, q?, limit?, cursor?}` → `{rows, next?, total}` | see | thing |
 | `places.summary` | `{level: 'building' \| 'closet', in?, limit?, cursor?}` → `{rows, next?, total}`, trouble first | see | narrow |
 | `places.contacts` | `{q?, limit?, cursor?}` → `{rows, next?, total}` | field | narrow |

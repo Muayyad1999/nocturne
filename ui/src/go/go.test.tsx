@@ -28,7 +28,8 @@ beforeEach(() => {
     if (method === 'places.mine') return { favourites: ['place:c'], recent: [], views: {}, shows: {} };
     if (method === 'places.contents') return { rows: things, total: things.length };
     if (method === 'places.of') {
-      const { refs = [] } = params as { refs?: string[] };
+      const { refs = [], macs } = params as { refs?: string[]; macs?: string[] };
+      if (macs) return { rows: macs.map((mac) => (mac === '00:1a:2b:3c:4d:5e' ? { mac, ref: 'gear:a' } : { mac })), total: macs.length };
       const on = { ref: 'gear:dev:1', name: 'SW-B2', port: '7', way: 'up', basis };
       return { rows: refs.map((ref) => (ref === 'gear:a' ? { ref, on } : { ref })), total: refs.length };
     }
@@ -96,6 +97,13 @@ describe('Nocturne in one hand', () => {
     expect(text()).toContain('Nobody wrote where it is');
     expect(text()).toContain('Hangs on SW-B2 7');
     expect(byName('button', 'Set')).toBeTruthy();
+  });
+
+  it('finds a thing by the address somebody wrote down from its label, in any way of writing it', async () => {
+    await open('/go/find?q=001A.2B3C.4D5E');
+    const [first] = document.querySelectorAll('[aria-label="Found"] li');
+    expect(first?.textContent).toContain('ATTIC-B');
+    expect(text()).not.toContain('No thing that is written down');
   });
 
   it('asks the network for an address that is written nowhere, and passes on what it says', async () => {

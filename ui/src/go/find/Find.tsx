@@ -18,6 +18,7 @@ import { Icon } from '@/design/Icon';
 import { Input } from '@/design/Input';
 import { Skeleton } from '@/design/Skeleton';
 import { formatCount } from '@/lib/format';
+import { normalizeMac } from '@/lib/net';
 import { FoundPlace } from '@/pages/places/at/FoundPlace';
 import { onText, whereText } from '@/pages/places/at/words';
 import { findPlaces } from '@/pages/places/pick/match';
@@ -57,7 +58,15 @@ export default function Find() {
     [contents.data, devices.data, places],
   );
   const foundPlaces = useMemo(() => findPlaces(real, asked), [real, asked]);
-  const foundThings = useMemo(() => findThings(things, places, asked), [things, places, asked]);
+  // A thing nobody can read has no address but the one somebody wrote down from its label.
+  const mac = normalizeMac(asked);
+  const byMac = useRpc<Rows<OfRow>>('places.of', { macs: [mac] }, { enabled: mac !== null, invalidateOn: ['places.changed'] });
+  const itsRef = mac === null ? undefined : byMac.data?.rows[0]?.ref;
+  const foundThings = useMemo(() => {
+    const found = findThings(things, places, asked);
+    const its = things.find(({ row }) => row.ref === itsRef);
+    return its ? [its, ...found.filter((one) => one !== its)] : found;
+  }, [things, places, asked, itsRef]);
   // What they hang on is asked of those that can be read.
   const shown = foundThings.slice(0, SHOWN);
   const refs = shown.map(({ row }) => row.ref);
@@ -65,8 +74,8 @@ export default function Find() {
   const byRef = new Map(of.data?.rows.map((row) => [row.ref, row]));
 
   const isAsked = asked.trim() !== '';
-  const isReading = query.isPending || contents.isPending || devices.isPending;
-  const failed = [query, contents, devices].find((one) => one.isError && !one.data);
+  const isReading = query.isPending || contents.isPending || devices.isPending || (mac !== null && byMac.isLoading);
+  const failed = [query, contents, devices, ...(mac === null ? [] : [byMac])].find((one) => one.isError && !one.data);
   const isNothing = isAsked && !isReading && !failed && foundPlaces.length === 0 && foundThings.length === 0;
 
   return (
@@ -97,7 +106,7 @@ export default function Find() {
           title="Nothing could be looked up"
           error={failed.error}
           onRetry={() => {
-            for (const one of [query, contents, devices]) if (one.isError) void one.refetch();
+            for (const one of [query, contents, devices, byMac]) if (one.isError) void one.refetch();
           }}
         />
       ) : isReading ? (

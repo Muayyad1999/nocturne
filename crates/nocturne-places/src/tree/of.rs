@@ -135,6 +135,8 @@ pub fn of(app: &App, params: &OfParams) -> AppResult<Rows<OfRow>> {
                 .and_then(|mac| ident::find(&view, &mac, Wanted::of(&[RefKind::Gear])).ok());
             OfRow {
                 mac: Some(text.clone()),
+                // Asked for by what it is not called, so whose it is, is an answer.
+                of: found.as_ref().map(|found| found.of.clone()),
                 ..row(&view, found.as_ref().map(|found| &found.of))
             }
         }

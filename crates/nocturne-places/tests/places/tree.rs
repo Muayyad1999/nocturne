@@ -256,7 +256,12 @@ async fn a_column_of_another_list_asks_where_all_of_them_are() {
         .ask("places.of", json!({"macs": ["001A.2B3C.4D5E", "nonsense"]}))
         .await;
     assert_eq!(names(&all["rows"][0]["place"]["path"]), ["Building C"]);
-    assert_eq!(all["rows"][1].get("place"), None);
+    assert_eq!(
+        all["rows"][0]["ref"],
+        world.get("CAM-1").await["ref"],
+        "and whose it is"
+    );
+    assert_eq!(all["rows"][1], json!({"mac": "nonsense"}));
     for params in [json!({}), json!({"refs": [], "macs": []})] {
         let err = world.refused("places.of", params).await;
         assert_eq!(err.code, "invalid");
