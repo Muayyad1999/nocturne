@@ -77,6 +77,35 @@ fn film_h265() -> impl FnMut(u32) -> Vec<Bytes> {
     }
 }
 
+/// A stranger sends the beginning of a unit, and then pieces of it for ever.
+#[test]
+fn a_unit_whose_end_never_comes_is_not_kept() {
+    for (description, kind, head) in [
+        (H264, 96, &[0x7c, 0x05][..]),
+        (H265, 98, &[0x62, 0x01, 0x13][..]),
+    ] {
+        let mut reader = Reader::new(description);
+        let mut most = 0;
+        for number in 0..200 {
+            let mut payload = head.to_vec();
+            if number == 0 {
+                *payload.last_mut().unwrap() |= 0x80;
+            }
+            payload.resize(60_000, 0x55);
+            reader.take(&[crate::testkit::packet(kind, number, 3600, &payload)]);
+            let Unpacker::Units(units) = &reader.unpacker else {
+                panic!("{description}");
+            };
+            let held = units.fragment.as_ref().map_or(0, BytesMut::len);
+            assert!(held <= MAX_UNIT, "{held} bytes of {description}");
+            most = most.max(held);
+        }
+        reader.unpacker.end(&mut reader.frames).unwrap();
+        assert!(most > MAX_UNIT / 2 && reader.frames.is_empty());
+        assert_eq!(reader.unpacker.dropped(), 1);
+    }
+}
+
 #[test]
 fn units_cut_into_packets_come_back_whole_and_in_order() {
     let mut film = film_h264();

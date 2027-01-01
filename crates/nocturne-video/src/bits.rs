@@ -252,6 +252,10 @@ mod tests {
         }
         assert_eq!(reader.flag(), Some(true), "the bit that ends it");
         assert_eq!(reader.bits(9), None, "nothing is read past the end");
+
+        let mut reader = BitReader::new(&bytes);
+        assert_eq!(reader.skip(bytes.len() * 8), Some(()));
+        assert_eq!(reader.skip(1), None, "nor passed over");
     }
 
     #[test]

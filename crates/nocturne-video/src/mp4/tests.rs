@@ -851,6 +851,19 @@ fn a_jpeg_whose_head_cannot_be_read_is_left_out_and_said_to_be_missing() {
     );
 }
 
+/// The bytes are there, and no picture has so many.
+#[test]
+fn a_picture_above_the_limit_is_not_read_out_of_a_film() {
+    let units = units(H264, false, 60);
+    for (size, pictures) in [(8 * 1024 * 1024, 60), (8 * 1024 * 1024 + 1, 59)] {
+        let mut file = with_index(&units, |index| {
+            index.tracks[0].samples.last_mut().unwrap().size = size;
+        });
+        file.resize(file.len() + size as usize, 0);
+        assert_eq!(read(file).len(), pictures);
+    }
+}
+
 /// Many programs write the index before the film, so a file whose end never
 /// arrived has one all the same. It names bytes that are not there.
 #[test]
