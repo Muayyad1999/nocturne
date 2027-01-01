@@ -311,6 +311,54 @@ async fn a_schedule_whose_last_run_is_still_going_does_not_start_a_second_one() 
     tick_until(5, || scans(&lab) == 1).await;
 }
 
+/// A backup that misses the same device every night must not look like one
+/// that works, and must not read as one that did nothing either.
+#[tokio::test]
+async fn a_schedule_that_did_not_work_for_one_device_ran_and_says_so() {
+    let lab = lab(&["SW1", "SW2"]).await;
+    let rpc = async |method: &str, params: Value| {
+        let answer = lab.app.rpc(method, params).await;
+        answer.unwrap_or_else(|err| panic!("{method}: {err:?}"))
+    };
+    let ghost = rpc(
+        "devices.create",
+        json!({"name": "ghost", "address": "192.0.2.9", "transport": "none"}),
+    )
+    .await;
+    // The same schedule over these devices, run to its end.
+    let outcome = async |id: &Value, devices: Value| {
+        let saved = rpc(
+            "schedules.save",
+            json!({"id": id, "name": "Read", "enabled": true,
+                   "when": {"type": "daily", "at": "02:30"},
+                   "action": {"method": "collect.run",
+                              "params": {"device_ids": devices, "kinds": ["vlans"]}}}),
+        )
+        .await;
+        rpc("schedules.run_now", json!({"id": saved["id"]})).await;
+        for _ in 0..500 {
+            let schedule = rpc("schedules.list", json!({})).await[0].clone();
+            if !schedule["last_ok"].is_null() {
+                return schedule;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("the run never ended");
+    };
+    let (first, second) = (lab.id("SW1"), lab.id("SW2"));
+    let some = outcome(&Value::Null, json!([first, second, ghost["id"]])).await;
+    assert_eq!(
+        (&some["last_ok"], &some["last_error"]),
+        (&json!(true), &json!("1 of 3 failed"))
+    );
+    // Without that device there is nothing left to say.
+    let well = outcome(&some["id"], json!([first, second])).await;
+    assert_eq!(
+        (&well["last_ok"], &well["last_error"]),
+        (&json!(true), &Value::Null)
+    );
+}
+
 /// A backup of `device_ids` every ten minutes.
 async fn save_backup(lab: &nocturne_app::testing::Lab, name: &str, device_ids: Value) -> Value {
     lab.app

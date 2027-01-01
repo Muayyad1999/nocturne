@@ -152,6 +152,12 @@ describe("a schedule's last run", () => {
 
   test('an outcome says what it was, and a failure says why', () => {
     expect(lastRunWords({ last_run_at: 1_000, last_ok: true })).toEqual({ title: 'Ran', tone: 'ok' });
+    // It ran, and a green word would say that it worked.
+    expect(lastRunWords({ last_run_at: 1_000, last_ok: true, last_error: '6 of 40 failed' })).toEqual({
+      title: 'Ran in part',
+      tone: 'warn',
+      detail: '6 of 40 failed',
+    });
     const failed = lastRunWords({
       last_run_at: 1_000,
       last_ok: false,

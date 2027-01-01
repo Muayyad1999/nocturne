@@ -26,6 +26,7 @@ import { AmountField } from './AmountField';
 import { useCurrencies, useSaveTariff } from './data';
 import { digitsOf, formatMoney, parseAmount } from './money';
 import { AGREED_NOTE, PERIOD_WORDS, UNIT_WORDS } from './records';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 export interface TariffDialogProps {
@@ -108,7 +109,7 @@ export function TariffDialog({ open, tariff, onClose }: TariffDialogProps) {
       }
     >
       <div className={styles.form}>
-        {save.error && <p className={styles.error}>{save.error.message}</p>}
+        <Refused error={save.error} />
 
         <Field label="Name" required>
           <Input

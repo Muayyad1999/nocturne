@@ -548,6 +548,10 @@ impl ToolCtx {
                         format!("{what} was cancelled before it finished."),
                     ));
                 }
+                // One that failed for every device it was for still says for
+                // each what went wrong, which is what the tool is here to
+                // tell: "all 6 failed" helps nobody.
+                Some("failed") if !job["result"].is_null() => return Ok(job),
                 Some("failed") => {
                     let error = job["error"].as_str().unwrap_or("no reason given");
                     return Err(AppError::unavailable(format!("{what} failed: {error}")));

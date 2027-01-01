@@ -8,12 +8,20 @@
 //! exactly as it was. That is what stops a failed SNMP read from quietly
 //! resolving half the alerts on a device.
 //!
+//! An alert is about a thing, not about one of its series. A rule on a
+//! pattern (`if.*_err_ps`) matches what comes in at a port and what goes out,
+//! and one of the two can be clean while the other is not. So everything the
+//! pattern matches on one port is judged together ([`worst_of_each`]), before
+//! anything is raised or resolved.
+//!
 //! A verdict is also only as good as the measurement behind it. Most rules
 //! judge the poll in hand; a service-check rule judges what the check last
 //! *found*, which may be minutes old, so each of its findings says when that
 //! was ([`Finding::observed_at`]). What a check found before its device came
 //! back from an outage is not known to be true any more; and looking twice at
 //! one run is one sighting, not two.
+
+use std::collections::{HashMap, HashSet};
 
 use nocturne_app::model::Device;
 use nocturne_app::{App, AppError, AppResult, Router, inventory, util};
@@ -29,7 +37,7 @@ use crate::model::{
     Alert, AlertRule, CheckAlertState, Condition, DeviceRecord, IfStatus, InterfaceSelector, Op,
     Scope, Severity,
 };
-use crate::poll::Poll;
+use crate::poll::{Measure, Poll};
 use crate::state::MonitorState;
 use crate::{interfaces, scope};
 
@@ -289,39 +297,60 @@ impl Facts<'_> {
         }
     }
 
-    /// `(instance, value)` of every measurement whose metric matches.
-    fn measures(&self, app: &App, metric: &str) -> AppResult<Vec<(String, f64)>> {
+    /// Every measurement whose metric matches, with the series it is of.
+    fn measures(&self, app: &App, metric: &str) -> AppResult<Vec<Measure>> {
         match self {
             Facts::Live(poll) => Ok(poll
                 .measures
                 .iter()
                 .filter(|measure| glob(metric, &measure.metric))
-                .map(|measure| (measure.instance.clone(), measure.value))
+                .cloned()
                 .collect()),
             Facts::Stored(app_ref, device) => {
                 let _ = app;
+                // The store holds the last sample of a port for days after
+                // the port was taken out. Which ports there are is in the
+                // table of them, unless nobody has read that yet.
+                let ports = interfaces::names_of_device(app_ref, &device.id)?;
+                let gone = |last: &metrics::Latest| {
+                    last.metric.starts_with("if.")
+                        && !ports.is_empty()
+                        && !ports.contains(&last.instance)
+                };
                 Ok(metrics::latest_matching(app_ref, &device.id, metric)?
                     .into_iter()
-                    .map(|latest| (latest.instance, latest.value))
+                    .filter(|last| !gone(last))
+                    .map(|last| Measure::new(&last.metric, &last.instance, last.value))
                     .collect())
             }
         }
     }
 
-    /// Every QoS class the device has, by the instance of its series, when
-    /// `metric` can only name QoS series and these facts are a poll that
-    /// found them all; `None` otherwise.
-    fn qos_classes(&self, metric: &str) -> Option<Vec<String>> {
-        let only_qos = metric
-            .get(..4)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("qos."));
+    /// The instance of everything on the device that `metric` can be about,
+    /// measured or not, when these facts are a poll that found it all;
+    /// `None` otherwise.
+    ///
+    /// The QoS classes, for a metric that can only name QoS series, and the
+    /// ports, for a pattern that can only name series of a port. Not for a
+    /// single metric of a port, whose alert ends with its series: a port that
+    /// loses its link loses its speed as well on some platforms, and with the
+    /// speed its utilisation, for as long as it is down.
+    fn listed(&self, metric: &str) -> Option<Vec<String>> {
+        let only = |family: &str| {
+            metric
+                .get(..family.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(family))
+        };
         match self {
-            Facts::Live(poll) if only_qos && poll.qos_complete => Some(
+            Facts::Live(poll) if only("qos.") && poll.qos_complete => Some(
                 poll.qos
                     .iter()
                     .filter_map(|row| row.instance.clone())
                     .collect(),
             ),
+            Facts::Live(poll) if only("if.") && is_pattern(metric) && poll.interfaces_read => {
+                Some(poll.interfaces.iter().map(|row| row.name.clone()).collect())
+            }
             _ => None,
         }
     }
@@ -344,6 +373,111 @@ fn device_record(app: &App, device_id: &str) -> Option<DeviceRecord> {
         .ok()
         .flatten()
 }
+
+/// Whether a rule's metric can match more than one series of an instance.
+fn is_pattern(metric: &str) -> bool {
+    metric.contains(['*', '?'])
+}
+
+/// Of the series a rule matches, the one that speaks for each instance: the
+/// one that is worse than every other of it. In the order the instances were
+/// found.
+///
+/// The key of an alert names the port and not the direction. Judged one after
+/// the other, the direction that was clean ended at every poll what the one
+/// with the errors had just begun, the alert or the wait for it, and a cable
+/// that is bad one way was never heard of. The worst decides for all: a port
+/// is over the limit while any of its series is, and clear only when every
+/// one is.
+fn worst_of_each<T>(
+    series: Vec<T>,
+    instance: impl Fn(&T) -> &str,
+    worse: impl Fn(&T, &T) -> bool,
+) -> Vec<T> {
+    let mut worst: Vec<T> = Vec::new();
+    let mut place: HashMap<String, usize> = HashMap::new();
+    for one in series {
+        match place.get(instance(&one)) {
+            Some(at) if worse(&one, &worst[*at]) => worst[*at] = one,
+            Some(_) => {}
+            None => {
+                place.insert(instance(&one).to_string(), worst.len());
+                worst.push(one);
+            }
+        }
+    }
+    worst
+}
+
+/// What a rule on a pattern makes of a reading that is missing, for the
+/// instances it has an alert or a wait on.
+///
+/// Whoever looks at a port with errors coming in clears its counters. That
+/// direction is then a gap, and the other, which never counted anything, a
+/// clean 0: half a reading, and no all-clear. A series that was not clear
+/// when it was last read and was not read now leaves its instance undecided
+/// until it is read again.
+///
+/// An instance that is not `listed` is not on the device any more. What the
+/// rule has on it ends, the wait as well as the alert: when a port is back,
+/// the time it was away is not time it had errors.
+fn mind_the_gaps(
+    app: &App,
+    rule: &AlertRule,
+    poll: &Poll,
+    metric: &str,
+    listed: Option<&[String]>,
+    judge: impl Fn(f64) -> Verdict,
+    findings: &mut Vec<Finding>,
+) -> AppResult<()> {
+    let ours = dedup_key(&rule.id, &poll.device_id, None);
+    let state = app.state::<MonitorState>();
+    let mut watched: HashSet<String> = HashSet::new();
+    watched.extend(
+        (state.runtime.lock().pending.keys())
+            .filter_map(|key| key.strip_prefix(&ours))
+            .map(str::to_string),
+    );
+    watched.extend(
+        (alerts::open_of_device(app, &poll.device_id)?.iter())
+            .filter_map(|alert| alert.dedup_key.strip_prefix(&ours))
+            .map(str::to_string),
+    );
+
+    let mut clear: Vec<&mut Finding> = findings
+        .iter_mut()
+        .filter(|finding| finding.verdict == Verdict::Clear)
+        .filter(|finding| watched.contains(finding.instance.as_deref().unwrap_or_default()))
+        .collect();
+    // The last reading of every series is a look through all of the device's,
+    // so only where something could end.
+    if !clear.is_empty() {
+        let unread: HashSet<String> = metrics::latest_matching(app, &poll.device_id, metric)?
+            .into_iter()
+            .filter(|last| judge(last.value) != Verdict::Clear)
+            .filter(|last| poll.measure(&last.metric, &last.instance).is_none())
+            .map(|last| last.instance)
+            .collect();
+        for finding in &mut clear {
+            if unread.contains(finding.instance.as_deref().unwrap_or_default()) {
+                finding.verdict = Verdict::Unknown;
+            }
+        }
+    }
+
+    let gone = |instance: &String| listed.is_some_and(|listed| !listed.contains(instance));
+    findings.extend(watched.into_iter().filter(gone).map(|instance| Finding {
+        instance: Some(instance),
+        verdict: Verdict::Clear,
+        value: None,
+        detail: NO_LONGER_REPORTED.into(),
+        observed_at: None,
+    }));
+    Ok(())
+}
+
+/// What an alert says at its end when the thing it was about is not there.
+const NO_LONGER_REPORTED: &str = "The thing this alert was about is no longer reported.";
 
 /// Evaluate one rule for one device. The flag says whether the instance list
 /// is complete, i.e. whether alerts for instances it does not mention may be
@@ -425,12 +559,17 @@ pub fn evaluate_rule(
         } => {
             let measures = facts.measures(app, metric)?;
             let wanted = instance.as_deref().unwrap_or("*");
-            let matching: Vec<(String, f64)> = measures
+            let matching: Vec<Measure> = measures
                 .into_iter()
-                .filter(|(name, _)| glob(wanted, name))
+                .filter(|measure| glob(wanted, &measure.instance))
                 .collect();
-            let classes = facts.qos_classes(metric);
-            if matching.is_empty() && classes.is_none() {
+            let matching = worst_of_each(
+                matching,
+                |measure| &measure.instance,
+                |one, other| op.holds(one.value, other.value),
+            );
+            let listed = facts.listed(metric);
+            if matching.is_empty() && listed.is_none() {
                 // Nothing was measured this time: a gap, not a clear.
                 return Ok((Vec::new(), false));
             }
@@ -441,35 +580,45 @@ pub fn evaluate_rule(
             // resolved below as no longer reported, and fire again as a new
             // alert after `for_s`. One that is not there is gone — the
             // policy was taken off, the device can no longer be asked — and
-            // is resolved, even when no class at all is left to measure.
-            let measured: std::collections::HashSet<&str> =
-                matching.iter().map(|(name, _)| name.as_str()).collect();
-            let unmeasured: Vec<Finding> = classes
-                .into_iter()
+            // is resolved, even when no class at all is left to measure. A
+            // read of the ports says the same to a pattern over their series.
+            let measured: HashSet<&str> = matching
+                .iter()
+                .map(|measure| measure.instance.as_str())
+                .collect();
+            let unmeasured: Vec<Finding> = listed
+                .iter()
                 .flatten()
                 .filter(|name| !measured.contains(name.as_str()) && glob(wanted, name))
                 .map(|name| Finding {
                     detail: format!("{metric} on {name} was not measured at this read."),
-                    instance: Some(name),
+                    instance: Some(name.clone()),
                     verdict: Verdict::Unknown,
                     value: None,
                     observed_at: None,
                 })
                 .collect();
-            let findings = matching
+            let judge = |reading: f64| {
+                if op.holds(reading, *value) {
+                    Verdict::Active
+                } else {
+                    match clear_value {
+                        Some(clear) if op.holds(reading, *clear) => Verdict::Hold,
+                        _ => Verdict::Clear,
+                    }
+                }
+            };
+            let mut findings: Vec<Finding> = matching
                 .into_iter()
-                .map(|(name, reading)| {
-                    let verdict = if op.holds(reading, *value) {
-                        Verdict::Active
-                    } else {
-                        match clear_value {
-                            Some(clear) if op.holds(reading, *clear) => Verdict::Hold,
-                            _ => Verdict::Clear,
-                        }
-                    };
+                .map(|measure| {
+                    let (name, reading) = (measure.instance, measure.value);
                     Finding {
+                        // The series by its own name, not the rule's pattern:
+                        // which way the errors go is what somebody who stands
+                        // at the port has to know.
                         detail: format!(
-                            "{metric}{} is {reading:.2}, {} {value}.",
+                            "{}{} is {reading:.2}, {} {value}.",
+                            measure.metric,
                             if name.is_empty() {
                                 String::new()
                             } else {
@@ -478,13 +627,19 @@ pub fn evaluate_rule(
                             op.as_str()
                         ),
                         instance: (!name.is_empty()).then(|| name.clone()),
-                        verdict,
+                        verdict: judge(reading),
                         value: Some(reading),
                         observed_at: None,
                     }
                 })
                 .chain(unmeasured)
                 .collect();
+            if let Facts::Live(poll) = facts
+                && is_pattern(metric)
+            {
+                let listed = listed.as_deref();
+                mind_the_gaps(app, rule, poll, metric, listed, judge, &mut findings)?;
+            }
             Ok((findings, true))
         }
         Condition::NoData { metric, for_s } => {
@@ -494,6 +649,11 @@ pub fn evaluate_rule(
                 // same as having stopped, and is not this rule's business.
                 return Ok((Vec::new(), false));
             }
+            let latest = worst_of_each(
+                latest,
+                |entry| &entry.instance,
+                |one, other| one.at < other.at,
+            );
             let stale_after = i64::try_from(*for_s)
                 .unwrap_or(i64::MAX)
                 .saturating_mul(1_000);
@@ -525,7 +685,7 @@ pub fn evaluate_rule(
             let current = facts
                 .measures(app, "icmp.rtt_ms")?
                 .into_iter()
-                .map(|(_, value)| value)
+                .map(|measure| measure.value)
                 .next();
             let Some(current) = current else {
                 return Ok((Vec::new(), false));
@@ -953,7 +1113,7 @@ fn apply_findings(
                     &alert.dedup_key,
                     now,
                     None,
-                    Some("The thing this alert was about is no longer reported."),
+                    Some(NO_LONGER_REPORTED),
                     &rule.notify,
                 )?;
             }

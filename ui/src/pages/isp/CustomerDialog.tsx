@@ -29,8 +29,11 @@ import { Select } from '@/design/Select';
 import { TagInput } from '@/design/TagInput';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
-import { useCurrencies, useDeviceNames, useSaveCustomer } from './data';
+import { sentences } from './closing';
+import { useCurrencies, useSaveCustomer } from './data';
+import { DeviceField } from './DeviceField';
 import { useOnOpen } from './opening';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 export interface CustomerDialogProps {
@@ -78,7 +81,6 @@ function draftOf(customer: Customer | null): Draft {
 
 export function CustomerDialog({ open, customer, onClose, onCreated }: CustomerDialogProps) {
   const currencies = useCurrencies();
-  const devices = useDeviceNames();
   const save = useSaveCustomer();
   const reset = save.reset;
   const [draft, setDraft] = useState<Draft>(() => draftOf(customer));
@@ -121,7 +123,7 @@ export function CustomerDialog({ open, customer, onClose, onCreated }: CustomerD
           saved.created
             ? `${saved.customer.name} is billed in ${saved.customer.currency}`
             : `${saved.customer.name} was updated`,
-          saved.warnings.length > 0 ? { description: saved.warnings.join(' ') } : undefined,
+          saved.warnings.length > 0 ? { description: sentences(saved.warnings) } : undefined,
         );
         if (saved.created) onCreated?.(saved.customer.id);
         onClose();
@@ -137,7 +139,7 @@ export function CustomerDialog({ open, customer, onClose, onCreated }: CustomerD
       title={editing ? `Edit ${customer.name}` : 'Add a customer'}
       description={
         editing
-          ? 'Their details and the service that reaches them. The account state is set from the list, so the reason is recorded with it.'
+          ? 'Their details and the service that reaches them. Whether the account is active, suspended or cancelled is set from the list or on their page, where the reason is asked for.'
           : 'Who they are, the currency they are billed in, and the device and interface that serve them.'
       }
       footer={
@@ -155,7 +157,7 @@ export function CustomerDialog({ open, customer, onClose, onCreated }: CustomerD
       }
     >
       <div className={styles.form}>
-        {save.error && <p className={styles.error}>{save.error.message}</p>}
+        <Refused error={save.error} />
 
         <div className={styles.pair}>
           <Field label="Name" required>
@@ -242,28 +244,12 @@ export function CustomerDialog({ open, customer, onClose, onCreated }: CustomerD
         </div>
 
         <div className={styles.pair}>
-          <Field
+          <DeviceField
             label="Serving device"
             hint="Without a device and an interface they have no usage figure at all — not a usage of zero."
-          >
-            {devices.length > 0 ? (
-              <Select
-                value={draft.deviceId}
-                onChange={(event) => setDraft({ ...draft, deviceId: event.target.value })}
-                options={[
-                  { value: '', label: 'None recorded' },
-                  ...devices.map((device) => ({ value: device.id, label: device.name })),
-                ]}
-              />
-            ) : (
-              <Input
-                mono
-                value={draft.deviceId}
-                onChange={(event) => setDraft({ ...draft, deviceId: event.target.value })}
-                placeholder="an inventory device id"
-              />
-            )}
-          </Field>
+            value={draft.deviceId}
+            onChange={(deviceId) => setDraft({ ...draft, deviceId })}
+          />
           <Field label="Serving interface" hint="As the device reports it: ether3, Gi0/2.">
             <Input
               mono
