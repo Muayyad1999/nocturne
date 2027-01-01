@@ -424,6 +424,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_letter_that_arrives_in_two_pieces_is_that_letter() {
+        let text = "description مكتب café 🏬\r\nnext";
+        for size in 1..6 {
+            let mut screen = Screen::new();
+            for piece in text.as_bytes().chunks(size) {
+                screen.feed(piece);
+            }
+            assert_eq!(screen.finish(), ["description مكتب café 🏬", "next"]);
+        }
+        // One that never becomes whole is still shown as something unreadable.
+        let mut screen = Screen::new();
+        screen.feed(b"caf\xe9");
+        screen.feed(b" open\r\n\xd9");
+        assert_eq!(screen.finish(), ["caf\u{fffd} open", "\u{fffd}"]);
+    }
+
+    #[test]
     fn plain_text_passes_through_with_crlf_normalised() {
         assert_eq!(
             clean(b"line one\r\nline two\r\n\r\nlast"),

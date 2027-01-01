@@ -60,6 +60,30 @@ detect:
   priority: 20
 
 cli:
+  # What reads the line here is GNU Readline in the usual shells.
+  typing:
+    # Whether a letter of several bytes is taken as one depends on the locale
+    # of the account, which cannot be seen from here. Readline's manual,
+    # `convert-meta` (https://tiswww.case.edu/php/chet/readline/rluserman.html):
+    # "If set to 'on', Readline converts characters it reads that have the
+    # eighth bit set to an ASCII key sequence by clearing the eighth bit and
+    # prefixing an ESC character … The default value is 'on', but Readline
+    # sets it to 'off' if the locale contains characters whose encodings may
+    # include bytes with the eighth bit set."
+    characters: ascii
+    # A shell has no help key: `?` is a letter (and a pattern).
+    help_key: null
+    help_as: null
+    # bash(1), "HISTORY EXPANSION": "! Start a history substitution, except
+    # when followed by a blank, newline, carriage return, =, or ( (when the
+    # extglob shell option is enabled using the shopt builtin)"; zsh and tcsh
+    # have the same. Tried in bash 5.2: `grep !?reboot? /etc/hosts`, which
+    # looks like a read, runs what it finds in the history of the account.
+    recalls: '!'
+    # termios(3) (https://man7.org/linux/man-pages/man3/termios.3.html): "The
+    # maximum line length is 4096 chars (including the terminating newline
+    # character); lines longer than 4096 chars are truncated."
+    longest_line: 4095
   # Shell prompts are whatever their owner made them. These are the shapes
   # the distributions ship:
   #   user@host:~$      root@host:/etc#     [user@host ~]$     [root@host log]#

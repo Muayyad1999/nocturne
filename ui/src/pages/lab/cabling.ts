@@ -13,8 +13,7 @@
  * user sees.
  */
 
-import type { CableKind, NodeView } from '@/api/types/lab';
-import { freeInterfaces } from './model';
+import type { CableKind, NodePorts, NodeView } from '@/api/types/lab';
 
 export type CableTool =
   /** Not cabling: clicks select. */
@@ -44,16 +43,10 @@ export interface CableStep {
  * the second asks for the cable; a node with no free port is refused before
  * anything is sent.
  */
-export function clickNode(tool: CableTool, node: NodeView): CableStep {
+export function clickNode(tool: CableTool, node: NodeView, ports: NodePorts): CableStep {
   if (tool.mode === 'off') return { tool };
 
-  const free = freeInterfaces(node);
-  if (free.length === 0) {
-    return {
-      tool,
-      refused: `${node.name} has no free interface: all ${node.interfaces.length} of its ports are cabled. Remove a cable, or use a model with more ports.`,
-    };
-  }
+  if (ports.free.length === 0) return { tool, refused: portsRefusal(node, ports) };
 
   if (tool.mode === 'armed') return { tool: { mode: 'from', node: node.name } };
 
@@ -61,6 +54,13 @@ export function clickNode(tool: CableTool, node: NodeView): CableStep {
     return { tool, refused: 'A cable needs two different nodes.' };
   }
   return { tool: { mode: 'armed' }, connect: { a: tool.node, b: node.name } };
+}
+
+/** Why no cable can be put into this node. */
+export function portsRefusal(node: NodeView, ports: NodePorts): string {
+  if (ports.total === 0) return `${node.name} has no port a cable can be put into.`;
+  const all = ports.total === 1 ? 'its one port is' : `all ${ports.total} of its ports are`;
+  return `${node.name} has no free port: ${all} cabled. Remove a cable, or use a model with more ports.`;
 }
 
 /** The sentence under the canvas while the tool is on. */
@@ -75,27 +75,28 @@ export function cableHint(tool: CableTool): string | null {
   }
 }
 
+/** The ports a cable of this kind can be put into: a console cable has its own. */
+export function portChoices(ports: NodePorts, cable: CableKind): string[] {
+  if (cable !== 'console') return ports.free;
+  return ports.console ? [ports.console] : [];
+}
+
 /**
  * The port `labs.link.add` would choose at this end, so the dialog can offer
  * it as the default and name it. Fibre prefers a Gigabit or 10-Gigabit port,
- * as the backend does; a console cable has its own pseudo-port.
+ * as the backend does.
  */
-export function defaultInterface(node: NodeView, cable: CableKind): string | null {
-  if (cable === 'console') {
-    if (node.cli === 'ios') return 'Console';
-    if (node.cli === 'host') return 'RS232';
-    return null;
-  }
-  const free = freeInterfaces(node).map((port) => port.name);
+export function defaultInterface(ports: NodePorts, cable: CableKind): string | null {
+  const choices = portChoices(ports, cable);
   if (cable === 'fiber') {
-    const fibre = free.find((name) => name.startsWith('TenGigabit') || name.startsWith('Gigabit'));
+    const fibre = choices.find((name) => name.startsWith('TenGigabit') || name.startsWith('Gigabit'));
     if (fibre) return fibre;
   }
-  return free[0] ?? null;
+  return choices[0] ?? null;
 }
 
 /** Why a console cable cannot be attached to this node, if it cannot. */
-export function consoleRefusal(node: NodeView): string | null {
+export function consoleRefusal(node: NodeView, ports: NodePorts): string | null {
   if (node.cli === 'none') return `${node.name} has no console port: it has no command line.`;
-  return null;
+  return ports.console ? null : `The console port of ${node.name} has a cable in it.`;
 }
