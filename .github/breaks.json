@@ -1,0 +1,114 @@
+[
+ {
+  "name": "a link that went home is offered the channel it just gave up",
+  "file": "ui/src/pages/monitoring/radio/can.ts",
+  "old": "(sameChannel(to, home) ? null : (from ?? null))",
+  "new": "((from ?? null))",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/can.test.ts"
+ },
+ {
+  "name": "a move of somebody else does not end the way home",
+  "file": "ui/src/pages/monitoring/radio/can.ts",
+  "old": "all.findIndex(({ by }) => by !== 'person')",
+  "new": "-1",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/can.test.ts"
+ },
+ {
+  "name": "a test over another path still counts for a move",
+  "file": "ui/src/pages/monitoring/radio/can.ts",
+  "old": "if (rung?.done) return passedTests(detail, 0).length > 0 ? revertUntested(detail, 0, names) : null;",
+  "new": "if (rung?.done) return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/can.test.ts"
+ },
+ {
+  "name": "a revert that ran blocks a page left open for good",
+  "file": "ui/src/pages/monitoring/radio/data.ts",
+  "old": "{ enabled, refetchInterval: 60_000 });",
+  "new": "{ enabled });",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/Asks.test.tsx"
+ },
+ {
+  "name": "a lab revert has a time of day",
+  "file": "ui/src/pages/monitoring/radio/Asks.tsx",
+  "old": "        {lab\n          ?",
+  "new": "        {false\n          ?",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/Asks.test.tsx"
+ },
+ {
+  "name": "an hour with no peer registered was read on this channel",
+  "file": "ui/src/pages/monitoring/radio/week.ts",
+  "old": "    if (count === 0) return 'alone';\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/week.test.ts"
+ },
+ {
+  "name": "an hour on an unknown channel counts for this one",
+  "file": "ui/src/pages/monitoring/radio/week.ts",
+  "old": "if (on === undefined || channel == null) return 'unplaced';",
+  "new": "if (on === undefined || channel == null) return 'here';",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/week.test.ts"
+ },
+ {
+  "name": "a failed read of today is told as if nothing was ever read",
+  "file": "ui/src/pages/monitoring/radio/coverage.ts",
+  "old": "const lately = counts.failed + counts.held > 0;",
+  "new": "const lately = false;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/coverage.test.ts"
+ },
+ {
+  "name": "what the other end reports reads as the end’s own record",
+  "file": "ui/src/pages/monitoring/radio/lines.ts",
+  "old": "label: `${names[side]} (reported)`,",
+  "new": "label: names[side],",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/lines.test.ts"
+ },
+ {
+  "name": "a link is accepted on a count older than what put it on hold",
+  "file": "ui/src/pages/monitoring/radio/LinkPage.tsx",
+  "old": "(latest == null || latest > many)",
+  "new": "true",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "a list cut short by a failed page looks whole",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "  if (missing === null) return null;",
+  "new": "  if (missing !== 'being_read') return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx"
+ },
+ {
+  "name": "a figure of five hours ago looks like one of now",
+  "file": "ui/src/pages/monitoring/radio/words.ts",
+  "old": "  return at != null && Date.now() - at > 3_600_000;",
+  "new": "  return false && at != null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio"
+ },
+ {
+  "name": "a signal is drawn from zero dBm",
+  "file": "ui/src/pages/monitoring/MetricChart.tsx",
+  "old": "min={room !== undefined && recorded.length > 0 ? Math.min(...recorded) - room : undefined}",
+  "new": "min={undefined}",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring"
+ },
+ {
+  "name": "how long a peer is registered is a thousand times too short",
+  "file": "ui/src/pages/monitoring/vocab.ts",
+  "old": "    label: 'Registered for',\n    format: (value) => (value == null ? formatDuration(value) : formatDuration(value * 1000)),",
+  "new": "    label: 'Registered for',\n    format: (value) => formatDuration(value),",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/metrics.test.ts"
+ },
+ {
+  "name": "a read that failed is not told on the card",
+  "file": "ui/src/pages/monitoring/radio/EndCard.tsx",
+  "old": "{status.read_error && (",
+  "new": "{false && status.read_error && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "one radio is paired with itself",
+  "file": "ui/src/pages/monitoring/radio/linkForm.ts",
+  "old": "return 'These are the same radio.';",
+  "new": "return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/linkForm.test.ts"
+ }
+]
