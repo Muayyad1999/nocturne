@@ -3836,42 +3836,68 @@ installer's statement.
 
 ## RPC, events and settings (contract)
 
+A method is registered by the delivery that builds it, so for a while a build
+has some of these and not others: `app.methods` says which, and who calls one
+that is absent copes ("The interface"). Built so far: `radio.links`,
+`radio.link.get`, `radio.link.save`, `radio.link.delete`,
+`radio.links.refresh` and `radio.history` (I1), with the fields that come with
+a later delivery `null`; `features/radio.md` has their exact words. A field
+that is not known is `null`.
+
 ### `radio.*` (`nocturne-radio`)
 
 | Method | Params → Result |
 |---|---|
-| `radio.status` | → `{links, proposals, held, in_probation, planned: [{link_id, change_id, what, why}], refused: [{link_id, what, why, what_to_do}], alerts?: [{link_id, severity, text, at}], unverified: [String]}`: `planned` is what the background task planned and is waiting for a person (a move back); `refused` is a move back the planner refused, with its reason and what a person can do; `alerts` is present only when `alerts.raise` is absent, and holds the alerts the feature would have raised. Also what the interface gates the tab on. |
-| `radio.links` | `{site?, device_id?, control?, state?, problem_only?, limit?: 100, cursor?}` → `{rows: [LinkSummary], next_cursor?, not_point_to_point: [{device_id, interface, peers}], coverage: {devices: [{device_id, state, at?, unverified, error?}]}}` |
-| `radio.link.get` | `{id}` → `{link: RadioLink, ends: [EndStatus; 2], reach: [Reach; 2], evaluation?: Evaluation, proofs: [Proof], ladder: [{rung, done: bool, missing?: String}]}` |
-| `radio.link.save` | `{id?, name?, ends?: [{device_id?, interface?, mac?, seen_as?}; 2], sync_group?, policy?}` → `RadioLink`. Refused when the two ends are in different worlds. Audited. |
-| `radio.link.delete` | `{id}`. Refused while a change of this link is applying. Audited. |
-| `radio.links.refresh` | `{device_ids?}` → `{job_id}`: collects the two kinds and pairs again |
+| `radio.status` | → `{links, proposals, held, in_probation, planned: [{link_id, change_id, what, why}], refused: [{link_id, what, why, what_to_do}], alerts?: [{link_id, severity, text, at}], unverified: [String]}`: `planned` is what the background task planned and is waiting for a person (a move back); `refused` is a move back the planner refused, with its reason and what a person can do; `alerts` is present only when `alerts.raise` is absent, and holds the alerts the feature would have raised. |
+| `radio.links` | `{site?, device_id?, control?, state?, problem_only?, limit?: 100, cursor?}` → `{rows: [LinkSummary], next_cursor?, not_point_to_point: [{device_id, device_name, interface, peers}], unpaired: [{device_id, device_name, interface, role: master\|slave\|other, why}], coverage: {devices: [{device_id, state: ok\|unsupported\|no_radio\|failed\|held\|never, at?, unverified, error?}]}, gaps: [String]}`. Rows by name; `limit` from 1 to 500. `problem_only`: links that are held or have a problem. `unpaired` is every radio that is an end of nothing, with the reason; `coverage` every device the question is about, by the later of the feature's own read and the monitor's word (about one and the same read, the feature's); `gaps` what could not be asked, in sentences. The reach of a row may be a minute old |
+| `radio.link.get` | `{id}` → `{link: RadioLink, ends: [EndStatus; 2], reach: [Reach; 2], evaluation?: Evaluation, proofs: [Proof], ladder: [{rung, done: bool, missing?: String}], gaps: [String]}`. The reach is asked for each time; `evaluation` is `null` until there are evaluations (I2a) |
+| `radio.link.save` | `{id?, name?, ends?: [{device_id?, interface?, mac?, seen_as?}; 2], sync_group?, policy?}` → `RadioLink`. Without `id` it makes a link and needs `ends`, the master first; with it, what is not given stays, and `null` takes away a name, a group, a commitment or the excluded ranges (at most 64). A name is one line of at most 120 characters; an empty one lets the link go by the names of its two ends. `interface` may be left out only when the radios were read and it can be only one. **Any save accepts a link that is held for its stations**, one with the `id` alone too. Refused: ends in different worlds, on one device, with one address or both without a device; a radio its device does not report; the slave named first; a key it does not know, at any depth (`invalid`); a radio that is an end of another link (`conflict`). Audited. |
+| `radio.link.delete` | `{id}` → `{deleted: true}`. `conflict` while a change of this link is applying, `unavailable` when the change engine cannot say. The pair is remembered and does not come back by itself ("Pairing"). Audited. |
+| `radio.links.refresh` | `{device_ids?, origin?: "user"}` → `{job_id}`: a job `radio.refresh` that collects the two kinds and pairs again. Its result: `{asked, failed: [{device_id, name, error}], incomplete: [the same], skipped: [{device_id, name, why}], made: [{id, name}], links}`. **It ends `failed` when it worked for no radio**, with its result kept |
 | `radio.evaluate` | `{link_id}` → `Evaluation`: computed now, and stored |
 | `radio.evaluations` | `{link_id, limit?: 30, cursor?}` → `{rows: [Evaluation], next_cursor?}` newest first |
-| `radio.surveys` | `{link_id?, device_id?, id?, limit?: 50, cursor?}` → `{rows: [Survey], next_cursor?}`; rows and networks only when `id` is given |
+| `radio.surveys` | `{link_id?, device_id?, id?, limit?: 50, cursor?}` → `{rows: [Survey], next_cursor?}`, newest first; rows and networks only when `id` is given |
 | `radio.survey.request` | `{link_id, end: master\|slave, survey?}` → `{change_id, job_id}`: creates and plans a survey change. Nothing runs until a person approves it. |
 | `radio.retune.propose` | `{link_id, to?: Channel}` → `{change_id, job_id}`: creates and plans a retune (default: the latest evaluation's best, recomputed if older than a day). Nothing runs until a person approves it. Refused on a `slave_only` link, whose `best` is a recommendation to somebody else, with the words of `master_cannot_be_asked`. |
 | `radio.prepare.propose` | `{link_id, add: [u32]}` → `{change_id, job_id}`: the slave's list. `add` names the control frequencies of channels; the planner adds their other halves (`plan.rs`, step 5) |
 | `radio.drill.propose` | `{link_id, end}` → `{change_id, job_id}` |
 | `radio.guard.remove.propose` | `{device_id, name}` → `{change_id, job_id}`: plans the removal of a revert that was left behind. Nothing runs until a person approves it. |
 | `radio.site` | `{site}` → `{radios: [..], links: [{link_id, current, ranking: [Scored]}], sum_q_now, sum_q_best, co_located_known: bool}` |
-| `radio.history` | `{link_id, limit?: 50, cursor?}` → `{rows: [Move], next_cursor?}`: every channel the link has been on; `by: person \| device \| outside \| unknown`; predicted gain and realised gain |
+| `radio.history` | `{link_id, limit?: 50, cursor?}` → `{rows: [Move], next_cursor?}`: every channel the link has been on, the newest first in the order they were written. `at` is the time of the read that showed it, so after the machine's clock was put back a later row can have an earlier time, and a move between two such reads is `unknown`. `by` (below) |
 
 ```rust
 struct LinkSummary { id, name, control, state, held_by, master: EndBrief, slave: EndBrief,
-    channel?: Channel, one_sided: bool, in_probation: bool,
+    channel?: Channel, frequency_mhz?,        // the control frequency, also where the rest of the channel was not read
+    one_sided: bool, in_probation: bool,
+    problems: [String],                      // what is wrong beside what holds it
+    last_move?: Move,
     last_evaluation?: { at, ok, decision, best?, gain?, one_sided, assumed: bool, trial, unverified },
     unverified: bool, lab: bool }
-struct EndBrief { device_id?, device_name?, interface?, mac?, manageable, reach, signal_dbm?, snr_db?, quality_pct? }
-struct EndStatus { end: LinkEnd, radio?: Radio, peer?: RadioPeer, read_at?, read_error?, not_available: [String], unverified: bool }
+struct EndBrief { device_id?, device_name?, interface?, mac?, seen_as?, manageable, reach,
+    signal_dbm?, snr_db?, quality_pct?,      // quality only where 100 is good, never an error rate
+    read_at? }                               // when these figures were read
+struct EndStatus { end: LinkEnd, radio?: Radio, peer?: RadioPeer, read_at?, peers_read_at?,   // the two reads fail apart
+    read_error?, not_available: [String], unverified: bool }
 struct LinkPolicy { committed_down_bps?, committed_up_bps?, exclude_mhz: [(u32, u32)], evaluate: bool }
-struct Move { at, from?: Channel, to: Channel, by, change_id?, predicted_gain?, realised_gain?, outcome? }
+struct Move { at, from?: Channel, to?: Channel,   // None: its width was not read, and is not made up
+    from_mhz?, to_mhz, by: person | device | outside | unknown,
+    change_id?, note?,                       // what `by` was concluded from
+    predicted_gain?, realised_gain?, outcome? }
 ```
 
-Events: `radio.link.changed {id}`; `radio.state {link_id, state, held_by}`;
+Who moved a link is concluded from the master's configured channel: what a
+slave is set to moves nothing. `device`: it is what it was before, so the
+radio went by itself. `person`: one of Nocturne's own channel changes explains
+the move (it names the new channel, or did not stay and was at work between
+the two reads), also where only the slave has shown it. `outside`: it changed,
+and no change of Nocturne's was at work on the device. `unknown`: the facts do
+not decide it, and `note` says which is missing.
+
+Events: `radio.link.changed {id, change: created|updated|deleted}`;
+`radio.state {link_id, state, held_by}`;
 `radio.evaluated {link_id, ok, decision, best?, gain?, one_sided, assumed,
 trial, unverified, at}`; `radio.survey.stored {link_id, survey_id, ok}`;
-`radio.moved {link_id, from, to, by}`.
+`radio.moved {link_id, at, from, to, from_mhz, to_mhz, by, change_id}`.
 
 Settings section `radio`:
 
@@ -3889,7 +3915,10 @@ Settings section `radio`:
   pair_after_reads: 3 }
 ```
 
-Read key by key, each brought into range.
+Read key by key, each brought into range. Each key is declared by the
+delivery that reads it, because a setting nothing reads is a switch that does
+nothing: I1 has `enabled` and `pair_after_reads` (1 to 100), I2a brings
+`evaluate_at` and the score's, I2b those of probation.
 
 ### Added to `changes.*` (`nocturne-changes`)
 
@@ -3897,7 +3926,7 @@ Read key by key, each brought into range.
 |---|---|
 | `changes.create`, `changes.update` | accept the five radio intents and `radio?: RadioContext`; refuse a second target beside a radio intent, and any `options` that differ from the engine's fixed ones (the planner refuses the same again) |
 | `changes.reach` | `{device_id, interface}` → `{reach: direct\|through_link\|behind_link\|unknown, via?, evidence: [String], not_seen: [String], last_test?: {change_id, at, passed, seen}, as_of}`: from the stored reads, with their age; it opens no session. There is no method that states a reach. |
-| `changes.guards` | `{device_id?}` → `[{device_id, mac, name, change_id, restores: [{property, value}], armed_at, due_at, open}]`: the ledger (`restores` is empty for a drill's first stage, which restores nothing). With `device_id`, the entries written for that id and those whose MAC is that device's radio's |
+| `changes.guards` | `{device_id?}` → `[{device_id, mac, name, change_id, restores: [{property, value}], armed_at, due_at, open}]`: the ledger (`restores` is empty for a drill's first stage, which restores nothing). For a lab device `armed_at` and `due_at` are the lab's own time. No event tells that an entry was opened or closed: who shows the ledger asks again at every event of a change and once a minute. With `device_id`, the entries written for that id and those whose MAC is that device's radio's |
 | `changes.guards.check` | `{device_id}` → `{job_id}`: reads `leftover` on that device, a policy-checked read, and closes the ledger entries the read shows gone: those written for that id, and those whose MAC is its radio's only while the id they were written for has left the inventory and exactly one radio of the world has that MAC. Each closing is audited (the device, the guard's name, what the read showed) |
 | `changes.proofs` | `{device_id?, interface?}` → `[Proof]` |
 | `changes.rollback` | for a retune: `{id}` → `{change, job_id}`, r9's shape, of a **new planned change** that carries `undoes`; for any other radio change: refused, with the reason; sends nothing in either case. For an ordinary change, r9's planned undo, which leaves every radio as the device has it (`rollback.rs`). |
@@ -3909,7 +3938,12 @@ Read key by key, each brought into range.
 `confirm`, `disarmed`, `revert`, `home`, `witness` (the read of the
 witness's uptime before the change is marked), `survey`, `drill`,
 `guard_remove`; a step's `detail` for a radio change names properties and
-never quotes configuration.
+never quotes configuration. Each step is also one line of the apply job's log,
+`<device>: <step> — <detail>`, with the device's id, and with level `error`
+where the step failed. The change itself holds only the steps from before the
+device is changed until the device is done with, so a page that is opened in
+the middle reads the log. `TargetState` gains `put_back` (F4b, under "The
+dead-man switch").
 
 Settings, in the `changes` section: `radio: {stable_s: 60, verify_budget_s:
 120, confirm_margin_s: 30, follow_poll_s: 2, max_signal_drop_db: 6,
@@ -3953,7 +3987,10 @@ max_deadline_s: 1800, unknown_wait_s: 600, drill_delay_s: 60, plan_valid_h:
   and the interface's `ConnectionInfo` (`ui/src/api/types/core.ts`) takes
   absent and `null` alike. A session that a fake or a lab builds fills both
   itself (D3b, H).
-* `collect`: the stored `unverified` mark for the two radio kinds is per row.
+* `collect.get` and `collect.status`: `unverified` of the two radio kinds is
+  worked out from the rows, by the stack and the role of each
+  (`Profile::radio_unverified`; a peer's role is that of the radio it is
+  registered on), and is true when any of them is listed.
 * `nocturne-drivers`: `Interface.parent` (`Option<String>`),
   `Interface.members` (a bond's, `Option<Vec<String>>`), `MacEntry.bridge`
   (`Option<String>`) and `Route.active` (`Option<bool>`), all optional and
