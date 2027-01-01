@@ -17,6 +17,12 @@ exec:
   - "[noc@corp@core-rtr] > "                    # a user name may hold an `@`
   - "[noc@corp@core-rtr] <SAFE> /ip address> "
   - "[admin@Core @ Site 2] > "                  # and so may an identity
+  # An identity of 21 Arabic letters, as RouterOS 6.49.17 (CHR) showed it on
+  # 1 January 2027, and one as long as an identity can be.
+  - '[admin@\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85] > '
+  - '[admin@\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85] <SAFE> /ip address> '
+  # The same router signed in to without the login options, in 80 columns.
+  - '<\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85] > '
 not_prompts:
   # Everything below is ordinary output of the commands this profile runs.
   - "Flags: X - disabled, I - invalid, D - dynamic"
@@ -50,3 +56,4 @@ hosts:
   "[noc@corp@core-rtr] > ": core-rtr
   "[noc@corp@core-rtr] <SAFE> /ip address> ": core-rtr
   "[admin@Core @ Site 2] > ": Core @ Site 2
+  '[admin@\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85] > ': '\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85'

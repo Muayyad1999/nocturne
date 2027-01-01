@@ -18,6 +18,12 @@ exec:
   - "[admin@MikroTik] > "
   - "[admin@MikroTik] /interface> "
   - "[admin@Core Router 1] > "              # a RouterOS identity with spaces
+  # An identity of 21 Arabic letters, as RouterOS 6.49.17 (CHR) showed it on
+  # 1 January 2027, and one of 32, the longest.
+  - '[admin@\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85] > '
+  - '[admin@\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85] > '
+  # The same router signed in to without the login options, in 80 columns.
+  - '<\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85] > '
   - "user@host:~$ "
   - "root@OpenWrt:/etc/config# "
   - "[user@host ~]$ "                       # RHEL family

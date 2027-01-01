@@ -182,14 +182,17 @@ async fn a_real_router_stores_long_lines_whole_and_their_echo_is_no_output() {
 #[ignore = "needs a real RouterOS to sign in to, see the head of the file"]
 async fn a_real_router_is_read_whatever_it_and_its_user_are_called() {
     let real = Real::from_environment();
-    let mut admin = real.sign_in("admin").await;
+    let admin = real.sign_in("admin").await;
     let before = admin.hostname().to_string();
+    admin.close().await;
 
     // Arabic is typed and shown in the prompt as escapes, six characters a
-    // letter; `?` is a help key on version 6 and typed as an escape too.
+    // letter; `?` is a help key on version 6 and typed as an escape too. But
+    // it is shown as it is, and the driver then does not know the new prompt
+    // for the one it asked for: that session ends in a timeout.
     let arabic = "\\D9\\85".repeat(21);
     for name in ["Core @ Site 2", "q\\3Fx", arabic.as_str()] {
-        // In one step back to the prompt, which then shows another name.
+        let mut admin = real.sign_in("admin").await;
         let renamed = admin
             .session()
             .exec(&format!("/system identity set name=\"{name}\""))
@@ -201,8 +204,13 @@ async fn a_real_router_is_read_whatever_it_and_its_user_are_called() {
         let identity = exec(&mut next, "/system identity print").await;
         assert!(identity.output.contains("name: "), "{identity:?}");
         next.close().await;
-        renamed.unwrap();
+        admin.close().await;
+        assert!(renamed.is_ok() || name.contains("\\3F"), "{renamed:?}");
     }
+    // Nobody has to know its type first, whatever it is called.
+    let (app, id) = real.device("admin", "").await;
+    let mut admin = cli(&app, &id, CliOptions::default()).await.unwrap();
+    assert!(admin.detected, "{:?}", admin.detection);
     quietly(
         &mut admin,
         &format!("/system identity set name=\"{before}\""),

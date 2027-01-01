@@ -2294,6 +2294,8 @@ mod tests {
             "show\nversion 15",
             "\nlast command: show clock",
             "SW1# is the prompt",
+            // The end of the command, but too little of it to be its echo.
+            "clock",
         ] {
             assert_eq!(
                 strip_echo(lines(output), "show clock", "SW1#", &platform()),

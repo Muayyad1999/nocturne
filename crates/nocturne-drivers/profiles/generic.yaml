@@ -25,7 +25,10 @@ cli:
   #   [admin@MikroTik] /interface>   RP/0/RP0/CPU0:ios#   FGT60F (global) #
   #   (Aruba7010) #   * Slot-1 Stack.1 #   C:\>   ~ $
   # `host` is the part that stays the same while the rest (path, mode) changes.
-  prompt: '^[\[(<*]?\s?(?P<host>[A-Za-z0-9][\w.\-@/]{0,63})\S{0,64}(?:\s\S{1,64}){0,3}\s?[>#$%]\s?$|^[~/]\S{0,64}\s[$#]\s?$'
+  # A byte written as `\D9` counts as one letter: RouterOS shows a name in
+  # Arabic that way, and would otherwise not even be asked what it is.
+  # Where its prompt is wider than the terminal, `<…] >` is all of it there is.
+  prompt: '^[\[(<*]?\s?(?P<host>[A-Za-z0-9][\w.\-@/]{0,63})(?:\\[0-9A-F]{2}|\S){0,65}(?:\s(?:\\[0-9A-F]{2}|\S){1,64}){0,3}\s?[>#$%]\s?$|^[~/]\S{0,64}\s[$#]\s?$|^<\S{1,128}\]\s>\s?$'
   login:
     username_prompt: '(?i)(?:user ?name|login|user):\s*$'
     password_prompt: '(?i)pass(?:word|code)?:\s*$'
