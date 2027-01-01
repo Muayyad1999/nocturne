@@ -1,0 +1,28 @@
+about things | cells parted by spaces | no headings
+column "-" is name
+column "-" is building
+column "-" is ports
+takes [kind:ports] The new things with a number of ports: what are they? (unmanaged switch | switch | camera | access point | recorder | phone | patch panel | It is not known) rows [3, 4] taken: kind:unmanaged_switch
+rows: 2 new, 1 changed, 1 differs
+makes 2 x unmanaged switch
+
+1 differs: Something else is written
+    "SW-A1" is gear:a1sw
+    "Building A" is place:a
+    "48 ports" as ports, there "24 were read from it"
+
+2 changed: Goes to Building B
+    "SW-B2" is gear:b2
+    "Building B" is place:b
+    "24 ports" as ports
+  > gear.put place="place:b" ref="gear:b2"
+
+3 new: New unmanaged switch in Library
+    "Library" is place:lib
+    "8 ports" as ports, means "8"
+  > gear.save place="place:lib" tmp="g1" name="UM-7" kind="unmanaged_switch" ports="8"
+
+4 new: New unmanaged switch in Library
+    "Library" is place:lib
+    "5 ports" as ports, means "5"
+  > gear.save place="place:lib" tmp="g2" name="UM-8" kind="unmanaged_switch" ports="5"

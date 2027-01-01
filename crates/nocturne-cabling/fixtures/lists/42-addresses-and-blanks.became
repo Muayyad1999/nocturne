@@ -1,0 +1,35 @@
+about things | cells parted by line | no headings
+column "-" is name
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [3] taken: kind:switch
+takes [kind] Nothing says what the new things are. What are they? (unmanaged switch | switch | camera | access point | recorder | phone | patch panel | It is not known) rows [6] taken: kind:unknown
+rows: 2 stopped, 2 new, 1 changed, 1 same
+makes 1 x switch
+makes 1 x thing
+
+1 changed: Goes to Building A
+    - as address, means "10.0.2.2"
+    - as place, means "Building A", is place:a
+  > gear.put place="place:a" ref="gear:b2"
+
+2 stopped: It has no name, and nothing else says which thing it is.
+    - as mac, means "00:11:22:33:44:b2, by which nothing is found: it is not written"
+    - as place, means "Building C", is place:c
+
+3 new: New switch in Building B
+    "SW-41 10.9.9.9 Building B" means "SW-41"
+    - as address, means "10.9.9.9, by which nothing is found: it is not written"
+    - as place, means "Building B", is place:b
+  > gear.save place="place:b" tmp="g1" name="SW-41" kind="switch"
+
+4 same: Nothing new
+    "SW-CORE Building A" means "SW-CORE", is gear:core
+    - as place, means "Building A", is place:a
+
+5 stopped: It has no name, and nothing else says which thing it is.
+    - as address, means "10.9.9.8, by which nothing is found: it is not written"
+    - as place, means "Building B", is place:b
+
+6 new: New thing in Building C
+    "ATTIC-C Building C" means "ATTIC-C"
+    - as place, means "Building C", is place:c
+  > gear.save place="place:c" tmp="g2" name="ATTIC-C"

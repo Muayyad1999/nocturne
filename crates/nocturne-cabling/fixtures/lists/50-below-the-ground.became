@@ -1,0 +1,41 @@
+about things | cells parted by semicolon | headings in row 1
+column "Switch" is name
+column "Building" is building
+column "Floor" is floor
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [2, 3, 4, 5, 6, 7] taken: kind:switch
+rows: 6 new, 1 skipped
+makes floor "Floor -1" in "HQ / Building A" for 2 rows
+makes floor "Floor -2" in "HQ / Building B" for 1 rows
+makes floor "Floor 2" in "HQ / Building B" for 1 rows
+makes 6 x switch
+
+1 skipped: The headings
+
+2 new: New switch in Floor 1
+    "A" means "Building A", is place:a
+    "1" means "Floor 1", is place:a1
+  > gear.save place="place:a1" tmp="g1" name="POE-01" kind="switch"
+
+3 new: New switch in Floor -1
+    "A" means "Building A", is place:a
+    "-1" means "Floor -1"
+  > gear.save place="tmp:p1" tmp="g2" name="POE-02" kind="switch"
+
+4 new: New switch in Floor -1
+    "A" means "Building A", is place:a
+  > gear.save place="tmp:p1" tmp="g3" name="POE-03" kind="switch"
+
+5 new: New switch in Floor 1
+    "A" means "Building A", is place:a
+    "1st" means "Floor 1", is place:a1
+  > gear.save place="place:a1" tmp="g4" name="POE-04" kind="switch"
+
+6 new: New switch in Floor -2
+    "B" means "Building B", is place:b
+    "-2" means "Floor -2"
+  > gear.save place="tmp:p2" tmp="g5" name="POE-05" kind="switch"
+
+7 new: New switch in Floor 2
+    "B" means "Building B", is place:b
+    "2" means "Floor 2"
+  > gear.save place="tmp:p3" tmp="g6" name="POE-06" kind="switch"
