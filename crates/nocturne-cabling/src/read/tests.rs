@@ -742,6 +742,40 @@ fn a_floor_below_the_ground_is_not_the_one_above_it() {
 }
 
 #[test]
+fn a_bare_number_in_a_path_is_the_floor_that_is_there() {
+    let told = super::lists::became(&read_list(
+        "SW-1;Building A / 1\nSW-2;Building A / -1\n",
+        json!({}),
+    ));
+    assert!(told.contains("place=\"place:a1\""), "{told}");
+    assert!(told.contains("makes floor \"-1\""), "{told}");
+}
+
+#[test]
+fn a_second_number_of_one_person_is_not_lost() {
+    let list = "Name;Phone\nJo;123\nJo;123\nJo;124\n";
+    let reading = read_list(list, json!({ "as": "contacts" }));
+    assert_eq!(row(&reading, 2).status, RowStatus::New);
+    assert_eq!(row(&reading, 3).status, RowStatus::Same);
+    let other = row(&reading, 4);
+    assert_eq!(other.status, RowStatus::Stopped);
+    assert!(other.say.contains("row 2"), "{}", other.say);
+}
+
+#[test]
+fn an_arabic_semicolon_parts_cells_too() {
+    let reading = read_list("مفتاح 1؛ مبنى 1\nمفتاح 2؛ مبنى 2\n", json!({}));
+    assert_eq!(counts(&reading), is(&[("new", 2)]));
+    let names: Vec<&str> = reading
+        .will_make
+        .places
+        .iter()
+        .map(|place| place.name.as_str())
+        .collect();
+    assert_eq!(names, ["مبنى 1", "مبنى 2"]);
+}
+
+#[test]
 fn what_is_no_list_of_rows_is_refused_and_says_what_would_be_read() {
     for (text, says) in [
         ("[{\"name\": \"SW-1\", \"building\": \"B\"}]", "JSON"),
@@ -803,6 +837,10 @@ fn a_login_is_held_back_whatever_it_is_called() {
         "CAM-1;10.1.1.1;admin;Geheim123\nCAM-2;10.1.1.2;admin;Geheim123\n",
         "Switch;Building\nSW-1;B\nall passwords are Geheim123\n",
         "Switch;Building\nSW-1;B\nكلمة السر: Geheim123\n",
+        "PSK Geheim123\nSwitch;Building\nSW-1;B\n",
+        "Community Geheim123\nSwitch;Building\nSW-1;B\n",
+        "رمز الدخول Geheim123\nSwitch;Building\nSW-1;B\n",
+        "Kennwort Geheim123\nSW-1;B\nSW-2;C\n",
     ] {
         let reading = read_list(list, json!({}));
         assert!(!everything(&reading).contains("Geheim"), "{list}");

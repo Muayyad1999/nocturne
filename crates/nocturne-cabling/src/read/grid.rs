@@ -104,6 +104,9 @@ impl Grid {
         if matches!(wanted, None | Some(Separator::Comma)) && parts_with_arabic_commas(&text) {
             text = text.replace('،', ",");
         }
+        if matches!(wanted, None | Some(Separator::Semicolon)) && !text.contains(';') {
+            text = text.replace('؛', ";");
+        }
         let (said, text) = said_separator(&text);
         let separator = wanted.or(said).unwrap_or_else(|| guess(text));
         let mut rows = match separator.letter() {

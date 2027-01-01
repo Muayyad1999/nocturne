@@ -90,7 +90,7 @@ fn read_all(
              Send them one after the other."
         ));
     }
-    let behind = Behind::of(&grid, around, choices).filter(|_| !by_lines);
+    let behind = Behind::of(&grid, around, choices);
     if behind.as_ref().is_some_and(Behind::is_a_building) {
         super::behind::apart(&mut grid);
     }

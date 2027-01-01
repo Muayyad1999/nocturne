@@ -169,7 +169,9 @@ pub fn looks_like_a_secret(text: &str) -> Option<&'static str> {
             if (sign && word.chars().count() >= 3)
                 || (digits >= 3 && digits * 2 >= word.chars().count())
                 // "password hunter2": nothing else is written so behind it.
-                || (*what == "a password" && digits > 0 && word.chars().count() >= 5)
+                || (matches!(*what, "a password" | "a key" | "an SNMP community")
+                    && digits > 0
+                    && word.chars().count() >= 5)
             {
                 return Some(what);
             }
@@ -268,6 +270,8 @@ mod tests {
             ("the password hunter2, ask Bob", "a password"),
             ("all passwords are Summer2024", "a password"),
             ("رمز الباب ٤٧١١", "a door code"),
+            ("PSK hunter2", "a key"),
+            ("community hunter2", "an SNMP community"),
             ("كلمه السر: hunter", "a password"),
             (
                 "rtsp://admin:hunter@10.0.0.5/live",

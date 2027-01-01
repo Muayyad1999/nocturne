@@ -16,7 +16,7 @@ use super::grid::{Grid, Line, Separator, without_bullet};
 use super::layout::could_be_a_heading;
 use super::lexicon::{core, place_name, senses};
 use super::profile::is_bare;
-use super::role::{Plain, Role};
+use super::role::{About, Plain, Role};
 use super::types::{Choices, Question};
 
 /// What the question is called, and what its answer is remembered under. No
@@ -33,7 +33,8 @@ pub(super) struct Behind {
 impl Behind {
     /// Whether the question stands in this list.
     pub fn of(grid: &Grid, around: &Around<'_>, choices: &Choices) -> Option<Behind> {
-        if choices.separator.is_some() || !stands_in(grid, around) {
+        let is_about_things = matches!(choices.about, None | Some(About::Things));
+        if !is_about_things || choices.separator.is_some() || !stands_in(grid, around) {
             return None;
         }
         let remembered =
@@ -105,12 +106,10 @@ fn stands_in(grid: &Grid, around: &Around<'_>) -> bool {
     for line in &grid.lines[titles..] {
         // Twice the same name with another letter: the letter tells them
         // apart, and belongs to them.
-        let Some((name, last)) = in_two(line).filter(|(name, _)| names.insert(fold(name).key))
-        else {
+        let Some((_, last)) = in_two(line).filter(|(name, _)| names.insert(fold(name).key)) else {
             return false;
         };
         which.push(core(last));
-        debug_assert!(!name.is_empty());
     }
     if which.len() < 2 {
         return false;

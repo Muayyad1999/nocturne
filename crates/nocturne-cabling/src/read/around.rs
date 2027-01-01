@@ -151,7 +151,9 @@ fn is_a_slip(text: &str, name: &str) -> bool {
             .cloned()
             .collect()
     };
-    if numbers(&one) != numbers(&other) {
+    if numbers(&one) != numbers(&other)
+        || super::lexicon::is_below(text) != super::lexicon::is_below(name)
+    {
         return false;
     }
     let long = |word: &str| word.chars().count() >= 4;
@@ -235,6 +237,7 @@ mod tests {
             ("Building D", "Building B"),
             ("Room 12", "Room 13"),
             ("CAM-101", "CAM-1010"),
+            ("Floor -1", "Floor 1"),
         ] {
             assert!(!is_a_slip(text, name), "{text}, {name}");
         }

@@ -278,6 +278,9 @@ impl<'a> Book<'a> {
 
     fn is_called(&self, spot: &Spot, text: &str) -> bool {
         let name = self.name(spot);
+        if is_below(&name) != is_below(text) {
+            return false;
+        }
         if crate::ident::same_name(&name, text) {
             return true;
         }
@@ -409,6 +412,14 @@ impl<'a> Book<'a> {
         let core = apart
             .as_ref()
             .map_or_else(|| core(text), |apart| apart.core.clone());
+        // `Building A / 1`: once it is clear that a floor is meant, it may be
+        // the one that is there.
+        if bare && kind_said.is_none() && parent.is_some() {
+            let alike = self.there.get(&(kind, core.clone())).cloned();
+            if let [one] = self.under(parent, alike.unwrap_or_default()).as_slice() {
+                return Got::Is(Spot::There(one.clone()));
+            }
+        }
         let at = (parent.cloned(), kind, core.clone());
         if let Some(new) = self.new_at.get(&at) {
             return Got::Is(Spot::New(*new));

@@ -522,7 +522,23 @@ impl Reader<'_> {
         let key = fold(&name).key;
         if let Some((first, _)) = self.written.people.get(&key) {
             let first = *first;
-            work.say.push(format!("Stands in row {first} already"));
+            let cells = |n: u32| {
+                let lines = &self.grid.lines;
+                let at = lines.binary_search_by_key(&n, |line| line.n).ok()?;
+                Some(&lines[at].cells)
+            };
+            if cells(first) == cells(work.n) {
+                work.say.push(format!("Stands in row {first} already"));
+            } else {
+                // A second number, or a second person: neither may get lost.
+                work.stop(
+                    Code::SameName,
+                    format!(
+                        "“{name}” stands in row {first} with something else. Write the names so \
+                         that two people can be told apart, or put it all into one row."
+                    ),
+                );
+            }
             return;
         }
         let of = match find(self.near, &name, Wanted::of(&[RefKind::Contact])) {
