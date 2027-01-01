@@ -33,7 +33,7 @@ pub struct ScanRequest {
     pub rate: u32,
     /// Probes in flight at once (bounded by the settings).
     pub concurrency: u32,
-    /// Per-probe timeout in milliseconds (bounded by the settings).
+    /// Per-probe timeout in milliseconds, from 50 to 30,000; 0 = the settings'.
     pub timeout_ms: u64,
     /// The UDP port SNMP is asked on.
     pub snmp_port: u16,
@@ -82,6 +82,9 @@ pub struct SnmpFind {
     /// The credential that answered — never the community or passphrase itself.
     pub credential_id: String,
     pub credential_name: String,
+    /// The UDP port the agent answered on, which is where monitoring has to
+    /// ask it again. `None` in a find recorded before the port was kept.
+    pub port: Option<u16>,
     pub sys_name: Option<String>,
     pub sys_descr: Option<String>,
     pub sys_object_id: Option<String>,
@@ -106,8 +109,13 @@ pub struct ProfileFind {
 pub struct Evidence {
     /// The field of [`Found`] (or of [`Suggested`], as `suggested.name`).
     pub field: String,
-    /// `icmp`, `tcp/22`, `arp`, `dns`, `snmp`, `oui`, `profile`, `neighbor`,
-    /// `inventory` — the probe or record that is the source of the value.
+    /// What the value rests on: a probe that was sent (`icmp`, `tcp/22`,
+    /// `tcp`, `snmp`), a table (`arp` on this machine, `neighbor` on a managed
+    /// device), a record (`dns`, `oui`, `inventory`, `lab`, `settings`), the
+    /// person's own choice (`user`: what an import or a crawl was asked for,
+    /// or not asked for), the address itself (`address`), or
+    /// `default` when nothing was measured and the value is the fallback.
+    /// Never a probe that was not sent.
     pub source: String,
     /// One sentence a person can check.
     pub detail: String,
@@ -151,11 +159,15 @@ pub struct ToldBy {
     pub local_interface: String,
     /// The neighbour's interface, when the neighbour table named one.
     pub remote_interface: String,
-    /// The name the neighbour gave itself in that table.
+    /// The name the neighbour gave itself in that table. Empty when the table
+    /// names nobody, as an ARP cache and a routing table do not.
     pub reported_name: String,
     /// The capabilities the seed reported for it (`Router`, `Switch`, …), as
     /// the seed spelled them. The only honest source of a role suggestion.
     pub capabilities: String,
+    /// The network it is the next hop to, when the table was the routing
+    /// table: a route names where it leads, never the device it leads through.
+    pub prefix: String,
 }
 
 /// One address that answered something.
@@ -165,8 +177,9 @@ pub struct Found {
     pub address: String,
     pub alive: bool,
     pub rtt_ms: Option<f64>,
-    /// What proved it alive: `icmp`, `tcp/<port>`, `arp`, or `neighbor` for a
-    /// crawl candidate that is only known from another device's table.
+    /// What proved it alive: `icmp`, `tcp/<port>`, `snmp`, `arp`, or
+    /// `neighbor` for a crawl candidate that is only known from another
+    /// device's table (then `alive` is false: nothing it sent proved it).
     pub via: String,
     /// Reverse DNS. Not the same thing as `snmp.sys_name`, and never guessed
     /// from one when the other is missing.
@@ -189,6 +202,11 @@ pub struct Found {
     /// Devices already in the inventory that led here, seed first (crawl only).
     pub path: Vec<String>,
     pub told_by: Option<ToldBy>,
+    /// Set when a simulated device reported this address (a crawl from a lab
+    /// device): the address exists only inside that lab, nothing was sent to
+    /// it on the real network, and it is only ever matched to that lab's own
+    /// devices.
+    pub lab_id: Option<String>,
     pub found_at: i64,
     /// Why every field above says what it says.
     pub evidence: Vec<Evidence>,
@@ -202,6 +220,14 @@ impl Found {
     /// Whether anything identified this as a device of a known type.
     pub fn identified(&self) -> bool {
         self.profile.is_some()
+    }
+
+    /// Whether this is something `discovery.add` could add: not in the
+    /// inventory, not ignored, and not an address that exists only inside a
+    /// lab (a lab's devices join the inventory with the lab, and an address
+    /// inside one is no address on the real network).
+    pub fn is_new(&self) -> bool {
+        self.device_id.is_none() && !self.ignored && self.lab_id.is_none()
     }
 }
 
@@ -221,7 +247,8 @@ pub struct Scan {
     /// `running`, `finished`, `cancelled` or `failed`.
     pub state: String,
     pub error: Option<String>,
-    /// Addresses the scan was asked to probe.
+    /// Sweep: addresses it set out to probe. Crawl: addresses the devices read
+    /// named, which is more than `found` when it may not probe that many.
     pub planned: u32,
     /// Addresses probed so far.
     pub probed: u32,
@@ -229,12 +256,31 @@ pub struct Scan {
     pub found: u32,
     /// Finds the profile registry could put a device type to.
     pub identified: u32,
-    /// Finds that are not already in the inventory.
+    /// Finds that could be added: not in the inventory, not ignored, and not
+    /// an address that exists only inside a lab ([`Found::is_new`]).
     pub new: u32,
     /// Probes actually sent (echo, TCP connect, SNMP get).
     pub probes_sent: u64,
-    /// Whether public address space was swept, and said so in the job log.
+    /// Whether anything was sent to public address space, which the job log
+    /// says too.
     pub allow_public: bool,
+    /// Crawls only: devices that showed a table asked for, and devices that
+    /// showed none or could not be reached. What those know is missing from
+    /// the finds. `None` on a sweep, and on a crawl recorded before they were
+    /// counted.
+    pub devices_read: Option<u32>,
+    pub devices_failed: Option<u32>,
+}
+
+impl Scan {
+    /// Count the finds as they stand now. A scan's own record keeps what these
+    /// were when it ended: the inventory and the ignore list move on, and
+    /// `discovery.scan_get` re-reads each find against them.
+    pub fn count(&mut self, hosts: &[Found]) {
+        self.found = hosts.len() as u32;
+        self.identified = hosts.iter().filter(|host| host.identified()).count() as u32;
+        self.new = hosts.iter().filter(|host| host.is_new()).count() as u32;
+    }
 }
 
 /// An address the user never wants offered again.
