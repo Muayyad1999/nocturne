@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use nocturne_app::jobs::{self, JobFilter, JobState};
+use nocturne_app::jobs::{self, Job, JobFilter, JobState};
 use nocturne_app::model::{DeviceRow, Transport};
 use nocturne_app::profiles;
 use nocturne_app::store::LogQuery;
@@ -487,13 +487,17 @@ fn jobs_part(app: &App, now: i64) -> AppResult<Value> {
         },
     )?;
     let since = now - DAY_MS;
+    let ended = |how: fn(&Job) -> bool| {
+        finished
+            .iter()
+            .filter(|job| how(job))
+            .filter(|job| job.finished_at.is_some_and(|at| at >= since))
+            .count()
+    };
     Ok(json!({
         "running": running.iter().map(JobRef::from).collect::<Vec<_>>(),
-        "failed_24h": finished
-            .iter()
-            .filter(|job| job.state == JobState::Failed)
-            .filter(|job| job.finished_at.is_some_and(|at| at >= since))
-            .count(),
+        "failed_24h": ended(|job| job.state == JobState::Failed),
+        "partly_failed_24h": ended(JobRef::failed_for_some),
     }))
 }
 

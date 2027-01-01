@@ -507,15 +507,20 @@ async fn gather(app: &App, period: Period, before: &Before) -> AppResult<Value> 
             ..JobFilter::default()
         },
     ) {
-        Ok(finished) => sections.set(
-            "jobs_failed",
-            finished
-                .iter()
-                .filter(|job| job.state == JobState::Failed)
-                .filter(|job| job.finished_at.is_some_and(|at| period.contains(at)))
-                .map(|job| Told::new(JobRef::from(job), before.knows_job(&job.id)))
-                .collect::<Vec<_>>(),
-        )?,
+        Ok(finished) => {
+            sections.set(
+                "jobs_failed",
+                finished
+                    .iter()
+                    .filter(|job| job.state == JobState::Failed || JobRef::failed_for_some(job))
+                    .filter(|job| job.finished_at.is_some_and(|at| period.contains(at)))
+                    .map(|job| Told::new(JobRef::from(job), before.knows_job(&job.id)))
+                    .collect::<Vec<_>>(),
+            )?;
+            if let Some(from) = kept_from(&finished).filter(|from| *from > period.since) {
+                sections.set("jobs_kept_from", from)?;
+            }
+        }
         Err(err) => sections.failed("jobs_failed", err.message),
     }
 
@@ -557,6 +562,17 @@ async fn gather(app: &App, period: Period, before: &Before) -> AppResult<Value> 
     let unavailable = std::mem::take(&mut sections.unavailable);
     sections.set("unavailable", unavailable)?;
     Ok(Value::Object(sections.object))
+}
+
+// Every job that is kept fits into the one read.
+const _: () = assert!(jobs::HISTORY <= SCAN);
+
+/// When the oldest job that is kept ended, once older ones are given up for
+/// newer ones: what ended before that is not known.
+fn kept_from(finished: &[jobs::Job]) -> Option<i64> {
+    (finished.len() >= jobs::HISTORY)
+        .then(|| finished.iter().filter_map(|job| job.finished_at).min())
+        .flatten()
 }
 
 /// Two reads of the alert list as one, each alert once, and whether either

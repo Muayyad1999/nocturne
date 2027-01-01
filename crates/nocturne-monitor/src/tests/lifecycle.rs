@@ -348,6 +348,38 @@ async fn an_interface_that_comes_back_resolves_its_own_alert() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_trail_of_a_window_says_all_of_when_it_is() {
+    let harness = Harness::new().await;
+    let now = harness.now();
+    for (name, recurring) in [("Once", json!(null)), ("Every week", json!("weekly"))] {
+        harness
+            .rpc(
+                "maintenance.save",
+                json!({"name": name, "starts_at": now, "ends_at": now + 3_600_000,
+                       "scope": {"sites": []}, "recurring": recurring}),
+            )
+            .await;
+        let written = harness
+            .app
+            .store()
+            .log_query(&nocturne_app::store::LogQuery {
+                stream: Some("audit".into()),
+                limit: Some(1),
+                ..Default::default()
+            })
+            .expect("the log answers")
+            .remove(0);
+        assert_eq!(written.source, "maintenance.save");
+        let body = written.body.expect("the trail has the times");
+        assert_eq!(
+            (&body["starts_at"], &body["recurring"]),
+            (&json!(now), &recurring),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_maintenance_window_mutes_without_hiding() {
     let harness = Harness::new().await;
     let id = device_down_only(&harness).await;

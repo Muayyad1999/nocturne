@@ -19,12 +19,12 @@ import { Panel } from '@/design/Panel';
 import { ProgressBar } from '@/design/ProgressBar';
 import { TimeAgo } from '@/design/TimeAgo';
 import { formatCount, plural } from '@/lib/format';
-import { jobProgress, type Reading } from './overview';
+import { failedJobs, jobProgress, type Reading } from './overview';
 import styles from './Running.module.css';
 import { UnavailableNote } from './Unavailable';
 
 export interface RunningProps {
-  jobs: Reading<{ running: JobRef[]; failed_24h: number }>;
+  jobs: Reading<{ running: JobRef[]; failed_24h: number; partly_failed_24h?: number }>;
   onCancel: (id: string) => void;
   cancelling: string | null;
 }
@@ -38,17 +38,15 @@ export function Running({ jobs, onCancel, cancelling }: RunningProps) {
     );
   }
 
-  const { running, failed_24h: failed } = jobs.value;
+  const { running, failed_24h: failed, partly_failed_24h: partly = 0 } = jobs.value;
 
   return (
     <Panel
       title="Running"
       padding={running.length === 0 ? 'md' : 'none'}
       actions={
-        <span className={styles.failed} data-tone={failed > 0 ? 'warn' : undefined}>
-          {failed === 0
-            ? 'none failed in 24 h'
-            : `${plural(failed, 'job')} failed in 24 h`}
+        <span className={styles.failed} data-tone={failed + partly > 0 ? 'warn' : undefined}>
+          {failedJobs(failed, partly)}
         </span>
       }
     >

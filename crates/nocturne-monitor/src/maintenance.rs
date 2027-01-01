@@ -131,7 +131,14 @@ pub fn register(router: &mut Router) {
                 "maintenance.save",
                 None,
                 format!("Saved the maintenance window `{}`", window.name),
-                json!({"id": window.id, "starts_at": window.starts_at, "ends_at": window.ends_at}),
+                // All of when it is, so that a handover can still tell a weekly
+                // one after the window was deleted.
+                json!({
+                    "id": window.id,
+                    "starts_at": window.starts_at,
+                    "ends_at": window.ends_at,
+                    "recurring": window.recurring,
+                }),
             );
             app.publish("monitor.status_changed", &json!({"what": "maintenance"}));
             Ok(window)

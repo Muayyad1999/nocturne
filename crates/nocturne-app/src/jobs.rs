@@ -21,7 +21,7 @@ use crate::util::{new_id, now_ms};
 
 const COLLECTION: &str = "jobs";
 /// Finished jobs kept in history.
-const HISTORY: usize = 300;
+pub const HISTORY: usize = 300;
 /// Log lines kept per job (the first and last halves when a job is chattier).
 const LOG_LINES: usize = 400;
 /// Minimum spacing of progress announcements per job.
