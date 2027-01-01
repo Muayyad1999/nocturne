@@ -5,7 +5,8 @@
  *
  * Where the window is narrow, what matters least gives way first: the words
  * of this screen's status, then the words of the quiet buttons (their icons
- * and names stay), then the device's name. The severity never does, and the
+ * and names stay), then the device's name and the end of what stands after the
+ * buttons. The severity never does, and the
  * title last. On a phone the line is two: what it is, and below it what can be
  * done about it (at the end of this file).
  */
@@ -138,6 +139,17 @@
 /* As `.visually-hidden`: the button keeps its name. */
 @container alertstrip (max-width: 1240px) {
   .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* In a storm "13 more need attention" and "4 alerts made no sound: too many at once" left the alert itself no letter. */
+@container alertstrip (max-width: 1100px) {
+  .spare {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -297,14 +309,6 @@
   /* Last, so that the click which turns sound on, and takes this away, moves no other button from under itself. */
   .turnOn {
     order: 1;
-  }
-
-  .others {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
 
   .item .line {

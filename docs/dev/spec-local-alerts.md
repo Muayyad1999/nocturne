@@ -530,8 +530,11 @@ Speech uses the platform's own synthesis, through the Web Speech API
   line however many alerts ring, so the page moves once, not once per alert.
   In a window of 760 pixels or less it is two lines, always: what the alert
   is, and below it what can be done about it; on one line its buttons would
-  leave no room for its name. (While sound waits for a click a phone may need
-  a third, for the button that turns it on.)
+  leave no room for its name. (While sound waits for a click, or while the
+  limit of sounds holds alerts back, a phone may need a third.) In a window of
+  about 1100 pixels or less what stands after the alert's buttons is cut to "13
+  more" and "4 alerts made no sound", or a storm would leave its name no room
+  there either.
   It names the alert that matters most (the worst, then the newest): the
   severity as icon and word, the title, the device and its `LAB` mark, and a
   status — "rang here 3 of 10 times · 4 min ago", "sound stopped after the
@@ -565,7 +568,8 @@ Speech uses the platform's own synthesis, through the Web Speech API
   engine's part comes with the last delivery): "Sara acknowledged this alert
   at 14:30: “replacing the PSU”. Theirs stands, and yours was not recorded.",
   and not as an error. This screen stops ringing when the engine has answered,
-  not only when its event arrives: the stream can be down while calls work. A
+  not only when its event arrives: the stream can be down while calls work. An
+  acknowledgement that fails after its dialog was closed is told by a toast. A
   `conflict` says that the alert is not waiting for an answer any more, so what
   is firing is read again.
 * **Under a dialog or a drawer** the strip, inside the application's root,

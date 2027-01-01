@@ -259,14 +259,26 @@ function othersText(lines: readonly StripLine[]): string | null {
   return others.length > 0 ? `${others.length} resolved` : null;
 }
 
-/** "3 more need attention", of which a phone has room for "3 more"; the button keeps its whole name. */
+/** "3 more need attention", of which a narrow window has room for "3 more"; the button keeps its whole name. */
 function OthersWords({ text }: { text: string }) {
   const [, short = text, rest = ''] = /^(\d+ more)( .*)$/.exec(text) ?? [];
   return (
     <>
       {short}
-      <span className={styles.others}>{rest}</span>
+      <span className={styles.spare}>{rest}</span>
     </>
+  );
+}
+
+/** What the limit of sounds held back. Where the window is narrow the reason gives its room to the alert's name, and is the tooltip. */
+function DroppedWords({ count }: { count: number }) {
+  const short = `${count === 1 ? '1 alert' : `${count} alerts`} made no sound`;
+  const reason = ': too many at once';
+  return (
+    <span className={styles.dropped} title={short + reason}>
+      {short}
+      <span className={styles.spare}>{reason}</span>
+    </span>
   );
 }
 
@@ -282,11 +294,7 @@ export function Strip({ runtime }: { runtime: Runtime }) {
     <section className={styles.strip} aria-label="Alerts that need attention" data-tone={toneOf(primary)}>
       {/* What stands after the line pushes its buttons aside when it comes and goes. */}
       <Line line={primary} runtime={runtime} place={`strip, ${others ? 'others' : 'alone'}, ${dropped > 0 ? 'dropped' : 'heard'}`} describedBy={id} />
-      {dropped > 0 && (
-        <span className={styles.dropped}>
-          {dropped === 1 ? '1 alert' : `${dropped} alerts`} made no sound: too many at once
-        </span>
-      )}
+      {dropped > 0 && <DroppedWords count={dropped} />}
       {others && (
         <Popover
           aria-label={listTitle(lines)}
