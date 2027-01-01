@@ -390,7 +390,7 @@ impl Reader<'_, '_> {
             self.refused.push(Refused {
                 index,
                 given,
-                full: Some(full).filter(|_| !read.words.is_empty()),
+                full: (!read.words.is_empty()).then_some(full),
                 why: why.join(", and "),
                 words: read.words,
                 only_short,
@@ -426,7 +426,7 @@ impl Reader<'_, '_> {
                     let is_name = names
                         .iter()
                         .any(|name| read.text[name.clone()].split(' ').next() == Some(&word));
-                    read.unknown = Some(word).filter(|_| !is_name);
+                    read.unknown = (!is_name).then_some(word);
                     break;
                 }
                 Look::Short(short) => short,
@@ -633,10 +633,10 @@ impl Reader<'_, '_> {
         let syntax = self.device.syntax();
         let tidy = ifname::tidy(line);
         if syntax == Syntax::Ios {
-            if let Some(target) = tidy.strip_prefix("no ") {
-                if let Some(own) = self.removes(target)? {
-                    return Ok(vec![format!("no {own}")]);
-                }
+            if let Some(target) = tidy.strip_prefix("no ")
+                && let Some(own) = self.removes(target)?
+            {
+                return Ok(vec![format!("no {own}")]);
             }
             self.device.sections.line(&tidy)?;
         }
@@ -948,7 +948,7 @@ fn inside(
     let mut out = Vec::with_capacity(nodes.len());
     for Node { text, children } in nodes {
         for text in headers(&text, path, exact, device, written)? {
-            let path = [path, &[text.clone()]].concat();
+            let path = [path, std::slice::from_ref(&text)].concat();
             out.push(Node {
                 children: inside(children.clone(), &path, exact, device, written)?,
                 text,

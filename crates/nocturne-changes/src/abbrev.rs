@@ -196,8 +196,9 @@ fn leading_keywords(words: &[&str], known: usize) -> Look {
             if keyword == "interface" {
                 // What follows is a name, in two words as well as in one:
                 // `Vlan 99` is no keyword in capitals, and the `fa` of
-                // `fa 0/1` no `fair-queue` cut short.
-                let (kind, number) = (words.get(at + 1), words.get(at + 2));
+                // `fa 0/1` no `fair-queue` cut short. So it is after `range`.
+                let name = at + 1 + usize::from(words.get(at + 1) == Some(&"range"));
+                let (kind, number) = (words.get(name), words.get(name + 1));
                 if kind.is_some_and(|word| !word.eq_ignore_ascii_case("range"))
                     && number.is_some_and(|word| word.starts_with(|c: char| c.is_ascii_digit()))
                 {

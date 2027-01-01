@@ -591,6 +591,7 @@ async fn a_range_is_a_section_for_each_of_its_ports() {
         "interface range fa0/1 - 4 , gi0/1",
         "interface range fa0/1-4,gi0/1",
         "interface range FastEthernet 0/1 - 4 , GigabitEthernet0/1",
+        "interface range fa 0/1 - 4 , gi 0/1",
         "interface fa0/1-4,gi0/1",
         "interface range fa0/1 , fa0/2 - 4 , gi0/1",
     ] {

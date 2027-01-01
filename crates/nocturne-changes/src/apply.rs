@@ -1711,7 +1711,12 @@ async fn roll_back(
                 run.step(
                     "rollback",
                     true,
-                    if pass == 0 && !sent_before {
+                    if pass == 0 && plan.rollback.is_empty() {
+                        format!(
+                            "{} commands worked out from what the device holds now, because the plan carries none",
+                            way.commands.len()
+                        )
+                    } else if pass == 0 && !sent_before {
                         format!(
                             "{} commands worked out from what the device holds now, which is not what the change was to make of it",
                             way.commands.len()
