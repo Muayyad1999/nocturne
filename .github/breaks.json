@@ -1,0 +1,226 @@
+[
+ {
+  "name": "a notice in the future is taken for slot 0",
+  "file": "ui/src/app/LocalAlerts/schedule.ts",
+  "old": "alert.notified_at - now > AHEAD_MS;",
+  "new": "false;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "a future notice says sound stopped",
+  "file": "ui/src/app/LocalAlerts/schedule.ts",
+  "old": " || beforeItsNotice(alert, now)) return false;",
+  "new": ") return false;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "rate limit without an exception",
+  "file": "ui/src/app/LocalAlerts/burst.ts",
+  "old": " && this.starts.some((start) => start.rank <= rank)",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/burst.test.ts"
+ },
+ {
+  "name": "rate limit lets the equally bad through",
+  "file": "ui/src/app/LocalAlerts/burst.ts",
+  "old": "start.rank <= rank",
+  "new": "start.rank < rank",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/burst.test.ts"
+ },
+ {
+  "name": "no list read on waking",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "    wakingUntil = local + WAKE_WAIT_MS;\n    void rebuild();",
+  "new": "    wakingUntil = local + WAKE_WAIT_MS;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "nothing held on waking",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "    wakingUntil = local + WAKE_WAIT_MS;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "held for good when the engine does not answer",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "wakingUntil !== null && stillUp(wakingUntil, WAKE_WAIT_MS, apis.localNow())",
+  "new": "wakingUntil !== null",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "a new alert is held too",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": " && !touched.has(alertId);",
+  "new": ";",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "the list does not end the wait",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "    wakingUntil = null;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "a burst from before the sleep is not asked",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "!channel || inDoubt(alert.id) ||",
+  "new": "!channel ||",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "an event does not notice the sleep",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "      clock.observe(event.at);\n      noticeSleep();",
+  "new": "      clock.observe(event.at);",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "an end is heard in quiet hours",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "if (!mark && !quiet && ",
+  "new": "if (!mark && ",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "a click after the clock was set back",
+  "file": "ui/src/app/LocalAlerts/election.ts",
+  "old": "Math.max(apis.now(), ...[...peers.values()].map((peer) => peer.clickedAt + 1))",
+  "new": "apis.now()",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/election.test.ts"
+ },
+ {
+  "name": "a failed read is kept",
+  "file": "ui/src/app/LocalAlerts/ownSound.ts",
+  "old": "if (decoded === reading) decoded = null;",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/ownSound.test.ts"
+ },
+ {
+  "name": "every alert one notification",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "shown.length >= ONE_BY_ONE &&",
+  "new": "shown.length >= 5000 &&",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "the worst alert is only counted",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "shown.some((other) => other <= rank)",
+  "new": "true",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "the count pings in quiet hours",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "!more.loud,",
+  "new": "false,",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "the count starts over",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "more = { ...more, news: false };",
+  "new": "more = { ...NO_MORE, count: more.count, news: false }; more.count = 0;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "the gap never ends",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "        shown = [];\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "the count comes to somebody at the window",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "if (more.always || away()) show(",
+  "new": "show(",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "quiet belongs to the day it is, not the day it starts",
+  "file": "ui/src/app/LocalAlerts/quiet.ts",
+  "old": "if (listed(yesterday) && now < to)",
+  "new": "if (listed(today) && now < to)",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/quiet.test.ts"
+ },
+ {
+  "name": "a stolen lock is not asked for again",
+  "file": "ui/src/app/LocalAlerts/election.ts",
+  "old": "        notify();\n        // Taken over by a tab that was clicked: ask again and wait.\n        ask(false);",
+  "new": "        notify();",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/election.test.ts"
+ },
+ {
+  "name": "an acknowledged alert is not remembered",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "      answered.add(alert.id);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "a burst keeps the severity it began with",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "return slotItem(alert, channel, slot, item.kind ===",
+  "new": "return slotItem({ ...alert, severity: item.severity ?? alert.severity }, channel, slot, item.kind ===",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "speech uses any voice",
+  "file": "ui/src/app/LocalAlerts/speech.ts",
+  "old": "return voice.localService === true;",
+  "new": "return true;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/speech.test.ts"
+ },
+ {
+  "name": "the context suspended by the browser still counts as running",
+  "file": "ui/src/app/LocalAlerts/gate.ts",
+  "old": "context.addEventListener('statechange', () => sync('click'));",
+  "new": "context.addEventListener('statechange', () => { if (context?.state === 'running') sync('click'); });",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/gate.test.ts src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "the sound goes on after mute",
+  "file": "ui/src/app/LocalAlerts/player.ts",
+  "old": "    hush() {\n      stopSound();",
+  "new": "    hush() {",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts src/app/LocalAlerts/player.test.ts"
+ },
+ {
+  "name": "a reconnect reads no channels",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "          apis.refreshChannels();\n          void rebuild();",
+  "new": "          void rebuild();",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts src/app/LocalAlerts/LocalAlerts.test.tsx"
+ },
+ {
+  "name": "a lagged stream is not read again",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "stops.push(apis.subscribe('events.lagged', () => void rebuild()));",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "a full storage forgets what was heard",
+  "file": "ui/src/app/LocalAlerts/memory.ts",
+  "old": "      own.set(key, value);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/memory.test.ts src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "the mark stays when the page is seen",
+  "file": "ui/src/app/LocalAlerts/attention.ts",
+  "old": " && apis.document.visibilityState === 'hidden'",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/attention.test.ts"
+ },
+ {
+  "name": "the longest mute has no end",
+  "file": "ui/src/app/LocalAlerts/prefs.ts",
+  "old": " && until - now <= LONGEST_MUTE_MS",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/thisScreen.test.ts src/app/LocalAlerts/runtime.test.ts"
+ }
+]
