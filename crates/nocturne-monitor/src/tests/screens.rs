@@ -22,7 +22,7 @@ use crate::db::{
 use crate::model::{Alert, Channel, Severity};
 use crate::notify::BUILTIN_SCREENS;
 use crate::state::MonitorState;
-use crate::testing::{Harness, ManualClock};
+use crate::testing::{Harness, HostState, ManualClock};
 
 /// What every refusal of a URL, a password, a mail server or a receiver on a
 /// screen channel says.
@@ -281,7 +281,7 @@ async fn open_about(harness: &Harness, device: &str) -> Value {
 
 #[tokio::test]
 async fn a_fresh_installation_has_one_builtin_screen_channel_that_cannot_be_deleted() {
-    let (harness, _clock) = harness().await;
+    let (harness, clock) = harness().await;
 
     let listed = channels(&harness).await;
     assert_eq!(listed.len(), 1, "{listed:?}");
@@ -353,6 +353,7 @@ async fn a_fresh_installation_has_one_builtin_screen_channel_that_cannot_be_dele
     );
 
     // It can be renamed and switched off; `builtin` is not a parameter.
+    clock.advance(5 * MINUTES);
     let edited = harness
         .rpc(
             "notify.channels.save",
@@ -363,6 +364,11 @@ async fn a_fresh_installation_has_one_builtin_screen_channel_that_cannot_be_dele
     assert_eq!(
         (&edited["name"], &edited["enabled"], &edited["builtin"]),
         (&json!("NOC wall"), &json!(false), &json!(true))
+    );
+    assert_eq!(
+        (&edited["created_at"], &edited["updated_at"]),
+        (&builtin["created_at"], &json!(harness.now())),
+        "an edit is not a new channel"
     );
     // "Why did nothing ring last night" is answered by the audit trail.
     let saves = audit_entries(&harness, "notify.channel.save");
@@ -537,6 +543,35 @@ async fn a_screen_channel_needs_no_url_and_takes_no_address_password_or_kind_cha
         vault(&harness, &hook_id).as_deref(),
         Some("https://hooks.example.net/T0/verysecrettoken")
     );
+}
+
+#[tokio::test]
+async fn an_edit_of_a_screen_channel_keeps_what_it_does_not_mention() {
+    // Renaming the channel somebody switched off for the night must not have
+    // it ring again, nor ring for less or for more than it was set to.
+    let (harness, _clock) = harness().await;
+    let wall = screen_channel(
+        &harness,
+        "Wall",
+        json!({"enabled": false, "min_severity": "low",
+               "screen": {"repeat_every_s": 300, "speak": true}}),
+    )
+    .await;
+    let mut expected = channel(&harness, &wall).await;
+    assert_eq!(
+        (&expected["enabled"], &expected["min_severity"]),
+        (&json!(false), &json!("low"))
+    );
+    harness
+        .rpc(
+            "notify.channels.save",
+            json!({"id": wall, "name": "Wall, left", "kind": "screen"}),
+        )
+        .await;
+    let renamed = channel(&harness, &wall).await;
+    expected["name"] = json!("Wall, left");
+    expected["updated_at"] = renamed["updated_at"].clone();
+    assert_eq!(renamed, expected);
 }
 
 #[tokio::test]
@@ -804,7 +839,9 @@ async fn an_alert_held_back_by_a_maintenance_window_gets_its_screens_when_the_wi
     harness.only_rule("builtin.device_down").await;
     window(&harness, Duration::ZERO, 60 * MINUTES).await;
     let by_the_pass = raise(&harness, "k-pass", "critical", json!({})).await;
-    let by_a_sighting = raise(&harness, "k-seen", "critical", json!({})).await;
+    // Below the built-in channel's floor for now. It gets worse meanwhile, and
+    // what counts is how bad it is when the notice goes out.
+    let by_a_sighting = raise(&harness, "k-seen", "medium", json!({})).await;
     let device = a_device_that_goes_down(&harness, &clock, "10.0.0.1").await;
     let the_rules = open_about(&harness, &device).await;
     for held in [&by_the_pass, &by_a_sighting, &the_rules] {
@@ -1387,15 +1424,25 @@ async fn deleting_a_device_ends_what_was_ringing_about_it_for_everybody_who_was_
     )
     .await;
     let elsewhere = raise(&harness, "k-elsewhere", "critical", json!({})).await;
+    // Another device, deleted in the same go.
+    let second = harness.device("SW2", "10.0.0.2", json!({})).await;
+    let the_seconds = raise(
+        &harness,
+        "k-second",
+        "critical",
+        json!({"device_id": second, "notify": [BUILTIN_SCREENS]}),
+    )
+    .await;
     assert_eq!(hears.events(3).await, ["firing"; 3]);
     start(&harness).await;
     let mut events = harness.app.subscribe();
 
     harness
-        .rpc("devices.delete", json!({"ids": [device]}))
+        .rpc("devices.delete", json!({"ids": [device, second]}))
         .await;
-    let ended = ends(&mut events, 3).await;
+    let ended = ends(&mut events, 4).await;
     for end in &ended {
+        assert_eq!(end["alert"]["resolved_at"], json!(harness.now()));
         assert_eq!(
             end["alert"]["detail"],
             "The device was deleted, so this is no longer being watched."
@@ -1411,6 +1458,7 @@ async fn deleting_a_device_ends_what_was_ringing_about_it_for_everybody_who_was_
     let told = (json!("resolved"), json!([BUILTIN_SCREENS]));
     assert_eq!(of(&the_rules), told);
     assert_eq!(of(&another_features), told);
+    assert_eq!(of(&the_seconds), told);
     assert_eq!(of(&nobodys), (Value::Null, json!([])));
     assert_eq!(
         hears.events(5).await,
@@ -1426,6 +1474,7 @@ async fn deleting_a_device_ends_what_was_ringing_about_it_for_everybody_who_was_
     // And then they are gone, with the device; what is about something else
     // rings on.
     nothing_on_record_about(&harness, &device).await;
+    nothing_on_record_about(&harness, &second).await;
     assert_eq!(get(&harness, &elsewhere).await["state"], "firing");
     assert_eq!(
         harness.rpc("alerts.summary", json!({})).await["on_screens"],
@@ -3099,5 +3148,44 @@ async fn marking_a_screen_channel_as_sent_never_undoes_what_a_person_just_did_to
     assert!(
         channel(&harness, BUILTIN_SCREENS).await["last_sent_at"].is_number(),
         "and the storm did mark it"
+    );
+}
+
+/// The screens count the repeats from `notified_at`, and take a notice dated
+/// two minutes ago for one they missed, which makes no sound. Dated when the
+/// poll set out, the alert of a switch too busy to answer quickly — the one
+/// most likely to have something to say — would have arrived in silence.
+#[tokio::test(start_paused = true)]
+async fn an_alert_found_by_a_slow_poll_is_dated_when_its_notice_goes_out() {
+    let harness = Harness::new().await;
+    harness.only_rule("none").await;
+    harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"name": "Slow", "severity": "high", "for_s": 0,
+                   "condition": {"type": "threshold", "metric": "icmp.rtt_ms",
+                                 "op": "gt", "value": 100.0}}),
+        )
+        .await;
+    let device = harness.device("SW1", "10.0.0.1", json!({})).await;
+    harness.probe.set(
+        "10.0.0.1",
+        HostState {
+            rtt_ms: 900.0,
+            delay: Duration::from_secs(180),
+            ..HostState::default()
+        },
+    );
+
+    let set_out = harness.now();
+    harness.poll_and_evaluate(&device).await;
+
+    assert!(harness.now() - set_out >= 180_000, "the poll took a while");
+    let alert = harness.open_alerts().remove(0);
+    assert_eq!(alert.screens, [BUILTIN_SCREENS]);
+    assert_eq!(alert.notified_at, Some(harness.now()));
+    assert_eq!(
+        alert.started_at, set_out,
+        "the problem is as old as the poll"
     );
 }

@@ -25,8 +25,8 @@ use crate::checks::model::CheckStatus;
 use crate::db::collections::RULES;
 use crate::metrics::{self, glob};
 use crate::model::{
-    AlertRule, CheckAlertState, Condition, DeviceRecord, IfStatus, InterfaceSelector, Op, Scope,
-    Severity,
+    Alert, AlertRule, CheckAlertState, Condition, DeviceRecord, IfStatus, InterfaceSelector, Op,
+    Scope, Severity,
 };
 use crate::poll::Poll;
 use crate::state::MonitorState;
@@ -773,18 +773,34 @@ fn evaluate_inner(app: &App, poll: &Poll) -> AppResult<()> {
 /// A configuration-change alert records something that happened, not a state
 /// somebody has to keep watching for it to stay true: it stays open until
 /// somebody has seen it, or until the rule itself is deleted.
-fn unwatched(rule: Option<&AlertRule>, device: &Device) -> Option<&'static str> {
+fn unwatched(rule: Option<&AlertRule>, device: &Device, alert: &Alert) -> Option<&'static str> {
     let Some(rule) = rule else {
         return Some("The alert rule was deleted, so this is no longer being watched.");
     };
+    let instance = alert.instance.as_deref();
     if rule.condition == Condition::ConfigChanged {
-        None
+        // Keyed by its version, a configuration change is told from what the
+        // rule found by looking, before it was made into this kind.
+        let looked_at = alert.dedup_key == dedup_key(&rule.id, &device.id, instance);
+        looked_at.then_some(
+            "The alert rule now watches something else, so this is no longer being watched.",
+        )
     } else if !device.monitor.enabled {
         Some("Monitoring was switched off for this device, so this is no longer being watched.")
     } else if !rule.enabled {
         Some("The alert rule was switched off, so this is no longer being watched.")
     } else if !scope::matches(&rule.scope, device, true) {
         Some("The alert rule no longer covers this device, so this is no longer being watched.")
+    } else if let Condition::Threshold {
+        instance: Some(wanted),
+        ..
+    } = &rule.condition
+        && !glob(wanted, instance.unwrap_or_default())
+    {
+        // An evaluation closes this too, but only on a device that still has
+        // something the rule looks at: where nothing is left, it cannot tell
+        // that from a poll which measured nothing.
+        Some("The alert rule no longer covers this, so it is no longer being watched.")
     } else {
         None
     }
@@ -794,7 +810,7 @@ fn unwatched(rule: Option<&AlertRule>, device: &Device) -> Option<&'static str> 
 ///
 /// An alert is a claim that something is wrong *now*, kept true by the next
 /// poll or the next run. Once monitoring is off for the device, or the rule
-/// is switched off, deleted or made to cover other devices, there is no next
+/// is switched off, deleted or made to look elsewhere, there is no next
 /// one: nothing would ever resolve the alert, and the screens would go on
 /// ringing about a switch somebody unplugged on purpose last month, or for a
 /// rule somebody switched off to have quiet. So the rules stand down:
@@ -815,7 +831,7 @@ pub fn stand_down(app: &App, device: &Device, now: i64) -> AppResult<()> {
                 continue;
             };
             let rule = rules.iter().find(|rule| rule.id == rule_id);
-            let Some(why) = unwatched(rule, device) else {
+            let Some(why) = unwatched(rule, device, &alert) else {
                 continue;
             };
             alerts::resolve_key(
