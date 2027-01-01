@@ -1,0 +1,33 @@
+about things | cells parted by comma | headings in row 1
+column "Device" is name
+column "Location" is place
+column "Type" is kind
+takes [kind:ports] The new things with a number of ports: what are they? (unmanaged switch | switch | camera | access point | recorder | phone | patch panel | It is not known) rows [2, 3, 4] taken: kind:unmanaged_switch
+rows: 5 new, 1 skipped
+makes 4 x unmanaged switch
+makes 1 x switch
+
+1 skipped: The headings
+
+2 new: New unmanaged switch in Building C
+    "Building C" is place:c
+    "8 port PoE" as ports, means "8p"
+  > gear.save place="place:c" tmp="g1" name="Box 1" kind="unmanaged_switch" ports="8p"
+
+3 new: New unmanaged switch in Building C
+    "same as above" means "Building C", is place:c, from Above
+    "8 port PoE" as ports, means "8p"
+  > gear.save place="place:c" tmp="g2" name="Box 2" kind="unmanaged_switch" ports="8p"
+
+4 new: New unmanaged switch in Building C
+    "ditto" means "Building C", is place:c, from Above
+    "16 port" as ports, means "16"
+  > gear.save place="place:c" tmp="g3" name="Box 3" kind="unmanaged_switch" ports="16"
+
+5 new: New unmanaged switch in Building C
+    "\"" means "Building C", is place:c, from Above
+  > gear.save place="place:c" tmp="g4" name="Box 4" kind="unmanaged_switch"
+
+6 new: New switch in Library
+    "Library" is place:lib
+  > gear.save place="place:lib" tmp="g5" name="Box 5" kind="switch"

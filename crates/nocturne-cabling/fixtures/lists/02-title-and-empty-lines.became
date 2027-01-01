@@ -1,0 +1,45 @@
+about things | cells parted by semicolon | headings in row 5
+title: Switch list campus 2024
+title: Stand: 12.03.2024
+column "Switch" is name
+column "Model" is model
+column "Building" is building
+column "Floor" is floor
+column "Remarks" is notes
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [7, 10] taken: kind:switch
+rows: 2 new, 1 changed, 1 differs, 4 skipped
+makes floor "Floor 2" in "HQ / Building A" for 1 rows
+makes floor "Floor 1" in "HQ / Building B" for 1 rows
+makes floor "Floor 2" in "HQ / Building B" for 1 rows
+makes 2 x switch
+
+1 skipped: Stands above the list
+
+3 skipped: Stands above the list
+
+5 skipped: The headings
+
+6 differs: Something else is written
+    "SW-A1" is gear:a1sw
+    "GS308P" there "C2960X-24PS-L"
+    "Building A" is place:a
+    "1" means "Floor 1", is place:a1
+
+7 new: New switch in Floor 2
+    "Building A" is place:a
+    "2" means "Floor 2"
+  > gear.save place="tmp:p1" tmp="g1" name="SW-A2" kind="switch" model="GS308P" notes="behind the printer"
+
+9 changed: Goes to Floor 1, writes notes
+    "SW-B2" is gear:b2
+    "TL-SG1008P" there "C2960X-24PS-L"
+    "Bldg B" means "Building B", is place:b
+    "1" means "Floor 1"
+  > gear.save place="tmp:p2" ref="gear:b2" notes="loud"
+
+10 new: New switch in Floor 2
+    "Bldg B" means "Building B", is place:b
+    "2" means "Floor 2"
+  > gear.save place="tmp:p3" tmp="g2" name="SW-X1" kind="switch" model="TL-SG1008P"
+
+12 skipped: A total, and no row of the list

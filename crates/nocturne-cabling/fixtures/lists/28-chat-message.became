@@ -1,0 +1,18 @@
+about things | cells parted by arrow | no headings
+column "-" is name
+column "-" is place
+takes [top] In which site are the new buildings? (HQ | In none, they stand for themselves) rows [1, 2, 3] taken: place:hq
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [1, 2, 3] taken: kind:switch
+rows: 3 new
+makes outdoor "Gate house" in "HQ" for 2 rows
+makes building "Water tower" in "HQ" for 1 rows
+makes 3 x switch
+
+1 new: New switch in Gate house
+  > gear.save place="tmp:p1" tmp="g1" name="SW-G1" kind="switch"
+
+2 new: New switch in Gate house
+  > gear.save place="tmp:p1" tmp="g2" name="SW-G2" kind="switch"
+
+3 new: New switch in Water tower
+  > gear.save place="tmp:p2" tmp="g3" name="SW-G3" kind="switch"
