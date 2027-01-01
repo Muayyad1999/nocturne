@@ -1076,7 +1076,8 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   there, and the strip's Open, a click on a browser notification or a link
   from somebody else open it, whatever the table shows. The drawer reads it
   with `alerts.get`, anew on every opening, follows what others do with it, and
-  says when it is not kept any more.
+  says when it is not kept any more. Where it could not be read again, what was
+  known of it stays, with the time it is from.
   An alert acknowledged, resolved or snoozed here stops ringing on this screen
   when the engine has answered, as from the strip (`reach.ts`).
   Names in this screen's tables keep their own direction
@@ -1106,9 +1107,8 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
     permission, **Show one here**, and why there are none over plain HTTP;
     and "Play sound without waiting for a click", with what it needs from the
     browser and, while it is on, that the browser refused when the page
-    loaded. That last is known only where the page loaded with this section
-    open: the sound gate forgets a refusal at the first click, and whoever
-    comes from another screen has clicked;
+    loaded (`useSoundRefusedAtLoad`: known here also after the click that let
+    sound in);
   * in both: sound and speech on or off; volume with **Play a sample here**;
     the voice (local voices only, or why there are none) with **Hear it
     here**; a sound of one's own with **Play it here**. What a person asks to

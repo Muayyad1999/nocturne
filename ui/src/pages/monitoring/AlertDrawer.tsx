@@ -26,7 +26,7 @@ import { Skeleton } from '@/design/Skeleton';
 import { LabPill, StatusPill } from '@/design/StatusPill';
 import { Textarea } from '@/design/Textarea';
 import { formatCount, plural } from '@/lib/format';
-import { formatDateTime } from '@/lib/time';
+import { formatDateTime, formatTime } from '@/lib/time';
 import { AlertStateCell, useAlertActions } from './Alerts';
 import { useChannels } from './data';
 import { MetricChart } from './MetricChart';
@@ -46,13 +46,15 @@ const SNOOZE_CHOICES: readonly { label: string; minutes: number }[] = [
 export interface AlertDrawerProps {
   /** Undefined while an alert opened by its address is being read, and when it could not be. */
   alert: Alert | undefined;
-  /** Why it could not be read. */
+  /** When `alert` was read. */
+  readAt?: number;
+  /** Why it could not be read, or not read again. */
   error?: RpcError | null;
   onRetry?: () => void;
   onClose: () => void;
 }
 
-export function AlertDrawer({ alert, error, onRetry, onClose }: AlertDrawerProps) {
+export function AlertDrawer({ alert, readAt, error, onRetry, onClose }: AlertDrawerProps) {
   const [note, setNote] = useState('');
   const actions = useAlertActions();
   const openStill = alert !== undefined && alert.state !== 'resolved';
@@ -113,6 +115,16 @@ export function AlertDrawer({ alert, error, onRetry, onClose }: AlertDrawerProps
       }
     >
       <div className={styles.facts}>
+        {/* What was read before the failure stays, with the time it is from:
+            "Firing" may be over by now, or in somebody's hands. */}
+        {alert && error && (
+          <ErrorState
+            size="compact"
+            title={`The alert could not be read again. It is shown as it was at ${formatTime(readAt)}`}
+            error={error}
+            onRetry={onRetry}
+          />
+        )}
         {alert ? (
           <Facts alert={alert} />
         ) : error?.code === 'not_found' ? (

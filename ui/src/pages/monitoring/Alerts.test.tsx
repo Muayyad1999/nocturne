@@ -117,6 +117,32 @@ it('one in the table opens as the table has it while it is being asked for again
   expect(words(dialog('The cooling has stopped'))).toContain('on my way');
 });
 
+it('one that could not be read again says how old what it shows is, until it can', async () => {
+  // Only what fires is listed, so once somebody has taken it there is no row to go by.
+  engine.answers['alerts.list'] = () => alerts.filter((alert) => alert.state === 'firing');
+  await open('?alert=a1');
+  const answer = engine.answers['alerts.get'];
+  engine.answers['alerts.get'] = new RpcError('internal', 'disk full');
+  await change('a1', { state: 'acknowledged', acked_at: Date.now(), ack_note: 'on my way' });
+  const drawer = () => words(dialog('The cooling has stopped'));
+  expect(drawer()).toMatch(/The alert could not be read again\. It is shown as it was at \d/);
+  expect(drawer()).toContain('disk full');
+  expect(drawer(), 'what was known of it stays').toContain('Firing');
+  engine.answers['alerts.get'] = answer;
+  await press(button('Try again'));
+  expect(drawer()).not.toContain('could not be read');
+  expect(drawer()).toContain('on my way');
+});
+
+it('a failed read is not held against a row read after it', async () => {
+  engine.answers['alerts.get'] = new RpcError('internal', 'disk full');
+  await open('?alert=a1');
+  engine.answers['alerts.get'] = () => new Promise(() => {});
+  await change('a1', { state: 'acknowledged', acked_at: Date.now(), ack_note: 'on my way' });
+  expect(words(dialog('The cooling has stopped'))).toContain('on my way');
+  expect(words(dialog('The cooling has stopped'))).not.toContain('could not be read');
+});
+
 it('one opened again after a while is asked for once, not twice', async () => {
   await open('?alert=a1');
   await key('Escape');

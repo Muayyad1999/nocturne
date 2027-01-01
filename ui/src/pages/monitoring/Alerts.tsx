@@ -154,7 +154,10 @@ export function AlertsTab() {
   // Both answers follow the same events; the later one is how it stands. The
   // row is there at once, and the other still there when the alert has left
   // the table — acknowledged, say, where only firing ones are listed.
-  const open = row && (!read.data || alerts.dataUpdatedAt > read.dataUpdatedAt) ? row : read.data;
+  const later = row && (!read.data || alerts.dataUpdatedAt > read.dataUpdatedAt) ? alerts : read;
+  const open = later === alerts ? row : read.data;
+  // A refusal says nothing about what was read after it.
+  const error = later === alerts && alerts.dataUpdatedAt >= read.errorUpdatedAt ? null : read.error;
   // The text box narrows what has already been fetched: `alerts.list` has no
   // free-text filter, and saying so beats a search that quietly misses rows.
   const needle = text.trim().toLowerCase();
@@ -265,7 +268,8 @@ export function AlertsTab() {
       // A note typed for one alert is never another's.
       key={openId}
       alert={open}
-      error={read.error}
+      readAt={later.dataUpdatedAt}
+      error={error}
       onRetry={() => void read.refetch()}
       onClose={() => setOpen(null)}
     />
