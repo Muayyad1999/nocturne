@@ -167,8 +167,9 @@ export function DeviceCard({
                   )}
                   {result?.state === 'guard_fired' && (
                     <p className={styles.callout} data-tone="crit">
-                      <TriangleAlert size={14} aria-hidden /> The dead-man switch of {name} is armed
-                      and will undo everything that was not saved.
+                      <TriangleAlert size={14} aria-hidden /> {name} was left to its dead-man
+                      switch: when it fires, it undoes everything that was not saved. When that is,
+                      and what to do until then, is said above.
                     </p>
                   )}
                   {result && result.verification.length > 0 && (

@@ -30,12 +30,15 @@ use crate::redact::Hider;
 use crate::verify;
 
 /// A device the change left changed, or may have: one whose own rollback did
-/// not finish, or whose dead-man switch was left to fire.
+/// not finish, whose dead-man switch was left to fire, or that failed once
+/// sending had begun (the session was lost and no switch was armed, or
+/// Nocturne was closed). Before that a failure leaves a device as it was.
 fn changed_by(result: &TargetResult) -> bool {
-    matches!(
-        result.state,
-        TargetState::Applied | TargetState::RollbackFailed | TargetState::GuardFired
-    )
+    match result.state {
+        TargetState::Applied | TargetState::RollbackFailed | TargetState::GuardFired => true,
+        TargetState::Failed => result.steps.iter().any(|step| step.name == "apply"),
+        _ => false,
+    }
 }
 
 /// The undo of `original` that has not finished, if there is one. Two would
@@ -91,8 +94,8 @@ pub fn may_plan_again(app: &App, change: &Change) -> AppResult<Option<Change>> {
 /// A new change (neither stored nor planned) that takes `device_ids` back to
 /// the configuration they had before `original` — every device that can be,
 /// when `device_ids` is empty: one `original` left changed (applied, its own
-/// rollback failed, or its dead-man switch left to fire) and whose
-/// configuration from before can still be read. `original` is not an undo
+/// rollback failed, its dead-man switch left to fire, or given up after sending
+/// had begun) and whose configuration from before can still be read. `original` is not an undo
 /// (`changes.rollback` refuses that first).
 ///
 /// A device asked for by name that cannot be undone is refused with the

@@ -71,9 +71,9 @@ export type TargetState =
   | 'skipped'
   /**
    * Its dead-man switch will fire and take the change away: unreachable after
-   * the session was lost, or it would not cancel the switch. Also where it may
-   * fire over nothing: the session died while the switch was being armed, and
-   * the device could not be asked again.
+   * the session was lost, it would not cancel the switch, or Nocturne was
+   * closed in the middle. Also where it may fire over nothing: the session died
+   * while the switch was being armed, and the device could not be asked again.
    */
   | 'guard_fired';
 
