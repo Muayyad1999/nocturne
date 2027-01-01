@@ -2047,15 +2047,28 @@ fn isp(builder: &mut AppBuilder, on: &dyn Fn(&str) -> bool) {
                 if params["customer_id"] != json!("cust-1") {
                     return Ok(json!([]));
                 }
-                Ok(json!([{
+                let in_force = json!({
                     "id": "sub-1", "customer_id": "cust-1", "tariff_id": "tar-1",
                     "tariff_name": "Home 50", "mbit": 50, "unit": "flat",
                     "unit_price": usd(3_000), "price": usd(3_000), "period": "monthly",
                     "started_at": now - 86_400_000_i64 * 400, "ended_at": null, "state": "active",
-                    "amends": null, "note": "agreed by phone on +964 770 555 0142",
+                    "amends": null, "first_day": "2024-11-27", "note": "agreed by phone on +964 770 555 0142",
                     "created_at": now - 86_400_000_i64 * 400, "updated_at": now - 86_400_000_i64 * 400,
                     "monthly_price": usd(3_000), "monthly_exact": true,
-                }]))
+                });
+                if !flagged(&app, "a change of plan is agreed") {
+                    return Ok(json!([in_force]));
+                }
+                // An amendment for a day to come, listed the way the ledger
+                // lists: the latest first, and both of them active.
+                let mut to_come = in_force.clone();
+                to_come["id"] = json!("sub-2");
+                to_come["amends"] = json!("sub-1");
+                to_come["tariff_name"] = json!("Home 20");
+                to_come["mbit"] = json!(20);
+                to_come["started_at"] = json!(now + 86_400_000_i64 * 20);
+                to_come["first_day"] = json!("2126-02-01");
+                Ok(json!([to_come, in_force]))
             },
         );
     }

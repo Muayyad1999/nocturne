@@ -24,6 +24,11 @@
  * is newest period first, so the drafts of a run started meanwhile sort in
  * front of this page and would otherwise come round again (`paging.ts`).
  *
+ * **Issue these N drafts** counts every draft the filters let through, on
+ * whatever page it is, and opens them as one list with a tick each
+ * (`IssueDraftsDialog.tsx`). It is not there when the list shows no drafts,
+ * and the drafts are not read for it when the ledger holds none.
+ *
  * The columns shown at first fit the list at the smallest window the
  * application supports (1280 × 720, navigation open), so the billing state —
  * Status and Due — is never off to the side. What was paid is in the column
@@ -33,7 +38,7 @@
  * so that both can be reached from the command palette and linked to.
  */
 
-import { CreditCard, HandCoins, Play } from 'lucide-react';
+import { CreditCard, HandCoins, Play, Send } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { SetURLSearchParams } from 'react-router';
 import type { InvoiceState, InvoiceView } from '@/api/types/isp';
@@ -44,11 +49,13 @@ import { ErrorState } from '@/design/ErrorState';
 import { Select } from '@/design/Select';
 import { Table, type TableColumn } from '@/design/Table';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { formatCount } from '@/lib/format';
 import { dueText, invoicePeriod, pageText, statusWords } from './billing-rows';
 import { dayText, monthQuery, periodInMonth, recentMonths } from './calendar';
 import { useCalendar, useInvoices, useSummary } from './data';
 import { Amount } from './Figures';
 import { InvoiceDrawer } from './InvoiceDrawer';
+import { IssueDraftsDialog } from './IssueDraftsDialog';
 import { formatMoney, moneySortKey } from './money';
 import { cursorAfter, cursorParam, usePages } from './paging';
 import { PaymentDialog } from './PaymentDialog';
@@ -56,6 +63,8 @@ import { RunDialog } from './RunDialog';
 import styles from './isp.module.css';
 
 const PAGE = 50;
+/** As many drafts as the engine lists at once, for issuing them together. */
+const ALL_DRAFTS = 2_000;
 
 export interface InvoicesProps {
   search: URLSearchParams;
@@ -68,6 +77,8 @@ export function Invoices({ search, setSearch }: InvoicesProps) {
   const [month, setMonth] = useState('');
   const pages = usePages(PAGE);
   const [paying, setPaying] = useState(false);
+  /** The drafts to issue, as they were counted when the button was pressed. */
+  const [issuing, setIssuing] = useState<readonly string[]>([]);
 
   const calendar = useCalendar();
   const months = useMemo(() => recentMonths(Date.now(), calendar), [calendar]);
@@ -97,11 +108,37 @@ export function Invoices({ search, setSearch }: InvoicesProps) {
   const openId = search.get('invoice');
   const runOpen = search.get('run') !== null;
 
+  const showsDrafts =
+    (state === '' || state === 'draft') && (summary.data?.invoices.draft ?? 0) > 0;
+  const allDrafts = useInvoices(
+    useMemo(
+      () => ({
+        state: 'draft' as const,
+        ...(currency === '' ? {} : { currency }),
+        ...(window ? { since: window.since, until: window.until } : {}),
+        limit: ALL_DRAFTS,
+      }),
+      [currency, window?.since, window?.until],
+    ),
+    showsDrafts,
+  );
+  const drafts = showsDrafts
+    ? (allDrafts.data ?? []).filter((row) => month === '' || periodInMonth(row, month))
+    : [];
+
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(search);
     if (value === null) next.delete(key);
     else next.set(key, value);
     setSearch(next, { replace: value === null });
+  };
+  // From the run too, which closes as the invoice opens: one address, and
+  // not the run's with the invoice added to it.
+  const openInvoice = (id: string) => {
+    const next = new URLSearchParams(search);
+    next.delete('run');
+    next.set('invoice', id);
+    setSearch(next);
   };
 
   const columns: readonly TableColumn<InvoiceView>[] = [
@@ -270,6 +307,13 @@ export function Invoices({ search, setSearch }: InvoicesProps) {
           options={[{ value: '', label: 'Any period' }, ...months]}
         />
         <ToolbarSpacer />
+        {drafts.length > 0 && (
+          <Button icon={Send} onClick={() => setIssuing(drafts.map((row) => row.id))}>
+            {drafts.length === 1
+              ? 'Issue this draft…'
+              : `Issue these ${formatCount(drafts.length)} drafts…`}
+          </Button>
+        )}
         <Button icon={HandCoins} onClick={() => setPaying(true)}>
           Record a payment…
         </Button>
@@ -335,9 +379,23 @@ export function Invoices({ search, setSearch }: InvoicesProps) {
         </div>
       </div>
 
-      <RunDialog open={runOpen} onClose={() => setParam('run', null)} />
+      <RunDialog
+        open={runOpen}
+        onClose={() => setParam('run', null)}
+        onOpenInvoice={openInvoice}
+      />
+      <IssueDraftsDialog
+        open={issuing.length > 0}
+        ids={issuing}
+        onClose={() => setIssuing([])}
+        onOpenInvoice={openInvoice}
+      />
       <PaymentDialog open={paying} onClose={() => setPaying(false)} />
-      <InvoiceDrawer invoiceId={openId} onClose={() => setParam('invoice', null)} />
+      <InvoiceDrawer
+        invoiceId={openId}
+        onClose={() => setParam('invoice', null)}
+        onOpenInvoice={openInvoice}
+      />
     </div>
   );
 }
