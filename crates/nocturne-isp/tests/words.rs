@@ -261,7 +261,7 @@ async fn the_trail_of_a_day_has_dates_currencies_and_no_id_but_the_customers() {
     assert!(
         said("isp.payment.record")
             .iter()
-            .any(|message| message.contains(&format!("against invoice {number}"))),
+            .any(|message| message.contains(&format!("of invoice {number}"))),
         "{:?}",
         said("isp.payment.record")
     );

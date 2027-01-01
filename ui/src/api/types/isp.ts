@@ -369,8 +369,87 @@ export interface Customer {
   service: Service;
   tags: string[];
   notes: string;
+  /**
+   * The day they last said they would pay. It is about what was owed then, so
+   * show {@link CustomerArrears.promise}, which knows whether any of that is
+   * still unpaid.
+   */
+  promise: PaymentPromise | null;
+  /**
+   * Every single charge ever agreed for a next bill, billed ones too: show
+   * {@link CustomerDetail.next_bill}, which is what still waits.
+   */
+  next_bill: NextCharge[];
   created_at: number;
   updated_at: number;
+}
+
+export interface PaymentPromise {
+  day: Day;
+  note: string;
+  made_at: number;
+}
+
+/** `isp.customer.promise` params. Answers the {@link Customer}. */
+export interface PromiseParams {
+  id: string;
+  /** Today or a day to come. Null takes the promise off. */
+  day: Day | null;
+  note?: string;
+}
+
+/** One thing to charge for once, agreed with a customer. */
+export interface NextCharge {
+  id: string;
+  description: string;
+  /** In the currency they are billed in. */
+  amount: Money;
+  added_at: number;
+}
+
+/** `isp.next_bill.add` params: put a single charge on the next bill. */
+export interface NextBillInput {
+  customer_id: string;
+  description: string;
+  /** More than nothing, in the currency they are billed in. */
+  amount: MoneyInput;
+}
+
+/** `isp.next_bill.remove` params. Only what is on no bill yet. */
+export interface NextBillRemoveParams {
+  customer_id: string;
+  /** The {@link NextCharge}'s id. */
+  id: string;
+}
+
+export interface NextBill {
+  customer_id: string;
+  /** What was added or taken off. */
+  charge: NextCharge;
+  /** What waits for their next bill now. */
+  next_bill: NextCharge[];
+}
+
+/** Something in the price list that is charged once. */
+export interface PricedCharge {
+  id: string;
+  /** What the line on a bill says. */
+  name: string;
+  price: Money;
+  created_at: number;
+  updated_at: number;
+}
+
+/** `isp.charge.save` params. Leave `id` out for a new one. */
+export interface PricedChargeInput {
+  id?: string;
+  name?: string;
+  price?: MoneyInput;
+}
+
+export interface SavedCharge {
+  charge: PricedCharge;
+  created: boolean;
 }
 
 /**
@@ -481,6 +560,10 @@ export interface CustomerDetail {
   /** What there is to bill, plan by plan. */
   billing: Standing;
   usage: UsedAgainstSold;
+  /** Single charges that go on their next bill and are on none yet. */
+  next_bill: NextCharge[];
+  /** Their deposits, newest first, the ended ones too. In no figure above. */
+  deposits: Deposit[];
 }
 
 /** How far a customer's plans are billed, for whoever bills them. */
@@ -530,7 +613,11 @@ export interface Balance {
   customer_id: string;
   /** Still owed on issued invoices, in the invoices' currency. */
   outstanding: Totals;
-  /** Received and not yet against an invoice, as it was received. */
+  /**
+   * Received and not yet against an invoice, as it was received: also what is
+   * left of a payment that was more than its bills. `isp.payment.settle` sets
+   * it against one. Deposits are never in it.
+   */
   on_account: Totals;
   /**
    * Credit notes standing against the account rather than one invoice. Not
@@ -558,6 +645,8 @@ export interface Tariff {
   description: string;
   /** What the plan sells, in Mbit/s. */
   mbit: number;
+  /** The speed from the customer, where it is another one. Null: the same. */
+  upload_mbit: number | null;
   unit: Unit;
   /** Per megabit for `per_mbit`, the whole plan for `flat`. */
   price: Money;
@@ -583,6 +672,8 @@ export interface TariffInput {
   description?: string;
   /** Required, and greater than zero. */
   mbit?: number;
+  /** `0` is the same both ways. */
+  upload_mbit?: number;
   unit?: Unit;
   price?: MoneyInput;
   period?: Period;
@@ -620,6 +711,8 @@ export interface Subscription {
   /** The tariff's name *as it was* when this was agreed. */
   tariff_name: string;
   mbit: number;
+  /** The agreed speed from the customer, where it is another one. */
+  upload_mbit: number | null;
   unit: Unit;
   /** The agreed unit price (per megabit, or the flat figure). */
   unit_price: Money;
@@ -669,6 +762,8 @@ export interface SubscriptionInput {
   tariff_id: string;
   /** Override the tariff's megabits for this customer. */
   mbit?: number;
+  /** Override its upload speed; `0` is the same both ways. */
+  upload_mbit?: number;
   /** Override the tariff's unit price. Must be in the customer's currency. */
   price?: MoneyInput;
   unit?: Unit;
@@ -678,12 +773,16 @@ export interface SubscriptionInput {
   /** The same as a moment, for a caller that has one. One or the other. */
   started_at?: number;
   note?: string;
+  /** What is charged once with it, on their next bill. */
+  charges?: { description: string; amount: MoneyInput }[];
 }
 
 export interface SavedSubscription {
   subscription: Subscription;
   /** The subscription this one replaced, when terms were amended. */
   ended: Subscription | null;
+  /** What was agreed with it and waits for the next bill. */
+  charges: NextCharge[];
   note: string;
   /**
    * Worth showing, not errors: the first day is also the last day of another
@@ -700,7 +799,7 @@ export interface SavedSubscription {
  *
  * `tariff_id` moves them to another tariff: its name, megabits, price, unit
  * and period become theirs, except for what is given here as well. Without
- * it, at least one of `mbit` and `price`. Changing how a price is quoted
+ * it, at least one of `mbit`, `upload_mbit` and `price`. Changing how a price is quoted
  * (`unit`, `period`) needs the price said again, and terms equal to the ones
  * they are on are refused (`invalid`).
  */
@@ -708,6 +807,8 @@ export interface AmendParams {
   id: string;
   tariff_id?: string;
   mbit?: number;
+  /** `0` is the same both ways. */
+  upload_mbit?: number;
   price?: MoneyInput;
   unit?: Unit;
   period?: Period;
@@ -862,6 +963,9 @@ export interface InvoiceLine {
   subscription_id: string | null;
   tariff_name: string | null;
   mbit: number | null;
+  upload_mbit: number | null;
+  /** Which of the customer's single charges this is, when it is one. */
+  charge_id: string | null;
   unit: Unit | null;
   unit_price: Money | null;
   /** What one whole period at these terms would have cost. */
@@ -1138,6 +1242,25 @@ export interface IssueParams {
    * may not be in the future.
    */
   issued_at?: number;
+  /** Somebody looked at the date and it is right ({@link ClockRefusal}). */
+  date_confirmed?: boolean;
+}
+
+/**
+ * The `details` of a `conflict` whose `reason` is `clock`: a paper would carry
+ * today's date as this computer has it, and that is more than 31 days from
+ * the last entry in the books. Nothing was written. Show both dates, ask, and
+ * send the same call again with `date_confirmed: true`. What writes paper can
+ * answer it: a payment, a credit note, a deposit and the end of one, and
+ * invoices that are issued. A date somebody typed that is not today is never
+ * asked about.
+ */
+export interface ClockRefusal {
+  reason: 'clock';
+  now: number;
+  last_entry: number;
+  /** The calendar both are days of. */
+  utc_offset_minutes: number;
 }
 
 /**
@@ -1151,6 +1274,8 @@ export interface IssueManyParams {
   dry_run?: boolean;
   due_at?: number;
   issued_at?: number;
+  /** As for one ({@link ClockRefusal}); asked once, before any is issued. */
+  date_confirmed?: boolean;
 }
 
 export interface IssueRow {
@@ -1200,9 +1325,10 @@ export interface IssueResult {
 
 /**
  * `isp.invoice.void` and `isp.invoice.reissue` params. The reason is
- * required. Both are refused (`conflict`) while a recorded payment or an
- * issued credit note stands against the invoice: each is voided first, with
- * its own reason.
+ * required. Both are refused (`conflict`) while a payment or an issued credit
+ * note stands against the invoice. The payment is taken off it first
+ * (`isp.payment.take_back`), and can be set against the one that replaces it;
+ * the credit note is voided.
  */
 export interface VoidParams {
   id: string;
@@ -1259,6 +1385,8 @@ export type RunParams = PeriodParams & {
   dry_run?: boolean;
   /** Issue each draft as it is made instead of leaving it to be checked. */
   issue?: boolean;
+  /** With `issue`: as for one invoice ({@link ClockRefusal}). */
+  date_confirmed?: boolean;
 };
 
 /** One plan's days on an invoice of a run, and what they come to. */
@@ -1283,6 +1411,8 @@ export interface RunRow {
   total: Money;
   lines: number;
   charges: RunCharge[];
+  /** Single charges that waited for this bill ({@link NextCharge}). */
+  once: { description: string; amount: Money }[];
   skipped_subscriptions: Skipped[];
   /** Days before this period that are on no bill either. */
   earlier: Stretch | null;
@@ -1375,79 +1505,354 @@ export interface RunResult {
 
 // -------------------------------------------------------------------- payments
 
+/**
+ * One act of paying: one receipt with one number, whatever it settles. What it
+ * settles is a {@link Settlement} for each bill, made when the money came or
+ * any time after; what none of them uses is on account. So a list of payments
+ * counts money once, on the day it came.
+ */
 export interface Payment {
   id: string;
+  /**
+   * The receipt's number, `R-2026-0004`; a kept deposit has the deposit's.
+   * Null on a payment from before receipts were numbered.
+   */
+  number: string | null;
   customer_id: string;
-  /** Null for a payment on account: real money, not yet against anything. */
-  invoice_id: string | null;
   /** What was handed over. */
   amount: Money;
-  /** The rate it was taken at, when the currency differed. Never recomputed. */
-  conversion: Conversion | null;
-  /**
-   * What it settles, in the invoice's currency — worked out once, when it was
-   * taken. Null for a payment on account.
-   */
-  settled: Money | null;
-  /** False when that conversion rounded minor units away. */
-  settled_exact: boolean;
   method: string;
   reference: string;
   note: string;
+  /** Who took it, as it was typed; `''` when nobody said. */
+  taken_by: string;
   /** When the money changed hands. */
   at: number;
   state: PaymentState;
   void_reason: string;
   voided_at: number | null;
+  /** The deposit this was until it was kept: nothing was handed over then. */
+  deposit_id: string | null;
   recorded_at: number;
+  /** The bills it was set against, those it was taken off again included. */
+  settles: Settlement[];
+  /** What no bill has used. Nothing once it is void. */
+  on_account: Money;
+  /**
+   * The bill, the rate and what it settles there, when **all** of it stands
+   * against one. Null otherwise: read `settles`.
+   */
+  invoice_id: string | null;
+  conversion: Conversion | null;
+  settled: Money | null;
+  /** False when that conversion rounded minor units away. */
+  settled_exact: boolean;
 }
 
-/** `isp.payments` params. */
+/** So much of one payment, against one bill. */
+export interface Settlement {
+  id: string;
+  payment_id: string;
+  customer_id: string;
+  invoice_id: string;
+  invoice_number: string | null;
+  /** How much of what was handed over it uses, in that currency. */
+  amount: Money;
+  /** The rate it was set at, when the currencies differ. Never recomputed. */
+  conversion: Conversion | null;
+  /** What it settles, in the invoice's currency. */
+  settled: Money;
+  settled_exact: boolean;
+  /** When it was set against the bill, which can be long after it came. */
+  at: number;
+  state: 'standing' | 'taken_back';
+  /** Why it was taken back. */
+  reason: string;
+  taken_back_at: number | null;
+}
+
+/** `isp.payments` params, and those of `isp.payments.totals`. */
 export interface PaymentsParams {
   customer_id?: string;
+  /** Payments that settle any of this invoice. */
   invoice_id?: string;
   since?: number;
   until?: number;
   state?: PaymentState;
+  /** One way of paying, whatever its capitals. */
+  method?: string;
+  /** Who took it; `''` is the payments nobody put a name to. */
+  taken_by?: string;
   /** Default 100, at most 2,000. */
   limit?: number;
   /** The `id` of the last payment of the page before: this page begins after it. */
   cursor?: string;
 }
 
+/** What came in one way, or what one person took. */
+export interface Taken {
+  /** `''` for the payments that do not say. */
+  name: string;
+  received: Totals;
+  payments: number;
+}
+
+/**
+ * Result of `isp.payments.totals`: what **all** the payments a list is
+ * filtered to come to, and not the page of them on screen.
+ */
+export interface PaymentTotals {
+  /** Void payments and kept deposits are not in it. */
+  received: Totals;
+  payments: number;
+  /** With every filter but the one on the way of paying. */
+  by_method: Taken[];
+  /** With every filter but the one on the person. */
+  by_person: Taken[];
+  /** Deposits that became ours: money that was in the drawer before. */
+  kept_deposits: Totals;
+  /** Customers' money that went into the drawer and out of it again. */
+  deposits_taken: Totals;
+  deposits_given_back: Totals;
+}
+
+/** Which bills money is for. */
+export type Settles =
+  /** Every unpaid bill, the longest due first, as far as the money goes. */
+  | 'oldest_first'
+  /** These, each as far as is owed on it or up to `amount` of its currency. */
+  | { invoice_id: string; amount?: MoneyInput }[];
+
 /**
  * `isp.payment.record` params.
  *
- * `amount` is what was actually received. Leave `invoice_id` out for a
- * payment on account. `conversion` is **required** when the money is in a
- * currency other than the invoice's, and refused when it is not: there is no
- * rate feed, so whoever takes the payment enters what they got.
+ * `amount` is what was actually received, once. Leave `settles` out for a
+ * payment on account; what is more than the bills ask for stands on account
+ * as well. `conversion` is **required** when the money is in a currency other
+ * than the bills', and refused when it is not: there is no rate feed, so
+ * whoever takes the payment enters what they got.
  */
 export interface PaymentInput {
   customer_id: string;
+  /** The same as naming this one bill alone in `settles`. */
   invoice_id?: string;
-  amount: MoneyInput;
+  settles?: Settles;
+  /** May be left out with `dry_run`, to be told what the bills come to. */
+  amount?: MoneyInput;
+  /** With no `amount`: the currency to be told it in. */
+  currency?: CurrencyCode | string;
   /** Cash, bank transfer, a wallet — the ISP's own words. Required. */
-  method: string;
+  method?: string;
   reference?: string;
   note?: string;
+  /** Who took it. */
+  taken_by?: string;
   /** When the money changed hands; now by default. */
   at?: number;
   conversion?: ConversionInput;
+  /** Somebody looked at the date and it is right ({@link ClockRefusal}). */
+  date_confirmed?: boolean;
+  /** Work out the split and write nothing. */
+  dry_run?: boolean;
+}
+
+/** One unpaid bill, before and after some money is set against it. */
+export interface SplitRow {
+  invoice_id: string;
+  number: string | null;
+  period_start: number;
+  period_end: number;
+  span: Span | null;
+  due_at: number | null;
+  days_overdue: number | null;
+  utc_offset_minutes: number;
+  /** What was owed on it before. */
+  outstanding: Money;
+  /** What this pays of it; nothing when it is not reached. */
+  settles: Money;
+  /** What of the money that takes. */
+  uses: Money;
+  leaves: Money;
 }
 
 export interface RecordedPayment {
+  dry_run: boolean;
+  /** With `dry_run`, as it would be: no id and no number. */
   payment: Payment;
-  /** The invoice as it now reads, when the payment settles one. */
+  /** Every bill of theirs that was not paid, the longest due first. */
+  split: SplitRow[];
+  /** What no bill takes: it is on account. */
+  left: Money;
+  /**
+   * What would pay all the bills asked about, in the payment's currency. Null
+   * when none was asked about or none is owed.
+   */
+  pays_all: Money | null;
+  /** The invoice as it now reads, when the payment settles one and no more. */
   invoice: InvoiceView | null;
-  /** e.g. the conversion rounded, or the invoice is now overpaid. */
+  /** e.g. the conversion rounded, or some of it stands on account. */
   warnings: string[];
 }
 
-/** `isp.payment.void` params. The reason is required. */
+/**
+ * `isp.payment.settle` params: set money on account against bills. No money
+ * comes in by it, so no day's takings change. One of `id` (one receipt) and
+ * `customer_id` (all they have on account, the receipt that came first before
+ * the next).
+ */
+export interface SettleParams {
+  id?: string;
+  customer_id?: string;
+  /** Which money, when there are several currencies on account. */
+  currency?: CurrencyCode | string;
+  /** The longest due first, when it is left out. */
+  settles?: Settles;
+  /** No more of the money than this. */
+  amount?: MoneyInput;
+  conversion?: ConversionInput;
+  dry_run?: boolean;
+}
+
+export interface SettledPayments {
+  dry_run: boolean;
+  customer_id: string;
+  /** The receipts the money came from, as they now read. */
+  payments: Payment[];
+  split: SplitRow[];
+  /** What there was on account in this currency, and what is left there. */
+  on_account: Money;
+  left: Money;
+  pays_all: Money | null;
+  warnings: string[];
+}
+
+/**
+ * `isp.payment.take_back` params: take money off a bill again. It stays
+ * received and stands on account. The reason is required.
+ */
+export interface TakeBackParams {
+  /** The payment. */
+  id: string;
+  /** One {@link Settlement}; all that stand, when it is left out. */
+  settlement_id?: string;
+  reason: string;
+}
+
+export interface TakenBack {
+  payment: Payment;
+  settlements: Settlement[];
+  /** The bills it was taken from, as they now read. */
+  invoices: InvoiceView[];
+}
+
+/**
+ * `isp.payment.void` params. The reason is required. Everything the payment
+ * settled is owed again, and one that was a deposit is a deposit again.
+ */
 export interface VoidPaymentParams {
   id: string;
   reason: string;
+}
+
+// ------------------------------------------------------------------- deposits
+
+/** In the drawer and the customer's; given back; ours now; or a mistake. */
+export type DepositState = 'held' | 'given_back' | 'kept' | 'void';
+
+/**
+ * A customer's money that we hold for something: no payment, in no balance
+ * and no revenue. It ends given back, or kept — and then it becomes a payment
+ * on account on that day.
+ */
+export interface Deposit {
+  id: string;
+  /** `D-2026-0004`. */
+  number: string;
+  customer_id: string;
+  /** In whatever currency was left. */
+  amount: Money;
+  /** A router, a dish. */
+  held_for: string;
+  method: string;
+  reference: string;
+  note: string;
+  taken_by: string;
+  at: number;
+  state: DepositState;
+  /** When it was given back, kept or withdrawn. */
+  ended_at: number | null;
+  /** Who gave it back. */
+  ended_by: string;
+  /** Why it was kept or withdrawn, or the note it was given back with. */
+  ended_note: string;
+  /** The payment it became, when it was kept. */
+  payment_id: string | null;
+  /** Ends that were taken back, oldest first. */
+  undone: {
+    state: DepositState;
+    ended_at: number;
+    ended_by: string;
+    ended_note: string;
+    undone_at: number;
+    reason: string;
+  }[];
+  recorded_at: number;
+}
+
+/** `isp.deposits` params. */
+export interface DepositsParams {
+  customer_id?: string;
+  state?: DepositState;
+  since?: number;
+  until?: number;
+  limit?: number;
+  cursor?: string;
+}
+
+/** `isp.deposit.take` params. */
+export interface DepositInput {
+  customer_id: string;
+  amount: MoneyInput;
+  held_for?: string;
+  /** Required: it goes back out of the same drawer. */
+  method: string;
+  reference?: string;
+  note?: string;
+  taken_by?: string;
+  at?: number;
+  date_confirmed?: boolean;
+}
+
+/** `isp.deposit.give_back` params. Answers the {@link Deposit}. */
+export interface GiveBackParams {
+  id: string;
+  /** Not before the day it was left. */
+  at?: number;
+  /** Who gave it back. */
+  by?: string;
+  note?: string;
+  date_confirmed?: boolean;
+}
+
+/** `isp.deposit.keep` params. The reason is required. */
+export interface KeepDepositParams {
+  id: string;
+  reason: string;
+  at?: number;
+  date_confirmed?: boolean;
+}
+
+export interface KeptDeposit {
+  deposit: Deposit;
+  /** Money on account, received that day, to set against a bill. */
+  payment: Payment;
+}
+
+/** Result of `isp.deposit.reopen` (`{id, reason}`): it is held again. */
+export interface ReopenedDeposit {
+  deposit: Deposit;
+  /** The payment it had become, which is void now. */
+  voided: Payment | null;
 }
 
 // --------------------------------------------------------------- credit notes
@@ -1522,6 +1927,8 @@ export interface CreditInput {
   note?: string;
   /** When it was agreed; now by default. */
   at?: number;
+  /** Somebody looked at the date and it is right ({@link ClockRefusal}). */
+  date_confirmed?: boolean;
 }
 
 /** Result of `isp.credit.issue` and `isp.credit.allocate`. */
@@ -1577,13 +1984,19 @@ export interface CurrencyArrears {
   invoices: number;
 }
 
-/** What one customer owes, in one currency. */
+/** What one customer owes, in one currency, and what ringing them takes. */
 export interface CustomerArrears {
   customer_id: string;
   /** `(deleted customer)` when the ledger outlived the record. */
   customer_name: string;
+  code: string;
   state: CustomerState;
+  phone: string;
+  address: string;
+  tower: string | null;
   outstanding: Money;
+  /** The part of it whose day is over. */
+  overdue: Money;
   /**
    * Days overdue of their oldest unpaid invoice, counted exactly as an
    * invoice's own `days_overdue`; null when nothing of theirs is overdue
@@ -1591,6 +2004,17 @@ export interface CustomerArrears {
    */
   oldest_days: number | null;
   invoices: number;
+  /**
+   * The day they said they would pay, while a bill it was about is unpaid.
+   * `in_days` is 0 on the day and negative once it is over.
+   */
+  promise: (PaymentPromise & { in_days: number }) | null;
+  /**
+   * Their money on account and in deposits. Beside what they owe and never
+   * taken off it.
+   */
+  on_account: Totals;
+  deposits: Totals;
 }
 
 /** What stands in one customer's favour, in one currency. */
@@ -1611,7 +2035,11 @@ export interface Arrears {
    * nowhere to put one: render them side by side.
    */
   by_currency: CurrencyArrears[];
-  /** Worst first within each currency. One row per customer per currency. */
+  /**
+   * In the order to work through: a promise whose day has come, then the
+   * longest overdue, then what is not due yet, and last a promise for a day
+   * to come. One row per customer per currency.
+   */
   customers: CustomerArrears[];
   /**
    * Settled beyond the total of an issued invoice, per currency: it stands
@@ -1887,7 +2315,8 @@ export interface Summary {
 /** `isp.changed`: records a screen should refetch. */
 export interface IspChanged {
   /**
-   * Some of `customers`, `tariffs`, `subscriptions`, `links` — and `credits`
+   * Some of `customers`, `tariffs`, `charges` (the price list), `subscriptions`,
+   * `links` — and `credits`
    * when a credit note on the account was issued or voided, which moves a
    * balance and no invoice.
    */
@@ -1909,10 +2338,19 @@ export interface IspInvoicesChanged {
 
 /** `isp.payments.changed`. */
 export interface IspPaymentsChanged {
-  change: 'recorded' | 'voided';
+  /** `settled` and `taken_back`: set against bills, or off them again. */
+  change: 'recorded' | 'settled' | 'taken_back' | 'voided';
   ids: string[];
   customer_ids: string[];
+  /** Every bill that reads differently for it. */
   invoice_ids: string[];
+}
+
+/** `isp.deposits.changed`. */
+export interface IspDepositsChanged {
+  change: 'taken' | 'given_back' | 'kept' | 'reopened' | 'voided';
+  ids: string[];
+  customer_ids: string[];
 }
 
 /**
@@ -1942,10 +2380,16 @@ export interface IspCreditsChanged {
  * | `isp.customer.get` | {@link CustomerGetParams} | {@link CustomerDetail} |
  * | `isp.customer.save` | {@link CustomerInput} | {@link SavedCustomer} |
  * | `isp.customer.state` | {@link CustomerStateParams} | {@link StateChange} |
+ * | `isp.customer.promise` | {@link PromiseParams} | {@link Customer} |
  * | `isp.customer.delete` | `{id: string}` | {@link DeletedCustomer} |
+ * | `isp.next_bill.add` | {@link NextBillInput} | {@link NextBill} |
+ * | `isp.next_bill.remove` | {@link NextBillRemoveParams} | {@link NextBill} |
  * | `isp.tariffs` | — | {@link TariffRow}[] |
  * | `isp.tariff.save` | {@link TariffInput} | {@link SavedTariff} |
  * | `isp.tariff.delete` | `{id: string}` | {@link Deleted} |
+ * | `isp.charges` | — | {@link PricedCharge}[] |
+ * | `isp.charge.save` | {@link PricedChargeInput} | {@link SavedCharge} |
+ * | `isp.charge.delete` | `{id: string}` | {@link Deleted} |
  * | `isp.subscriptions` | `{customer_id?, tariff_id?, state?}` | {@link SubscriptionRow}[] |
  * | `isp.subscription.create` | {@link SubscriptionInput} | {@link SavedSubscription} |
  * | `isp.subscription.amend` | {@link AmendParams} | {@link SavedSubscription} |
@@ -1964,8 +2408,17 @@ export interface IspCreditsChanged {
  * | `isp.invoice.void` | {@link VoidParams} | {@link Invoice} |
  * | `isp.invoice.reissue` | {@link VoidParams} | {@link Reissued} |
  * | `isp.payments` | {@link PaymentsParams} | {@link Payment}[] |
+ * | `isp.payments.totals` | {@link PaymentsParams} | {@link PaymentTotals} |
  * | `isp.payment.record` | {@link PaymentInput} | {@link RecordedPayment} |
+ * | `isp.payment.settle` | {@link SettleParams} | {@link SettledPayments} |
+ * | `isp.payment.take_back` | {@link TakeBackParams} | {@link TakenBack} |
  * | `isp.payment.void` | {@link VoidPaymentParams} | {@link Payment} |
+ * | `isp.deposits` | {@link DepositsParams} | {@link Deposit}[] |
+ * | `isp.deposit.take` | {@link DepositInput} | {@link Deposit} |
+ * | `isp.deposit.give_back` | {@link GiveBackParams} | {@link Deposit} |
+ * | `isp.deposit.keep` | {@link KeepDepositParams} | {@link KeptDeposit} |
+ * | `isp.deposit.reopen` | `{id: string, reason: string}` | {@link ReopenedDeposit} |
+ * | `isp.deposit.void` | `{id: string, reason: string}` | {@link Deposit} |
  * | `isp.credits` | {@link CreditsParams} | {@link CreditNote}[] |
  * | `isp.credit.issue` | {@link CreditInput} | {@link IssuedCredit} |
  * | `isp.credit.allocate` | {@link AllocateCreditParams} | {@link IssuedCredit} |
@@ -1978,7 +2431,8 @@ export interface IspCreditsChanged {
  *
  * The events: `isp.changed` ({@link IspChanged}), `isp.invoices.changed`
  * ({@link IspInvoicesChanged}), `isp.payments.changed`
- * ({@link IspPaymentsChanged}) and `isp.credits.changed`
+ * ({@link IspPaymentsChanged}), `isp.deposits.changed`
+ * ({@link IspDepositsChanged}) and `isp.credits.changed`
  * ({@link IspCreditsChanged}). The settings (section `isp`,
  * {@link IspSettings}) are read and saved with the core's `settings.get` and
  * `settings.set`, which publishes `settings.changed {section, value}`.
@@ -1997,10 +2451,16 @@ export type IspMethod =
   | 'isp.customer.get'
   | 'isp.customer.save'
   | 'isp.customer.state'
+  | 'isp.customer.promise'
   | 'isp.customer.delete'
+  | 'isp.next_bill.add'
+  | 'isp.next_bill.remove'
   | 'isp.tariffs'
   | 'isp.tariff.save'
   | 'isp.tariff.delete'
+  | 'isp.charges'
+  | 'isp.charge.save'
+  | 'isp.charge.delete'
   | 'isp.subscriptions'
   | 'isp.subscription.create'
   | 'isp.subscription.amend'
@@ -2018,8 +2478,17 @@ export type IspMethod =
   | 'isp.invoice.void'
   | 'isp.invoice.reissue'
   | 'isp.payments'
+  | 'isp.payments.totals'
   | 'isp.payment.record'
+  | 'isp.payment.settle'
+  | 'isp.payment.take_back'
   | 'isp.payment.void'
+  | 'isp.deposits'
+  | 'isp.deposit.take'
+  | 'isp.deposit.give_back'
+  | 'isp.deposit.keep'
+  | 'isp.deposit.reopen'
+  | 'isp.deposit.void'
   | 'isp.credits'
   | 'isp.credit.issue'
   | 'isp.credit.allocate'

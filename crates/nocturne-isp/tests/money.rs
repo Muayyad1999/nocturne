@@ -474,6 +474,9 @@ async fn every_money_column_in_the_schema_is_an_integer() {
         ("isp_invoice", "total_minor"),
         ("isp_payment", "minor"),
         ("isp_payment", "settled_minor"),
+        ("isp_settlement", "minor"),
+        ("isp_settlement", "settled_minor"),
+        ("isp_deposit", "minor"),
         ("isp_subscription", "price_minor"),
     ] {
         let found = columns
