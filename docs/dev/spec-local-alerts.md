@@ -847,12 +847,12 @@ the same things: the alert's `screens` and the channels.
   nothing to come for — unless the shell has heard of an alert since that
   number was read: it is not in it, and has it read again. What counts is
   when the alert was heard of, not when the busy main thread came to ask for
-  it: an alert that came and went meanwhile would flash for ever. While a critical alert's
-  request stands, a lesser alert makes none: on Windows a request replaces
-  the one before it, and its few flashes would end the flashing that was to
-  go on until somebody comes. A window hidden in the tray has no taskbar
-  button and is asked for nothing (on macOS it is: the Dock icon stays); the
-  tray is its sign.
+  it: an alert that came and went meanwhile would flash for ever. While a
+  critical alert's request stands, a lesser alert makes none: on Windows a
+  request replaces the one before it, and its few flashes would end the
+  flashing that was to go on until somebody comes. A window hidden in the
+  tray has no taskbar button and is asked for nothing (on macOS it is: the
+  Dock icon stays); the tray is its sign.
 * **Tray and badge**: at start, and after every `alerts.changed` and
   `monitor.status_changed {what: "channel"}`, at most once a second, the
   shell reads `alerts.summary`. While `on_screens.firing` is above zero the
