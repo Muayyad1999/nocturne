@@ -58,10 +58,11 @@ import {
   oldestTone,
   BOOKKEEPING_NOTE,
 } from './ageing';
+import { named } from './bidi';
 import { dayText, dayTimeText } from './calendar';
 import { sentence } from './closing';
 import { useArrears, useCalendar, useCustomer } from './data';
-import { Amount, Figures, Words } from './Figures';
+import { Amount, Dated, Figures, Words } from './Figures';
 import { InvoiceDrawer } from './InvoiceDrawer';
 import { moneySortKey } from './money';
 import { PaymentDialog } from './PaymentDialog';
@@ -135,7 +136,7 @@ export function Arrears({ customerId, compact = false }: ArrearsProps) {
       {!compact && (
         <p className={styles.note}>
           {BOOKKEEPING_NOTE}{' '}
-          <span className={styles.quiet}>As of {dayTimeText(arrears.data.as_of, calendar)}.</span>
+          <span className={styles.quiet}>As of <Dated>{`${dayTimeText(arrears.data.as_of, calendar)}.`}</Dated></span>
         </p>
       )}
       {reports.length === 0 && (
@@ -300,7 +301,7 @@ function ToRing({ arrears }: { arrears: ArrearsData }) {
             setFilter({ ...filter, choice: event.target.value as WorkChoice })
           }
           options={[
-            { value: 'all', label: 'Everybody who owes' },
+            { value: 'all', label: 'Everybody' },
             { value: 'overdue', label: 'Overdue' },
             { value: 'promised', label: 'Promised a day' },
           ]}
@@ -422,7 +423,7 @@ function ToRing({ arrears }: { arrears: ArrearsData }) {
 /** How to reach them: the number, ready to dial, and where they are. */
 function Ring({ row }: { row: CustomerArrears }) {
   const dial = dialled(row.phone);
-  const where = [row.address, row.tower ?? ''].filter((part) => part !== '').join(' · ');
+  const where = [named(row.address), row.tower ?? ''].filter((part) => part !== '').join(' · ');
   return (
     <span className={styles.wraps}>
       {row.phone === '' ? (
@@ -451,7 +452,7 @@ function PromiseCell({ row, onChange }: { row: CustomerArrears; onChange: () => 
         aria-label={`${words ? 'Change' : 'Write down'} the day ${row.customer_name} named`}
         onClick={onChange}
       >
-        {words ? words.label : 'write down a day'}
+        {words ? <Dated>{words.label}</Dated> : 'write down a day'}
       </button>
       {row.promise && row.promise.note !== '' && (
         <span className={styles.rowSub}>{row.promise.note}</span>

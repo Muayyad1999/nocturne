@@ -10,6 +10,7 @@
 
 import type { PricedCharge } from '@/api/types/isp';
 import { Button } from '@/design/Button';
+import { named } from './bidi';
 import { useCharges } from './data';
 import { formatMoney } from './money';
 import styles from './isp.module.css';
@@ -39,7 +40,7 @@ export function ChargeChoice({
           size="sm"
           onClick={() => onChoose(charge)}
         >
-          {charge.name} · {formatMoney(charge.price)}
+          {named(charge.name)} · {formatMoney(charge.price)}
         </Button>
       ))}
     </div>

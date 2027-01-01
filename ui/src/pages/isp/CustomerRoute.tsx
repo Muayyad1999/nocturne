@@ -50,6 +50,7 @@ import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { destination } from '@/app/destinations';
 import { usePageHeader } from '@/app/Header';
 import { Page } from '@/app/Page';
+import { cx } from '@/lib/cx';
 import { formatCount, plural } from '@/lib/format';
 import { Arrears } from './Arrears';
 import { dueText, invoiceName, invoicePeriod, statusWords } from './billing-rows';
@@ -517,7 +518,7 @@ function Customer({ id }: { id: string }) {
                 <Words>nothing waits for it besides their plans</Words>
               </p>
             ) : (
-              <table className={styles.lines}>
+              <table className={cx(styles.lines, styles.stacked)}>
                 <thead>
                   <tr>
                     <th>What for</th>

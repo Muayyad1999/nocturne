@@ -8,6 +8,7 @@ import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
 import { toast } from '@/design/Toast';
 import { AmountField } from './AmountField';
+import { named } from './bidi';
 import { useCurrencies, useSaveCharge } from './data';
 import { digitsOf, formatMoney, parseAmount } from './money';
 import { Refused } from './Refused';
@@ -40,7 +41,7 @@ function Charge({ charge, onClose }: Omit<ChargeDialogProps, 'open'>) {
       open
       onClose={onClose}
       size="sm"
-      title={charge ? `Edit ${charge.name}` : 'Add a single charge'}
+      title={charge ? `Edit ${named(charge.name)}` : 'Add a single charge'}
       description="Something that is charged once. Bills it is already on keep the price they were written with."
       footer={
         <>
@@ -55,7 +56,7 @@ function Charge({ charge, onClose }: Omit<ChargeDialogProps, 'open'>) {
                 { ...(charge ? { id: charge.id } : {}), name: name.trim(), price: given },
                 {
                   onSuccess: (saved) => {
-                    toast.success(`${saved.charge.name} is ${formatMoney(saved.charge.price)}`);
+                    toast.success(`${named(saved.charge.name)} is ${formatMoney(saved.charge.price)}`);
                     onClose();
                   },
                 },

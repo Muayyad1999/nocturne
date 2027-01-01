@@ -60,15 +60,23 @@ pub fn save_price(app: &App, input: PriceInput) -> AppResult<(PricedCharge, bool
             "say what it is for: that is what the line on the bill will say",
         ));
     }
-    if let Some(other) = store.named(db::CHARGES, &charge.name)?
-        && other != charge.id
+    charge.price = more_than_nothing(price)?;
+    // One price to a name for everybody who is billed in a currency: whoever
+    // has customers in two has an installation in both.
+    if store
+        .list::<PricedCharge>(db::CHARGES)?
+        .iter()
+        .any(|other| {
+            other.id != charge.id
+                && other.price.currency == charge.price.currency
+                && other.name.to_lowercase() == charge.name.to_lowercase()
+        })
     {
         return Err(AppError::conflict(format!(
-            "“{}” is in the price list already",
-            charge.name
+            "“{}” is in the price list already, in {}",
+            charge.name, charge.price.currency
         )));
     }
-    charge.price = more_than_nothing(price)?;
     charge.updated_at = now;
     store.put(db::CHARGES, &charge.id, &charge)?;
     Ok((charge, created))

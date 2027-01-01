@@ -407,7 +407,7 @@ function Payment({
                   mono
                   value={reference}
                   onChange={(event) => setReference(event.target.value)}
-                  placeholder="a transfer’s number"
+                  placeholder="its number"
                 />
               </Field>
             </div>

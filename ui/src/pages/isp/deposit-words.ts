@@ -2,6 +2,7 @@
 
 import type { Deposit, DepositState } from '@/api/types/isp';
 import type { StatusTone } from '@/design/tone';
+import { named } from './bidi';
 import { dayText, type Offset } from './calendar';
 import type { DepositStep } from './DepositDialogs';
 
@@ -15,7 +16,7 @@ export const DEPOSIT_WORDS: Record<DepositState, { label: string; tone: StatusTo
 /** How it ended, in one line; empty while it is held. */
 export function endText(deposit: Deposit, calendar: Offset): string {
   if (deposit.state === 'held') return '';
-  const by = deposit.ended_by === '' ? '' : ` by ${deposit.ended_by}`;
+  const by = deposit.ended_by === '' ? '' : ` by ${named(deposit.ended_by)}`;
   const why = deposit.ended_note === '' ? '' : `: ${deposit.ended_note}`;
   return `on ${dayText(deposit.ended_at, calendar)}${by}${why}`;
 }

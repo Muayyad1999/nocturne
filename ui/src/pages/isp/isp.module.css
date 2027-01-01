@@ -9,8 +9,12 @@
 
 .tabs {
   flex: none;
-  padding: 0 var(--sp-12);
+  /* The line under the open tab is drawn a pixel below it. */
+  padding: 0 var(--sp-12) 1px;
   border-bottom: 1px solid var(--line);
+  /* Nine tabs are wider than a phone, and every one of them is reachable. */
+  overflow: auto hidden;
+  scrollbar-width: none;
 }
 
 .panel {
@@ -469,8 +473,44 @@
 
 .pair {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* The first of two has the longer label, and "required" beside it. */
+  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr);
   gap: var(--sp-12);
+}
+
+/* On a phone each cell of such a row has a line of its own: what it is, how
+   much, what can be done. A table would push its buttons out of the panel. */
+@media (max-width: 640px) {
+  .stacked thead {
+    display: none;
+  }
+
+  .stacked tr {
+    display: block;
+    padding: var(--sp-6) 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .stacked td,
+  .stacked td:last-child {
+    display: block;
+    padding: var(--sp-2) 0;
+    border-bottom: 0;
+    text-align: left;
+  }
+
+  .stacked td.right {
+    text-align: left;
+  }
+
+  .stacked td[data-label]::before {
+    content: attr(data-label) ' ';
+    color: var(--text-3);
+  }
+
+  .stacked .rowButtons {
+    justify-content: flex-start;
+  }
 }
 
 /* The buttons at the end of a table's row, against its right edge. */

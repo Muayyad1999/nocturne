@@ -218,7 +218,7 @@ export function Plans() {
   const chargeColumns: readonly TableColumn<PricedCharge>[] = [
     {
       id: 'name',
-      header: 'Charged once for',
+      header: 'Charge',
       required: true,
       sortValue: (row) => row.name.toLowerCase(),
       cell: (row) => <span className={styles.wraps}>{row.name}</span>,

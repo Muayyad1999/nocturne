@@ -9,6 +9,8 @@
 import type { Payment } from '@/api/types/isp';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
+import { cx } from '@/lib/cx';
+import { named } from './bidi';
 import { dayText, type Offset } from './calendar';
 import { Words } from './Figures';
 import { formatMoney } from './money';
@@ -41,7 +43,7 @@ export function PaymentList({
     );
   }
   return (
-    <table className={styles.lines}>
+    <table className={cx(styles.lines, styles.stacked)}>
       <thead>
         <tr>
           <th>Received</th>
@@ -74,7 +76,7 @@ export function PaymentList({
                     payment.number,
                     dayText(payment.at, calendar),
                     payment.reference,
-                    payment.taken_by === '' ? '' : `taken by ${payment.taken_by}`,
+                    payment.taken_by === '' ? '' : `taken by ${named(payment.taken_by)}`,
                     payment.note,
                   ]
                     .filter(Boolean)

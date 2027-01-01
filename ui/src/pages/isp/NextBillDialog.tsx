@@ -58,7 +58,7 @@ function NextBill({ customer, onClose }: Omit<NextBillDialogProps, 'open'>) {
                 {
                   onSuccess: (next) => {
                     toast.success(
-                      `${next.charge.description}, ${formatMoney(next.charge.amount)}, is on their next bill`,
+                      `${named(next.charge.description)}, ${formatMoney(next.charge.amount)}, is on their next bill`,
                     );
                     onClose();
                   },

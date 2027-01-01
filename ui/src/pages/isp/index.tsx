@@ -220,6 +220,16 @@ function Isp() {
     };
   }, [navigate]);
 
+  // Nine tabs are wider than a phone: the one that is open is brought into
+  // view, or a link to the arrears shows a strip with no tab chosen.
+  useEffect(() => {
+    const tab = document.querySelector<HTMLElement>(`[role="tab"][id="isp-tab-${current}"]`);
+    const strip = tab?.parentElement;
+    // The strip alone is moved: scrolling the tab "into view" would move the
+    // page under it as well.
+    if (tab && strip) strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
+  }, [current]);
+
   return (
     <Page flush>
       <Tabs

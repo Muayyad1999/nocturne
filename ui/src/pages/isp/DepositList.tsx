@@ -4,6 +4,8 @@ import { useState } from 'react';
 import type { Deposit } from '@/api/types/isp';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
+import { cx } from '@/lib/cx';
+import { named } from './bidi';
 import { dayText, type Offset } from './calendar';
 import { DEPOSIT_WORDS, depositSteps, endText, STEP_WORDS, undoneText } from './deposit-words';
 import { DepositDialog, type DepositStep } from './DepositDialogs';
@@ -27,7 +29,7 @@ export function DepositList({
   }
   return (
     <>
-      <table className={styles.lines}>
+      <table className={cx(styles.lines, styles.stacked)}>
         <thead>
           <tr>
             <th>Deposit</th>
@@ -43,12 +45,12 @@ export function DepositList({
                 <td>
                   <span className={styles.lineDescription}>
                     <span className={styles.amount}>{deposit.number}</span>
-                    {deposit.held_for !== '' && ` · for: ${deposit.held_for}`}
+                    {deposit.held_for !== '' && ` · for: ${named(deposit.held_for)}`}
                   </span>
                   <span className={styles.lineSubtitle}>
                     {[
                       `left ${dayText(deposit.at, calendar)}, ${deposit.method}`,
-                      deposit.taken_by === '' ? '' : `taken by ${deposit.taken_by}`,
+                      deposit.taken_by === '' ? '' : `taken by ${named(deposit.taken_by)}`,
                       deposit.reference,
                       deposit.note,
                     ]

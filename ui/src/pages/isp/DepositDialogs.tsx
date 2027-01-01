@@ -265,7 +265,7 @@ function GiveBack({ deposit, onClose }: StepProps) {
       onClose={onClose}
       size="sm"
       title={`Give back ${deposit.number}`}
-      description={`${amount} goes back to them${deposit.held_for === '' ? '' : `, left for: ${deposit.held_for}`}. It was never ours, so nothing is taken off what was received.`}
+      description={`${amount} goes back to them${deposit.held_for === '' ? '' : `, left for: ${named(deposit.held_for)}`}. It was never ours, so nothing is taken off what was received.`}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>

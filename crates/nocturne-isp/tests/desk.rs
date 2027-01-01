@@ -300,6 +300,16 @@ async fn a_single_charge_has_its_price_in_the_list_and_goes_on_the_next_bill() {
         json!({"id": price["charge"]["id"], "price": iqd(30_000)}),
     )
     .await;
+    // In dollars it is another price, for the customers who are billed in them.
+    let dollars = isp
+        .ok(
+            "isp.charge.save",
+            json!({"name": "Installation", "price": usd(3_500)}),
+        )
+        .await;
+    assert_eq!(list(&isp.ok("isp.charges", json!({})).await).len(), 2);
+    isp.ok("isp.charge.delete", json!({"id": dollars["charge"]["id"]}))
+        .await;
     assert_eq!(
         isp.ok("isp.charges", json!({})).await[0]["price"],
         iqd(30_000)

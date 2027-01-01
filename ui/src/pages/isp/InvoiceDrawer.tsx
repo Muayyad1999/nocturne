@@ -48,6 +48,7 @@ import { KeyValue } from '@/design/KeyValue';
 import { Skeleton } from '@/design/Skeleton';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
+import { cx } from '@/lib/cx';
 import { AmountField } from './AmountField';
 import { isolated, named } from './bidi';
 import {
@@ -429,7 +430,7 @@ function Payments({ invoice }: { invoice: InvoiceView }) {
   }
   return (
     <>
-      <table className={styles.lines}>
+      <table className={cx(styles.lines, styles.stacked)}>
         <thead>
           <tr>
             <th>Payment</th>
@@ -472,7 +473,7 @@ function Payments({ invoice }: { invoice: InvoiceView }) {
                         </span>
                       )}
                     </td>
-                    <td className={styles.right}>
+                    <td className={styles.right} data-label="settles">
                       <Amount money={one.settled} muted={!stands} />
                     </td>
                     <td>

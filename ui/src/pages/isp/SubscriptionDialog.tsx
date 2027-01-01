@@ -203,7 +203,7 @@ function Terms({
         description:
           saved.charges.length === 0
             ? sentence(saved.note)
-            : `${saved.charges.map((one) => `${one.description}, ${formatMoney(one.amount)}`).join('; ')}: on their next bill.`,
+            : `${saved.charges.map((one) => `${named(one.description)}, ${formatMoney(one.amount)}`).join('; ')}: on their next bill.`,
       });
     }
     onClose();
@@ -441,7 +441,7 @@ function Terms({
               <ul className={styles.chips} aria-label="Charged once, on their next bill">
                 {charges.map((charge, index) => (
                   <li key={`${charge.id} ${index}`} className={styles.inlineGroup}>
-                    {charge.name}, {formatMoney(charge.price)}, on their next bill
+                    {named(charge.name)}, {formatMoney(charge.price)}, on their next bill
                     <Button
                       size="sm"
                       aria-label={`Leave out ${charge.name}`}
