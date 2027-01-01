@@ -1,0 +1,44 @@
+[
+ {
+  "name": "the second device of a comparison shown in clear is in no audit entry",
+  "file": "crates/nocturne-config/src/diff.rs",
+  "old": "            b.audit_unredacted(app);",
+  "new": "            let _ = &b;",
+  "test": "cargo test -p nocturne-config "
+ },
+ {
+  "name": "a comparison hides what the first device type calls secret only",
+  "file": "crates/nocturne-config/src/diff.rs",
+  "old": "[a.profile(), b.profile()]",
+  "new": "[a.profile(), a.profile()]",
+  "test": "cargo test -p nocturne-config "
+ },
+ {
+  "name": "the copy a change saved escapes retention",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "        prune(app, device_id, kind.as_str(), keep)?;",
+  "new": "        let _ = keep;",
+  "test": "cargo test -p nocturne-config "
+ },
+ {
+  "name": "taking off a pin that is not there is written down",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "if version.pin_reasons != version_now.pin_reasons {",
+  "new": "if version.id == version_now.id {",
+  "test": "cargo test -p nocturne-config "
+ },
+ {
+  "name": "the network of an interface is taken for an address of it",
+  "file": "crates/nocturne-config/src/own.rs",
+  "old": "if !address.is_unspecified() && !is_network {",
+  "new": "if !address.is_unspecified() && (!is_network || is_network) {",
+  "test": "cargo test -p nocturne-config --lib own"
+ },
+ {
+  "name": "the age of the second device is that of the first",
+  "file": "ui/src/pages/config/Compare.tsx",
+  "old": "and of {otherName} from {minute(data.b.last_seen)}",
+  "new": "and of {otherName} from {minute(data.a.last_seen)}",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Compare.test.tsx"
+ }
+]
