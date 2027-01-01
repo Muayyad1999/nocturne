@@ -66,6 +66,43 @@ fn tidy(intent: &mut Intent) {
     }
 }
 
+/// One command of a hand-written list: where it begins, and its text. The
+/// lines of a banner are one command, and its text is kept as it was written;
+/// each of them alone would be typed as a command of its own.
+pub struct Written {
+    pub index: usize,
+    pub text: String,
+    pub banner: bool,
+}
+
+/// The commands a hand-written list of lines means.
+pub fn commands_of(lines: &[String], syntax: Syntax) -> Vec<Written> {
+    let mut commands = Vec::with_capacity(lines.len());
+    let mut index = 0;
+    while let Some(line) = lines.get(index) {
+        // A banner without an end is left as it is, and refused for that.
+        let end = (syntax == Syntax::Ios)
+            .then(|| typed::opens_banner(line.trim()))
+            .flatten()
+            .and_then(|sign| {
+                lines[index + 1..]
+                    .iter()
+                    .position(|line| line.contains(sign))
+            })
+            .map(|after| index + 1 + after);
+        commands.push(Written {
+            index,
+            text: match end {
+                Some(end) => lines[index..=end].join("\n"),
+                None => line.clone(),
+            },
+            banner: end.is_some(),
+        });
+        index = end.unwrap_or(index) + 1;
+    }
+    commands
+}
+
 /// Hand-written lines, as they will be typed. Comments are never sent, so
 /// their letters are their own; but nobody reads past a key press in one.
 pub fn check_lines(
@@ -76,15 +113,29 @@ pub fn check_lines(
 ) -> AppResult<()> {
     for (index, line) in lines.iter().enumerate() {
         let line = line.trim_matches([' ', '\t']);
-        let problem = typed::key_press(line).or_else(|| {
-            if line.is_empty() || line.starts_with(['!', '#']) {
-                return None;
-            }
-            let problem = platform?.keys_for(line, true).err()?;
-            Some(*problem)
-        });
-        if let Some(problem) = problem {
+        if let Some(problem) = typed::key_press(line) {
             return Err(refusal(&problem, line, Some(index), device, hide));
+        }
+    }
+    let Some(platform) = platform else {
+        return Ok(());
+    };
+    for command in commands_of(lines, platform.profile.config.syntax) {
+        let text = command.text.trim();
+        if text.is_empty() || text.starts_with(['!', '#']) {
+            continue;
+        }
+        if let Err(mut problem) = platform.keys_for(text, true) {
+            // Said about the line it stands in, as it was given.
+            let row = problem.row.take().unwrap_or(1) - 1;
+            let line = text.split('\n').nth(row).unwrap_or(text);
+            return Err(refusal(
+                &problem,
+                line,
+                Some(command.index + row),
+                device,
+                hide,
+            ));
         }
     }
     Ok(())
@@ -245,7 +296,6 @@ pub fn check_stored(app: &App, change: &Change) -> AppResult<()> {
 /// A line as it may be quoted, and whether the letter it is about can be told:
 /// one inside a secret value cannot.
 fn shown(line: &str, problem: &Untypable, hide: &Hider) -> (String, bool) {
-    let line = line.trim();
     let hidden = hide.line(&typed::visible(line));
     let before: usize = line
         .split('\n')
@@ -258,7 +308,7 @@ fn shown(line: &str, problem: &Untypable, hide: &Hider) -> (String, bool) {
     let told = matches!(problem.reason, Reason::Long)
         || hidden.starts_with(&typed::visible(&up_to))
         || hidden.ends_with(&typed::visible(&from));
-    (hidden, told)
+    (hidden.trim().to_string(), told)
 }
 
 fn refusal(
