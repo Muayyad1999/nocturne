@@ -75,9 +75,10 @@ Step { do: 'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_
   chassis · MAC address · SNMP engine number (`snmp.engine_id`) · SMB number ·
   SSH key · TLS key · host name. Never by address, name or model alone; the name
   the name server gives (`dns.reverse`) is one of the address and joins nothing.
-  Nor does what every new box of a make says: its maker's or its model's name as its own, or an
-  engine number with nothing, zeros or an IP address behind the maker. RouterOS
-  7.16.2 and 6.49.17 both come as `MikroTik` and `80003a8c04`.
+  Nor does what every new box of a make says: its maker's or its model's name
+  as its own, or an engine number with nothing, zeros or an IP address behind
+  the maker. RouterOS 7.16.2 and 6.49.17 both come as `MikroTik` and
+  `80003a8c04`.
   * MAC addresses are compared first, although they are not the strongest: only
     they tell whether another key stands on two boxes. A MAC that a list tells
     (`told.mac`) counts while the newest answer of that list calls it connected.
@@ -489,9 +490,9 @@ switches, access points and firewalls too, and RouterOS runs in MikroTik's
 switches and radios, so those kinds are a set and the board decides. What it
 calls a WAP is mostly the router of a house, and its recorder a web server that
 Hikvision's cameras have too: sets again (`kinds` in `examples/import_recog.rs`
-has the whole list). A program
-anybody puts on any box (pfSense, TrueNAS) is no model: its maker is the brand,
-and its name is the label until the box gives a better one.
+has the whole list). A program anybody puts on any box (pfSense, TrueNAS) is no
+model: its maker is the brand, and its name is the label until the box gives a
+better one.
 
 ## From a thing to a device
 
