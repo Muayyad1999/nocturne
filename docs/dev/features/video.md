@@ -59,14 +59,17 @@ camera::Camera::{new(Setup), serve(io, from), misbehave(&[Fault]), set_clock_off
 ```
 
 * `body` of a picture: its units with a length of four bytes (big endian) before
-  each, without parameter sets, delimiters and filling; of a JPEG the whole
-  file. Sound: A-law or µ-law bytes, AAC access units, Opus packets, or samples
+  each, without parameter sets, delimiters and filling (only a set that changes
+  between two whole pictures stands in the picture it came with, for the decoder
+  needs it there); of a JPEG the whole file. Sound: A-law or µ-law bytes, AAC access units, Opus packets, or samples
   of 16 bits, little endian (`pcm-s16`; G.726 and L16 become this).
 * `description` comes with the first unit of a track and whenever it changes;
   `epoch` counts. `record` is what a decoder gets, `own_record` what the camera
   sent: a clip keeps the second.
 * `next()` gives `None` at the end of a film. The session is then still there,
-  and `play` can go elsewhere.
+  and `play` can go elsewhere, for as long as the recorder keeps the place:
+  behind the end no signs of life are sent, so after its time (60 s where it
+  names none) `play` can say *Closed*, and the stream is opened again.
 * After an `Err` the session is over. **Nothing is tried twice by itself**: a
   password that was refused is sent once, whatever the camera answers.
 * `behind` is how far arrival fell behind the stream's own clock since the
@@ -240,7 +243,10 @@ mdat  the pictures, then the sound
   it. One whose head was spoilt is left as it is.
 * Reading others' films: `avc1`, `avc3`, `hvc1`, `hev1`, `mp4v` with 0x6C,
   `jpeg`, `mjpa`, `mp4a`, `sowt`, `twos`, `alaw`, `ulaw`; one index or pieces;
-  edit lists that only move a track. The rest is named in the refusal.
+  edit lists that only move a track. The rest is named in the refusal. A JPEG
+  whose head cannot be read is left out, whatever size the track claims, and the
+  next says that something is missing. A file that breaks off says so where it
+  does.
 
 ## `.dav`
 
@@ -276,7 +282,10 @@ height/8); 0x83 (4: channels, codec, index of the rate; 0x0E A-law, 0x0A and
   how often it ran over and where the whole lies; each frame narrows the
   moment, which is known to a second at first and to a fraction after the first
   change of a second. Where count and date do not fit (over 1.5 s), the date
-  alone counts.
+  alone counts; but where the date goes back by up to 10 s, somebody put the
+  clock right, and the count alone places the pictures. In some files the count
+  stands still: from the fourth picture at one count the dates say when a second
+  begins, and the pictures a second where in it each lies.
 * **The zone is asked of the caller**: the file holds local time and does not
   say which. `filmed` is UTC with that zone taken off.
 * A hole over 10 s is not waited through; the picture behind it says
@@ -299,6 +308,8 @@ length 3: 64 bits NTP time, then the bits C (key), E (end of a stretch), D (a
 gap lies before), T (nothing more), then the low byte of the `PLAY`'s `CSeq`, by
 which pictures of an older question are told from those of the new one (for 30 s
 after a jump; a recorder that writes the old number longer does not count on).
+Where that byte would be the same again, after 255 other requests, two numbers
+are left out.
 Answers
 can wait behind film nobody read: while waiting for one, what comes is kept, up
 to 16 MiB.

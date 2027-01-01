@@ -1,6 +1,6 @@
 //! A film file read back, picture by picture.
 
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -46,6 +46,8 @@ struct Part {
     at: i64,
     /// The next unit says how it is coded.
     anew: bool,
+    /// A JPEG before the next one could not be read.
+    spoilt: bool,
     description: Option<Arc<Description>>,
 }
 
@@ -147,6 +149,7 @@ impl Part {
             offset: 0,
             at: 0,
             anew: true,
+            spoilt: false,
             description: None,
         };
         part.at_chunk(0);
@@ -180,6 +183,7 @@ impl Part {
     /// Gives back where it begins, in the time of the film.
     fn go_to(&mut self, moment_us: i64) -> i64 {
         self.anew = true;
+        self.spoilt = false;
         if let Entry::Units(pictures, _) = &mut self.entry {
             pictures.anew();
         }
@@ -278,9 +282,14 @@ impl Part {
         let bytes = size;
         let mut body = vec![0; size as usize];
         file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(&mut body)?;
+        file.read_exact(&mut body).map_err(|why| match why.kind() {
+            // The index stands before the film, and the end of that is gone.
+            ErrorKind::UnexpectedEof => {
+                Error::NotRead("the file breaks off here, before the end of the film".to_owned())
+            }
+            _ => Error::Io(why),
+        })?;
         let body = Bytes::from(body);
-        let size = self.track.size;
         let unit = |kind, body| Unit {
             track: 0,
             kind,
@@ -291,6 +300,7 @@ impl Part {
             description: None,
             body,
         };
+        let mut gap = false;
         let (mut unit, description) = match &mut self.entry {
             Entry::Units(pictures, length) => {
                 let mut rest = Take(&body);
@@ -322,7 +332,13 @@ impl Part {
                 )
             }
             Entry::Jpeg => {
-                let measured = crate::jpeg::size(&body).unwrap_or(size);
+                // The size the track claims is no word about what a decoder
+                // would be given.
+                let Some(measured) = crate::jpeg::size(&body) else {
+                    self.spoilt = self.description.is_some();
+                    return Ok((None, bytes));
+                };
+                gap = std::mem::take(&mut self.spoilt);
                 let old = self.description.as_ref();
                 let same = old.is_some_and(|old| (old.width, old.height) == measured);
                 let description = crate::jpeg::describe(measured);
@@ -351,6 +367,9 @@ impl Part {
                 (unit(Kind::Sound, body), new)
             }
         };
+        if gap {
+            unit.gap_before = Some(0);
+        }
         if let Some(mut new) = description {
             new.epoch = self.description.as_ref().map_or(1, |old| old.epoch + 1);
             self.description = Some(Arc::new(new));

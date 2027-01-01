@@ -455,6 +455,32 @@ async fn a_password_that_is_no_longer_right_is_not_offered_in_other_ways() {
     assert_eq!(options.count(), 1, "before the login, and not again");
 }
 
+/// The same of a camera that leaves the number of the request out when it
+/// refuses.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_without_a_number_is_a_refusal_of_the_password_too() {
+    let camera = guarded(Guard::default());
+    let mut session = playing(&camera, with("operator", "Winter 26")).await;
+    session.still_here();
+    let refused = b"RTSP/1.0 401 Unauthorized\r\n\
+        WWW-Authenticate: Digest realm=\"Lab camera\", nonce=\"another\"\r\n\r\n";
+    let sent = |session: &mut Session| {
+        let out = session.link.out.split();
+        String::from_utf8_lossy(&out).into_owned()
+    };
+    assert!(sent(&mut session).contains("GET_PARAMETER"));
+    let super::super::message::Read::Whole(answer, ..) = Message::read(refused) else {
+        panic!("no answer");
+    };
+    session.stray(&answer);
+    assert!(sent(&mut session).contains("nonce=\"another\""));
+    session.stray(&answer);
+    assert_eq!(
+        (sent(&mut session), session.alive.way),
+        (String::new(), None)
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn sound_nobody_asked_for_is_not_set_up() {
     let camera = Camera::new(Setup::new(
@@ -867,6 +893,21 @@ async fn a_jump_leaves_behind_what_was_under_way_and_a_pause_keeps_the_place() {
     assert_eq!((unit.filmed.unwrap() - noon()).num_seconds(), -3522);
 }
 
+/// After 255 other requests the lowest byte of the number is the same again.
+#[tokio::test(start_paused = true)]
+async fn a_jump_whose_number_looks_like_the_one_before_is_seen_all_the_same() {
+    for more in [255, 254] {
+        let camera = recorder(0);
+        let mut session = open(connect(&camera), film()).await.unwrap();
+        session.play(from(-3600)).await.unwrap();
+        picture(&mut session).await;
+        session.number += more;
+        session.play(from(-3525)).await.unwrap();
+        let unit = picture(&mut session).await;
+        assert_eq!((unit.filmed.unwrap() - noon()).num_seconds(), -3525);
+    }
+}
+
 /// A recorder can have pictures of the old place under way when it answers
 /// that it plays from the new one.
 #[tokio::test(start_paused = true)]
@@ -938,6 +979,50 @@ async fn what_is_live_after_a_film_is_seen_at_once() {
             sounds += 1;
         } else {
             seen += 1;
+        }
+    }
+}
+
+/// Back and forth between a film and now, and the camera sets its clock in
+/// between: nothing is left out, and nothing waits for a time that is not.
+#[tokio::test(start_paused = true)]
+async fn what_is_live_runs_with_our_clock_however_often_one_comes_back_to_it() {
+    let announced = Announcement::read(b"m=audio 0 RTP/AVP 0\n").unwrap();
+    let section = &announced.sections[0];
+    let format = &section.formats[0];
+    let unpacker = Unpacker::new(section, format).unwrap();
+    let mut reader = Reader::new(0, (0, 1), section, format, unpacker);
+    let (mut line, mut out) = (Line::new(true), VecDeque::new());
+    let (mut number, mut clock, mut last) = (0_u16, 0_u32, 0);
+    for round in 0..120_u32 {
+        let live = round % 3 != 1;
+        if round > 0 {
+            reader.jump(0);
+            line.jump(live);
+        }
+        let mut began = None;
+        for second in 0..20_i64 {
+            if second == 10 {
+                // Back or ahead, by half a minute and by hours.
+                clock = clock
+                    .wrapping_add([30, 60, 3600, 0x8000_0000 / 8000][round as usize % 4] * 8000);
+                clock = clock.wrapping_sub(round % 2 * 9000 * 8000);
+            }
+            (number, clock) = (number.wrapping_add(1), clock.wrapping_add(8000));
+            let bytes = crate::testkit::packet(0, number, clock, &[1]);
+            let packet = Packet::read(&bytes).unwrap();
+            let read = reader.packet(&packet, Instant::now(), &mut line, &mut out);
+            read.unwrap();
+            let unit = out.pop_back().expect("nothing is left out");
+            assert!(unit.stream_us >= last, "round {round}, {second}");
+            last = unit.stream_us;
+            if live {
+                let began = *began.get_or_insert(last);
+                let off = last - began - second * 1_000_000;
+                assert!(off.abs() < 100_000, "round {round}, {second}: {off}");
+                assert!(unit.behind.unwrap() < Duration::from_millis(100));
+                tokio::time::advance(Duration::from_secs(1)).await;
+            }
         }
     }
 }

@@ -39,6 +39,10 @@ const USUAL_MS: i64 = 40;
 /// How far the running count may lie from the date before it is no count of
 /// milliseconds: the date has whole seconds.
 const OFF_MS: i64 = 1500;
+/// So many pictures at one and the same count, and it is taken for one that
+/// stands still, as it does in the files of some recorders. Then the dates say
+/// when a second begins, and the pictures a second where in it each lies.
+const STILL: u32 = 3;
 /// Frames of pictures without a single unit in them before the file is taken
 /// for encrypted: a few broken ones happen.
 const MAX_UNREADABLE: u32 = 25;
@@ -104,27 +108,72 @@ struct Line {
     /// What has to be added to a place to have the moment: it lies between
     /// these two, and every frame narrows it.
     between: (i64, i64),
+    still: Still,
+}
+
+/// Since when the count has not moved.
+#[derive(Clone, Copy, Debug, Default)]
+struct Still {
+    /// A date, and the place at which its second began.
+    second: i64,
+    place: i64,
+    /// Pictures since the count moved, and those of them in this second.
+    pictures: u32,
+    within: i64,
 }
 
 impl Line {
-    /// The next frame: `true` when a hole lies before it.
-    fn step(&mut self, second: i64, millis: u16) -> bool {
+    /// The next frame: `true` when a hole lies before it. `stands` is how long
+    /// a picture usually does; `None` for sound.
+    fn step(&mut self, second: i64, millis: u16, stands: Option<i64>) -> bool {
         let by_date = second * 1000;
         let Some((last, count)) = self.last.replace((second, millis)) else {
             self.between = (by_date, by_date + 1000);
+            self.still = Still {
+                second,
+                within: 1,
+                ..Still::default()
+            };
             return false;
         };
         let dates = (second - last) * 1000;
         // The count runs over every 65 seconds; the dates say how often.
-        let counted = i64::from(millis.wrapping_sub(count));
-        let counted = counted + (dates - counted + 32_768).div_euclid(65_536) * 65_536;
-        let step = if (counted - dates).abs() <= OFF_MS {
+        let moved = i64::from(millis.wrapping_sub(count));
+        let counted = moved + (dates - moved + 32_768).div_euclid(65_536) * 65_536;
+        let mut step = if (counted - dates).abs() <= OFF_MS {
             counted
+        } else if (-HOLE_MS..0).contains(&dates) && moved <= HOLE_MS {
+            // Somebody put the clock right by a few seconds. The count knows
+            // nothing of that, and no picture is shown before the last.
+            moved
         } else {
             dates
         };
+        if moved == 0 && dates >= 0 {
+            self.still.second = second;
+            self.still.place += dates;
+            if dates > 0 {
+                self.still.within = 0;
+            }
+            if let Some(stands) = stands {
+                self.still.pictures += 1;
+                if self.still.pictures >= STILL {
+                    let inside = (self.still.within * stands).min(999);
+                    step = (self.still.place + inside - self.place).max(0);
+                }
+                self.still.within += 1;
+            }
+        }
         let hole = !(-HOLE_MS..=HOLE_MS).contains(&step);
         self.place += if hole { USUAL_MS } else { step };
+        if moved != 0 || dates < 0 || hole {
+            self.still = Still {
+                second,
+                place: self.place,
+                pictures: if moved == 0 { self.still.pictures } else { 0 },
+                within: 1,
+            };
+        }
         let here = (by_date - self.place, by_date - self.place + 1000);
         let (from, to) = (self.between.0.max(here.0), self.between.1.min(here.1));
         self.between = if hole || from >= to { here } else { (from, to) };
@@ -195,6 +244,8 @@ pub struct Unpacker {
     pictures: Given,
     sound: Given,
     sound_says: Option<(u8, u8, u8)>,
+    /// How long a picture stands, in milliseconds, as the file says it.
+    stands: i64,
     ready: VecDeque<Unit>,
     /// Bytes before the first frame.
     before: u64,
@@ -277,6 +328,7 @@ impl Unpacker {
             pictures: Given::default(),
             sound: Given::default(),
             sound_says: None,
+            stands: USUAL_MS,
             ready: VecDeque::new(),
             before: 0,
             begun: false,
@@ -375,7 +427,11 @@ impl Unpacker {
         if !head.is_picture() && head.kind != SOUND {
             return Ok(());
         }
-        let hole = self.line.step(head.second, head.millis);
+        // The shortest frame ends before a whole head does.
+        let content = frame.get(HEAD..frame.len() - TAIL_SIZE);
+        let content = content.and_then(|content| content.split_at_checked(head.extension));
+        let says = content.map_or_else(Says::default, |(extension, _)| Says::read(extension));
+        let hole = self.time(head, &says);
         let missing = std::mem::take(&mut self.astray) | hole;
         match &mut self.look {
             Some(Look::Units(_, pictures)) if missing => pictures.lost(0),
@@ -383,18 +439,23 @@ impl Unpacker {
             Some(Look::Jpeg) => self.gap |= missing,
             _ => {}
         }
-        // The shortest frame ends before a whole head does.
-        let content = frame.get(HEAD..frame.len() - TAIL_SIZE);
-        let Some((extension, body)) = content.and_then(|c| c.split_at_checked(head.extension))
-        else {
+        let Some((_, body)) = content else {
             return Ok(());
         };
-        let says = Says::read(extension);
         if head.kind == SOUND {
             self.heard(says, body);
             return Ok(());
         }
         self.seen(says, body)
+    }
+
+    /// Counts a frame of pictures or sound: `true` when a hole lies before it.
+    fn time(&mut self, head: &Head, says: &Says) -> bool {
+        if let Some((_, fps @ 1..)) = says.picture {
+            self.stands = 1000 / i64::from(fps);
+        }
+        let stands = head.is_picture().then_some(self.stands);
+        self.line.step(head.second, head.millis, stands)
     }
 
     fn filmed(&self) -> Option<DateTime<Utc>> {
@@ -636,7 +697,13 @@ impl<F: Read + Seek> Film<F> {
                 continue;
             };
             let mut tail = [0; TAIL_SIZE];
-            let between = head.length as i64 - (HEAD + TAIL_SIZE) as i64;
+            let mut between = head.length as i64 - (HEAD + TAIL_SIZE) as i64;
+            let mut extension = [0; 255];
+            let extension = &mut extension[..head.extension];
+            if between >= extension.len() as i64 {
+                self.file.read_exact(extension)?;
+                between -= extension.len() as i64;
+            }
             self.file.seek_relative(between)?;
             self.file.read_exact(&mut tail)?;
             if !tail.starts_with(TAIL) || tail[4..] != (head.length as u32).to_le_bytes() {
@@ -651,7 +718,7 @@ impl<F: Read + Seek> Film<F> {
                 continue;
             }
             let before = counter.line;
-            counter.line.step(head.second, head.millis);
+            counter.time(&head, &Says::read(extension));
             if head.kind == KEY {
                 if keys.is_multiple_of(every) {
                     self.keys.push((found, before, counter.line.place));
@@ -697,6 +764,7 @@ impl<F: Read + Seek> Film<F> {
         // Everything is said anew to whoever plays from here.
         self.unpacker = Unpacker {
             line,
+            stands: self.unpacker.stands,
             begun: true,
             pictures: self.unpacker.pictures.elsewhere(),
             sound: self.unpacker.sound.elsewhere(),

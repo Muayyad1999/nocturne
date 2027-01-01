@@ -5076,10 +5076,12 @@ height/8); 0x83 (4: channels, codec, index of the rate; 0x0E A-law, 0x0A and
 8000, 4000, 8000, 11025, 16000, 20000, 22050, 32000, 44100, 48000, 96000,
 192000,
 64000. The file does not say in which zone its time is: whoever opens it does. A
-hole over 10 s is not waited through; the picture behind it says so. Encrypted
-recordings exist: 26 pictures in a row that are none are said to be unreadable
-and *most likely* encrypted. AAC is taken out of heads of its own (ADTS);
-assumed, for no such file was seen.
+hole over 10 s is not waited through; the picture behind it says so. A date that
+goes back a few seconds is a clock put right: the count places the pictures. In
+some files the count stands still: then the dates and the pictures a second do.
+Encrypted recordings exist: 26 pictures in a row that are none are said to be
+unreadable and *most likely* encrypted. AAC is taken out of heads of its own
+(ADTS); assumed, for no such file was seen.
 
 ### What cameras do with RTSP (S4; *std*, *project*)
 

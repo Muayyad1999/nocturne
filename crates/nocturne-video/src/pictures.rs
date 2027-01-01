@@ -11,7 +11,7 @@ use std::sync::Arc;
 use bytes::{BufMut, Bytes, BytesMut};
 
 use crate::error::Error;
-use crate::media::{Codec, Description, MAX_UNIT};
+use crate::media::{Codec, Description, MAX_UNIT, too_large};
 use crate::{bits, h264, h265};
 
 /// The largest parameter set that is kept. Real ones have 20 to 200 bytes;
@@ -338,7 +338,12 @@ impl Pictures {
         } else if !open.changed.is_empty() {
             // Some cameras change a set between two key pictures. The decoder
             // must have it with this picture; the description follows with the
-            // next key picture, because it begins a new decoder.
+            // next key picture, because it begins a new decoder. How large it
+            // makes the pictures is asked here all the same.
+            let mut sizes = open.changed.iter().filter_map(|set| self.size(set));
+            if let Some((width, height)) = sizes.find(|&(width, height)| too_large(width, height)) {
+                return Err(Error::TooLarge { width, height });
+            }
             let mut with_sets = BytesMut::with_capacity(body.len() + MAX_SET);
             for set in &open.changed {
                 with_sets.put_u32(set.len() as u32);
@@ -364,6 +369,14 @@ impl Pictures {
         self.waiting = true;
         if self.description.is_some() {
             self.missing.get_or_insert(0);
+        }
+    }
+
+    /// The size a sequence set gives its pictures; `None` for other sets.
+    fn size(&self, set: &[u8]) -> Option<(u32, u32)> {
+        match self.coding {
+            Coding::H264 => h264::Sps::read(set).map(|sps| (sps.width, sps.height)),
+            Coding::H265 => h265::Sps::read(set).map(|sps| (sps.width, sps.height)),
         }
     }
 

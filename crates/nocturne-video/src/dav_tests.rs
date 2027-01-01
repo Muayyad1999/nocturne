@@ -326,24 +326,103 @@ fn a_count_that_runs_over_places_pictures_inside_their_second() {
     // once in between, and began anywhere.
     for number in 0..80_i64 {
         let ms = number * 1500 + 700;
-        let hole = line.step(ms / 1000, (ms as u16).wrapping_add(65_000));
+        let hole = line.step(ms / 1000, (ms as u16).wrapping_add(65_000), Some(40));
         assert!(!hole);
         assert_eq!(line.place, number * 1500);
         // By the second picture the moment is known to half a second.
         assert!((line.moment() - ms).abs() <= if number == 0 { 1000 } else { 700 });
     }
     // Sound that lies a little before the picture written ahead of it.
-    line.step(119, (119_140_u32 as u16).wrapping_add(65_000));
+    line.step(119, (119_140_u32 as u16).wrapping_add(65_000), None);
     assert_eq!(line.place, 79 * 1500 - 60);
     // A count of something else: then the dates alone count.
     let mut line = Line::default();
     for number in 0..10_i64 {
-        line.step(number * 2, (number * 9000) as u16);
+        line.step(number * 2, (number * 9000) as u16, Some(40));
         assert_eq!(line.place, number * 2000);
     }
     // A clock that is set back is a hole too, and never runs backwards.
-    assert!(line.step(-3600, 0));
+    assert!(line.step(-3600, 0, Some(40)));
     assert_eq!(line.place, 18_040);
+}
+
+/// Ten seconds at 25 a second, with what the head of each frame says of its
+/// time changed: its date in seconds, and its count.
+fn retimed(change: impl Fn(u32, u16) -> (u32, u16)) -> Vec<u8> {
+    let recorder = Camera::new(Setup {
+        zone: 7200,
+        recorded: vec![(at(0), at(10))],
+        ..Setup::new(
+            Stream {
+                coding: H264,
+                sound: true,
+                every: 25,
+                ..Stream::new(small())
+            },
+            at(60),
+        )
+    });
+    let mut file = recorder.film_file("/", at(0), at(10)).unwrap();
+    let mut from = 0;
+    while let Some(head) = Head::read(&file[from..]) {
+        let field = &mut file[from + 16..from + 22];
+        // All of it lies in one minute, so the lowest six bits are the second.
+        let date = u32::from_le_bytes(field[..4].try_into().unwrap());
+        let (second, count) = change(date & 63, head.millis);
+        field[..4].copy_from_slice(&(date - (date & 63) + second).to_le_bytes());
+        field[4..].copy_from_slice(&count.to_le_bytes());
+        from += head.length;
+        if from == file.len() {
+            break;
+        }
+    }
+    assert_eq!(from, file.len());
+    file
+}
+
+/// Somebody puts the clock of the recorder right while it records, here by five
+/// seconds back after the seventh.
+#[test]
+fn a_clock_set_back_a_little_does_not_squeeze_the_film() {
+    let file = retimed(|second, count| (second + if second < 7 { 20 } else { 15 }, count));
+    let mut film = Film::open(Cursor::new(&file), ZONE).unwrap();
+    assert_eq!(film.length().num_milliseconds(), 10_000);
+    let units = unpack(&file, 4096).unwrap();
+    let seen = pictures(&units);
+    assert_eq!(seen.len(), 250);
+    for (number, unit) in seen.iter().enumerate() {
+        let number = number as i64;
+        assert_eq!(unit.stream_us, number * 40_000);
+        // The date is believed where it stands.
+        let shown =
+            at(if number < 7 * 25 { 20 } else { 15 }) + TimeDelta::milliseconds(number * 40);
+        let off = (unit.filmed.unwrap() - shown).num_milliseconds();
+        assert!(off.abs() < 1000, "picture {number} is off by {off} ms");
+    }
+    film.go_to(8_500_000).unwrap();
+    let unit = film.next_unit().unwrap().unwrap();
+    assert_eq!((unit.kind, unit.stream_us), (Kind::Key, 8_000_000));
+}
+
+/// As FFmpeg knows it of some files.
+#[test]
+fn a_count_that_stands_still_leaves_the_dates_and_the_pictures_a_second() {
+    let file = retimed(|second, _| (second, 4711));
+    let mut film = Film::open(Cursor::new(&file), ZONE).unwrap();
+    assert_eq!(film.length().num_milliseconds(), 10_000);
+    let units = unpack(&file, 4096).unwrap();
+    let seen = pictures(&units);
+    assert_eq!(seen.len(), 250);
+    // Before the fourth nobody can know it.
+    for (number, unit) in seen.iter().enumerate().skip(3) {
+        assert_eq!(unit.stream_us, number as i64 * 40_000);
+    }
+    for unit in units.iter().filter(|unit| unit.kind == Kind::Sound).skip(3) {
+        assert!((unit.filmed.unwrap() - at(0)).num_milliseconds() - unit.stream_us / 1000 <= 1000);
+    }
+    film.go_to(8_500_000).unwrap();
+    let unit = film.next_unit().unwrap().unwrap();
+    assert_eq!((unit.kind, unit.stream_us), (Kind::Key, 8_000_000));
 }
 
 #[test]
@@ -362,7 +441,7 @@ fn aac_is_taken_out_of_its_own_frames() {
         ];
         [&head[..], unit].concat()
     };
-    let mut unpacker = Unpacker::new(TimeDelta::zero());
+    let mut unpacker = Unpacker::new(ZONE);
     let says = Says {
         sound: Some((1, 0x1a, 4)),
         ..Says::default()

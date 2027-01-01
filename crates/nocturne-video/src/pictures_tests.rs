@@ -81,6 +81,45 @@ fn a_size_beyond_every_level_is_refused_with_a_word_and_not_waited_out() {
     }
 }
 
+/// A set can come with any picture, and the decoder gets it there: no way past
+/// the limit.
+#[test]
+fn a_size_beyond_every_level_is_refused_between_two_whole_pictures_too() {
+    for (coding, between) in [
+        (
+            Coding::H264,
+            unit(&[0x41], |bits| numbers(bits, &[0, 5, 0])),
+        ),
+        (
+            Coding::H265,
+            unit(&[0x02, 1], |bits| {
+                bits.bits(1, 1);
+                bits.ue(0);
+            }),
+        ),
+    ] {
+        for (width, height) in [(640, 192), (20_000, 20_000)] {
+            let (sets, key) = claims(coding, 320, 192);
+            let mut pictures = Pictures::new(coding, None);
+            sets.iter().for_each(|set| pictures.unit(set));
+            pictures.unit(&key);
+            assert!(pictures.end().unwrap().unwrap().key);
+            claims(coding, width, height)
+                .0
+                .iter()
+                .for_each(|set| pictures.unit(set));
+            pictures.unit(&between);
+            let end = pictures.end();
+            if width == 640 {
+                let picture = end.unwrap().unwrap();
+                assert!(!picture.key && picture.body.len() > between.len() + 8);
+            } else {
+                assert_eq!(end, Err(Error::TooLarge { width, height }), "{coding:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_picture_left_out_without_a_lost_packet_is_said_all_the_same() {
     let (sets, key) = claims(Coding::H264, 320, 192);

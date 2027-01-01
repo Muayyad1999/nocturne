@@ -820,6 +820,63 @@ fn with_index(units: &[Unit], change: impl FnOnce(&mut Index)) -> Vec<u8> {
     file
 }
 
+/// What a track claims its size to be is no word about what a decoder is given.
+#[test]
+fn a_jpeg_whose_head_cannot_be_read_is_left_out_and_said_to_be_missing() {
+    let units = units(Coding::Jpeg, false, 6);
+    let mut offsets = Vec::new();
+    let mut file = with_index(&units, |index| {
+        let track = &index.tracks[0];
+        for chunk in &track.chunks {
+            let mut at = chunk.offset as usize;
+            for sample in &track.samples[chunk.first..][..chunk.count as usize] {
+                offsets.push(at);
+                at += sample.size as usize;
+            }
+        }
+    });
+    for number in [0, 3] {
+        file[offsets[number]..][..2].fill(0);
+    }
+    let all = read(file);
+    let seen: Vec<_> = all
+        .iter()
+        .map(|unit| (unit.stream_us / 40_000, unit.gap_before))
+        .collect();
+    let whole = |number| (number, None);
+    assert_eq!(
+        seen,
+        [whole(1), whole(2), (4, Some(0)), whole(5)],
+        "nothing is missing before the first there is"
+    );
+}
+
+/// Many programs write the index before the film, so a file whose end never
+/// arrived has one all the same. It names bytes that are not there.
+#[test]
+fn a_film_that_breaks_off_says_so() {
+    let units = units(H264, false, 60);
+    let file = with_index(&units, |index| {
+        let last = index.tracks[0].chunks.last_mut().unwrap();
+        assert!(last.first > 5);
+        last.offset += 100_000_000;
+    });
+    let mut film = Film::open(Cursor::new(file)).unwrap();
+    let mut read = 0;
+    let why = loop {
+        match film.next_unit() {
+            Ok(unit) => assert!(unit.is_some(), "an end without a word"),
+            Err(why) => break why,
+        }
+        read += 1;
+    };
+    assert!(read > 5);
+    assert!(
+        matches!(&why, Error::NotRead(why) if why.contains("breaks off")),
+        "{why}"
+    );
+}
+
 /// Silence in AAC: every unit has the same size, and the index says so once.
 #[test]
 fn units_of_sound_that_are_all_alike_do_not_become_one() {

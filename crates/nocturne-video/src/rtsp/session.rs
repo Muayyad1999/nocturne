@@ -667,6 +667,14 @@ impl Session {
         } else {
             self.line = Line::new(live);
         }
+        // A recorder marks its film with the lowest byte of this number. Were it
+        // the same as last time, what is asked for now would be thrown away as
+        // what was asked for before; signing it anew takes one number more.
+        if let Some(before) = before
+            && [1, 2].contains(&before.wrapping_sub(self.number as u8))
+        {
+            self.number += 2;
+        }
         // Pictures can come before the answer does.
         self.state = State::Playing;
         self.played = Some(0);
@@ -716,7 +724,10 @@ impl Session {
     }
 
     /// The next unit. `None` at the end of a film, after which another
-    /// [`play`](Self::play) can follow, and for ever after an error.
+    /// [`play`](Self::play) can follow, and for ever after an error. Behind the
+    /// end nothing says any more that somebody is there, so a recorder that is
+    /// asked again after a minute may have given the place away
+    /// ([`Error::Closed`]).
     ///
     /// Nothing is lost when the one who waits goes away and comes back, so it
     /// can stand in a `select!`.
@@ -1066,7 +1077,7 @@ impl Session {
             // Only the door knows whether the nonce was used up or the password
             // is another by now. With that one it is not tried again in any
             // other way either: the camera counts, and locks.
-            401 if to_this => {
+            401 if to_this || answer.number().is_none() => {
                 self.alive.asked = None;
                 let asked = answer.lines("www-authenticate");
                 if self.door.refused(asked).is_ok() {

@@ -61,8 +61,9 @@ pub struct Unit {
     /// track has one.
     pub description: Option<Arc<Description>>,
     /// Pictures: units with a length of four bytes before each, without
-    /// parameter sets, delimiters and filling; a JPEG is the whole file.
-    /// Sound: as [`Codec`] says. Metadata: the document.
+    /// parameter sets, delimiters and filling; only a set that changed between
+    /// two whole pictures stands in the picture it came with. A JPEG is the
+    /// whole file. Sound: as [`Codec`] says. Metadata: the document.
     pub body: Bytes,
 }
 
@@ -127,9 +128,13 @@ pub struct Description {
 impl Description {
     /// Whether the picture is larger than anything here hands on.
     pub(crate) fn too_large(&self) -> bool {
-        u64::from(self.width) * u64::from(self.height) > MAX_POINTS
-            || self.width.max(self.height) > MAX_SIDE
+        too_large(self.width, self.height)
     }
+}
+
+/// Whether pictures of this size are larger than anything here hands on.
+pub(crate) fn too_large(width: u32, height: u32) -> bool {
+    u64::from(width) * u64::from(height) > MAX_POINTS || width.max(height) > MAX_SIDE
 }
 
 /// How two moments of one stream lie to each other, in the numbers of
