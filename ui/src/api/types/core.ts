@@ -600,13 +600,16 @@ export interface LoginState {
 
 /** `logins.state` {@link DeviceIdsParams} → {@link LoginState}[] (by the name of the device) */
 
-export interface LoginForgetParams {
-  device_id: string;
-  /** Somebody unlocked it at the device itself: only then the count begins anew. */
-  unlocked?: boolean;
-}
+export type LoginForgetParams =
+  | {
+      device_id: string;
+      /** Somebody unlocked it at the device itself: only then the count begins anew. */
+      unlocked?: boolean;
+    }
+  /** Several at once, all of them or none. */
+  | { device_ids: string[] };
 
-/** `logins.forget` {@link LoginForgetParams} → {@link LoginState}[] of the device: signed in to by itself again. The count stays. */
+/** `logins.forget` {@link LoginForgetParams} → {@link LoginState}[] of these devices: signed in to by itself again. The count stays. */
 
 /** `logins.allow` {@link LoginAllowParams} → {@link LoginState}[] of the device */
 export interface LoginAllowParams {

@@ -244,6 +244,31 @@ it('offers no try that could lock the login, and begins the count anew only wher
   expect(called('logins.forget')).toEqual([{ device_id: 'd1', unlocked: true }]);
 });
 
+it('uses forty stopped logins again with one press, after saying what that can cost', async () => {
+  logins = ['d1', 'd2', 'd2', 'd3'].map((device_id, index) =>
+    login({ device_id, list: index === 2 ? 'onvif' : 'device', stopped: device_id !== 'd3' }),
+  );
+  await open();
+  await press('Use all 2 again…');
+  expect(called('logins.forget')).toEqual([]);
+  expect(document.body.textContent).toContain('never the last before the lock');
+  await press('Use them again');
+  expect(called('logins.forget')).toEqual([{ device_ids: ['d1', 'd2'] }]);
+  expect(tried()).toEqual([]);
+});
+
+it('does not ask over HTTP at the port of HTTPS', async () => {
+  engine.answers['logins.try'] = (({ http }: { http?: boolean }) => (http ? worked() : stop('no_https')())) as never;
+  await open();
+  await press('Look at it… Gate, Cameras');
+  for (const [typed, offered, asked] of [['443', 'Ask over HTTP', undefined], ['8080', 'Ask over HTTP at port 8080', 8080]] as const) {
+    fill('Port', typed);
+    await press('Try it');
+    await press(offered);
+    expect((tried().at(-1) as { port?: number }).port).toBe(asked);
+  }
+});
+
 it('says that it could not read them rather than that there are none', async () => {
   for (const method of ['logins.state', 'certificates.list', 'certificates.refused']) engine.answers[method] = stop('x', 'the disk is gone');
   await open();
@@ -263,5 +288,14 @@ it('marks the certificate that is refused, and forgets one only after asking', a
   expect(table?.textContent?.match(/Another one/g)).toHaveLength(1);
   expect(table?.textContent?.match(/The same/g)).toHaveLength(1);
   expect(button('Look at the certificate… Gate')).toBeDefined();
+  // The one that is not refused is the second row: what needs somebody comes first.
+  const actions = table?.querySelectorAll<HTMLElement>('[aria-label="Row actions"]')[1];
+  act(() => actions?.click());
+  await settle();
+  const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.includes('Forget it…'));
+  act(() => entry?.click());
+  await settle();
   expect(called('certificates.forget')).toEqual([]);
+  await press('Forget it');
+  expect(called('certificates.forget')).toEqual([{ device_id: 'd1', port: 8443 }]);
 });

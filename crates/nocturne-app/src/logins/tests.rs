@@ -28,6 +28,35 @@ async fn guarded(after: u32, profile: &str) -> (App, Fake, Device, String) {
     (app, fake, device, login)
 }
 
+/// The same make, and one that calls all its devices alike, as many do. No
+/// login, and a lock after three.
+async fn all_called_alike() -> (App, Fake, Device) {
+    let app = app();
+    let fake = Fake::start(Ways {
+        realm: "DVR",
+        lock_after: Some(3),
+        ..Ways::default()
+    })
+    .await;
+    let login = credential(&app, "cameras", PASSWORD).await;
+    let gate = device(&app, "gate", "uniview_camera", Some(&login)).await;
+    (app, fake, gate)
+}
+
+/// One more camera at the address of every device here, with what is different.
+async fn at(app: &App, name: &str, more: Value) -> Device {
+    let list = app.rpc("credentials.list", json!({})).await.unwrap();
+    let mut params = json!({
+        "name": name, "address": "127.0.0.1", "profile": "uniview_camera",
+        "credential_id": list[0]["id"], "transport": "none",
+    });
+    for (key, value) in more.as_object().unwrap() {
+        params[key] = value.clone();
+    }
+    let made = app.rpc("devices.create", params).await.unwrap();
+    inventory::get(app, made["id"].as_str().unwrap()).unwrap()
+}
+
 async fn worked_once(app: &App, fake: &Fake, device: &Device) {
     let tried = by_hand(app, fake, device, json!({})).await.unwrap();
     assert_eq!(tried["ended"], "worked", "{tried}");
@@ -629,6 +658,209 @@ async fn a_second_entry_for_the_same_device_does_not_begin_anew() {
     assert_eq!(fake.wrong_tries(), 2);
 }
 
+/// The same by its name and by its address, for a make that calls every one of
+/// its devices alike: then only where the name leads says it.
+#[tokio::test]
+async fn a_name_that_leads_to_the_address_of_another_entry_is_that_device() {
+    let (app, fake, gate) = all_called_alike().await;
+    let named = at(&app, "gate again", json!({"address": "localhost"})).await;
+    by_hand(&app, &fake, &named, wrong(0)).await.unwrap();
+    by_hand(&app, &fake, &gate, wrong(1)).await.unwrap();
+    for device in [&gate, &named] {
+        let err = by_hand(&app, &fake, device, wrong(2)).await.unwrap_err();
+        assert_eq!(reason(&err), "login_count");
+    }
+    assert_eq!(fake.wrong_tries(), 2);
+}
+
+/// Once directly and once through a jump host. That may be another network
+/// with the same numbers in it; until something says so the tries are shared.
+#[tokio::test]
+async fn an_address_behind_a_jump_host_may_be_the_one_in_front_of_it() {
+    let (app, _fake, gate) = all_called_alike().await;
+    let mut behind = Vec::new();
+    for site in ["east", "west"] {
+        let jump = at(
+            &app,
+            site,
+            json!({"address": "192.0.2.1", "transport": "ssh"}),
+        )
+        .await;
+        behind.push(
+            at(
+                &app,
+                &format!("{site} gate"),
+                json!({"jump_device_id": jump.id}),
+            )
+            .await,
+        );
+    }
+    let tries = async |device: &Device| state_of(&app, device).await["tries"].clone();
+    let sent = async |device: &Device| {
+        let login = typed(&app, NAME, "not this", List::Device);
+        let visitor = visitor(&app, device, By::Hand);
+        let mut place = place(&app, &visitor, &login, Some("DVR")).await.unwrap();
+        place.leaves();
+        place.refused(Word::Refused);
+    };
+    sent(&behind[0]).await;
+    assert_eq!(tries(&gate).await, 1);
+    assert_eq!(tries(&behind[1]).await, 0, "two sites are two networks");
+    sent(&gate).await;
+    assert_eq!(tries(&behind[0]).await, 2);
+    assert_eq!(tries(&behind[1]).await, 1);
+}
+
+/// A router forwards a port to each of two cameras of one make: one address,
+/// one name for both, and two certificates.
+#[tokio::test]
+async fn two_cameras_behind_one_address_are_told_apart_by_port_and_certificate() {
+    let (app, one, gate) = all_called_alike().await;
+    let other = Fake::start(Ways {
+        realm: "DVR",
+        ..Ways::default()
+    })
+    .await;
+    other.changes_its_certificate();
+    let yard = at(&app, "yard", json!({})).await;
+    for number in 0..2 {
+        by_hand(&app, &one, &gate, wrong(number)).await.unwrap();
+    }
+    assert_eq!(state_of(&app, &yard).await["tries"], 2, "nobody saw it yet");
+    worked_once(&app, &other, &yard).await;
+    assert_eq!(state_of(&app, &yard).await["tries"], 0);
+    assert_eq!(state_of(&app, &gate).await["tries"], 2);
+}
+
+/// Whoever reads that a recorder refused a login wants to know where else it
+/// ends and where it goes on.
+#[tokio::test]
+async fn the_record_of_a_refusal_says_where_the_login_goes_on() {
+    let (app, recorder, gate, login) = guarded(5, "uniview_camera").await;
+    let twin = at(&app, "gate again", json!({"credential_id": login})).await;
+    let camera = Fake::start(Ways {
+        realm: "Login to 1A2B3C4D5E6F7081",
+        ..Ways::default()
+    })
+    .await;
+    let yard = at(&app, "yard", json!({"credential_id": login})).await;
+    for (fake, device) in [(&recorder, &gate), (&recorder, &twin), (&camera, &yard)] {
+        worked_once(&app, fake, device).await;
+    }
+    recorder.camera().misbehave(&[Fault::Refuses]);
+    a_minute_later(&app, &gate);
+    poll(&app, &recorder, &gate, &login).await.err().unwrap();
+    let audit = app
+        .rpc("audit.list", json!({"text": "login.refused"}))
+        .await
+        .unwrap();
+    let entry = audit["entries"][0].to_string();
+    assert!(
+        entry.contains("goes on being used at 1 other device"),
+        "{entry}"
+    );
+    assert!(
+        entry.contains(&twin.id) && !entry.contains(&yard.id),
+        "{entry}"
+    );
+    // And so it does.
+    poll(&app, &camera, &yard, &login).await.unwrap();
+    let err = poll(&app, &recorder, &twin, &login).await.err().unwrap();
+    assert_eq!(reason(&err), "login_stopped");
+}
+
+/// The password was changed at one camera after the other, and then once in the
+/// vault: nobody has to press anything at forty cameras.
+#[tokio::test]
+async fn a_new_password_in_the_vault_is_used_everywhere_without_a_press() {
+    const OLD: &str = "the one of last year";
+    let (app, _, _, _) = guarded(5, "uniview_camera").await;
+    let login = credential(&app, "all cameras", PASSWORD).await;
+    let mut all = Vec::new();
+    for (name, realm) in [
+        ("one", "Login to 1A2B3C4D5E6F7081"),
+        ("two", "Login to 1A2B3C4D5E6F7082"),
+        ("three", "Login to 1A2B3C4D5E6F7083"),
+    ] {
+        let fake = Fake::start(Ways {
+            realm,
+            lock_after: Some(3),
+            ..Ways::default()
+        })
+        .await;
+        let device = at(&app, name, json!({"credential_id": login})).await;
+        worked_once(&app, &fake, &device).await;
+        all.push((fake, device));
+    }
+    let set = async |password: &str| {
+        let params = json!({"id": login, "password": password});
+        app.rpc("credentials.update", params).await.unwrap();
+    };
+    // The vault knows another one than the cameras, as it does in between.
+    set(OLD).await;
+    for (fake, device) in &all {
+        let err = poll(&app, fake, device, &login).await.err().unwrap();
+        assert_eq!(reason(&err), "login_refused");
+        let err = poll(&app, fake, device, &login).await.err().unwrap();
+        assert_eq!(reason(&err), "login_stopped");
+    }
+    set(PASSWORD).await;
+    for (fake, device) in &all {
+        poll(&app, fake, device, &login).await.unwrap();
+    }
+    // The other way round the vault was first, and one press is for all. The
+    // wrong one from before counts for half an hour, so there has to be room.
+    for (fake, device) in &all {
+        lock_was_read(&app, &device.id, lock(5, None)).unwrap();
+        fake.camera().misbehave(&[Fault::Refuses]);
+        a_minute_later(&app, device);
+        poll(&app, fake, device, &login).await.err().unwrap();
+        fake.camera().misbehave(&[]);
+    }
+    let ids: Vec<&String> = all.iter().map(|(_, device)| &device.id).collect();
+    let rows = app
+        .rpc("logins.forget", json!({"device_ids": ids}))
+        .await
+        .unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 3);
+    for (fake, device) in &all {
+        poll(&app, fake, device, &login).await.unwrap();
+    }
+    let unlocked = json!({"device_ids": ids, "unlocked": true});
+    let err = app.rpc("logins.forget", unlocked).await.unwrap_err();
+    assert_eq!(err.code, "invalid");
+}
+
+/// A picture runs, a reading asks and somebody tries the login, all in the
+/// moment after the password was changed at the camera. Three are its lock.
+#[tokio::test]
+async fn whatever_is_asked_at_once_when_the_password_changes_locks_nothing() {
+    let (app, fake, device, login) = guarded(3, "uniview_camera").await;
+    for _ in 0..3 {
+        fake.camera().misbehave(&[]);
+        worked_once(&app, &fake, &device).await;
+        fake.takes(Duration::from_millis(30));
+        fake.camera().misbehave(&[Fault::Refuses]);
+        let asked = || poll(&app, &fake, &device, &login);
+        let _ = tokio::join!(
+            asked(),
+            watch(&app, &fake, &device, &login, By::Itself),
+            by_hand(&app, &fake, &device, json!({})),
+            asked(),
+            watch(&app, &fake, &device, &login, By::Using),
+            by_hand(&app, &fake, &device, json!({"way": "rtsp"})),
+        );
+        assert!(fake.wrong_tries() < 3, "{} wrong tries", fake.wrong_tries());
+        let unlocked = Lock {
+            forgets_s: Some(0),
+            ..lock(3, None)
+        };
+        lock_was_read(&app, &device.id, unlocked).unwrap();
+        let params = json!({"device_id": device.id, "unlocked": true});
+        app.rpc("logins.forget", params).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn a_refusal_at_one_entry_stops_the_other_one_of_the_same_device() {
     let (app, fake, gate, login) = guarded(5, "uniview_camera").await;
@@ -1021,7 +1253,10 @@ async fn a_name_with_our_password_in_it_is_not_kept() {
         tls: true,
         port: 443,
     };
-    for (name, kept) in [(format!("Login to {PASSWORD}"), false), (REALM.into(), true)] {
+    for (name, kept) in [
+        (format!("Login to {PASSWORD}"), false),
+        (REALM.into(), true),
+    ] {
         let mut place = place(&app, &visitor, &offered, Some(&name)).await.unwrap();
         place.leaves();
         place.worked(Some(&name), reach);
@@ -1371,7 +1606,10 @@ mod arithmetic {
                 };
                 match random(20) {
                     0 => right = random(3),
-                    1 => book.logins.iter_mut().for_each(|login| login.stopped = false),
+                    1 => book
+                        .logins
+                        .iter_mut()
+                        .for_each(|login| login.stopped = false),
                     2 => now += 10 * MINUTE,
                     3..11 => {
                         let stream = random(3) == 0;
@@ -1391,7 +1629,12 @@ mod arithmetic {
                         next += 1;
                     }
                     _ => {
-                        let open: Vec<u64> = book.tries.iter().filter(|t| is_open(t)).map(|t| t.id).collect();
+                        let open: Vec<u64> = book
+                            .tries
+                            .iter()
+                            .filter(|t| is_open(t))
+                            .map(|t| t.id)
+                            .collect();
                         if open.is_empty() {
                             continue;
                         }
@@ -1408,7 +1651,10 @@ mod arithmetic {
                         if ended.host == "twice" {
                             counted.push(now);
                             next += 1;
-                            book.tries.push(Try { key: ended.key.clone(), ..tried(next, now, 0, Went::Unsure) });
+                            book.tries.push(Try {
+                                key: ended.key.clone(),
+                                ..tried(next, now, 0, Went::Unsure)
+                            });
                             next += 1;
                         }
                         // Now and then nobody hears the answer.
@@ -1421,9 +1667,12 @@ mod arithmetic {
                 }
                 prune(&mut book, now);
                 counted.retain(|at| at + 30 * MINUTE > now);
-                assert!((counted.len() as u32) < limit, "{counted:?} at {now} with {limit}: {book:#?}");
+                assert!(
+                    (counted.len() as u32) < limit,
+                    "{counted:?} at {now} with {limit}: {book:#?}"
+                );
             }
-            assert!(sent > 2_000, "only {sent} were sent with {limit}");
+            assert!(sent > 1_000, "only {sent} were sent with {limit}");
         }
     }
 

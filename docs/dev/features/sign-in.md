@@ -68,23 +68,48 @@ a new password is a login nobody has tried.
    the list that are the same device: the same MAC address, or the same name
    for itself where that is one of a single device. At an address that two
    entries share, and nobody knows whether they are one device, tries count for
-   both.
+   both. An address and a name that leads to it are one address, and so are an
+   address and the same one behind a jump host; the same one behind two jump
+   hosts are two. Two cameras to which a router forwards a port each are told
+   apart once each has shown a certificate of its own at a port of its own.
+   Two that share an address and that nothing tells apart (in clear, and called
+   alike) go on sharing their tries: the price is that a wrong login at one
+   holds up a try by hand at the other for half an hour.
 3. **Three tries are assumed** until the device's own number was read from it
    (`logins::lock_was_read`), whatever the manual says, and the last one before
    the lock is never sent. A device that says how many are left is believed. A
    login that works keeps one try for itself: trying another one cannot use it
-   up.
+   up, and a login that worked once and was refused since is such another one.
+   Everything that is on its way counts as if it came back refused, a stream
+   twice (its nonce may be used up), because that is what happens when somebody
+   changes the password at the device in that moment. So under the assumed
+   three the questions to one device go one after the other, whatever its file
+   allows. One exception: a *stop* goes out at once where the login worked
+   within the last minute, because a dome must stop moving.
 4. **How long a try counts**: as long as the device says; else half an hour, or
-   the lock time of the manual where that is longer.
+   the lock time of the manual where that is longer. A lock the device speaks of
+   ends when it says so, or after the time it named, a day at most.
 5. **A refusal ends everything automatic with that login**, on every way in with
    the same accounts. A person goes on by hand, and lifts it with
-   `logins.forget`. What is a refusal: a 401 to a nonce that was never used, the
+   `logins.forget`; until it works again every *no* to it counts. At other
+   devices the same login goes on, and the record of the refusal says at how
+   many. What is a refusal: a 401 to a nonce that was never used, the
    maker's own word for it inside a 200, and a 403 to a login that never worked
    there. A 403 to one that did means that the account may not do that.
 6. **Nobody signs in first but a person.** At an address where nobody signed in
    yet, or where a switch shows another MAC address, or that changed without a
    switch showing the known one there, nothing is signed by itself.
-7. **A clock that is set** moves the tries along: each is as old as it is.
+7. **A clock that is set** moves the tries along: each is as old as it is. That
+   holds while the program runs. At a start only the clock of the computer says
+   how long ago a try was: one that is wrong then by more than half an hour
+   makes it forget too early, and so does a database that was put back from a
+   copy.
+
+**When a password changes.** First at the devices and then once in the vault:
+nobody presses anything, because a new password is a login nobody has tried and
+each device is known already. First in the vault: each device refuses it once
+and it stops there; afterwards one press under Settings → Security ("Use all 40
+again…") is for all of them.
 
 ## RPC — contract
 
@@ -92,7 +117,7 @@ a new password is a login nobody has tried.
 |---|---|---|
 | `logins.state` | `{device_ids?}` | `[LoginState]`, by the name of the device. A device whose type signs in and that has a login is listed before it was tried |
 | `logins.try` | `{device_id, credential_id?, username?, password?, way?, http? = false, port?, path?, this_one? = false}` | `Tried`. One try by hand, at most one question with the login. Without a login the one of the device. A typed one is kept nowhere. `http`: ask over HTTP. `path`: of a stream. `this_one`: whatever is at the address now is this device |
-| `logins.forget` | `{device_id, unlocked? = false}` | `[LoginState]` of the device. Signed in to by itself again; **the count stays**. `unlocked`: somebody unlocked it at the device, and the count begins anew. `conflict` where the count ends by itself |
+| `logins.forget` | `{device_id, unlocked? = false}` or `{device_ids}` | `[LoginState]` of the devices. Signed in to by itself again; **the count stays**. `unlocked`, of one device: somebody unlocked it there, and the count begins anew. `conflict` where the count ends by itself. Several: all or none |
 | `logins.allow` | `{device_id, basic}` | `[LoginState]` of the device |
 | `certificates.list` | `{device_ids?}` | `[{device_id, port, sha256, subject, until, first_seen}]` |
 | `certificates.refused` | `{}` | `[{device_id, port, known, presented: {sha256, subject, issuer, until}, since, at}]`, the newest first. Not kept across a restart |
@@ -120,6 +145,9 @@ Times are milliseconds. What nobody knows is `null`, and never 0.
 
 **Audit.** `login.try`, `login.refused`, `login.forget`, `login.allow`,
 `certificate.trust`, `certificate.forget`, `connect.certificate_changed`.
+`login.refused` holds the other entries of the same device, where the login
+stopped as well (`same_device`), and the number of other devices at which it goes
+on (`goes_on_at`).
 
 **Errors** carry `details.reason`, and a screen goes by that:
 
@@ -131,8 +159,10 @@ Times are milliseconds. What nobody knows is `null`, and never 0.
 | `login_refused` | refused just now; `word` says how | another login |
 | `first_sign_in` | nobody signed in here yet | `logins.try` |
 | `other_device` | something else may have the address | `logins.try {this_one: true}` |
-| `certificate` | it shows another certificate at `port`. Every way in is closed then, those in clear as well | `certificates.trust` |
-| `no_https` | nobody answers over HTTPS | `logins.try {http: true}` |
+| `login_busy` | another try has no answer yet, and both could be the lock. Nothing was sent | try again |
+| `certificate` | it shows another certificate at `port`. Every way in is closed then, those in clear and ports nobody has seen before as well | `certificates.trust` |
+| `no_https` | nobody answers over HTTPS, or only in TLS that is too old to be spoken here; `message` says which | `logins.try {http: true}` |
+| `old_tls` | the same device, asked by the program: TLS 1.0 or 1.1, or ciphers of that time | `logins.try {http: true}` |
 | `only_basic` | it takes the password itself only | `logins.allow` |
 | `needs_login` | it asks for a login, and there is none | |
 | `not_allowed` | a stream: the login is right, the account may not see it | |
@@ -145,6 +175,14 @@ who uses it. A feature that uses credentials in documents of its own registers
 with `credentials::Users`.
 
 **The assistant** reaches none of these methods (`tools/boundary.rs`).
+
+## Beside the command line
+
+A device whose type is that of a camera or a recorder is refused the command line
+(`connect::cli`), so it is signed in to through this door and no other. One of an
+unknown type is tried with SSH or Telnet, which are not in this count: that it is
+looked at from outside before comes with the piece that tells what a device is
+(`../spec-identify.md`, `connect::contact::before_signing_in`).
 
 ## The change key
 

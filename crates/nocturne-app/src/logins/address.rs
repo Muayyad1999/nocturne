@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
+use std::time::Duration;
 
 use nocturne_drivers::model::ArpEntry;
 use nocturne_drivers::model::Kind;
@@ -25,6 +26,8 @@ use crate::{collect, inventory};
 
 /// A table older than this says nothing about who has an address now.
 const TABLE_GOOD_FOR: i64 = 24 * 60 * 60_000;
+/// A name server that does not answer holds up a sign-in for no longer.
+const LOOKED_UP_WITHIN: Duration = Duration::from_secs(3);
 
 /// How a device is reached: inside TLS or in clear, and at which port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +51,8 @@ pub(super) struct Known {
     /// How it was reached. One that answered over HTTPS is never asked over
     /// HTTP because something else answers there today.
     pub reached: BTreeMap<Way, Reach>,
+    /// Where its name led the last time, where its address is a name.
+    pub leads_to: Option<String>,
     /// A person's yes to sending this device the password itself.
     pub basic: Option<i64>,
 }
@@ -147,6 +152,50 @@ pub(super) fn host(device: &Device) -> String {
         device.jump_device_id.as_deref().unwrap_or_default(),
         canonical_host(&device.address)
     )
+}
+
+/// The address a name leads to now, in the same form: the same camera stands in
+/// the list by its name and by its address as well. `None` where there is no
+/// name, or where it is looked up by somebody else, the jump host or the lab.
+pub(super) async fn leads_to(device: &Device) -> Option<String> {
+    let name = canonical_host(&device.address);
+    if device.network().is_some()
+        || device.jump_device_id.is_some()
+        || name.trim_matches(['[', ']']).parse::<IpAddr>().is_ok()
+    {
+        return None;
+    }
+    let found = tokio::net::lookup_host((name.as_str(), 0));
+    let found = tokio::time::timeout(LOOKED_UP_WITHIN, found).await;
+    // Of several the same one each time, whatever order they come in.
+    let ip = found.ok()?.ok()?.map(|found| found.ip()).min()?;
+    Some(format!("||{ip}"))
+}
+
+/// Whether a wrong try at the one may have been one at the other. The address
+/// behind a jump host is another network in most cases, and the same one where
+/// somebody wrote a camera down twice: as long as nothing tells the two apart
+/// it is taken for one. Behind two jump hosts there are two sites.
+fn one_place(one: &str, other: &str) -> bool {
+    let parts = |host: &str| {
+        let mut parts = host.splitn(3, '|').map(str::to_string);
+        (parts.next(), parts.next(), parts.next())
+    };
+    let ((net, jump, host), (other_net, other_jump, other_host)) = (parts(one), parts(other));
+    let direct = |jump: &Option<String>| jump.as_deref() == Some("");
+    net == other_net
+        && host == other_host
+        && (jump == other_jump || direct(&jump) || direct(&other_jump))
+}
+
+/// Whether a try that went to this place counts for the device, as far as the
+/// place alone can say.
+pub(super) fn is_at(device: &Device, known: &Known, place: &str) -> bool {
+    one_place(place, &host(device))
+        || known
+            .leads_to
+            .as_deref()
+            .is_some_and(|there| one_place(place, there))
 }
 
 /// Which MAC address every switch and router last showed for each address. A

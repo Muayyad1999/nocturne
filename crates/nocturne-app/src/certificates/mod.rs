@@ -26,6 +26,7 @@ use crate::app::{App, AppBuilder, NoParams, Router};
 use crate::error::{AppError, AppResult};
 use crate::inventory;
 use crate::model::Device;
+use crate::store::Store;
 use crate::util::now_ms;
 
 #[cfg(test)]
@@ -263,6 +264,18 @@ fn changed(app: &App, device_id: &str, port: u16) {
 /// The certificate that is trusted for a device and port.
 pub(crate) fn known(app: &App, device_id: &str, port: u16) -> AppResult<Option<Trusted>> {
     app.store().get(CERTIFICATES, &id(device_id, port))
+}
+
+/// Whether the certificates say that two entries of the list, at one address,
+/// are two devices: each is known by others, at other ports, as two cameras
+/// are to which a router forwards a port each. At the same port another
+/// certificate may be the next one of the same device.
+pub(crate) fn of_two_devices(store: &Store, one: &str, other: &str) -> bool {
+    let all: Vec<Trusted> = store.list(CERTIFICATES).unwrap_or_default();
+    let of = |id: &str| -> Vec<&Trusted> { all.iter().filter(|c| c.device_id == id).collect() };
+    let (one, other) = (of(one), of(other));
+    let differ = |a: &Trusted, b: &Trusted| a.port != b.port && a.sha256 != b.sha256;
+    !one.is_empty() && !other.is_empty() && one.iter().all(|a| other.iter().all(|b| differ(a, b)))
 }
 
 /// Everything of a device that is removed from the inventory.

@@ -29,6 +29,7 @@ import { StatusPill } from '@/design/StatusPill';
 import { Table, type TableColumn } from '@/design/Table';
 import { TimeAgo } from '@/design/TimeAgo';
 import { toast } from '@/design/Toast';
+import { plural } from '@/lib/format';
 import { formatDate } from '@/lib/time';
 import { Group } from '../parts';
 import styles from '../Settings.module.css';
@@ -89,6 +90,26 @@ function LoginsAndCertificates() {
       { device_id: login.device_id },
       { onSuccess: () => toast.success(`Nocturne signs in to ${nameOf(login.device_id)} by itself again`) },
     );
+
+  const stopped = useMemo(
+    () => [...new Set((logins.data ?? []).filter((login) => login.stopped).map((login) => login.device_id))],
+    [logins.data],
+  );
+  /** One password was changed on forty cameras, and that is one decision. */
+  const onAllAgain = async () => {
+    const devices = plural(stopped.length, 'device');
+    const confirmed = await confirm({
+      title: `Use the logins at ${devices} again?`,
+      description:
+        'Do this when the passwords are right again. Where one is still wrong it costs one more wrong try, never the last before the lock, and then it stops there again.',
+      confirmLabel: 'Use them again',
+    });
+    if (!confirmed) return;
+    again.mutate(
+      { device_ids: stopped },
+      { onSuccess: () => toast.success(`Nocturne signs in to ${devices} by itself again`) },
+    );
+  };
 
   const onForget = async (certificate: Certificate) => {
     const name = nameOf(certificate.device_id);
@@ -249,9 +270,16 @@ function LoginsAndCertificates() {
         title="Logins at cameras and recorders"
         description="These devices lock an account after a few wrong tries. Nocturne counts its own, stops after the first refusal, and never uses the last one before the lock."
         actions={
-          <Button icon={LogIn} onClick={() => setAt({ device_id: null })}>
-            Try a login…
-          </Button>
+          <>
+            {stopped.length > 1 && (
+              <Button icon={RotateCcw} loading={again.isPending} onClick={() => void onAllAgain()}>
+                {`Use all ${stopped.length} again…`}
+              </Button>
+            )}
+            <Button icon={LogIn} onClick={() => setAt({ device_id: null })}>
+              Try a login…
+            </Button>
+          </>
         }
       >
         <Table

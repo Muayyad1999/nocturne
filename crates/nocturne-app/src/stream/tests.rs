@@ -85,7 +85,12 @@ async fn no_more_questions_at_once_than_its_file_allows() {
     for said in futures::future::join_all(all()).await {
         said.unwrap();
     }
-    assert_eq!(at_once(&fake.heard()[before..]), 1);
+    // What is asked without a login costs nothing and waits for nothing.
+    let signed = |from: usize| -> Vec<Heard> {
+        let heard = fake.heard().split_off(from);
+        heard.into_iter().filter(|one| one.signed).collect()
+    };
+    assert_eq!(at_once(&signed(before)), 1);
 
     let lock = logins::Lock {
         enabled: true,
@@ -99,7 +104,7 @@ async fn no_more_questions_at_once_than_its_file_allows() {
     for said in futures::future::join_all(all()).await {
         said.unwrap();
     }
-    assert_eq!(at_once(&fake.heard()[before..]), 2);
+    assert_eq!(at_once(&signed(before)), 2);
 }
 
 #[tokio::test]
@@ -262,6 +267,40 @@ async fn https_never_falls_back_to_http_by_itself() {
         .await
         .unwrap();
     assert_eq!(again["reached"], tried["reached"]);
+}
+
+/// A camera of ten years ago is not broken, and what HTTP means instead is said
+/// before anybody presses the button.
+#[tokio::test]
+async fn a_device_with_tls_of_its_time_is_not_called_broken() {
+    use tokio::io::AsyncWriteExt;
+    let app = app();
+    let login = credential(&app, "cameras", PASSWORD).await;
+    let device = device(&app, "gate", "uniview_camera", Some(&login)).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let old = tokio::spawn(async move {
+        loop {
+            let (mut io, _) = listener.accept().await.unwrap();
+            // "Not this version of the protocol."
+            io.write_all(&[21, 3, 1, 0, 2, 2, 70]).await.unwrap();
+            // Until the other side has read it and goes.
+            let _ = tokio::io::copy(&mut io, &mut tokio::io::sink()).await;
+        }
+    });
+    let params = json!({"device_id": device.id, "port": port});
+    let err = app.rpc("logins.try", params).await.unwrap_err();
+    old.abort();
+    assert_eq!((err.code, reason(&err)), ("tls", "no_https"));
+    assert_eq!(
+        err.message,
+        format!(
+            "`gate` answers over HTTPS on port {port}, and only with encryption that is too old: \
+             TLS 1.0 or 1.1, or ciphers of that time, which can be broken and which Nocturne does not speak. \
+             Nothing is wrong with the device; newer firmware often brings newer TLS. Nothing was sent. \
+             It can be asked over HTTP instead: the password stays hidden there, and everything else can be read on the way"
+        )
+    );
 }
 
 /// The one that was reached over HTTPS is not asked in clear because its

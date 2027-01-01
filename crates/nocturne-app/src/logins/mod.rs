@@ -58,7 +58,7 @@ use crate::model::{Credential, Device};
 use crate::store::Store;
 use crate::stream::Lane;
 use crate::util::now_ms;
-use crate::{credentials, inventory, profiles};
+use crate::{certificates, credentials, inventory, profiles};
 
 const LOGINS: &str = "logins";
 /// A try whose answer decides about another one is not waited for longer: the
@@ -227,15 +227,14 @@ impl Ledger {
     /// list count for it at the same address, and nobody could end those in any
     /// other way. Those of an entry that is there may be another device's.
     fn unlocked_at(&self, app: &App, device: &Device) -> AppResult<()> {
-        let host = address::host(device);
-        let ended = |t: &Try| t.host == host && !book::is_open(t);
+        let known = self.book(&device.id).known;
+        let ended = |t: &Try| address::is_at(device, &known, &t.host) && !book::is_open(t);
         let those: Vec<String> = {
             let books = self.books.lock();
-            let empty = Book::default();
-            let marks = Marks::of(&books.get(&device.id).unwrap_or(&empty).known);
-            let theirs = books.values().filter(|book| {
-                marks.same(&book.known).is_none() && book.tries.iter().any(ended)
-            });
+            let marks = Marks::of(&known);
+            let theirs = books
+                .values()
+                .filter(|book| marks.same(&book.known).is_none() && book.tries.iter().any(ended));
             theirs.map(|book| book.device_id.clone()).collect()
         };
         for id in those {
@@ -266,11 +265,12 @@ impl Ledger {
     ) -> T {
         let books = self.books.lock();
         let empty = Book::default();
-        look(&view(&books, &empty, device, manual, now))
+        look(&view(&self.store, &books, &empty, device, manual, now))
     }
 }
 
 fn view<'b>(
+    store: &Store,
     books: &'b HashMap<String, Book>,
     empty: &'b Book,
     device: &Device,
@@ -278,7 +278,7 @@ fn view<'b>(
     now: i64,
 ) -> View<'b> {
     let own = books.get(&device.id).unwrap_or(empty);
-    let host = address::host(device);
+    let here = |t: &&Try| address::is_at(device, &own.known, &t.host);
     let (mut copies, mut others) = (Vec::new(), Vec::new());
     let marks = Marks::of(&own.known);
     for book in books.values().filter(|book| book.device_id != device.id) {
@@ -287,7 +287,16 @@ fn view<'b>(
             // At one address, and nothing says that they are two: the count
             // goes by the address. A device that was removed and added again
             // is found like this, and its count with it.
-            None => others.extend(book.tries.iter().filter(|t| t.host == host)),
+            None => {
+                let mut theirs = book.tries.iter().filter(here).peekable();
+                // Two ports forwarded to two cameras. Looked at last: it is a
+                // question to the database.
+                if theirs.peek().is_some()
+                    && !certificates::of_two_devices(store, &device.id, &book.device_id)
+                {
+                    others.extend(theirs);
+                }
+            }
             Some(false) => {}
         }
     }
@@ -487,7 +496,8 @@ pub(crate) async fn place(
         Lane::Stream => Turn::Stream,
         Lane::Now => Turn::Now,
     };
-    let host = address::host(device);
+    let leads_to = address::leads_to(device).await;
+    let host = leads_to.clone().unwrap_or_else(|| address::host(device));
     let started = tokio::time::Instant::now();
     loop {
         let settled = ledger.settled.notified();
@@ -504,14 +514,20 @@ pub(crate) async fn place(
                 device_id: device.id.clone(),
                 ..Book::default()
             });
+            if leads_to.is_some() {
+                own.known.leads_to.clone_from(&leads_to);
+            }
             if let Some(realm) = offered.harmless(realm) {
                 own.known.asked_by(visitor.way, realm);
             }
-            let answer =
-                view(&books, &empty, device, manual, now).ask(&offered.key, visitor.by, turn);
+            let answer = view(&ledger.store, &books, &empty, device, manual, now).ask(
+                &offered.key,
+                visitor.by,
+                turn,
+            );
             if answer == Answer::Go {
                 let own = books.get(&device.id).unwrap_or(&empty);
-                let seen = view(&books, &empty, device, manual, now);
+                let seen = view(&ledger.store, &books, &empty, device, manual, now);
                 let (good, has_two) = (seen.is_good(&offered.key), seen.has_two());
                 let mut book = own.clone();
                 let id = book.tries.iter().map(|t| t.id + 1).max().unwrap_or(1);
@@ -536,6 +552,7 @@ pub(crate) async fn place(
                     app: app.clone(),
                     device: device.clone(),
                     offered: offered.clone(),
+                    host,
                     way: visitor.way,
                     by: visitor.by,
                     this_one: visitor.this_one,
@@ -576,6 +593,8 @@ pub(crate) struct Place {
     app: App,
     device: Device,
     offered: Offered,
+    /// As the tries have it.
+    host: String,
     way: Way,
     by: By,
     this_one: bool,
@@ -605,7 +624,7 @@ impl Place {
     /// It answered 401 so many times more than once to this one try, and may
     /// have counted each.
     pub fn and_more(&self, times: u32) {
-        let (id, key, host) = (self.id, self.offered.key.clone(), address::host(&self.device));
+        let (id, key, host) = (self.id, self.offered.key.clone(), self.host.clone());
         let now = self.now();
         let ledger = self.app.state::<Ledger>();
         let written = ledger.write(&self.device.id, false, |book| {
@@ -743,15 +762,7 @@ impl Place {
         // A person who tries a login is told at once and writes an entry of
         // their own.
         if stopped && self.by != By::Hand {
-            self.app.audit(
-                "login.refused",
-                Some(&self.device.id),
-                format!(
-                    "`{}` refused the login; nothing signs in with it by itself until somebody says so",
-                    self.device.name
-                ),
-                json!({"credential_id": self.offered.key.credential_id, "list": self.offered.key.list, "word": word}),
-            );
+            write_down(&self.app, &self.device, &self.offered.key, word);
         }
     }
 }
@@ -775,10 +786,48 @@ impl Drop for Place {
     }
 }
 
+/// A login was stopped at a device. One login is often that of a recorder and
+/// of all its cameras, and whoever reads this wants to know where else it ends
+/// and where it goes on.
+fn write_down(app: &App, device: &Device, key: &Key, word: Word) {
+    let ledger = app.state::<Ledger>();
+    let make = make_of(app, device);
+    let also: Vec<String> = ledger.view(device, manual(make.as_deref()), ledger.now(), |view| {
+        view.copies.iter().map(|b| b.device_id.clone()).collect()
+    });
+    let goes_on = match &key.credential_id {
+        Some(_) => {
+            let books = ledger.books.lock();
+            let elsewhere = books
+                .values()
+                .filter(|book| book.device_id != device.id && !also.contains(&book.device_id))
+                .filter(|book| book.login(key).is_some_and(|login| !login.stopped));
+            elsewhere.count()
+        }
+        None => 0,
+    };
+    let and = match goes_on {
+        0 => String::new(),
+        1 => ". It goes on being used at 1 other device".to_string(),
+        n => format!(". It goes on being used at {n} other devices"),
+    };
+    app.audit(
+        "login.refused",
+        Some(&device.id),
+        format!(
+            "`{}` refused the login; nothing signs in there with it by itself until somebody says so{and}",
+            device.name
+        ),
+        json!({
+            "credential_id": key.credential_id, "list": key.list, "word": word,
+            "same_device": also, "goes_on_at": goes_on,
+        }),
+    );
+}
+
 /// What was not known of this login is known now: it was no broken line and no
 /// clock, the device refuses it. The tries that were made to find out are in
-/// the count already. Only a person's try ends here so far, and that writes its
-/// own entry into the audit.
+/// the count already.
 pub(crate) fn refused_after_all(app: &App, device: &Device, offered: &Offered) -> AppResult<()> {
     let ledger = app.state::<Ledger>();
     let word = Word::RefusedOrLocked;
@@ -797,6 +846,7 @@ pub(crate) fn refused_after_all(app: &App, device: &Device, offered: &Offered) -
     })?;
     ledger.settled.notify_waiters();
     changed(app, &device.id, offered.key.list, word);
+    write_down(app, device, &offered.key, word);
     Ok(())
 }
 
@@ -812,9 +862,19 @@ pub(crate) fn told(
     let ledger = app.state::<Ledger>();
     let device = &visitor.device;
     let now = ledger.now();
-    let usual = ledger.view(device, manual(visitor.make.as_deref()), now, |view| {
-        view.lock_lasts()
+    let manual = manual(visitor.make.as_deref());
+    let (usual, copies): (i64, Vec<String>) = ledger.view(device, manual, now, |view| {
+        let locked = view.copies.iter().filter(|b| b.locked_until.is_some());
+        (
+            view.lock_lasts(),
+            locked.map(|b| b.device_id.clone()).collect(),
+        )
     });
+    if locked == Some(false) {
+        for id in copies {
+            ledger.write(&id, false, |book| book.locked_until = None)?;
+        }
+    }
     let lasts = for_s.filter(|seconds| *seconds > 0);
     let lasts = lasts.map_or(usual, |seconds| i64::from(seconds) * 1000);
     ledger.write(&device.id, false, |book| {

@@ -181,17 +181,28 @@ pub(crate) async fn dial(
     let (io, certificate) = tokio::time::timeout(patience, tls::handshake(io, &device.address))
         .await
         .map_err(|_| late())?
-        .map_err(|why| {
-            AppError::new(
-                "tls",
-                format!(
-                    "`{}` does not answer over HTTPS on port {port}: {why}",
-                    device.name
-                ),
-            )
-        })?;
+        .map_err(|why| no_tls(device, port, why))?;
     certificates::judge(app, device, port, &certificate)?;
     Ok(ByteStream { io, turn: None })
+}
+
+fn no_tls(device: &Device, port: u16, why: tls::NoTls) -> AppError {
+    let name = &device.name;
+    match why {
+        tls::NoTls::TooOld => AppError::new(
+            "tls",
+            format!(
+                "`{name}` answers over HTTPS on port {port}, and only with encryption that is too old: \
+                 TLS 1.0 or 1.1, or ciphers of that time, which can be broken and which Nocturne does not speak. \
+                 Nothing is wrong with the device; newer firmware often brings newer TLS"
+            ),
+        )
+        .with_details(json!({"reason": "old_tls", "device_id": device.id, "port": port})),
+        tls::NoTls::Other(why) => AppError::new(
+            "tls",
+            format!("`{name}` does not answer over HTTPS on port {port}: {why}"),
+        ),
+    }
 }
 
 /// Closes what is open and rests. What a login did there stays in the ledger:

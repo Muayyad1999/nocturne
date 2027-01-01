@@ -142,30 +142,56 @@ fn config() -> Arc<ClientConfig> {
         .clone()
 }
 
+/// Why there is no encrypted connection.
+#[derive(Debug)]
+pub(super) enum NoTls {
+    /// It speaks TLS, and none that is spoken here: 1.0 and 1.1, and ciphers
+    /// that are as old, were given up everywhere. Cameras of ten years ago
+    /// know nothing else, and nothing is wrong with them.
+    TooOld,
+    Other(String),
+}
+
+impl NoTls {
+    fn of(err: &std::io::Error) -> NoTls {
+        use rustls::AlertDescription as Alert;
+        let inner = err.get_ref().and_then(|inner| inner.downcast_ref());
+        match inner {
+            // Words for "nothing of what you offered".
+            Some(
+                rustls::Error::PeerIncompatible(_)
+                | rustls::Error::AlertReceived(
+                    Alert::ProtocolVersion | Alert::HandshakeFailure | Alert::InsufficientSecurity,
+                ),
+            ) => NoTls::TooOld,
+            Some(rustls::Error::InvalidMessage(_)) => {
+                NoTls::Other("what answers there speaks no TLS".into())
+            }
+            _ => NoTls::Other(err.to_string()),
+        }
+    }
+}
+
+impl From<&str> for NoTls {
+    fn from(why: &str) -> NoTls {
+        NoTls::Other(why.into())
+    }
+}
+
 /// Shakes hands and gives what the device showed. Nothing else was sent.
 pub(super) async fn handshake(
     io: Box<dyn Pipe>,
     host: &str,
-) -> Result<(Box<dyn Pipe>, Presented), String> {
+) -> Result<(Box<dyn Pipe>, Presented), NoTls> {
     let host = canonical_host(host);
     let name = match host.trim_matches(['[', ']']).parse::<IpAddr>() {
         Ok(ip) => ServerName::IpAddress(ip.into()),
-        Err(_) => ServerName::try_from(host).map_err(|_| "its address is no name".to_string())?,
+        Err(_) => ServerName::try_from(host).map_err(|_| "its address is no name")?,
     };
     let stream = TlsConnector::from(config())
         .connect(name, io)
         .await
-        .map_err(|err| {
-            let not_tls = err
-                .get_ref()
-                .and_then(|inner| inner.downcast_ref::<rustls::Error>())
-                .is_some_and(|inner| matches!(inner, rustls::Error::InvalidMessage(_)));
-            if not_tls {
-                "what answers there speaks no TLS".to_string()
-            } else {
-                err.to_string()
-            }
-        })?;
+        .map_err(|err| NoTls::of(&err))?;
     let certificate = stream
         .get_ref()
         .1
@@ -196,7 +222,26 @@ mod tests {
             .await
             .unwrap();
         let why = handshake(Box::new(ours), "192.0.2.7").await.err().unwrap();
-        assert_eq!(why, "what answers there speaks no TLS");
+        assert!(
+            matches!(&why, NoTls::Other(why) if why == "what answers there speaks no TLS"),
+            "{why:?}"
+        );
+    }
+
+    /// Word for word what such devices send: an answer in TLS 1.0, which has a
+    /// cipher of its time in it, and the two alerts others say it with.
+    #[tokio::test]
+    async fn a_device_that_speaks_old_tls_only_is_told_from_a_broken_one() {
+        use tokio::io::AsyncWriteExt;
+        let hello = [&[2, 0, 0, 38, 3, 1][..], &[7; 32], &[0, 0, 0x2f, 0]].concat();
+        let hello = [&[22, 3, 1, 0, 42][..], &hello].concat();
+        let alerts = [[21, 3, 1, 0, 2, 2, 70], [21, 3, 1, 0, 2, 2, 40]];
+        for says in [&hello[..], &alerts[0], &alerts[1]] {
+            let (ours, mut theirs) = tokio::io::duplex(4096);
+            theirs.write_all(says).await.unwrap();
+            let why = handshake(Box::new(ours), "192.0.2.7").await.err().unwrap();
+            assert!(matches!(why, NoTls::TooOld), "{says:?}: {why:?}");
+        }
     }
 
     /// The first field of these bytes, all of it, and what comes after.
@@ -254,7 +299,7 @@ mod tests {
         certificate: Vec<u8>,
         key: &KeyPair,
         speaks: &'static SupportedProtocolVersion,
-    ) -> Result<Presented, String> {
+    ) -> Result<Presented, NoTls> {
         let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(key.serialize_der()));
         let provider = ring::default_provider();
         let key = provider.key_provider.load_private_key(key).unwrap();
@@ -292,7 +337,10 @@ mod tests {
         let copy = of_version_1(&device);
         for speaks in [&version::TLS12, &version::TLS13] {
             let why = shake(copy.clone(), &other, speaks).await.unwrap_err();
-            assert!(why.contains("does not have the key"), "{why}");
+            assert!(
+                matches!(&why, NoTls::Other(why) if why.contains("does not have the key")),
+                "{why:?}"
+            );
         }
     }
 

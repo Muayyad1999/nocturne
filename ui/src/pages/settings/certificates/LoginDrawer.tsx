@@ -260,6 +260,8 @@ function TryIt({ device, credentials, first, state }: TryItProps) {
   const allowAndGo = (also: Partial<LoginTryParams>) =>
     allow.mutate({ device_id: device.id, basic: true }, { onSuccess: () => go(also) });
 
+  // At 443 nothing speaks HTTP in clear: whoever typed it meant HTTPS.
+  const clearPort = portNumber === 443 ? undefined : portNumber;
   const blocked = state !== undefined && !state.may_try;
 
   return (
@@ -358,9 +360,9 @@ function TryIt({ device, credentials, first, state }: TryItProps) {
           <Stopped
             error={attempt.error}
             device={device}
-            port={portNumber}
+            port={clearPort}
             // What was agreed to for this try holds for the next step of it too.
-            onHttp={() => go({ ...agreed(attempt.variables), http: true })}
+            onHttp={() => go({ ...agreed(attempt.variables), http: true, port: clearPort })}
             onThisOne={() => go({ ...agreed(attempt.variables), this_one: true })}
             onBasic={() => allowAndGo(agreed(attempt.variables))}
           />

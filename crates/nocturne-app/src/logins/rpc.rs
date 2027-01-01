@@ -170,17 +170,54 @@ struct StateParams {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ForgetManyParams {
+    device_id: Option<String>,
+    /// Several at once: one password was changed on forty cameras.
+    device_ids: Option<Vec<String>>,
+    #[serde(default)]
+    unlocked: bool,
+}
+
+/// [`forget`] for each of them. Whoever unlocked devices went to each, so that
+/// is said of one at a time.
+fn forget_many(app: &App, params: ForgetManyParams) -> AppResult<Vec<LoginState>> {
+    let ids = match (params.device_id, params.device_ids) {
+        (Some(device_id), None) => vec![device_id],
+        (None, Some(ids)) if !params.unlocked => ids,
+        _ => {
+            return Err(AppError::invalid(
+                "either one device, or several that were not unlocked",
+            ));
+        }
+    };
+    // All of them or none: half of a list is hard to go on from.
+    for id in &ids {
+        inventory::get(app, id)?;
+    }
+    let unlocked = params.unlocked;
+    for device_id in &ids {
+        let device_id = device_id.clone();
+        forget(
+            app,
+            &ForgetParams {
+                device_id,
+                unlocked,
+            },
+        )?;
+    }
+    state(app, Some(&ids))
+}
+
 struct ForgetParams {
     device_id: String,
     /// Somebody unlocked it at the device itself.
-    #[serde(default)]
     unlocked: bool,
 }
 
 /// Lets the program sign in by itself again. What the device counts it goes on
 /// counting, so the count stays as well; only a person who was at the device
 /// can say that it begins anew there.
-fn forget(app: &App, params: &ForgetParams) -> AppResult<Vec<LoginState>> {
+fn forget(app: &App, params: &ForgetParams) -> AppResult<()> {
     let device = inventory::get(app, &params.device_id)?;
     let ledger = app.state::<Ledger>();
     let make = make_of(app, &device);
@@ -240,7 +277,7 @@ fn forget(app: &App, params: &ForgetParams) -> AppResult<Vec<LoginState>> {
         },
         json!({"unlocked": params.unlocked}),
     );
-    of_device(app, &device.id)
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -590,7 +627,9 @@ fn over_http(device: &Device, reach: Reach, err: AppError) -> AppError {
         err.code,
         "refused" | "unreachable" | "connect_timeout" | "timeout" | "tls" | "io" | "closed"
     );
-    if !reach.tls || !nobody || err.details.is_some() {
+    let reason = err.details.as_ref().map(|details| &details["reason"]);
+    let too_old = reason.is_some_and(|reason| reason == "old_tls");
+    if !reach.tls || !nobody || (err.details.is_some() && !too_old) {
         return err;
     }
     let why = if err.code == "tls" {
@@ -601,10 +640,16 @@ fn over_http(device: &Device, reach: Reach, err: AppError) -> AppError {
             device.name, reach.port, err.message
         )
     };
+    // What HTTP means is said in both, before anybody presses the button.
+    let instead = if too_old {
+        "It can be asked over HTTP instead"
+    } else {
+        "If it only speaks HTTP, say so"
+    };
     AppError::new(
         err.code,
         format!(
-            "{why}. Nothing was sent. If it only speaks HTTP, say so: the password stays hidden there, and everything else can be read on the way"
+            "{why}. Nothing was sent. {instead}: the password stays hidden there, and everything else can be read on the way"
         ),
     )
     .with_details(json!({"reason": "no_https", "device_id": device.id, "port": reach.port}))
@@ -616,7 +661,7 @@ pub(super) fn register(router: &mut Router) {
     });
     router.add(
         "logins.forget",
-        |app: App, params: ForgetParams| async move { forget(&app, &params) },
+        |app: App, params: ForgetManyParams| async move { forget_many(&app, params) },
     );
     router.add("logins.allow", |app: App, params: AllowParams| async move {
         allow(&app, &params)
