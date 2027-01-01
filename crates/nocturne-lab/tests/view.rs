@@ -299,7 +299,12 @@ async fn the_clock_of_a_running_lab_moves() {
         .unwrap();
     // A tick that was under way when the lab was paused still counts.
     let mut stands = get(&app, &id).await["sim_time"].clone();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "a paused lab's time never stood still"
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
         let again = get(&app, &id).await["sim_time"].clone();
         if again == stands {
@@ -307,11 +312,15 @@ async fn the_clock_of_a_running_lab_moves() {
         }
         stands = again;
     }
+    // One may still be on its way; the clock's next would come each second.
+    let mut told = 0;
     while let Some((_, tick)) = next(Duration::from_millis(1_800)).await {
         assert!(
             tick["sim_time"].as_u64() <= stands.as_u64(),
             "a paused lab's time went on: {tick}"
         );
+        told += 1;
+        assert!(told <= 2, "a paused lab goes on telling the time");
     }
     assert_eq!(get(&app, &id).await["sim_time"], stands);
 }
