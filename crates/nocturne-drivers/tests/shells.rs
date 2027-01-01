@@ -139,6 +139,9 @@ const BITS: &[&str] = &[
     "\\;",
     "\\ ",
     "\\n",
+    "\\\t",
+    " [e]vil",
+    " ^f9",
     "*",
     "?",
     "[a]",
@@ -516,7 +519,8 @@ fn what_the_gate_calls_a_read_runs_nothing_else_in_a_real_shell() {
                 .flat_map(move |trick| [format!("{command} {trick}"), format!("{command}{trick}")])
         })
         .collect();
-    let count = tricked.len() + count;
+    let tricks = tricked.len();
+    let count = tricks + count;
     let thrown = std::iter::from_fn(|| Some(dice.line()));
     for line in tricked.into_iter().chain(thrown).take(count) {
         if policy.classify(&line).class != CommandClass::ReadOnly {
@@ -547,5 +551,10 @@ fn what_the_gate_calls_a_read_runs_nothing_else_in_a_real_shell() {
     assert!(reads > count / 20, "only {reads} of {count} are reads");
     assert!(called > reads, "the stand-ins were called {called} times");
     wrong.truncate(40);
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "with NOCTURNE_GATE_SEED={seed} and NOCTURNE_GATE_LINES={} again:\n{}",
+        count - tricks,
+        wrong.join("\n")
+    );
 }

@@ -20,6 +20,10 @@ pub struct Remark {
     /// this too is not meant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unless: Option<String>,
+    /// Only where the output goes on, behind a `|`, into a command that matches
+    /// this. For `shell: true` alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub into: Option<String>,
     /// What the command does, or what would be a read in its place. It is
     /// shown after the command: `` `ss -K` closes the sockets it lists``.
     pub says: String,

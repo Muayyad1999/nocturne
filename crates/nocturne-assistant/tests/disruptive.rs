@@ -94,6 +94,79 @@ async fn the_assistants_device_tool_refuses_a_survey_with_the_survey_words() {
     assert!(!audit.to_string().contains("assistant.exec"), "{audit}");
 }
 
+/// The change engine refuses a restart as well: a model sent there would come
+/// back with the same refusal.
+#[tokio::test]
+async fn a_dangerous_command_is_refused_without_the_advice_to_propose_a_change() {
+    let harness = a_switch_and_a_radio().await;
+    harness.script(vec![
+        Step::tool(
+            "run_commands",
+            json!({"devices": ["SW1"], "commands": ["reload in 5"]}),
+        ),
+        Step::text("I can't restart it."),
+    ]);
+    harness.send("restart it").await;
+    let results = harness.results_sent_to_model();
+    let (said, failed) = &results[0];
+    assert!(failed, "{said}");
+    assert!(
+        said.contains("`reload in 5` can take the device") && !said.contains("change"),
+        "{said}"
+    );
+    assert!(harness.lab.fake("SW1").seen().is_empty());
+}
+
+/// Whether two commands may stand in one line is the device type's to say, as
+/// it is for everybody else.
+#[tokio::test]
+async fn two_commands_in_one_line_are_judged_by_the_device_type_alone() {
+    let harness = a_switch_and_a_radio().await;
+    nocturne_app::profiles::save(
+        harness.app(),
+        "id: test_shell\nname: Test shell\nextends: test_ios\npolicy:\n  line: {shell: true}\n",
+    )
+    .expect("the type loads");
+    harness
+        .app()
+        .rpc(
+            "devices.update",
+            json!({"id": harness.lab.id("AP1"), "profile": "test_shell"}),
+        )
+        .await
+        .expect("AP1 is a shell");
+    for line in ["show clock ; show version", "show clock && show version"] {
+        harness.lab.fake("AP1").with(|state| {
+            state.outputs.insert(line.into(), "both answered".into());
+        });
+        harness.script(vec![
+            Step::tool(
+                "run_commands",
+                json!({"devices": ["AP1"], "commands": [line]}),
+            ),
+            Step::text("Done."),
+        ]);
+        harness.send("what time is it?").await;
+        let results = harness.results_sent_to_model();
+        let (said, failed) = results.last().expect("a result");
+        assert!(!failed && said.contains("both answered"), "{line}: {said}");
+
+        // On a switch the same line is not two reads.
+        harness.script(vec![
+            Step::tool(
+                "run_commands",
+                json!({"devices": ["SW1"], "commands": [line]}),
+            ),
+            Step::text("No."),
+        ]);
+        harness.send("and on the switch?").await;
+        let results = harness.results_sent_to_model();
+        let (said, failed) = results.last().expect("a result");
+        assert!(*failed, "{line}: {said}");
+    }
+    assert!(harness.lab.fake("SW1").seen().is_empty());
+}
+
 #[tokio::test]
 async fn each_device_of_a_call_is_refused_in_the_words_of_its_own_type() {
     // To the switch the line is merely not a read, and that is what changes

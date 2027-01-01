@@ -266,8 +266,8 @@ id: radio_os
 name: Radio OS
 policy:
   read_only:
-    - '^/?[\w\-]+(?:\s+[\w\-]+)*\s+monitor\s+[\w\-,.]+(?:\s+once)?\s*$'
-    - '^/?[\w\-]+(?:\s+[\w\-]+)*\s+print(?:\s+detail)?\s*$'
+    - '^/?interface(?:\s+[\w\-]+)*\s+monitor\s+[\w\-,.]+(?:\s+once)?\s*$'
+    - '^/?interface(?:\s+wireless)?\s+print(?:\s+detail)?\s*$'
   disruptive:
     - '^/?interface\s+wireless\s+(?:scan|align)\b'
 "#;

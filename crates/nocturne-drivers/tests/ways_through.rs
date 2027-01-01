@@ -708,6 +708,47 @@ fn a_character_one_shell_reads_otherwise_is_no_read() {
     );
 }
 
+/// ss 6.1.0 prints the keys of signed sessions in front of its header (the
+/// recording is in `nocturne-ai`, `redact.rs`), so they can only be hidden while
+/// that header stands behind them.
+#[test]
+fn what_tells_a_key_from_other_text_stays_with_it() {
+    rule(
+        &[(
+            "linux",
+            &[
+                "ss -tinH",
+                "ss -Hti",
+                "ss -ti -H",
+                "ss -H -t -i",
+                "ss --no-header --info",
+                "ss -ti | cut -c1-10",
+                "ss -ti | tr S x",
+                "ss -ti | rev",
+                "ss -ti | awk '{print $1}'",
+                "ss -ti | head -c 10",
+                "ss -ti | head -1 | cut -c1-10",
+                "ss -ti | grep -o S.*",
+                "ss -ti | grep --colour=always S",
+                "ss --info | column -t -s S",
+                "uptime ; ss -ti | rev",
+            ],
+        )],
+        &[(
+            "linux",
+            &[
+                "ss -ti",
+                "ss -tin",
+                "ss -ti | grep 10.0.0.1",
+                "ss -ti | head -20",
+                "ss -ti ; uptime | cut -c1-10",
+                "ss -tnH | awk '{print $4}'",
+                "ss -tulpn | awk '{print $5}'",
+            ],
+        )],
+    );
+}
+
 /// `sudo` can wait for a password in a session nobody looks at, and makes every
 /// file readable.
 #[test]
@@ -801,12 +842,13 @@ fn the_reads_of_a_linux_administrator_are_reads_in_their_plain_forms() {
 /// A refusal that does not say what to do instead costs somebody an evening.
 #[test]
 fn a_refusal_names_what_is_in_the_way() {
-    for id in ["arista_eos", "cisco_nxos", "cisco_xr", "juniper_junos"] {
-        says(
-            id,
-            "show run | include vlan|interface",
-            &["quotation marks", "\"a|b\""],
-        );
+    for (id, line) in [
+        ("arista_eos", "show run | include vlan|interface"),
+        ("cisco_nxos", "show run | include vlan|interface"),
+        ("cisco_xr", "show run | include vlan|interface"),
+        ("juniper_junos", "show configuration | match vlan|interface"),
+    ] {
+        says(id, line, &["quotation marks", "`\"…|…\"`"]);
     }
     says("mikrotik_routeros", "/ping 10.0.0.1", &["count="]);
     says("linux", "ping 10.0.0.1", &["-c"]);

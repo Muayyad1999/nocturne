@@ -236,9 +236,15 @@ test.describe('running commands across devices', () => {
     const refusal = page.getByRole('alert');
     await expect(refusal).toContainText('Nothing was sent');
     await expect(refusal).toContainText('is not a read-only command on Cisco IOS');
-    await expect(refusal).toContainText('Commands that change a device go through a change');
+    // A change refuses a restart as well, so nobody is sent there with one.
+    await expect(refusal).not.toContainText('go through a change');
     // It never left the composer: no run was opened.
     await expect(page.getByRole('heading', { level: 2, name: 'reload' })).toHaveCount(0);
+
+    await compose(page, 'interface Vlan1');
+    await pressRun(page);
+    await expect(refusal).toContainText('interface Vlan1');
+    await expect(refusal).toContainText('Commands that change a device go through a change');
 
     expect(console.messages).toEqual([]);
   });

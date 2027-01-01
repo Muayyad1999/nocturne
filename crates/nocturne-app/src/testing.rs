@@ -93,6 +93,10 @@ pub struct FakeState {
     pub enable_secret: Option<String>,
     running: Vec<Entry>,
     startup: Vec<Entry>,
+    /// Exec commands that are never answered: no output and no prompt.
+    pub silent: Vec<String>,
+    /// Shown before the first prompt of a session.
+    pub greeting: Option<String>,
     /// Exact exec command → what it prints.
     pub outputs: HashMap<String, String>,
     /// A configuration line containing any of these is rejected.
@@ -634,6 +638,9 @@ impl FakeDevice {
                 }
             };
 
+        if let Some(text) = self.with(|state| state.greeting.clone()) {
+            send(format!("\n{text}\n")).await;
+        }
         send(format!("\n{}", prompt(&self, privileged, config, section))).await;
         while let Some(input) = backend.input.recv().await {
             let bytes = match input {
@@ -681,6 +688,9 @@ impl FakeDevice {
                             }
                         }
                     } else {
+                        if self.with(|state| state.silent.contains(&command)) {
+                            continue;
+                        }
                         let canned = self.state.lock().outputs.get(&command).cloned();
                         match command.as_str() {
                             _ if canned.is_some() => {
@@ -768,12 +778,15 @@ impl FakeDevice {
                                     }
                                     send(format!("Reload scheduled in {minutes} minutes\n")).await;
                                 } else if let Some(target) = other.strip_prefix("ping ") {
+                                    // `ping X repeat 5` is about X.
+                                    let target =
+                                        target.split_whitespace().next().unwrap_or_default();
                                     let unreachable = self
                                         .state
                                         .lock()
                                         .unreachable
                                         .iter()
-                                        .any(|address| address == target.trim());
+                                        .any(|address| address == target);
                                     let (marks, rate) = if unreachable {
                                         (".....", "0 percent (0/5)")
                                     } else {
@@ -781,7 +794,7 @@ impl FakeDevice {
                                     };
                                     send(format!(
                                         "Type escape sequence to abort.\nSending 5, 100-byte ICMP Echos to {}, timeout is 2 seconds:\n{marks}\nSuccess rate is {rate}\n",
-                                        target.trim()
+                                        target
                                     ))
                                     .await;
                                 } else {

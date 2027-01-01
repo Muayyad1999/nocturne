@@ -890,17 +890,35 @@ export interface LineSpec {
   quotes: Record<string, string>;
   escape: string;
   path: string;
+  /** The menus of a path, by name, each with what is below it. */
+  menus: Menus | null;
+  /** A pattern for the word that may stand before a read (`do`, `run`). */
+  lead: string;
   inside: string[];
   /** What may follow a `|`, by name; null for the filters every type gets. */
   filters: Record<string, FilterSpec> | null;
   short_filters: boolean;
 }
 
+/** The menus below a menu. A `*` stands after the letters that are enough. */
+export interface Menus {
+  [name: string]: Menus | null;
+}
+
+export interface CommandRemark {
+  match: string;
+  /** Commands that `match` too and are not meant. */
+  unless?: string;
+  /** Only where the output goes on into a command that matches this. */
+  into?: string;
+  says: string;
+}
+
 /** Which commands the platform counts as read-only, and which as worse than a change. */
 export interface PolicySpec {
   read_only: string[];
   /** Commands that look like a read and are none, each with what is said of it. */
-  change: { match: string; says: string }[];
+  change: CommandRemark[];
   disruptive: string[];
   dangerous: string[];
   /** What stands before another command and runs it (`sudo `, `do `). */

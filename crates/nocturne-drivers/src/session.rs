@@ -152,7 +152,7 @@ impl DriverError {
 /// What a command may take in all, beside how long the device may be silent.
 struct Budget {
     command: String,
-    until: Instant,
+    until: tokio::time::Instant,
     bytes: usize,
 }
 
@@ -847,7 +847,8 @@ impl CliSession {
         let cli = &self.platform.profile.cli;
         self.budget = Some(Budget {
             command: first_line(command).to_string(),
-            until: Instant::now() + Duration::from_secs(cli.longest_s.clamp(1, 86_400)).max(idle),
+            until: tokio::time::Instant::now()
+                + Duration::from_secs(cli.longest_s.clamp(1, 86_400)).max(idle),
             bytes: cli.most_mb.clamp(1, 1024) * 1024 * 1024,
         });
         let result = self.run(command, idle, config_answers).await;
@@ -898,7 +899,9 @@ impl CliSession {
         };
         let limit = match budget.bytes.checked_sub(received) {
             None => format!("{} MB of output", cli.most_mb),
-            Some(_) if Instant::now() >= budget.until => format!("{} seconds", cli.longest_s),
+            Some(_) if tokio::time::Instant::now() >= budget.until => {
+                format!("{} seconds", cli.longest_s)
+            }
             Some(left) => {
                 budget.bytes = left;
                 return Ok(());
@@ -1454,7 +1457,7 @@ pub(crate) mod testing {
                     self.emit("Destination filename [startup-config]? ");
                 }
                 "exit" => self.closed = true,
-                "hang" => {}
+                "hang" | "terminal length 7" => {}
                 _ => {
                     self.emit("       ^\r\n% Invalid input detected at '^' marker.\r\n\r\n");
                     self.prompt();
@@ -1634,9 +1637,14 @@ mod tests {
         for command in ["show running-config ; erase startup-config", "backup now"] {
             let profile = IOS_PROFILE.replace("show running-config", command);
             assert_ne!(profile, IOS_PROFILE);
-            let platform = crate::profile::Registry::empty()
+            let refused = crate::profile::Registry::empty()
                 .add(&profile, crate::profile::Origin::User)
-                .unwrap();
+                .unwrap_err();
+            assert!(refused.to_string().contains("config.running"), "{refused}");
+            // A type that got in all the same is held here.
+            let mut platform = Arc::try_unwrap(platform()).ok().unwrap();
+            platform.profile.config.running = command.into();
+            let platform = Arc::new(platform);
             let mut session = CliSession::start(
                 Box::new(FakeDevice::ssh("SW1")),
                 platform,
@@ -1772,10 +1780,166 @@ mod tests {
             }
             other => panic!("expected a timeout, got {other:?}"),
         }
+        let mut session = open(FakeDevice::ssh("SW1")).await;
         assert!(matches!(
             session.exec("exit").await,
             Err(DriverError::Closed { .. })
         ));
+    }
+
+    /// A device on which `flood` never ends: every `every` another piece of
+    /// output, until Ctrl+C. Everything typed is kept.
+    struct Flood {
+        device: FakeDevice,
+        every: Duration,
+        piece: usize,
+        flooding: bool,
+        typed: Arc<std::sync::Mutex<String>>,
+    }
+
+    #[async_trait]
+    impl Channel for Flood {
+        async fn send(&mut self, data: &[u8]) -> Result<(), String> {
+            let text = String::from_utf8_lossy(data).into_owned();
+            self.typed.lock().unwrap().push_str(&text);
+            match text.trim_end() {
+                "flood" => {
+                    self.flooding = true;
+                    Ok(())
+                }
+                _ => self.device.send(data).await,
+            }
+        }
+
+        async fn recv(&mut self) -> Result<Option<Vec<u8>>, String> {
+            if !self.flooding {
+                return self.device.recv().await;
+            }
+            tokio::time::sleep(self.every).await;
+            let mut piece = "x".repeat(self.piece).into_bytes();
+            piece.extend_from_slice(b"\r\n");
+            Ok(Some(piece))
+        }
+    }
+
+    async fn flood(every: Duration, piece: usize) -> (CliSession, Arc<std::sync::Mutex<String>>) {
+        let typed = Arc::new(std::sync::Mutex::new(String::new()));
+        let device = Flood {
+            device: FakeDevice::ssh("SW1"),
+            every,
+            piece,
+            flooding: false,
+            typed: typed.clone(),
+        };
+        let profile = IOS_PROFILE.replace(
+            "  timeout_s: 2\n",
+            "  timeout_s: 2\n  longest_s: 60\n  most_mb: 1\n",
+        );
+        let platform = crate::profile::Registry::empty()
+            .add(&profile, crate::profile::Origin::Builtin)
+            .unwrap();
+        let session = CliSession::start(
+            Box::new(device),
+            platform,
+            &credentials(),
+            &SessionOptions::default(),
+            None,
+        )
+        .await
+        .unwrap();
+        (session, typed)
+    }
+
+    /// The silence limit never ends `ping` on RouterOS, which answers every
+    /// second.
+    #[tokio::test(start_paused = true)]
+    async fn a_command_that_goes_on_answering_is_stopped_after_its_time() {
+        let (mut session, typed) = flood(Duration::from_secs(1), 10).await;
+        let before = tokio::time::Instant::now();
+        let stopped = session.exec("flood").await;
+        assert_eq!(
+            stopped,
+            Err(DriverError::Endless {
+                command: "flood".into(),
+                limit: "60 seconds".into()
+            })
+        );
+        assert!(before.elapsed() < Duration::from_secs(70));
+        assert!(
+            typed.lock().unwrap().ends_with("flood\r\u{3}")
+                || typed.lock().unwrap().ends_with("flood\n\u{3}")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_command_that_prints_without_end_is_stopped_at_its_size() {
+        let (mut session, _) = flood(Duration::from_millis(1), 10_000).await;
+        let before = tokio::time::Instant::now();
+        let stopped = session.exec("flood").await;
+        assert_eq!(
+            stopped,
+            Err(DriverError::Endless {
+                command: "flood".into(),
+                limit: "1 MB of output".into()
+            })
+        );
+        assert!(before.elapsed() < Duration::from_secs(5));
+    }
+
+    /// What was running may be a pager or a question, and the next command
+    /// would be its keys.
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_typed_into_a_session_whose_command_did_not_end() {
+        let (mut session, typed) = flood(Duration::from_secs(1), 10).await;
+        assert!(matches!(
+            session.exec("hang").await,
+            Err(DriverError::Timeout { .. })
+        ));
+        assert!(
+            session.ended().is_some_and(|why| why.contains("`hang`")),
+            "{:?}",
+            session.ended()
+        );
+        let so_far = typed.lock().unwrap().clone();
+        assert!(so_far.ends_with('\u{3}'), "{so_far:?}");
+        for result in [
+            session.exec("show clock").await.map(|_| ()),
+            session.sync().await,
+            session.fetch_config(false).await.map(|_| ()),
+            session.save().await.map(|_| ()),
+            session
+                .configure(&["vlan 10".to_string()])
+                .await
+                .map(|_| ()),
+        ] {
+            let Err(err) = result else {
+                panic!("something was done in a session that had ended");
+            };
+            assert!(err.ends_session(), "{err}");
+            assert!(err.to_string().contains("Connect again"), "{err}");
+        }
+        session.close().await;
+        assert_eq!(*typed.lock().unwrap(), so_far);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_login_command_without_an_answer_is_no_login() {
+        let profile = IOS_PROFILE.replace("\"terminal length 0\"", "\"terminal length 7\"");
+        let platform = crate::profile::Registry::empty()
+            .add(&profile, crate::profile::Origin::Builtin)
+            .unwrap();
+        let started = CliSession::start(
+            Box::new(FakeDevice::ssh("SW1")),
+            platform,
+            &credentials(),
+            &SessionOptions::default(),
+            None,
+        )
+        .await;
+        assert!(
+            matches!(&started, Err(err) if err.ends_session()),
+            "a session whose state nobody knows was handed out"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -1912,7 +2076,7 @@ mod tests {
         let mut registry = crate::profile::Registry::empty();
         let routeros_like = registry
             .add(
-                "id: odd\nname: Odd\ncli:\n  prompt: '^\\[\\w+@(?P<host>\\w+)\\] > $'\n  timeout_s: 2\n  init: ['never sent']\n",
+                "id: odd\nname: Odd\ncli:\n  prompt: '^\\[\\w+@(?P<host>\\w+)\\] > $'\n  timeout_s: 2\n  init: ['terminal length 9']\n",
                 crate::profile::Origin::Builtin,
             )
             .unwrap();

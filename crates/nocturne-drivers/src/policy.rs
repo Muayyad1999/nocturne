@@ -97,7 +97,18 @@ struct Rules {
 struct Refused {
     pattern: Regex,
     unless: Option<Regex>,
+    into: Option<Regex>,
     says: String,
+}
+
+impl Refused {
+    fn is_meant(&self, reading: &str) -> bool {
+        self.pattern.is_match(reading)
+            && !self
+                .unless
+                .as_ref()
+                .is_some_and(|unless| unless.is_match(reading))
+    }
 }
 
 /// A piece of a line that the device could run by itself.
@@ -148,21 +159,31 @@ impl Policy {
                     "change[{index}].says: must say what the command does, or what would be a read"
                 ));
             }
-            let unless = match remark.unless.as_deref().map(|text| compile(text, exact)) {
-                Some(Err(err)) => {
-                    problems.push(format!("change[{index}].unless: {err}"));
-                    continue;
+            if remark.into.is_some() && !spec.shell {
+                problems.push(format!(
+                    "change[{index}].into: is for `shell: true`; say which filters there are in \
+                     `line.filters`"
+                ));
+            }
+            let mut parts = [
+                ("match", Some(remark.pattern.as_str())),
+                ("unless", remark.unless.as_deref()),
+                ("into", remark.into.as_deref()),
+            ]
+            .map(|(key, text)| match compile(text?, exact) {
+                Ok(pattern) => Some(pattern),
+                Err(err) => {
+                    problems.push(format!("change[{index}].{key}: {err}"));
+                    None
                 }
-                Some(Ok(unless)) => Some(unless),
-                None => None,
-            };
-            match compile(&remark.pattern, exact) {
-                Ok(pattern) => change.push(Refused {
+            });
+            if let Some(pattern) = parts[0].take() {
+                change.push(Refused {
                     pattern,
-                    unless,
+                    unless: parts[1].take(),
+                    into: parts[2].take(),
                     says: says.to_string(),
-                }),
-                Err(err) => problems.push(format!("change[{index}].match: {err}")),
+                });
             }
         }
         let grammar = match spec.shell {
@@ -351,14 +372,18 @@ impl Rules {
     fn remark(&self, written: &str, readings: &[String]) -> Option<Classification> {
         self.change
             .iter()
+            .filter(|refused| refused.into.is_none())
+            .find(|refused| readings.iter().any(|reading| refused.is_meant(reading)))
+            .map(|refused| change(format!("`{}` {}", shown(written), refused.says)))
+    }
+
+    /// What the profile says of a command whose output goes on into another.
+    fn remark_on_pipe(&self, written: &str, from: &str, into: &str) -> Option<Classification> {
+        self.change
+            .iter()
             .find(|refused| {
-                readings.iter().any(|reading| {
-                    refused.pattern.is_match(reading)
-                        && !refused
-                            .unless
-                            .as_ref()
-                            .is_some_and(|unless| unless.is_match(reading))
-                })
+                let next = refused.into.as_ref();
+                next.is_some_and(|next| next.is_match(into)) && refused.is_meant(from)
             })
             .map(|refused| change(format!("`{}` {}", shown(written), refused.says)))
     }

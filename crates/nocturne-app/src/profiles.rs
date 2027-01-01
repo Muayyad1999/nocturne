@@ -549,6 +549,78 @@ mod tests {
         builder.build()
     }
 
+    /// A copy does not get the repair of what it was copied from.
+    #[tokio::test]
+    async fn an_old_copy_of_a_builtin_type_says_what_it_reads_differently_until_it_is_saved() {
+        let copy = |id: &str, read_only: &str| {
+            testing::LAB_IOS
+                .replace("id: test_ios", &format!("id: {id}"))
+                .replace("'^show '", read_only)
+        };
+        let replaced = copy("cisco_ios", "'^show ', '^more '");
+        let beside = copy(
+            "my_switch",
+            "'^show version$', '^show running-config', '^show startup-config$'",
+        );
+        let child = "id: my_child\nextends: linux\nname: Mine\n";
+        let mut builder = AppBuilder::new(AppConfig::in_memory()).unwrap();
+        for (id, yaml) in [
+            ("cisco_ios", replaced.as_str()),
+            ("my_switch", beside.as_str()),
+            ("my_child", child),
+        ] {
+            // As the version before this one wrote it: without `gate`.
+            builder
+                .store()
+                .put(
+                    COLLECTION,
+                    id,
+                    &json!({"id": id, "yaml": yaml, "updated_at": 1}),
+                )
+                .unwrap();
+        }
+        crate::credentials::init(&mut builder);
+        crate::inventory::init(&mut builder);
+        init(&mut builder);
+        let app = builder.build();
+
+        let list = app.rpc("profiles.list", Value::Null).await.unwrap();
+        assert_eq!(list["problems"], json!([]));
+        let outdated = list["outdated"].as_array().unwrap();
+        let has = |row: &Value, key: &str, line: &str| {
+            row[key].as_array().unwrap().iter().any(|one| one == line)
+        };
+        assert_eq!(
+            outdated
+                .iter()
+                .map(|row| (&row["id"], &row["builtin"], &row["replaces"]))
+                .collect::<Vec<_>>(),
+            [
+                (&json!("cisco_ios"), &json!("cisco_ios"), &json!(true)),
+                (&json!("my_switch"), &json!("cisco_ios"), &json!(false)),
+            ],
+            "one that only extends a built-in type was repaired with it: {list}"
+        );
+        assert!(
+            has(&outdated[0], "reads_more", "more ftp://192.0.2.1/x"),
+            "{list}"
+        );
+        assert!(has(&outdated[1], "reads_less", "show logging"), "{list}");
+
+        // Somebody has looked at one of them and leaves it as it is.
+        app.rpc("profiles.save", json!({"yaml": replaced}))
+            .await
+            .unwrap();
+        let list = app.rpc("profiles.list", Value::Null).await.unwrap();
+        let left: Vec<&Value> = list["outdated"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| &row["id"])
+            .collect();
+        assert_eq!(left, [&json!("my_switch")]);
+    }
+
     #[tokio::test]
     async fn user_profiles_are_validated_saved_listed_and_deleted() {
         let app = app();

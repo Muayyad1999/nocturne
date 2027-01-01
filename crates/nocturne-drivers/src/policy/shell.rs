@@ -37,6 +37,14 @@ struct Simple<'a> {
     piped: bool,
 }
 
+impl Simple<'_> {
+    /// Everything it can turn out to be.
+    fn views(&self) -> impl Iterator<Item = &str> {
+        let found = self.found.as_deref().map(str::trim);
+        [Some(self.view.trim()), found].into_iter().flatten()
+    }
+}
+
 impl Shell {
     pub(super) fn new(spec: &LineSpec) -> Result<Shell, Vec<String>> {
         let mut problems = Vec::new();
@@ -89,10 +97,21 @@ impl Shell {
     /// Whether every shell reads the line alike and every command of it is on
     /// a list; otherwise the first thing that stands against it.
     pub(super) fn read(&self, rules: &Rules, line: &str) -> Result<(), Classification> {
-        for command in simple_commands(line).map_err(change)? {
-            let found = command.found.as_deref().map(str::trim);
-            for view in [Some(command.view.trim()), found].into_iter().flatten() {
-                self.read_command(rules, &command, view)?;
+        let commands = simple_commands(line).map_err(change)?;
+        for command in &commands {
+            for view in command.views() {
+                self.read_command(rules, command, view)?;
+            }
+        }
+        for (at, command) in commands.iter().enumerate() {
+            let behind = commands[at + 1..].iter().take_while(|next| next.piped);
+            for into in behind.flat_map(Simple::views) {
+                let mut views = command.views();
+                if let Some(remark) =
+                    views.find_map(|from| rules.remark_on_pipe(command.written, from, into))
+                {
+                    return Err(remark);
+                }
             }
         }
         Ok(())

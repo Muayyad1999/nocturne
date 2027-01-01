@@ -97,6 +97,11 @@ jobs:
       # installers had already been uploaded.
       - run: cargo clippy -p nocturne-suite -p nocturne-server --features isp --all-targets -- -D warnings
       - run: cargo test -p nocturne-suite --features isp
+      # What the read-only gate lets through on a Linux device, run in the real
+      # shells of this machine with a `PATH` of stand-ins. It exists on unix
+      # only, so none of the parts below runs it. About seven seconds; a failure
+      # prints the seed its lines were made from.
+      - run: cargo test -p nocturne-drivers --test shells
 
   rust:
     name: Rust — tests, ${{ matrix.part }} (${{ matrix.os }})

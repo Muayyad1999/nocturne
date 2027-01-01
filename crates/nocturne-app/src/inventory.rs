@@ -427,7 +427,7 @@ fn forget_types_behind(app: &App, device_id: &str) -> AppResult<()> {
 
 /// Whether the same machine answers for both, and is asked the same way what it
 /// is. Everything that reaches a device is compared.
-pub fn same_machine(one: &Device, other: &Device) -> bool {
+fn same_machine(one: &Device, other: &Device) -> bool {
     one.address == other.address
         && one.port == other.port
         && one.transport == other.transport
@@ -1528,6 +1528,127 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().cloned().unwrap_or_default());
         app.rpc("devices.create", params).await.unwrap()
+    }
+
+    fn found_to_be(app: &App, id: &str, profile: &str) {
+        update_state(app, id, |state| {
+            state.detected_profile = Some(profile.into());
+            state.detected_from = Some(crate::model::Greeting::default());
+        })
+        .unwrap();
+    }
+
+    fn known_type(app: &App, id: &str) -> Option<String> {
+        let state = state_of(app, id).unwrap();
+        assert_eq!(
+            state.detected_profile.is_some(),
+            state.detected_from.is_some()
+        );
+        state.detected_profile
+    }
+
+    /// What a read is depends on the type, and behind another address, port or
+    /// jump host is another machine.
+    #[tokio::test]
+    async fn a_device_that_is_reached_another_way_is_asked_again_what_it_is() {
+        let app = app();
+        let jump = add(&app, "jump", "10.0.0.9", json!({})).await;
+        let other = add(&app, "other", "10.0.0.8", json!({})).await;
+        let device = add(
+            &app,
+            "sw1",
+            "10.0.0.1",
+            json!({"jump_device_id": jump["id"]}),
+        )
+        .await;
+        let id = device["id"].as_str().unwrap();
+        for change in [
+            json!({"address": "10.0.0.2"}),
+            json!({"port": 2222}),
+            json!({"transport": "telnet"}),
+            json!({"jump_device_id": other["id"]}),
+            json!({"jump_device_id": null}),
+            json!({"lab": {"lab_id": "l", "node": "R1"}}),
+            json!({"profile": "cisco_ios"}),
+            json!({"profile": ""}),
+        ] {
+            found_to_be(&app, id, "linux");
+            let mut params = change.clone();
+            params["id"] = json!(id);
+            app.rpc("devices.update", params).await.unwrap();
+            assert_eq!(known_type(&app, id), None, "{change}");
+        }
+
+        // What says nothing about the machine leaves it alone.
+        found_to_be(&app, id, "linux");
+        for change in [
+            json!({"name": "sw-1"}),
+            json!({"site": "HQ", "notes": "x", "tags": ["a"]}),
+            json!({"monitor": {"enabled": false}}),
+        ] {
+            let mut params = change.clone();
+            params["id"] = json!(id);
+            app.rpc("devices.update", params).await.unwrap();
+            assert_eq!(known_type(&app, id).as_deref(), Some("linux"), "{change}");
+        }
+    }
+
+    #[tokio::test]
+    async fn behind_a_jump_host_that_moves_everything_is_asked_again() {
+        let app = app();
+        let jump = add(&app, "jump", "10.0.0.9", json!({})).await;
+        let inner = add(
+            &app,
+            "inner",
+            "10.1.0.1",
+            json!({"jump_device_id": jump["id"]}),
+        )
+        .await;
+        let last = add(
+            &app,
+            "last",
+            "10.2.0.1",
+            json!({"jump_device_id": inner["id"]}),
+        )
+        .await;
+        let beside = add(&app, "beside", "10.3.0.1", json!({})).await;
+        let ids = [&jump, &inner, &last, &beside].map(|device| device["id"].as_str().unwrap());
+        for id in ids {
+            found_to_be(&app, id, "linux");
+        }
+        app.rpc(
+            "devices.update",
+            json!({"id": ids[0], "address": "10.0.0.10"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            ids.map(|id| known_type(&app, id)),
+            [None, None, None, Some("linux".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_import_that_moves_a_device_has_it_asked_again() {
+        let app = app();
+        let id = add(&app, "sw1", "10.0.0.1", json!({})).await["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        found_to_be(&app, &id, "linux");
+        let same = "name,address,site\nsw1,10.0.0.1,HQ\n";
+        let moved = "name,address,site\nsw1,10.0.0.2,HQ\n";
+        for (text, known) in [(same, Some("linux")), (moved, None)] {
+            let done = app
+                .rpc(
+                    "devices.import",
+                    json!({"format": "csv", "text": text, "update_existing": true}),
+                )
+                .await
+                .unwrap();
+            assert_eq!(done["updated"].as_u64(), Some(1), "{done}");
+            assert_eq!(known_type(&app, &id).as_deref(), known, "{text}");
+        }
     }
 
     #[tokio::test]

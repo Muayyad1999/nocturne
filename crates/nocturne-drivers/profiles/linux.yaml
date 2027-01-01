@@ -125,6 +125,8 @@ config:
     # one a BGP session is signed with.
     - '\b(?:tcp_fastopen_key|stable_secret)\s*=\s*(?P<secret>\S+)'
     - '\bmd5keys:(?P<secret>\S+)'
+    - '(?P<secret>\S+?)(?:Netid\s+)?State\s+Recv-Q'
+    - '/sys/\S*(?:passw\w*|secret|psk|[_/.]keys?):(?P<secret>.+)'
 
 policy:
   # The command line is a shell line, read by the shell's own rules: every
@@ -290,6 +292,14 @@ policy:
   change:
     - match: '^ss\s.*-\w*K|^ss\s.*--ki'
       says: 'closes the sockets it lists; without `-K` it is a read'
+    # With `-i`, root sees the keys that BGP sessions are signed with, and ss
+    # 6.1.0 prints them before everything else, without a blank before the
+    # header. `config.secrets` finds them by the header, so it has to be there.
+    - match: '^ss\s(?:.*\s)?-(?:\w*i\w*H|\w*H\w*i)|^ss\s(?:.*\s)?(?:-\w*i|--in).*\s(?:-\w*H|--no-h)|^ss\s(?:.*\s)?(?:-\w*H|--no-h).*\s(?:-\w*i|--in)'
+      says: 'shows the keys of signed sessions where nothing tells that they are keys; without `-H` it is a read'
+    - match: '^ss\s(?:.*\s)?(?:-\w*i|--in)'
+      into: '^(?:cut|tr|rev|awk|column)\b|^(?:head|tail)\s.*(?:-c|--by)|^[ef]?grep\s.*(?:-\w*o|--o|--col)'
+      says: 'shows the keys of signed sessions, and this filter would cut off what tells that they are keys'
     - match: '^ss\s.*-\w*E|^ss\s.*--ev'
       says: 'goes on until somebody stops it'
     - match: '^ping6?\s(?:.*\s)?-(?:\w*f|-flood)'

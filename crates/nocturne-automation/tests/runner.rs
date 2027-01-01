@@ -177,6 +177,8 @@ async fn a_command_that_is_not_a_read_refuses_the_whole_run_before_anything_is_s
         "{}",
         refused.message
     );
+    // A change refuses a restart too, so nobody is sent there with one.
+    assert!(!refused.message.contains("change"), "{}", refused.message);
     // Not one device was touched, not even the first.
     for name in ["SW1", "SW2"] {
         assert!(

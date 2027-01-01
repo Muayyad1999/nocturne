@@ -113,6 +113,15 @@ const BUILTIN_RULES: &[&str] = &[
     r"(?P<secret>\$c\$\d\$\S+)",
     // --- PAN-OS and other XML ----------------------------------------------------
     r"(?i)<(?:phash|password|key|private-key|secret|auth-password|priv-password|bind-password|psk)>(?P<secret>[^<]+)</",
+    // --- Linux -------------------------------------------------------------------
+    // `ss -i` as root. ss 6.1.0 prints the keys of signed sessions before its
+    // header, without a blank between, and nothing after `md5keys:…=`.
+    r"\bmd5keys:(?P<secret>\S+)",
+    r"(?P<secret>\S+?)(?:Netid\s+)?State\s+Recv-Q",
+    // `sysctl -a` as root.
+    r"\b(?:stable_secret|tcp_fastopen_key)\s*=\s*(?P<secret>\S+)",
+    // `grep` with the name of the file before what is in it.
+    r"/sys/\S*(?:passw\w*|secret|psk|[_/.]keys?):(?P<secret>.+)",
     // --- hashes, tokens and cloud keys wherever they appear -----------------------
     r#"(?P<secret>\$(?:1|5|6|8|9|y|2[aby])\$[^\s";<]{8,})"#,
     r"\b(?P<secret>AKIA[0-9A-Z]{16})\b",
@@ -616,6 +625,46 @@ set snmp community JunComm authorization read-only
         assert!(out.contains(r#"password="<secret:"#), "{out}");
         assert!(out.contains("service=pppoe"));
         assert!(out.contains("authorization read-only"));
+    }
+
+    /// Recorded on 1 January 2027 with iproute2 6.1.0 (Ubuntu 24.04): a socket
+    /// with two keys set through `TCP_MD5SIG`. The keys stand before the header,
+    /// not behind `md5keys:`.
+    #[test]
+    fn hides_the_keys_of_signed_tcp_sessions() {
+        let recorded = "SecondKey22FirstKey11Netid State  Recv-Q Send-Q Local Address:Port  Peer Address:PortProcess\n\
+                        tcp   LISTEN 0      1          127.0.0.1:57791      0.0.0.0:*   \n\
+                        \t bbr cwnd:10 md5keys:192.0.2.2/32=,192.0.2.1/32=\n";
+        for header in [recorded.to_string(), recorded.replace("Netid ", "")] {
+            let shown = redact(&header);
+            assert!(!shown.contains("Key"), "{shown}");
+            assert!(shown.contains("State  Recv-Q") && shown.contains("127.0.0.1:57791"));
+        }
+        // As the manual page and other versions have it.
+        let shown =
+            redact("\t cubic md5keys:192.0.2.1/32=FirstKey11,192.0.2.2/32=SecondKey22 rto:204");
+        assert!(
+            !shown.contains("Key") && shown.contains("rto:204"),
+            "{shown}"
+        );
+        // Without a key there is nothing to hide.
+        let plain = "Netid State  Recv-Q Send-Q\n";
+        assert_eq!(redact(plain), plain);
+    }
+
+    #[test]
+    fn hides_the_keys_of_a_linux_kernel() {
+        let shown = redact(
+            "net.ipv4.tcp_fastopen_key = 1b2c3d4e-5f607182-93a4b5c6-d7e8f901\n\
+             net.ipv6.conf.eth0.stable_secret = fe80::1234:5678:9abc:def0\n\
+             net.ipv4.ip_forward = 1\n\
+             /sys/class/iscsi_session/session1/password:Chap Secret 9\n",
+        );
+        assert!(
+            !shown.contains("1b2c3d4e") && !shown.contains("9abc") && !shown.contains("Chap"),
+            "{shown}"
+        );
+        assert!(shown.contains("ip_forward = 1"), "{shown}");
     }
 
     #[test]

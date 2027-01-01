@@ -4,6 +4,7 @@
 mod common;
 
 use common::*;
+use nocturne_app::testing::Lab;
 use serde_json::json;
 
 /// A low-risk change to a port, which needs no guard and no confirmation.
@@ -290,6 +291,82 @@ async fn a_ping_that_stops_working_rolls_the_change_back() {
     assert_eq!(ping["ok"], false, "{ping}");
     assert!(ping["detail"].as_str().unwrap().contains("0%"), "{ping}");
     assert_eq!(lab.fake("SW1").running_config(), before);
+}
+
+/// The lab's switch, with little patience.
+async fn hasty_lab() -> Lab {
+    let hasty = format!(
+        "id: hasty_ios\nname: Hasty\nextends: {VERIFIED_PROFILE}\nmaturity: verified\ncli:\n  timeout_s: 1\n"
+    );
+    let lab = lab_with(&["SW1"], &[hasty]).await;
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": lab.id("SW1"), "profile": "hasty_ios"}),
+        )
+        .await
+        .unwrap();
+    lab
+}
+
+/// What is typed into a session in which a command is still running may be the
+/// answer to its question.
+#[tokio::test]
+async fn nothing_is_sent_when_a_read_before_the_change_got_no_answer() {
+    let lab = hasty_lab().await;
+    let app = &lab.app;
+    let before = lab.fake("SW1").running_config();
+    let fake = lab.fake("SW1").clone();
+    when_step(app, "drift check", move || {
+        fake.with(|state| state.silent.push("show cdp neighbors detail".into()));
+    });
+    let change = planned(app, &lab.id("SW1"), desk_change(), json!({})).await;
+    let applied = apply(app, &change).await;
+
+    assert_eq!(target_state(&applied), "failed");
+    let error = applied["targets"][0]["result"]["error"].to_string();
+    assert!(
+        error.contains("nothing was sent") && error.contains("show cdp neighbors detail"),
+        "{error}"
+    );
+    assert_eq!(lab.fake("SW1").running_config(), before);
+    let seen = lab.fake("SW1").seen();
+    assert_eq!(
+        seen.last().map(String::as_str),
+        Some("show cdp neighbors detail"),
+        "typed on after a command without an answer: {seen:?}"
+    );
+}
+
+/// The change is in, a check hangs: it is undone in a session of its own.
+#[tokio::test]
+async fn a_check_without_an_answer_is_followed_by_a_new_session_that_undoes_the_change() {
+    let lab = hasty_lab().await;
+    let app = &lab.app;
+    let before = lab.fake("SW1").running_config();
+    lab.fake("SW1")
+        .with(|state| state.silent.push("ping 10.0.0.1 repeat 5".into()));
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        desk_change(),
+        json!({"verify": {"pings": ["10.0.0.1"]}, "guard_minutes": 10}),
+    )
+    .await;
+    let sessions = lab.fake("SW1").with(|state| state.sessions);
+    let applied = apply(app, &change).await;
+
+    assert_eq!(target_state(&applied), "rolled_back", "{applied:#}");
+    assert!(
+        steps(&applied).contains(&"reconnect".to_string()),
+        "{:?}",
+        steps(&applied)
+    );
+    assert_eq!(lab.fake("SW1").running_config(), before);
+    lab.fake("SW1").with(|state| {
+        assert_eq!(state.sessions - sessions, 2);
+        assert_eq!(state.reload_in, None, "the dead-man switch is taken off");
+    });
 }
 
 #[tokio::test]

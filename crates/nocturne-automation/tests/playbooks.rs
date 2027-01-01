@@ -34,7 +34,7 @@ async fn validation_says_what_is_wrong_and_in_which_step() {
                    commands: [show version]\n  - name: neither\n    register: x\n  - name: nope\n    \
                    commands: [reload in 5]\n  - name: bad expression\n    assert:\n      \
                    that: \"interfaces | nonsense(\"\n  - name: no such template\n    template:\n      \
-                   id: not_a_template\n"}),
+                   id: not_a_template\n  - name: a change\n    commands: [interface Vlan1]\n"}),
         )
         .await
         .expect("playbooks.validate");
@@ -51,7 +51,10 @@ async fn validation_says_what_is_wrong_and_in_which_step() {
     assert!(at(1).contains("exactly one thing"), "step 1: {}", at(1));
     assert!(at(2).contains("exactly one thing"), "step 2: {}", at(2));
     assert!(
-        at(3).contains("not a read-only command") && at(3).contains("becomes a change"),
+        at(3).contains("`reload in 5` can take the device")
+            && at(3).contains("A playbook cannot send it")
+            && !at(3).contains("change")
+            && !at(3).contains("template"),
         "step 3: {}",
         at(3)
     );
@@ -60,6 +63,11 @@ async fn validation_says_what_is_wrong_and_in_which_step() {
         at(5).contains("no template `not_a_template`"),
         "step 5: {}",
         at(5)
+    );
+    assert!(
+        at(6).contains("not a read-only command") && at(6).contains("becomes a change"),
+        "step 6: {}",
+        at(6)
     );
 
     // An unknown key is a problem with no step number: the YAML did not parse.
@@ -104,6 +112,46 @@ async fn validation_says_what_is_wrong_and_in_which_step() {
             .code,
         "invalid"
     );
+}
+
+/// What a command was still doing when nobody waited any longer, nobody knows:
+/// it may have been a question, and the next command its answer.
+#[tokio::test]
+async fn after_a_step_without_an_answer_the_next_one_gets_a_session_of_its_own() {
+    let lab = lab(&["SW1"]).await;
+    nocturne_app::profiles::save(
+        &lab.app,
+        "id: test_hasty\nname: Hasty\nextends: test_ios\ncli:\n  timeout_s: 1\n",
+    )
+    .expect("the type loads");
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": lab.id("SW1"), "profile": "test_hasty"}),
+        )
+        .await
+        .expect("devices.update");
+    lab.fake("SW1")
+        .with(|state| state.silent.push("show processes".into()));
+    let started = lab
+        .app
+        .rpc(
+            "playbooks.run",
+            json!({
+                "yaml": "name: Two\nsteps:\n  - name: first\n    commands: [show processes]\n    \
+                         ignore_errors: true\n  - name: second\n    commands: [show clock]\n",
+                "filter": {}
+            }),
+        )
+        .await
+        .expect("playbooks.run");
+    let run_id = started["run_id"].as_str().expect("run id").to_string();
+    common::finished(&lab.app, &started).await;
+    let results = results(&lab.app, &run_id).await;
+    let steps = steps_of(&results[0]);
+    assert!(steps[0].2.contains("(ignored)"), "{steps:?}");
+    assert_eq!(steps[1].1, "ok", "{steps:?}");
+    assert_eq!(lab.fake("SW1").with(|state| state.sessions), 2);
 }
 
 /// What a maker's radios have in common, an abstract type that no device has:
