@@ -461,3 +461,40 @@ async fn a_switch_whose_type_nobody_knows_yet_is_asked_for_its_building_all_the_
     assert_eq!(rows[0]["what"], "switch");
     assert!(rows[0].get("read_at").is_none());
 }
+
+/// A lab is often a copy of the network, addresses and all.
+#[tokio::test]
+async fn a_switch_of_a_lab_says_nothing_about_a_camera_of_the_real_network() {
+    let net = net();
+    let real = net.switch("SW-B2", "Building B").await;
+    let copy = net.switch("SW-B2 copy", "Nowhere").await;
+    nocturne_app::inventory::update(
+        &net.app,
+        &copy,
+        nocturne_app::inventory::DeviceInput {
+            lab: Some(nocturne_app::model::LabRef {
+                lab_id: "twin".into(),
+                node: "SW-B2".into(),
+            }),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let gate = net
+        .camera(json!({"name": "Gate", "address": "192.0.2.14"}))
+        .await;
+    net.arp("192.0.2.14", &mac(14));
+    // Newer and nearer than the real one, and still the wrong network.
+    net.learn(&mac(14), vec![alone(&copy, "9"), with(&real, "7", 2)]);
+    assert!(net.line(&gate).await.contains("SW-B2 port 7"));
+
+    // And one that only the lab knows hangs nowhere.
+    let yard = net
+        .camera(json!({"name": "Yard", "address": "192.0.2.15"}))
+        .await;
+    net.arp("192.0.2.15", &mac(15));
+    net.learn(&mac(15), vec![alone(&copy, "9")]);
+    let place = net.row(&yard).await["where"].clone();
+    assert!(place["switch"].is_null(), "{place:#}");
+    assert!(place["building"].is_null(), "{place:#}");
+}
