@@ -220,6 +220,22 @@ test('validates a device type as it is typed, without saving it', async ({ page,
   expect(console.messages, backend.log()).toEqual([]);
 });
 
+test('shows no prompt and no command for the type of a camera', async ({ page }) => {
+  const console = watchConsole(page);
+  await openApp(page, '/settings/device-types', { backend });
+  await page.getByRole('searchbox', { name: 'Search device types' }).fill('dahua_camera');
+  const row = page.getByRole('row').filter({ hasText: 'dahua_camera' });
+  await expect(row).toContainText('no command line');
+  await row.getByRole('cell').first().dblclick();
+
+  await expect(page.getByText('camera: no command line')).toBeVisible();
+  await expect(page.getByText('Prompt', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Dead-man switch', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Commands it will run')).toHaveCount(0);
+
+  expect(console.messages, backend.log()).toEqual([]);
+});
+
 test('says where the data lives', async ({ page }) => {
   const console = watchConsole(page);
   await openApp(page, '/settings/about', { backend });

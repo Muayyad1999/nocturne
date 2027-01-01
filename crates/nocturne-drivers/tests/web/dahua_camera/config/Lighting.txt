@@ -1,0 +1,26 @@
+source: HTTP API 3.35, 5.7.1
+mark: doc
+status: 200
+type: text/plain
+
+table.Lighting[0][0].Correction=50
+table.Lighting[0][0].FarLight[0].Angle=50
+table.Lighting[0][0].FarLight[0].Light=50
+table.Lighting[0][0].Mode=Auto
+table.Lighting[0][0].NearLight[0].Angle=50
+table.Lighting[0][0].NearLight[0].Light=50
+table.Lighting[0][0].Sensitive=3
+table.Lighting[0][1].Correction=50
+table.Lighting[0][1].FarLight[0].Angle=50
+table.Lighting[0][1].FarLight[0].Light=50
+table.Lighting[0][1].Mode=Auto
+table.Lighting[0][1].NearLight[0].Angle=50
+table.Lighting[0][1].NearLight[0].Light=50
+table.Lighting[0][1].Sensitive=3
+table.Lighting[0][2].Correction=50
+table.Lighting[0][2].FarLight[0].Angle=50
+table.Lighting[0][2].FarLight[0].Light=50
+table.Lighting[0][2].Mode=Auto
+table.Lighting[0][2].NearLight[0].Angle=50
+table.Lighting[0][2].NearLight[0].Light=50
+table.Lighting[0][2].Sensitive=3

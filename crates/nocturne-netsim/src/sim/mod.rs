@@ -31,6 +31,7 @@ pub(crate) mod reconcile;
 pub(crate) mod rib;
 pub(crate) mod rip;
 pub(crate) mod scan;
+pub(crate) mod schedule;
 pub(crate) mod stp;
 pub(crate) mod switching;
 pub(crate) mod syslog;
@@ -178,11 +179,35 @@ pub(crate) struct TraceState {
     pub(crate) done: bool,
     /// `seq` of the event that delivered the request to its destination.
     pub(crate) delivered: Option<u32>,
-    /// The most telling drop so far: significance, sequence, node, explanation.
-    pub(crate) worst: Option<(Why, u32, NodeId, String)>,
+    /// The most telling drop so far, lost copies aside.
+    worst: Option<Halted>,
+    /// The latest copy that was lost of a PDU no copy of which has arrived.
+    lost_copy: Option<Halted>,
+    /// The PDUs of the trace that got where they were meant to go.
+    arrived: BTreeSet<u64>,
     /// A negative answer the origin received (refused, unreachable).
     pub(crate) verdict: Option<String>,
     pub(crate) what: String,
+}
+
+/// A frame of a trace that went no further, and why.
+#[derive(Clone, Debug)]
+pub(crate) struct Halted {
+    pub(crate) why: Why,
+    pdu: u64,
+    pub(crate) seq: u32,
+    at: NodeId,
+    text: String,
+}
+
+impl TraceState {
+    /// The drop that says most about why the PDU failed.
+    pub(crate) fn telling(&self) -> Option<&Halted> {
+        self.worst
+            .iter()
+            .chain(&self.lost_copy)
+            .max_by_key(|drop| drop.why)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -339,7 +364,7 @@ impl World {
                 },
             );
         }
-        for (port, frame) in fx.tx {
+        for (port, frame) in mark_copies(fx.tx) {
             self.transmit(node_id, port, frame);
         }
         if fx.dirty {
@@ -368,22 +393,33 @@ impl World {
             && let Some(state) = self.traces.get_mut(&trace)
         {
             match (note.event.kind, note.why) {
+                // Lost, but another copy of it got where it was meant to go.
+                (PacketEventKind::Dropped, Some(Why::CopyLost))
+                    if state.arrived.contains(&note.event.pdu) => {}
                 (PacketEventKind::Dropped, Some(why)) => {
-                    let better = state
-                        .worst
-                        .as_ref()
-                        .is_none_or(|(old, _, _, _)| why >= *old);
-                    if better {
-                        state.worst = Some((
-                            why,
-                            note.event.seq,
-                            note.event.at,
-                            note.event.decision.clone(),
-                        ));
+                    let drop = Halted {
+                        why,
+                        pdu: note.event.pdu,
+                        seq: note.event.seq,
+                        at: note.event.at,
+                        text: note.event.decision.clone(),
+                    };
+                    if why == Why::CopyLost {
+                        state.lost_copy = Some(drop);
+                    } else if state.worst.as_ref().is_none_or(|old| why >= old.why) {
+                        state.worst = Some(drop);
                     }
                 }
-                (PacketEventKind::Delivered, _) if note.event.pdu == state.request_pdu => {
-                    state.delivered = Some(note.event.seq);
+                (PacketEventKind::Delivered, _) => {
+                    let pdu = note.event.pdu;
+                    state.arrived.insert(pdu);
+                    state.lost_copy.take_if(|copy| copy.pdu == pdu);
+                    if pdu == state.request_pdu {
+                        state.delivered = Some(note.event.seq);
+                        // What held it up before did not keep it from getting
+                        // there.
+                        state.worst.take_if(|old| old.why < Why::Fatal);
+                    }
                 }
                 _ => {}
             }
@@ -402,7 +438,7 @@ impl World {
 
     // ------------------------------------------------------------- the wire
 
-    fn transmit(&mut self, node_id: NodeId, port: IfId, frame: Frame) {
+    fn transmit(&mut self, node_id: NodeId, port: IfId, mut frame: Frame) {
         let now = self.now;
         let Some(node) = self.nodes.get_mut(&node_id) else {
             return;
@@ -422,14 +458,11 @@ impl World {
             state.counters.out_octets += frame.wire_len();
             state.counters.last_out = Some(now);
             let targets = self.air_targets(node_id, port, frame.dst);
-            // The air has no duplex to mismatch: a radio sends as full duplex.
-            let lost = if targets.len() > 1 {
-                Why::CopyLost
-            } else {
-                Why::Fatal
-            };
+            // One for each of several stations.
+            frame.meta.copy |= targets.len() > 1;
             for link_id in targets {
-                self.send_on(link_id, (node_id, port), true, frame.clone(), lost);
+                // The air has no duplex to mismatch: a radio sends as full duplex.
+                self.send_on(link_id, (node_id, port), true, frame.clone());
             }
             return;
         }
@@ -441,18 +474,16 @@ impl World {
         state.counters.out_octets += frame.wire_len();
         state.counters.last_out = Some(now);
         let sender_full = state.full_duplex;
-        self.send_on(link_id, (node_id, port), sender_full, frame, Why::Fatal);
+        self.send_on(link_id, (node_id, port), sender_full, frame);
     }
 
-    /// Put a frame on one link: lost on it, which means `if_lost` to whoever
-    /// follows the frame, or on its way to the far end.
+    /// Put a frame on one link: lost on it, or on its way to the far end.
     fn send_on(
         &mut self,
         link_id: LinkId,
         (node_id, port): (NodeId, IfId),
         sender_full: bool,
         frame: Frame,
-        if_lost: Why,
     ) {
         let now = self.now;
         let Some(link) = self.links.get(&link_id) else {
@@ -486,8 +517,13 @@ impl World {
                 self.count_collision(node_id, port, peer, peer_port, sender_full);
             }
             let to = self.nodes.get(&peer).map_or("", |n| n.name.as_str());
+            let why = if frame.meta.copy {
+                Why::CopyLost
+            } else {
+                Why::Lost
+            };
             let mut fx = self.fx();
-            fx.dropped(node_id, &frame, Some(port), if_lost, || {
+            fx.dropped(node_id, &frame, Some(port), why, || {
                 if lost {
                     format!("The frame is lost on the cable (packet-loss fault on the link out of {}).", port.short())
                 } else if drowned {
@@ -661,6 +697,9 @@ impl World {
                 match timer {
                     _ if !live => {}
                     Timer::Scan { id } => self.scan_listened(node, id),
+                    Timer::Schedule { name, token, late } => {
+                        self.schedule_due(node, &name, token, late);
+                    }
                     _ => {
                         self.with_node(node, |n, fx| n.on_timer(fx, timer));
                     }
@@ -737,6 +776,8 @@ impl World {
                 done: false,
                 delivered: None,
                 worst: None,
+                lost_copy: None,
+                arrived: BTreeSet::new(),
                 verdict: None,
                 what,
             },
@@ -772,7 +813,33 @@ impl World {
     }
 }
 
-/// One sentence describing how a trace ended.
+/// Mark the frames of which a node sends out several at once: a flooded frame
+/// leaves by every port that could lead to its destination, and at most one
+/// does.
+fn mark_copies(mut frames: Vec<(IfId, Frame)>) -> Vec<(IfId, Frame)> {
+    // Only whoever follows a frame asks what became of its copies.
+    if frames.iter().all(|(_, frame)| frame.meta.trace.is_none()) {
+        return frames;
+    }
+    for at in 1..frames.len() {
+        let (before, rest) = frames.split_at_mut(at);
+        let Some((_, frame)) = rest.first_mut() else {
+            break;
+        };
+        for (_, other) in before {
+            if other.meta.pdu == frame.meta.pdu && other.dst == frame.dst {
+                other.meta.copy = true;
+                frame.meta.copy = true;
+            }
+        }
+    }
+    frames
+}
+
+/// One sentence describing how a trace ended. What the origin got as its final
+/// answer comes before what was lost or not ready on the way there; only a
+/// device that turned the PDU down says more, because that is what the answer
+/// is about.
 pub(crate) fn trace_summary(state: &TraceState, nodes: &BTreeMap<NodeId, Node>) -> String {
     if state.ok {
         let micros = state
@@ -786,15 +853,15 @@ pub(crate) fn trace_summary(state: &TraceState, nodes: &BTreeMap<NodeId, Node>) 
             micros % 1000
         );
     }
-    match (&state.worst, &state.verdict) {
-        (Some((why, _, node, text)), _) if *why >= Why::ArpPending => {
-            let name = nodes.get(node).map_or("?", |n| n.name.as_str());
-            format!("{} failed at {name}: {text}", state.what)
-        }
+    let failed_at = |drop: &Halted| {
+        let name = nodes.get(&drop.at).map_or("?", |n| n.name.as_str());
+        format!("{} failed at {name}: {}", state.what, drop.text)
+    };
+    match (state.telling(), &state.verdict) {
+        (Some(drop), _) if drop.why == Why::Fatal => failed_at(drop),
         (_, Some(verdict)) => format!("{} failed: {verdict}", state.what),
-        (Some((_, _, node, text)), None) if state.delivered.is_none() => {
-            let name = nodes.get(node).map_or("?", |n| n.name.as_str());
-            format!("{} failed at {name}: {text}", state.what)
+        (Some(drop), None) if drop.why >= Why::ArpPending || state.delivered.is_none() => {
+            failed_at(drop)
         }
         _ if state.delivered.is_some() => {
             format!(
@@ -806,5 +873,108 @@ pub(crate) fn trace_summary(state: &TraceState, nodes: &BTreeMap<NodeId, Node>) 
             "{} failed: the PDU never reached its destination.",
             state.what
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::PacketEvent;
+
+    /// A trace that nothing has happened in yet.
+    fn begun() -> TraceState {
+        TraceState {
+            origin: 1,
+            request_pdu: 1,
+            started: 0,
+            inflight: 0,
+            ok: false,
+            finished_at: None,
+            done: true,
+            delivered: None,
+            worst: None,
+            lost_copy: None,
+            arrived: BTreeSet::new(),
+            verdict: None,
+            what: "Ping".to_string(),
+        }
+    }
+
+    /// How a trace ended whose request met one drop and got an answer, or not.
+    fn ended(why: Why, verdict: Option<&str>) -> String {
+        let halted = Halted {
+            why,
+            pdu: 1,
+            seq: 1,
+            at: 1,
+            text: "held up.".to_string(),
+        };
+        let state = TraceState {
+            worst: Some(halted),
+            verdict: verdict.map(str::to_string),
+            ..begun()
+        };
+        trace_summary(&state, &BTreeMap::new())
+    }
+
+    /// What is still held against a trace after these events of its request:
+    /// a drop and its reason, or `None` for its arrival.
+    fn held_against(events: &[Option<Why>]) -> Option<Why> {
+        let mut world = World::new("lab", 0);
+        world.traces.insert(1, begun());
+        for (seq, why) in events.iter().enumerate() {
+            world.record(Note {
+                event: PacketEvent {
+                    trace: Some(1),
+                    pdu: 1,
+                    seq: seq as u32,
+                    time: 0,
+                    kind: match why {
+                        Some(_) => PacketEventKind::Dropped,
+                        None => PacketEventKind::Delivered,
+                    },
+                    at: 1,
+                    from: None,
+                    link: None,
+                    protocol: "ICMP".to_string(),
+                    summary: String::new(),
+                    layers: Vec::new(),
+                    decision: String::new(),
+                    interface: String::new(),
+                    parent: 0,
+                },
+                why: *why,
+            });
+        }
+        world.traces[&1].telling().map(|drop| drop.why)
+    }
+
+    /// Whichever of two copies is the quicker, the one that was lost is no
+    /// reason once the other got there.
+    #[test]
+    fn a_request_that_arrived_is_not_held_up_by_what_became_of_it_elsewhere() {
+        for why in [Why::ArpPending, Why::CopyLost, Why::Lost, Why::Fatal] {
+            assert_eq!(held_against(&[Some(why)]), Some(why));
+        }
+        for why in [Why::Blocked, Why::ArpPending, Why::CopyLost, Why::Lost] {
+            assert_eq!(held_against(&[Some(why), None]), None, "{why:?}");
+        }
+        assert_eq!(held_against(&[None, Some(Why::CopyLost)]), None);
+        // A device that turned it down has still turned it down.
+        assert_eq!(held_against(&[Some(Why::Fatal), None]), Some(Why::Fatal));
+    }
+
+    /// As traces run today a loss and an answer to what was lost do not meet in
+    /// one, so the order between them is pinned here.
+    #[test]
+    fn an_answer_says_more_than_a_loss_and_less_than_a_device_that_refused() {
+        for why in [Why::ArpPending, Why::CopyLost, Why::Lost] {
+            assert_eq!(ended(why, Some("refused.")), "Ping failed: refused.");
+            assert_eq!(ended(why, None), "Ping failed at ?: held up.");
+        }
+        assert_eq!(
+            ended(Why::Fatal, Some("refused.")),
+            "Ping failed at ?: held up."
+        );
     }
 }

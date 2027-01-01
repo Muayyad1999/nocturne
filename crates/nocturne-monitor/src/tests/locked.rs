@@ -18,7 +18,7 @@ use crate::model::{AlertState, DeviceRecord};
 use crate::notify::BUILTIN_SCREENS;
 use crate::scheduler;
 use crate::state::MonitorState;
-use crate::testing::{AgentData, AgentIf, Harness};
+use crate::testing::{AgentData, AgentIf, Harness, HostState};
 
 const MASTER: &str = "correct horse battery";
 
@@ -134,6 +134,41 @@ async fn a_device_that_stops_answering_echoes_is_down_although_the_vault_is_lock
     }
     assert_eq!(reachable(&harness, &id), Some(false));
     assert_eq!(harness.open_alerts().len(), 1, "an outage is an outage");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_firewall_here_and_a_locked_vault_together_are_no_outage() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    harness.only_rule("builtin.device_down").await;
+    let id = harness.snmp_device("SW1", "10.0.0.1", agent()).await;
+    assert!(harness.poll_and_evaluate(&id).await.ok);
+
+    // It answered echoes, but this machine sends none any more.
+    lock(&harness).await;
+    harness.probe.set(
+        "10.0.0.1",
+        HostState {
+            error: Some("permission denied: a local firewall rule".into()),
+            refused_here: true,
+            tcp_up: false,
+            ..HostState::default()
+        },
+    );
+    for _ in 0..3 {
+        tokio::time::sleep(MINUTES).await;
+        let poll = harness.poll_and_evaluate(&id).await;
+        assert!(poll.unknown && !poll.down, "{poll:?}");
+    }
+    assert!(harness.open_alerts().is_empty());
+    assert_eq!(reachable(&harness, &id), None);
+
+    open(&harness).await;
+    tokio::time::sleep(MINUTES).await;
+    assert_eq!(
+        harness.poll_and_evaluate(&id).await.via.as_deref(),
+        Some("snmp")
+    );
 }
 
 #[tokio::test(start_paused = true)]

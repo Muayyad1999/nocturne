@@ -193,16 +193,18 @@ impl World {
                     reason: String::new(),
                 };
             }
-            let retry = matches!(state.worst, Some((Why::ArpPending | Why::CopyLost, ..)));
-            let path = match (&state.worst, state.delivered) {
-                (Some((_, seq, _, _)), None) => scratch.path_to(&events, *seq),
+            let drop = state.telling();
+            let why = drop.map(|drop| drop.why);
+            let retry = matches!(why, Some(Why::ArpPending | Why::CopyLost));
+            let path = match (drop, state.delivered) {
+                (Some(drop), None) => scratch.path_to(&events, drop.seq),
                 (_, Some(seq)) => scratch.path_to(&events, seq),
                 _ => Vec::new(),
             };
             // A host does not repeat its ARP request with every attempt. One
             // that only waits for the answer says less than the one whose
             // request was seen to get lost.
-            let waits = matches!(state.worst, Some((Why::ArpPending, ..)));
+            let waits = why == Some(Why::ArpPending);
             if !(copy_lost && waits) {
                 outcome = ProbeOutcome {
                     ok: false,
@@ -211,7 +213,7 @@ impl World {
                     reason: super::trace_summary(&state, &scratch.nodes),
                 };
             }
-            copy_lost |= matches!(state.worst, Some((Why::CopyLost, ..)));
+            copy_lost |= why == Some(Why::CopyLost);
             scratch.end_trace_procs(trace);
             if !retry {
                 break;

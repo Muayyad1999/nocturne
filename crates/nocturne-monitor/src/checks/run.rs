@@ -146,7 +146,7 @@ pub async fn run_once(app: &App, check: &ServiceCheck) -> Outcome {
                 // The `Reachability` contract: an error means the probe could
                 // not be *attempted*. A host that did not answer comes back
                 // as `Ok` with nothing received, and is handled above.
-                Err(error) => Outcome::cannot_run("probe_unavailable", error),
+                Err(error) => Outcome::cannot_run("probe_unavailable", error.reason),
             }
         }
 

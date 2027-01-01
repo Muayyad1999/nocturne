@@ -438,6 +438,7 @@ pub(crate) fn table(role: Role, privileged: bool) -> Table {
     if role == Role::Radio {
         t.retain(|cmd| RADIO_SHOWS.iter().any(|p| cmd.pattern.starts_with(p)));
         t.extend(radio::table(true));
+        t.extend(super::schedule::show_table(privileged));
     } else {
         t.extend(radio::table(false));
     }
