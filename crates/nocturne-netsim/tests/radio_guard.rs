@@ -1497,14 +1497,16 @@ fn a_loss_behind_a_router_is_not_one_of_several_copies() {
         percent: 50,
     })
     .unwrap();
-    let mut answered = 0;
+    let mut lost = 0;
     for _ in 0..40 {
         exec(&mut lab, switch, "clear mac address-table dynamic");
         lab.advance(SECOND);
-        answered += usize::from(lab.probe_ping(from, "10.0.1.1".parse().unwrap()).ok);
+        let probe = lab.probe_ping(from, "10.0.1.1".parse().unwrap());
+        lost += usize::from(probe.reason.contains("failed at RT"));
     }
-    // Half of the requests and half of the answers get over that cable.
-    assert!((1..20).contains(&answered), "{answered} of 40");
+    // Half of the requests do not get over that cable. Tried again, hardly one
+    // in ten would end there.
+    assert!((12..30).contains(&lost), "{lost} of 40");
 }
 
 /// How a trace of a connection ended, and whether a cable ate a frame of it.
