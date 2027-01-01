@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-netprobe --lib -- ping::", "cargo clippy -p nocturne-netprobe -p nocturne-monitor --all-targets -- -D warnings", "cargo test -p nocturne-netprobe --test ping --test ping_cancel", "cargo test -p nocturne-monitor --lib probe::"], "tests": [], "keep": []}

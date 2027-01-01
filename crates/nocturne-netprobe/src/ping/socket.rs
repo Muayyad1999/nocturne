@@ -529,3 +529,61 @@ async fn raw_receive(
     let (len, from) = socket.recv_from(buffer).await?;
     Ok((len, Some(from.ip()), None))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The kinds of socket this process may open. None of them on a machine that forbids both.
+    fn allowed() -> Vec<SocketKind> {
+        [SocketKind::Datagram, SocketKind::Raw]
+            .into_iter()
+            .filter(|kind| open(*kind, Family::V4).is_ok())
+            .collect()
+    }
+
+    #[test]
+    fn a_chosen_time_to_live_and_source_are_those_of_the_socket() {
+        let source: IpAddr = "127.0.0.1".parse().unwrap();
+        for kind in allowed() {
+            let chosen = open_for_echo(kind, Family::V4, Some(3), Some(source)).unwrap();
+            assert_eq!(chosen.ttl_v4().unwrap(), 3, "{kind:?}");
+            let from = chosen.local_addr().unwrap().as_socket().unwrap().ip();
+            assert_eq!(from, source, "{kind:?}");
+
+            let left_alone = open_for_echo(kind, Family::V4, None, None).unwrap();
+            assert_ne!(left_alone.ttl_v4().unwrap(), 3, "{kind:?}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_the_kernel_says_of_a_router_includes_what_would_pass_there() {
+        use crate::sys::linux::{Origin, QueuedError};
+        let queued = |origin, icmp_type, icmp_code, offender: &str| {
+            describe_queued(&QueuedError {
+                origin,
+                errno: 90,
+                icmp_type,
+                icmp_code,
+                info: 1400,
+                offender: Some(offender.parse().unwrap()),
+                payload_len: 0,
+            })
+        };
+        assert_eq!(
+            queued(Origin::Icmp, 3, 4, "192.0.2.1"),
+            "fragmentation needed but the don't-fragment bit is set; at most 1400 bytes pass \
+             there, 1372 of them data (reported by 192.0.2.1)"
+        );
+        assert_eq!(
+            queued(Origin::Icmp6, 2, 0, "2001:db8::1"),
+            "packet too big; at most 1400 bytes pass there, 1352 of them data (reported by \
+             2001:db8::1)"
+        );
+        assert_eq!(
+            queued(Origin::Icmp, 3, 1, "192.0.2.1"),
+            "host unreachable (reported by 192.0.2.1)"
+        );
+    }
+}

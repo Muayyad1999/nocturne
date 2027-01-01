@@ -168,8 +168,8 @@ fn command_line(echo: &Echo) -> (&'static str, Vec<String>) {
     let payload = echo.payload.to_string();
     let v6 = echo.target.is_ipv6();
     let family = if v6 { "-6" } else { "-4" };
-    // How an option for the time to live and one for the source address are called.
     let wait = answer::system_wait(echo.timeout).to_string();
+    // The last two: how the options for the time to live and for the source address are called.
     let (program, mut args, ttl_option, source_option): (_, Vec<&str>, _, _) = if cfg!(windows) {
         let args = vec!["-n", "1", "-w", &wait, "-l", &payload, family];
         ("ping", args, "-i", "-S")

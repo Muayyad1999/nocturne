@@ -227,7 +227,8 @@ pub(crate) fn words(family: Family, status: u32) -> Option<&'static str> {
 /// Why an echo was not answered: `status` is the number Windows gave, `by` who reported it.
 pub(crate) fn failure(status: u32, by: Option<IpAddr>, echo: &Echo) -> EchoError {
     let family = Family::of(echo.target);
-    if by.is_some() {
+    // Silence is nobody's report, whatever the buffer was left with.
+    if by.is_some() && status != TIMED_OUT {
         return ProbeError::Unreachable(reported(family, status, by, echo.payload)).into();
     }
     let error = match status {
@@ -242,14 +243,20 @@ pub(crate) fn failure(status: u32, by: Option<IpAddr>, echo: &Echo) -> EchoError
             ProbeError::from_network_io(io::Error::from(io::ErrorKind::HostUnreachable))
         }
         TOO_BIG | OPTION_TOO_BIG => icmp::too_large(echo.payload, echo.target),
-        GENERAL_FAILURE => route::not_sent(echo, GENERAL_FAILURE_WORDS),
+        // Also what it says of a reply with more data than was sent, which did arrive.
+        GENERAL_FAILURE => match route::not_sent(echo, GENERAL_FAILURE_WORDS) {
+            refused @ ProbeError::Permission(_) => return EchoError::Unclear(refused),
+            no_way_there => no_way_there,
+        },
         INVALID_NET_NAME | INVALID_PARAMETER | BAD_DESTINATION | BAD_REQUEST | BAD_OPTION => {
             route::not_sendable(echo)
         }
-        BUFFER_TOO_SMALL => ProbeError::protocol(format!(
-            "{} answered with more data than the echo request carried",
-            echo.target
-        )),
+        BUFFER_TOO_SMALL => {
+            return EchoError::Unclear(ProbeError::protocol(format!(
+                "{} answered with more data than the echo request carried",
+                echo.target
+            )));
+        }
         NO_RESOURCES | HARDWARE_ERROR => ProbeError::Io(io::Error::other(format!(
             "Windows could not send the echo request ({})",
             if status == NO_RESOURCES {
@@ -500,6 +507,7 @@ mod tests {
     fn told(status: u32, by: Option<&str>, echo: &Echo) -> String {
         match failure(status, by.map(|by| by.parse().unwrap()), echo) {
             EchoError::Denied => "denied".to_owned(),
+            EchoError::Unclear(error) => format!("unclear: {error}"),
             EchoError::Probe(error) => error.to_string(),
         }
     }
@@ -581,7 +589,7 @@ mod tests {
         }
         // Every other number names itself; none of them is silence or passes for a reply.
         for status in 11_000..=11_255 {
-            if table.iter().any(|(known, ..)| *known == status) {
+            if status == TIMED_OUT || table.iter().any(|(known, ..)| *known == status) {
                 continue;
             }
             assert_eq!(
@@ -636,7 +644,7 @@ mod tests {
             ),
             (
                 11_050,
-                "permission denied: the operating system refused to send to this destination \
+                "unclear: permission denied: the operating system refused to send to this destination \
                  (general failure); a local firewall rule or a broadcast address is the usual \
                  cause",
             ),
@@ -647,7 +655,7 @@ mod tests {
             (11_018, "invalid input: no echo can be sent to 127.0.0.1"),
             (
                 11_001,
-                "protocol error: 127.0.0.1 answered with more data than the echo request carried",
+                "unclear: protocol error: 127.0.0.1 answered with more data than the echo request carried",
             ),
             (
                 11_006,
@@ -668,6 +676,11 @@ mod tests {
         for (status, expected) in table {
             assert_eq!(told(status, None, &echo), expected, "{status}");
         }
+        assert_eq!(
+            told(11_010, Some("192.0.2.1"), &echo),
+            "timed out waiting for a reply",
+            "an address left in the buffer does not make a report of silence"
+        );
         // An error of Windows that is none of the call's own keeps its number for the callers
         // that try again when the machine is out of memory.
         let EchoError::Probe(ProbeError::Io(error)) = failure(1450, None, &echo) else {
