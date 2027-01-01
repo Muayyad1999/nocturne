@@ -2040,6 +2040,7 @@ fn the_login_never_stands_in_the_address_of_a_stream() {
         "rtsp://admin:12/34@192.0.2.9/live",
         "rtsp://admin:pa?ss@192.0.2.9/live",
         "rtsp://admin:pa#ss@192.0.2.9/live",
+        "rtsp://admin:hunter2/live",
         "rtsp://admin:hunter2%40192.0.2.9/live",
         "rtsp://admin%3Ahunter2%40192.0.2.9/live",
         "rtsp://192.0.2.9:554/user=admin&password=x&channel=1&stream=0.sdp",
