@@ -141,6 +141,11 @@ simulator is the thing being tested, so there is nothing worth mocking.
   the recording the way begins later, and no number is given.
 * **A test packet is played as it goes.** It plays by itself after Send, and what
   it plays is the filter, so the same buttons play one protocol or one device.
+* **Where a packet died is the event the lab gives as the reason** (`deathOf`),
+  not the first one that was dropped: a switch sends a copy to everybody, and
+  whoever it is not for drops his. *Show where* goes there.
+* **The mark of a fault stands in the middle of its cable**, so a press anywhere
+  on the cable's group selects it, and not only one on its line.
 * **← → and Space belong to the packets while they are followed**, also on the
   canvas, which otherwise moves with the arrows; not in a field, on a button
   (Space), in a console or behind a drawer.

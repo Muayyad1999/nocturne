@@ -279,7 +279,7 @@ test('traffic says what arrives of it, and why when nothing does', async ({ page
   await form.getByRole('button', { name: 'Add' }).click();
   const line = drawer.getByRole('listitem').filter({ hasText: 'SRV1 to Staff-PC1' });
   await expect(line).toContainText('EF');
-  await expect(line).toContainText(/Arrives 3 Mb/, { timeout: 20_000 });
+  await expect(line).toContainText(/Arrives 3\sMb/, { timeout: 20_000 });
   const flows = await rpc<FlowRow[]>('labs.flow.list', { lab_id: lab.id });
   expect(flows.find((row) => row.flow.name === 'SRV1 to Staff-PC1')?.flow).toMatchObject({
     bps: 3_000_000,
