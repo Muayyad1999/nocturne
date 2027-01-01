@@ -1231,6 +1231,7 @@ mod tests {
             ),
             // Padded more than DER allows, which a lenient parser lets through: the number.
             (&[0x00, 0x00, 0x01][..], "01"),
+            (&[0x00, 0x00][..], "00"),
             (&[0xFF, 0xFF, 0x80][..], "-80"),
             (&[][..], ""),
         ] {

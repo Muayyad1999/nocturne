@@ -289,6 +289,7 @@ fn lab_spec(model: &Model, t: &Topology) -> LabSpec {
         notes,
         flows,
         seed: model.req.seed,
+        rf: Vec::new(),
     }
 }
 
