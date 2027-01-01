@@ -1,0 +1,191 @@
+[
+ {
+  "name": "a reply that does not fit is an undeliverable echo",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "matches!(status, TIMED_OUT | BUFFER_TOO_SMALL) {",
+  "new": "matches!(status, TIMED_OUT) {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a handle that is not to be had ends the search for a way",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "INVALID_HANDLE | ACCESS_DENIED => return EchoError::Denied,",
+  "new": "INVALID_HANDLE | ACCESS_DENIED => ProbeError::Io(io::Error::from_raw_os_error(status as i32)),",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "the time to live is taken from another's reply",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "self.status == REPLY && self.from.is_some() && self.from == address",
+  "new": "self.status == REPLY && self.from.is_some()",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "for ever",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": ".min(u32::MAX - 1)",
+  "new": ".min(u32::MAX)",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "what would pass is read from the wrong bytes of an IPv4 message",
+  "file": "crates/nocturne-netprobe/src/ping/icmp.rs",
+  "old": "u32::from(be16(icmp, 6))",
+  "new": "u32::from(be16(icmp, 4))",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "an echo too long for this machine is silence",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "lower.contains(\"message too long\")",
+  "new": "lower.contains(\"message too wide\")",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "without a reason the first line is one",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": ".find(|line| !line.ends_with(':'))",
+  "new": ".find(|line| !line.is_empty())",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a program a policy forbids is any error",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "error.kind() == io::ErrorKind::PermissionDenied\n        ||",
+  "new": "error.kind() == io::ErrorKind::AddrInUse\n        ||",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "no route is called a firewall",
+  "file": "crates/nocturne-netprobe/src/ping/route.rs",
+  "old": "    match way_out(echo.target, echo.source) {\n        Err(error) => error,\n        Ok(()) => {\n            ProbeError::from_network_io",
+  "new": "    match way_out(\"127.0.0.1\".parse().unwrap(), None) {\n        Err(error) => error,\n        Ok(()) => {\n            ProbeError::from_network_io",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "what the kernel tells of the size is dropped",
+  "file": "crates/nocturne-netprobe/src/sys/linux.rs",
+  "old": "info: error.ee_info,",
+  "new": "info: error.ee_info.min(0),",
+  "test": "sudo -E env \"PATH=$PATH\" \"CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}\" crates/nocturne-netprobe/tests/lab/run.sh"
+ },
+ {
+  "name": "an echo with a chosen time to live goes by the shared raw socket",
+  "file": "crates/nocturne-netprobe/src/ping/mod.rs",
+  "old": "if echo.ttl.is_none() && echo.source.is_none() {",
+  "new": "if echo.ttl.is_none() || echo.source.is_none() {",
+  "test": "sudo -E env \"PATH=$PATH\" \"CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}\" crates/nocturne-netprobe/tests/lab/run.sh"
+ },
+ {
+  "name": "the toolbox calls the echo call the ping program",
+  "file": "crates/nocturne-toolbox/src/probe/ping.rs",
+  "old": "Method::IcmpHelper => \"the echo call of Windows\"",
+  "new": "Method::IcmpHelper => \"the system ping program\"",
+  "test": "cargo test -p nocturne-toolbox --lib -- ping"
+ },
+ {
+  "name": "a firewall's refusal is asked about every time",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "if refused && self.knows(path, Instant::now()) {",
+  "new": "if false && self.knows(path, Instant::now()) {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "any failure of the program counts as a refusal",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "Err(ProbeError::Permission(_)) if refused => {",
+  "new": "Err(_) if refused => {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a reply that arrived is held back by an old refusal",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "matches!(unclear, ProbeError::Permission(_))",
+  "new": "matches!(unclear, ProbeError::Permission(_) | ProbeError::Protocol(_))",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a refusal is remembered for ever",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "            .is_some_and(|since| now.saturating_duration_since(*since) < KEPT)",
+  "new": "            .is_some_and(|since| now >= *since)",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a machine that can send none is a silent host again",
+  "file": "crates/nocturne-discovery/src/probe.rs",
+  "old": "Err(ProbeError::Unsupported(reason)) => Err(reason),",
+  "new": "Err(ProbeError::Unsupported(_)) => Ok(None),",
+  "test": "cargo test -p nocturne-discovery --lib -- probe::"
+ },
+ {
+  "name": "a machine without IPv6 stops the echoes over IPv4",
+  "file": "crates/nocturne-discovery/src/probe.rs",
+  "old": "closed.iter().any(|closed| closed.v6 == address.is_ipv6())\n    }\n\n    pub fn close",
+  "new": "!closed.is_empty() || address.is_multicast()\n    }\n\n    pub fn close",
+  "test": "cargo test -p nocturne-discovery --lib -- probe::"
+ },
+ {
+  "name": "the reason is told for every address",
+  "file": "crates/nocturne-discovery/src/probe.rs",
+  "old": "        new.told = true;\n        Some(new.reason.clone())",
+  "new": "        new.told = false;\n        Some(new.reason.clone())",
+  "test": "cargo test -p nocturne-discovery --lib -- probe::"
+ },
+ {
+  "name": "echoes that did not leave are counted",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "    context.rate.unsent();\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "an echo is tried for every address all the same",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "Err(reason) => context.no_echo.close(address, reason),",
+  "new": "Err(_) => {}",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "a search by echo alone ends as an empty network",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "if !cancelled && !addresses.iter().any(|address| context.asks(*address)) {",
+  "new": "if cancelled && !addresses.iter().any(|address| context.asks(*address)) {",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "the log does not say why",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "while let Some(reason) = context.no_echo.untold() {",
+  "new": "while let Some(reason) = context.no_echo.untold().filter(String::is_empty) {",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "a crawl says a device ignored what was not sent",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "match context.no_echo.to(candidate.address) {",
+  "new": "match false {",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "a crawl keeps no reason",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "        record.no_echo = context.no_echo.reasons();\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "Windows searches sixty-four at a time",
+  "file": "crates/nocturne-discovery/src/settings.rs",
+  "old": "if windows { 400 } else { 64 }",
+  "new": "if windows { 64 } else { 64 }",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "a resolver is asked for hundreds of names at once",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "concurrency.clamp(1, LOOKUPS)",
+  "new": "concurrency.max(1)",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ }
+]
