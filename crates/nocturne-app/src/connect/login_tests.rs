@@ -288,6 +288,20 @@ async fn a_refused_login_says_which_name_was_sent_and_is_not_tried_again() {
 }
 
 #[tokio::test]
+async fn a_device_that_was_not_reached_is_not_explained_as_a_refused_login() {
+    let (app, credential) = app_as("admin").await;
+    let server = Router::default().serve(&[WITH_OPTIONS]).await;
+    let id = device(&app, &credential, &server, json!({})).await;
+    server.shutdown().await;
+    let (code, message) = refused(&app, &id).await;
+    assert_ne!(code, "auth", "{message}");
+    assert!(
+        !message.contains("+ct") && !message.contains("not tried again"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
 async fn a_jump_host_is_signed_in_to_with_the_plain_name() {
     let (app, credential) = app_as("admin").await;
     let router = Router::default();

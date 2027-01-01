@@ -724,6 +724,24 @@ policy:
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_announced_router_that_waits_for_a_key_is_woken_with_its_own_enter() {
+        let (registry, _) = Registry::builtin();
+        // Nothing is on the screen yet, so the login has to press Enter first.
+        let mut router = Router::new("", "[admin@core-rtr] > ");
+        router.outbox.clear();
+        let (_, found) = probe_session(
+            Box::new(router),
+            &registry,
+            &credentials(),
+            &SessionOptions::default(),
+            Some("SSH-2.0-ROSSSH"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(found.profile_id, "mikrotik_routeros", "{found:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_device_that_names_nothing_is_still_asked_with_line_feeds() {
         let (registry, _) = Registry::builtin();
         let router = Router::new("Welcome", "core-rtr> ");
