@@ -1,0 +1,16 @@
+[
+ {
+  "name": "a device type pattern is read for the whole text again",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "        .multi_line(true)\n        .crlf(true)\n        .build()",
+  "new": "        .build()",
+  "test": "cargo test -p nocturne-ai --lib redact"
+ },
+ {
+  "name": "a pattern of the IOS family takes no type digit before a key",
+  "file": "crates/nocturne-drivers/profiles/_cli_ios_like.yaml",
+  "old": "    - '\\bkey [0678] (?P<secret>\\S+)'\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib a_secret_at_the_end"
+ }
+]
