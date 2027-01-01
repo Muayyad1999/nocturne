@@ -1,0 +1,23 @@
+[
+ {
+  "name": "the old refusal stands under the new question",
+  "file": "ui/src/pages/topology/HostPanel.tsx",
+  "old": "{error && !pending && (",
+  "new": "{error && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "one stale lab device makes the age the lab's",
+  "file": "ui/src/pages/topology/Warnings.tsx",
+  "old": "stale.every((node) => node.network)",
+  "new": "stale.some((node) => node.network)",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "the lab's path is shown as the real one's",
+  "file": "ui/src/pages/topology/PathPanel.tsx",
+  "old": "{ network: trace.network, alsoIn: trace.also_in }",
+  "new": "{ network: null, alsoIn: trace.also_in }",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ }
+]
