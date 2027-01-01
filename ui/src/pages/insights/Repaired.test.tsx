@@ -92,7 +92,7 @@ beforeEach(() => {
   jobState = 'running';
   backend.rpc.mockReset();
   backend.rpc.mockImplementation(async (method) => {
-    if (method === 'rpc.methods') return methods;
+    if (method === 'app.methods') return methods;
     if (method === 'jobs.get') return { id: 'j1', kind: '', title: 'Backed up', state: jobState };
     return { job_id: 'j1' };
   });

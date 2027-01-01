@@ -324,6 +324,36 @@ async fn a_finding_that_became_less_severe_keeps_its_alert_for_one_more_reading(
     );
 }
 
+/// Whether there is a backup is about now, and no document has to be read
+/// again before a second look counts.
+#[tokio::test]
+async fn one_that_no_reading_decides_keeps_its_alert_for_one_more_scan() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    setting(
+        app,
+        json!({"auto_scan": false, "raise_alerts_from": "medium"}),
+    )
+    .await;
+    scan(app, json!({})).await;
+    assert_eq!(finding(app, "no_recent_backup").await["severity"], "medium");
+    assert_eq!(open(app).len(), 1);
+
+    // There is one after all, and it is old.
+    config(app.store(), &lab.id("SW1"), "running", &tidy("SW1"));
+    app.store()
+        .with(|conn| conn.execute("UPDATE configs SET taken_at = 1", []))
+        .expect("the backup is old");
+    scan(app, json!({})).await;
+    assert_eq!(finding(app, "no_recent_backup").await["severity"], "low");
+    assert!(why(app, "no_recent_backup").await.is_empty());
+    scan(app, json!({})).await;
+    assert_eq!(
+        why(app, "no_recent_backup").await,
+        ["The finding is low now, and an alert is raised from medium up."]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_alerts_of_a_deleted_device_end_and_so_do_those_it_was_the_other_end_of() {
     for gone in ["SW1", "SW2"] {
