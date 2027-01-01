@@ -428,6 +428,42 @@ async fn dangerous_commands_and_malformed_lines_are_refused_at_planning() {
     );
 }
 
+/// `remove 0` takes an account away when the line before it entered the menu of
+/// the accounts.
+#[tokio::test]
+async fn a_dangerous_command_spread_over_two_lines_is_refused_at_planning() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    app.rpc(
+        "profiles.save",
+        json!({"yaml": "id: with_menus\nname: With menus\nextends: test_ios\nconfig: {syntax: flat}\npolicy:\n  dangerous: ['^/?user\\s+remove\\b']\n  line:\n    path: '/'\n    menus: {user: , note: }\n"}),
+    )
+    .await
+    .unwrap();
+    app.rpc(
+        "devices.update",
+        json!({"id": lab.id("SW1"), "profile": "with_menus"}),
+    )
+    .await
+    .unwrap();
+    for (menu, refused) in [("/user", true), ("/note", false)] {
+        let answer = app
+            .rpc(
+                "changes.preview",
+                json!({"device_id": lab.id("SW1"), "intent": {"type": "lines", "lines": [menu, "remove 0"]}}),
+            )
+            .await;
+        match answer {
+            Ok(plan) => assert!(!refused, "{menu}: {plan}"),
+            Err(err) => {
+                assert!(refused, "{menu}: {err:?}");
+                assert_eq!(err.code, "forbidden");
+                assert!(err.message.contains("`/user remove 0`"), "{}", err.message);
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_intended_configuration_is_refused_where_it_cannot_be_derived() {
     let lab = lab(&["SW1"]).await;

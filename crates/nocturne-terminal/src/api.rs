@@ -296,16 +296,19 @@ async fn classify(app: &App, params: ClassifyParams) -> AppResult<Vec<LineClass>
             lines.len()
         )));
     }
-    Ok(lines
+    let lines: Vec<&str> = lines
         .into_iter()
-        .map(|line| {
-            let line = line.trim_end_matches('\r');
-            let verdict = platform.policy.classify(line);
-            LineClass {
-                line: line.to_string(),
-                class: verdict.class,
-                reason: verdict.reason,
-            }
+        .map(|line| line.trim_end_matches('\r'))
+        .collect();
+    Ok(platform
+        .policy
+        .classify_lines(&lines)
+        .into_iter()
+        .zip(lines)
+        .map(|(verdict, line)| LineClass {
+            line: line.to_string(),
+            class: verdict.class,
+            reason: verdict.reason,
         })
         .collect())
 }

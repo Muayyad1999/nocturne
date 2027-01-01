@@ -731,8 +731,12 @@ impl Cli {
         let mut lines = vec![line.to_string()];
         for _ in 0..3 {
             let mut written = Vec::new();
+            let mut menu = String::new();
             for (text, had_escapes) in lines.iter().flat_map(|line| self.kept(line)) {
                 parts.extend(self.parts_of(&text));
+                for command in self.in_entered_menu(&text, &mut menu) {
+                    parts.extend(self.parts_of(&command));
+                }
                 // Otherwise what it writes stands in this line as it is, and
                 // was found there.
                 if had_escapes {
@@ -742,6 +746,47 @@ impl Cli {
             lines = written;
         }
         parts
+    }
+
+    /// The character that makes the next one plain text. At the end of a line
+    /// that is the Enter key, and the command goes on.
+    pub(super) fn escape(&self) -> Option<char> {
+        self.escape
+    }
+
+    /// `/user` by itself enters that menu, and what follows without a slash is
+    /// done there: in the same line, in braces or in the next line. These are
+    /// the commands with the menu written out.
+    pub(super) fn in_entered_menu(&self, line: &str, menu: &mut String) -> Vec<String> {
+        let mut commands = Vec::new();
+        let Some(slash) = self.path.filter(|_| !self.menus.is_empty()) else {
+            return commands;
+        };
+        let scan = self.scan(line);
+        let ends = |cell: &Cell| {
+            !cell.quoted && (self.separates(cell) || matches!(cell.ch, '{' | '}' | '[' | ']'))
+        };
+        for piece in scan.cells.split(ends) {
+            let text = scan.text(piece);
+            if text.is_empty() {
+                continue;
+            }
+            let rooted = text.starts_with([slash, ':']);
+            let mut whole = match rooted {
+                true => text.to_string(),
+                false => format!("{menu} {text}").trim_start().to_string(),
+            };
+            // `..` by itself is the way up, and at the root there is no more.
+            if text.split([' ', '\t', slash]).any(|word| word == "..") {
+                whole = self.without_steps_up(&whole).unwrap_or(slash.into());
+            }
+            match self.in_menu(&whole) {
+                Some((menus, "")) => *menu = format!("{slash}{}", menus.join(" ")),
+                _ if !rooted && !menu.is_empty() => commands.push(whole),
+                _ => {}
+            }
+        }
+        commands
     }
 
     /// The lines of every text in this one that the device keeps and runs

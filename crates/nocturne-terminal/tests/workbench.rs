@@ -209,6 +209,24 @@ async fn a_paste_is_classified_line_by_line() {
         .code,
         "not_found"
     );
+    // A line can enter a menu for the ones after it.
+    let router = app
+        .rpc(
+            "devices.create",
+            json!({"name": "R1", "address": "192.0.2.1", "profile": "mikrotik_routeros"}),
+        )
+        .await
+        .expect("a router");
+    let pasted = app
+        .rpc(
+            "terminal.classify",
+            json!({"device_id": router["id"], "text": "/system\r\nreboot\r\n"}),
+        )
+        .await
+        .expect("classify");
+    assert_eq!(pasted[1]["line"], "reboot");
+    assert_eq!(pasted[1]["class"], "dangerous");
+
     // Carriage returns from a pasted Windows file are not part of the command.
     let crlf = app
         .rpc(

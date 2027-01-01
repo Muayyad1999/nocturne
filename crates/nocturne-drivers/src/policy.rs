@@ -128,6 +128,15 @@ impl Default for Policy {
     }
 }
 
+/// What the lines before this one leave behind for it.
+#[derive(Default)]
+struct Before {
+    /// The menu that a line of its own entered.
+    menu: String,
+    /// A command whose last line ended in the mark that it goes on.
+    unfinished: String,
+}
+
 impl Policy {
     /// The policy a profile describes, or everything that is wrong with it,
     /// each with the key it stands under.
@@ -211,6 +220,21 @@ impl Policy {
 
     /// What a command does. Several lines are as bad as the worst of them.
     pub fn classify(&self, command: &str) -> Classification {
+        self.classify_after(command, &mut Before::default())
+    }
+
+    /// What each of these commands does when they are sent one after the other:
+    /// `remove 0` says nothing by itself, and behind a `/user` it takes an
+    /// account away.
+    pub fn classify_lines<S: AsRef<str>>(&self, commands: &[S]) -> Vec<Classification> {
+        let mut before = Before::default();
+        commands
+            .iter()
+            .map(|command| self.classify_after(command.as_ref(), &mut before))
+            .collect()
+    }
+
+    fn classify_after(&self, command: &str, before: &mut Before) -> Classification {
         let mut worst = Classification {
             class: CommandClass::ReadOnly,
             reason: "empty line".into(),
@@ -223,13 +247,43 @@ impl Policy {
             if line.is_empty() {
                 continue;
             }
-            let verdict = self.judge(line);
+            let mut verdict = self.judge(line);
+            for whole in self.with_what_came_before(line, before) {
+                let listed = self.judge(&whole);
+                if listed.class > verdict.class.max(CommandClass::Change) {
+                    verdict = listed;
+                }
+            }
             if first || verdict.class > worst.class {
                 worst = verdict;
             }
             first = false;
         }
         worst
+    }
+
+    /// The commands that a line completes: what the lines before it left
+    /// unfinished, and the menu they entered.
+    fn with_what_came_before(&self, line: &str, before: &mut Before) -> Vec<String> {
+        let escape = match &self.grammar {
+            Grammar::Cli(cli) => cli.escape(),
+            Grammar::Shell(_) => Some('\\'),
+        };
+        let mut commands = Vec::new();
+        let mut whole = std::mem::take(&mut before.unfinished);
+        let goes_on = !whole.is_empty();
+        whole.push_str(line);
+        if let Some(begun) = escape.and_then(|escape| whole.strip_suffix(escape)) {
+            before.unfinished = begun.to_string();
+            return commands;
+        }
+        if let Grammar::Cli(cli) = &self.grammar {
+            commands = cli.in_entered_menu(&whole, &mut before.menu);
+        }
+        if goes_on {
+            commands.push(whole);
+        }
+        commands
     }
 
     pub fn is_read_only(&self, command: &str) -> bool {

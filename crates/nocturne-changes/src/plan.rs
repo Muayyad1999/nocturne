@@ -297,7 +297,7 @@ pub async fn plan_on(
     // The pipeline configures; it does not operate the device.
     if let Some((command, verdict)) = commands
         .iter()
-        .map(|command| (command, platform.policy().classify(command)))
+        .zip(platform.policy().classify_lines(&commands))
         .find(|(_, verdict)| verdict.class == CommandClass::Dangerous)
     {
         let command = hide.line(command);

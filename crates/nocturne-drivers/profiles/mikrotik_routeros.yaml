@@ -522,7 +522,8 @@ policy:
     - '^/?file\s+remove\b'
     - '^/?import\b'
     - '^/?certificate\s+(?:reset-certificate-cache|remove)\b'
-    - '^:?execute\b'
+    # Both run a text, and nobody can say here what the text will be.
+    - '^:?(?:execute|parse)\b'
     - '^/?user\s+remove\b'
 
 collect:
