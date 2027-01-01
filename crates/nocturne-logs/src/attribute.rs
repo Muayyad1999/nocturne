@@ -13,13 +13,14 @@
 //! normal thing to find in a campus, and a log line filed against the wrong
 //! one is worse than one filed against none.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
 use nocturne_app::model::{Device, Transport};
 use nocturne_app::{App, AppResult, collect};
+use nocturne_drivers::hier::Syntax;
 use nocturne_drivers::ifname;
-use nocturne_drivers::model::{Interface, Kind};
+use nocturne_drivers::model::{Facts, Interface, Kind};
 
 /// What a rule's scope and a `logs.top` label need to know about a device.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -37,6 +38,20 @@ pub struct DeviceInfo {
     /// Interface names as last collected, lowercased, in both the long and
     /// the short spelling, mapped to the canonical name.
     pub interfaces: HashMap<String, String>,
+    /// The same names exactly as the device writes them: RouterOS takes
+    /// `WAN` and `wan` for two interfaces.
+    pub names: HashSet<String>,
+    /// The names among them that are not one plain word (`vlan test 3`, a
+    /// quote, another script), by their first character. They are looked
+    /// for whole, and a router can have thousands (`<pppoe-…>`), so a line
+    /// is only compared with those that could begin where it has a word.
+    pub awkward: HashMap<char, Vec<String>>,
+    /// The device's type is RouterOS (its profile says so). Only then may a
+    /// line without topics be read as a RouterOS line.
+    pub routeros: bool,
+    /// What the device calls itself, as last collected; empty when it was
+    /// never read.
+    pub identity: String,
 }
 
 /// The outcome of attributing one address.
@@ -121,9 +136,18 @@ impl Index {
                     tags: device.tags.clone(),
                     profile: device.profile.clone(),
                     lab: is_simulated(device),
-                    interfaces: HashMap::new(),
+                    routeros: nocturne_app::profiles::platform(app, &device.profile)
+                        .is_ok_and(|platform| platform.profile.config.syntax == Syntax::Routeros),
+                    ..DeviceInfo::default()
                 },
             );
+        }
+        for stored in collect::latest_all(app, Kind::Facts)? {
+            if let Some(info) = index.devices.get_mut(&stored.device_id)
+                && let Some(facts) = stored.typed::<Facts>().into_iter().next()
+            {
+                info.identity = facts.hostname.trim().to_string();
+            }
         }
         for stored in collect::latest_all(app, Kind::Interfaces)? {
             let Some(info) = index.devices.get_mut(&stored.device_id) else {
@@ -141,6 +165,15 @@ impl Index {
                 ] {
                     info.interfaces.insert(spelling, canonical.clone());
                 }
+                if !canonical.chars().all(in_a_word)
+                    && let Some(first) = canonical.chars().next()
+                {
+                    info.awkward
+                        .entry(first)
+                        .or_default()
+                        .push(canonical.clone());
+                }
+                info.names.insert(canonical);
                 for address in interface.ipv4.iter().chain(&interface.ipv6) {
                     if let Some(address) = host_of(address) {
                         index
@@ -241,6 +274,48 @@ impl Index {
         ))
     }
 
+    /// Whether `address` is one of the device's own: the address it is
+    /// managed at, one its interfaces were collected with, or loopback.
+    pub fn is_own_address(&self, device_id: &str, address: &str) -> bool {
+        let Some(address) = host_of(address).map(|address| address.to_canonical()) else {
+            return false;
+        };
+        let claims = |addresses: &HashMap<IpAddr, Vec<String>>| {
+            addresses
+                .get(&address)
+                .is_some_and(|ids| ids.iter().any(|id| id == device_id))
+        };
+        address.is_loopback() || claims(&self.managed) || claims(&self.interface_ips)
+    }
+
+    /// The interface of a device that is called exactly `name`, as its own
+    /// interface list spells it.
+    pub fn interface_named(&self, device_id: &str, name: &str) -> Option<String> {
+        let info = self.devices.get(device_id)?;
+        if info.names.contains(name) {
+            return Some(name.to_string());
+        }
+        let lowered = name.to_ascii_lowercase();
+        info.interfaces
+            .get(&lowered)
+            .or_else(|| {
+                info.interfaces
+                    .get(&ifname::long(&lowered).to_ascii_lowercase())
+            })
+            .cloned()
+    }
+
+    /// The interface whose name `text` ends with, after a blank; the longest
+    /// one when several do.
+    pub fn interface_ending(&self, device_id: &str, text: &str) -> Option<String> {
+        let info = self.devices.get(device_id)?;
+        // From the left, so the first that fits is the longest.
+        text.match_indices(' ')
+            .map(|(at, _)| &text[at + 1..])
+            .find(|name| info.names.contains(*name))
+            .map(str::to_string)
+    }
+
     /// The interface of `device_id` that `message` is about, if it names one.
     ///
     /// Returns the canonical name as the device's own collected interface
@@ -251,6 +326,11 @@ impl Index {
         let info = self.devices.get(device_id?)?;
         if info.interfaces.is_empty() {
             return None;
+        }
+        // Whole names first: with interfaces `ether1` and `ether1 backup`, a
+        // line about the second names the first as well, and is not about it.
+        if let Some(name) = whole_name_in(message, &info.awkward) {
+            return Some((name.to_string(), name.to_string()));
         }
         for token in candidates(message) {
             let lowered = token.to_ascii_lowercase();
@@ -265,12 +345,44 @@ impl Index {
     }
 }
 
+/// A character an interface name that is one plain word is made of.
+fn in_a_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "/._-@:".contains(c)
+}
+
+/// The longest of `names` that stands in `message` as a whole, not as a
+/// piece of a longer word. `names` is by first character.
+fn whole_name_in<'a>(message: &str, names: &'a HashMap<char, Vec<String>>) -> Option<&'a str> {
+    if names.is_empty() {
+        return None;
+    }
+    let joins = |c: char| c.is_alphanumeric() || "/._-@".contains(c);
+    let mut longest: Option<&str> = None;
+    let mut before = None;
+    for (start, c) in message.char_indices() {
+        let inside = before.is_some_and(joins) && joins(c);
+        before = Some(c);
+        if inside {
+            continue;
+        }
+        for name in names.get(&c).into_iter().flatten() {
+            if longest.is_none_or(|found| found.len() < name.len())
+                && let Some(after) = message[start..].strip_prefix(name.as_str())
+                && !(name.ends_with(joins) && after.starts_with(joins))
+            {
+                longest = Some(name);
+            }
+        }
+    }
+    longest
+}
+
 /// The words of a message that could be an interface name. Only the first
 /// few dozen: an interface is named at the front of a log line, and a line
 /// can be sixty-four kilobytes long.
 fn candidates(message: &str) -> impl Iterator<Item = &str> {
     message
-        .split(|c: char| !(c.is_ascii_alphanumeric() || "/._-@:".contains(c)))
+        .split(|c: char| !in_a_word(c))
         .filter(|token| {
             // Something with a digit in it, which every interface name has,
             // and not a bare number, a time or an address.
@@ -316,6 +428,31 @@ mod tests {
         assert!(found.contains(&"GigabitEthernet1/0/3"), "{found:?}");
         assert!(!found.contains(&"down"));
         assert!(!found.contains(&"3"));
+    }
+
+    #[test]
+    fn a_name_of_several_words_is_only_found_whole_and_the_longest_wins() {
+        let mut names: HashMap<char, Vec<String>> = HashMap::new();
+        for name in ["vlan test", "vlan test 3", "مرحبا 1", "<pppoe-a user>"] {
+            names
+                .entry(name.chars().next().unwrap())
+                .or_default()
+                .push(name.to_string());
+        }
+        for (message, found) in [
+            ("vlan test 3 link up", Some("vlan test 3")),
+            (
+                "device changed (/interface set \"vlan test 3\")",
+                Some("vlan test 3"),
+            ),
+            ("vlan test 33 link up", Some("vlan test")),
+            ("xvlan test 3 link up", None),
+            ("مرحبا 1 link down", Some("مرحبا 1")),
+            ("<pppoe-a user>: terminating", Some("<pppoe-a user>")),
+            ("nothing here", None),
+        ] {
+            assert_eq!(whole_name_in(message, &names), found, "{message}");
+        }
     }
 
     #[test]

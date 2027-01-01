@@ -31,7 +31,7 @@ use crate::attribute::Index;
 use crate::db::{self, Prepared};
 use crate::settings::LogsSettings;
 use crate::state::{BATCH_ROWS, LogsState, ReceiverCounters};
-use crate::{guard, rules, tail};
+use crate::{guard, routeros, rules, tail};
 
 /// How long an attribution index is used before it is read afresh. The index
 /// is also thrown away the moment the inventory or the collected interfaces
@@ -85,14 +85,53 @@ pub fn prepare(
             (false, None) => format!("{}-{}", mnemonic.facility, mnemonic.name),
         }
     });
-    let text = if message.message.trim().is_empty() {
+    let router = attribution
+        .device_id
+        .as_deref()
+        .and_then(|id| index.device(id))
+        .filter(|device| device.routeros);
+    // A router set to `bsd-syslog=yes` leaves its topics out and puts its
+    // name, which may hold blanks, where the host goes. Only for a device
+    // known to run RouterOS is the line read again with that in mind.
+    let bare = router
+        .filter(|_| via != "pull" && message.mnemonic.is_none() && message.timestamp.is_some());
+    let reread = bare.and_then(|device| {
+        let stamp = message.timestamp.as_deref()?;
+        let after = &message.raw[message.raw.find(stamp)? + stamp.len()..];
+        Some(routeros::name_and_words(after, &device.identity))
+    });
+    let (host, app, procid, said) = match reread {
+        // What the parser took for a process (`undo: …`) is part of the
+        // sentence: RouterOS sends none.
+        Some((host, words)) => (host.map(str::to_string), None, None, words),
+        None => (
+            message.hostname.clone(),
+            message.app.clone(),
+            message.procid.clone(),
+            message.message.as_str(),
+        ),
+    };
+    let text = if said.trim().is_empty() {
         &message.raw
     } else {
-        &message.message
+        said
     };
     let kept = guard::clean(&state.redactor, text);
     let raw = guard::clean(&state.redactor, &message.raw);
-    let interface = index.interface_in(attribution.device_id.as_deref(), &kept);
+    let interface = match router.and_then(|device| Some((device, routeros::link_of(&kept)?))) {
+        // The line says where the name begins and ends: it is that
+        // interface or none, never another one whose name stands in it.
+        Some((device, name)) => index
+            .interface_named(&device.id, name)
+            .map(|canonical| (canonical, name.to_string()))
+            .or_else(|| {
+                // The router's name was not known, and what is left of it
+                // stands in front of the interface's.
+                let found = index.interface_ending(&device.id, name)?;
+                bare.map(|_| (found.clone(), found))
+            }),
+        None => index.interface_in(attribution.device_id.as_deref(), &kept),
+    };
 
     let mut body = Map::new();
     body.insert("raw".into(), Value::String(raw.into_owned()));
@@ -105,9 +144,9 @@ pub fn prepare(
         body.insert("severity_name".into(), json!(severity_name(severity)));
     }
     for (key, value) in [
-        ("app", &message.app),
-        ("host", &message.hostname),
-        ("procid", &message.procid),
+        ("app", &app),
+        ("host", &host),
+        ("procid", &procid),
         ("msgid", &message.msgid),
         ("timestamp", &message.timestamp),
     ] {
@@ -140,9 +179,9 @@ pub fn prepare(
             body: Some(Value::Object(body)),
         },
         facility: message.facility,
-        app: message.app.clone(),
+        app,
         mnemonic,
-        host: message.hostname.clone(),
+        host,
         interface: interface.map(|(canonical, _)| canonical),
         reason: attribution.reason,
         fp: db::fingerprint(&message.raw),
