@@ -28,6 +28,7 @@ use crate::protect;
 use crate::redact::{self, Hider};
 use crate::risk;
 use crate::settings::Settings;
+use crate::typed;
 
 /// Sub-commands that only mean something inside a section. Typing one at the
 /// top level is a mistake, not a command to guess at.
@@ -239,11 +240,15 @@ fn strip_removals(commands: &[String], syntax: Syntax) -> Vec<String> {
 
 /// The commands a change means on this device, and why they are or are not
 /// safe. The session is used to read; nothing is written.
+///
+/// `undo`: this takes a change back. Nobody can edit such a plan, so a line
+/// of it that cannot be typed is left out and said, and not refused.
 pub async fn plan_on(
     app: &App,
     cli: &mut Cli,
     intent: &Intent,
     options: &Options,
+    undo: bool,
 ) -> AppResult<Plan> {
     let device = cli.device.clone();
     let platform = cli.platform.clone();
@@ -272,8 +277,11 @@ pub async fn plan_on(
     )?;
 
     let mut warnings: Vec<String> = Vec::new();
-    let (commands, unknown) = match intent {
-        Intent::Lines { lines } => validate_lines(lines, syntax, &hide)?,
+    let (mut commands, unknown) = match intent {
+        Intent::Lines { lines } => {
+            typed::check_lines(lines, Some(&platform), &device.name, &hide)?;
+            validate_lines(lines, syntax, &hide)?
+        }
         Intent::Intended { config, exact } => {
             let remediation = hier::remediate(&running, config, syntax);
             if !remediation.supported {
@@ -293,6 +301,17 @@ pub async fn plan_on(
             (commands, Vec::new())
         }
     };
+
+    let mut lost = Vec::new();
+    if undo {
+        let (kept, left_out) = typed::way_back(commands.clone(), &platform, &hide);
+        if !kept.is_empty() {
+            commands = kept;
+            warnings.extend(typed::lost_warning(&left_out, &device.name));
+            lost = left_out;
+        }
+    }
+    typed::check_commands(&commands, &platform, &device.name, &hide)?;
 
     // The pipeline configures; it does not operate the device.
     if let Some((command, verdict)) = commands
@@ -373,7 +392,9 @@ pub async fn plan_on(
     let mut rollback_ok = commands.is_empty();
     if prediction_supported && !commands.is_empty() {
         let back = hier::remediate(&predicted, &base_render, syntax);
-        rollback = back.commands;
+        let (kept, left_out) = typed::way_back(back.commands, &platform, &hide);
+        rollback = kept;
+        warnings.extend(typed::lost_warning(&left_out, &device.name));
         if !back.supported {
             warnings.push(
                 "Nocturne cannot compute how to undo this change on this platform; it would have to be undone by hand."
@@ -429,7 +450,7 @@ pub async fn plan_on(
     let protected_hits = protect::detect(&device, &survey, &commands, syntax);
 
     let guard_spec = platform.profile.config.guard.clone();
-    let risk = risk::assess(&risk::Inputs {
+    let mut risk = risk::assess(&risk::Inputs {
         commands: &commands,
         syntax,
         protected_hits: &protected_hits,
@@ -439,6 +460,7 @@ pub async fn plan_on(
         unknown_keywords: &unknown,
         prediction_supported,
     });
+    typed::falls_short(&mut risk, &lost);
 
     let guard = guard_plan(&guard_spec, options, &settings, risk.level);
     if guard.is_none()

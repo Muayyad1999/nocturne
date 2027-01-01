@@ -203,6 +203,8 @@ enum Esc {
     None,
     Escape,
     Bracket,
+    /// Ctrl-V: the next key is a letter.
+    Quote,
 }
 
 #[derive(Clone, Debug)]
@@ -486,7 +488,7 @@ impl Session {
                     });
                     self.apply(world, out, reply, false)
                 }
-                Key::Char(c) => {
+                Key::Char(c) | Key::Text(c) => {
                     if buffer.len() < MAX_LINE {
                         buffer.push(c);
                         if !hidden {
@@ -531,7 +533,7 @@ impl Session {
             Stage::Key { tag } => {
                 let text = match key {
                     Key::Enter => "\n".to_string(),
-                    Key::Char(c) => c.to_string(),
+                    Key::Char(c) | Key::Text(c) => c.to_string(),
                     Key::Interrupt | Key::End => "\x03".to_string(),
                     _ => {
                         self.stage = Stage::Key { tag };
@@ -603,7 +605,7 @@ impl Session {
                 }
                 self.redraw(world, out);
             }
-            Key::Char(c) => self.insert(out, c),
+            Key::Char(c) | Key::Text(c) => self.insert(out, c),
             Key::Tab => {
                 if !self.shell.interactive_help() {
                     return Turn::Stay;
@@ -873,6 +875,8 @@ impl Session {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Key {
     Char(char),
+    /// A letter even where it is the help key (typed after Ctrl-V).
+    Text(char),
     Enter,
     Backspace,
     Tab,
@@ -943,6 +947,13 @@ impl Console {
                 // Parameters of longer sequences: keep swallowing until the final byte.
                 (Esc::Bracket, b'0'..=b'9' | b';') => continue,
                 (Esc::Bracket | Esc::Escape, _) => None,
+                (Esc::Quote, 0x20..=0x7e) => Some(Key::Text(byte as char)),
+                // A control character as text: nothing here could use one.
+                (Esc::Quote, _) => None,
+                (Esc::None, 0x16) => {
+                    self.esc = Esc::Quote;
+                    continue;
+                }
                 (Esc::None, 0x1b) => {
                     self.esc = Esc::Escape;
                     continue;

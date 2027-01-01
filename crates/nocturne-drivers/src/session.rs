@@ -8,6 +8,11 @@
 //! sent line by line, checking each reply for the platform's error patterns
 //! so a rejected line stops the change where it happened.
 //!
+//! A command is typed exactly as it was given or not at all: what the
+//! console would take for a key, or cut short, is refused before the first
+//! byte of it leaves ([`crate::typed`]). Every command goes through the one
+//! function that asks (`send_line`), whoever wants it typed.
+//!
 //! The session talks to a [`Channel`], not to a socket, so the same driver
 //! runs over SSH, Telnet, a serial console or a simulated lab device — and in
 //! tests, over a scripted fake.
@@ -21,6 +26,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::profile::Platform;
 use crate::term::Screen;
+use crate::typed::Untypable;
 
 /// A duplex byte stream to a device's CLI.
 #[async_trait]
@@ -54,6 +60,14 @@ pub enum DriverError {
     Parse { command: String, reason: String },
     #[error("the device rejected `{command}`: {error}")]
     Rejected { command: String, error: String },
+    /// Nothing was typed: the console would not take the command as the text
+    /// it is. The command is not quoted, it may hold a secret.
+    #[error("nothing was sent{}: {problem}", .index.map(|index| format!(", because of line {}", index + 1)).unwrap_or_default())]
+    Untypable {
+        /// Which of several configuration lines, from 0.
+        index: Option<usize>,
+        problem: Box<Untypable>,
+    },
 }
 
 /// What the device may ask for after the transport is up.
@@ -353,6 +367,17 @@ impl CliSession {
         let config = self.platform.profile.config.clone();
         let timeout = self.default_timeout();
 
+        // Every line, before the first is typed: a refusal half way would
+        // leave the device with half of a change.
+        for (index, line) in lines.iter().enumerate() {
+            self.platform
+                .keys_for(line, true)
+                .map_err(|problem| DriverError::Untypable {
+                    index: Some(index),
+                    problem,
+                })?;
+        }
+
         for command in &config.enter {
             let output = self.roundtrip(command, timeout, true).await?;
             if let Some(error) = self.platform.find_error(&output, false) {
@@ -565,7 +590,7 @@ impl CliSession {
                             let username =
                                 format!("{username}{}", platform.profile.cli.login.username_suffix);
                             self.screen.clear_current_line();
-                            self.send_line(&username, false).await?;
+                            self.send_username(&username).await?;
                             usernames_sent += 1;
                         }
                         _ => {
@@ -581,7 +606,7 @@ impl CliSession {
                                 ));
                             };
                             self.screen.clear_current_line();
-                            self.send_line(password, true).await?;
+                            self.send_secret(password).await?;
                             passwords_sent += 1;
                         }
                     }
@@ -690,7 +715,7 @@ impl CliSession {
             }
             self.screen.clear_current_line();
             match credentials.enable_secret.as_deref() {
-                Some(secret) if attempt == 0 => self.send_line(secret, true).await?,
+                Some(secret) if attempt == 0 => self.send_secret(secret).await?,
                 // No (or a wrong) secret: answer with empty lines until the device gives up.
                 _ => self.send_line("", false).await?,
             }
@@ -711,7 +736,7 @@ impl CliSession {
     ) -> Result<String, DriverError> {
         self.drain().await;
         self.screen.clear_current_line();
-        self.send_line(command, false).await?;
+        self.send_line(command, config_answers).await?;
         let seen = self
             .expect(
                 &[Target::Prompt],
@@ -722,7 +747,12 @@ impl CliSession {
             )
             .await?;
         self.adopt_prompt(&seen.line, false);
-        Ok(strip_echo(seen.lines, command))
+        // The console may echo what was typed or what it made of it.
+        let typed = self
+            .platform
+            .keys_for(command, config_answers)
+            .unwrap_or_default();
+        Ok(strip_echo(seen.lines, command, &typed))
     }
 
     /// Read until the line being drawn satisfies one of `targets`.
@@ -916,21 +946,63 @@ impl CliSession {
         };
     }
 
-    async fn send_line(&mut self, text: &str, secret: bool) -> Result<(), DriverError> {
+    /// The one door for everything that is typed and is no secret: the
+    /// console is left with exactly `text`, or nothing is sent. `config`: in
+    /// configuration mode, where a banner may have several lines.
+    async fn send_line(&mut self, text: &str, config: bool) -> Result<(), DriverError> {
+        let keys =
+            self.platform
+                .keys_for(text, config)
+                .map_err(|problem| DriverError::Untypable {
+                    index: None,
+                    problem,
+                })?;
+        self.note_sent(text);
+        self.last_sent = text.to_string();
+        self.send_keys(&keys).await
+    }
+
+    /// The user name, at the question for it: no command line yet, so there
+    /// is no help key, and everything else is as on one.
+    async fn send_username(&mut self, name: &str) -> Result<(), DriverError> {
+        let mut typing = self.platform.profile.cli.typing.clone();
+        typing.help_key = None;
+        typing.check(name, false).map_err(|problem| {
+            DriverError::AuthFailed(format!("the user name cannot be typed: {problem}"))
+        })?;
+        self.note_sent(name);
+        self.last_sent = name.to_string();
+        self.send_keys(name).await
+    }
+
+    /// A password, at the question for it. Its letters are its owner's
+    /// business, but what follows a line break in it would be typed at the
+    /// prompt after the login, as a command, in clear.
+    async fn send_secret(&mut self, secret: &str) -> Result<(), DriverError> {
+        let secret = secret.trim_end_matches(['\r', '\n']);
+        if secret.contains(['\r', '\n']) {
+            return Err(DriverError::AuthFailed(
+                "the stored password holds a line break, and what follows it would be run as a command; store the password again without it"
+                    .into(),
+            ));
+        }
+        self.note_sent("********");
+        self.send_keys(secret).await
+    }
+
+    fn note_sent(&self, text: &str) {
         if let Some(tap) = &self.tap {
-            let shown = if secret {
-                "********".to_string()
-            } else {
-                text.to_string()
-            };
-            let _ = tap.send(Transcript::Sent { text: shown });
+            let _ = tap.send(Transcript::Sent {
+                text: text.to_string(),
+            });
         }
-        if !secret {
-            self.last_sent = text.to_string();
-        }
+    }
+
+    /// Keys, and Enter. A command in several lines is sent with the
+    /// platform's own line ending.
+    async fn send_keys(&mut self, keys: &str) -> Result<(), DriverError> {
         let newline = self.platform.profile.cli.newline.clone();
-        // A multi-line command (a banner) is sent with the platform's own line ending.
-        let mut payload = text.replace("\r\n", "\n").replace('\n', &newline);
+        let mut payload = keys.replace('\n', &newline);
         payload.push_str(&newline);
         self.send_raw(payload.as_bytes()).await
     }
@@ -957,16 +1029,29 @@ fn first_line(text: &str) -> &str {
 }
 
 /// Remove the device's echo of the command from the head of the output.
-fn strip_echo(mut lines: Vec<String>, command: &str) -> String {
-    let sent: Vec<&str> = command
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
+///
+/// `typed` is what was sent for it. Where that is more than the command (the
+/// key that makes `?` a letter), a console shows the command, the keys it was
+/// typed with, or those with the key drawn as `^V`.
+fn strip_echo(mut lines: Vec<String>, command: &str, typed: &str) -> String {
+    let drawn = typed.replace('\u{16}', "^V");
+    let silent = typed.replace('\u{16}', "");
     let mut drop = 0;
-    for expected in &sent {
+    for ((row, drawn), silent) in command
+        .split('\n')
+        .zip(drawn.split('\n'))
+        .zip(silent.split('\n'))
+    {
+        let row = row.trim();
+        if row.is_empty() {
+            continue;
+        }
         match lines.get(drop) {
-            Some(line) if line.trim_end().ends_with(expected) || line.contains(expected) => {
+            Some(line)
+                if [row, drawn.trim(), silent.trim()]
+                    .iter()
+                    .any(|echo| line.contains(echo)) =>
+            {
                 drop += 1
             }
             _ => break,
@@ -1726,12 +1811,30 @@ mod tests {
     #[test]
     fn echo_stripping_and_host_matching() {
         let lines = ["show clock", "*12:00", ""].map(String::from).to_vec();
-        assert_eq!(strip_echo(lines, "show clock"), "*12:00");
+        assert_eq!(strip_echo(lines, "show clock", "show clock"), "*12:00");
         let wrapped = ["SW1#show clock", "", "12:00"].map(String::from).to_vec();
-        assert_eq!(strip_echo(wrapped, "show clock"), "12:00");
+        assert_eq!(strip_echo(wrapped, "show clock", "show clock"), "12:00");
         assert_eq!(
-            strip_echo(vec!["unrelated".into()], "show clock"),
+            strip_echo(vec!["unrelated".into()], "show clock", "show clock"),
             "unrelated"
+        );
+        // A help key typed as text: shown as itself, as the keys that were
+        // typed for it, or with the key before it drawn.
+        for echo in ["SW1#show users | i who?", "SW1#show users | i who^V?"] {
+            let lines = [echo, "admin"].map(String::from).to_vec();
+            assert_eq!(
+                strip_echo(lines, "show users | i who?", "show users | i who\u{16}?"),
+                "admin"
+            );
+        }
+        let lines = [r#"> /log print where message~"who\3F""#, "1 who?"].map(String::from);
+        assert_eq!(
+            strip_echo(
+                lines.to_vec(),
+                r#"/log print where message~"who?""#,
+                r#"/log print where message~"who\3F""#
+            ),
+            "1 who?"
         );
         assert!(same_host("SW1", "SW1"));
         assert!(same_host(

@@ -72,6 +72,26 @@ detect:
   priority: 60
 
 cli:
+  typing:
+    # "In fact, nothing in RouterOS really supports anything beyond 7-bit
+    # ascii." (https://forum.mikrotik.com/t/terminal-does-not-support-localized-language/177131;
+    # the manual does not say). An export writes every other byte as an
+    # escape, `comment="\D9\85"`, and such a line is plain letters: it can be
+    # typed.
+    characters: ascii
+    # The help key of RouterOS 6. In 7 it is F1
+    # (https://manual.mikrotik.com/docs/management-tools/console: "F1 Show
+    # context-sensitive help") and `?` is a letter; this profile serves both.
+    help_key: '?'
+    # Scripting manual, "Constant Escape Sequences"
+    # (https://manual.mikrotik.com/docs/developer-guides/scripting/): "\xx A
+    # print character from a hex value: two hex digits, with the letters A–F
+    # in uppercase". 3F is the question mark. Both versions know this one; the
+    # `\?` of version 6 is no longer on the list. Strings only, so a `?`
+    # outside quotation marks is refused.
+    help_as: '\3F'
+    # Nothing was found about the longest line: the strict default stands.
+    longest_line: 253
   # [admin@MikroTik] >            [admin@Core Router 1] /ip address>
   # [admin@MikroTik] <SAFE> >     [user@rb3011] /interface bridge port>
   # The identity may hold spaces and most punctuation; `[`, `]` and `@` are

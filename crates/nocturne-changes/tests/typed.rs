@@ -16,7 +16,7 @@ async fn create(lab: &Lab, lines: &[&str]) -> Result<Value, AppError> {
             "changes.create",
             json!({
                 "title": "a description",
-                "targets": [{"device_id": lab.id("SW1"), "intent": {"kind": "lines", "lines": lines}}],
+                "targets": [{"device_id": lab.id("SW1"), "intent": {"type": "lines", "lines": lines}}],
             }),
         )
         .await
@@ -56,9 +56,12 @@ async fn a_key_press_hidden_in_a_line_is_refused_before_there_is_a_change() {
 #[tokio::test]
 async fn an_edit_that_brings_a_key_press_in_leaves_the_change_as_it_was() {
     let lab = lab(&["SW1"]).await;
-    let change = create(&lab, &["interface GigabitEthernet0/2", "description till 4"])
-        .await
-        .unwrap();
+    let change = create(
+        &lab,
+        &["interface GigabitEthernet0/2", "description till 4"],
+    )
+    .await
+    .unwrap();
     let refused = lab
         .app
         .rpc(
@@ -66,7 +69,7 @@ async fn an_edit_that_brings_a_key_press_in_leaves_the_change_as_it_was() {
             json!({
                 "id": change["id"],
                 "title": "another title",
-                "targets": [{"device_id": lab.id("SW1"), "intent": {"kind": "lines", "lines": HIDDEN}}],
+                "targets": [{"device_id": lab.id("SW1"), "intent": {"type": "lines", "lines": HIDDEN}}],
             }),
         )
         .await
@@ -87,9 +90,12 @@ async fn an_edit_that_brings_a_key_press_in_leaves_the_change_as_it_was() {
 #[tokio::test]
 async fn a_change_stored_with_a_key_press_in_it_is_not_planned() {
     let lab = lab(&["SW1"]).await;
-    let created = create(&lab, &["interface GigabitEthernet0/2", "description till 4"])
-        .await
-        .unwrap();
+    let created = create(
+        &lab,
+        &["interface GigabitEthernet0/2", "description till 4"],
+    )
+    .await
+    .unwrap();
     let id = created["id"].as_str().unwrap();
     // As a version before this one stored it.
     let mut change = nocturne_changes::db::get(&lab.app, id).unwrap();
@@ -103,11 +109,7 @@ async fn a_change_stored_with_a_key_press_in_it_is_not_planned() {
         .unwrap();
     let error = job.error.expect("a planning that failed");
     assert!(error.contains("`^U` (letter 14)"), "{error}");
-    let change = lab
-        .app
-        .rpc("changes.get", json!({"id": id}))
-        .await
-        .unwrap();
+    let change = lab.app.rpc("changes.get", json!({"id": id})).await.unwrap();
     assert_eq!(change["state"], "draft");
     assert!(change["targets"][0]["plan"].is_null());
 }
@@ -116,8 +118,8 @@ async fn a_change_stored_with_a_key_press_in_it_is_not_planned() {
 async fn a_preview_refuses_a_key_press_without_logging_in() {
     let lab = lab(&["SW1"]).await;
     for intent in [
-        json!({"kind": "lines", "lines": HIDDEN}),
-        json!({"kind": "intended", "config": HIDDEN.join("\n ")}),
+        json!({"type": "lines", "lines": HIDDEN}),
+        json!({"type": "intended", "config": HIDDEN.join("\n ")}),
     ] {
         let refused = lab
             .app
@@ -139,7 +141,7 @@ async fn a_tab_between_words_is_a_blank_in_the_plan_and_on_the_device() {
     let change = planned(
         &lab.app,
         &lab.id("SW1"),
-        json!({"kind": "lines", "lines": ["interface GigabitEthernet0/2", "\tdescription\ttill \t 4"]}),
+        json!({"type": "lines", "lines": ["interface GigabitEthernet0/2", "\tdescription\ttill \t 4"]}),
         json!({}),
     )
     .await;
@@ -175,5 +177,8 @@ async fn a_secret_is_not_told_by_the_refusal_of_the_line_it_stands_in() {
         refused.details.clone().unwrap_or_default()
     );
     assert!(said.contains("^U"), "{said}");
-    assert!(!said.contains("Hunter") && !said.contains("2-is-long"), "{said}");
+    assert!(
+        !said.contains("Hunter") && !said.contains("2-is-long"),
+        "{said}"
+    );
 }
