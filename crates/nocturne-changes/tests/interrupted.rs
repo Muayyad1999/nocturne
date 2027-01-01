@@ -287,22 +287,31 @@ fn killed_after(n: u32, from: &Approved) -> Option<()> {
     })
 }
 
-/// Killed at every single line it types, with a dead-man switch and without.
+/// Killed at every single line it types.
+fn killed_at_every_line(guard_minutes: u32) {
+    // No line is typed while the device is left to settle.
+    let from = approved(json!({"guard_minutes": guard_minutes, "verify": {"settle_s": 0}}));
+    let mut lines = 0;
+    for n in 1.. {
+        assert!(n < 60, "the apply never ends");
+        if killed_after(n, &from).is_none() {
+            break;
+        }
+        lines = n;
+    }
+    assert!(lines > 10, "only {lines} places to be killed at");
+}
+
+// Two tests and not one, because each takes a minute and they go side by side.
+
 #[test]
 fn a_nocturne_killed_at_any_line_of_an_apply_says_what_it_left_on_the_device() {
-    for guard in [10, 0] {
-        // No line is typed while the device is left to settle.
-        let from = approved(json!({"guard_minutes": guard, "verify": {"settle_s": 0}}));
-        let mut lines = 0;
-        for n in 1.. {
-            assert!(n < 60, "the apply never ends");
-            if killed_after(n, &from).is_none() {
-                break;
-            }
-            lines = n;
-        }
-        assert!(lines > 10, "only {lines} places to be killed at");
-    }
+    killed_at_every_line(0);
+}
+
+#[test]
+fn a_nocturne_killed_at_any_line_of_an_apply_names_the_switch_that_runs() {
+    killed_at_every_line(10);
 }
 
 /// A switch for each way a connection can go.
