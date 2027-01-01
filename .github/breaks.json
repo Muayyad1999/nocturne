@@ -1,0 +1,506 @@
+[
+ {
+  "name": "h1-crossing-shares-stay-on: shares that cross between percent and kbit/s are not taken off first",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        off.extend(crossing.iter().map(|(class, verb, _)| (*class, *verb)));",
+  "new": "        off.extend(crossing.iter().take(0).map(|(class, verb, _)| (*class, *verb)));",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "h2-unit-change-unseen: a policy whose bandwidth changes unit is edited class by class",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            if unit_changes && unit_of(class).is_some() {",
+  "new": "            if !unit_changes && unit_changes && unit_of(class).is_some() {",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "h3-room-from-the-inside-out: rates grow from the inside out",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        .filter(|node| policy_map_name(&node.text).is_some())\n        .rev()\n",
+  "new": "        .filter(|node| policy_map_name(&node.text).is_some())\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "h4-speed-is-not-a-rate: a port's `speed` is not taken for what it shares out",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        .or_else(|| rate_line(port, \"speed\").map(|(mbps, _)| mbps.saturating_mul(1000)))",
+  "new": "        .or_else(|| rate_line(port, \"no speed\").map(|(mbps, _)| mbps.saturating_mul(1000)))",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "h5-edited-where-it-was: a policy is edited while it is still in the class it leaves",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            let leaves = next != Some(child) && edited(running, intended, child, 0);",
+  "new": "            let leaves = next == Some(child) && edited(running, intended, child, 0) && false;",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "h6-rate-that-comes-in-waits: a rate that comes in is never moved before the shares",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        (None, Some(new)) => held(new),",
+  "new": "        (None, Some(new)) => held(new) && false,",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "h7-raises-before-reductions: inside a policy a share goes up before another comes down",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "                std::cmp::Ordering::Less => 1,\n                std::cmp::Ordering::Equal => 2,\n                std::cmp::Ordering::Greater => 4,",
+  "new": "                std::cmp::Ordering::Less => 4,\n                std::cmp::Ordering::Equal => 2,\n                std::cmp::Ordering::Greater => 1,",
+  "test": "cargo test -p nocturne-changes --test failed_rollback --no-fail-fast"
+ },
+ {
+  "name": "h8-99-whatever-the-device-holds: a device that holds more than 99 percent is held to 99",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        .fold(RESERVABLE_PERCENT, u64::max)",
+  "new": "        .fold(RESERVABLE_PERCENT, u64::min)\n        .max(RESERVABLE_PERCENT)",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "h9-reorder-not-compared: typed lines are put in another order without checking that they lead to the same",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        let same = same_lines(&reached.roots, &end.roots)",
+  "new": "        let same = true || same_lines(&reached.roots, &end.roots)",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "h10-unit-refusal-gone: bandwidth in two units is not refused at planning",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "    if beside.is_empty() || holds_both_units(start) {",
+  "new": "    if !beside.is_empty() || holds_both_units(start) {",
+  "test": "cargo test -p nocturne-changes --test failed_rollback --no-fail-fast"
+ },
+ {
+  "name": "h11-policy-goes-on-first: a port's policy goes on before the port's own lines",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "                attachment(&line.text).is_some(),\n                first_word(&line.text) != \"bandwidth\",",
+  "new": "                attachment(&line.text).is_none(),\n                first_word(&line.text) != \"bandwidth\",",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "h12-speed-shows-through: a port loses its `bandwidth` before its `speed` is right",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        order.sort_by_key(|line| first_word(&line.text) == \"bandwidth\");",
+  "new": "        order.sort_by_key(|line| first_word(&line.text) != \"bandwidth\");",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "a1-switch-cancelled-after-a-failed-rollback: the reported fault itself: a rollback that failed cancels the switch",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    let words = match undo.guarded() {\n        Some((armed, guard)) => {",
+  "new": "    let mut cli = cli;\n    if let Some((_, guard)) = undo.guarded() {\n        let _ = disarm(&mut run, &mut cli, guard).await;\n    }\n    let words = match undo.guarded() {\n        Some((armed, guard)) => {",
+  "test": "cargo test -p nocturne-changes --test failed_rollback --no-fail-fast"
+ },
+ {
+  "name": "a2-still-armed-not-said: a device put back whose switch is still armed reads as done",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "            let error = match (cancelled, undo.guarded()) {",
+  "new": "            let _ = cancelled;\n            let error = match (Ok::<(), String>(()), undo.guarded()) {",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "a3-refused-cancel-is-applied: a verified change the switch will take away is recorded as applied",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "                run.fail(\n                    TargetState::GuardFired,\n                    format!(\n                        \"The change is in and passed its checks",
+  "new": "                run.fail(\n                    TargetState::Applied,\n                    format!(\n                        \"The change is in and passed its checks",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "a4-lost-before-the-cancel-ignored: a session lost before the switch is cancelled is ignored",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "            Err(StillArmed::Lost(err)) => {\n                return lost(run, cli, &undo, Loss::of_the_switch(err, guard)).await;\n            }",
+  "new": "            Err(StillArmed::Lost(err)) => {\n                let _ = Loss::of_the_switch(err, guard);\n            }",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "a5-lost-while-undoing-is-the-end: a session lost while the change is being undone is not reached again",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "            Err(Unfinished::Lost(err)) => {\n                lost(run, cli, &undo, Loss::of_the_rollback(err, message)).await\n            }",
+  "new": "            Err(Unfinished::Lost(err)) => {\n                let _ = Loss::of_the_rollback(DriverError::Channel(String::new()), String::new());\n                conclude(run, cli, &undo, message, Err(err.to_string())).await\n            }",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "a6-earlier-way-back-cancelled: a second change that is rolled back cancels the switch the first one needs",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "        .filter(|left| left.needed)\n        .map(|left| left.armed);",
+  "new": "        .filter(|left| left.needed && false)\n        .map(|left| left.armed);",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "a7-plan-rollback-sent-twice: the plan's rollback is sent again to a device it was sent to already",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    let restored = match roll_back(&mut run, &mut cli, undo, failure.is_none()).await {",
+  "new": "    let restored = match roll_back(&mut run, &mut cli, undo, true).await {",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "a8-reload-time-wrong: the time of the reload is given in seconds instead of minutes",
+  "file": "crates/nocturne-changes/src/model.rs",
+  "old": "        armed_at.saturating_add(i64::from(self.minutes).saturating_mul(60_000))",
+  "new": "        armed_at.saturating_add(i64::from(self.minutes).saturating_mul(1_000))",
+  "test": "cargo test -p nocturne-changes --test failed_rollback --no-fail-fast"
+ },
+ {
+  "name": "a9-cancelled-not-recorded: a cancelled switch stays on record as armed",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    db::guard_cancelled(run.app, &run.device_id);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "a10-perhaps-armed-forgotten: a switch that may have been armed before anything was sent is left running",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    let (cli, cancelled) = cancel(&mut run, cli, undo, lost).await;\n    match cancelled {\n        Ok(()) => run.fail(\n            TargetState::Failed,",
+  "new": "    let _ = lost;\n    let (cli, cancelled) = (Some(cli), Ok::<(), String>(()));\n    match cancelled {\n        Ok(()) => run.fail(\n            TargetState::Failed,",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "a11-perhaps-armed-takes-the-earlier-one: a switch an earlier change needs is cancelled because another could not be armed",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    if let Some(earlier) = undo.inherited {\n        db::guard_armed(",
+  "new": "    if let Some(earlier) = undo.inherited.filter(|_| false) {\n        db::guard_armed(",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "p1-assistant-may: a device left to its switch is not a person's to decide about",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "    if let Some(left) = left.as_ref().filter(|left| left.needed) {",
+  "new": "    if let Some(left) = left.as_ref().filter(|left| left.needed && false) {",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "p2-typed-order-kept: typed lines are never put in order",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "        && let Some(order) = hier::qos_room_first(&running, &commands)\n",
+  "new": "        && let Some(order) = hier::qos_room_first(&running, &commands).filter(|_| false)\n",
+  "test": "cargo test -p nocturne-changes --test qos_template_reruns --no-fail-fast"
+ },
+ {
+  "name": "p3-commit-platforms-too: the order rules are applied where lines are committed together",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "    let line_by_line = syntax == Syntax::Ios && platform.profile.config.commit.is_empty();",
+  "new": "    let line_by_line = syntax == Syntax::Ios || platform.profile.config.commit.is_empty();",
+  "test": "cargo test -p nocturne-changes --test planning --no-fail-fast"
+ },
+ {
+  "name": "p4-rate-warning-always: a device that does not go by the rate it gives is warned about it",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "        && base.qos_short().is_none()\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test planning --no-fail-fast"
+ },
+ {
+  "name": "p5-certificates-differ: a certificate printed two ways is an unsaved change",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "        lines.retain(|line| !line.starts_with(\"crypto pki certificate chain \"));",
+  "new": "        lines.retain(|line| !line.starts_with(\"crypto pki certificate chains \"));",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "p6-unsaved-work-not-said: the unsaved lines a reload would take away are not named",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "    if differ.is_empty() {\n        return None;\n    }\n    if written_by(saved)",
+  "new": "    if differ.is_empty() || !differ.is_empty() {\n        return None;\n    }\n    if written_by(saved)",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "p7-guard-with-nothing-saved: a reload timer is armed on a device that would come back empty",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "    let guard = wanted.clone().filter(|_| !nothing_saved);",
+  "new": "    let guard = wanted.clone();\n    let _ = nothing_saved;",
+  "test": "cargo test -p nocturne-changes --test failed_rollback --no-fail-fast"
+ },
+ {
+  "name": "p8-written-by-another-release: a saved configuration the device did not write is compared line by line",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "    if written_by(saved) != written_by(running) {",
+  "new": "    if written_by(saved) != written_by(running) && false {",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "p9-any-refusal-is-nothing-saved: a device that will not show its saved configuration is taken for one that has none",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "        Err(DriverError::Rejected { error, .. }) if platform.nothing_saved(&error) => {",
+  "new": "        Err(DriverError::Rejected { error, .. }) if platform.nothing_saved(&error) || true => {",
+  "test": "cargo test -p nocturne-changes --test guard --no-fail-fast"
+ },
+ {
+  "name": "v1-printed-is-all-there-is: what the switch keeps apart is never read",
+  "file": "crates/nocturne-changes/src/apart.rs",
+  "old": "        Some(spec) if about && !platform.prints_apart(&printed) => {",
+  "new": "        Some(spec) if about && platform.prints_apart(&printed) => {",
+  "test": "cargo test -p nocturne-changes --test kept_apart --no-fail-fast"
+ },
+ {
+  "name": "v2-vlans-may-drift: the drift check does not look at what the switch keeps apart",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    if sha256(&printed) != plan.base_sha256 || found.apart != plan.apart {",
+  "new": "    if sha256(&printed) != plan.base_sha256 {",
+  "test": "cargo test -p nocturne-changes --test kept_apart --no-fail-fast"
+ },
+ {
+  "name": "v3-undo-goes-back-to-what-was-printed: an undo asked for later knows nothing of what was kept apart",
+  "file": "crates/nocturne-changes/src/rollback.rs",
+  "old": "                apart: target.plan.as_ref().and_then(|plan| plan.apart.clone()),",
+  "new": "                apart: None,",
+  "test": "cargo test -p nocturne-changes --test kept_apart --no-fail-fast"
+ },
+ {
+  "name": "v4-unreadable-is-empty: VLANs that could not be read pass for none",
+  "file": "crates/nocturne-changes/src/apart.rs",
+  "old": "            if let Some(problem) = snapshot.problems_for(kind).next() {",
+  "new": "            if let Some(problem) = snapshot.problems_for(kind).next().filter(|_| false) {",
+  "test": "cargo test -p nocturne-changes --test kept_apart --no-fail-fast"
+ },
+ {
+  "name": "v5-reload-undoes-everything: that a VLAN outlives the reload is not said",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "    if let (Some(guard), Some(spec)) = (&mut wanted, kept_apart) {",
+  "new": "    if let (Some(guard), Some(spec)) = (&mut wanted, kept_apart.filter(|_| false)) {",
+  "test": "cargo test -p nocturne-changes --test kept_apart --no-fail-fast"
+ },
+ {
+  "name": "v6-a-line-of-vlans-is-one-setting: `vlan 20,30,40` is one line, not three VLANs",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        let each = (syntax == Syntax::Ios).then(|| one_vlan_at_a_time(commands));",
+  "new": "        let each = (syntax != Syntax::Ios).then(|| one_vlan_at_a_time(commands));",
+  "test": "cargo test -p nocturne-changes --test kept_apart --no-fail-fast"
+ },
+ {
+  "name": "v7-several-removed-is-none: `no vlan 8-12,40` removes no protected VLAN",
+  "file": "crates/nocturne-changes/src/protect.rs",
+  "old": "        .then(|| rest(bare, \"vlan \").and_then(parse_vlan_ranges))",
+  "new": "        .then(|| rest(bare, \"vlan \").filter(|list| !list.contains(',')).and_then(parse_vlan_ranges))",
+  "test": "cargo test -p nocturne-changes --lib protect"
+ },
+ {
+  "name": "v9-a-line-nothing-shows-is-sent: a VLAN line that nothing shows is sent, and its undo takes away what was there",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "        && let Some((line, section)) = apart::unseen(&platform, &commands)\n",
+  "new": "        && let Some((line, section)) = apart::unseen(&platform, &commands).filter(|_| false)\n",
+  "test": "cargo test -p nocturne-changes --test kept_apart --no-fail-fast"
+ },
+ {
+  "name": "v8-newer-vlans-not-named: an undo that takes away a VLAN made since does not say so",
+  "file": "crates/nocturne-changes/src/rollback.rs",
+  "old": "    let now = apart::whole(&now, plan.apart.as_deref());\n    let hide",
+  "new": "    let now = apart::whole(&now, plan.apart.as_deref().filter(|_| false));\n    let hide",
+  "test": "cargo test -p nocturne-changes --test kept_apart --no-fail-fast"
+ },
+ {
+  "name": "d1-reload-after-a-failed-rollback: a reload after a failed rollback is reported as nobody's doing",
+  "file": "crates/nocturne-detect/src/planned.rs",
+  "old": "        let switch_pending = matches!(target_state, Some(\"guard_fired\" | \"rollback_failed\"))",
+  "new": "        let switch_pending = matches!(target_state, Some(\"guard_fired\"))",
+  "test": "cargo test -p nocturne-detect --lib planned"
+ },
+ {
+  "name": "p10-left-out-not-said: the plan does not say which lines it leaves out",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "        if !order.left_out.is_empty() {\n",
+  "new": "        if !order.left_out.is_empty() && commands.is_empty() {\n",
+  "test": "cargo test -p nocturne-changes --test qos a_class_taken_out"
+ },
+ {
+  "name": "v10-names-not-read: a VLAN's name is not read where it is kept apart",
+  "file": "crates/nocturne-drivers/profiles/cisco_ios.yaml",
+  "old": "      - \"' name ' ~ name if name is not matching('^VLAN0*' ~ id ~ '$')\"\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test kept_apart a_renamed_vlan"
+ },
+ {
+  "name": "o1-voice-gives-way: the first share that crosses stays, whether it is served first or not",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": ".position(|(_, _, served_first)| *served_first)",
+  "new": ".position(|_| true)",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o2-shaper-beside-a-priority: a shaper goes on in advance beside a priority the class still has",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "                lines.push(\"no priority\".into());\n",
+  "new": "                let _ = \"no priority\";\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o3-the-crossing-one-goes-last: the one share that changes unit in place does so after the others went up",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "if !same_unit(old, new) => 3,",
+  "new": "if !same_unit(old, new) => 5,",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o4-a-new-class-first: a new class takes its share before the others gave theirs up",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            return 5;\n",
+  "new": "            return 0;\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o5-a-share-that-goes-late: a share that is only taken off goes with those that go up",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            (Some(_), None) => 1,\n",
+  "new": "            (Some(_), None) => 4,\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o6-remaining-is-a-unit: `bandwidth remaining` beside another unit is refused at planning",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "    let plain = |unit: &Unit| *unit != Unit::Remaining;\n",
+  "new": "    let plain = |_: &Unit| true;\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o7-both-units-held-is-refused: a device that holds both units is held to one",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "    if beside.is_empty() || holds_both_units(start) {\n",
+  "new": "    if beside.is_empty() {\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o8-percent-given-up-never-goes-first: a percentage given up for kbit/s never makes room for another",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        &[&[Turn::MakesRoom], &[Turn::MakesRoom, Turn::GivesUpPercent]]\n",
+  "new": "        &[&[Turn::MakesRoom]]\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o9-every-rate-is-known: a policy on a port that gives no rate is taken for one that fits",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        if at == policy {\n            return !given;\n",
+  "new": "        if at == policy {\n            return false && !given;\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o10-a-shaper-is-not-a-rate: the policy inside a shaped class is measured by the port",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            let found = short(nodes, child, shaped.or_else(|| given.clone()), depth + 1);\n",
+  "new": "            let found = short(nodes, child, given.clone().or(shaped), depth + 1);\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o11-shares-are-not-added-up: each share is measured against the whole rate",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            left = Some(room - asked);\n",
+  "new": "            left = Some(room);\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o12-a-rate-that-goes-always-first: a rate that is taken away always goes before the shares",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        (Some(old), None) => !needed(old),\n",
+  "new": "        (Some(old), None) => needed(old) || !needed(old),\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o13-a-rate-that-comes-always-first: a rate that comes in always goes before the shares",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        (None, Some(new)) => held(new),\n",
+  "new": "        (None, Some(new)) => held(new) || !held(new),\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o15-any-end-will-do: typed lines are put in order without comparing the order of the classes they lead to",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "                .all(|policy| reached.qos_classes(policy) == end.qos_classes(policy));\n",
+  "new": "                .all(|policy| reached.qos_classes(policy) == end.qos_classes(policy) || true);\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o16-a-rate-that-falls-goes-first: a rate that comes down goes before the shares carved from it",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        (Some(old), Some(new)) => new > old,\n",
+  "new": "        (Some(old), Some(new)) => new != old,\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o17-input-counts: a policy on what arrives is measured like one on what leaves",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "                    .filter(|(direction, _)| *direction == \"output\")\n                    .find_map(|(_, policy)| short(&self.roots, policy, given.clone(), 0))\n",
+  "new": "                    .find_map(|(_, policy)| short(&self.roots, policy, given.clone(), 0))\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o18-a-lower-share-is-not-room: a typed share that comes down is not seen to make room",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "if same_unit(old, new) && new.size() < old.size()\n",
+  "new": "if same_unit(old, new) && new.size() < old.size() && old.size() == 0\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o19-the-edit-is-not-checked-again: typed lines put in another order are not held to the refusals again",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            && qos_refusal(running, &reordered).is_none()\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o20-goes-over-on-the-new-way-too: typed lines are put in another order that is no better",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            && goes_over_on_the_way(&start, &end, &reordered, !certain).is_none()\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o21-active-is-a-line: a VLAN made active again lacks the line that made it so",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        children.retain(|line| !every_vlan_is(text, &line.text));\n",
+  "new": "        children.retain(|line| !every_vlan_is(text, &line.text) || true);\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o22-the-body-is-for-the-first-vlan: what is typed inside `vlan 20,30` is only for the first of them",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            out.extend(commands[body..at].iter().cloned());\n",
+  "new": "            if out.len() == 1 { out.extend(commands[body..at].iter().cloned()); }\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o23-a-shaper-for-a-priority-waits: a class that gives up its priority for a shaper gets it in its own place, after the shares inside it",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            let line = match (rate_line(class, \"shape\"), rate_line(other, \"shape\")) {\n",
+  "new": "            if line_of(class, \"priority\").is_some() {\n                continue;\n            }\n            let line = match (rate_line(class, \"shape\"), rate_line(other, \"shape\")) {\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o14-a-class-made-anew-goes-first: what is typed in a class after it was taken out is moved to the front with what only makes room",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "                Some(_) => Turn::AsGiven,\n",
+  "new": "                Some(_) => Turn::MakesRoom,\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o24-typed-in-a-class-that-goes-is-sent: what is typed in a class that goes is sent after that class is gone",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "                Some(gone) if at < gone => Turn::LeftOut,\n",
+  "new": "                Some(gone) if at < gone => Turn::AsGiven,\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o25-the-section-is-not-minded: a line is typed wherever the device is after the lines in front of it were taken away",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        if out.open != self.from {\n",
+  "new": "        if false && out.open != self.from {\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o26-an-exit-too-many: the way out of a class that is left out is sent all the same",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            if self.line == out.grammar.exit_word {\n",
+  "new": "            if self.line == out.grammar.exit_word && self.then.len() > 5 {\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o27-a-class-goes-from-its-own-level-only: `no class X` typed inside another class is predicted to do nothing",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "    if path.len() > 1\n        && path.last().is_some_and(|open| {\n",
+  "new": "    if path.len() > 9\n        && path.last().is_some_and(|open| {\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ },
+ {
+  "name": "o28-a-class-goes-where-it-was-given: a class that is taken out is not one that makes room",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "                _ if taken_out.iter().any(|(_, gone)| *gone == at) => Turn::MakesRoom,\n",
+  "new": "                _ if taken_out.iter().any(|(_, gone)| *gone == at) => Turn::AsGiven,\n",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order --no-fail-fast"
+ }
+]
