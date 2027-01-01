@@ -1072,6 +1072,12 @@ async fn the_standard_signs_in_through_the_same_door() {
     let tries = now["tries"].as_u64().unwrap();
     assert_eq!(u64::from(fake.wrong_tries()), tries);
     assert!((1..=2).contains(&tries));
+    // Nobody sat there: the record is all there is of it.
+    let audit = app
+        .rpc("audit.list", json!({"text": "login.refused"}))
+        .await
+        .unwrap();
+    assert_eq!(audit["entries"].as_array().unwrap().len(), 1, "{audit}");
 }
 
 async fn standard(app: &App, fake: &Fake, device: &Device, login: &str, by: By) -> AppResult<bool> {
