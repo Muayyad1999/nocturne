@@ -1646,8 +1646,10 @@ async fn a_collector_that_stops_reading_costs_ingest_nothing() {
         row["state"] == json!("failing")
     })
     .await;
-    assert!(row["last_error"].is_string(), "{row}");
-    let said = said.lock().unwrap().clone();
+    let last_error = row["last_error"].as_str().expect("what is wrong");
+    let mut said = said.lock().unwrap().clone();
+    // The stall may be noticed between two looks of the watcher.
+    said.insert(last_error.to_string());
     assert!(
         said.iter().any(|error| error.contains("stopped reading")),
         "{said:?}"
