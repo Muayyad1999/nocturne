@@ -263,6 +263,55 @@ fn camera() -> Camera {
     })
 }
 
+/// The numbers a description gives, each by itself and all together with
+/// others, at the edges of what a number can be: changed bytes seldom make a
+/// sense of their own, and a zero in the wrong place does.
+#[test]
+fn numbers_at_their_edges_break_no_description() {
+    const EDGES: [&str; 7] = ["", "0", "1", "16", "255", "65536", "4294967296"];
+    let mut read = 0;
+    for (name, sdp, packets) in STREAMS {
+        let text = std::str::from_utf8(sdp).unwrap();
+        let packets: Vec<&[u8]> = interleaved(packets).map(|(_, packet)| packet).collect();
+        // Every number behind a stroke or a sign of equality in a line that
+        // says how the coding is to be read.
+        let mut numbers: Vec<std::ops::Range<usize>> = Vec::new();
+        for (at, _) in text.match_indices(['/', '=']) {
+            let line = text[..at].rfind('\n').map_or(0, |end| end + 1);
+            let digits = text[at + 1..].bytes().take_while(u8::is_ascii_digit);
+            let length = digits.count();
+            if text[line..at].starts_with("a=") && length > 0 && numbers.len() < 8 {
+                numbers.push(at + 1..at + 1 + length);
+            }
+        }
+        for which in 0..1_u32 << numbers.len() {
+            for edge in EDGES {
+                let mut bent = text.to_owned();
+                for (number, range) in numbers.iter().enumerate().rev() {
+                    if which >> number & 1 == 1 {
+                        bent.replace_range(range.clone(), edge);
+                    }
+                }
+                let announced = sdp::Announcement::read(bent.as_bytes()).unwrap();
+                let section = &announced.sections[0];
+                let Some(Ok(mut unpacker)) =
+                    section.formats.first().map(|f| Unpacker::new(section, f))
+                else {
+                    continue;
+                };
+                let mut frames = Vec::new();
+                for packet in packets.iter().take(20) {
+                    let packet = Packet::read(packet).unwrap();
+                    unpacker.packet(&packet, None, &mut frames).unwrap();
+                }
+                assert!(frames.len() < 40_000, "{name}");
+                read += usize::from(!frames.is_empty());
+            }
+        }
+    }
+    assert!(read > 1000, "{read}");
+}
+
 #[test]
 fn a_camera_that_says_anything_at_all_ends_or_goes_on_and_never_hangs() {
     let runtime = runtime();
