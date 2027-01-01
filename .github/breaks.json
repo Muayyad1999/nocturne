@@ -1,0 +1,86 @@
+[
+ {
+  "name": "a refused line is rolled back",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "        if let Some(why) = no_way_back {\n            return leave",
+  "new": "        if let Some(why) = no_way_back.filter(|_| false) {\n            return leave",
+  "test": "cargo test -p nocturne-changes --test by_hand a_line_refused"
+ },
+ {
+  "name": "a lost session is rolled back",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    if let Some(why) = no_way_back {\n        let story",
+  "new": "    if let Some(why) = no_way_back.filter(|_| false) {\n        let story",
+  "test": "cargo test -p nocturne-changes --test by_hand a_lost_session"
+ },
+ {
+  "name": "the switch is cancelled over lines that are in",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    let switch = match (undo.still_guarded(), undo.guarded(), undo.other) {",
+  "new": "    if let Some((armed, guard)) = undo.guarded() {\n        let _ = disarm(&mut run, &mut cli, guard, armed).await;\n    }\n    let switch = match (undo.still_guarded(), undo.guarded(), undo.other) {",
+  "test": "cargo test -p nocturne-changes --test by_hand a_dead_man_switch_is_left"
+ },
+ {
+  "name": "the switch stays over a device that is the same",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "        if undo.guarded().is_some() {\n            return conclude",
+  "new": "        if undo.guarded().is_some() && false {\n            return conclude",
+  "test": "cargo test -p nocturne-changes --test by_hand a_dead_man_switch_is_left"
+ },
+ {
+  "name": "an interrupted apply counts as failed",
+  "file": "crates/nocturne-changes/src/db.rs",
+  "old": "    } else if why_not.is_some() {\n        TargetState::LeftAsIs",
+  "new": "    } else if false {\n        TargetState::LeftAsIs",
+  "test": "cargo test -p nocturne-changes --test by_hand an_apply_nocturne"
+ },
+ {
+  "name": "an interrupted apply promises the way back",
+  "file": "crates/nocturne-changes/src/db.rs",
+  "old": "        Some(id) if why_not.is_some() => format!(",
+  "new": "        Some(id) if false => format!(",
+  "test": "cargo test -p nocturne-changes --test by_hand an_apply_nocturne"
+ },
+ {
+  "name": "how many lines are in is forgotten",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "            run.accepted = Some(",
+  "new": "            let _ = Some(",
+  "test": "cargo test -p nocturne-changes --test by_hand a_line_refused"
+ },
+ {
+  "name": "an old computed plan is sent",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "(Intent::Intended { .. }, Some(why)) = (intent, &no_way_back)",
+  "new": "(Intent::Intended { exact: false, .. }, Some(why)) = (intent, &no_way_back)",
+  "test": "cargo test -p nocturne-changes --test by_hand a_computed_plan"
+ },
+ {
+  "name": "unreachable is plain failed",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "            None if no_way_back.is_some() => run.fail(",
+  "new": "            None if false => run.fail(",
+  "test": "cargo test -p nocturne-changes --test by_hand a_lost_session"
+ },
+ {
+  "name": "it saves on a type that has nothing to save",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "options.save && cli.platform.profile.config.nothing_to_save()",
+  "new": "options.save && false",
+  "test": "cargo test -p nocturne-changes --test by_hand an_accepted_line"
+ },
+ {
+  "name": "what is kept apart is left out of the check",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "        } => Some(apart::whole(config, apart.as_deref())),",
+  "new": "        } => Some(apart::whole(config, apart.as_deref().filter(|_| false))),",
+  "test": "cargo test -p nocturne-changes --test kept_apart --test undo"
+ },
+ {
+  "name": "a switch that was left is called by nobody",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "            run.step(\"guard\", true, format!(\"left armed: it {words}\"));\n            format!(\" Its {} is left armed and {words}\", guard.name)",
+  "new": "            let _ = words;\n            String::new()",
+  "test": "cargo test -p nocturne-changes --test by_hand a_dead_man_switch_is_left"
+ }
+]
