@@ -97,7 +97,7 @@ export function RadioCard({
   const plan = target.plan ?? undefined;
   const result = target.result ?? undefined;
   const hits = plan?.protected_hits ?? [];
-  const state = result && deviceState(result.state, how.status);
+  const state = result && deviceState(result.state, change.state, how.status);
   const { device } = facts;
 
   const seen = useRef<string | null>(null);

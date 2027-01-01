@@ -51,6 +51,8 @@ export interface World {
   absent?: string[];
   /** Methods that fail, with what they say. */
   failing?: Record<string, Failure>;
+  /** Methods that take their time, in ms. What they answer is what held when they were asked. */
+  slow?: Record<string, number>;
   /** What `changes.guards.check` finds: the entry gone, still there, or a device that does not answer. */
   check?: 'gone' | 'still there' | 'no answer';
   /** This engine leaves out what it has nothing for, where others write `null` (see `radioWire.ts`). */
@@ -112,6 +114,7 @@ export async function serve(page: Page, world: World): Promise<void> {
     reach: REACH_NOT_KNOWN,
     absent: [],
     failing: {},
+    slow: {},
     check: 'gone',
     macs: { [TOWER_A]: MAC_A, [TOWER_B]: MAC_B },
     pending: PENDING,
@@ -328,7 +331,11 @@ export async function serve(page: Page, world: World): Promise<void> {
           const asked = (params ?? {}) as Params;
           calls.push({ method, params: asked });
           const failure = state.failing[method];
-          return failure ? fail(failure.code, failure.message) : answer(asked);
+          const told = failure ? fail(failure.code, failure.message) : answer(asked);
+          const ms = state.slow[method];
+          if (ms === undefined) return told;
+          const then = structuredClone(told);
+          return new Promise((resolve) => setTimeout(() => resolve(then), ms));
         });
       }
     };

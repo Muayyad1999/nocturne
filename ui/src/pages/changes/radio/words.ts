@@ -430,9 +430,31 @@ function doneSentence({ step, plan, device, nothing }: RadioFacts): string {
   }
 }
 
-/** The state of the device, beside its name. A dead-man that ran is an ending here, not something still to come. */
+/**
+ * How a radio change that was being applied ended, for the word said about it
+ * in passing. The one for configuration counts devices, and calls a change the
+ * device took back itself "rolled back on 0".
+ */
+export function radioOutcome(
+  change: Pick<Change, 'state' | 'targets'>,
+  facts: RadioFacts,
+): { title: string; detail?: string; tone: 'ok' | 'warn' | 'crit' } {
+  const result = change.targets[0]?.result ?? undefined;
+  const title = stateSentence(change.state, facts, result);
+  // Applied, with an error: something is left for a person to do.
+  if (change.state === 'applied' && !result?.error) return { title, tone: 'ok' };
+  const mild = change.state === 'applied' || change.state === 'rolled_back' || change.state === 'cancelled';
+  return { title, detail: result?.error ?? undefined, tone: mild ? 'warn' : 'crit' };
+}
+
+/**
+ * The state of the device, beside its name. Where the change was put back, a
+ * dead-man that ran is how it ended. Under any other ending nobody has seen it
+ * run, and the word is the one every change has for a switch that is armed.
+ */
 export function deviceState(
   state: TargetState,
+  change: ChangeState,
   how: Underway['status'] = 'known',
 ): { tone: StatusTone; label: string } | undefined {
   const underWay = state === 'pending' || state === 'applying';
@@ -443,7 +465,7 @@ export function deviceState(
   if (state === 'pending' && how === 'reading') return undefined;
   if (underWay && how === 'unreadable') return { tone: 'idle', label: 'Not known' };
   const label =
-    state === 'guard_fired'
+    state === 'guard_fired' && change === 'rolled_back'
       ? 'Put back by the device'
       : state === 'rolled_back'
         ? 'Put back'

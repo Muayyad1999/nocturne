@@ -46,6 +46,8 @@ const hold = (page: Page, id: string) => page.locator(`[data-testid="radio-holds
 const linesOf = (scope: Locator) => scope.getByTestId('radio-line').allTextContents();
 const attributes = (rows: Locator, name: string) =>
   rows.evaluateAll((nodes, attribute) => nodes.map((node) => node.getAttribute(attribute)), name);
+/** What is said in passing, in the corner of the window. */
+const toasts = (page: Page) => page.getByRole('region', { name: /Notifications/ });
 /** A question the page asks before it does something. */
 const question = (page: Page) => page.getByRole('dialog');
 const typeName = (page: Page, name: string) => page.getByRole('textbox', { name: `Type ${name} to confirm` });
@@ -819,6 +821,20 @@ test.describe('while a radio change is being applied', () => {
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
   });
 
+  test('that nobody drives any more is called so as soon as the change can be read again', async ({ page }) => {
+    const { changes, jobs: [job] } = applying(...before);
+    await open(page, { changes, jobs: [job], guards: [own()] });
+    await expect(banner(page)).toContainText('Now at “Peer registers”');
+    // Its job ends, and the one time that the change is then read the store does not answer.
+    await setFailing(page, 'changes.get', { code: 'internal', message: 'the database is locked' });
+    await setJob(page, { ...job, state: 'cancelled' });
+    await expect(page.getByText('the database is locked')).toBeVisible();
+    await setFailing(page, 'changes.get');
+    // Nobody presses anything.
+    await expect(page.getByRole('region', { name: 'Interrupted' })).toBeVisible();
+    await expect(banner(page)).toHaveCount(0);
+  });
+
   test('its own dead-man is at work, and nobody is asked to remove it', async ({ page }) => {
     await open(page, { ...applying('backup', 'arm', 'armed', 'set'), guards: [own()] });
     await expect(page.getByTestId('armed-revert')).toHaveAttribute('data-standing', 'at work');
@@ -904,6 +920,18 @@ test.describe('how a radio change ended', () => {
     await expect(checks.nth(1)).toContainText('not run');
     await expect(checks.nth(1)).not.toContainText('passed');
     await expect(page.getByTestId('checks-not-run')).toContainText('neither a pass nor a failure');
+  });
+
+  test('is said in passing in the words of a radio, where the device put itself back', async ({ page }) => {
+    const change = radio.retune({ state: 'approved' });
+    await open(page, { changes: [change] });
+    await page.getByRole('button', { name: /^Apply/ }).first().click();
+    await expect(page.getByRole('region', { name: 'Applying' })).toBeVisible();
+    const back = radio.resultOf({ state: 'guard_fired', error: 'TOWER-B did not register in time', steps: radio.steps('arm', 'set') });
+    await replaceChange(page, radio.retune({ state: 'rolled_back', result: back }));
+    await setJob(page, radio.planningJob({ id: 'job1', kind: 'changes.apply', state: 'succeeded' }));
+    await expect(toasts(page)).toContainText('Put back: TOWER-A is on 5755/40 again.');
+    await expect(toasts(page)).not.toContainText('0 devices');
   });
 
   test('a change that stopped before anything was sent says so, and is planned again from there', async ({ page }) => {
@@ -1096,6 +1124,28 @@ test.describe('a revert that was left armed', () => {
     await expect(notice).toContainText('Which changes are being applied could not be read: the database is locked.');
     await expect(page.getByTestId('leftover')).toHaveCount(0);
   });
+
+  test('is not shown as today’s above the list once that list cannot be read again', async ({ page }) => {
+    const locked = { code: 'internal', message: 'the database is locked' };
+    const notice = page.getByTestId('leftover-notice');
+    await open(page, { changes: [lost()], guards: [own()] }, { list: true });
+    await expect(notice).toContainText('A revert was left armed on a radio');
+    await expect(notice).not.toContainText('could not be read again');
+    await setFailing(page, 'changes.guards', locked);
+    await replaceChange(page, lost());
+    await expect(notice).toContainText(
+      'The list of armed reverts could not be read again, so this may be over by now: the database is locked.',
+    );
+    await expect(notice.getByTestId('leftover')).toHaveCount(1);
+
+    // An old answer that held none is no proof that there is none.
+    await open(page, { changes: [lost()], guards: [] }, { list: true });
+    await expect(page.getByRole('table', { name: 'Changes' }).locator('tbody tr')).toHaveCount(1);
+    await expect(notice).toHaveCount(0);
+    await setFailing(page, 'changes.guards', locked);
+    await replaceChange(page, lost());
+    await expect(notice).toContainText('Whether a revert was left armed on a radio is not known');
+  });
 });
 
 // ------------------------------------------------- everything else on the page
@@ -1118,6 +1168,27 @@ test.describe('the page around it', () => {
       expect(await callsTo(page, method), method).toEqual([]);
     }
     expect(console.messages).toEqual([]);
+  });
+
+  test('does not say that an ordinary change failed, where the change is read more slowly than its job', async ({ page }) => {
+    const plan = { ...radio.planOf(radio.retunePlan(), { commands: ['comment uplink'], protected_hits: [] }), radio: undefined };
+    const lines = (state: ChangeView['state'], result?: ChangeView['targets'][number]['result']) =>
+      radio.changeOf({
+        id: 'lines2lines2line',
+        title: 'Name the uplink',
+        intent: { type: 'lines', lines: ['comment uplink'] } as never,
+        plan,
+        over: { origin: 'user', options: {}, state },
+        result,
+      });
+    await open(page, { changes: [lines('approved')], slow: { 'changes.get': 400 } });
+    await page.getByRole('button', { name: /^Apply/ }).first().click();
+    await expect(page.getByRole('region', { name: 'Applying' })).toBeVisible();
+    // The engine marks the change and then ends the job. The page asks for both at once, and hears of the job first.
+    await replaceChange(page, lines('applied', radio.resultOf({ state: 'applied', steps: radio.steps('apply', 'verify') })));
+    await setJob(page, radio.planningJob({ id: 'job1', kind: 'changes.apply', state: 'succeeded' }));
+    await expect(toasts(page)).toContainText('Applied and verified on 1 device');
+    await expect(toasts(page)).not.toContainText('The change did not finish');
   });
 
   test('does not say what an ordinary change is at either, where its job cannot tell', async ({ page }) => {

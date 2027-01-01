@@ -12,7 +12,7 @@
  * here that event only says that there is something new to read.
  */
 
-import type { ChangeView, Step } from '@/api/types/changes';
+import type { ChangeView, Step, Target } from '@/api/types/changes';
 import type { Job, JobLine } from '@/api/types/core';
 import { radioStepLabel } from './radio/order';
 
@@ -113,10 +113,6 @@ export function underway(
   if (change.state !== 'applying') return { status: 'known' };
   if (change.job_id == null) return { status: 'unreadable', why: 'this change names no job' };
   const job = read.data?.id === change.job_id ? read.data : undefined;
-  // A job that has marked its change never fails, so this needs no second look.
-  if (job?.state === 'failed') {
-    return { status: 'interrupted', why: job.error ?? 'the job that was applying it has failed' };
-  }
   if (job && job.state !== 'running') {
     return readAfter === job.id
       ? { status: 'interrupted', why: job.error ?? 'the job that was applying it ended before it was done' }
@@ -128,12 +124,18 @@ export function underway(
 
 /**
  * The same, of one device. A long log loses lines from its middle, so what was
- * done after the last line of a device that stands before the gap is not known.
+ * done after the last line of a device that stands before the gap is not known;
+ * nor is it where the log has no line of a device the engine has begun with.
  */
-export function underwayOn(how: Underway, job: Job | undefined, deviceId: string): Underway {
+export function underwayOn(
+  how: Underway,
+  job: Job | undefined,
+  { device_id, result }: Pick<Target, 'device_id' | 'result'>,
+): Underway {
   if (how.status !== 'known' || !job || job.log_dropped === 0) return how;
-  const last = job.log.findLastIndex((line) => line.device_id === deviceId);
-  return last >= 0 && last < job.log.length / 2 ? { status: 'unreadable', why: 'the log of its job has a gap' } : how;
+  const last = job.log.findLastIndex((line) => line.device_id === device_id);
+  const lost = last < 0 ? result?.state === 'applying' : last < job.log.length / 2;
+  return lost ? { status: 'unreadable', why: 'the log of its job has a gap' } : how;
 }
 
 /**

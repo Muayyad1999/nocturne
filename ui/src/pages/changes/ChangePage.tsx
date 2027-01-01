@@ -104,12 +104,13 @@ import {
   planningSentence,
   radioFacts,
   radioNotices,
+  radioOutcome,
   radioStep,
   stateSentence as radioStateSentence,
   stopSentence,
   undoQuestion,
 } from './radio/words';
-import { reportOutcome, useChangeJob } from './useChangeJob';
+import { describeOutcome, reportOutcome, useChangeJob, useReadAfter } from './useChangeJob';
 import styles from './ChangePage.module.css';
 
 const EMPTY_REVIEW: ReviewState = { seen: new Set<string>(), declared: false };
@@ -170,14 +171,7 @@ export default function ChangePage({ id }: ChangePageProps) {
     change.data?.state === 'applying' && applyJob.data?.id === jobId && applyJob.data?.state !== 'running'
       ? applyJob.data?.id
       : undefined;
-  const [readAfter, setReadAfter] = useState<string>();
-  const readChange = change.refetch;
-  useEffect(() => {
-    if (endedJob === undefined) return;
-    void readChange().then((answer) => {
-      if (answer.isSuccess) setReadAfter(endedJob);
-    });
-  }, [endedJob, readChange]);
+  const readAfter = useReadAfter(endedJob, id);
   const names = useMemo(
     () => new Map((devices.data ?? []).map((device) => [device.id, device.name])),
     [devices.data],
@@ -262,7 +256,9 @@ export default function ChangePage({ id }: ChangePageProps) {
       }
     },
   });
-  const applying = useChangeJob('changes.apply', id, { onFinished: reportOutcome });
+  const applying = useChangeJob('changes.apply', id, {
+    onFinished: (finished) => reportOutcome(radio ? radioOutcome(finished, radio) : describeOutcome(finished)),
+  });
   const undo = useRpcMutation<ChangeCreatedWithJob, ChangesRollbackParams>('changes.rollback', {
     invalidates: ['changes.'],
     errorToast: 'The undo could not be worked out',
@@ -787,7 +783,7 @@ export default function ChangePage({ id }: ChangePageProps) {
                 protectedDevice={Boolean(device?.protected)}
                 defaultOpen={data.targets.length === 1 && data.state !== 'draft'}
                 onSeen={seen}
-                how={underwayOn(how, applyJob.data, target.device_id)}
+                how={underwayOn(how, applyJob.data, target)}
               />
             );
           })}

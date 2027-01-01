@@ -171,7 +171,9 @@ describe('what is known of a change that is being applied', () => {
 
   it('is that nobody drives it any more, once its job has failed under it', () => {
     const closed = job([], { state: 'failed', error: 'Nocturne was closed while this was running' });
-    expect(underway(change(), { data: closed, error: null })).toEqual({
+    // A change that the engine closes itself is marked before its job fails (`close_unwritten`).
+    expect(underway(change(), { data: closed, error: null })).toEqual({ status: 'reading' });
+    expect(underway(change(), { data: closed, error: null }, 'j1')).toEqual({
       status: 'interrupted',
       why: 'Nocturne was closed while this was running',
     });
@@ -226,13 +228,20 @@ describe('what is known of a change that is being applied', () => {
     const known = { status: 'known' } as const;
     // The engine keeps the first and the last half of the lines, and counts what fell out between them.
     const gap = job([...other(1), begun, ...other(4)], { log_dropped: 3 });
-    expect(underwayOn(known, gap, R1)).toEqual({ status: 'unreadable', why: 'the log of its job has a gap' });
-    expect(underwayOn(known, gap, R2)).toBe(known);
-    expect(underwayOn(known, job([...other(4), begun], { log_dropped: 3 }), R1)).toBe(known);
-    expect(underwayOn(known, job([begun, ...other(4)]), R1)).toBe(known);
+    const unread = { status: 'unreadable', why: 'the log of its job has a gap' };
+    const on = (device_id: string, state: TargetResult['state'] = 'applying') => ({
+      device_id,
+      result: { ...PENDING, state },
+    });
+    expect(underwayOn(known, gap, on(R1))).toEqual(unread);
+    expect(underwayOn(known, gap, on(R2))).toBe(known);
+    expect(underwayOn(known, job([...other(4), begun], { log_dropped: 3 }), on(R1))).toBe(known);
+    expect(underwayOn(known, job([begun, ...other(4)]), on(R1))).toBe(known);
+    // All its lines fell into the gap: the engine says that it has begun with it, and nothing says how far it is.
+    expect(underwayOn(known, job(other(4), { log_dropped: 3 }), on(R1))).toEqual(unread);
     // One nothing was reported of still waits, as far as anybody can tell.
-    expect(underwayOn(known, job(other(4), { log_dropped: 3 }), R1)).toBe(known);
+    expect(underwayOn(known, job(other(4), { log_dropped: 3 }), on(R1, 'pending'))).toBe(known);
     const reading = { status: 'reading' } as const;
-    expect(underwayOn(reading, gap, R1)).toBe(reading);
+    expect(underwayOn(reading, gap, on(R1))).toBe(reading);
   });
 });

@@ -36,24 +36,26 @@ export function LeftoverNotice() {
   });
   if (!kept) return null;
 
-  const unread = guards.data
-    ? !running.data && running.error && { what: 'Which changes are being applied', error: running.error }
-    : guards.error && { what: 'The list of armed reverts', error: guards.error };
-  if (unread) {
-    return (
+  // A revert whose change is being applied is that change at work. Which ones
+  // those are has to be known first, or this would raise an alarm over it.
+  const atWork = running.data && new Set(running.data.map((change) => change.id));
+  const left = atWork ? armed.filter((entry) => !atWork.has(entry.change_id)) : [];
+  // Both are read again and again: what an older answer holds may be over, and
+  // an older answer without an entry is no proof that there is none now.
+  const unread = guards.error
+    ? { what: 'The list of armed reverts', error: guards.error }
+    : armed.length > 0 && running.error
+      ? { what: 'Which changes are being applied', error: running.error }
+      : undefined;
+  if (left.length === 0) {
+    return unread ? (
       <Notice title="Whether a revert was left armed on a radio is not known">
         <p className={styles.text}>
           {unread.what} could not be read: {asSentence(unread.error.message)}
         </p>
       </Notice>
-    );
+    ) : null;
   }
-  // A revert whose change is being applied is that change at work. Which ones
-  // those are has to be known first, or this would raise an alarm over it.
-  if (!running.data) return null;
-  const atWork = new Set(running.data.map((change) => change.id));
-  const left = armed.filter((entry) => !atWork.has(entry.change_id));
-  if (left.length === 0) return null;
 
   const more = left.length - LISTED;
   return (
@@ -74,6 +76,11 @@ export function LeftoverNotice() {
         ))}
       </ul>
       {more > 0 && <p className={styles.text}>and {more} more.</p>}
+      {unread && (
+        <p className={styles.text}>
+          {unread.what} could not be read again, so this may be over by now: {asSentence(unread.error.message)}
+        </p>
+      )}
     </Notice>
   );
 }

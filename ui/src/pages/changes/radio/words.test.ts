@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ChangeView } from '@/api/types/changes';
+import type { ChangeState, ChangeView, TargetResult } from '@/api/types/changes';
 import { undoNotices, type Linked } from '../change';
 import {
   drill,
@@ -34,6 +34,7 @@ import {
   operationWords,
   radioFacts,
   radioNotices,
+  radioOutcome,
   radioStep,
   reachSentence,
   sameMac,
@@ -242,20 +243,45 @@ describe('the state of a radio change', () => {
   });
 
   it('calls a dead-man that ran an ending, not something still to come', () => {
-    expect(deviceState('guard_fired')?.label).toBe('Put back by the device');
-    expect(deviceState('rolled_back')?.label).toBe('Put back');
-    expect(deviceState('failed')).toEqual({ tone: 'crit', label: 'Failed' });
+    expect(deviceState('guard_fired', 'rolled_back')?.label).toBe('Put back by the device');
+    expect(deviceState('rolled_back', 'rolled_back')?.label).toBe('Put back');
+    expect(deviceState('failed', 'failed')).toEqual({ tone: 'crit', label: 'Failed' });
+  });
+
+  it('does not say that a dead-man ran where the change was not put back', () => {
+    // What the engine says today of a device it left with its switch armed: it is still to run.
+    for (const state of ['failed', 'applying'] as const) {
+      expect(deviceState('guard_fired', state)?.label).toBe('Dead-man switch will fire');
+    }
+  });
+
+  it('says in passing how a radio change ended, and never that nothing was put back', () => {
+    const ended = (state: ChangeState, result: Partial<TargetResult>) => {
+      const change = retune({ state, result: resultOf(result) });
+      return radioOutcome(change, facts(change));
+    };
+    expect(ended('rolled_back', { state: 'guard_fired', error: 'TOWER-B did not register in time' })).toEqual({
+      title: 'Put back: TOWER-A is on 5755/40 again.',
+      detail: 'TOWER-B did not register in time',
+      tone: 'warn',
+    });
+    expect(ended('applied', { state: 'applied' })).toEqual({
+      title: 'Done: the link was verified on 5805/40, and the dead-man was removed.',
+      tone: 'ok',
+    });
+    expect(ended('applied', { state: 'applied', error: 'no last backup was taken' }).tone).toBe('warn');
+    expect(ended('failed', { state: 'failed', steps: steps('set') }).tone).toBe('crit');
   });
 
   it('calls a device waiting only where no step of it was missed', () => {
-    expect(deviceState('pending')).toEqual({ tone: 'idle', label: 'Waiting' });
-    expect(deviceState('pending', 'unreadable')).toEqual({ tone: 'idle', label: 'Not known' });
-    expect(deviceState('applying', 'unreadable')).toEqual({ tone: 'idle', label: 'Not known' });
-    expect(deviceState('pending', 'reading')).toBeUndefined();
+    expect(deviceState('pending', 'applying')).toEqual({ tone: 'idle', label: 'Waiting' });
+    expect(deviceState('pending', 'applying', 'unreadable')).toEqual({ tone: 'idle', label: 'Not known' });
+    expect(deviceState('applying', 'applying', 'unreadable')).toEqual({ tone: 'idle', label: 'Not known' });
+    expect(deviceState('pending', 'applying', 'reading')).toBeUndefined();
     // Whatever it had reached, nobody is at it any more.
-    expect(deviceState('pending', 'interrupted')?.label).toBe('Interrupted');
-    expect(deviceState('applying', 'interrupted')?.label).toBe('Interrupted');
-    expect(deviceState('applying')?.label).toBe('Applying');
+    expect(deviceState('pending', 'applying', 'interrupted')?.label).toBe('Interrupted');
+    expect(deviceState('applying', 'applying', 'interrupted')?.label).toBe('Interrupted');
+    expect(deviceState('applying', 'applying')?.label).toBe('Applying');
   });
 
   it('never says that nothing was sent by a change Nocturne was closed in the middle of', () => {
