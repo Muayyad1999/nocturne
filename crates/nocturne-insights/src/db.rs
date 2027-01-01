@@ -1823,8 +1823,8 @@ mod tests {
         };
         reconcile(&store, day, &[outcome(vec![found.clone()])]).unwrap();
         reconcile(&store, 2 * day, &[outcome(Vec::new())]).unwrap();
-        // Day 20 counts as the second day without an answer, day 24 as the
-        // sixth, and only the one after that as the seventh.
+        // Of the eighteen days until the next scan one counts, and every day
+        // after that: on day 25 it has been six, and on day 26 a week.
         for now in 20..=25 {
             reconcile(&store, now * day, &[outcome(Vec::new())]).unwrap();
             assert_eq!(get(&store, &found.id).unwrap().state, State::Open, "{now}");

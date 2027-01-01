@@ -151,9 +151,9 @@ or a device that was not part of the scan — nothing.
   nothing could judge for seven days, or that the last reading did not show and
   whose device nobody has read again for seven days, is over. Of the time between
   two scans no more than a day counts: nobody tried while Nocturne was closed.
-  `ended` says since when and why ("no scan since 2026-12-25 04:10 UTC could say whether it is still so (no
-  interface data collected), so it is not kept open any longer; it comes back
-  if it is found again"). One that somebody dismissed stays dismissed, and one
+  `ended` says since when and why ("no scan since 2026-12-25 04:10 UTC could
+  say whether it is still so (no interface data collected), so it is not kept
+  open any longer; it comes back if it is found again"). One that somebody dismissed stays dismissed, and one
   that somebody reopened has a week again.
 
 And three things that are no scan:
@@ -559,7 +559,9 @@ clean readings, never after two scans of one, never while a document of either
 end is still the old one, never on scans that could not judge the subject, and
 after two scans where a line in the log proves it; a port or a class that one
 reading lacks held and one that two lack over; over after a week that could not
-judge it, not counting the time Nocturne was closed; what puts two holders of an address on one network, each kind of
+judge it, not counting the time Nocturne was closed; what each finding waits
+for, and what its page offers for it (a reading, a backup, a scan after
+either); what puts two holders of an address on one network, each kind of
 evidence and the case next to it that is none;
 every row of the table under [Alerts](#alerts), with a stand-in for the monitor
 (`tests/alerts.rs`) and once with the real one, from the cable to the change

@@ -939,7 +939,7 @@ test('one that the last reading did not show says what ends it, and ends with th
   await rpc('labs.node.config_set', {
     lab_id: labs[0]?.id,
     node: 'ACC1',
-    startup: ACC1.replace(' duplex half', ' duplex full'),
+    startup: ACC1.replace(' duplex half', ' duplex full').replace('input telnet ssh', 'input ssh'),
   });
   await expect
     .poll(
@@ -971,6 +971,24 @@ test('one that the last reading did not show says what ends it, and ends with th
   });
   await page.keyboard.press('Escape');
   await expect(duplex).toHaveCount(0);
+
+  // Telnet was switched off as well, and however often the switch is read,
+  // only a backup knows.
+  const telnet = card(page, 'Campus/ACC1 accepts telnet for management');
+  await telnet.getByRole('button', { name: 'Details' }).click();
+  await expect(drawer).toContainText('It ends when two backups in a row do not find it');
+  await expect(drawer.getByRole('button', { name: 'Read now' })).toHaveCount(0);
+  const backUp = drawer.getByRole('button', { name: 'Back up now' });
+  await backUp.click();
+  await expect(drawer).toContainText(
+    /Not found in the last backup \(.+\); ends with the next backup that does not find it\./,
+    { timeout: 60_000 },
+  );
+  // The second one finds the configuration as it was, and counts.
+  await backUp.click();
+  await expect(drawer).toContainText('Two readings in a row did not show it any more.', {
+    timeout: 60_000,
+  });
 
   expect(console.messages).toEqual([]);
 });

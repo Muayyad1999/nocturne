@@ -129,7 +129,7 @@ export interface CheckInfo {
   default_severity: Severity;
   /** The collected kinds and other sources it reads. */
   needs: string[];
-  /** The documents that have to be read twice without a finding before it ends. Empty where samples, log lines or a backup decide. */
+  /** The documents that have to be read twice without a finding before it ends. Empty where samples, log lines or the age of a backup decide. */
   judges: ReadingSource[];
   enabled: boolean;
   /** What it looks for, and what it deliberately stays quiet about. */
