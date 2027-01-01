@@ -147,7 +147,7 @@ fn a_text_that_reads_like_a_secret_goes_nowhere_by_itself() {
         ("Name;Password: hunter2\nCAM-9;Building A\n", json!({})),
         ("Password: hunter2;;\nName;Building;Notes\nCAM-9;Building A;x\n", json!({})),
         ("SW-CORE 1 to SW-B2 1 password hunter2", json!({ "as": "connect" })),
-        ("Name;Code\nCAM-9;PIN hunter2\n", json!({ "columns": { "1": "code" } })),
+        ("Name;Code\nCAM-9;PIN: hunter2\n", json!({ "columns": { "1": "code" } })),
         ("Name;Password\nCAM-9;hunter2\n", json!({ "columns": { "1": "notes" } })),
         ("Name;Password\nCAM-9;hunter2\n", json!({ "columns": { "1": "vault:Login" } })),
         ("Name;Password\nCAM-9;hunter2\n", json!({ "columns": { "1": "credentials" } })),
