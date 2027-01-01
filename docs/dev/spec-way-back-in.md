@@ -393,6 +393,8 @@ against its logins too.
 | What waits goes on | `crates/nocturne-monitor/src/tests/locked.rs`, `crates/nocturne-logs/tests/forwarding.rs`, `crates/nocturne-config/tests/backups.rs`, `crates/nocturne-automation/tests/{schedules,triggers}.rs`, `crates/nocturne-assistant/tests/secrets.rs` |
 | What a screen says of a channel, a forwarder, a schedule or a login that waits, and its way to the password | `ui/src/pages/{monitoring,logs,automation,devices}/*.test.ts(x)`; a channel in the browser test too |
 | "keeps what was typed and what the test came back with when the device is read again" | `ui/src/pages/devices/rereadDevice.test.tsx` |
+| `the_alert_ends_when_somebody_trusts_the_key_and_the_next_refusal_is_news`, `forgetting_the_old_key_ends_the_alert_as_well`, `a_second_device_at_the_address_is_no_second_alert` | `crates/nocturne-detect/src/tests/host_key.rs` |
+| "leads from an alert about … to its refused host key, whatever the alert is about" | `ui/src/pages/monitoring/AlertDrawer.test.tsx` |
 | `a_password_file_others_can_read_is_refused` | `crates/nocturne-server/tests/it/binary.rs`: the program itself, with access lists on Windows and modes on Linux. How an answer of `icacls` is read: `src/vault_password/access.rs` |
 | `a_locked_vault_is_said_by_the_system_once_when_no_window_is_on_the_screen` | `apps/desktop/src-tauri/src/locked.rs`; the notification and its click by hand, on Linux (`docs/dev/spec-desktop.md`, "Validation") |
 | `a_poll_that_asked_nobody_is_no_verdict`, `a_device_read_only_over_the_cli_every_five_minutes_stays_up_in_between`, `a_device_read_only_over_the_cli_that_stops_answering_is_called_down` | `crates/nocturne-monitor/src/tests/only_cli.rs` |
