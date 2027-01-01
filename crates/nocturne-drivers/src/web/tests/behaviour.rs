@@ -1879,6 +1879,22 @@ fn a_page_for_people_is_never_taken_for_a_device_with_nothing_in_it() {
     for id in ["dahua_recorder", "uniview_recorder", "hikvision_recorder"] {
         let make = make(id);
         for page in &pages {
+            let heard = make.judge(
+                make.api.requests.values().next().expect("a request"),
+                &Reply {
+                    status: 200,
+                    kind: "text/html",
+                    body: page.as_bytes(),
+                },
+            );
+            // Whoever looks for the fault is told what it was. To a make of JSON
+            // a page that calls itself XML is that and no more.
+            let why = heard.why.unwrap_or_default();
+            assert!(
+                why == "it answered with a page for people"
+                    || (page.starts_with("<?xml") && why == "the answer is not JSON"),
+                "{id}: {page}: {why}"
+            );
             let mut bench = Bench::new(make.clone());
             for name in make.api.requests.keys() {
                 bench.answers(name, 200, page);
@@ -1893,6 +1909,34 @@ fn a_page_for_people_is_never_taken_for_a_device_with_nothing_in_it() {
             assert!(!reading.answered && !reading.gaps.is_empty(), "{id}");
         }
     }
+}
+
+#[test]
+fn an_answer_that_defines_signs_of_its_own_is_refused_and_not_read_without_them() {
+    let make = make("hikvision_camera");
+    let hear = |body: &str| {
+        make.judge(
+            make.request("get_thing").expect("a request"),
+            &Reply {
+                status: 200,
+                kind: "application/xml",
+                body: body.as_bytes(),
+            },
+        )
+    };
+    for body in [
+        // Ten of these within each other would be a thousand million signs.
+        r#"<!DOCTYPE a [<!ENTITY b "bbbb"><!ENTITY c "&b;&b;">]><a><name>&c;</name></a>"#,
+        r#"<!DOCTYPE a SYSTEM "http://192.0.2.9/a.dtd"><a><name>Gate</name></a>"#,
+        "<a><name>&b;</name></a>",
+    ] {
+        let heard = hear(body);
+        assert_eq!(heard.outcome, Outcome::Broken, "{body}");
+        let why = heard.why.unwrap_or_default();
+        assert!(why.contains("entities of its own"), "{body}: {why}");
+    }
+    let heard = hear("<a><name>Gate &amp; yard &#8470;1</name></a>");
+    assert_eq!(heard.tree.as_json()["name"], "Gate & yard \u{2116}1");
 }
 
 #[test]
