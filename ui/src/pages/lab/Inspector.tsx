@@ -7,8 +7,8 @@
  * than offering an imaginary one.
  */
 
-import { Cable, Columns2, KeyRound, MousePointerClick, Pencil, Power, Table2, Terminal, Trash, Unplug } from 'lucide-react';
-import type { LabView, ModelInfo, NodeView } from '@/api/types/lab';
+import { Cable, Columns2, Hammer, KeyRound, MousePointerClick, Pencil, Power, Table2, Terminal, Trash, Unplug, Wrench } from 'lucide-react';
+import type { FaultRow, LabView, ModelInfo, NodeView } from '@/api/types/lab';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
@@ -16,6 +16,7 @@ import { Icon } from '@/design/Icon';
 import { StatusDot } from '@/design/StatusDot';
 import { formatRate } from '@/lib/format';
 import type { Selection } from './Canvas';
+import { faultsAt, type FaultTarget } from './faults';
 import styles from './Inspector.module.css';
 import {
   interfaceState,
@@ -47,6 +48,11 @@ export interface InspectorProps {
   onCompare: (node: NodeView) => void;
   onCableFrom: (node: NodeView) => void;
   onRemoveLink: (id: number) => void;
+  faults: readonly FaultRow[];
+  onBreak: (target: FaultTarget) => void;
+  onRepair: (fault: FaultRow) => void;
+  /** A fault is being repaired: one at a time. */
+  repairing: boolean;
   busy: boolean;
   /** The node whose console is being opened, if any: opening one starts a stopped lab. */
   opening: string | null;
@@ -89,6 +95,32 @@ export function Inspector(props: InspectorProps) {
   );
 }
 
+/** What is broken here on purpose, each with its repair. */
+function Broken({ faults, onRepair, repairing }: Pick<InspectorProps, 'faults' | 'onRepair' | 'repairing'>) {
+  if (faults.length === 0) return null;
+  return (
+    <div className={styles.broken} role="group" aria-label="Broken on purpose">
+      <b>Broken on purpose</b>
+      <ul>
+        {faults.map((row) => (
+          <li key={row.id}>
+            <span>{row.what}</span>
+            <Button
+              size="sm"
+              icon={Wrench}
+              aria-label={`Repair ${row.at}, ${row.what}`}
+              disabled={repairing}
+              onClick={() => onRepair(row)}
+            >
+              Repair
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function NodePanel({
   lab,
   models,
@@ -101,8 +133,13 @@ function NodePanel({
   onTables,
   onCompare,
   onCableFrom,
+  faults,
+  onBreak,
+  onRepair,
+  repairing,
   busy,
 }: InspectorProps & { node: NodeView }) {
+  const here: FaultTarget = { kind: 'node', id: node.id };
   const index = nodeIndex(lab.snapshot.nodes);
   const address = nodeAddress(node);
   const ports = portsOf(lab, node.name);
@@ -138,6 +175,8 @@ function NodePanel({
         )}
         {!hasConsole && <Badge tone="idle">No command line</Badge>}
       </div>
+
+      <Broken faults={faultsAt(faults, here)} onRepair={onRepair} repairing={repairing} />
 
       <dl className={styles.facts}>
         <dt>Hostname</dt>
@@ -218,6 +257,9 @@ function NodePanel({
         <Button size="sm" icon={Pencil} disabled={busy} onClick={() => onRename(node)}>
           Rename
         </Button>
+        <Button size="sm" icon={Hammer} disabled={!lab.running} onClick={() => onBreak(here)}>
+          Break…
+        </Button>
         <Button size="sm" variant="danger" icon={Trash} disabled={busy} onClick={() => onDelete(node)}>
           Delete
         </Button>
@@ -263,8 +305,13 @@ function LinkPanel({
   lab,
   link,
   onRemoveLink,
+  faults,
+  onBreak,
+  onRepair,
+  repairing,
   busy,
 }: InspectorProps & { link: ReturnType<typeof withLights> }) {
+  const here: FaultTarget = { kind: 'link', id: link.id };
   const index = nodeIndex(lab.snapshot.nodes);
   const a = index.get(link.a);
   const b = index.get(link.b);
@@ -291,6 +338,8 @@ function LinkPanel({
         )}
       </div>
 
+      <Broken faults={faultsAt(faults, here)} onRepair={onRepair} repairing={repairing} />
+
       <dl className={styles.facts}>
         <dt>{a?.name ?? 'End A'}</dt>
         <dd className={styles.light}>
@@ -309,6 +358,9 @@ function LinkPanel({
       </dl>
 
       <div className={styles.actions}>
+        <Button size="sm" icon={Hammer} disabled={!lab.running} onClick={() => onBreak(here)}>
+          Break…
+        </Button>
         <Button size="sm" variant="danger" icon={Unplug} disabled={busy} onClick={() => onRemoveLink(link.id)}>
           Remove cable
         </Button>

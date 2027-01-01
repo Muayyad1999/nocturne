@@ -195,3 +195,32 @@
 .copy button {
   margin-top: 6px;
 }
+
+.broken {
+  padding: 8px 10px;
+  color: var(--text-1);
+  font-size: 11px;
+  background: var(--warn-soft);
+  border-radius: 6px;
+}
+
+.broken ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.broken li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.broken li span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

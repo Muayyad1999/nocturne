@@ -61,6 +61,32 @@
   min-height: 0;
 }
 
+/* Following packets needs a line of text beside the canvas, and not a card. */
+.workbench[data-mode='packets'] .inspector {
+  width: clamp(320px, 31cqw, 440px);
+}
+
+/* Leaving the packets turns the recording off a moment later: said at once,
+   this would flash each time. */
+.recorded {
+  color: var(--text-2);
+  animation: appear 0s 1s backwards;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
+.broken svg {
+  color: var(--warn);
+}
+
+.number {
+  font-variant-numeric: tabular-nums;
+}
+
 .dock {
   flex: none;
   min-height: 0;
@@ -120,6 +146,10 @@
   .inspector {
     width: 230px;
   }
+
+  .workbench[data-mode='packets'] .inspector {
+    width: 300px;
+  }
 }
 
 /*
@@ -143,5 +173,28 @@
 
   .tip {
     display: none;
+  }
+
+  /* While packets are followed: the form, the canvas, and under it the list
+     with the whole width. All of it scrolls, for it is more than a screen. */
+  .workbench[data-mode='packets'] {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    overflow-y: auto;
+  }
+
+  .workbench[data-mode='packets'] > * {
+    flex: none;
+    width: 100%;
+    height: auto;
+  }
+
+  .workbench[data-mode='packets'] .canvasArea {
+    height: 240px;
+  }
+
+  .workbench[data-mode='packets'] .inspector {
+    width: 100%;
+    height: 620px;
   }
 }
