@@ -820,7 +820,7 @@ async fn an_agent_that_stumbles_over_the_table_of_vlans_is_read_as_any_other_is(
     let well_mannered = read().await;
     let interfaces = &well_mannered[2].1;
     assert_eq!(
-        (&interfaces[1]["mode"], &interfaces[1]["access_vlan"]),
+        (&interfaces[1]["mode"], &interfaces[1]["vlan"]),
         (&json!("access"), &json!(30)),
         "there are VLANs to lose: {interfaces}"
     );
@@ -865,7 +865,7 @@ async fn a_table_an_agent_says_nothing_to_costs_its_own_kind_and_no_other() {
     let outcome = setup.collect(json!([])).await;
     assert_eq!(
         outcome["collected"],
-        json!(["facts", "interfaces", "arp", "mac_table"]),
+        json!(["facts", "interfaces", "mac_table", "arp"]),
         "{outcome}"
     );
     let failures = setup.failures().await;

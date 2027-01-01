@@ -22,15 +22,17 @@ const at = (device: string, over: Partial<Location> = {}): Location => ({
   ...over,
 });
 
-function shown(located: Located): string {
+function shown(answer: Pick<Located, 'locations' | 'best' | 'how'>): string {
   act(() =>
     root.render(
       <HostPanel
         query="3c:ef:8c:10:20:07"
-        located={located}
+        located={{ network: null, also_in: [], ...answer }}
         pending={false}
         error={null}
+        nodes={[]}
         onSelectDevice={() => undefined}
+        onLook={() => undefined}
       />,
     ),
   );

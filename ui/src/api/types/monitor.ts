@@ -933,7 +933,8 @@ export interface MonitorSettings {
   tables_slow_interval_s: number;
   /**
    * Whether that includes the tables a device's command line is read for,
-   * where it has a login (every `cli_interval_s`).
+   * where it has a login (every `cli_interval_s`). Off by default: it signs
+   * in to each device every five minutes.
    */
   tables_over_cli: boolean;
 }

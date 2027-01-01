@@ -26,6 +26,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type {
+  CollectAbsence,
   CollectFailure,
   ConnectionTest,
   CountResult,
@@ -60,6 +61,7 @@ import { TimeAgo } from '@/design/TimeAgo';
 import { toast } from '@/design/Toast';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { EMPTY, formatBytes, formatCount, formatDuration, formatPercent } from '@/lib/format';
+import { Absent, useAbsences } from './Absent';
 import { CollectBanner } from './CollectBanner';
 import { KindTable } from './collected';
 import {
@@ -78,7 +80,7 @@ import { InterfaceDrawer } from './InterfaceDrawer';
 import { oneReason, ReadTrouble, useFailures } from './ReadTrouble';
 import { TestResult, TestResultPending } from './TestResult';
 import { useHasMethod } from '@/api/hooks';
-import { lackingIn, useBackup, useCollect } from './useCollect';
+import { useBackup, useCollect } from './useCollect';
 import styles from './DeviceDetail.module.css';
 
 const { label: areaLabel, path: areaPath } = destination('devices');
@@ -120,6 +122,7 @@ export default function DeviceDetail({ id }: { id: string }) {
   });
 
   const failures = useFailures(id);
+  const absences = useAbsences(id);
 
   const collect = useCollect();
   const backup = useBackup();
@@ -273,6 +276,11 @@ export default function DeviceDetail({ id }: { id: string }) {
     { label: 'Operating system', value: facts?.os || null },
     { label: 'Version', value: facts?.os_version || null, mono: true },
     { label: 'Serial number', value: facts?.serial || null, mono: true },
+    // Where a switch has no number that anybody could look a warranty up by,
+    // this is what is printed on it.
+    ...(facts?.extra?.base_mac
+      ? [{ label: 'Address of the box', value: facts.extra.base_mac, mono: true }]
+      : []),
     {
       label: 'Uptime',
       value: facts?.uptime_s == null ? null : formatDuration(facts.uptime_s * 1000),
@@ -419,6 +427,7 @@ export default function DeviceDetail({ id }: { id: string }) {
                 <NeverCollected
                   kind="facts"
                   failure={failureOf('facts')}
+                  absence={absences.get('facts')}
                   collectable={collectable.has('facts')}
                   knownType={knownType}
                   onCollect={() => collect.start([data.id], ['facts'])}
@@ -431,6 +440,7 @@ export default function DeviceDetail({ id }: { id: string }) {
                 deviceId={data.id}
                 kind="neighbors"
                 failure={failureOf('neighbors')}
+                absence={absences.get('neighbors')}
                 collectable={collectable.has('neighbors')}
                 knownType={knownType}
                 onCollect={() => collect.start([data.id], ['neighbors'])}
@@ -446,6 +456,7 @@ export default function DeviceDetail({ id }: { id: string }) {
             deviceId={data.id}
             kind="interfaces"
             failure={failureOf('interfaces')}
+            absence={absences.get('interfaces')}
             collectable={collectable.has('interfaces')}
             knownType={knownType}
             onCollect={() => collect.start([data.id], ['interfaces'])}
@@ -497,7 +508,7 @@ export default function DeviceDetail({ id }: { id: string }) {
                 kind={kind}
                 status={collected.get(kind)}
                 failure={failureOf(kind)}
-                lacking={lackingIn(collect.job, data.id, kind)}
+                absence={absences.get(kind)}
                 collectable={collectable.has(kind)}
                 knownType={knownType}
                 busy={collect.running}
@@ -530,6 +541,7 @@ export default function DeviceDetail({ id }: { id: string }) {
             deviceId={data.id}
             kind={openKind}
             failure={failureOf(openKind)}
+            absence={absences.get(openKind)}
             collectable={collectable.has(openKind)}
             knownType={knownType}
             onCollect={() => collect.start([data.id], [openKind])}
@@ -566,6 +578,8 @@ interface MissingProps {
   size?: 'page' | 'compact';
   /** The last attempt to read it, when that failed. */
   failure?: CollectFailure;
+  /** That the device was asked for it and has none. */
+  absence?: CollectAbsence;
   /** The device's type defines steps for this kind. */
   collectable: boolean;
   /** The device's type is known at all. */
@@ -574,12 +588,14 @@ interface MissingProps {
 }
 
 /**
- * Why there is nothing here: never collected, or a device type that has no
- * way to read this at all. The two are different and the user is told which.
+ * Why there is nothing here: never collected, a device that was asked and has
+ * none, or a device type that has no way to read this at all. The three are
+ * different and the user is told which.
  */
 function NeverCollected({
   kind,
   failure,
+  absence,
   collectable,
   knownType,
   onCollect,
@@ -605,6 +621,23 @@ function NeverCollected({
           </Button>
         )}
       </div>
+    );
+  }
+  if (absence) {
+    return (
+      <EmptyState
+        size={size}
+        icon={Database}
+        title={`The device has no ${KIND_LABEL[kind].toLowerCase()} to give`}
+        description={<Absent absence={absence} />}
+        action={
+          onCollect && (
+            <Button size="sm" icon={RefreshCw} onClick={onCollect}>
+              Ask again
+            </Button>
+          )
+        }
+      />
     );
   }
   return (
@@ -635,6 +668,7 @@ function CollectedKind({
   deviceId,
   kind,
   failure,
+  absence,
   collectable,
   knownType,
   onCollect,
@@ -663,6 +697,7 @@ function CollectedKind({
       <NeverCollected
         kind={kind}
         failure={failure}
+        absence={absence}
         size={fill ? 'page' : 'compact'}
         collectable={collectable}
         knownType={knownType}
@@ -716,7 +751,7 @@ function KindCard({
   kind,
   status,
   failure,
-  lacking,
+  absence,
   collectable,
   knownType,
   busy,
@@ -726,8 +761,8 @@ function KindCard({
   kind: Kind;
   status: KindStatus | undefined;
   failure: CollectFailure | undefined;
-  /** What the device said when it was asked just now and has no such thing. */
-  lacking: string | undefined;
+  /** What the device said when it was asked and has no such thing. */
+  absence: CollectAbsence | undefined;
   collectable: boolean;
   knownType: boolean;
   busy: boolean;
@@ -755,13 +790,11 @@ function KindCard({
         </p>
       ) : unsupported ? (
         <p className={styles.kindText}>It cannot be read from this device.</p>
+      ) : absence && !failure ? (
+        <Absent absence={absence} />
       ) : (
         <p className={styles.kindText}>
-          {failure
-            ? KIND_DESCRIPTION[kind]
-            : lacking
-              ? `The device was asked, and has none to give: ${lacking}.`
-              : `Never collected. ${KIND_DESCRIPTION[kind]}`}
+          {failure ? KIND_DESCRIPTION[kind] : `Never collected. ${KIND_DESCRIPTION[kind]}`}
         </p>
       )}
       <ReadTrouble failure={failure} missing={status?.missing} />
@@ -879,6 +912,7 @@ function Gauge({
 function NeighboursPanel({
   deviceId,
   failure,
+  absence,
   collectable,
   knownType,
   onCollect,
@@ -908,6 +942,7 @@ function NeighboursPanel({
           <NeverCollected
             kind="neighbors"
             failure={failure}
+            absence={absence}
             collectable={collectable}
             knownType={knownType}
             onCollect={onCollect}

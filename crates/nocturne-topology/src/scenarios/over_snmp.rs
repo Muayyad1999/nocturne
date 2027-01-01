@@ -662,6 +662,59 @@ async fn a_switch_read_by_line_and_one_read_over_snmp_share_one_cable_with_two_n
     }
 }
 
+/// Two switches built on one kit, which nobody has given a name: what tells
+/// them apart is the address of each box. They say it in LLDP and where a
+/// serial number belongs, and it is on none of their ports.
+#[tokio::test]
+async fn switches_of_one_name_are_told_apart_by_the_address_of_the_box() {
+    let app = app();
+    let network = Network::of(&app);
+    let boxes = [
+        ("SW-HALL", "10.0.0.11", "02:00:00:00:11:00", 3),
+        ("SW-YARD", "10.0.0.12", "02:00:00:00:12:00", 4),
+    ];
+    let mut core = switch("SW-CORE", 100);
+    let mut hosts = Vec::new();
+    let mut ids = Vec::new();
+    for (name, address, mac, port) in boxes {
+        let mut mib = switch("switch", 0);
+        let serial = format!("System MAC: {}", mac.replace(':', "-"));
+        mib.part(1, 3, 0, ["switch", "", &serial]);
+        hosts.push(network.host(address, &mib).await);
+        ids.push(snmp::device(&app, name, address, json!({})).await);
+        core.neighbour(
+            &[0, port, 1],
+            &Announces {
+                mac,
+                name: "switch",
+                port: "port8",
+                capabilities: BRIDGE,
+                ..Announces::default()
+            },
+        );
+    }
+    hosts.push(network.host("10.0.0.1", &core).await);
+    ids.push(snmp::device(&app, "SW-CORE", "10.0.0.1", json!({})).await);
+    for id in &ids {
+        let outcome = snmp::collect(&app, id, json!(["facts", "interfaces", "neighbors"])).await;
+        assert_eq!(outcome["error"], Value::Null, "{outcome}");
+    }
+    let drawn = graph(&app, json!({})).await;
+    let mut ends: Vec<(String, String)> = cables(&drawn)
+        .into_iter()
+        .map(|(one, other, _)| (one, other))
+        .collect();
+    ends.sort();
+    let expected = [("port3", "SW-HALL port8"), ("port4", "SW-YARD port8")]
+        .map(|(port, other)| (format!("SW-CORE {port}"), other.to_string()));
+    assert_eq!(ends, expected, "{drawn}");
+    let strangers = drawn["nodes"].as_array().unwrap().iter();
+    assert_eq!(
+        strangers.filter(|node| node["unmanaged"] == true).count(),
+        0
+    );
+}
+
 /// Every camera of one make calls itself `IPC`.
 #[tokio::test]
 async fn cameras_of_one_name_are_as_many_as_their_boxes_and_drawn_once_each() {

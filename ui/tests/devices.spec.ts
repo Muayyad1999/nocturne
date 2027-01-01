@@ -453,7 +453,12 @@ test.describe('one device', () => {
       await expect(card('Facts')).toContainText('Not everything is here.');
       await expect(card('Facts')).toContainText('which model the device is');
       // And a table it does not serve is none that nobody ever asked for.
-      await expect(card('Powered ports')).toContainText('The device was asked, and has none');
+      const none = /The device was asked .* over SNMP, and has none to give: the agent says of no port/;
+      await expect(card('Powered ports')).toContainText(none);
+      await page.reload();
+      await pageLoaded(page);
+      await page.getByRole('tab', { name: 'Data' }).click();
+      await expect(card('Powered ports'), 'after the page was left').toContainText(none);
       await expect(card('Interfaces')).toContainText('4 rows');
 
       // Somebody changes the community on the switch: silence, as from a real

@@ -78,19 +78,6 @@ export function describeOutcome(job: Job): { title: string; detail?: string; fai
 }
 
 /**
- * Why a device that was asked for a kind has none, from the collection that
- * asked. It is not a failure, so nothing else keeps it.
- */
-export function lackingIn(job: Job | undefined, deviceId: string, kind: Kind): string | undefined {
-  const result = job?.result as CollectRunResult | undefined;
-  const device = result?.devices.find((row) => row.device_id === deviceId);
-  const said = device?.problems
-    .filter((problem) => problem.kind === kind && problem.code === 'unsupported')
-    .map((problem) => problem.message.replace(/\.$/, ''));
-  return said?.length ? said.join('; ') : undefined;
-}
-
-/**
  * Starts collections and watches the job it gets back. The job is refetched
  * on `jobs.changed`, so progress is live without polling.
  */

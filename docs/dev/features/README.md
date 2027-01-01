@@ -105,12 +105,15 @@ collect::latest(app, device_id, Kind) -> AppResult<Option<Stored{device_id, kind
 collect::failures(app, device_id?, Kind?) -> AppResult<Vec<Failure{device_id, kind, source, at, since, attempts, message, last_good_at?}>>
                                                                    // the kinds whose last read failed. A failed read never replaces what is stored. Over once the kind
                                                                    // is read, or the same way says that the device has no such thing, or SNMP is switched off for it
+collect::absences(app, device_id?, Kind?) -> AppResult<Vec<Absence{device_id, kind, source, at, message, over_cli}>>
+                                                                   // what devices were asked for and do not have: no failure and no empty table. Over once the kind is
+                                                                   // read. `over_cli`: the agent has none, the device's type reads it over the command line, and there is a login
 collect::unverified(app, device_id, Kind) -> AppResult<bool>       // the same, of the device's profile, for a device with nothing stored yet
 collect::previous(app, device_id, Kind)                            // the generation before `latest` — for "what changed since last time"
 collect::latest_all(app, Kind) -> AppResult<Vec<Stored>>;  stored.typed::<T>() -> Vec<T>            // T = nocturne_drivers::model::{Interface, Neighbor, …}
 collect::store(app, device_id, Kind, rows, source) / store_many(..) // for feeders other than the CLI (SNMP, the lab); tests use it to hand-build data
 RPC: collect.get {id, kind, previous?} -> Stored | null / collect.status {id} -> [{kind, collected_at, source, rows, unverified?: true, missing?: [text]}] / collect.run {device_ids, kinds?} -> {job_id}
-     collect.failures {id?, kind?} -> [Failure];  events collect.updated {device_id, kinds, at, source} and collect.failed {device_id, kinds, at, source}
+     collect.failures {id?, kind?} -> [Failure] / collect.absent {id?, kind?} -> [Absence];  events collect.updated, collect.failed and collect.absent (when that is news), each {device_id, kinds, at, source}
      // The tables of devices with an SNMP agent are read round after round by the monitor (monitor.md, "The tables"); everything else is read when somebody asks.
 
 // settings.rs

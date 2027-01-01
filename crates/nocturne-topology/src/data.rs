@@ -516,6 +516,16 @@ impl Index {
             {
                 index.name(hostname, &device.id);
             }
+            // What a switch announces as its chassis is often the address of
+            // the box, which is on none of its interfaces.
+            if let Some(mac) = facts
+                .get(&device.id)
+                .and_then(|aged| aged.rows.first())
+                .and_then(|facts| facts.extra.get("base_mac"))
+                .and_then(|mac| bare_mac(mac))
+            {
+                index.by_mac.entry(mac).or_default().add(&device.id);
+            }
             if let Some(aged) = interfaces.get(&device.id) {
                 for interface in &aged.rows {
                     for cidr in interface.ipv4.iter().chain(interface.ipv6.iter()) {
@@ -564,10 +574,7 @@ impl Index {
             if let Some(device_id) = claim.one() {
                 return Matched::Device {
                     device_id: device_id.to_string(),
-                    how: format!(
-                        "chassis MAC {} is an interface of this device",
-                        pretty(&mac)
-                    ),
+                    how: format!("chassis MAC {} is an address of this device", pretty(&mac)),
                 };
             }
             return Matched::Ambiguous {

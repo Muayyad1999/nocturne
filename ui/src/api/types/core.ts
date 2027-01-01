@@ -709,6 +709,25 @@ export interface CollectFailure {
 
 /** `collect.failures` {@link CollectFailuresParams} → {@link CollectFailure}[] */
 
+/**
+ * A kind the device was asked for and does not have: neither a failure nor an
+ * empty table. Kept until the kind is read after all.
+ */
+export interface CollectAbsence {
+  device_id: string;
+  kind: Kind;
+  /** Who said so: `cli`, `snmp` or `lab`. */
+  source: string;
+  /** When it was last asked. */
+  at: number;
+  /** What exactly it does not have. */
+  message: string;
+  /** The agent has none, and the command line might: the device's type reads it there, and there is a login. */
+  over_cli: boolean;
+}
+
+/** `collect.absent` {@link CollectFailuresParams} → {@link CollectAbsence}[] */
+
 export interface CollectRunParams {
   device_ids?: string[];
   /** Convenience for a single device. */
@@ -783,6 +802,14 @@ export interface CollectUpdatedEvent {
  * every kind it failed for. {@link CollectFailure} has the reasons.
  */
 export interface CollectFailedEvent {
+  device_id: string;
+  kinds: Kind[];
+  at: number;
+  source: string;
+}
+
+/** Payload of the `collect.absent` event: kinds a device says it does not have, when that is news. */
+export interface CollectAbsentEvent {
   device_id: string;
   kinds: Kind[];
   at: number;
@@ -1421,6 +1448,7 @@ export interface SettingsChangedEvent {
  * | `devices.state` | {@link DeviceState} |
  * | `collect.updated` | {@link CollectUpdatedEvent} |
  * | `collect.failed` | {@link CollectFailedEvent} |
+ * | `collect.absent` | {@link CollectAbsentEvent} |
  * | `credentials.changed` | {@link CredentialsChangedEvent} |
  * | `profiles.changed` | {@link ProfilesChangedEvent} |
  * | `settings.changed` | {@link SettingsChangedEvent} |

@@ -260,8 +260,25 @@ Rules they share:
   short is a failed read with its reason, and what was stored before stays
   with its age. The number of routes is asked first: above 10,000 the table is
   not asked for.
+* **A table costs its own kind.** An agent that says nothing to one table and
+  still answers for its clock (`sysUpTime`) has failed at the kinds that need
+  it, and is asked for the others; where the table is beside the matter (the
+  VLANs of `interfaces`) the rows come without it and say so. After three such
+  tables in a row, or when the clock is not answered either, the agent is gone
+  and is asked for nothing more.
+* **Asked together, then one by one.** The columns of a table are asked for in
+  one request. An agent that does not answer that, has no room for the answer
+  or mixes up its bindings is asked for one column at a time, and what comes
+  back is taken by the object it names and not by its place. RouterOS (seen on
+  CHR 7.16.2 and 6.49.17) needs it: below `1.3.6.1.2.1.17.7.1.4` it puts
+  `…4.5.1.<column> = noSuchObject` in front of its answer about any column from
+  the fourth on, and does not answer a GETBULK at all that asks for such a
+  column beside an earlier one. `Agent::stumble_over` does the same, for tests.
 * **Three answers.** A table with nothing in it is a document without rows; an
   agent without the table is `unsupported`; a read that broke off is `failed`.
+  The second is kept with its reason and its time (`collect.absent`) until the
+  kind is read after all, with `over_cli` where the device's command line could
+  say it.
   Rows that could not be read into a document are counted in its `missing`,
   and a table in which none can be read is a failed read, not an empty one.
 * **By the names of today.** Every read takes the interface table with it and
@@ -277,6 +294,8 @@ Rules they share:
   and a maker's own numbering are each tied by themselves, and meet at the
   interface. Where names on the front and bridge ports disagree, or the names
   leave a choice and the bridge port is none of them, the port is left out.
+* **Ports up to 16,384.** A list of ports that goes on after that is read as far
+  as that, and the document says so.
 * **Connected is local and learned locally.** A route out of an interface that
   a person or a protocol put there keeps its own word without a next hop too.
 * **What is not said is empty.** net-snmp calls every route `local`, so a

@@ -65,9 +65,15 @@ an opened table and in the panels of the summary: the read that failed
 is), and the sentences of `missing`. The first is a warning. The second is a
 note, because most small switches have no list of parts and never will, and a
 page that always warns is not read. When every kind failed for one reason the
-summary gives it once. What a device was asked for and does not have is told
-from the job that asked (`lackingIn`): nothing stores it, so it is gone after
-the page is left.
+summary gives it once.
+
+`Absent` says what a device was asked for and does not have (`collect.absent`:
+when, over what, what exactly). Where only the SNMP agent has none and the
+device's command line can say it (`over_cli`), it says so and offers the one
+setting that has it read there without anybody asking
+(`monitoring.tables_over_cli`, off by default). It is offered here, because
+Settings has no page for monitoring yet; the question before it says what it
+costs, and that it goes for every device.
 
 ## Things the foundation might want to look at
 

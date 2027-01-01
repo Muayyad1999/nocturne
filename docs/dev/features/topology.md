@@ -146,7 +146,8 @@ Building rules:
   export. Two ports of one device that are written alike in the normal form
   (SONiC's `eth0` and `Ethernet0`) stay two.
 * **Who a neighbour is**: its chassis id first, when it is an address of one
-  device's own; then its name and address. Neighbours that nobody manages and
+  device's own, on an interface or of the box (`extra.base_mac` of its facts);
+  then its name and address. Neighbours that nobody manages and
   that share a name are as many as the boxes they say they are.
 * **One cable, two reports**: what a switch says its port is called counts
   only where its own list of interfaces has that name (many announce a number

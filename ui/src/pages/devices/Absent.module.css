@@ -1,0 +1,10 @@
+.absent {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  /* An agent's reason may hold an OID longer than the card is wide. */
+  overflow-wrap: anywhere;
+}

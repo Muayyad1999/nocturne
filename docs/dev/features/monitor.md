@@ -107,14 +107,24 @@ rather than lasting for the size of the step.)
   until it is back, and then at once. A kind the agent has failed to bring three
   times in a row is asked for at the slower pace until it works, or until
   there is reason to think that it does: the agent answers a poll again after
-  it did not, or somebody has changed a device or a credential or unlocked the
+  it left as many in a row unanswered as make a device down (`down_after`, two
+  at least; one that misses every other poll has not come back), or somebody has changed a device or a credential or unlocked the
   vault. Then the next round asks for everything. Nothing is read, and no
   device has failed, while the vault is locked; and a device that waits behind
   others for its turn is looked at again before it is read.
-  Where a device has a login and the profile reads the table over it, that
-  is the source, asked every `cli_interval_s` (not at all with
-  `tables_over_cli` off) — but not for the routing table, and not on a
-  platform nobody has named. A device that let nobody in is not logged in to
+  Nobody is logged in to for the tables unless somebody asks for it
+  (`tables_over_cli`, off by default): it signs in to each device every five
+  minutes, which stands in the devices' logs and in those of a RADIUS or
+  TACACS+ server. With it off the agent brings every kind it can, and what
+  somebody collected by hand over the command line stays until it has grown
+  old (a quarter of an hour, or three hours for what changes seldom). What the
+  agent has no table for and the command line could say is in
+  `collect.absent` with `over_cli`, and the device's page says so and offers
+  the setting. With it on, where a device has a login and the profile reads
+  the table over it, that is the source, asked every `cli_interval_s` — but
+  not for the routing table, and not on a platform nobody has named. (The QoS
+  read below is a login of its own, on the platforms whose profile has one,
+  and has nothing to do with this setting.) A device that let nobody in is not logged in to
   again before `tables_slow_interval_s` has passed, and a credential that
   three attempts in a row were turned away with is not tried on any device
   for as long: where one account opens every switch, a few wrong passwords
@@ -192,7 +202,7 @@ down_after: 2, cli_interval_s: 300, retention_days_raw: 7,
 retention_days_rollup: 365, ping_timeout_ms: 1000, checks_enabled: true,
 check_history_days: 90, cert_warn_days: 14, notify_for_lab: false,
 qos_interval_s: 300, qos_max_series: 256, tables_enabled: true,
-tables_interval_s: 300, tables_slow_interval_s: 3600, tables_over_cli: true}`. A
+tables_interval_s: 300, tables_slow_interval_s: 3600, tables_over_cli: false}`. A
 maintenance task calls `samples_maintain` hourly and prunes service-check
 history. `notify_for_lab` decides whether an alert about a lab device is
 announced at all (see Notifications). `qos_interval_s` (30 s to a day) and
