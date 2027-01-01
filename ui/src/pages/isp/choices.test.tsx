@@ -141,6 +141,7 @@ it('the button that names a year bills that year, and not the next one of the pl
     customer,
     subscriptions: [],
     invoices: [],
+    next_bill: [],
     billing: {
       today: '2027-01-01',
       unbilled: null,
@@ -288,6 +289,7 @@ it('a plan sold after its month was billed is drafted from the list that says so
     customer,
     subscriptions: [],
     invoices: [],
+    next_bill: [],
     billing: { today: '2027-01-01', unbilled: null, plans: [] },
   });
   await show(<RunDialog open onClose={() => undefined} onOpenInvoice={() => undefined} />);
@@ -330,6 +332,7 @@ it('an account that closes before new terms begin ends the plan they had, by its
       },
     ],
     invoices: [],
+    next_bill: [],
     billing: {
       today: '2027-01-01',
       unbilled: null,
