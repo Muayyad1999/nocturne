@@ -432,6 +432,42 @@ describe('local alerts in the shell', () => {
     expect(reads()).toBe(3);
   });
 
+  it('a screen that is not connected says that no alert can arrive, on the status bar at once and to a screen reader once it lasts', async () => {
+    const { useConnection } = await openPage('http', 'connecting');
+    const goes = (state: ConnectionState) => act(() => useConnection.setState({ state }));
+    const item = () => [...document.querySelectorAll('footer button')].map((found) => found.textContent);
+    const polite = () => document.querySelector('[aria-live="polite"]')?.textContent;
+    await click(document.body);
+    expect(item()).toEqual(['No alerts: not connected']);
+    // It never stood: a page that is only opening has nothing to say of losing it.
+    await pass(60_000);
+    expect(polite()).toBe('');
+    goes('online');
+    expect(item()).toEqual(['Sound on']);
+    await pass(60_000);
+
+    // A laptop closed and opened again.
+    goes('offline');
+    expect(item()).toEqual(['No alerts: not connected']);
+    await pass(25_000);
+    goes('online');
+    await pass(60_000);
+    expect([item(), polite()]).toEqual([['Sound on'], '']);
+
+    goes('offline');
+    await pass(31_000);
+    expect(polite()).toBe('No alerts: not connected');
+    await pass(60_000);
+    expect(polite()).toBe('');
+    goes('online');
+    expect(polite()).toBe('Connected again: alerts arrive');
+    expect(audio.frequencies()).toEqual([]);
+    // And so it is the next time.
+    goes('offline');
+    await pass(31_000);
+    expect(polite()).toBe('No alerts: not connected');
+  });
+
   it('a click on the notification of an alert brings the window forward and opens the alert', async () => {
     const shown: { title: string; tag?: string; onclick: (() => void) | null }[] = [];
     vi.stubGlobal('isSecureContext', true);

@@ -3,12 +3,15 @@
  * screen shows"): on the left, after the alert count. It is an ordinary
  * status item, a button: selecting it opens Settings → This screen — except
  * while it says "Sound waits for a click", when the click itself turns sound
- * on. It is hidden while this screen listens to no enabled channel.
+ * on. It is hidden while this screen listens to no enabled channel. While the
+ * event stream is closed no alert can arrive, whatever sound could do here, and
+ * that is what it says: "Sound on" would read as being covered.
  */
 
-import { Moon, Volume2, VolumeOff, VolumeX } from 'lucide-react';
+import { Moon, Unplug, Volume2, VolumeOff, VolumeX } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
+import { useConnection } from '@/api/connection';
 import { useStatusItem, type StatusItem } from '@/app/StatusBar/statusItems';
 import { formatTime } from '@/lib/time';
 import { listenedChannels } from './decide';
@@ -21,10 +24,14 @@ import type { SoundState, ThisScreenPrefs } from './types';
 export const SOUND_ITEM_ORDER = 31;
 export const SCREEN_SETTINGS_PATH = '/settings/screen';
 
+export const NOT_CONNECTED = 'No alerts: not connected';
+
 const hhmm = (at: number) => formatTime(at).slice(0, 5);
 
 export interface SoundItemInput {
   state: SoundState;
+  /** The event stream is open: alerts can arrive. */
+  connected: boolean;
   reason: WaitReason | null;
   prefs: Pick<ThisScreenPrefs, 'muted_until'>;
   /** The channels listened to that are in their quiet hours, and until when. */
@@ -32,11 +39,18 @@ export interface SoundItemInput {
 }
 
 /** The item's words, or null when it is hidden. */
-export function soundItem({ state, reason, prefs, quiet }: SoundItemInput): Omit<StatusItem, 'id' | 'onSelect'> | null {
+export function soundItem({ state, connected, reason, prefs, quiet }: SoundItemInput): Omit<StatusItem, 'id' | 'onSelect'> | null {
   const quietNames = quiet.map((entry) => entry.name).join(', ');
+  if (state === 'no_channel') return null;
+  if (!connected) {
+    return {
+      label: NOT_CONNECTED,
+      tone: 'warn',
+      icon: Unplug,
+      detail: 'This screen has no connection to Nocturne, so no new alert can be seen or heard here. It keeps trying, and shows what needs attention once it is back.',
+    };
+  }
   switch (state) {
-    case 'no_channel':
-      return null;
     case 'on':
       return {
         label: 'Sound on',
@@ -109,6 +123,7 @@ function useStateAtPress(state: SoundState): () => SoundState {
 export function useSoundStatusItem(): void {
   const state = useSoundState();
   const stateAtPress = useStateAtPress(state);
+  const connected = useConnection((connection) => connection.state === 'online');
   const gate = useGate();
   const [prefs] = useThisScreen();
   const desktop = useIsDesktop();
@@ -120,7 +135,7 @@ export function useSoundStatusItem(): void {
     const until = quietUntil(channel.screen.quiet, at);
     return until ? [{ name: channel.name, until: until.getTime() }] : [];
   });
-  const item = soundItem({ state, reason: gate.reason, prefs, quiet });
+  const item = soundItem({ state, connected, reason: gate.reason, prefs, quiet });
 
   useStatusItem(
     item
