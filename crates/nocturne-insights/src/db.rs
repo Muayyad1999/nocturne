@@ -1504,11 +1504,11 @@ mod tests {
             missing: [(found.id.clone(), since)].into(),
             ..Outcome::default()
         };
-        let seen = Outcome {
+        let seen = || Outcome {
             found: vec![found.clone()],
             ..Outcome::default()
         };
-        assert_eq!(scan(1_000, seen.clone()), None);
+        assert_eq!(scan(1_000, seen()), None);
         // However often the one reading is looked at: it is not a clean scan.
         for at in [2_000, 3_000, 4_000] {
             assert_eq!(scan(at, missing(1_900)), Some(1_900));
@@ -1519,7 +1519,7 @@ mod tests {
         };
         assert_eq!(scan(5_000, undecided), None, "there, and not to be judged");
         assert_eq!(scan(6_000, missing(5_900)), Some(5_900));
-        assert_eq!(scan(7_000, seen), None);
+        assert_eq!(scan(7_000, seen()), None);
     }
 
     /// An uplink that is still down when its dismissal runs out: nothing
