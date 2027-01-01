@@ -441,7 +441,7 @@ async fn raise(harness: &Harness, key: &str) -> Value {
     harness
         .rpc(
             "alerts.raise",
-            json!({"severity": "critical", "title": key, "dedup_key": key}),
+            json!({"severity": "high", "title": key, "dedup_key": key}),
         )
         .await
 }
