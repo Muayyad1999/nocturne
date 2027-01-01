@@ -595,6 +595,8 @@ collect:
     fn an_absent_answer_must_name_the_stacks_menu_word_and_sit_on_the_listing_step() {
         load(STACKS);
         let listing = "absent: ['^bad command name wireless\\b']";
+        // The word is the same word in capitals.
+        load(&with(listing, "absent: ['BAD COMMAND NAME WIRELESS']"));
         for (pattern, says) in [
             // RouterOS answers a mistyped sub-command with the same words.
             (
@@ -669,6 +671,17 @@ collect:
                 "  radio_peers:\n",
                 "  arp:\n    - {command: /interface wireless print, parser: kv, stack: wireless}\n  radio_peers:\n",
                 "collect.arp[0].stack: only a step of `radio` or `radio_peers` has a radio stack, and this one reads arp",
+            ),
+            // Nor would any of the others do what it says there.
+            (
+                "  radio_peers:\n",
+                "  arp:\n    - {command: /interface wireless print, parser: kv, absent: [wireless]}\n  radio_peers:\n",
+                "collect.arp[0].absent: only a step of `radio` or `radio_peers`",
+            ),
+            (
+                "  radio_peers:\n",
+                "  arp:\n    - {command: /interface wireless print, parser: kv, for: interface}\n  radio_peers:\n",
+                "collect.arp[0].for: only a step of `radio` or `radio_peers`",
             ),
         ] {
             let problems = refused(&with(old, new));
@@ -1135,6 +1148,11 @@ collect:
                 &format!("{NO_WIRELESS}\n0 R wlan1 5180\n"),
                 Some("0 R wlan1 5180"),
             ),
+            // It begins like an empty listing.
+            (
+                "Flags: X - disabled, R - running\nthe listing was cut short\n",
+                Some("the listing was cut short"),
+            ),
             ("Flags: X - disabled, R - running\n", None),
             (
                 "Flags: X - disabled, \nR - running\n17:20:06 echo: system,info device changed\n",
@@ -1464,6 +1482,16 @@ collect:
         assert_eq!(code, ProblemCode::Partial);
         assert!(
             message.contains(&format!("`{MONITOR}` printed nothing the step reads")),
+            "{message}"
+        );
+        // What could not be worked out was there, and is a problem by itself.
+        let broken = with("map: {state: status,", "map: {state: status + 1,");
+        let mut device = both_stacks().with(MONITOR, "status: running-ap\n");
+        let snapshot = collect(&broken, &mut device, &[Kind::Radio]).await;
+        let (code, message) = problem(&snapshot);
+        assert!(
+            code == ProblemCode::Partial
+                && message.starts_with("2 field values could not be computed"),
             "{message}"
         );
         // What `when` leaves out was read.
