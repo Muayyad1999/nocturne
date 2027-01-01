@@ -502,6 +502,28 @@ impl Names for View<'_> {
         Ports::Listed(all.into())
     }
 
+    fn port_written(&self, gear: &Ref, key: &str) -> Option<String> {
+        let plugged = self
+            .records
+            .cables(gear)
+            .iter()
+            .filter_map(|cable| self.cable(cable))
+            .flat_map(|cable| cable.ends().filter_map(|(_, _, end)| end.port()));
+        let mut alike = None;
+        for port in self.records.ports(gear).iter().chain(plugged) {
+            let Some(parts) = port.port_parts().filter(|parts| parts.gear == gear.id()) else {
+                continue;
+            };
+            if parts.key == key {
+                return Some(key.to_owned());
+            }
+            if parts.key.eq_ignore_ascii_case(key) {
+                alike = Some(parts.key.to_owned());
+            }
+        }
+        alike
+    }
+
     fn nearest(&self, text: &str, kinds: &[RefKind]) -> Vec<Known> {
         if !self.patience.is_left() {
             return Vec::new();

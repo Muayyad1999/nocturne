@@ -64,6 +64,10 @@ knows is refused by its number, not read without it.
   is stopped with it. Two that cannot both be true are looked at when the whole
   list is done, so two closets can exchange their names in one step, and the
   later of the two is the one that is blamed.
+* **Where nobody knows which ports a thing has**, a port is taken as it is typed
+  and that is said (`port_not_read`). What was written first stays: `Ether7`
+  leads to `ether7` once something is written there or plugged into it, and there
+  is one socket.
 * **A preview holds** while nobody changes a row it is about. If somebody did,
   the answer is `conflict` with `details.rows`: what, who, when. With something
   stopped it is `invalid`, and `details` is the preview.
@@ -86,8 +90,9 @@ the event `places.changed {step, refs, device_ids, place_ids, more}`, at most
 `places.undo` is a step of its own and can be taken back too. What somebody
 changed since, or what something hangs on by now, stays and is named, with the
 rest offered (`only: rest`). What it cannot bring back at all it says before:
-a code that was replaced, a text that was forgotten. The line of a step stays
-for ever, what its rows said for `keep_steps_days`.
+a code that was replaced, a text that was forgotten, and the code it takes away
+again with the step that set it. The line of a step stays for ever, what its rows
+said for `keep_steps_days`.
 
 `places.history` is asked by thing, by place (with everything in it), by person,
 by kind and by time; with `step` it says what each row was before and after.
@@ -95,8 +100,10 @@ by kind and by time; with `step` it says what each row was before and after.
 `places.forget` takes a name, a note, who sits somewhere or an own field out of
 the record **and out of every step of the history**, for good; "removed on 25
 Dec 2026" stands there instead. The audit trail is never rewritten: where the
-text still stands is in the answer (`kept_in`). The database does not scrub the
-pages it frees, so a file that is copied away at once can still hold the bytes.
+text still stands is in the answer (`kept_in`). A place's name also goes from the
+Sites that were filled with it, in the history and in the inventory. The database
+does not scrub the pages it frees, so a file that is copied away at once can
+still hold the bytes.
 
 ### Forty switches
 
@@ -167,7 +174,8 @@ which is written down with who, what and which, and says to hide it after 30
 seconds. A place also answers with those of the places above it, and says whose
 they are. Two that have the same name are asked about when their places are
 merged. What is replaced or taken away is gone for good; whatever is removed
-takes its own along, a device that is deleted from the inventory too. Logins
+takes its own along, a device that is deleted from the inventory too. What is
+sent wrongly is refused without being repeated, for a refusal is logged. Logins
 Nocturne itself uses are not among them.
 
 ## Methods
@@ -199,6 +207,10 @@ what is registered with what is marked), and what is about people (contacts, who
 sits where, own fields of kind *person*) is taken out of an answer in one place,
 which says so (`left_out`).
 
+Every write is a line in the audit trail, with one exception: `places.mine` is
+what somebody has on their own screen, their stars, views and columns. It changes
+nothing anybody else sees and nothing of the record.
+
 The assistant reaches none of them: all fifteen are on the never-reachable list
 (`nocturne-assistant/src/tools/boundary.rs`). Those that only read move to the
 allowed list together with the tool that looks places up.
@@ -216,7 +228,9 @@ each takes) and `keep_steps_days`; the others wait for their delivery.
 `places_number`, `places_run` and `places_seen_device`, `_port`, `_story`, `_day`:
 one step of `SCHEMA` in the core's `store.rs`. A record keeps the fields a
 version does not know. A row that cannot be read is left out of every answer,
-named in `places.list`, and never overwritten.
+named in `places.list`, and never overwritten. It has its name, its device and
+its sockets all the same: who wants one of them is told so (`unreadable`), in the
+preview already. What stands in a place that cannot be read can be changed.
 
 ## Limits and times
 

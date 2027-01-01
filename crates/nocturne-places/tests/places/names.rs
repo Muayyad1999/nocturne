@@ -146,3 +146,95 @@ async fn a_name_that_leads_nowhere_offers_what_is_nearly_like_it() {
         None
     );
 }
+
+/// The core's own `not_found` puts "was not found" behind the name of a thing.
+/// Behind a whole sentence it reads as if two people spoke at once.
+#[tokio::test]
+async fn what_is_not_there_is_said_in_one_sentence() {
+    let world = World::new();
+    world.campus().await;
+    for (method, params, said) in [
+        (
+            "places.secret.show",
+            json!({"ref": "Building B"}),
+            "Building B has nothing called “Door code”",
+        ),
+        ("places.history", json!({"step": 77}), "There is no step 77"),
+        ("places.undo", json!({"step": 77}), "There is no step 77"),
+    ] {
+        let err = world.refused(method, params).await;
+        assert_eq!((err.code, err.message.as_str()), ("not_found", said));
+    }
+    let err = world.refused("places.get", json!({"ref": "Nowhere"})).await;
+    assert_eq!(err.code, "not_found");
+    assert!(!err.message.ends_with("was not found"), "{err}");
+}
+
+#[tokio::test]
+async fn a_code_belongs_to_one_record_for_ever() {
+    let world = World::new();
+    world.campus().await;
+    world
+        .write(json!([
+            {"op": "place.save", "ref": "Building C", "code": "N-0001"},
+            {"op": "place.save", "ref": "Closet 2A", "code": "N-0002"},
+        ]))
+        .await;
+    let onto_rack = json!([{"op": "place.save", "ref": "Rack 1", "code": "n-0001"}]);
+    let shown = world.preview(onto_rack).await;
+    let (_, code, said) = problems(&shown, 0).remove(0);
+    assert_eq!(code, "code_taken");
+    assert_eq!(said, "The code n-0001 is that of Building C.");
+
+    // Two stickers that were put on the wrong doors are exchanged in one step.
+    world
+        .write(json!([
+            {"op": "place.save", "ref": "Building C", "code": "N-0002"},
+            {"op": "place.save", "ref": "Closet 2A", "code": "N-0001"},
+        ]))
+        .await;
+    assert_eq!(world.get("N-0001").await["name"], "Closet 2A");
+    assert_eq!(world.get("N-0002").await["name"], "Building C");
+
+    // What has gone keeps its code: the sticker may still be on the door.
+    world
+        .write(json!([{"op": "place.remove", "ref": "Building C"}]))
+        .await;
+    let onto_rack = json!([{"op": "place.save", "ref": "Rack 1", "code": "N-0002"}]);
+    let shown = world.preview(onto_rack).await;
+    assert_eq!(problems(&shown, 0)[0].1, "code_retired", "{shown}");
+}
+
+/// Written down before it could be read, and read later: one thing, with the
+/// place it had, found by either name.
+#[tokio::test]
+async fn a_thing_that_turns_out_to_be_a_device_is_found_by_both_names() {
+    let world = World::new();
+    world.campus().await;
+    let made = world
+        .one(json!({"op": "gear.save", "name": "ATTIC-B", "kind": "switch", "place": "Closet 2A"}))
+        .await;
+    let id = world.device("SW-C-01").await;
+    world
+        .write(json!([{"op": "gear.save", "ref": "ATTIC-B", "device_id": "SW-C-01"}]))
+        .await;
+    for name in ["ATTIC-B", "SW-C-01", &format!("gear:dev:{id}")] {
+        let page = world.get(name).await;
+        assert_eq!(page["ref"], json!(made), "{name}");
+        assert_eq!(page["name"], "SW-C-01", "as the inventory calls it");
+    }
+    assert_eq!(world.path("SW-C-01").await, "Building B / Closet 2A");
+    // One thing, and it is counted once.
+    let list = world.ask("places.list", json!({})).await;
+    assert_eq!(list["places"][0]["devices"], 1);
+    assert_eq!(list["without_place"], 0);
+
+    // And no second one can be it.
+    world
+        .one(json!({"op": "gear.save", "name": "ATTIC-C", "kind": "switch", "place": "Closet 2A"}))
+        .await;
+    let shown = world
+        .preview(json!([{"op": "gear.save", "ref": "ATTIC-C", "device_id": "SW-C-01"}]))
+        .await;
+    assert_eq!(problems(&shown, 0)[0].1, "device_taken", "{shown}");
+}

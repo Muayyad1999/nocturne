@@ -1,5 +1,5 @@
 //! Long-running commands as node-level processes: ping, traceroute, TCP
-//! connection attempts and DNS lookups.
+//! connection attempts, DNS lookups and a radio's scan.
 //!
 //! A process is driven purely by simulation events (replies and timers), so its
 //! timing does not depend on how the host slices `advance` calls. Consoles and
@@ -9,12 +9,14 @@ use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
 use crate::api::{SimTime, TraceId};
+use crate::ifname::IfId;
 use crate::sim::frame::{
     DnsMsg, Flow, Icmp, L4, Meta, PORT_DNS, PORT_TRACEROUTE, Packet, TcpFlags, UdpApp, Unreach,
 };
 use crate::sim::fx::{Fx, Timer};
 use crate::sim::ip::Sent;
 use crate::sim::node::Node;
+use crate::sim::scan::Scan;
 use crate::util::mac::Mac;
 
 /// Output conventions of the shell that started the process.
@@ -121,6 +123,7 @@ enum Kind {
     Connect(Connect),
     Traceroute(Traceroute),
     Lookup(Lookup),
+    Scan(Scan),
 }
 
 #[derive(Clone, Debug)]
@@ -139,6 +142,14 @@ pub(crate) struct Proc {
 impl Proc {
     pub(crate) fn trace(&self) -> Option<TraceId> {
         self.trace
+    }
+
+    /// The scan this is, while it is under way.
+    fn scan(&self) -> Option<&Scan> {
+        match &self.kind {
+            Kind::Scan(scan) if !self.done => Some(scan),
+            _ => None,
+        }
     }
 }
 
@@ -160,24 +171,11 @@ impl Procs {
     pub(crate) fn remove(&mut self, id: u32) {
         self.list.remove(&id);
     }
-}
 
-/// Milliseconds as IOS prints them: never less than 1.
-fn ios_ms(micros: u64) -> u64 {
-    micros.div_ceil(1000).max(1)
-}
-
-const SYN_RETRY_MICROS: u64 = 1_000_000;
-const SYN_ATTEMPTS: u32 = 4;
-const WINDOWS_PING_GAP_MICROS: u64 = 1_000_000;
-const TRACEROUTE_TIMEOUT_MICROS: u64 = 1_000_000;
-const DNS_TIMEOUT_MICROS: u64 = 1_000_000;
-
-impl Node {
     fn spawn(&mut self, kind: Kind, trace: Option<TraceId>) -> u32 {
-        self.procs.next_id += 1;
-        let id = self.procs.next_id;
-        self.procs.list.insert(
+        self.next_id += 1;
+        let id = self.next_id;
+        self.list.insert(
             id,
             Proc {
                 out: String::new(),
@@ -192,6 +190,64 @@ impl Node {
         id
     }
 
+    pub(crate) fn spawn_scan(&mut self, scan: Scan) -> u32 {
+        self.spawn(Kind::Scan(scan), None)
+    }
+
+    /// A scan that is still under way.
+    pub(crate) fn scan(&self, id: u32) -> Option<&Scan> {
+        self.get(id).and_then(Proc::scan)
+    }
+
+    pub(crate) fn scan_mut(&mut self, id: u32) -> Option<&mut Scan> {
+        match self.list.get_mut(&id) {
+            Some(Proc {
+                done: false,
+                kind: Kind::Scan(scan),
+                ..
+            }) => Some(scan),
+            _ => None,
+        }
+    }
+
+    /// The scan that has a radio off the air.
+    pub(crate) fn scan_on(&self, port: IfId) -> Option<&Scan> {
+        self.list
+            .values()
+            .filter_map(Proc::scan)
+            .find(|scan| scan.port == port)
+    }
+
+    /// End a scan: it prints what it heard, and why that is not all.
+    pub(crate) fn finish_scan(&mut self, id: u32, remark: &str) {
+        if let Some(proc) = self.list.get_mut(&id)
+            && let Some(scan) = proc.scan()
+        {
+            let table = scan.table();
+            proc.out.push_str(&table);
+            proc.out.push_str(remark);
+            proc.done = true;
+            proc.outcome = if remark.is_empty() {
+                Outcome::Ok { rtt: 0 }
+            } else {
+                Outcome::Failed
+            };
+        }
+    }
+}
+
+/// Milliseconds as IOS prints them: never less than 1.
+fn ios_ms(micros: u64) -> u64 {
+    micros.div_ceil(1000).max(1)
+}
+
+const SYN_RETRY_MICROS: u64 = 1_000_000;
+const SYN_ATTEMPTS: u32 = 4;
+const WINDOWS_PING_GAP_MICROS: u64 = 1_000_000;
+const TRACEROUTE_TIMEOUT_MICROS: u64 = 1_000_000;
+const DNS_TIMEOUT_MICROS: u64 = 1_000_000;
+
+impl Node {
     /// Stop a process as if the user pressed the abort key.
     pub(crate) fn proc_abort(&mut self, id: u32) {
         let Some(proc) = self.procs.list.get_mut(&id) else {
@@ -207,6 +263,10 @@ impl Node {
                 proc.out.push_str(&summary);
             }
             Kind::Connect(_) | Kind::Traceroute(_) | Kind::Lookup(_) => proc.out.push('\n'),
+            Kind::Scan(scan) => {
+                let table = scan.table();
+                proc.out.push_str(&table);
+            }
         }
         proc.done = true;
         if proc.outcome == Outcome::Pending {
@@ -222,7 +282,7 @@ impl Node {
         spec: PingSpec,
         trace: Option<TraceId>,
     ) -> u32 {
-        let id = self.spawn(Kind::Lookup(Lookup::placeholder()), trace);
+        let id = self.procs.spawn(Kind::Lookup(Lookup::placeholder()), trace);
         self.ping_begin(fx, id, spec);
         id
     }
@@ -524,7 +584,7 @@ impl Node {
         trace: Option<TraceId>,
     ) -> u32 {
         let sport = 49152 + self.fresh_ident() % 16000;
-        let id = self.spawn(
+        let id = self.procs.spawn(
             Kind::Connect(Connect {
                 dst,
                 port,
@@ -649,7 +709,7 @@ impl Node {
     pub(crate) fn start_traceroute(&mut self, fx: &mut Fx, dst: Ipv4Addr, style: Style) -> u32 {
         let ident = self.fresh_ident();
         let sport = 49152 + self.fresh_ident() % 16000;
-        let id = self.spawn(
+        let id = self.procs.spawn(
             Kind::Traceroute(Traceroute {
                 dst,
                 style,
@@ -848,7 +908,7 @@ impl Node {
         silent: bool,
     ) -> u32 {
         let ident = self.fresh_ident();
-        let id = self.spawn(
+        let id = self.procs.spawn(
             Kind::Lookup(Lookup {
                 name: name.to_string(),
                 server,
@@ -1056,6 +1116,8 @@ impl Node {
             Kind::Connect(_) => self.connect_send(fx, id),
             Kind::Traceroute(_) => self.traceroute_step(fx, id, None, false, false),
             Kind::Lookup(_) => self.lookup_send(fx, id),
+            // What a scan hears is the world's to say (`World::scan_listened`).
+            Kind::Scan(_) => {}
         }
     }
 

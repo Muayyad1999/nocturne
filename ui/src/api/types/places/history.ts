@@ -90,7 +90,10 @@ export interface Undone extends Applied {
   kept: KeptRow[];
   /** What can be: the refs to send as `only`. */
   rest: Ref[];
-  /** What this cannot bring back at all: "the door code of Closet 2". */
+  /**
+   * Codes and passwords that are gone for good with this, "“PIN” of Closet 2":
+   * what it cannot bring back, and what the step had brought and goes again.
+   */
   for_good: string[];
 }
 

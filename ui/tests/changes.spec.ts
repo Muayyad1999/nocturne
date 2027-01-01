@@ -484,7 +484,12 @@ test.describe('an approval is bound to the plan it signed', () => {
         result?: { targets: { plan: { plan_hash: string } | null }[] };
       };
       const plan = payload.result?.targets[0]?.plan;
-      if (plan) plan.plan_hash = `${plan.plan_hash.slice(0, -1)}0`;
+      if (plan) {
+        // Another digit than the one that is there: one hash in sixteen ends
+        // in any given digit, and would have stayed the same hash.
+        const other = plan.plan_hash.endsWith('0') ? '1' : '0';
+        plan.plan_hash = `${plan.plan_hash.slice(0, -1)}${other}`;
+      }
       await route.fulfill({ response, json: payload });
     });
 

@@ -6,7 +6,8 @@
 use crate::range;
 
 use super::{
-    By, Folded, Known, Names, PortMiss, PortName, Ref, RefKind, Side, find_port, fold, in_order,
+    By, Folded, Known, Names, PortMiss, PortName, Ports, Ref, RefKind, Side, find_port, fold,
+    in_order,
 };
 use crate::model::GearState;
 
@@ -220,7 +221,17 @@ fn one_by_ref(names: &dyn Names, port: &Ref) -> Result<PortsOf, Miss> {
 }
 
 fn port_of(names: &dyn Names, gear: &Ref, side: Side, typed: &str) -> Result<PortName, Miss> {
-    find_port(&names.ports(gear), typed).map_err(|miss| match miss {
+    let ports = names.ports(gear);
+    let found = find_port(&ports, typed).map(|mut port| {
+        if let Ports::NotKnown { .. } = ports
+            && let Some(written) = names.port_written(gear, &port.key)
+        {
+            port.shown.clone_from(&written);
+            port.key = written;
+        }
+        port
+    });
+    found.map_err(|miss| match miss {
         PortMiss::None { has } => Miss::NoPort {
             gear: gear.clone(),
             what: typed.to_owned(),

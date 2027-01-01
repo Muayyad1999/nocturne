@@ -8,7 +8,8 @@
 //! goes in with a step, moves with a merge, goes with what it belongs to, and
 //! comes out through `places.secret.show` alone.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use nocturne_app::util::now_ms;
 use nocturne_app::vault::VaultState;
@@ -16,16 +17,16 @@ use nocturne_app::{App, AppBuilder, AppError, AppResult};
 use nocturne_cabling::escape;
 use nocturne_cabling::ident::{Names, Ref, RefKind, same_name};
 use nocturne_cabling::model::{
-    Body, DOOR_CODE, Gear, MAX_SECRET_NAME, MAX_SECRETS, Rec, Secret, Who,
+    Body, DOOR_CODE, Gear, MAX_SECRET_NAME, MAX_SECRETS, Rec, Row, Secret, Who,
 };
 use nocturne_cabling::op::{Right, Said};
 use nocturne_cabling::read::InVault;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use crate::door::{Applied, Inner, Named, inner};
-use crate::ops::{Moment, SecretMove, one_named, refused};
+use crate::ops::{Moment, SecretMove, not_there, one_named, refused};
 use crate::out::{self, Assistant, Caller, Mark, Reach, Takes};
 use crate::picture::{self, Change, Draft, View};
 use crate::tree::Rows;
@@ -91,7 +92,15 @@ struct SetParams {
 fn a_text_or_null<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Zeroizing<String>>, D::Error> {
-    Ok(Option::<String>::deserialize(deserializer)?.map(Zeroizing::new))
+    // What serde says of a value that does not fit has the value in it, and a
+    // PIN that came as a number would stand in the answer and in the log.
+    match Value::deserialize(deserializer)? {
+        Value::Null => Ok(None),
+        Value::String(text) => Ok(Some(Zeroizing::new(text))),
+        _ => Err(serde::de::Error::custom(
+            "`text` is sent as text, in quotation marks, or as `null`",
+        )),
+    }
 }
 
 #[derive(Deserialize)]
@@ -195,9 +204,7 @@ async fn set(app: &App, caller: &Caller, params: SetParams) -> AppResult<Applied
                     .secrets
                     .iter()
                     .position(|secret| same_name(&secret.name, &called))
-                    .ok_or_else(|| {
-                        AppError::not_found(format!("{holder} has nothing called “{called}”"))
-                    })?;
+                    .ok_or_else(|| not_there(format!("{holder} has nothing called “{called}”")))?;
                 ("Took away", rec.secrets.remove(there).name, true)
             }
         };
@@ -212,6 +219,7 @@ async fn set(app: &App, caller: &Caller, params: SetParams) -> AppResult<Applied
             .text
             .iter()
             .map(|text| Text {
+                of: of.clone(),
                 key: key(&of, &name),
                 text: text.clone(),
             })
@@ -240,7 +248,9 @@ fn write_down(
         .iter_mut()
         .find(|secret| same_name(&secret.name, called))
     {
-        secret.changed_at = moment.at;
+        // Two within one millisecond are two all the same: with one time the
+        // record would say what it said, and that is no step.
+        secret.changed_at = moment.at.max(secret.changed_at + 1);
         secret.by = moment.who.clone();
         secret.wifi = wifi.unwrap_or(secret.wifi);
         return Some((secret.name.clone(), true));
@@ -320,6 +330,7 @@ pub(crate) fn from_a_list(
         write_down(rec, name, None, moment).ok_or_else(|| AppError::invalid(too_many(&holder)))?;
     draft.write(of, body);
     Ok(Text {
+        of: of.clone(),
         key: key(of, &name),
         text: Zeroizing::new(text.to_owned()),
     })
@@ -369,15 +380,13 @@ fn show(app: &App, params: &ShowParams) -> AppResult<Shown> {
         Some((at, above, secret))
     });
     let Some((at, above, secret)) = found else {
-        return Err(AppError::not_found(format!(
-            "{holder} has nothing called “{called}”"
-        )));
+        return Err(not_there(format!("{holder} has nothing called “{called}”")));
     };
     if app.vault().state() == VaultState::Locked {
         return Err(locked());
     }
     let text = app.vault().get(&key(&at, &secret.name))?.ok_or_else(|| {
-        AppError::not_found(format!(
+        not_there(format!(
             "The text of “{}” of {} is not in the vault any more. Write it again",
             secret.name,
             view.name(&at)
@@ -410,6 +419,7 @@ fn key(of: &Ref, name: &str) -> String {
 
 /// A text on its way into the vault. Never printed: it has no `Debug`.
 pub(crate) struct Text {
+    of: Ref,
     key: String,
     text: Zeroizing<String>,
 }
@@ -439,16 +449,28 @@ impl Texts {
         }
         for step in moves {
             let from = key(&step.from, &step.from_name);
-            if let Some(text) = app.vault().get(&from)? {
+            // Two merges in one list: what the second hands on may be what
+            // the first is only bringing.
+            let on_its_way = texts.into.iter().position(|text| text.key == from);
+            let text = match on_its_way {
+                Some(at) => Some(texts.into.swap_remove(at).text),
+                None => app.vault().get(&from)?,
+            };
+            if let Some(text) = text {
+                let to = key(&step.to, &step.to_name);
+                texts.into.retain(|other| other.key != to);
                 texts.into.push(Text {
-                    key: key(&step.to, &step.to_name),
+                    of: step.to.clone(),
+                    key: to,
                     text,
                 });
             }
             texts.out_of.insert(from);
         }
+        // What the records name when the step is done.
+        let mut named: BTreeMap<&Ref, BTreeSet<String>> = BTreeMap::new();
         for change in changes {
-            let of = |row: &Option<std::sync::Arc<nocturne_cabling::model::Row>>| {
+            let of = |row: &Option<Arc<Row>>| {
                 row.as_ref()
                     .and_then(|row| row.body.rec())
                     .map(|rec| {
@@ -459,10 +481,19 @@ impl Texts {
                     })
                     .unwrap_or_default()
             };
+            let after = of(&change.after);
             texts
                 .out_of
-                .extend(of(&change.before).difference(&of(&change.after)).cloned());
+                .extend(of(&change.before).difference(&after).cloned());
+            named.insert(&change.of, after);
         }
+        // The place it was brought to may be gone again at the end of the
+        // list, and then nobody would ever find it there.
+        texts.into.retain(|text| {
+            named
+                .get(&text.of)
+                .is_none_or(|named| named.contains(&text.key))
+        });
         for text in &texts.into {
             texts.out_of.remove(&text.key);
         }

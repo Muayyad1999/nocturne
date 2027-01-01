@@ -240,12 +240,18 @@ pub(crate) fn one_named(
         .map_err(|miss| missed(view, miss, kinds, wanted))
 }
 
+/// `not_found`, with a sentence of our own. The one of the core takes the name
+/// of a thing and puts "was not found" behind it.
+pub(crate) fn not_there(sentence: impl Into<String>) -> AppError {
+    AppError::new("not_found", sentence)
+}
+
 /// A name that leads nowhere as an error, with what could have been meant in
 /// its details.
 pub(crate) fn refused(problem: &Problem) -> AppError {
     let text = problem.text.trim_end_matches('.').to_owned();
     let err = if problem.code == Code::NotFound {
-        AppError::not_found(text)
+        not_there(text)
     } else {
         AppError::invalid(text)
     };

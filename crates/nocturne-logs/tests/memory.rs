@@ -540,6 +540,8 @@ async fn flows() {
             // Until the counting task has taken the first off the queue, the
             // next ones find it there and do not fit beside it; the counting
             // task may not get a turn until the socket stops having work.
+            // (What is received is on the queue by then: the collector says
+            // so only once it is.)
             wait_held("the first datagram to be taken from the queue", || {
                 number(&status(), "queued") == 0
             });

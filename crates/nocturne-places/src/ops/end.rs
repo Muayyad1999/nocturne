@@ -46,6 +46,7 @@ pub fn at_the_end(draft: &Draft, before: &Picture, moment: &Moment) -> Vec<Contr
     };
     for change in &changes {
         let Some(row) = &change.after else { continue };
+        looking.written_by_a_newer_version(row);
         looking.names_somebody_there(row);
         match &row.body {
             Body::Place(place) => {
@@ -70,6 +71,45 @@ impl Looking<'_> {
         self.found.push(Contradiction { between, problem });
     }
 
+    /// A row that cannot be read is no row in any list here, and has its name,
+    /// its device and its sockets all the same. The tables would refuse a
+    /// second one without a word anybody understands.
+    fn written_by_a_newer_version(&mut self, row: &Row) {
+        const UNREAD: &str = "is written in a form this version cannot read";
+        let records = self.view.records;
+        let mut say = |text: String| {
+            self.found.push(Contradiction {
+                between: vec![row.of.clone()],
+                problem: Problem::new(Code::Unreadable, text),
+            });
+        };
+        let name = self.view.name(&row.of);
+        if records.is_unreadable(&row.of) {
+            say(format!(
+                "What is known about {name} {UNREAD}, and nothing is written over it."
+            ));
+        }
+        if let Some(slot) = slot_of(row)
+            && records.held(&slot).is_some_and(|by| by != row.of.as_str())
+        {
+            say(match &row.body {
+                Body::Place(_) => format!("There is a {name} already, and it {UNREAD}."),
+                _ => format!("{name} is another thing already, and that {UNREAD}."),
+            });
+        }
+        let Some(cable) = row.cable() else { return };
+        for (_, _, end) in cable.ends() {
+            if let Some(port) = end.port()
+                && records.held(port.as_str()).is_some()
+            {
+                say(format!(
+                    "{} has a cable already, and it {UNREAD}.",
+                    self.view.name(port)
+                ));
+            }
+        }
+    }
+
     /// Whatever a record names has to be there. A list looks its names up, so
     /// this is for what comes back by Undo.
     fn names_somebody_there(&mut self, row: &Row) {
@@ -84,6 +124,7 @@ impl Looking<'_> {
         let gone = named.into_iter().find(|of| {
             !matches!(of.kind(), RefKind::Photo | RefKind::Ticket | RefKind::Model)
                 && self.view.canonical(of).is_none()
+                && !self.view.records.is_unreadable(of)
         });
         if let Some(gone) = gone {
             let name = capital(&self.view.name(&row.of));
