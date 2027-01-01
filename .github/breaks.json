@@ -1,0 +1,79 @@
+[
+ {
+  "name": "a lab with a pin in it is laid out from the corner of the paper",
+  "file": "crates/nocturne-topology/src/layout.rs",
+  "old": "if index == 0 && others.is_empty() {",
+  "new": "if index == 0 {",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "what is not on the drawing is no obstacle",
+  "file": "crates/nocturne-topology/src/layout.rs",
+  "old": "    let mut placed = others.clone();\n",
+  "new": "    let mut placed = Positions::new();\n",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "arranging nothing empties the view",
+  "file": "crates/nocturne-topology/src/api.rs",
+  "old": "if params.save.unwrap_or(true) && !positions.is_empty() {",
+  "new": "if params.save.unwrap_or(true) {",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "a name typed for the end of a lab's link is the real thing of that name",
+  "file": "crates/nocturne-topology/src/manual.rs",
+  "old": "let id = collected.own_id(&node_id(&name));",
+  "new": "let id = node_id(&name);",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "the frame of a lab is drawn around what its devices have seen too",
+  "file": "crates/nocturne-topology/src/graph.rs",
+  "old": "            .filter(|node| node.device_id.is_some())\n            .map(|node| node.id.clone())\n            .collect(),",
+  "new": "            .map(|node| node.id.clone())\n            .collect(),",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "in an old snapshot a cable of a lab to a stranger is the real network's",
+  "file": "crates/nocturne-topology/src/history.rs",
+  "old": "(Some(one), None) | (None, Some(one)) => *one == this,",
+  "new": "(Some(_), None) | (None, Some(_)) => this.is_none(),",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "an address in an ARP table is not known to a path",
+  "file": "crates/nocturne-topology/src/path.rs",
+  "old": "    collected.device_with_address(address) != Owner::Nobody || collected.has_arp_for(address)",
+  "new": "    collected.device_with_address(address) != Owner::Nobody",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "a lab that lost a device's wire says nothing",
+  "file": "crates/nocturne-topology/src/graph.rs",
+  "old": "        warnings.extend(part.of_the_wiring);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "the age of the data is that of the last network alone",
+  "file": "crates/nocturne-topology/src/graph.rs",
+  "old": "age.oldest_at = Some(age.oldest_at.map_or(at, |known| known.min(at)));",
+  "new": "age.oldest_at = Some(at);",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "only the first page of the applied changes is read",
+  "file": "crates/nocturne-insights/src/scan.rs",
+  "old": "Some(last) if page.len() >= CHANGES_PAGE => cursor = last[\"id\"].clone(),",
+  "new": "Some(last) if page.len() > CHANGES_PAGE => cursor = last[\"id\"].clone(),",
+  "test": "cargo test -p nocturne-insights"
+ },
+ {
+  "name": "a name two devices of a lab have is one of them",
+  "file": "crates/nocturne-insights/src/links.rs",
+  "old": "            return devices.get(*position).copied();",
+  "new": "            return devices.first().copied().or(devices.get(*position).copied());",
+  "test": "cargo test -p nocturne-insights"
+ }
+]
