@@ -686,7 +686,7 @@ fn route_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check {
         Check {
             name,
             ok: true,
-            detail: format!("all {} routes are still there", before.len()),
+            detail: format!("all {} routes in use are still there", before.len()),
             not_run: false,
         }
     } else {
@@ -694,7 +694,7 @@ fn route_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check {
             name,
             ok: false,
             detail: format!(
-                "routes that were there before are gone: {}{}",
+                "routes that were used before are gone, or not used any more: {}{}",
                 lost.iter().take(6).cloned().collect::<Vec<_>>().join(", "),
                 if lost.len() > 6 {
                     format!(" (and {} more)", lost.len() - 6)
@@ -789,6 +789,43 @@ mod tests {
     use super::*;
 
     const BEFORE: &str = "/interface bridge add name=bridge\n";
+
+    #[test]
+    fn a_route_that_is_still_listed_and_no_longer_used_counts_as_lost() {
+        let route = |prefix: &str, active: bool, disabled: bool| Route {
+            prefix: prefix.into(),
+            next_hop: "10.0.0.1".into(),
+            active: Some(active),
+            disabled,
+            ..Route::default()
+        };
+        let check = |before: Vec<Route>, after: Vec<Route>| {
+            let baseline = Baseline {
+                routes: Some(before),
+                ..Baseline::default()
+            };
+            let now = collect::Snapshot {
+                routes: Some(after),
+                ..collect::Snapshot::default()
+            };
+            route_check(&baseline, Some(&now))
+        };
+        let used = route("10.1.0.0/16", true, false);
+        let off = route("10.1.0.0/16", false, true);
+        let standing_by = route("10.2.0.0/16", false, false);
+
+        let lost = check(vec![used.clone()], vec![off.clone()]);
+        assert!(!lost.ok, "{}", lost.detail);
+        assert!(lost.detail.contains("10.1.0.0/16"), "{}", lost.detail);
+        // Nobody used these two, so nobody misses them.
+        let fine = check(vec![used.clone(), off, standing_by], vec![used]);
+        assert!(fine.ok, "{}", fine.detail);
+        // It is there and throws away what it used to carry.
+        let mut hole = route("10.1.0.0/16", true, false);
+        hole.action = nocturne_drivers::model::RouteAction::Blackhole;
+        let lost = check(vec![route("10.1.0.0/16", true, false)], vec![hole]);
+        assert!(!lost.ok, "{}", lost.detail);
+    }
 
     fn unpredicted() -> Plan {
         Plan {
