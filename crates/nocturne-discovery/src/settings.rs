@@ -5,9 +5,18 @@
 //! clamped on read: a typo in the settings screen cannot open ten thousand
 //! sockets, and a scan request can only ask for *less* than the settings
 //! allow, never more.
+//!
+//! `settings.set` stores any JSON it is handed, and one value of the wrong
+//! kind leaves the whole section unreadable, the never-scan list with it. So
+//! a write is checked before it is stored ([`check_write`]), and when what is
+//! stored cannot be read all the same, no scan starts ([`DiscoverySettings::load`]).
 
-use nocturne_app::App;
+use nocturne_app::{App, AppError, AppResult};
+use nocturne_netprobe::tcp;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::targets;
 
 pub const SECTION: &str = "discovery";
 
@@ -29,7 +38,8 @@ pub struct DiscoverySettings {
     pub concurrency: u32,
     /// How long one probe waits for an answer.
     pub timeout_ms: u64,
-    /// TCP ports tried on each address when a scan does not name its own.
+    /// TCP ports tried on each address when a scan does not name its own;
+    /// empty for none.
     pub ports: String,
     /// Whether a scan may ask for addresses outside private, link-local and
     /// loopback space at all. Off: `allow_public` on a request is refused.
@@ -61,10 +71,19 @@ impl Default for DiscoverySettings {
 
 impl DiscoverySettings {
     /// The settings as stored, with values that would do harm brought into range.
-    pub fn load(app: &App) -> DiscoverySettings {
+    ///
+    /// An error when they cannot be read, and then nothing may be sent: the
+    /// defaults in their place would be a leash nobody chose, with an empty
+    /// never-scan list.
+    pub fn load(app: &App) -> AppResult<DiscoverySettings> {
         let stored: DiscoverySettings =
-            nocturne_app::settings::get(app, SECTION).unwrap_or_default();
-        DiscoverySettings {
+            nocturne_app::settings::get(app, SECTION).map_err(|error| {
+                AppError::invalid(format!(
+                    "what a scan may touch is not known, so none can start: {}",
+                    error.message
+                ))
+            })?;
+        Ok(DiscoverySettings {
             max_hosts: stored.max_hosts.clamp(1, MAX_HOSTS_LIMIT),
             rate: stored.rate.clamp(1, RATE_LIMIT),
             concurrency: stored.concurrency.clamp(1, CONCURRENCY_LIMIT),
@@ -72,8 +91,32 @@ impl DiscoverySettings {
             keep_scans: stored.keep_scans.clamp(1, 200),
             max_crawl_depth: stored.max_crawl_depth.clamp(1, 8),
             ..stored
-        }
+        })
     }
+}
+
+/// Whether a write to the section may be stored: what it sets has to be
+/// readable as what a scan will read it as, down to the blocks of the
+/// never-scan list and the ports. The core asks before it stores anything, so
+/// a refused write changes nothing.
+pub fn check_write(patch: &Value) -> AppResult<()> {
+    let refused = |why: String| {
+        AppError::invalid(format!("these discovery settings cannot be stored: {why}"))
+    };
+    let set: DiscoverySettings =
+        serde_json::from_value(patch.clone()).map_err(|error| refused(error.to_string()))?;
+    targets::never_scan_blocks(&set.never_scan).map_err(|error| refused(error.message))?;
+    ports(&set.ports).map_err(|error| refused(error.message))?;
+    Ok(())
+}
+
+/// The TCP ports a list names. An empty one names none, in the settings as in
+/// a request: then echo requests and SNMP are all that is sent.
+pub fn ports(list: &str) -> AppResult<Vec<u16>> {
+    if list.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    tcp::parse_ports(list).map_err(|error| AppError::invalid(error.to_string()))
 }
 
 /// What one scan is allowed to do: the request, narrowed by the settings.
@@ -88,7 +131,8 @@ pub struct Limits {
 impl DiscoverySettings {
     /// A request may lower any of these; asking for more than the settings
     /// allow silently gets the settings' value, because the settings are the
-    /// administrator's decision and the request is a user's wish.
+    /// administrator's decision and the request is a user's wish. The timeout
+    /// is the exception: a longer wait sends nothing more.
     pub fn limits(&self, asked: &crate::model::ScanRequest) -> Limits {
         let narrow = |asked: u32, allowed: u32| match asked {
             0 => allowed,
