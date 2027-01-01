@@ -2123,7 +2123,7 @@ mod tests {
         let logged = "show logging | include %LINK-3-UPDOWN: Interface";
         // Its first row is, but for one character, what its end looks like.
         let repeated = format!("!{}", "-".repeat(150));
-        let cases: [(&str, &str, Vec<String>, &str); 9] = [
+        let cases: [(&str, &str, Vec<String>, &str); 10] = [
             (
                 "a command that looks like a log line",
                 logged,
@@ -2176,6 +2176,15 @@ mod tests {
                 "test login\nhunter2",
                 vec!["test login\r\nPassword: ".into(), "\r\nSW1#".into()],
                 "Password:",
+            ),
+            (
+                "two lines in one go, each echoed behind its own prompt",
+                "ntp server 192.0.2.1\nntp server 192.0.2.2",
+                vec![
+                    "ntp server 192.0.2.1\r\nSW1#".into(),
+                    "ntp server 192.0.2.2\r\n% Ambiguous\r\nSW1#".into(),
+                ],
+                "% Ambiguous",
             ),
             (
                 "a banner of several lines",
