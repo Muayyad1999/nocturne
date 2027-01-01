@@ -1,0 +1,142 @@
+[
+ {
+  "name": "the last words of a cut command run into its own",
+  "file": "crates/nocturne-netsim/src/lab.rs",
+  "old": "if !text.is_empty() && !text.ends_with('\\n') {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-netsim --test radio_air --test radio_guard"
+ },
+ {
+  "name": "a next run is printed half the wait early",
+  "file": "crates/nocturne-netsim/src/device/ios/schedule.rs",
+  "old": "i64::from(entry.interval_s) * 750",
+  "new": "i64::from(entry.interval_s) * 500",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a root starts again when its list changes",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "            && new.role == RadioRole::NonRoot\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "the newest marks go first",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "self.marks.pop_front();",
+  "new": "self.marks.pop_back();",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a radio line of a port it has not is taken for its own",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": ".is_some_and(|port| node.cfg.radios.contains_key(&port))",
+  "new": ".is_some()",
+  "test": "cargo test -p nocturne-netsim"
+ },
+ {
+  "name": "a job nobody waits for stays",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "                    self.stop_job(id, job);\n                    if let Some(node) = self.nodes.get_mut(&id) {\n                        node.procs.remove(job);\n                    }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio --test radio_guard --test radio_air"
+ },
+ {
+  "name": "a clock may be stepped by any amount",
+  "file": "crates/nocturne-netsim/src/sim/faults.rs",
+  "old": "if by_s.unsigned_abs() > LARGEST_CLOCK_STEP_S {",
+  "new": "if by_s.unsigned_abs() > u64::MAX - 1 {",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "the delimiter ^C is taken for ^ where a banner is skipped",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "let delimiter = banner_delimiter(text);",
+  "new": "let delimiter: String = text.chars().take(1).collect();",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a fault's setting is stored before it is undone",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "let _ = next.set(lost, &current.value(lost));",
+  "new": "let _ = (lost, &current);",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a retune waits at a station too",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "let retunes = new.role == RadioRole::Root\n            && named",
+  "new": "let retunes = named",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "an entry is stored only when a radio is set",
+  "file": "crates/nocturne-netsim/src/device/ios/schedule.rs",
+  "old": "    radio::store(cx.n);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a step back of the clock counts forward",
+  "file": "crates/nocturne-netsim/src/sim/node.rs",
+  "old": "self.faulty.clock_ahead_s.saturating_mul(1000)",
+  "new": "self.faulty.clock_ahead_s.abs().saturating_mul(1000)",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "the steps of a run go on after the node is gone from config",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "if reply.error || alone {",
+  "new": "if reply.error {",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "an exit at the top level ends nothing",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "            || schedule::types(word, \"exit\")\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a do line is taken to end nothing",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "word.eq_ignore_ascii_case(\"do\")\n            ||",
+  "new": "false\n            ||",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a banner that never ends is stored behind",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "(read_so_far && banner.is_none())",
+  "new": "(read_so_far)",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "the radio's own line behind an exit keeps its place",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "place.is_none() && read_so_far && (ours",
+  "new": "place.is_none() && (ours",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a do radio line stays",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "Some(_) => schedule::types(word, \"set\")",
+  "new": "Some(_) => false",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a do schedule add stays",
+  "file": "crates/nocturne-netsim/src/device/schedule.rs",
+  "old": "(exec.is_none() || word().is_some_and(|w| types(w, \"add\")))",
+  "new": "exec.is_none()",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a do schedule remove stays",
+  "file": "crates/nocturne-netsim/src/device/schedule.rs",
+  "old": "            && words.next().is_none();",
+  "new": "            && false;",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ }
+]
