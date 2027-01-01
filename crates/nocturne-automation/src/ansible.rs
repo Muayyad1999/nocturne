@@ -68,7 +68,7 @@ use crate::model::{AnsibleStatus, DeviceResult, DeviceState, Run, RunKind, Selec
 use crate::runner::Fanout;
 use crate::settings::Settings;
 use crate::state::AutomationState;
-use crate::{runner, select, templates};
+use crate::{redact, runner, select, templates};
 
 /// Said on every run, stored on every run record.
 pub const CAVEAT: &str = "This runs `ansible-playbook` outside Nocturne's change pipeline: \
@@ -899,10 +899,14 @@ async fn execute(
     arguments.push(playbook.display().to_string());
 
     if dry_run {
-        ctx.info(format!(
-            "would run: {} {}",
-            executable.display(),
-            arguments.join(" ")
+        // `-e password=…` is an argument like any other.
+        ctx.info(redact::written_down(
+            app,
+            &format!(
+                "would run: {} {}",
+                executable.display(),
+                arguments.join(" ")
+            ),
         ));
         ctx.info(format!(
             "the generated inventory would be:\n{}",
@@ -997,8 +1001,10 @@ async fn execute(
                 ctx: JobCtx,
                 transcript: Arc<parking_lot::Mutex<String>>,
                 secrets: Vec<String>| async move {
-        // Two readers, one line handler.
+        // Two readers, one line handler. Each has its own memory of the lines
+        // before: what one prints does not go on in the other.
         let handle = |line: String,
+                      spoken: &mut redact::Spoken,
                       level: &str,
                       ctx: &JobCtx,
                       transcript: &Arc<parking_lot::Mutex<String>>| {
@@ -1008,8 +1014,12 @@ async fn execute(
                     line = line.replace(secret.as_str(), "********");
                 }
             }
+            // Kept in memory to read the recap in, and nowhere else.
             transcript.lock().push_str(&line);
             transcript.lock().push('\n');
+            // The vault knows its own; what a task prints of a device has the
+            // passwords of that device in it.
+            let line = spoken.next(&line);
             match level {
                 "error" => ctx.error(line),
                 _ => ctx.info(line),
@@ -1018,16 +1028,18 @@ async fn execute(
         let out = async {
             if let Some(stream) = stream {
                 let mut lines = BufReader::new(stream).lines();
+                let mut spoken = redact::Spoken::new(ctx.app());
                 while let Ok(Some(line)) = lines.next_line().await {
-                    handle(line, "info", &ctx, &transcript);
+                    handle(line, &mut spoken, "info", &ctx, &transcript);
                 }
             }
         };
         let errs = async {
             if let Some(stream) = err_stream {
                 let mut lines = BufReader::new(stream).lines();
+                let mut spoken = redact::Spoken::new(ctx.app());
                 while let Ok(Some(line)) = lines.next_line().await {
-                    handle(line, "error", &ctx, &transcript);
+                    handle(line, &mut spoken, "error", &ctx, &transcript);
                 }
             }
         };

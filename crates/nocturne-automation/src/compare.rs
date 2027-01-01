@@ -5,12 +5,17 @@
 //! come from the `automation` settings so a site can add its own, and the
 //! groups report exactly which lines were ignored so nobody is fooled by a
 //! difference that was trimmed away.
+//!
+//! What comes in here has its secrets hidden already (`redact.rs`), unless
+//! somebody asked for them: nothing in this file can find, compare or print a
+//! value its reader is not shown.
 
 use nocturne_app::error::{AppError, AppResult};
 use regex::Regex;
 use serde::Serialize;
 
-use crate::model::{DeviceResult, DeviceState, Run};
+use crate::model::{CommandResult, DeviceResult, DeviceState, Run};
+use crate::redact;
 use crate::settings::Settings;
 
 #[derive(Debug, Serialize)]
@@ -24,6 +29,8 @@ pub struct Comparison {
     pub groups: Vec<Group>,
     /// The regular expressions whose lines were left out of the comparison.
     pub ignored_patterns: Vec<String>,
+    /// Whether the secrets in it are replaced by placeholders.
+    pub redacted: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -41,6 +48,9 @@ pub struct Group {
     pub output: String,
     /// Against the largest group; empty for the largest group itself.
     pub diff: Vec<DiffLine>,
+    /// A line differs from the largest group's in nothing but a hidden value:
+    /// another password, key or community, of which neither is shown.
+    pub hidden_differs: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,6 +83,25 @@ fn normalize(output: &str, volatile: &[Regex]) -> String {
         .join("\n")
 }
 
+/// What a device answered to `command`, if it did.
+pub fn answer<'a>(result: &'a DeviceResult, command: &str) -> Option<&'a CommandResult> {
+    result
+        .outputs
+        .iter()
+        .find(|output| output.command.trim() == command.trim() && output.error.is_none())
+}
+
+/// Is there a line on both sides that is one line but for a hidden value?
+fn hidden_differs(diff: &[DiffLine]) -> bool {
+    let of = |op: char| {
+        diff.iter()
+            .filter(move |line| line.op == op)
+            .filter_map(|line| redact::but_for_the_hidden(&line.text))
+    };
+    let only_there: std::collections::HashSet<String> = of('-').collect();
+    !only_there.is_empty() && of('+').any(|line| only_there.contains(&line))
+}
+
 pub fn compare(
     results: &[DeviceResult],
     command: &str,
@@ -94,11 +123,7 @@ pub fn compare(
     let mut buckets: Vec<(String, String, Vec<GroupMember>)> = Vec::new();
     let mut missing = Vec::new();
     for result in results {
-        let output = result
-            .outputs
-            .iter()
-            .find(|output| output.command.trim() == wanted && output.error.is_none());
-        let Some(output) = output else {
+        let Some(output) = answer(result, wanted) else {
             missing.push(Missing {
                 device_id: result.device_id.clone(),
                 name: result.name.clone(),
@@ -129,14 +154,18 @@ pub fn compare(
     let groups = buckets
         .into_iter()
         .enumerate()
-        .map(|(index, (key, output, members))| Group {
-            devices: members,
-            output,
-            diff: if index == 0 {
+        .map(|(index, (key, output, members))| {
+            let diff = if index == 0 {
                 Vec::new()
             } else {
                 diff_lines(majority.as_deref().unwrap_or_default(), &key)
-            },
+            };
+            Group {
+                devices: members,
+                output,
+                hidden_differs: hidden_differs(&diff),
+                diff,
+            }
         })
         .collect();
 
@@ -146,6 +175,7 @@ pub fn compare(
         missing,
         groups,
         ignored_patterns: patterns,
+        redacted: true,
     })
 }
 
@@ -307,10 +337,19 @@ pub fn search(results: &[DeviceResult], query: &str, regex: bool) -> AppResult<V
 
 // ------------------------------------------------------------------ export
 
-pub fn export(run: &Run, results: &[DeviceResult], format: &str) -> AppResult<String> {
+/// `redacted` says whether the secrets are hidden and `hidden` how many there
+/// are: a file is read long after the screen it came from, and has to say by
+/// itself what it is.
+pub fn export(
+    run: &Run,
+    results: &[DeviceResult],
+    format: &str,
+    redacted: bool,
+    hidden: usize,
+) -> AppResult<String> {
     match format {
         "json" => serde_json::to_string_pretty(&serde_json::json!({
-            "run": run, "results": results
+            "run": run, "results": results, "redacted": redacted, "hidden": hidden
         }))
         .map_err(|err| AppError::internal(err.to_string())),
         "csv" => {
@@ -358,6 +397,17 @@ pub fn export(run: &Run, results: &[DeviceResult], format: &str) -> AppResult<St
             if let Some(caveat) = &run.caveat {
                 out.push_str(&format!("# {caveat}\n"));
             }
+            out.push_str(&match (redacted, hidden) {
+                (_, 0) => "# No password, key or community was recognised in it.\n".to_string(),
+                (true, n) => format!(
+                    "# Passwords, keys and communities are hidden: {n} different value(s), \
+                     each written as <secret:N>.\n"
+                ),
+                (false, n) => format!(
+                    "# WITH ITS SECRETS: {n} password(s), key(s) or communities are in this \
+                     file in clear text.\n"
+                ),
+            });
             for result in results {
                 out.push_str(&format!(
                     "\n===== {} [{}]{}\n",

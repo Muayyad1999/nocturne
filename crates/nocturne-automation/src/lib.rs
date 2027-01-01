@@ -31,6 +31,8 @@
 //! templates/playbooks ── render and reason; produce changes, send nothing
 //! schedules/triggers  ── when to run: a clock, or something that happened
 //! ansible ── run what the team already has, and label it honestly
+//! redact  ── what devices answered is stored as it came and read without its
+//!            secrets, by every method and for everybody who does not ask
 //! ```
 //!
 //! Specification: `docs/dev/features/automation.md` (conventions:
@@ -45,6 +47,7 @@ pub mod db;
 mod locked;
 pub mod model;
 pub mod playbooks;
+mod redact;
 pub mod render;
 pub mod runner;
 pub mod schedules;
@@ -61,6 +64,8 @@ pub use model::{Action, DeviceResult, DeviceState, Run, RunKind, Schedule, Task,
 pub fn init(builder: &mut nocturne_app::AppBuilder) {
     settings::declare(builder);
     builder.state(state::AutomationState::default());
+    builder.state(redact::Rules::default());
+    nocturne_app::jobs::shown_through(builder, "automation.", redact::job);
     runner::register(builder);
     templates::register(builder);
     playbooks::register(builder);

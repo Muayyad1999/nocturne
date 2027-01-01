@@ -144,9 +144,37 @@ struct Running {
     announced_at: i64,
 }
 
+/// How a feature shows a job it ran: see [`shown_through`].
+pub type Show = fn(&App, Job) -> Job;
+
 #[derive(Default)]
 pub struct JobsState {
     running: Mutex<HashMap<String, Running>>,
+    shown: Mutex<Vec<(&'static str, Show)>>,
+}
+
+/// Show the stored jobs whose kind begins with `kind` the way `show` says.
+///
+/// For a feature whose jobs write down what a device answered. What it writes
+/// today it writes without the secrets in it; what an earlier version wrote is
+/// in the store as it was, and no upgrade rewrites texts. The feature knows
+/// what may be in its lines, so it is asked when such a job is read.
+pub fn shown_through(builder: &mut AppBuilder, kind: &'static str, show: Show) {
+    builder.get::<JobsState>().shown.lock().push((kind, show));
+}
+
+fn shown(app: &App, job: Job) -> Job {
+    let show = app
+        .state::<JobsState>()
+        .shown
+        .lock()
+        .iter()
+        .find(|(kind, _)| job.kind.starts_with(kind))
+        .map(|(_, show)| *show);
+    match show {
+        Some(show) => show(app, job),
+        None => job,
+    }
 }
 
 /// The handle a running job reports through.
@@ -451,7 +479,8 @@ pub fn get(app: &App, id: &str) -> AppResult<Job> {
     if let Some(entry) = app.state::<JobsState>().running.lock().get(id) {
         return Ok(entry.job.clone());
     }
-    app.store().require(COLLECTION, id, "job")
+    let job = app.store().require(COLLECTION, id, "job")?;
+    Ok(shown(app, job))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -515,6 +544,9 @@ pub fn list(app: &App, filter: &JobFilter) -> AppResult<Vec<Job>> {
             .then_with(|| b.id.cmp(&a.id))
     });
     jobs.truncate(filter.limit.unwrap_or(100).clamp(1, 1000));
+    for job in jobs.iter_mut().filter(|job| !live.contains(&job.id)) {
+        *job = shown(app, std::mem::take(job));
+    }
     Ok(jobs)
 }
 

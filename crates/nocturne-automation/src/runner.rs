@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use crate::model::{CommandResult, DeviceResult, DeviceState, Run, RunKind, Selector};
 use crate::settings::Settings;
 use crate::state::AutomationState;
-use crate::{compare, db, select};
+use crate::{compare, db, redact, select};
 
 /// What is about to be run, before any device is touched.
 #[derive(Clone, Debug, Default)]
@@ -92,10 +92,12 @@ pub fn fan_out_then(
         ..Run::default()
     };
 
+    // The title is stored with the job and read by everybody.
+    let told_name = redact::written_down(app, &fan.name);
     let title = if fan.dry_run {
-        format!("{} (dry run, {})", fan.name, select::describe(&devices))
+        format!("{told_name} (dry run, {})", select::describe(&devices))
     } else {
-        format!("{} ({})", fan.name, select::describe(&devices))
+        format!("{told_name} ({})", select::describe(&devices))
     };
     let kind = match fan.kind {
         RunKind::Commands => "automation.runner",
@@ -104,7 +106,7 @@ pub fn fan_out_then(
     };
 
     let run_id = run.id.clone();
-    let run_name = run.name.clone();
+    let run_name = told_name;
     let app_for_job = app.clone();
     let mut record = run.clone();
     let job = jobs::start(
@@ -122,12 +124,14 @@ pub fn fan_out_then(
             let state = app_for_job.state::<AutomationState>();
             let concurrency = settings.concurrency();
             let work = work.clone();
+            let app_for_log = app_for_job.clone();
             let outcomes = ctx
                 .for_each(devices, concurrency, move |ctx, device| {
                     let work = work.clone();
                     let state = state.clone();
                     let run_id = run_id.clone();
                     let run_name = run_name.clone();
+                    let app = app_for_log.clone();
                     async move {
                         let started = Instant::now();
                         // The one place two runs are kept off one device.
@@ -156,6 +160,9 @@ pub fn fan_out_then(
                         result.name = device.name.clone();
                         result.ok = result.state == DeviceState::Ok;
                         result.elapsed_ms = started.elapsed().as_millis() as u64;
+                        // The log is read by everybody, and an error quotes
+                        // what the device said.
+                        let told = redact::outcome(&app, &result).await;
                         match result.state {
                             DeviceState::Ok => ctx.device(&device.id, "info", format!("{} ok", device.name)),
                             DeviceState::Unreached => ctx.device(
@@ -164,7 +171,7 @@ pub fn fan_out_then(
                                 format!(
                                     "{} could not be reached: {}",
                                     device.name,
-                                    result.error.clone().unwrap_or_else(|| "no reason given".into())
+                                    told.error.unwrap_or_else(|| "no reason given".into())
                                 ),
                             ),
                             DeviceState::Failed => ctx.device(
@@ -173,7 +180,7 @@ pub fn fan_out_then(
                                 format!(
                                     "{} failed: {}",
                                     device.name,
-                                    result.error.clone().unwrap_or_else(|| "no reason given".into())
+                                    told.error.unwrap_or_else(|| "no reason given".into())
                                 ),
                             ),
                             DeviceState::Skipped => {}
@@ -247,7 +254,7 @@ pub fn fan_out_then(
     let mut run = run;
     run.job_id = job.id.clone();
     db::save_run(app, &run)?;
-    app.publish("automation.runs.changed", &run);
+    announce(app, &run);
     Ok(json!({"job_id": job.id, "run_id": run.id}))
 }
 
@@ -277,8 +284,16 @@ pub fn finish(app: &App, run: &mut Run, results: &[DeviceResult]) -> AppResult<(
     db::save_results(app, &run.id, results)?;
     db::save_run(app, run)?;
     db::prune_runs(app)?;
-    app.publish("automation.runs.changed", run);
+    announce(app, run);
     Ok(())
+}
+
+/// Tell everybody that a run is there, or how it ended. An event has no one
+/// reader who could ask for the secrets, so it never holds any.
+fn announce(app: &App, run: &Run) {
+    let mut run = run.clone();
+    redact::Hidden::everywhere(app).run(&mut run);
+    app.publish("automation.runs.changed", &run);
 }
 
 /// What each device of a run the process did not live through is recorded as.
@@ -591,12 +606,114 @@ struct GetParams {
     run_id: String,
     #[serde(default)]
     device_id: Option<String>,
+    /// Hide passwords, keys and communities. On unless it is asked not to be.
+    #[serde(default = "hidden_by_default")]
+    redact: bool,
+}
+
+pub(crate) fn hidden_by_default() -> bool {
+    true
 }
 
 #[derive(Serialize)]
-struct RunDetail {
+pub(crate) struct RunDetail {
     run: Run,
     results: Vec<DeviceResult>,
+    /// Whether the secrets in it are replaced by placeholders.
+    redacted: bool,
+    /// How many different values that were.
+    hidden: usize,
+}
+
+/// A run as it is stored: with everything in it.
+#[derive(Clone)]
+struct Stored {
+    run: Run,
+    results: Vec<DeviceResult>,
+}
+
+impl Stored {
+    fn load(app: &App, run_id: &str) -> AppResult<Stored> {
+        Ok(Stored {
+            run: db::get_run(app, run_id)?,
+            results: db::results(app, run_id)?,
+        })
+    }
+
+    /// The same without its secrets, and how many different ones there were.
+    ///
+    /// The head first and then device by device, whatever was asked: so a
+    /// value has the same placeholder in the run, in its comparison and in
+    /// its export.
+    fn hide(mut self, app: &App) -> (Stored, usize) {
+        let devices = self.results.iter().map(|result| result.device_id.as_str());
+        let hidden = redact::Hidden::for_devices(app, devices);
+        hidden.run(&mut self.run);
+        hidden.results(&mut self.results);
+        let count = hidden.count();
+        (self, count)
+    }
+}
+
+/// Reading a large run is megabytes to parse and to look through: not on a
+/// thread that other requests wait for.
+async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| AppError::internal("the run could not be read"))?
+}
+
+/// The devices whose results say more in clear than hidden, for the audit.
+fn that_hold_secrets<'a>(
+    clear: &'a [DeviceResult],
+    shown: &'a [DeviceResult],
+    more: impl Fn(&DeviceResult, &DeviceResult) -> bool + 'a,
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    clear
+        .iter()
+        .zip(shown)
+        .filter(move |(clear, shown)| more(clear, shown))
+        .map(|(clear, _)| (clear.device_id.as_str(), clear.name.as_str()))
+}
+
+/// One run with its results, for the two methods that open one.
+pub(crate) async fn detail(
+    app: &App,
+    method: &'static str,
+    run_id: String,
+    device_id: Option<String>,
+    redact: bool,
+) -> AppResult<RunDetail> {
+    let app = app.clone();
+    off_thread(move || {
+        let mut stored = Stored::load(&app, &run_id)?;
+        if let Some(device_id) = &device_id {
+            stored
+                .results
+                .retain(|result| &result.device_id == device_id);
+        }
+        let clear = (!redact).then(|| stored.clone());
+        let (shown, hidden) = stored.hide(&app);
+        let Stored { run, results } = match clear {
+            Some(clear) => {
+                let holding = that_hold_secrets(&clear.results, &shown.results, |clear, shown| {
+                    clear != shown
+                });
+                redact::audit_unredacted(&app, &run_id, method, holding);
+                clear
+            }
+            None => shown,
+        };
+        Ok(RunDetail {
+            run,
+            results,
+            redacted: redact,
+            hidden,
+        })
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -606,6 +723,8 @@ struct CompareParams {
     /// Extra regular expressions whose lines are ignored when grouping.
     #[serde(default)]
     ignore: Vec<String>,
+    #[serde(default = "hidden_by_default")]
+    redact: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -614,6 +733,9 @@ struct SearchParams {
     query: String,
     #[serde(default)]
     regex: bool,
+    /// What is hidden is not found, and nothing says that it was there.
+    #[serde(default = "hidden_by_default")]
+    redact: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -621,6 +743,8 @@ struct ExportParams {
     run_id: String,
     #[serde(default)]
     format: String,
+    #[serde(default = "hidden_by_default")]
+    redact: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -652,6 +776,7 @@ pub fn start_command_run(app: &App, params: RunParams) -> AppResult<Value> {
             "one command per entry: `{bad}` contains a line break"
         )));
     }
+    redact::refuse_placeholders(&commands)?;
     let devices = select::resolve(app, &params.select)?;
     let sends: Vec<(&Device, &[String])> = devices
         .iter()
@@ -740,46 +865,108 @@ pub fn register(builder: &mut AppBuilder) {
         if let Some(kind) = params.kind {
             runs.retain(|run| run.kind == kind);
         }
+        let hidden = redact::Hidden::everywhere(&app);
+        for run in &mut runs {
+            hidden.run(run);
+        }
         Ok(runs)
     });
 
     router.add("runner.get", |app: App, params: GetParams| async move {
-        let run = db::get_run(&app, &params.run_id)?;
-        let mut results = db::results(&app, &params.run_id)?;
-        if let Some(device_id) = &params.device_id {
-            results.retain(|result| &result.device_id == device_id);
-        }
-        Ok(RunDetail { run, results })
+        detail(
+            &app,
+            "runner.get",
+            params.run_id,
+            params.device_id,
+            params.redact,
+        )
+        .await
     });
 
     router.add(
         "runner.compare",
         |app: App, params: CompareParams| async move {
-            let settings = Settings::load(&app);
-            let results = db::results(&app, &params.run_id)?;
-            compare::compare(&results, &params.command, &settings, &params.ignore)
+            off_thread(move || {
+                let settings = Settings::load(&app);
+                let stored = Stored::load(&app, &params.run_id)?;
+                let clear = (!params.redact).then(|| stored.clone());
+                // Hidden first and compared then. A password that differs is
+                // still a difference, because two values never share a
+                // placeholder; and what a pattern to ignore lines may ask
+                // about is what the answer shows.
+                let (shown, _) = stored.hide(&app);
+                let results = clear
+                    .as_ref()
+                    .map_or(&shown.results, |clear| &clear.results);
+                let mut compared =
+                    compare::compare(results, &params.command, &settings, &params.ignore)?;
+                compared.redacted = params.redact;
+                if let Some(clear) = &clear {
+                    let holding =
+                        that_hold_secrets(&clear.results, &shown.results, |clear, shown| {
+                            compare::answer(clear, &params.command)
+                                .is_some_and(|answer| !shown.outputs.contains(answer))
+                        });
+                    redact::audit_unredacted(&app, &params.run_id, "runner.compare", holding);
+                }
+                Ok(compared)
+            })
+            .await
         },
     );
 
     router.add(
         "runner.search",
         |app: App, params: SearchParams| async move {
-            let results = db::results(&app, &params.run_id)?;
-            compare::search(&results, &params.query, params.regex)
+            off_thread(move || {
+                let stored = Stored::load(&app, &params.run_id)?;
+                let clear = (!params.redact).then(|| stored.clone());
+                let (shown, _) = stored.hide(&app);
+                let Some(clear) = clear else {
+                    return compare::search(&shown.results, &params.query, params.regex);
+                };
+                let found = compare::search(&clear.results, &params.query, params.regex)?;
+                let holding = that_hold_secrets(&clear.results, &shown.results, |clear, shown| {
+                    let lines: std::collections::HashSet<&str> = shown
+                        .outputs
+                        .iter()
+                        .flat_map(|output| output.output.lines().map(str::trim_end))
+                        .collect();
+                    found
+                        .iter()
+                        .filter(|found| found.device_id == clear.device_id)
+                        .any(|found| !lines.contains(found.line.as_str()))
+                });
+                redact::audit_unredacted(&app, &params.run_id, "runner.search", holding);
+                Ok(found)
+            })
+            .await
         },
     );
 
     router.add(
         "runner.export",
         |app: App, params: ExportParams| async move {
-            let run = db::get_run(&app, &params.run_id)?;
-            let results = db::results(&app, &params.run_id)?;
-            let format = if params.format.trim().is_empty() {
-                "text".to_string()
-            } else {
-                params.format.trim().to_ascii_lowercase()
+            let format = match params.format.trim() {
+                "" => "text".to_string(),
+                format => format.to_ascii_lowercase(),
             };
-            Ok(json!({"text": compare::export(&run, &results, &format)?}))
+            off_thread(move || {
+                let stored = Stored::load(&app, &params.run_id)?;
+                let clear = (!params.redact).then(|| stored.clone());
+                let (shown, hidden) = stored.hide(&app);
+                let Stored { run, results } = clear.as_ref().unwrap_or(&shown);
+                let text = compare::export(run, results, &format, params.redact, hidden)?;
+                if let Some(clear) = &clear {
+                    let holding =
+                        that_hold_secrets(&clear.results, &shown.results, |clear, shown| {
+                            clear != shown
+                        });
+                    redact::audit_unredacted(&app, &params.run_id, "runner.export", holding);
+                }
+                Ok(json!({"text": text, "redacted": params.redact, "hidden": hidden}))
+            })
+            .await
         },
     );
 

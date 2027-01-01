@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test --release -p nocturne-automation --test zz_speed -- --nocapture 2>&1 | grep -E \"SPEED|error|panicked|warning: unused\" -A8"], "tests": [], "keep": []}
