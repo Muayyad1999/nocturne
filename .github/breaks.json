@@ -1,0 +1,93 @@
+[
+ {
+  "name": "arranging a lab alone drops the places of the real network",
+  "file": "crates/nocturne-topology/src/api.rs",
+  "old": "let mut places = unseen.places;",
+  "new": "let mut places = BTreeMap::<String, Position>::new();",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "a lab arranged alone is put on the real network",
+  "file": "crates/nocturne-topology/src/api.rs",
+  "old": "positions = layout::beside(positions, &unseen.standing);",
+  "new": "positions = layout::beside(positions, &BTreeMap::new());",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "a lab without places is shown alone on the spot of the real network",
+  "file": "crates/nocturne-topology/src/layout.rs",
+  "old": "        return beside(drawing, others);",
+  "new": "        return beside(drawing, &Positions::new());",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "what is no device is not kept clear of",
+  "file": "crates/nocturne-topology/src/views.rs",
+  "old": "(lab, seen && lab.is_none_or(|lab| labs.contains(lab)))",
+  "new": "(lab, false && seen && lab.is_none_or(|lab| labs.contains(lab)))",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "a deleted lab is kept clear of for ever",
+  "file": "crates/nocturne-topology/src/views.rs",
+  "old": "(lab, seen && lab.is_none_or(|lab| labs.contains(lab)))",
+  "new": "(lab, seen || lab.is_none_or(|lab| labs.contains(lab)))",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "every network is offered whether anything changed in it or not",
+  "file": "crates/nocturne-topology/src/history.rs",
+  "old": "        .filter(Changes::anything)\n        .map(|other| other.network)",
+  "new": "        .map(|other| other.network)",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "a lab alone on the drawing is told apart from nothing",
+  "file": "crates/nocturne-topology/src/graph.rs",
+  "old": "let several = parts.iter().filter(|part| !part.nodes.is_empty()).count() > 1;",
+  "new": "let several = !parts.is_empty();",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "an end that is in both is said to be elsewhere",
+  "file": "crates/nocturne-topology/src/path.rs",
+  "old": "        device(asked)\n            .or_else(address)",
+  "new": "        address()",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "a name not in the lab asked is said to be in no inventory",
+  "file": "crates/nocturne-topology/src/locate.rs",
+  "old": "Some(lab_id) if !lab_id.trim().is_empty() => ask::called(&collected.network),",
+  "new": "Some(lab_id) if lab_id.trim().is_empty() => ask::called(&collected.network),",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "a host of a lab does not look simulated",
+  "file": "crates/nocturne-topology/src/endpoints.rs",
+  "old": "            lab: collected.network.is_some(),",
+  "new": "            lab: false,",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "a lab alone is put in a box in the text formats",
+  "file": "crates/nocturne-topology/src/export/mod.rs",
+  "old": "    if !real && labs.len() < 2 {",
+  "new": "    if !real && labs.is_empty() {",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "the VLAN check judges every device once for each network",
+  "file": "crates/nocturne-insights/src/checks/l2.rs",
+  "old": "    for data in devices.iter().filter(|data| world.is_target(data.id())) {\n        if data.vlans.is_none() {",
+  "new": "    for data in world.targets() {\n        if data.vlans.is_none() {",
+  "test": "cargo test -p nocturne-insights --lib"
+ },
+ {
+  "name": "the software check judges every device once for each network",
+  "file": "crates/nocturne-insights/src/checks/fleet.rs",
+  "old": "for data in devices.iter().filter(|data| world.is_target(data.id())) {\n        match group_of(data)",
+  "new": "for data in world.targets() {\n        match group_of(data)",
+  "test": "cargo test -p nocturne-insights --lib"
+ }
+]
