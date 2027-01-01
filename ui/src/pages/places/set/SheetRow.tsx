@@ -57,7 +57,6 @@ export interface SheetRowHandlers extends Record<string, (...args: never[]) => v
   edit: (row: string) => void;
   meant: (row: string, said: string, candidate: Candidate) => void;
   wayOut: (row: string, op: Op) => void;
-  left: (row: string, text: string) => void;
 }
 
 export const SheetRow = memo(function SheetRow({
@@ -126,7 +125,6 @@ export const SheetRow = memo(function SheetRow({
             onChange={(choice) => on.take(row, choice)}
             onEnter={() => on.enter(row)}
             onMove={(delta, extend) => on.move(row, delta, extend)}
-            onLeave={(text) => on.left(row, text)}
           />
         ) : (
           <button

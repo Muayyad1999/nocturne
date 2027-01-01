@@ -25,6 +25,7 @@ import { Skeleton } from '@/design/Skeleton';
 import { toast } from '@/design/Toast';
 import { copyText } from '@/lib/clipboard';
 import { useNow } from '@/lib/useNow';
+import { steps } from '../door/steps';
 import { doorName } from '../shared/fold';
 import { apart } from '../shared/text';
 import { Name } from '../shared/Way';
@@ -61,7 +62,7 @@ export function SecretsCard({ of, name, locked = false }: SecretsCardProps) {
   );
   const [shown, setShown] = useState<Shown | null>(null);
   const [writing, setWriting] = useState<SecretName | 'new' | null>(null);
-  const write = useWriteSecret(of);
+  const write = useWriteSecret(of, name);
 
   // Whatever comes of an answer that arrives after one went away: nothing.
   const alive = useRef(true);
@@ -187,6 +188,7 @@ export function SecretsCard({ of, name, locked = false }: SecretsCardProps) {
       {writing && (
         <SecretDialog
           of={of}
+          write={write}
           title={writing === 'new' ? `A code or password for ${name}` : `Change ${writing.name}`}
           was={writing === 'new' ? undefined : writing}
           taken={own.map((one) => one.name)}
@@ -207,11 +209,17 @@ function Left({ until }: { until: number }) {
   );
 }
 
-function useWriteSecret(of: Ref) {
+function useWriteSecret(of: Ref, owner: string) {
   const queryClient = useQueryClient();
-  return async (secret: Omit<SecretSetParams, 'ref'>): Promise<boolean> => {
+  return async (secret: Omit<SecretSetParams, 'ref'>, isNew = false): Promise<boolean> => {
     try {
-      await rpc<Applied>('places.secret.set', { ref: of, ...secret });
+      const { step } = await rpc<Applied>('places.secret.set', { ref: of, ...secret });
+      if (step !== undefined) {
+        // Ctrl+Z means what was done last. What took a text away cannot be
+        // taken back, and then it must not take back what was done before it.
+        if (isNew) steps.made({ step, title: `“${secret.name ?? 'Door code'}” of ${apart(owner)}` });
+        else steps.forget();
+      }
       await invalidateMethods(queryClient, ['places.']);
       return true;
     } catch (error) {
@@ -223,19 +231,19 @@ function useWriteSecret(of: Ref) {
 
 interface SecretDialogProps {
   of: Ref;
+  write: ReturnType<typeof useWriteSecret>;
   title: string;
   was: SecretName | undefined;
   taken: readonly string[];
   onClose: () => void;
 }
 
-function SecretDialog({ of, title, was, taken, onClose }: SecretDialogProps) {
+function SecretDialog({ of, write, title, was, taken, onClose }: SecretDialogProps) {
   const offered = (of.startsWith('place:') ? PLACE_NAMES : THING_NAMES).filter((one) => !taken.includes(one));
   const [name, setName] = useState(was?.name ?? offered[0] ?? '');
   const [isWifi, setWifi] = useState(was?.wifi ?? /wi-?fi/i.test(offered[0] ?? ''));
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
-  const write = useWriteSecret(of);
   const isTaken = !was && taken.some((one) => doorName(one) === doorName(name));
   const isTooLong = [...name.trim()].length > MOST_LETTERS;
 
@@ -243,7 +251,7 @@ function SecretDialog({ of, title, was, taken, onClose }: SecretDialogProps) {
     event.preventDefault();
     if (busy || name.trim() === '' || text === '' || isTaken || isTooLong) return;
     setBusy(true);
-    const isSaved = await write({ name: name.trim(), text, ...(isWifi ? { wifi: true } : {}) });
+    const isSaved = await write({ name: name.trim(), text, ...(isWifi ? { wifi: true } : {}) }, !was);
     setBusy(false);
     if (!isSaved) return;
     toast.success(`${name.trim()} is in the vault`);

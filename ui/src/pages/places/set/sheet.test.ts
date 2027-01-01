@@ -13,11 +13,13 @@ import {
   fromSites,
   isOvertaken,
   meanBox,
+  namesakes,
   opsOf,
   placeOf,
   problemsOf,
   rowProblems,
   savedWords,
+  settleSheet,
   sitesToUse,
   stoppedRows,
   type Sheet,
@@ -36,6 +38,8 @@ const d: Choice = {
     { name: 'Floor 1', kind: 'floor' },
   ],
 };
+/** Everything the door names is written down, and no row has a place. */
+const page = { isThere: () => true, textOf: () => '' };
 const free = (key: string) => ({ key, was: null });
 const thing = (ref: string, site = '', was: Choice | null = null): Thing => ({
   ref,
@@ -212,10 +216,119 @@ describe('the sheet of Set buildings', () => {
       counts: { new: 0, changed: 0, same: 0, stopped: 1 },
       ops: [{ i: 4, status: 'stopped', problems: [{ level: 'stop', code: 'not_found', text: 'No.', said: 'NOWHERE', near }] }],
     };
-    const problems = rowProblems(answer, made, sheet);
+    const problems = rowProblems(answer, made, sheet, page);
     expect(problems.get('box:1')?.[0]?.near?.map((one) => one.name)).toEqual(['NOWHERE-2']);
     expect([...stoppedRows(problems)]).toEqual(['box:1', 'box:2', 'box:3']);
     expect(problems.get('box:3')?.[0]?.text).toMatch(/ATTIC-B/);
+  });
+});
+
+describe('a place that was made by now', () => {
+  it('is meant by the rows that were to make it, and made again once it is gone', () => {
+    const sheet = choose(EMPTY_SHEET, [free('gear:1'), free('gear:2')], d);
+    const before = placesOf({ places: campus() });
+    expect(settleSheet(sheet, before)).toBe(sheet);
+
+    const half = placesOf({ places: [...campus(), { id: 'd', ref: 'place:d', kind: 'building', name: 'building  D', parent: 'place:hq', devices: 1 }] });
+    expect(opsOf(settleSheet(sheet, half)).ops[0]).toMatchObject({ op: 'place.save', name: 'Floor 1', parent: 'place:d' });
+
+    const whole = placesOf({
+      places: [
+        ...campus(),
+        { id: 'd', ref: 'place:d', kind: 'building', name: 'Building D', parent: 'place:hq', devices: 1 },
+        { id: 'd1', ref: 'place:d1', kind: 'floor', name: 'Floor 1', parent: 'place:d', devices: 1 },
+      ],
+    });
+    const settled = settleSheet(sheet, whole);
+    expect(opsOf(settled).ops).toEqual([
+      { op: 'gear.put', ref: 'gear:1', place: 'place:d1' },
+      { op: 'gear.put', ref: 'gear:2', place: 'place:d1' },
+    ]);
+    expect(settled.last).toEqual({ is: 'place', ref: 'place:d1' });
+  });
+
+  it('is never one of a lab that is called the same', () => {
+    const sheet = choose(EMPTY_SHEET, [free('gear:1')], { is: 'new', under: null, levels: [{ name: 'Practice', kind: 'building' }] });
+    const places = placesOf({ places: [{ id: 'p', ref: 'place:p', kind: 'building', name: 'Practice', lab_id: 'l', devices: 0 }] });
+    expect(settleSheet(sheet, places)).toBe(sheet);
+  });
+});
+
+describe('two switches of one name on the sheet', () => {
+  const box = (name: string, on = '') => ({ name, ports: '', on });
+  const two = () => {
+    let sheet = addBox(addBox(EMPTY_SHEET, box('CAB'), b), box('cab'), b);
+    sheet = addBox(sheet, box('LAST', 'CAB 3'), null);
+    return sheet;
+  };
+  const several = (i: number): Applied => ({
+    hash: 'h',
+    counts: { new: 0, changed: 0, same: 0, stopped: 1 },
+    ops: [
+      {
+        i,
+        status: 'stopped',
+        problems: [
+          {
+            level: 'stop',
+            code: 'several',
+            text: 'Which one?',
+            said: 'CAB',
+            candidates: [
+              { ref: 'gear:for-a-moment', name: 'cab' },
+              { ref: 'gear:for-another', name: 'CAB' },
+              { ref: 'gear:there', name: 'CAB', line: 'Building A' },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const words = { isThere: (ref: string) => ref === 'gear:there', textOf: () => 'Building B' };
+
+  it('are told apart by where they stand, and either can be meant', () => {
+    const sheet = two();
+    const offered = rowProblems(several(3), opsOf(sheet), sheet, words).get('box:3')?.[0]?.candidates ?? [];
+    expect(offered).toEqual([
+      { ref: 'tmp:box1', name: 'CAB', line: 'line 1 of this page · Building B' },
+      { ref: 'tmp:box2', name: 'cab', line: 'line 2 of this page · Building B' },
+      { ref: 'gear:there', name: 'CAB', line: 'Building A' },
+    ]);
+    const [, second] = offered;
+    if (!second) throw new Error('only one was offered');
+    const meant = meanBox(sheet, 'box:3', 'CAB', second, true);
+    expect(opsOf(meant).ops.at(-1)).toEqual({ op: 'cable.connect', a: 'tmp:box2 3', b: 'tmp:box3' });
+
+    // It waits for the one that was meant, and for no other.
+    const made = opsOf(meant);
+    const stops = (i: number): Applied => ({ ...several(3), ops: [{ i, status: 'stopped', problems: [{ level: 'stop', code: 'range', text: 'No.' }] }] });
+    expect([...stoppedRows(rowProblems(stops(0), made, meant, words))]).toEqual(['box:1']);
+    expect([...stoppedRows(rowProblems(stops(1), made, meant, words))]).toEqual(['box:2', 'box:3']);
+
+    // Once that one is off the sheet, its name has to say it again.
+    for (const rest of [dropBox(meant, 'box:2'), without(meant, new Set(['box:2']))]) {
+      expect(opsOf(rest).ops.at(-1)).toEqual({ op: 'cable.connect', a: 'cab 3', b: 'tmp:box3' });
+    }
+  });
+
+  it('are pointed out, as is one that is there already, and nothing is stopped by it', () => {
+    const found = namesakes(two().boxes, [{ ...thing('gear:9'), name: 'last', hint: '10.0.0.9' }]);
+    expect([...found.keys()]).toEqual(['box:2', 'box:3']);
+    expect(found.get('box:3')?.text).toBe('last (10.0.0.9) is there already. Saved, this is one more.');
+    expect(stoppedRows(new Map([...found].map(([key, problem]) => [key, [problem]])))).toEqual(new Set());
+  });
+
+  it('say only what is wrong with the row itself', () => {
+    const sheet = choose(EMPTY_SHEET, [free('gear:1')], d);
+    const answer: Applied = {
+      hash: 'h',
+      counts: { new: 0, changed: 0, same: 0, stopped: 2 },
+      ops: [
+        { i: 0, status: 'stopped', problems: [{ level: 'stop', code: 'same_name', text: 'HQ has a Building D already.' }] },
+        { i: 2, status: 'stopped', problems: [{ level: 'stop', code: 'needs_another', text: 'It needs `tmp:new2`.' }] },
+      ],
+    };
+    expect(rowProblems(answer, opsOf(sheet), sheet, words).get('gear:1')?.map((one) => one.code)).toEqual(['same_name']);
   });
 });
 

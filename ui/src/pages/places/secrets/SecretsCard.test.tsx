@@ -3,7 +3,8 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQueryClient } from '@/api/queryClient';
-import { byName, click, mount, settle, unmount } from '../shared/testingDom';
+import { steps, useSteps } from '../door/steps';
+import { byName, click, mount, settle, type, unmount } from '../shared/testingDom';
 import { SecretsCard } from './SecretsCard';
 
 const backend = vi.hoisted(() => ({ rpc: vi.fn<(method: string, params?: unknown) => Promise<unknown>>() }));
@@ -22,6 +23,7 @@ beforeEach(() => {
       return { rows: [{ name: 'Door code', wifi: false, changed_at: 1, by: { id: 'local', name: 'This computer' } }] };
     }
     if (method === 'places.secret.show') return { text: CODE, hide_at: Date.now() + 30_000 };
+    if (method === 'places.secret.set') return { step: 5, ops: [] };
     throw new Error(`nobody asks for ${method} here`);
   });
 });
@@ -49,6 +51,30 @@ async function show() {
   // `settle` waits by the clock, which stands still in the first test.
   await act(async () => void (await new Promise((done) => setImmediate(done))));
 }
+
+describe('taking back after a code', () => {
+  const write = async (open: string, save: string) => {
+    click(byName('button', open));
+    await settle();
+    type([...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input')].at(-1) as HTMLInputElement, CODE);
+    click(byName('[role="dialog"] button', save));
+    await settle();
+    await settle();
+  };
+
+  it('means the code that was just written, and after one was replaced nothing that was done before it', async () => {
+    steps.forget();
+    steps.made({ step: 1, title: 'SW-1 to Building B' });
+    await open();
+    await write('Add', 'Save');
+    expect(useSteps.getState().made.map((one) => [one.step, one.title])).toEqual([
+      [1, 'SW-1 to Building B'],
+      [5, '“Alarm code” of Closet 2A'],
+    ]);
+    await write('Change Door code', 'Save');
+    expect(useSteps.getState().made).toEqual([]);
+  });
+});
 
 describe('a code on the screen', () => {
   it('is asked for by a person only, and hides itself after half a minute', async () => {

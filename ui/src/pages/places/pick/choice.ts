@@ -40,6 +40,28 @@ export function sameChoice(one: Choice | null, other: Choice | null): boolean {
   return choiceKey(one) === choiceKey(other);
 }
 
+/**
+ * A place that was to be made and is there by now: that one is meant. Made a
+ * second time it would be refused, and the row with it. What is still missing
+ * below it stays to be made.
+ */
+export function settledChoice<C extends Choice | null>(choice: C, places: Places): C | Choice {
+  if (choice?.is !== 'new') return choice;
+  let under = choice.under;
+  let depth = 0;
+  for (const { name } of choice.levels) {
+    const beside = under === null ? places.top : (places.byRef.get(under)?.children ?? []);
+    const there = beside.find((one) => !one.planned && one.row.lab_id === undefined && doorName(one.row.name) === doorName(name));
+    if (!there) break;
+    under = there.row.ref;
+    depth += 1;
+  }
+  if (depth === 0 || under === null) return choice;
+  return depth === choice.levels.length
+    ? { is: 'place', ref: under }
+    : { is: 'new', under, levels: choice.levels.slice(depth) };
+}
+
 /** What it is called: `Building B / Floor 2`, whole or only its last part. */
 export function choiceText(choice: Choice, places: Places, how: 'whole' | 'last' = 'whole'): string {
   if (choice.is === 'nowhere') return `No place (${NOWHERE_WORDS[choice.nowhere]})`;

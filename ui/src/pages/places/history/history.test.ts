@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError } from '@/api/errors';
 import type { HistoryChange, HistoryRow } from '@/api/types/places/history';
+import { answer, useQuestion } from '../door/question';
 import { toTakeBack, undoFrom } from './undoFrom';
 import { differences, valueText, type Words } from './values';
 
@@ -50,7 +51,7 @@ describe('taking them back', () => {
       if ((params as { step: number }).step === 2) {
         throw new RpcError('conflict', 'not all', { kept: [{ ref: 'place:b', name: 'Building B', why: 'Sara changed it' }] });
       }
-      return { ops: [] };
+      return { ops: [], kept: [], for_good: [] };
     });
     const counts: number[] = [];
     const result = await undoFrom([step(3), step(2), step(1)], (done) => counts.push(done));
@@ -58,7 +59,20 @@ describe('taking them back', () => {
     expect(result.stopped?.row.step).toBe(2);
     expect(result.stopped?.why).toContain('Sara changed it');
     expect(counts).toEqual([1]);
-    expect(backend.rpc).toHaveBeenCalledTimes(2);
+    expect(backend.rpc.mock.calls.every(([, params]) => (params as { step: number }).step >= 2)).toBe(true);
+  });
+
+  it('asks before a step that loses a code, and stops there where it is to stay', async () => {
+    backend.rpc.mockImplementation(async (_method, params) => {
+      const isCode = (params as { step: number }).step === 2;
+      return { ops: [], kept: [], for_good: isCode ? ['“Door code” of Closet 2A'] : [] };
+    });
+    const going = undoFrom([step(3), step(2), step(1)], () => undefined);
+    await vi.waitFor(() => expect(useQuestion.getState().question?.goes?.forGood).toEqual(['“Door code” of Closet 2A']));
+    answer(null);
+    const result = await going;
+    expect(numbers(result.done)).toEqual([3]);
+    expect(result.stopped?.row.step).toBe(2);
   });
 
   it('does not even try one the history says cannot be', async () => {

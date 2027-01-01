@@ -6,8 +6,8 @@
 
 import type { Applied, Candidate, GearKind, Op, Problem, Ref } from '@/api/types/places/door';
 import { formatCount } from '@/lib/format';
-import { meantIn, wayFor } from '../door/answers';
-import { type Choice, NewPlaces, sameChoice } from '../pick/choice';
+import { meantIn, ownProblems, wayFor } from '../door/answers';
+import { type Choice, NewPlaces, sameChoice, settledChoice } from '../pick/choice';
 import { certain, choiceOf, pickLines } from '../pick/match';
 import { cleanName, doorName } from '../shared/fold';
 import type { Places } from '../shared/places';
@@ -113,7 +113,37 @@ export function changeBox(sheet: Sheet, key: string, change: Partial<Omit<Box, '
 export function dropBox(sheet: Sheet, key: string): Sheet {
   const chosen = new Map(sheet.chosen);
   chosen.delete(key);
-  return { ...sheet, chosen, boxes: sheet.boxes.filter((box) => box.key !== key) };
+  return { ...sheet, chosen, boxes: withoutBoxes(sheet.boxes, new Set([key])) };
+}
+
+/**
+ * The boxes that stay. One that was said to hang on a box that goes says so by
+ * its text again: what goes is either written by now, and found by its name,
+ * or nowhere.
+ */
+function withoutBoxes(boxes: readonly Box[], gone: ReadonlySet<string>): Box[] {
+  return boxes
+    .filter((box) => !gone.has(box.key))
+    .map((box) => {
+      const on = boxMeant(box);
+      if (on === undefined || !gone.has(on)) return box;
+      const { onRef: _, ...rest } = box;
+      return rest;
+    });
+}
+
+/** The box of this sheet that another one was said to hang on. */
+function boxMeant(box: Box): string | undefined {
+  const number = /^tmp:box(\d+)(?:\s|$)/.exec(box.onRef ?? '')?.[1];
+  return number === undefined ? undefined : `box:${number}`;
+}
+
+/** The sheet with every place that is there by now, see {@link settledChoice}. */
+export function settleSheet(sheet: Sheet, places: Places): Sheet {
+  const chosen = new Map([...sheet.chosen].map(([key, choice]) => [key, settledChoice(choice, places)]));
+  const last = settledChoice(sheet.last, places);
+  const isSame = last === sheet.last && [...chosen].every(([key, choice]) => choice === sheet.chosen.get(key));
+  return isSame ? sheet : { ...sheet, chosen, last };
 }
 
 /** How many rows would be written. */
@@ -143,7 +173,7 @@ export function without(sheet: Sheet, written: ReadonlySet<string>): Sheet {
   return {
     ...sheet,
     chosen: new Map([...sheet.chosen].filter(([key]) => !written.has(key))),
-    boxes: sheet.boxes.filter((box) => !written.has(box.key)),
+    boxes: withoutBoxes(sheet.boxes, written),
   };
 }
 
@@ -167,11 +197,10 @@ const tmpOf = (key: string) => `tmp:${key.replace(':', '')}`;
 
 /**
  * One of the names offered was meant; the port that was typed behind it stays.
- * `isThere`: it is written down. Another box of this sheet is not yet, and the
- * reference the door gave it while it looked is good for nothing afterwards:
- * its name is all there is of it.
+ * `isKnown`: its reference holds when it is sent. Where it does not, its name
+ * is all there is of it.
  */
-export function meanBox(sheet: Sheet, key: string, said: string, { ref, name }: Candidate, isThere: boolean): Sheet {
+export function meanBox(sheet: Sheet, key: string, said: string, { ref, name }: Candidate, isKnown: boolean): Sheet {
   const box = sheet.boxes.find((one) => one.key === key);
   const onRef = box && meantIn(box.onRef ?? box.on, said, ref);
   if (!box || onRef == null) return sheet;
@@ -181,7 +210,7 @@ export function meanBox(sheet: Sheet, key: string, said: string, { ref, name }: 
   const { onRef: _, ...rest } = box;
   return {
     ...sheet,
-    boxes: sheet.boxes.map((one) => (one.key === key ? { ...rest, on, ...(isThere ? { onRef } : {}) } : one)),
+    boxes: sheet.boxes.map((one) => (one.key === key ? { ...rest, on, ...(isKnown ? { onRef } : {}) } : one)),
   };
 }
 
@@ -265,19 +294,52 @@ export function opsOf(sheet: Sheet, leave: ReadonlySet<string> = new Set()): She
   };
 }
 
+/** What the page knows and the sheet does not. */
+export interface PageWords {
+  /** Whether a thing is written down: its reference holds when it is sent. */
+  isThere: (ref: Ref) => boolean;
+  textOf: (choice: Choice) => string;
+}
+
+/**
+ * The names the door offers, as they can be sent. Another box of this sheet is
+ * not written yet, and the reference the door gave it while it looked is good
+ * for nothing afterwards: it is offered by the name it has in the operations,
+ * and by where it stands on the page, for two may be called the same.
+ */
+function asSent(names: readonly Candidate[], boxes: readonly Box[], { isThere, textOf }: PageWords, chosen: Sheet['chosen']): Candidate[] {
+  const sent: Candidate[] = [];
+  const done = new Set<string>();
+  for (const one of names) {
+    const name = doorName(one.name);
+    const alike = !one.ref.startsWith('gear:') || isThere(one.ref) ? [] : boxes.filter((box) => doorName(box.name) === name);
+    if (alike.length === 0) sent.push(one);
+    else if (!done.has(name)) {
+      done.add(name);
+      for (const box of alike) {
+        const choice = chosen.get(box.key);
+        const line = [`line ${boxes.indexOf(box) + 1} of this page`, ...(choice ? [textOf(choice)] : [])].join(' · ');
+        sent.push({ ref: tmpOf(box.key), name: box.name, line });
+      }
+    }
+  }
+  return sent;
+}
+
 /**
  * What stands beside the rows. A box that hangs on another one of the sheet
  * which cannot be saved waits with it: written alone it would lose its cable.
  */
-export function rowProblems(applied: Applied, of: SheetOps, sheet: Sheet): Map<string, Problem[]> {
+export function rowProblems(applied: Applied, of: SheetOps, sheet: Sheet, page: PageWords): Map<string, Problem[]> {
   const found = problemsOf(applied, of);
   for (const [key, all] of found) {
     const own = doorName(sheet.boxes.find((box) => box.key === key)?.name ?? '');
     // Nothing hangs on itself, however alike the names are.
-    const others = (names: Candidate[] | undefined) => names?.filter((one) => own === '' || doorName(one.name) !== own);
+    const others = (names: Candidate[] | undefined) =>
+      names && asSent(names, sheet.boxes, page, sheet.chosen).filter((one) => own === '' || doorName(one.name) !== own);
     found.set(
       key,
-      all.map((problem) => ({
+      ownProblems(all).map((problem) => ({
         ...problem,
         ...(problem.near ? { near: others(problem.near) } : {}),
         ...(problem.candidates ? { candidates: others(problem.candidates) } : {}),
@@ -289,11 +351,36 @@ export function rowProblems(applied: Applied, of: SheetOps, sheet: Sheet): Map<s
     const stopped = stoppedRows(found);
     const stuck = sheet.boxes.filter((box) => stopped.has(box.key)).map((box) => ({ name: box.name, hint: '', key: box.key }));
     for (const box of sheet.boxes) {
-      const on = stopped.has(box.key) ? null : holderIn(box.on, stuck)?.holder;
-      if (!on || box.onRef !== undefined) continue;
+      if (stopped.has(box.key)) continue;
+      const meant = boxMeant(box);
+      const on =
+        box.onRef === undefined ? holderIn(box.on, stuck)?.holder : stuck.find((one) => meant !== undefined && one.key === meant);
+      if (!on) continue;
       found.set(box.key, [{ level: 'stop', code: 'not_found', text: `It waits for ${apart(on.name)}, which it hangs on.` }]);
       isMore = true;
     }
+  }
+  return found;
+}
+
+/**
+ * Names that are there already, beside the box that has one again. Two things
+ * may be called the same, and nothing stops it; but most often it is the same
+ * switch, written down twice.
+ */
+export function namesakes(boxes: readonly Box[], things: readonly Thing[]): Map<string, Problem> {
+  const found = new Map<string, Problem>();
+  if (boxes.length === 0) return found;
+  const there = new Map(things.map((thing) => [doorName(thing.name), thing]));
+  const above = new Set<string>();
+  for (const box of boxes) {
+    const name = doorName(box.name);
+    const thing = there.get(name);
+    if (thing || above.has(name)) {
+      const which = thing ? `${apart(thing.name)}${thing.hint ? ` (${thing.hint})` : ''} is there already` : 'One of that name stands above';
+      found.set(box.key, { level: 'look', code: 'others_too', text: `${which}. Saved, this is one more.` });
+    }
+    above.add(name);
   }
   return found;
 }

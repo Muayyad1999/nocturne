@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useToasts } from '@/design/Toast';
 import { placesOf } from '../shared/places';
 import { campus, row } from '../shared/testing';
 import { click, mount, press, type, unmount } from '../shared/testingDom';
@@ -140,18 +141,18 @@ describe('the field a place is chosen in', () => {
     expect(field().value).toBe('Building 81');
   });
 
-  it('takes a text left in it only where it names one place, and hands on the rest', () => {
-    const left = vi.fn();
-    mount(<Field onLeave={left} />);
+  it('takes a text left in it only where it names one place, and says of any other that it was not taken', () => {
+    useToasts.setState({ toasts: [], history: [], unread: 0 });
+    mount(<Field />);
     type(field(), 'building c');
     act(() => field().blur());
     expect(said.mock.calls).toEqual([[{ is: 'place', ref: 'place:c' }]]);
-    expect(left).not.toHaveBeenCalled();
+    expect(useToasts.getState().toasts).toEqual([]);
 
     type(field(), 'Buildnig 7');
     act(() => field().blur());
     expect(said).toHaveBeenCalledTimes(1);
-    expect(left.mock.calls).toEqual([['Buildnig 7']]);
+    expect(useToasts.getState().toasts.map((one) => one.title)).toEqual(['“Buildnig 7” was not chosen']);
     expect(field().value).toBe('HQ / Building C');
   });
 

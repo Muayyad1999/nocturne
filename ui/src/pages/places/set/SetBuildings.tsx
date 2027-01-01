@@ -58,10 +58,12 @@ import {
   isBoxKey,
   isOvertaken,
   meanBox,
+  namesakes,
   opsOf,
   placeOf,
   rowProblems,
   savedWords,
+  settleSheet,
   type RowKey,
   type Sheet,
   sitesToUse,
@@ -123,7 +125,9 @@ export function SetBuildings() {
     () => new Set(isRead ? [...kept.chosen.keys()].filter((key) => !isBoxKey(key) && !byRef.has(key)) : []),
     [isRead, kept, byRef],
   );
-  const sheet = useMemo(() => (gone.size > 0 ? without(kept, gone) : kept), [kept, gone]);
+  // What is kept stays as it was chosen: a building that was made with another
+  // row and is taken back by Undo has to be made again with this one.
+  const sheet = useMemo(() => settleSheet(gone.size > 0 ? without(kept, gone) : kept, written), [kept, gone, written]);
 
   const places = useMemo(() => withPlanned(written, plannedOf(sheet.chosen.values())), [written, sheet.chosen]);
   const boxes = useMemo(() => new Map(sheet.boxes.map((box) => [box.key, box])), [sheet.boxes]);
@@ -243,11 +247,21 @@ export function SetBuildings() {
   const [fillSite, setFillSite] = useState<boolean | undefined>(undefined);
   const made = useMemo(() => opsOf(sheet), [sheet]);
   const { preview, error: previewError, check } = usePreview(made, fillSite, written);
+  const page = useMemo(
+    () => ({ isThere: (ref: string) => byRef.has(ref), textOf: (choice: Choice) => choiceText(choice, places) }),
+    [byRef, places],
+  );
   const problems = useMemo(
-    () => (preview && preview.of.ops.length > 0 ? rowProblems(preview.applied, preview.of, sheet) : new Map<string, never[]>()),
-    [preview, sheet],
+    () =>
+      preview && preview.of.ops.length > 0 ? rowProblems(preview.applied, preview.of, sheet, page) : new Map<string, never[]>(),
+    [preview, sheet, page],
   );
   const stopped = useMemo(() => stoppedRows(problems), [problems]);
+  /** The boxes with a name that is there already: that is seen, and stops nothing. */
+  const beside = useMemo(
+    () => new Map([...namesakes(sheet.boxes, things)].map(([key, twice]) => [key, [...(problems.get(key) ?? []), twice]])),
+    [sheet.boxes, things, problems],
+  );
   const count = countOf(sheet);
   const heldBack = [...stopped].filter((key) => sheet.chosen.has(key) || boxes.has(key)).length;
   const overtaken = [...sheet.chosen.keys()].filter((key) => isOvertaken(sheet, rowOf(key))).length;
@@ -289,17 +303,17 @@ export function SetBuildings() {
     const rows = writtenRows(outcome.sent ?? ops);
     if (!isHere.current) {
       // Whoever left the page while it was saved finds only the rest here.
-      takeOffDraft(sheet, rows);
+      takeOffDraft(kept, rows);
       return;
     }
     if (outcome.applied.step !== undefined) {
-      const notSaved = without(sheet, rows);
+      const notSaved = without(kept, rows);
       saved.current = {
         step: outcome.applied.step,
-        sheet: without(sheet, new Set([...notSaved.chosen.keys(), ...notSaved.boxes.map((one) => one.key)])),
+        sheet: without(kept, new Set([...notSaved.chosen.keys(), ...notSaved.boxes.map((one) => one.key)])),
       };
     }
-    reset((now) => afterSaving(now, sheet, rows));
+    reset((now) => afterSaving(now, kept, rows));
     setSelected(new Set());
     setFillSite(undefined);
     setSaid(`Saved: ${plural(rows.size, 'thing')}.`);
@@ -312,7 +326,7 @@ export function SetBuildings() {
     // A row that was corrected a moment ago is not to stay behind because of
     // what was wrong with it before, nor one just typed to be written in part.
     const known = await check();
-    const leave = known ? stoppedRows(rowProblems(known.applied, known.of, sheet)) : stopped;
+    const leave = known ? stoppedRows(rowProblems(known.applied, known.of, sheet, page)) : stopped;
     const going = without(sheet, leave);
     const n = countOf(going);
     if (n === 0) {
@@ -412,12 +426,12 @@ export function SetBuildings() {
       boxRef.current?.focus();
     },
     meant: (key: string, said: string, candidate: Candidate) => {
+      const { ref } = candidate;
       // `port:<id>|f|5` is there where `gear:<id>` is.
-      const isThere = byRef.has(candidate.ref.replace(/^port:([^|]*).*$/, 'gear:$1'));
-      change((now) => meanBox(now, key, said, candidate, isThere));
+      const isKnown = ref.startsWith('tmp:') || byRef.has(ref.replace(/^port:([^|]*).*$/, 'gear:$1'));
+      change((now) => meanBox(now, key, said, candidate, isKnown));
     },
     wayOut: (key: string, op: Op) => change((now) => wayOutOfBox(now, key, op)),
-    left: (_key: string, text: string) => setSaid(`Nothing is called ${apart(text)}. The place was not changed.`),
   });
 
   const lastPlaced = sheet.last ? placedOf(sheet.last, places) : undefined;
@@ -453,7 +467,7 @@ export function SetBuildings() {
         isBox={one !== undefined}
         isSelected={selected.has(key)}
         keepOff={thing?.keepOff === true}
-        problems={problems.get(key)}
+        problems={beside.get(key) ?? problems.get(key)}
         {...(key === active
           ? {
               picker: {

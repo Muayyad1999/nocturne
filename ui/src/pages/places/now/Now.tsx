@@ -181,7 +181,7 @@ export function Now({ placed, places }: PlaceTabProps) {
         <ThingDrawer key={thing} of={thing} places={places} onClose={() => open(null)} onPut={setPutting} />
       )}
       {putting && (
-        <PutDialog things={[putting]} places={places} onClose={() => setPutting(null)} onDone={() => setPutting(null)} />
+        <PutDialog things={[putting]} places={places} lab={placed.row.lab_id} onClose={() => setPutting(null)} onDone={() => setPutting(null)} />
       )}
     </div>
   );

@@ -4,7 +4,7 @@
  * along. Pure, so it can be tested without a page.
  */
 
-import type { Applied, Op, Ref, Said } from '@/api/types/places/door';
+import type { Applied, Op, Problem, Ref, Said } from '@/api/types/places/door';
 
 /**
  * `typed` with what the door did not understand of it replaced by `ref`; null
@@ -89,6 +89,16 @@ export function withWayOut(ops: readonly Op[], i: number, way: Op): Op[] {
     return [...before, way, ...(isMore ? [{ ...rest, ref: way.keep } as unknown as Op] : []), ...after];
   }
   return [...before, wayFor(op, way), ...ops.slice(i)];
+}
+
+/**
+ * What is wrong with something itself. That another operation was stopped
+ * which it builds on says nothing a person could act on, wherever the cause
+ * is said as well.
+ */
+export function ownProblems(problems: readonly Problem[]): Problem[] {
+  const own = problems.filter((problem) => problem.code !== 'needs_another');
+  return own.some((problem) => problem.level === 'stop') ? own : [...problems];
 }
 
 /** Without those that cannot be done: the others are still worth doing. */

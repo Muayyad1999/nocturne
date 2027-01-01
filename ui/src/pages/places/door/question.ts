@@ -15,8 +15,8 @@ export interface Question {
   applied?: Applied;
   /** … or who was faster. */
   moved?: readonly MovedRow[];
-  /** Nothing stops it, but this goes with it: for good, or until Undo. */
-  goes?: { forGood: readonly string[]; also: readonly string[] };
+  /** Nothing stops it, but this goes with it: for good, or until Undo. `by`: it is an Undo itself. */
+  goes?: { forGood: readonly string[]; also: readonly string[]; by?: 'undo' };
 }
 
 /** The operations to send instead, with reasons by their number; null: leave it. */

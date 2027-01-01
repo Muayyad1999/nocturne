@@ -34,15 +34,24 @@ const stopped = (problems: Problem[], i = 0): RpcError =>
     ops: [{ i, status: 'stopped', problems }],
   });
 
-/** The answers of the door, one after the other. */
+/** What an Undo would lose for good, as it says when it is only looked at. */
+let losses: string[] = [];
+const isLook = (method: string, params: unknown) =>
+  method === 'places.undo' && (params as { dry_run?: boolean }).dry_run === true;
+
+/** The answers of the door, one after the other; a look at an Undo is none of them. */
 function answers(...all: (unknown | RpcError)[]): void {
-  backend.rpc.mockImplementation(async () => {
+  backend.rpc.mockImplementation(async (method, params) => {
+    if (isLook(method, params)) return { ...applied(undefined), title: 'x', kept: [], rest: [], for_good: losses };
     const next = all.shift();
     if (next instanceof RpcError) throw next;
     return next;
   });
 }
-const sent = () => backend.rpc.mock.calls.map(([method, params]) => [method, params as ApplyParams] as const);
+const sent = () =>
+  backend.rpc.mock.calls
+    .filter(([method, params]) => !isLook(method, params))
+    .map(([method, params]) => [method, params as ApplyParams] as const);
 const toasts = () => useToasts.getState().toasts;
 const lastToast = () => toasts().at(-1);
 const dialog = () => document.querySelector('[role="dialog"]');
@@ -51,6 +60,7 @@ const move = { op: 'gear.put' as const, ref: 'SW-COER', place: 'place:b', rev: 3
 const words = { title: 'SW-CORE to Building B' };
 
 beforeEach(() => {
+  losses = [];
   backend.rpc.mockReset();
   useToasts.setState({ toasts: [], history: [], unread: 0 });
   steps.forget();
@@ -143,6 +153,27 @@ describe('a step', () => {
 });
 
 describe('a step that is stopped', () => {
+  it('says the cause once, not that what builds on it cannot be done either', async () => {
+    const cause: Problem = { level: 'stop', code: 'same_name', text: 'HQ has a Building D already.' };
+    const follower: Problem = { level: 'stop', code: 'needs_another', text: 'It needs `tmp:new1`.' };
+    const both = new RpcError('invalid', 'no', {
+      ...applied(undefined, { counts: { new: 0, changed: 0, same: 0, stopped: 2 } }),
+      ops: [
+        { i: 0, status: 'stopped', problems: [cause] },
+        { i: 1, status: 'stopped', problems: [follower] },
+      ],
+    });
+    answers(both);
+    const outcome = door.apply({ ops: [{ op: 'place.save', tmp: 'new1', name: 'Building D' }, { ...move, place: 'tmp:new1' }] }, words);
+    await settle();
+    expect(dialog()?.textContent).toContain('one thing is in the way');
+    expect(dialog()?.textContent).toContain('HQ has a Building D already.');
+    expect(dialog()?.textContent).not.toContain('tmp:');
+    expect(dialog()?.textContent).not.toContain('Do the other');
+    click(byName('button', 'Cancel'));
+    await outcome;
+  });
+
   it('asks what was meant, and does it with the answer', async () => {
     const near = [{ ref: 'gear:core', name: 'SW-CORE', line: 'in Building A' }];
     answers(stopped([{ level: 'stop', code: 'not_found', text: 'There is no SW-COER.', said: 'SW-COER', near }]), applied(7));
@@ -316,6 +347,60 @@ describe('taking back', () => {
     await settle();
     expect(sent()[1]).toEqual(sent()[0]);
     expect(lastToast()?.title).toBe('Taken back');
+  });
+
+  it('asks before it loses a code for good, and leaves it where nobody says yes', async () => {
+    losses = ['“Door code” of Closet 2A'];
+    answers(undone(9), undone(10));
+    const first = door.undo(7, 'Set “Door code” of Closet 2A');
+    await settle();
+    expect(dialog()?.textContent).toContain('This goes for good');
+    expect(dialog()?.textContent).toContain('“Door code” of Closet 2A');
+    click(byName('button', 'Cancel'));
+    expect(await first).toBe(false);
+    expect(sent()).toEqual([]);
+    expect(toasts()).toEqual([]);
+
+    const second = door.undo(7, 'Set “Door code” of Closet 2A');
+    await settle();
+    click(byName('button', 'Take it back'));
+    expect(await second).toBe(true);
+    await settle();
+    expect(sent()).toHaveLength(1);
+    expect(dialog()).toBeNull();
+  });
+
+  it('asks the same of what is done again', async () => {
+    answers(applied(7), undone(8));
+    await door.apply({ ops: [move] }, words);
+    await door.undoLast();
+    losses = ['“PIN” of SW-1'];
+    const again = door.redoLast();
+    await settle();
+    click(byName('button', 'Cancel'));
+    await again;
+    expect(sent()).toHaveLength(2);
+  });
+
+  it('is not done where nobody could look what it loses, and trying again looks again', async () => {
+    losses = ['“PIN” of SW-1'];
+    answers(undone(9));
+    backend.rpc.mockRejectedValueOnce(new RpcError('unavailable', 'Nocturne does not answer'));
+    expect(await door.undo(7, 'x')).toBe(false);
+    expect(sent()).toEqual([]);
+    lastToast()?.action?.onSelect();
+    await settle();
+    expect(dialog()?.textContent).toContain('“PIN” of SW-1');
+    click(byName('button', 'Cancel'));
+    await settle();
+  });
+
+  it('takes two steps back when the keys are pressed twice, and not one of them twice', async () => {
+    answers(applied(7), applied(8), undone(9), undone(10));
+    await door.apply({ ops: [move] }, { title: 'first' });
+    await door.apply({ ops: [move] }, { title: 'second' });
+    await Promise.all([door.undoLast(), door.undoLast()]);
+    expect(sent().slice(2).map(([, params]) => (params as { step?: number }).step)).toEqual([8, 7]);
   });
 
   it('says what cannot be put back, and offers the rest', async () => {

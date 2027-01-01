@@ -7,7 +7,7 @@ import { RpcError } from '@/api/errors';
 import { createQueryClient } from '@/api/queryClient';
 import type { DeviceRow } from '@/api/types/core';
 import type { Applied, ApplyParams, Op, Problem } from '@/api/types/places/door';
-import type { ThingRow } from '@/api/types/places/tree';
+import type { PlaceRow, ThingRow } from '@/api/types/places/tree';
 import { useToasts } from '@/design/Toast';
 import { Questions } from '../door/Questions';
 import { steps } from '../door/steps';
@@ -47,6 +47,8 @@ let devices: Partial<DeviceRow>[] = [];
 /** What the door says to an operation, by its number. */
 let judge: (op: Op, i: number) => Problem[] = () => [];
 let nextStep = 1;
+/** Places that were made since. */
+let built: PlaceRow[] = [];
 let refuses: RpcError | null = null;
 
 const applied = (params: ApplyParams): Applied => {
@@ -67,6 +69,7 @@ beforeEach(() => {
   devices = [];
   judge = () => [];
   nextStep = 1;
+  built = [];
   refuses = null;
   steps.forget();
   useToasts.setState({ toasts: [], history: [], unread: 0 });
@@ -74,7 +77,7 @@ beforeEach(() => {
   backend.rpc.mockImplementation(async (method, params) => {
     const asked = params as ApplyParams & { tray?: string };
     if (refuses && method === 'places.contents') throw refuses;
-    if (method === 'places.list') return { places: campus(), without_place: without.length, nowhere: 0, rev: 1 };
+    if (method === 'places.list') return { places: [...campus(), ...built], without_place: without.length, nowhere: 0, rev: 1 };
     if (method === 'places.contents') {
       const rows = asked.tray ? nowhere : [...without, ...within, ...nowhere];
       return { rows, total: rows.length };
@@ -473,6 +476,44 @@ describe('what cannot be saved', () => {
     await settle();
     expect(saves()[0]?.ops?.map((op) => ('ref' in op ? op.ref : ''))).toEqual(['gear:dev:1', 'gear:dev:3']);
     expect(placeText('SW-02')).toBe('HQ / Building B');
+  });
+
+  it('goes into the building that was made with the others, and makes it again once that was taken back', async () => {
+    judge = (op) =>
+      op.op === 'gear.put' && op.ref === 'gear:dev:2' ? [{ level: 'stop', code: 'lab_in_real', text: 'SW-02 is of a lab.' }] : [];
+    const answer = backend.rpc.getMockImplementation();
+    backend.rpc.mockImplementation(async (method, params) => {
+      const result = await answer?.(method, params);
+      const isWritten = method === 'places.apply' && !(params as ApplyParams).dry_run;
+      if (isWritten) built = [{ id: 'd', ref: 'place:d', kind: 'building', name: 'Building D', parent: 'place:hq', devices: 1 }];
+      if (method === 'places.undo' && !(params as { dry_run?: boolean }).dry_run) built = [];
+      return result;
+    });
+    await open();
+    type(field(), 'Building D');
+    press(field(), 'Enter');
+    press(field(), 'Enter');
+    await checked();
+    click(button(/^Save/));
+    await settle();
+    await settle();
+    expect(saves()[0]?.ops?.map((op) => op.op)).toEqual(['place.save', 'gear.put']);
+
+    // The row that had to stay goes into that building, and makes no second one.
+    judge = () => [];
+    await checked();
+    expect(placeText('SW-02')).toBe('HQ / Building D');
+    const looked = backend.rpc.mock.calls.filter(([method]) => method === 'places.apply').at(-1)?.[1] as ApplyParams;
+    expect(looked.ops).toEqual([{ op: 'gear.put', ref: 'gear:dev:2', place: 'place:d' }]);
+
+    act(() => useToasts.getState().toasts.at(-1)?.action?.onSelect());
+    await settle();
+    await settle();
+    await checked();
+    expect(button(/^Save/).textContent).toBe('Save 2');
+    click(button(/^Save/));
+    await settle();
+    expect(saves()[1]?.ops?.map((op) => op.op)).toEqual(['place.save', 'gear.put', 'gear.put']);
   });
 
   it('says so when only the list of those without a place could not be read', async () => {

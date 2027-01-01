@@ -90,12 +90,18 @@ function Asked({ question, busy }: { question: Question; busy: boolean }) {
         open
         onClose={no}
         title={title}
-        description={goes?.forGood.length ? 'Undo brings back everything but the codes and passwords.' : 'Undo brings it back.'}
+        description={
+          goes?.by === 'undo'
+            ? 'This goes for good: no history has the text of a code or a password.'
+            : goes?.forGood.length
+              ? 'Undo brings back everything but the codes and passwords.'
+              : 'Undo brings it back.'
+        }
         footer={
           <>
             <Button onClick={no}>Cancel</Button>
             <Button variant="danger" loading={busy} onClick={() => answer({ ops: [...ops] })}>
-              Do it
+              {goes?.by === 'undo' ? 'Take it back' : 'Do it'}
             </Button>
           </>
         }
@@ -105,7 +111,10 @@ function Asked({ question, busy }: { question: Question; busy: boolean }) {
     );
   }
 
-  const stopped = applied.ops.filter((op) => (op.problems ?? []).some((problem) => problem.level !== 'look'));
+  const stops = applied.ops.filter((op) => (op.problems ?? []).some((problem) => problem.level !== 'look'));
+  // What only builds on another that is stopped is no question of its own.
+  const causes = stops.filter((op) => op.problems?.some((problem) => problem.level !== 'look' && problem.code !== 'needs_another'));
+  const stopped = causes.length > 0 ? causes : stops;
   const reasons = onlyReasons(applied);
   const others = ops.length - applied.ops.filter((op) => op.status === 'stopped').length;
   const sameForAll = sameProblems(stopped.map((op) => op.problems ?? []));
@@ -136,7 +145,7 @@ function Asked({ question, busy }: { question: Question; busy: boolean }) {
       footer={
         <>
           <Button onClick={no}>Cancel</Button>
-          {!reasons && others > 0 && stopped.length < ops.length && (
+          {!reasons && others > 0 && stops.length < ops.length && (
             <Button loading={busy} onClick={() => answer({ ops: withoutStopped(ops, applied) })}>
               Do the other {others}
             </Button>

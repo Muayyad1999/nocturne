@@ -19,6 +19,7 @@ import { apart, listed } from '../shared/text';
 import { withoutStopped } from './answers';
 import { ask, settled } from './question';
 import { type MadeStep, steps, useSteps } from './steps';
+import { takeBack } from './takeBack';
 import { looksOf, type Outcome, stopsOf, write } from './write';
 
 export interface Words<A extends Applied = Applied> {
@@ -81,6 +82,17 @@ async function counted<T>(work: () => Promise<T>): Promise<T> {
   } finally {
     useWriting.setState((state) => ({ count: state.count - 1 }));
   }
+}
+
+/**
+ * The keys pressed twice mean two steps: the second press waits until the
+ * first is answered, or it would ask for the same step once more.
+ */
+let turn: Promise<unknown> = Promise.resolve();
+function inTurn(work: () => Promise<void>): Promise<void> {
+  const mine = turn.then(work);
+  turn = mine.catch(() => undefined);
+  return mine;
 }
 
 export interface Door {
@@ -254,9 +266,10 @@ export function useDoor(): Door {
       step: number,
       title: string,
       only?: string[],
-      again: () => Promise<Outcome<Undone>> = () => write<Undone>('places.undo', { step, ...(only ? { only } : {}) } as object),
+      again: () => Promise<Outcome<Undone>> = () => takeBack(step, title, only),
     ): Promise<boolean> => {
       const outcome = await counted(again);
+      settled();
       if (outcome.is === 'done') {
         const { applied } = outcome;
         // What is done again after this is meant as a new one.
@@ -354,18 +367,21 @@ export function useDoor(): Door {
 
       undo: (step, title) => undo(step, title),
 
-      async undoLast() {
-        const last = useSteps.getState().made.at(-1);
-        if (last) await undo(last.step, last.title);
-        else toast.info('Nothing to take back', { description: 'Earlier steps, and those of others, are in the history.' });
-      },
+      undoLast: () =>
+        inTurn(async () => {
+          const last = useSteps.getState().made.at(-1);
+          if (last) await undo(last.step, last.title);
+          else toast.info('Nothing to take back', { description: 'Earlier steps, and those of others, are in the history.' });
+        }),
 
-      async redoLast() {
+      redoLast: () => inTurn(async () => {
         const last = useSteps.getState().takenBack.at(-1);
         if (!last) return;
-        const outcome = await counted(() => write<Undone>('places.undo', { step: last.step } as object));
+        const outcome = await counted(() => takeBack(last.step, last.title));
+        settled();
+        if (outcome.is === 'left') return;
         if (outcome.is !== 'done') {
-          const why = outcome.is === 'failed' ? outcome.error.message : outcome.is === 'left' ? '' : outcome.text;
+          const why = outcome.is === 'failed' ? outcome.error.message : outcome.text;
           toast.error(`Not done again: ${last.title}`, { description: why });
           return;
         }
@@ -373,7 +389,7 @@ export function useDoor(): Door {
         steps.doneAgain(last.step, { step: outcome.applied.step ?? last.step, title: last.title });
         await refresh();
         toast.success('Done again', { description: last.title });
-      },
+      }),
     };
     return door;
   }, [queryClient]);

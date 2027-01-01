@@ -1,7 +1,8 @@
 /** *Undo everything from here on*: one step after the other, the last one first. */
 
-import type { HistoryRow, KeptRow, Undone } from '@/api/types/places/history';
-import { write } from '../door/write';
+import type { HistoryRow, KeptRow } from '@/api/types/places/history';
+import { settled } from '../door/question';
+import { takeBack } from '../door/takeBack';
 import { apart } from '../shared/text';
 
 export interface TakenBack {
@@ -34,7 +35,8 @@ export async function undoFrom(rows: readonly HistoryRow[], onDone: (done: numbe
   const done: HistoryRow[] = [];
   for (const row of rows) {
     if (!row.can_undo) return { done, stopped: { row, why: row.why_not ?? 'It cannot be taken back' } };
-    const outcome = await write<Undone>('places.undo', { step: row.step } as object);
+    const outcome = await takeBack(row.step, row.title);
+    settled();
     if (outcome.is !== 'done') {
       const kept = outcome.is === 'failed' ? (outcome.error.details as { kept?: KeptRow[] } | undefined)?.kept : undefined;
       const why = kept?.[0]
@@ -42,7 +44,7 @@ export async function undoFrom(rows: readonly HistoryRow[], onDone: (done: numbe
         : outcome.is === 'failed'
           ? outcome.error.message
           : outcome.is === 'left'
-            ? 'It was left'
+            ? 'You left it as it is'
             : outcome.text;
       return { done, stopped: { row, why } };
     }

@@ -28,6 +28,7 @@ import { Icon } from '@/design/Icon';
 import { useLayer } from '@/design/overlay/layers';
 import { Portal } from '@/design/overlay/Portal';
 import { useFloating } from '@/design/overlay/useFloating';
+import { toast } from '@/design/Toast';
 import { cx } from '@/lib/cx';
 import { nextKind, PLACE_KIND_ORDER, PLACE_KINDS } from '../shared/kinds';
 import { above, type Placed, type Places, wayTo } from '../shared/places';
@@ -57,8 +58,6 @@ export interface PlacePickerProps {
   onEnter?: (took: boolean) => void;
   /** An arrow while the list is closed: a sheet goes to another row; with Shift it selects. */
   onMove?: (delta: 1 | -1, extend: boolean) => void;
-  /** The field was left with a text that names no place without a doubt. */
-  onLeave?: (text: string) => void;
   /**
    * Hand on a line that is chosen already too: several rows are meant, and
    * only the one this field stands in has that place.
@@ -93,7 +92,6 @@ export function PlacePicker({
   onChange,
   onEnter,
   onMove,
-  onLeave,
   forSeveral = false,
   offer = null,
   recent,
@@ -178,7 +176,7 @@ export function PlacePicker({
     return isNew;
   };
 
-  /** Leaving with a text in the field: taken where it is certain, else handed on. */
+  /** Leaving with a text in the field: taken where it is certain, and else said that it was not. */
   const leave = () => {
     if (text === null) {
       setOpen(false);
@@ -189,8 +187,12 @@ export function PlacePicker({
       const choice = certain(wanted);
       if (choice) take(choice);
       else {
-        onLeave?.(text);
         close();
+        // The text is gone from the field: whoever went on with the mouse
+        // would find out when the thing is nowhere.
+        toast.info(`“${apart(text.trim())}” was not chosen`, {
+          description: 'The place is as it was. Enter, or a press on a line of the list, chooses a place or makes it.',
+        });
       }
     }
   };

@@ -145,7 +145,10 @@ with the same `once`, by *Try again* or by *Save* (for a minute, and until
 something else is written), and either closes the form it came from unless more
 was typed in it; what somebody else changed meanwhile is shown with who and when;
 what removes something for good is asked about first, also when it goes only
-because of an answer that was given on the way. Where only the answer of a write
+because of an answer that was given on the way. Undo asks one thing only: every
+Undo is looked at first (`dry_run`), and one that loses the text of a code or a
+password (`for_good`) is done when somebody says so (`door/takeBack.ts`), also in
+the middle of *Undo everything from here on*. Where only the answer of a write
 got lost the message says that nobody knows whether it was written, not "not
 saved".
 
@@ -183,7 +186,11 @@ sheet, which says so. Two people who choose for the same row at the same time: t
 later one is written, and both steps are in the history; a row that somebody
 else changed after it was chosen here says so, with who and when, before it is
 saved. One switch nobody can read can hang on another one of the same sheet,
-and waits with it where that one cannot be saved. Measured in a browser against the real
+and waits with it where that one cannot be saved; of two with one name it is asked
+which, by their line on the page, and it is sent by its `tmp`. A name that is there
+already is pointed out beside the row and stops nothing. A building that was to be
+made and was made by now, with the other rows or by somebody else, is that one; the
+sheet keeps what was chosen, so after an Undo it is made again. Measured in a browser against the real
 server by `ui/tests/places-screens.spec.ts`, which fails above a minute: forty
 switches in two buildings, keyboard alone and mouse alone.
 
@@ -192,13 +199,22 @@ switched off in the settings. In the tree: arrows, `N` new, `E` or F2 the
 name, `M` move to, and with Alt and an arrow among its neighbours, into the one
 above or out of its place; the rest is in its menu (Shift+F10). In a list: Space and `mod+A` select, `P` puts what is selected
 somewhere. `mod+Z` and `mod+Shift+Z` take back and do again what this window did,
-but inside a text only the typing.
+but inside a text only the typing. A code that was written is such a step too;
+one that was replaced or removed cannot be taken back, and then the keys do not
+go on to what was done before it: that is taken back in the history.
 
 **What moves.** Nothing moves under the pointer: what arrives while somebody
 points at a list or moves in it waits as "3 new". What the person wrote or took
 back is shown at once. A list that could not be read again stays, with "as of".
 Lists follow what is written and what comes into the inventory or leaves it by
 event; how things do changes without one, and is read again every 15 seconds.
+
+**The picker** takes what is typed in it on Enter, on a press of a line, and on
+leaving where the text names one place without a doubt. Any other text that is left
+in it is not taken, and a message says so.
+
+**A list that is copied** is text in a spreadsheet too: a name that begins like a
+formula has an apostrophe before it, in the file and in the clipboard.
 
 **Do not touch** is marked with a hand in every list and has a column in its file;
 why and who to ask stands on the thing's own page.
