@@ -9,14 +9,14 @@ use serde_yaml_ng::Value as Yaml;
 
 #[test]
 fn the_names_of_the_packs_are_the_ones_the_identification_has() {
-    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../nocturne-identify/data");
-    let (Ok(makers), Ok(asks)) = (
-        std::fs::read_to_string(data.join("makers.yaml")),
-        std::fs::read_to_string(data.join("asks.yaml")),
-    ) else {
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../nocturne-identify");
+    if !engine.exists() {
         println!("skipped: crates/nocturne-identify is not in this tree yet");
         return;
-    };
+    }
+    // From here on a file that is not there is a failure and no reason to skip.
+    let read = |name: &str| std::fs::read_to_string(engine.join("data").join(name)).expect(name);
+    let (makers, asks) = (read("makers.yaml"), read("asks.yaml"));
     let mut ours: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     let mut finders: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut section = "";
