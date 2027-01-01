@@ -1,0 +1,44 @@
+[
+ {
+  "name": "the next one asks the scope of the last",
+  "file": "crates/nocturne-app/src/snmp/session.rs",
+  "old": "            session.set_scope(None);\n",
+  "new": "            let _ = session;\n",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "two reads of a device run into each other",
+  "file": "crates/nocturne-app/src/snmp/mod.rs",
+  "old": "    let _turn = app.state::<SnmpState>().turn(&device.id).await;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "a session that failed is used again",
+  "file": "crates/nocturne-app/src/snmp/ask.rs",
+  "old": "            lease.discard();\n            return Err(match error {",
+  "new": "            return Err(match error {",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "a table may weigh anything",
+  "file": "crates/nocturne-app/src/snmp/ask.rs",
+  "old": "            if walk.octets() > MOST_OCTETS {",
+  "new": "            if walk.octets() > usize::MAX - 1 {",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "SNMPv1: one missing object costs the others",
+  "file": "crates/nocturne-app/src/snmp/session.rs",
+  "old": "                        Some(blamed) if blamed < pending.len() => {\n                            pending.remove(blamed);\n",
+  "new": "                        Some(blamed) if blamed < pending.len() => {\n                            pending.clear();\n",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "a long read replaces what was read meanwhile",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "(read_at + 1..=at).contains(&stored.collected_at)",
+  "new": "(read_at + 1..=at).is_empty() && stored.rows.is_empty()",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ }
+]
