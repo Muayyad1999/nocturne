@@ -4,6 +4,7 @@
 use futures::StreamExt;
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::now_ms;
+use nocturne_drivers::ping;
 use nocturne_drivers::policy::CommandClass;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -364,8 +365,9 @@ struct RunParams {
     commands: Vec<String>,
 }
 
-/// Characters that would turn one command into two. A device's own pipe
-/// (`| include`) is fine; a shell separator is not.
+/// What is no command on any platform. What one means, a `;` or a `|` in it
+/// too, is for the device type's policy to say: `show run | include a;b` is one
+/// command and `:put 1; :put 2` is two reads.
 fn command_problem(command: &str) -> Option<String> {
     let trimmed = command.trim();
     if trimmed.is_empty() {
@@ -374,11 +376,6 @@ fn command_problem(command: &str) -> Option<String> {
     if trimmed.chars().any(|c| c.is_control()) {
         return Some(
             "it contains a line break or a control character — send one command per entry".into(),
-        );
-    }
-    if trimmed.contains(';') || trimmed.contains("&&") {
-        return Some(
-            "it chains several commands with `;` or `&&` — send one command per entry".into(),
         );
     }
     if trimmed.chars().count() > 300 {
@@ -457,6 +454,16 @@ async fn run_commands(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
     ))
 }
 
+/// The type a device is driven as, or nothing when nobody knows it yet.
+fn device_type(row: &Value) -> String {
+    let own = shape::text_of(row, "profile");
+    if own.is_empty() {
+        shape::text_of(&row["state"], "detected_profile")
+    } else {
+        own
+    }
+}
+
 async fn one_device(ctx: &ToolCtx, reference: &str, commands: &[String]) -> AppResult<String> {
     let row = ctx
         .rpc(boundary::DEVICES_GET, json!({"id": reference}))
@@ -464,14 +471,7 @@ async fn one_device(ctx: &ToolCtx, reference: &str, commands: &[String]) -> AppR
         .map_err(|err| unknown_device(reference, err))?;
     let id = shape::text_of(&row, "id");
     let name = shape::text_of(&row, "name");
-    let profile = {
-        let own = shape::text_of(&row, "profile");
-        if own.is_empty() {
-            shape::text_of(&row["state"], "detected_profile")
-        } else {
-            own
-        }
-    };
+    let profile = device_type(&row);
 
     // Classify before connecting: a command that would change the device
     // never opens a session at all.
@@ -485,6 +485,13 @@ async fn one_device(ctx: &ToolCtx, reference: &str, commands: &[String]) -> AppR
                 if verdict.class == CommandClass::Disruptive {
                     return Err(AppError::forbidden(format!(
                         "on {name}, {}.",
+                        verdict.reason
+                    )));
+                }
+                if verdict.class == CommandClass::Dangerous {
+                    return Err(AppError::forbidden(format!(
+                        "`{}` is not a read-only command on {name} ({}).",
+                        shape::one_line(command, 80),
                         verdict.reason
                     )));
                 }
@@ -569,20 +576,42 @@ struct DevicePingParams {
 
 async fn device_ping(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
     let input: DevicePingParams = params(input)?;
-    let target = input.target.trim();
-    if target.is_empty()
-        || !target
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '_'))
-    {
-        return Err(AppError::invalid(format!(
-            "`{}` is not a host to ping: give one IP address or hostname, nothing else.",
-            shape::one_line(&input.target, 60)
-        )));
-    }
-    let command = format!("ping {target}");
-    let section = one_device(ctx, &input.device, std::slice::from_ref(&command)).await?;
+    let target = ping::host_name(&input.target).map_err(|reason| {
+        AppError::invalid(format!(
+            "{reason}: give one IP address or hostname to ping, nothing else."
+        ))
+    })?;
+    let (known, command) = ping_for(ctx, &input.device, &target).await?;
+    let asked = one_device(ctx, &input.device, std::slice::from_ref(&command)).await;
+    let section = match asked {
+        Ok(section) => section,
+        // The session has found out meanwhile what this device is, and it is
+        // pinged in other words.
+        Err(err) if known.is_empty() => {
+            let (_, again) = ping_for(ctx, &input.device, &target).await?;
+            if again == command {
+                return Err(err);
+            }
+            one_device(ctx, &input.device, &[again]).await?
+        }
+        Err(err) => return Err(err),
+    };
     Ok(ToolOk::new(section, format!("ping {target}")))
+}
+
+/// The type a device is known as, and the ping that type is sent.
+async fn ping_for(ctx: &ToolCtx, reference: &str, target: &str) -> AppResult<(String, String)> {
+    let row = ctx
+        .rpc(boundary::DEVICES_GET, json!({"id": reference}))
+        .await
+        .map_err(|err| unknown_device(reference, err))?;
+    let known = device_type(&row);
+    let command = match ctx.platform(&known) {
+        Some(platform) => ping::ping_line(&platform.profile, target, 5)
+            .map_err(|reason| AppError::invalid(reason.to_string()))?,
+        None => format!("ping {target}"),
+    };
+    Ok((known, command))
 }
 
 // ------------------------------------------------------- explain_terminal

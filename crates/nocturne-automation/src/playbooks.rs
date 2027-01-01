@@ -173,6 +173,7 @@ pub struct Validation {
 /// playbook before anybody runs it.
 fn read_only_nowhere(app: &App, command: &str) -> Option<String> {
     let mut survey = None;
+    let mut dangerous = None;
     for platform in profiles::registry(app).platforms() {
         let verdict = platform.policy().classify(command);
         match verdict.class {
@@ -181,11 +182,14 @@ fn read_only_nowhere(app: &App, command: &str) -> Option<String> {
             CommandClass::Disruptive if survey.is_none() && !platform.is_abstract() => {
                 survey = Some(format!("On {}, {}", platform.profile.name, verdict.reason));
             }
+            CommandClass::Dangerous if dangerous.is_none() && !platform.is_abstract() => {
+                dangerous = Some(format!("On {}, {}", platform.profile.name, verdict.reason));
+            }
             _ => {}
         }
     }
-    Some(match survey {
-        // Not "use a `template` step": such a command configures nothing, so
+    Some(match survey.or(dangerous) {
+        // Not "use a `template` step": neither kind configures anything, so
         // a change is no place for it.
         Some(survey) => format!("{survey}. A playbook cannot send it."),
         None => format!(
@@ -327,6 +331,13 @@ impl Walk<'_> {
     }
 
     async fn session(&mut self) -> AppResult<&mut Cli> {
+        // A command that got no answer ended the session it was sent in. The
+        // next step starts in one whose state is known.
+        if let Some(cli) = &mut self.cli
+            && cli.session().ended().is_some()
+        {
+            self.release().await;
+        }
         if self.cli.is_none() {
             self.cli = Some(connect::cli(self.app, &self.device.id, CliOptions::default()).await?);
         }

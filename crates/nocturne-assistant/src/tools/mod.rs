@@ -48,6 +48,7 @@ use futures::future::BoxFuture;
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::{App, profiles};
 use nocturne_drivers::policy::Classification;
+use nocturne_drivers::profile::Platform;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -521,8 +522,11 @@ impl ToolCtx {
     /// session is opened, so a command that changes a device never reaches
     /// one.
     pub fn classify(&self, profile_id: &str, command: &str) -> Option<Classification> {
-        let platform = profiles::platform(&self.app, profile_id).ok()?;
-        Some(platform.policy.classify(command))
+        Some(self.platform(profile_id)?.policy.classify(command))
+    }
+
+    pub fn platform(&self, profile_id: &str) -> Option<Arc<Platform>> {
+        profiles::platform(&self.app, profile_id).ok()
     }
 
     /// Record what the assistant did, with the chat it did it in.

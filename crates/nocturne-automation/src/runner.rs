@@ -436,12 +436,20 @@ pub fn check_read_only(app: &App, sends: &[(&Device, &[String])]) -> AppResult<(
             platform.profile.name, device.name, verdict.reason,
         )
     } else {
-        format!(
+        let refusal = format!(
             "`{command}` is not a read-only command on {} ({}), which is what `{}` is. \
-             Nothing was sent. Commands that change a device go through a change, \
-             where they are reviewed, backed up and can be rolled back.",
+             Nothing was sent.",
             platform.profile.name, verdict.reason, device.name,
-        )
+        );
+        // A change refuses what is dangerous as well.
+        if verdict.class == CommandClass::Dangerous {
+            refusal
+        } else {
+            format!(
+                "{refusal} Commands that change a device go through a change, \
+                 where they are reviewed, backed up and can be rolled back."
+            )
+        }
     };
     Err(AppError::forbidden(refusal).with_details(json!({
         "command": command,

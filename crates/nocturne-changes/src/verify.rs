@@ -15,11 +15,13 @@
 use std::collections::BTreeSet;
 
 use nocturne_app::App;
+use nocturne_app::AppError;
 use nocturne_app::collect;
 use nocturne_app::connect::Cli;
 use nocturne_drivers::hier::{ConfigTree, Syntax};
 use nocturne_drivers::ifname;
 use nocturne_drivers::model::{Direction, Interface, Kind, Neighbor, QosClass, Route};
+use nocturne_drivers::ping;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -719,11 +721,18 @@ static SUCCESS_RATE: LazyLock<Regex> = LazyLock::new(|| {
 static PACKET_LOSS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(\d+)(?:\.\d+)?%\s*packet loss").expect("packet loss pattern")
 });
+static ROUTEROS_LOSS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"packet-loss=(\d+)%").expect("RouterOS packet loss pattern"));
 
 /// Ask the device itself to ping something it must still be able to reach.
 async fn ping_check(cli: &mut Cli, address: &str) -> Check {
     let name = format!("ping {address}");
-    let output = match cli.read(&format!("ping {address}")).await {
+    // Not `ping X`, which never ends on some platforms.
+    let asked = match ping::ping_line(&cli.platform.profile, address, 5) {
+        Ok(command) => cli.read(&command).await,
+        Err(reason) => Err(AppError::invalid(reason.to_string())),
+    };
+    let output = match asked {
         Ok(output) => output,
         Err(err) => {
             return Check {
@@ -750,6 +759,7 @@ async fn ping_check(cli: &mut Cli, address: &str) -> Check {
         .or_else(|| {
             PACKET_LOSS
                 .captures(&text)
+                .or_else(|| ROUTEROS_LOSS.captures(&text))
                 .and_then(|caps| caps[1].parse::<u32>().ok())
                 .map(|loss| (loss < 100, format!("{loss}% packet loss")))
         });

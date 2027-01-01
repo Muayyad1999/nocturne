@@ -17,9 +17,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use nocturne_drivers::detect::{self, Detection};
+use nocturne_drivers::detect::{self, DetectMethod, Detection};
 use nocturne_drivers::policy::{Classification, CommandClass};
-use nocturne_drivers::profile::Platform;
+use nocturne_drivers::profile::{Platform, Registry};
 use nocturne_drivers::session::{
     Channel, CliSession, CommandOutput, Credentials, DriverError, SessionOptions, Transcript,
 };
@@ -37,7 +37,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::app::{App, AppBuilder, NoParams};
 use crate::credentials::{self, Resolved};
 use crate::error::{AppError, AppResult};
-use crate::model::{Device, LabRef, Transport};
+use crate::model::{Device, DeviceState, Greeting, LabRef, Transport};
 use crate::util::now_ms;
 use crate::{inventory, profiles, settings};
 
@@ -626,11 +626,17 @@ impl Cli {
         if verdict.class == CommandClass::ReadOnly {
             return Ok(self.session.exec(command).await?);
         }
-        Err(AppError::forbidden(format!(
-            "`{command}` is not a read-only command on {} ({}). Commands that change a device go through a change, where they are reviewed, backed up and can be rolled back.",
+        let mut refusal = format!(
+            "`{command}` is not a read-only command on {} ({}).",
             self.platform.profile.name, verdict.reason,
+        );
+        // The pipeline refuses the other two kinds itself.
+        if verdict.class == CommandClass::Change {
+            refusal.push_str(" Commands that change a device go through a change, where they are reviewed, backed up and can be rolled back.");
+        }
+        Err(AppError::forbidden(refusal).with_details(
+            json!({"command": command, "class": verdict.class, "reason": verdict.reason}),
         ))
-        .with_details(json!({"command": command, "class": verdict.class, "reason": verdict.reason})))
     }
 
     /// The driver session itself. Nothing is policy-checked here: this is for
@@ -671,13 +677,34 @@ fn gate(app: &App, device_id: &str, limit: u32) -> Arc<Semaphore> {
 
 /// The profile to drive a device with, or `None` when nothing says what the
 /// device is and it has to be found out by probing.
-fn which_platform(app: &App, device: &Device) -> AppResult<Option<Arc<Platform>>> {
+///
+/// The flag says that probing found it earlier, rather than a person saying so.
+fn which_platform(app: &App, device: &Device) -> AppResult<Option<(Arc<Platform>, bool)>> {
     if !device.profile.is_empty() {
-        return Ok(Some(profiles::platform(app, &device.profile)?));
+        return Ok(Some((profiles::platform(app, &device.profile)?, false)));
     }
     // What probing found last time, as long as that profile still exists.
     let remembered = inventory::state_of(app, &device.id)?.detected_profile;
-    Ok(remembered.and_then(|id| profiles::registry(app).get(&id)))
+    Ok(remembered
+        .and_then(|id| profiles::registry(app).get(&id))
+        .map(|platform| (platform, true)))
+}
+
+/// Probes without an answer before the rest are not tried any more.
+const SILENT_PROBES: usize = 3;
+
+/// What the device showed by itself in this session.
+fn greeting(registry: &Registry, info: &ConnectionInfo, session: &CliSession) -> Greeting {
+    let shown = [
+        info.server_banner.as_deref().unwrap_or_default(),
+        session.login_screen(),
+    ]
+    .join("\n");
+    Greeting {
+        server: info.server_banner.clone(),
+        looks_like: detect::from_banner(registry, &shown).map(|found| found.profile_id),
+        hostname: session.hostname().to_string(),
+    }
 }
 
 /// Connect to a device and log in to its CLI.
@@ -709,13 +736,8 @@ async fn cli_staged(
         .map_err(|_| connecting(AppError::internal("device gate closed")))?;
 
     let credential = resolved_credential(app, &device).map_err(connecting)?;
-    let connection = open(app, &device, &OpenOptions::default())
-        .await
-        .map_err(connecting)?;
-    let info = connection.info().clone();
-
     let logging_in = |err: AppError| ("login", err);
-    let known = which_platform(app, &device).map_err(logging_in)?;
+    let mut known = which_platform(app, &device).map_err(logging_in)?;
     let driver_credentials = Credentials {
         username: Some(credential.username.clone()).filter(|name| !name.is_empty()),
         password: credential
@@ -732,36 +754,83 @@ async fn cli_staged(
         enable: options.enable,
         init: true,
     };
-    let (tap, transcript) = tokio::sync::mpsc::unbounded_channel();
-    let channel = Box::new(ConnChannel { connection });
-    let (mut session, detection) = match known {
-        Some(platform) => {
-            let session = CliSession::start(
-                channel,
-                platform,
-                &driver_credentials,
-                &session_options,
-                Some(tap.clone()),
-            )
+    let registry = profiles::registry(app);
+    let mut silent: Vec<String> = Vec::new();
+    // Each way round drops a remembered type (once) or adds a probe that got no
+    // answer, of which `SILENT_PROBES` are enough.
+    let (mut session, tap, transcript, info, detection) = loop {
+        let connection = open(app, &device, &OpenOptions::default())
             .await
-            .map_err(|err| logging_in(login_error(&device, err)))?;
-            (session, None)
-        }
-        // Nothing says what this device is: log in with the permissive profile,
-        // ask it, and rebind the session to whatever answers.
-        None => {
-            let registry = profiles::registry(app);
-            let (session, detection) = detect::probe_session(
+            .map_err(connecting)?;
+        let info = connection.info().clone();
+        let (tap, transcript) = tokio::sync::mpsc::unbounded_channel();
+        let channel = Box::new(ConnChannel { connection });
+        let Some((platform, remembered)) = known.take() else {
+            // Nothing says what this device is: log in with the permissive
+            // profile, ask it, and rebind the session to whatever answers.
+            let tried = silent.len();
+            match detect::probe_session(
                 channel,
                 &registry,
                 &driver_credentials,
                 &session_options,
                 info.server_banner.as_deref(),
+                &mut silent,
             )
             .await
-            .map_err(|err| logging_in(login_error(&device, err)))?;
-            (session, Some(detection))
+            {
+                Ok((session, detection)) => {
+                    break (session, tap, transcript, info, Some(detection));
+                }
+                Err(_) if silent.len() > tried => {
+                    // A device that answers nothing would keep everybody
+                    // waiting for every probe there is.
+                    if silent.len() >= SILENT_PROBES {
+                        silent = detect::probe_commands(&registry);
+                    }
+                    continue;
+                }
+                Err(err) => return Err(logging_in(login_error(&device, err))),
+            }
+        };
+        // What was found earlier may have been found of another machine. So
+        // nothing is sent for that type before the device has shown itself.
+        let at_first = SessionOptions {
+            enable: session_options.enable && !remembered,
+            init: session_options.init && !remembered,
+            ..session_options.clone()
+        };
+        let started = CliSession::start(
+            channel,
+            platform,
+            &driver_credentials,
+            &at_first,
+            Some(tap.clone()),
+        )
+        .await;
+        let mut session = match started {
+            Ok(session) => session,
+            Err(DriverError::Timeout { .. }) if remembered => {
+                inventory::update_state(app, &device.id, DeviceState::forget_type)
+                    .map_err(logging_in)?;
+                continue;
+            }
+            Err(err) => return Err(logging_in(login_error(&device, err))),
+        };
+        if remembered {
+            let state = inventory::state_of(app, &device.id).map_err(logging_in)?;
+            if state.detected_from.as_ref() != Some(&greeting(&registry, &info, &session)) {
+                session.close().await;
+                inventory::update_state(app, &device.id, DeviceState::forget_type)
+                    .map_err(logging_in)?;
+                continue;
+            }
+            session
+                .prepare(&driver_credentials, &session_options)
+                .await
+                .map_err(|err| logging_in(login_error(&device, err)))?;
         }
+        break (session, tap, transcript, info, None);
     };
     // `probe_session` keeps no transcript of its own probing; from here on it is tapped.
     session.set_tap(Some(tap));
@@ -770,10 +839,27 @@ async fn cli_staged(
     let detected = detection
         .as_ref()
         .is_some_and(|detection| detection.profile_id != GENERIC_PROFILE);
-    if detected {
+    // A banner is a text that somebody typed, and `User Access Verification`
+    // greets on a dozen makes. It is enough for this session and not for later.
+    if detection
+        .as_ref()
+        .is_some_and(|detection| detected && detection.method == DetectMethod::Probe)
+    {
         let id = platform.profile.id.clone();
-        inventory::update_state(app, &device.id, |state| state.detected_profile = Some(id))
-            .map_err(logging_in)?;
+        let from = greeting(&registry, &info, &session);
+        inventory::update_state(app, &device.id, |state| {
+            state.detected_profile = Some(id);
+            state.detected_from = Some(from);
+        })
+        .map_err(logging_in)?;
+    }
+    if device.profile.is_empty() && platform.id() != GENERIC_PROFILE {
+        let (app, id) = (app.clone(), device.id.clone());
+        session.doubt(registry, move |_| {
+            if let Err(err) = inventory::update_state(&app, &id, DeviceState::forget_type) {
+                tracing::warn!("the type of a device that is another one now stays stored: {err}");
+            }
+        });
     }
     Ok(Cli {
         device,

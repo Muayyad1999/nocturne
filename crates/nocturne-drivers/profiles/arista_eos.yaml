@@ -68,6 +68,16 @@ config:
   # claim a guard that has not been tried on an Arista device.
 
 policy:
+  change_extra:
+    # "Arista EOS User Manual", `show logging`: `follow` prints every new line
+    # until somebody stops it.
+    - match: '^sh(?:o(?:w)?)?\s+log\w*\s(?:.*\s)?f(?:o\w*)?$'
+      says: 'goes on until somebody stops it; `show logging last 1 hours` is a read'
+    # `show event-monitor sqlite` hands its text to the database, `delete`
+    # and `drop` as well ("Event Monitor" in the same manual).
+    - match: '^sh(?:o(?:w)?)?\s+event-m\S*\s+sq\S*'
+      unless: '^sh(?:o(?:w)?)?\s+event-m\S*\s+sq\S*\s+select\s[^;()]*$'
+      says: 'hands the text to a database; `show event-monitor sqlite select …` is a read'
   # "Arista EOS User Manual", Command-Line Interface. What follows a `|` is a
   # filter of the CLI or, when it is none, a command line for bash, so a `|`
   # always begins the next one and the programs are listed with what they may

@@ -23,6 +23,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::collect::Runner;
+use crate::policy::CommandClass;
 use crate::profile::{Platform, Registry};
 use crate::session::{Channel, CliSession, Credentials, DriverError, SessionOptions};
 
@@ -132,9 +133,54 @@ pub async fn from_probes(
     registry: &Registry,
     runner: &mut dyn Runner,
 ) -> Result<Option<Detection>, DriverError> {
-    Ok(first_match(registry, None, &mut ViaRunner(runner))
-        .await?
-        .map(|(_, detection)| detection))
+    Ok(
+        first_match(registry, None, &mut ViaRunner(runner), &mut Vec::new())
+            .await?
+            .map(|(_, detection)| detection),
+    )
+}
+
+/// What a device answered to `command`, if that says it is another platform than
+/// `platform`: the other type's probe matches, and none of its own does.
+pub fn contradicts(
+    registry: &Registry,
+    platform: &Platform,
+    command: &str,
+    output: &str,
+) -> Option<Detection> {
+    let command = command.trim();
+    let found = |platform: &Platform| {
+        let asked = platform.profile.detect.probes.iter().zip(&platform.probes);
+        asked
+            .filter(|(probe, _)| probe.command.trim() == command)
+            .find_map(|(_, pattern)| pattern.find(output))
+            .map(|found| line_at(output, found.start()).to_string())
+    };
+    if found(platform).is_some() {
+        return None;
+    }
+    // A type may be told by another command only, and then this answer says
+    // nothing against it. A type that is tried earlier does: it would have been
+    // found first. Anything else would end every session of a device that is
+    // found to be the same again at the next one.
+    let own = &platform.profile.detect;
+    let told_by_this = !own.probes.is_empty()
+        && own
+            .probes
+            .iter()
+            .all(|probe| probe.command.trim() == command);
+    registry
+        .platforms()
+        .filter(|other| !other.is_abstract() && other.id() != platform.id())
+        .filter(|other| other.id() != GENERIC)
+        .filter(|other| told_by_this || other.profile.detect.priority > own.priority)
+        .filter_map(|other| Some((other, found(other)?)))
+        .max_by_key(|(other, _)| other.profile.detect.priority)
+        .map(|(other, line)| Detection {
+            profile_id: other.id().to_string(),
+            method: DetectMethod::Probe,
+            evidence: clip(&format!("`{command}`: {line}")),
+        })
 }
 
 /// Log in with the permissive `generic` profile, run the registry's probe
@@ -153,6 +199,10 @@ pub async fn from_probes(
 /// still use the terminal and run read-only commands. The same happens when
 /// a profile matched but does not recognise the device's prompt.
 ///
+/// A command that gets no answer ends a session, a probe like any other: it is
+/// added to `silent`, and the caller connects again with the same list, whose
+/// commands are not sent any more.
+///
 /// `options.enable` and `options.init` apply to the detected platform. A
 /// transcript can be attached afterwards with [`CliSession::set_tap`].
 pub async fn probe_session(
@@ -161,6 +211,7 @@ pub async fn probe_session(
     credentials: &Credentials,
     options: &SessionOptions,
     banner_hint: Option<&str>,
+    silent: &mut Vec<String>,
 ) -> Result<(CliSession, Detection), DriverError> {
     let generic = registry.get(GENERIC).ok_or_else(|| {
         DriverError::Unsupported(format!(
@@ -173,29 +224,36 @@ pub async fn probe_session(
     let hinted = from_banner(registry, &seen_before_prompt);
     let preferred = hinted.as_ref().map(|hint| hint.profile_id.as_str());
 
-    let probed = first_match(registry, preferred, &mut ViaSession(&mut session)).await?;
+    let probed = first_match(registry, preferred, &mut ViaSession(&mut session), silent).await?;
     let candidate = probed.or_else(|| {
         let hint = hinted.clone()?;
         Some((registry.get(&hint.profile_id)?, hint))
     });
     let Some((platform, detection)) = candidate else {
-        let commands = probe_commands(registry);
+        let (without, commands): (Vec<String>, Vec<String>) = probe_commands(registry)
+            .into_iter()
+            .partition(|command| silent.contains(command));
+        let listed = |commands: &[String]| {
+            let quoted: Vec<String> = commands.iter().map(|one| format!("`{one}`")).collect();
+            quoted.join(", ")
+        };
         return Ok((
             session,
             Detection {
                 profile_id: GENERIC.to_string(),
                 method: DetectMethod::Probe,
-                evidence: clip(&if commands.is_empty() {
+                evidence: clip(&if !without.is_empty() {
+                    format!(
+                        "nothing matched: this device gives no answer to what identifies one ({})",
+                        listed(&without)
+                    )
+                } else if commands.is_empty() {
                     "no loaded profile declares a probe command, so nothing could be tried"
                         .to_string()
                 } else {
                     format!(
                         "nothing matched: the answers to {} identify no known platform",
-                        commands
-                            .iter()
-                            .map(|command| format!("`{command}`"))
-                            .collect::<Vec<_>>()
-                            .join(", ")
+                        listed(&commands)
                     )
                 }),
             },
@@ -252,22 +310,23 @@ struct ViaSession<'a>(&'a mut CliSession);
 #[async_trait]
 impl Ask for ViaSession<'_> {
     async fn ask(&mut self, command: &str) -> Result<Option<String>, DriverError> {
-        let answer = match self.0.exec(command).await {
-            // Rejected or not, what came back is what there is to match.
-            Ok(output) => Some(output.output),
-            // The device is still thinking about a command it does not know
-            // (or waiting for input): get back to the prompt and move on.
-            Err(DriverError::Timeout { .. }) => None,
-            Err(err) => return Err(err),
-        };
+        // The loader has judged it, but not by the types a person has changed
+        // since, and this device may be anything.
+        let verdict = self.0.platform().policy().classify(command);
+        if verdict.class != CommandClass::ReadOnly {
+            return Ok(None);
+        }
+        // Rejected or not, what came back is what there is to match.
+        let answer = self.0.exec(command).await?.output;
         // Whatever the command left behind must not be read as the answer to the next one.
         self.0.sync().await?;
-        Ok(answer)
+        Ok(Some(answer))
     }
 }
 
 /// Every distinct probe command, in the order they would be tried.
-fn probe_commands(registry: &Registry) -> Vec<String> {
+/// The commands a device is asked, in the order they are tried.
+pub fn probe_commands(registry: &Registry) -> Vec<String> {
     let mut commands: Vec<String> = Vec::new();
     for (platform, probe) in registry.probes() {
         let command = probe.command.trim();
@@ -282,6 +341,7 @@ async fn first_match(
     registry: &Registry,
     preferred: Option<&str>,
     asker: &mut dyn Ask,
+    silent: &mut Vec<String>,
 ) -> Result<Option<(Arc<Platform>, Detection)>, DriverError> {
     let mut probes = registry.probes();
     // Stable: within the preferred profile and within the rest, priority order stays.
@@ -305,8 +365,20 @@ async fn first_match(
         let command = probe.command.trim();
         let answer = match answers.get(command) {
             Some(answer) => answer,
+            None if silent.iter().any(|known| known == command) => continue,
             None => {
-                let answer = asker.ask(command).await?;
+                let answer = match asker.ask(command).await {
+                    Ok(answer) => answer,
+                    Err(err) => {
+                        if matches!(
+                            err,
+                            DriverError::Timeout { .. } | DriverError::Endless { .. }
+                        ) {
+                            silent.push(command.to_string());
+                        }
+                        return Err(err);
+                    }
+                };
                 answers.entry(command.to_string()).or_insert(answer)
             }
         };
@@ -522,6 +594,7 @@ policy:
             &credentials(),
             &SessionOptions::default(),
             Some("SSH-2.0-Cisco-1.25"),
+            &mut Vec::new(),
         )
         .await
         .unwrap();
@@ -570,6 +643,7 @@ policy:
             &credentials(),
             &SessionOptions::default(),
             None,
+            &mut Vec::new(),
         )
         .await
         .unwrap();
@@ -604,6 +678,7 @@ policy:
             &credentials(),
             &SessionOptions::default(),
             None,
+            &mut Vec::new(),
         )
         .await
         .unwrap();
@@ -625,6 +700,7 @@ policy:
             &credentials(),
             &SessionOptions::default(),
             None,
+            &mut Vec::new(),
         )
         .await
         .map(|_| ());

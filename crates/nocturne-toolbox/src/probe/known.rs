@@ -135,50 +135,18 @@ pub struct Target {
     pub device: Option<DeviceHint>,
 }
 
-/// The longest host name or address a probe will accept.
-const MAX_HOST: usize = 253;
-
 /// `host` if it is a host name or an address, and the reason if it is not.
 ///
 /// Every probe validates its target here, not only the ones that put it on a
-/// device's command line — but that is where it matters most: `8.8.8.8;
-/// reload` must never reach a router, and the only way to be sure is to
-/// refuse everything that is not a name or an address, rather than to look
-/// for the characters that are known to be dangerous.
+/// device's command line, and by the same rule as those
+/// ([`nocturne_drivers::ping::host_name`]).
 pub fn host_name(host: &str) -> AppResult<String> {
-    let text = host.trim();
-    if text.is_empty() {
+    if host.trim().is_empty() {
         return Err(AppError::invalid(
             "give something to probe: an address, a host name, or `device` for one in the inventory",
         ));
     }
-    if text.chars().count() > MAX_HOST {
-        return Err(AppError::invalid(format!(
-            "`{}…` is longer than any host name can be ({MAX_HOST} characters)",
-            text.chars().take(32).collect::<String>()
-        )));
-    }
-    // An address, including IPv6, or a DNS name. No spaces, no shell or CLI
-    // punctuation, no control characters, no zone index.
-    let allowed = text
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'));
-    if !allowed || text.starts_with('-') {
-        let bad: String = text
-            .chars()
-            .filter(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':')))
-            .take(4)
-            .collect();
-        return Err(AppError::invalid(format!(
-            "`{text}` is not a host name or an address{}",
-            if bad.is_empty() {
-                String::new()
-            } else {
-                format!(" (`{bad}` cannot be part of one)")
-            }
-        )));
-    }
-    Ok(text.to_string())
+    nocturne_drivers::ping::host_name(host).map_err(super::device::not_written)
 }
 
 /// Work out what to probe from a `{host, device}` pair.

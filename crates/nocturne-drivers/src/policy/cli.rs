@@ -391,9 +391,11 @@ impl Cli {
                     let start = *index;
                     let inner = self.view_until(scan, cells, index, Some(start - 1), search)?;
                     let readings = self.readings(inner.trim());
-                    if !self.inside.iter().any(|allowed| {
-                        readings.iter().any(|reading| allowed.is_match(reading))
-                    }) {
+                    if !self
+                        .inside
+                        .iter()
+                        .any(|allowed| readings.iter().any(|reading| allowed.is_match(reading)))
+                    {
                         return Err(change(format!(
                             "`[{}]` is a command the device runs before the rest of the line, and \
                              it is none that a read may hold",
