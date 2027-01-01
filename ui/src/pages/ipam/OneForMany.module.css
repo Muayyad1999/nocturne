@@ -1,8 +1,8 @@
 .note {
   margin-bottom: var(--sp-8);
   padding: var(--sp-8);
-  border-left: 2px solid var(--border-strong);
-  background: var(--bg-2);
+  border-left: 2px solid var(--line-strong);
+  background: var(--bg-3);
   color: var(--text-1);
   font-size: var(--fs-11);
   line-height: 1.5;

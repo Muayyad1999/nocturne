@@ -149,10 +149,15 @@ fn carry_over(tx: &Connection) -> rusqlite::Result<()> {
         if looked.insert((sighting.device_id.clone(), sighting.kind)) {
             note_look(tx, &seen_from, sighting.kind.as_str(), read_at)?;
         }
-        // That version took an entry nobody had answered on for a holder.
+        // That version took an entry nobody had answered on for a holder, and
+        // showed its address as one in use.
         if sighting.kind == ObservationKind::Arp
             && collected::mac_that_answered(sighting.mac.as_deref().unwrap_or_default()).is_none()
         {
+            tx.execute(
+                "DELETE FROM ipam_observation WHERE device_id = ?1 AND kind = ?2 AND ip_key = ?3",
+                params![sighting.device_id, sighting.kind.as_str(), address.key()],
+            )?;
             continue;
         }
         let mac = bare(sighting.mac.as_deref());
@@ -1316,6 +1321,8 @@ mod tests {
         db::init(&store).unwrap();
         let kept = stays_of(&store, "", &net::addr("10.10.10.70").unwrap()).unwrap();
         assert_eq!(kept, []);
+        let seen = db::observations_of_ip(&store, "", "10.10.10.70").unwrap();
+        assert_eq!(seen, [], "nobody uses it");
 
         let kept = stays_of(&store, "", &net::addr("10.10.10.102").unwrap()).unwrap();
         assert_eq!(kept.len(), 2, "{kept:#?}");
