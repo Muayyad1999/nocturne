@@ -56,6 +56,12 @@ loses the button or the panel and says so; it is never asked for what
   for every plan of a link is about both. What goes ahead of it is its removal,
   and a move home while the revert is on the slave and would put back a list
   with that channel in it, or nothing (`goesAheadHome` in `can.ts`).
+  The list of them is asked again every minute, because no event says that one
+  was seen gone. A lab's reverts are armed and run by the lab's own clock, so
+  none of their times is shown as a time of day.
+* **Home is what the last move forward left** (`homeOf` in `can.ts`). A link
+  that went home has none to go back to, and its next move is checked like any
+  other.
 * **No button where nobody here can press it.** On a link whose master
   Nocturne cannot write, a recommendation is for whoever can: it is said, and
   there is no move to ask for.
