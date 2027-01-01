@@ -16,6 +16,7 @@ use nocturne_app::collect;
 use nocturne_app::jobs::{self, Job, JobState};
 use nocturne_drivers::model::{Interface, Kind};
 use serde_json::{Value, json};
+use tokio::sync::broadcast::error::TryRecvError;
 
 /// A layer-3 switch whose VLANs are where a switch keeps them: in `vlan.dat`
 /// and in no line of its configuration.
@@ -920,4 +921,234 @@ async fn a_first_reading_that_the_end_of_the_program_cut_off_is_done_at_the_next
         |jobs| jobs[0]["state"] == "succeeded",
     )
     .await;
+}
+
+/// What `labs.twin.preview` says of these devices: copy, whether it signs in.
+async fn foretold(app: &App, device_ids: &[&str]) -> Vec<(String, String, bool)> {
+    let answer = app
+        .rpc("labs.twin.preview", json!({"device_ids": device_ids}))
+        .await
+        .unwrap();
+    answer
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["device"].as_str().unwrap().to_string(),
+                row["copy"].as_str().unwrap().to_string(),
+                row["signs_in"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn what_a_twin_will_be_and_whom_it_signs_in_to_is_known_before_it_is_built() {
+    let app = builder_with_backups().build();
+    fast_ticks(&app).await;
+    let (south, north) = real_switches(&app, PASSWORD).await;
+    let row = |name: &str, copy: &str, signs_in: bool| (name.into(), copy.into(), signs_in);
+    assert_eq!(
+        foretold(&app, &[&south, &north]).await,
+        [
+            row("south-core", "working", true),
+            row("north-sw", "working", true)
+        ]
+    );
+    // Looking signs in to nobody.
+    assert!(
+        collect::latest(&app, &south, Kind::Interfaces)
+            .unwrap()
+            .is_none()
+    );
+
+    // One that was read and backed up is left alone by the next twin; one
+    // whose backup alone is missing is not.
+    twin(&app, &[&south], "First").await;
+    assert_eq!(
+        foretold(&app, &[&south, &north]).await,
+        [
+            row("south-core", "working", false),
+            row("north-sw", "working", true)
+        ]
+    );
+    collect::run(
+        &app,
+        &north,
+        &[
+            Kind::Facts,
+            Kind::Interfaces,
+            Kind::Neighbors,
+            Kind::Vlans,
+            Kind::Routes,
+        ],
+    )
+    .await
+    .unwrap();
+    assert!(foretold(&app, &[&north]).await[0].2, "it has no backup");
+
+    // By its type: the language the simulator speaks, a dialect of it,
+    // another one, and none that is known yet.
+    app.rpc(
+        "profiles.save",
+        json!({"yaml": "id: branch_ios\nname: Our branches\nextends: cisco_ios\n"}),
+    )
+    .await
+    .unwrap();
+    for (profile, copy, os) in [
+        ("branch_ios", "working", json!("IOS")),
+        ("cisco_nxos", "partly", json!("NX-OS")),
+        ("mikrotik_routeros", "empty", json!("RouterOS")),
+        ("juniper_junos", "empty", json!("Junos")),
+        ("", "unknown", Value::Null),
+    ] {
+        app.rpc("devices.update", json!({"id": north, "profile": profile}))
+            .await
+            .unwrap();
+        let answer = app
+            .rpc("labs.twin.preview", json!({"device_ids": [north]}))
+            .await
+            .unwrap();
+        assert_eq!(answer[0]["copy"], copy, "{profile}: {answer}");
+        assert_eq!(answer[0]["os"], os, "{profile}: {answer}");
+    }
+
+    // A device that is only monitored is not signed in to, and a simulated
+    // one is not copied; both say so.
+    let watched = app
+        .rpc(
+            "devices.create",
+            json!({"name": "watched", "address": "192.0.2.9", "transport": "none",
+                   "profile": "cisco_ios"}),
+        )
+        .await
+        .unwrap();
+    let answer = app
+        .rpc(
+            "labs.twin.preview",
+            json!({"device_ids": [watched["id"], "First/SOUTH-CORE"]}),
+        )
+        .await
+        .unwrap();
+    for (row, why) in answer
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["only monitored", "simulated device already"])
+    {
+        assert_eq!(row["copy"], "nothing", "{row}");
+        assert_eq!(row["signs_in"], false, "{row}");
+        assert!(row["reason"].as_str().unwrap().contains(why), "{row}");
+    }
+}
+
+#[tokio::test]
+async fn a_credential_goes_to_the_copy_by_its_id_and_outlives_the_lab() {
+    let app = builder_with_backups().build();
+    fast_ticks(&app).await;
+    let port = |name: &str, ip: &str| json!({"name": name, "admin_up": true, "oper_up": true, "ipv4": [ip]});
+    // What is in the vault is in no configuration here, so that wherever it
+    // turns up it came from the vault.
+    let device = unreachable(
+        &app,
+        "EDGE",
+        "hostname EDGE\nusername admin privilege 15 secret 5 $1$mERr$hx5rVt7rPNoS4wqbXKX7m0\n\
+         interface GigabitEthernet0/0\n ip address 192.0.2.1 255.255.255.0\n no shutdown\n\
+         line con 0\n login local\nend\n",
+        vec![
+            (
+                Kind::Interfaces,
+                vec![port("GigabitEthernet0/0", "192.0.2.1/24")],
+            ),
+            (Kind::Neighbors, vec![]),
+        ],
+    )
+    .await;
+    let source = app.rpc("devices.get", json!({"id": device})).await.unwrap();
+    let credential = source["credential_id"].as_str().unwrap();
+
+    let mut events = app.subscribe();
+    let started = app
+        .rpc(
+            "labs.twin",
+            json!({"device_ids": [device], "name": "Quiet"}),
+        )
+        .await
+        .unwrap();
+    let job = finished(&app, &started).await;
+    assert_eq!(job.state, JobState::Succeeded, "{job:#?}");
+    let lab_id = job.result.as_ref().unwrap()["lab_id"].clone();
+    let copy = app
+        .rpc("devices.get", json!({"id": "Quiet/EDGE"}))
+        .await
+        .unwrap();
+    assert_eq!(copy["credential_id"], credential, "it has the login");
+
+    let mut told = vec![
+        (
+            "the job and its report",
+            serde_json::to_string(&job).unwrap(),
+        ),
+        (
+            "the record of the lab",
+            app.store()
+                .get::<Value>("labs", lab_id.as_str().unwrap())
+                .unwrap()
+                .expect("a record")
+                .to_string(),
+        ),
+        (
+            "the comparison",
+            app.rpc(
+                "labs.node.compare",
+                json!({"lab_id": lab_id, "node": "EDGE"}),
+            )
+            .await
+            .unwrap()
+            .to_string(),
+        ),
+        (
+            "the audit",
+            app.rpc("audit.list", json!({})).await.unwrap().to_string(),
+        ),
+    ];
+    for redact in [true, false] {
+        let file = app
+            .rpc("labs.export", json!({"id": lab_id, "redact": redact}))
+            .await
+            .unwrap();
+        told.push(("the exported lab", file.to_string()));
+    }
+    let before = told.len();
+    loop {
+        match events.try_recv() {
+            Ok(event) => told.push(("an event", serde_json::to_string(&event).unwrap())),
+            Err(TryRecvError::Lagged(missed)) => panic!("{missed} events were not looked at"),
+            Err(_) => break,
+        }
+    }
+    assert!(told.len() > before, "the job announces itself");
+    for (what, text) in &told {
+        assert!(!text.contains(PASSWORD), "{what}: {text}");
+    }
+
+    // The credential belongs to the real device and stays with it, when the
+    // lab goes and when a copy of the lab does.
+    let second = app
+        .rpc("labs.duplicate", json!({"id": lab_id, "name": "Quiet 2"}))
+        .await
+        .unwrap();
+    for id in [&lab_id, &second["id"]] {
+        let deleted = app.rpc("labs.delete", json!({"id": id})).await.unwrap();
+        assert_eq!(deleted["credential_removed"], false, "{deleted}");
+        let kept = app.rpc("credentials.list", Value::Null).await.unwrap();
+        assert!(
+            kept.as_array()
+                .unwrap()
+                .iter()
+                .any(|known| known["id"] == credential),
+            "{kept}"
+        );
+    }
 }

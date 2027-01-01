@@ -115,6 +115,8 @@ mod tests {
             "labs.connectivity",
             "labs.expose",
             "labs.twin",
+            "labs.twin.preview",
+            "labs.node.compare",
             "config.drift",
             // monitoring
             "monitor.status",
