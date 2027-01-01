@@ -1,0 +1,86 @@
+[
+ {
+  "name": "the next row is not offered the last building",
+  "file": "ui/src/pages/places/set/sheet.ts",
+  "old": "  return { ...sheet, chosen, last: choice ?? sheet.last };",
+  "new": "  return { ...sheet, chosen };",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/set"
+ },
+ {
+  "name": "a write is sent again with another text",
+  "file": "ui/src/pages/places/door/write.ts",
+  "old": "again: () => write<A>(method, sent)",
+  "new": "again: () => write<A>(method, params)",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/door"
+ },
+ {
+  "name": "a code stays when the window goes behind another",
+  "file": "ui/src/pages/places/secrets/SecretsCard.tsx",
+  "old": "document.hidden && setShown(null)",
+  "new": "undefined",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/place"
+ },
+ {
+  "name": "a code stays for five minutes",
+  "file": "ui/src/pages/places/secrets/SecretsCard.tsx",
+  "old": "const SHOWN_MS = 30_000;",
+  "new": "const SHOWN_MS = 300_000;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/place"
+ },
+ {
+  "name": "what was taken back already is done again",
+  "file": "ui/src/pages/places/history/undoFrom.ts",
+  "old": "return count % 2 === 1;",
+  "new": "return count > 0;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/history"
+ },
+ {
+  "name": "one's own write waits behind '1 new'",
+  "file": "ui/src/pages/places/shared/useHeld.ts",
+  "old": "setState(({ count }) => ({ count: count + 1 }))",
+  "new": "setState(({ count }) => ({ count }))",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/shared"
+ },
+ {
+  "name": "review is offered without its method",
+  "file": "ui/src/pages/places/review/page.ts",
+  "old": "  requires: 'review.list',\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/review"
+ },
+ {
+  "name": "review ignores without a reason",
+  "file": "ui/src/pages/places/review/ReviewPage.tsx",
+  "old": "if (why.trim() !== '') onIgnore",
+  "new": "onIgnore",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/review"
+ },
+ {
+  "name": "a cell of a file is calculated",
+  "file": "ui/src/pages/places/shared/csv.ts",
+  "old": "calculates && !isNumber ? `'${clean}` : clean",
+  "new": "clean",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/history src/pages/places/shared"
+ },
+ {
+  "name": "letters work while somebody types",
+  "file": "ui/src/pages/places/keys/verbs.ts",
+  "old": "if (isEditableTarget(target) || !allowsGlobalShortcuts(target)) return true;",
+  "new": "if (!allowsGlobalShortcuts(target)) return true;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/keys"
+ },
+ {
+  "name": "a form sends everything it shows",
+  "file": "ui/src/pages/places/shared/changes.ts",
+  "old": "if (now !== (before[key] ?? '').trim()) fields",
+  "new": "fields",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/shared"
+ },
+ {
+  "name": "a step that cannot be taken back is passed over silently",
+  "file": "ui/src/pages/places/history/undoFrom.ts",
+  "old": "return { done, stopped: { row, why } };",
+  "new": "continue;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/history"
+ }
+]
