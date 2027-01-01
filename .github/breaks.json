@@ -1,0 +1,37 @@
+[
+ {
+  "name": "a copy gets no VLANs of its source",
+  "file": "crates/nocturne-lab/src/twin.rs",
+  "old": "vlan_dat: match &planned.source.vlans {",
+  "new": "vlan_dat: match &None::<Result<Vec<Vlan>, String>> {",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "an old tick beats a later answer",
+  "file": "ui/src/pages/lab/model.ts",
+  "old": "if (!tick || tick.simTime <= lab.sim_time) return lab.sim_time;",
+  "new": "if (!tick) return lab.sim_time;",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "a copy that understood nothing is called ready",
+  "file": "ui/src/pages/lab/TwinDrawer.tsx",
+  "old": "empty={node.accepted === 0}",
+  "new": "empty={false}",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "a router is missed its VLANs",
+  "file": "crates/nocturne-lab/src/devices.rs",
+  "old": "NodeKind::Switch | NodeKind::L3Switch)",
+  "new": "NodeKind::Router | NodeKind::Switch | NodeKind::L3Switch)",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "a configuration nobody understood is not said to be missing",
+  "file": "crates/nocturne-lab/src/twin.rs",
+  "old": "if config_lines > 0 && accepted == 0 {",
+  "new": "if config_lines > 0 && accepted == 0 && false {",
+  "test": "cargo test -p nocturne-lab --test copies"
+ }
+]
