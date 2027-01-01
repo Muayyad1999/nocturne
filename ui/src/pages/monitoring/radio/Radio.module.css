@@ -133,6 +133,7 @@
 .search {
   flex: none;
   width: 210px;
+  max-width: 100%;
 }
 
 /* Narrower than the other tabs' filters: three of them, a switch and two
@@ -431,7 +432,7 @@
 
 .standing {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: var(--sp-16);
 }
 

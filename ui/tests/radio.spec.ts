@@ -37,11 +37,16 @@ async function open(page: Page, route: string): Promise<void> {
 /** The address inside the app. */
 const route = (page: Page) => new URL(page.url()).hash.slice(1);
 
-/** How wide the content of the page and of the whole window is, in pixels. */
+/**
+ * How far the content of the page goes beyond it, and how wide the whole
+ * window is, in pixels. The page scrolls in an element of its own inside
+ * `main`, which therefore never grows itself.
+ */
 const widths = (page: Page) =>
   page.evaluate(() => {
-    const main = document.querySelector('main') ?? document.documentElement;
-    return { beyond: main.scrollWidth - main.clientWidth, window: document.documentElement.scrollWidth };
+    const scroller = document.querySelector('main > *');
+    if (!scroller) throw new Error('there is no page');
+    return { beyond: scroller.scrollWidth - scroller.clientWidth, window: document.documentElement.scrollWidth };
   });
 
 const link0 = (page: Page) => page.getByRole('link', { name: 'TOWER-A to TOWER-B' });
@@ -204,7 +209,8 @@ test('a survey opens from the keyboard and gives the focus back', async ({ page 
 });
 
 test.describe('a narrow window', () => {
-  test.use({ viewport: { width: 420, height: 900 } });
+  // The smallest phone there is, with the navigation folded as anybody would have it there.
+  test.use({ viewport: { width: 320, height: 900 } });
 
   test('has the open tab in sight, and nothing that runs out of the page', async ({ page }) => {
     const long = 'north-ridge-water-tower-second-platform-backhaul-to-the-old-grain-silo-behind-the-mill';
@@ -215,7 +221,7 @@ test.describe('a narrow window', () => {
         slave: { name: `${long}-B`, device_id: 'd-depot', mac: '48:8f:5a:00:00:22' },
       }),
     );
-    await open(page, '/monitoring/alerts');
+    await openApp(page, '/monitoring/alerts', { backend: await world.serve(page), navCollapsed: true });
     await expect(page.getByRole('tab', { name: 'Alerts' })).toBeInViewport({ ratio: 0.99 });
     // The header of the app is wider than this window already; nothing here adds to it.
     const elsewhere = { beyond: 0, window: (await widths(page)).window };
