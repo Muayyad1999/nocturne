@@ -38,6 +38,16 @@ impl Secrets {
         }
     }
 
+    /// Those of both.
+    #[must_use]
+    pub fn and(&self, others: &Secrets) -> Secrets {
+        let mut all = self.clone();
+        for secret in &others.0 {
+            all.add(secret);
+        }
+        all
+    }
+
     /// `text` with stars where one of them stood: as it is, with any of its
     /// signs escaped for XML, for an address or for JSON, or inside something
     /// in base64.

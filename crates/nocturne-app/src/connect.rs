@@ -13,6 +13,7 @@
 //!   through [`Cli::session`], which the change engine uses deliberately.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -38,6 +39,7 @@ use crate::app::{App, AppBuilder};
 use crate::credentials::{self, Resolved};
 use crate::error::{AppError, AppResult};
 use crate::model::{Device, LabRef, Transport};
+use crate::stream::ByteStream;
 use crate::{inventory, profiles, settings};
 
 mod hostkeys;
@@ -95,6 +97,91 @@ pub trait SimConnector: Send + Sync {
     /// rather than held: a connector that kept one would keep the whole
     /// application alive, and with it the lock on the data directory.
     async fn open(&self, app: &App, lab: &LabRef, cols: u16, rows: u16) -> AppResult<Connection>;
+
+    /// Connects to a port of a device inside a lab, for everything that is no
+    /// command line. What comes back are the bytes as they go over the wire:
+    /// with `tls` the simulated device shakes hands itself, and Nocturne looks
+    /// at its certificate as at any other.
+    async fn stream(
+        &self,
+        _app: &App,
+        _lab_id: &str,
+        _to: IpAddr,
+        _port: u16,
+        _tls: bool,
+    ) -> AppResult<ByteStream> {
+        Err(not_in_this_build())
+    }
+
+    /// Sends a question into the network of a lab, and gives who answered
+    /// within `for_s` seconds and what.
+    async fn ask(
+        &self,
+        _app: &App,
+        _lab_id: &str,
+        _to: AskTo,
+        _udp_port: u16,
+        _bytes: &[u8],
+        _for_s: u32,
+    ) -> AppResult<Vec<(IpAddr, Vec<u8>)>> {
+        Err(not_in_this_build())
+    }
+}
+
+/// Whom a question into a lab is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskTo {
+    Everybody,
+    One(IpAddr),
+}
+
+fn not_in_this_build() -> AppError {
+    AppError::new(
+        "unsupported",
+        "connections to a simulated device that is no command line are not in this build",
+    )
+}
+
+/// A connection to a port of a simulated device.
+pub(crate) async fn into_the_lab(
+    app: &App,
+    device: &Device,
+    port: u16,
+    tls: bool,
+) -> AppResult<ByteStream> {
+    let connector = app.state::<ConnectState>().sim.read().clone();
+    let (Some(connector), Some(lab)) = (connector, &device.lab) else {
+        return Err(not_in_this_build());
+    };
+    let to = canonical_host(&device.address).parse().map_err(|_| {
+        AppError::invalid(format!(
+            "`{}` has no address in its lab that could be connected to",
+            device.name
+        ))
+    })?;
+    connector.stream(app, &lab.lab_id, to, port, tls).await
+}
+
+/// The jump host in front of a device, ready to be connected to. Its own jump
+/// hosts come before it.
+pub(crate) fn jump_to(app: &App, device: &Device) -> AppResult<Option<SshParams>> {
+    let Some(id) = &device.jump_device_id else {
+        return Ok(None);
+    };
+    let jump = inventory::find(app, id).map_err(|_| {
+        AppError::invalid(format!(
+            "the jump host of `{}` is not in the inventory; pick another",
+            device.name
+        ))
+    })?;
+    if jump.transport != Transport::Ssh {
+        return Err(AppError::invalid(format!(
+            "`{}` cannot be a jump host: it is not reached over SSH",
+            jump.name
+        )));
+    }
+    let endpoint = device_endpoint(app, &jump)?;
+    ssh_params(app, endpoint, "dumb", (80, 24), true).map(Some)
 }
 
 #[derive(Default)]

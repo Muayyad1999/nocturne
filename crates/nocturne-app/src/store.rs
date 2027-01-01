@@ -12,7 +12,8 @@
 //!
 //! A commit is on the disk when it returns (WAL, `synchronous=FULL`) —
 //! all but the monitor's samples, series and roll-ups, which its next poll
-//! writes again ([`Store::samples_insert`]). Data that a newer schema is
+//! writes again ([`Store::samples_insert`]), and the sign-ins of logins that
+//! are known to work, which only a power cut can cost. Data that a newer schema is
 //! about to upgrade is first copied beside the database
 //! (`nocturne.db.schema-<n>`), so the build that wrote it can still be
 //! pointed at it; the copy an upgrade makes replaces the earlier ones.
@@ -20,6 +21,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -127,6 +129,8 @@ const COARSE_RES_S: i64 = 3_600;
 pub struct Store {
     conn: Mutex<Connection>,
     series_cache: Mutex<HashMap<(String, String, String), i64>>,
+    /// See [`crate::collect::generation`].
+    pub(crate) collected: AtomicU64,
 }
 
 /// One entry of the log stream.
@@ -239,6 +243,7 @@ impl Store {
         Ok(Store {
             conn: Mutex::new(conn),
             series_cache: Mutex::new(HashMap::new()),
+            collected: AtomicU64::new(0),
         })
     }
 
@@ -289,6 +294,28 @@ impl Store {
         let now = now_ms();
         self.with(|conn| {
             conn.execute(
+                "INSERT INTO docs (collection, id, body, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
+                 ON CONFLICT (collection, id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
+                params![collection, id, body, now],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// [`put`](Self::put) for what is written at every sign-in with a login
+    /// that is known to work. It is there after the program ends in whatever
+    /// way; only a power cut can cost the last seconds of it (see
+    /// [`relaxed`](Self::relaxed)).
+    pub(crate) fn put_lightly<T: Serialize>(
+        &self,
+        collection: &str,
+        id: &str,
+        value: &T,
+    ) -> AppResult<()> {
+        let body = serde_json::to_string(value)?;
+        let now = now_ms();
+        self.relaxed(|tx| {
+            tx.execute(
                 "INSERT INTO docs (collection, id, body, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
                  ON CONFLICT (collection, id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
                 params![collection, id, body, now],

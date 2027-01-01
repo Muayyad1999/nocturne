@@ -154,6 +154,11 @@ pub struct Credential {
     pub has_passphrase: bool,
     pub snmp: SnmpAccess,
     pub notes: String,
+    /// Counts up whenever the user name or the password is typed anew. What a
+    /// device said to a login is remembered under this number
+    /// ([`crate::logins`]): a new password is a login nobody has refused yet,
+    /// and nothing about the password has to be kept to know it is new.
+    pub login_version: u64,
     pub created_at: i64,
     pub updated_at: i64,
 }

@@ -139,6 +139,8 @@ pub struct AppBuilder {
     vault: Arc<Vault>,
     states: StateMap,
     starters: Vec<Starter>,
+    /// See [`AppBuilder::change_key`].
+    pub(crate) change_key_given: bool,
     /// Held for the life of the app: one process per data directory.
     lock: Option<std::fs::File>,
 }
@@ -208,6 +210,7 @@ impl AppBuilder {
             vault,
             states: HashMap::new(),
             starters: Vec::new(),
+            change_key_given: false,
             lock,
         })
     }
@@ -319,10 +322,7 @@ impl App {
 
     /// A module's runtime state, registered with [`AppBuilder::state`].
     pub fn state<T: Send + Sync + 'static>(&self) -> Arc<T> {
-        self.inner
-            .states
-            .get(&TypeId::of::<T>())
-            .and_then(|state| state.clone().downcast::<T>().ok())
+        self.maybe_state()
             // Missing state means a module was used without being initialised: a wiring bug.
             .unwrap_or_else(|| {
                 panic!(
@@ -330,6 +330,15 @@ impl App {
                     std::any::type_name::<T>()
                 )
             })
+    }
+
+    /// The same for a module that tidies up after another one and may be in an
+    /// application without it.
+    pub(crate) fn maybe_state<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.inner
+            .states
+            .get(&TypeId::of::<T>())
+            .and_then(|state| state.clone().downcast::<T>().ok())
     }
 
     /// Call an RPC method by name.

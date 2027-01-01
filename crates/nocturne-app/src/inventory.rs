@@ -439,6 +439,8 @@ pub fn delete(app: &App, ids: &[String]) -> AppResult<usize> {
         app.store().samples_forget_device(&device.id)?;
         app.store().config_delete_device(&device.id)?;
         crate::collect::forget(app, &device.id)?;
+        crate::certificates::forget_device(app, &device.id)?;
+        crate::stream::forget_device(app, &device.id);
         app.audit(
             "device.delete",
             Some(&device.id),

@@ -15,6 +15,14 @@ pub enum Error {
         /// What the camera calls the area it guards; often its serial number.
         realm: Option<String>,
     },
+    /// The camera names another realm than the one this login belongs to
+    /// ([`Login::only_for`](crate::Login::only_for)), so it was not given: it
+    /// may be another camera that answers here now.
+    #[error("another camera may answer at this address now")]
+    OtherRealm {
+        /// What it calls the area it guards.
+        realm: Option<String>,
+    },
     /// The camera takes a password in the open only, and that was not allowed.
     #[error("the camera takes the password only in the open, unencrypted")]
     OnlyBasic {

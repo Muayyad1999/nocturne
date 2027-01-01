@@ -7,6 +7,8 @@
 //! the assistant) reads it back from here. The previous generation is kept so
 //! that "what changed since last time" can be answered.
 
+use std::sync::atomic::Ordering;
+
 use nocturne_drivers::collect::Collector;
 pub use nocturne_drivers::collect::{Problem, ProblemCode, Snapshot, StepReport};
 use nocturne_drivers::model::{Facts, Kind};
@@ -75,6 +77,13 @@ pub fn typed<T: DeserializeOwned>(stored: &Stored) -> Vec<T> {
     stored.typed()
 }
 
+/// Counts up with everything that is stored or dropped here, for whoever keeps
+/// what it worked out from all the tables and wants to know when to do that
+/// again.
+pub(crate) fn generation(app: &App) -> u64 {
+    app.store().collected.load(Ordering::Acquire)
+}
+
 fn put(app: &App, device_id: &str, reading: Reading, source: &str, at: i64) -> AppResult<Stored> {
     let kind = reading.kind;
     let stored = Stored {
@@ -90,6 +99,7 @@ fn put(app: &App, device_id: &str, reading: Reading, source: &str, at: i64) -> A
             .put(&previous_collection(kind), device_id, &current)?;
     }
     app.store().put(&collection(kind), device_id, &stored)?;
+    app.store().collected.fetch_add(1, Ordering::AcqRel);
     if kind == Kind::Facts
         && let Some(facts) = stored.typed::<Facts>().into_iter().next()
     {
@@ -178,6 +188,7 @@ pub fn forget(app: &App, device_id: &str) -> AppResult<()> {
         app.store().delete(&collection(kind), device_id)?;
         app.store().delete(&previous_collection(kind), device_id)?;
     }
+    app.store().collected.fetch_add(1, Ordering::AcqRel);
     Ok(())
 }
 

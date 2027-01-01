@@ -996,6 +996,38 @@ async fn target_is_reached_through_a_jump_host() {
     target_lab.wait_idle().await;
 }
 
+/// One byte stream to a port behind a jump host, for what is no SSH.
+#[tokio::test]
+async fn a_tunnel_carries_bytes_both_ways_and_signs_off_when_it_is_dropped() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (bastion, _) = server_with(config(&[("jumper", "hop")]), jump_host()).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let camera = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut asked = [0; 4];
+        stream.read_exact(&mut asked).await.unwrap();
+        stream.write_all(b"pong").await.unwrap();
+        // Ends when the far side of the tunnel is closed.
+        stream.read(&mut asked).await.unwrap_or(0)
+    });
+
+    let params = params(&bastion, "jumper", password("hop"));
+    let session = soon(SshSession::connect(&params, Arc::new(AcceptAnyHostKey)))
+        .await
+        .unwrap();
+    let mut tunnel = soon(crate::tunnel::through(session, "127.0.0.1", port, PATIENCE))
+        .await
+        .unwrap();
+    tunnel.write_all(b"ping").await.unwrap();
+    let mut said = [0; 4];
+    soon(tunnel.read_exact(&mut said)).await.unwrap();
+    assert_eq!(&said, b"pong");
+    drop(tunnel);
+    assert_eq!(soon(camera).await.unwrap(), 0);
+}
+
 #[tokio::test]
 async fn two_jump_hosts_can_be_chained() {
     let (first, _) = server_with(config(&[("a", "one")]), jump_host()).await;

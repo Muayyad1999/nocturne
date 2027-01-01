@@ -5,16 +5,20 @@
 //! thin adapters over those two.
 
 pub mod app;
+pub mod certificates;
+pub mod change_key;
 pub mod collect;
 pub mod connect;
 pub mod credentials;
 pub mod error;
 pub mod inventory;
 pub mod jobs;
+pub mod logins;
 pub mod model;
 pub mod profiles;
 pub mod settings;
 pub mod store;
+pub mod stream;
 pub mod system;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -32,6 +36,9 @@ pub fn init(builder: &mut AppBuilder) {
     jobs::init(builder);
     profiles::init(builder);
     connect::init(builder);
+    certificates::init(builder);
+    logins::init(builder);
+    stream::init(builder);
     collect::init(builder);
     system::init(builder);
 }

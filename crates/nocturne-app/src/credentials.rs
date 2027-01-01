@@ -6,6 +6,7 @@
 //! exist; the secrets themselves go straight into the vault and are never
 //! returned over RPC. Feature modules that need them call [`resolve`].
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -175,8 +176,11 @@ fn apply(
             credential.name
         )));
     }
+    let mut another_login = input.password.is_some();
     if let Some(username) = input.username {
-        credential.username = username.trim().to_string();
+        let username = username.trim();
+        another_login |= credential.username != username;
+        credential.username = username.to_string();
     }
     if let Some(notes) = input.notes {
         credential.notes = notes;
@@ -278,6 +282,9 @@ fn apply(
         ));
     }
 
+    if another_login {
+        credential.login_version += 1;
+    }
     credential.updated_at = now_ms();
     app.store().put(CREDENTIALS, &credential.id, &credential)?;
     app.audit(
@@ -331,9 +338,37 @@ fn one_of(what: &str, value: &str, allowed: &[&str]) -> AppResult<String> {
     }
 }
 
-pub fn delete(app: &App, id: &str) -> AppResult<()> {
-    let credential: Credential = app.store().require(CREDENTIALS, id, "credential")?;
-    let users: Vec<String> = app
+/// Something that stops working when a credential is gone.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct UsedBy {
+    /// What it is: `device`, or the feature's own word.
+    pub kind: &'static str,
+    pub id: String,
+    /// How a person knows it: a device's name, the title of a change.
+    pub name: String,
+}
+
+type Ask = Box<dyn Fn(&App, &str) -> AppResult<Vec<UsedBy>> + Send + Sync>;
+
+/// Who can say that a credential is in use, beside the devices themselves.
+#[derive(Default)]
+pub struct Users(Mutex<Vec<Ask>>);
+
+impl Users {
+    /// For a feature that keeps the id of a credential anywhere: an unfinished
+    /// change, a stream with a login of its own. Called from its `init`, as
+    /// `builder.get::<Users>()`. An entry somebody names cannot be deleted.
+    pub fn register(
+        &self,
+        who: impl Fn(&App, &str) -> AppResult<Vec<UsedBy>> + Send + Sync + 'static,
+    ) {
+        self.0.lock().push(Box::new(who));
+    }
+}
+
+/// Everything that uses a credential.
+pub fn used_by(app: &App, id: &str) -> AppResult<Vec<UsedBy>> {
+    let mut users: Vec<UsedBy> = app
         .store()
         .list::<Device>(DEVICES)?
         .into_iter()
@@ -341,19 +376,35 @@ pub fn delete(app: &App, id: &str) -> AppResult<()> {
             device.credential_id.as_deref() == Some(id)
                 || device.monitor.snmp_credential_id.as_deref() == Some(id)
         })
-        .map(|device| device.name)
+        .map(|device| UsedBy {
+            kind: "device",
+            id: device.id,
+            name: device.name,
+        })
         .collect();
+    for who in app.state::<Users>().0.lock().iter() {
+        // One that cannot say is no permission to delete.
+        users.extend(who(app, id)?);
+    }
+    Ok(users)
+}
+
+pub fn delete(app: &App, id: &str) -> AppResult<()> {
+    let credential: Credential = app.store().require(CREDENTIALS, id, "credential")?;
+    let users = used_by(app, id)?;
     if !users.is_empty() {
-        let shown = users.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+        let names = users.iter().map(|user| user.name.as_str());
+        let shown = names.take(5).collect::<Vec<_>>().join(", ");
         let more = if users.len() > 5 {
             format!(" and {} more", users.len() - 5)
         } else {
             String::new()
         };
         return Err(AppError::conflict(format!(
-            "`{}` is still used by {shown}{more}; assign another credential to those devices first",
+            "`{}` is still used by {shown}{more}; give those another credential first",
             credential.name
-        )));
+        ))
+        .with_details(json!({"reason": "in_use", "used_by": users})));
     }
     for part in SECRET_PARTS {
         app.vault().delete(&secret_id(id, part))?;
@@ -387,6 +438,7 @@ struct Deleted {
 }
 
 pub fn init(builder: &mut AppBuilder) {
+    builder.state(Users::default());
     builder
         .router
         .add("credentials.list", |app: App, _: NoParams| async move {
