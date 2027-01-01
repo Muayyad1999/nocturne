@@ -48,7 +48,7 @@ import { useHasMethod, useRpc } from '@/api/hooks';
 import { ChecksTab } from './Checks';
 import { CoverageBand } from './CoverageBand';
 import { CoverageTab } from './Coverage';
-import { useCoverage } from './data';
+import { useCoverage, useListsKeepUp } from './data';
 import { FindingsTab } from './Findings';
 import { answeredAt, freshness, freshnessTone, severityTone, worstSeverity } from './insight';
 import styles from './Insights.module.css';
@@ -119,6 +119,7 @@ function InsightsBody() {
 
   const scan = useScan();
   const coverage = useCoverage();
+  useListsKeepUp();
 
   const select = useEffectEvent((next: string) => {
     const params = new URLSearchParams(search);

@@ -7,7 +7,8 @@
  * what the next scan will even look at.
  */
 
-import { useRpc, useRpcMutation } from '@/api/hooks';
+import { useQueryClient, type UseMutationResult } from '@tanstack/react-query';
+import { useEvent, useRpc, useRpcMutation } from '@/api/hooks';
 import type { Device } from '@/api/types/core';
 import type {
   CheckInfo,
@@ -21,7 +22,6 @@ import type {
   InsightsSettings,
 } from '@/api/types/insights';
 import type { RpcError } from '@/api/errors';
-import type { UseMutationResult } from '@tanstack/react-query';
 
 /** The page size, and the ceiling the backend clamps to. */
 export const PAGE = 100;
@@ -78,6 +78,23 @@ export function isNarrowed(filter: Filter): boolean {
 export function useInsights(filter: Filter, limit: number) {
   return useRpc<InsightsListResult>('insights.list', filterParams(filter, limit), {
     invalidateOn: ['insights.changed'],
+  });
+}
+
+/**
+ * Marks the lists nobody is looking at as out of date after each scan. A
+ * query hears `insights.changed` only while it is on the screen, and going
+ * back to a filter within a few seconds showed the list as it was before the
+ * scan, for as long as nothing else happened. Those on the screen refetch by
+ * themselves.
+ */
+export function useListsKeepUp(): void {
+  const queryClient = useQueryClient();
+  useEvent('insights.changed', () => {
+    void queryClient.invalidateQueries({
+      predicate: ({ queryKey }) => queryKey[0] === 'insights.list' || queryKey[0] === 'insights.get',
+      refetchType: 'none',
+    });
   });
 }
 

@@ -343,7 +343,7 @@ for (const theme of THEMES) {
 
     // One device scanned again, which is what most scans are; then a finding
     // that is over, with how it ended.
-    await finished(rpc, await rpc<{ job_id: string }>('insights.scan', { id: 'Campus/ACC2' }));
+    await finished(rpc, await rpc<{ job_id: string }>('insights.scan', { id: 'Campus/ACC1' }));
     await expect(page.getByText(/what was said about the others stands/)).toBeVisible();
     await shoot(page, theme, 'coverage-one-device');
     const telnet = (on: boolean) =>

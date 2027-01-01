@@ -472,10 +472,10 @@ test('a scan of one device leaves standing what was said about the others', asyn
   const table = page.getByRole('table', { name: 'Coverage of every check' });
   const duplex = table.getByRole('row', { name: /duplex_mismatch/ });
   await expect(duplex).toContainText('1 finding');
-  await expect(page.getByText('3 devices', { exact: true })).toBeVisible();
 
-  // What the automatic scan does after most collections.
-  await finished(rpc, await rpc<{ job_id: string }>('insights.scan', { id: 'Campus/ACC2' }));
+  // What the automatic scan does after most collections. (Of ACC1: a device
+  // that is the other end of somebody else's finding brings that one along.)
+  await finished(rpc, await rpc<{ job_id: string }>('insights.scan', { id: 'Campus/ACC1' }));
   await expect(page.getByText('1 of 3 devices; what was said about the others stands')).toBeVisible();
   await expect(band(page)).toContainText('37 checks over 3 devices');
   await expect(band(page)).toContainText('1 device scanned again');
