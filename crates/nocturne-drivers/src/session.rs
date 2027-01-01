@@ -1036,9 +1036,6 @@ fn find_echo(lines: &[String], sent: &str, prompt: &str, platform: &Platform) ->
     let (wanted, prompt) = (squeeze(sent), squeeze(prompt));
     let mut drawn = String::new();
     for (index, line) in lines.iter().enumerate() {
-        if platform.is_unsolicited(line) {
-            continue;
-        }
         let row = squeeze(line);
         // The prompt in front means the device began to draw the line anew.
         let after_prompt = Some(prompt.as_str())
@@ -1057,18 +1054,28 @@ fn find_echo(lines: &[String], sent: &str, prompt: &str, platform: &Platform) ->
             .count();
         // IOS goes back with backspaces and leaves its prompt alone, so there
         // it is the first line, and all of it but the `$` for what is cut off.
-        let cut = after_prompt.is_some() || (index == 0 && shown.chars().count() <= tail + 1);
+        // A row that is the beginning of the command is not cut: where the
+        // command repeats itself, its beginning can look like its end.
+        let cut = !wanted.starts_with(shown)
+            && (after_prompt.is_some() || (index == 0 && shown.chars().count() <= tail + 1));
         if cut && tail >= ECHO_TAIL {
             return Echo::Complete(index + 1);
         }
         if after_prompt.is_some() {
             drawn.clear();
         }
+        let so_far = drawn.len();
         drawn.push_str(shown);
         if drawn == wanted {
             return Echo::Complete(index + 1);
         }
         if !wanted.starts_with(&drawn) {
+            // Asked last, because a command can hold what a log message looks
+            // like (`show logging | include %SYS-5-CONFIG_I: `).
+            if platform.is_unsolicited(line) {
+                drawn.truncate(so_far);
+                continue;
+            }
             return Echo::Absent;
         }
     }
@@ -2088,7 +2095,24 @@ mod tests {
         let scrolled = format!("{}${tail}   ", "\u{8}".repeat(head.len()));
         let log = "*Mar  1 00:07:20.001: %LINK-3-UPDOWN: Interface Gi0/3, changed state to up";
         let banner = "banner motd ^C\nAuthorised access only\nCall the NOC\n^C";
-        let cases: [(&str, &str, Vec<String>, &str); 7] = [
+        let logged = "show logging | include %LINK-3-UPDOWN: Interface";
+        let repeated = format!("remark {}", "-".repeat(150));
+        let cases: [(&str, &str, Vec<String>, &str); 9] = [
+            (
+                "a command that looks like a log line",
+                logged,
+                vec![format!("{logged}\r\n{log}\r\nSW1#")],
+                log,
+            ),
+            (
+                "a command that repeats itself, over two rows",
+                &repeated,
+                vec![
+                    format!("{}\r\n", &repeated[..80]),
+                    format!("{}\r\nSW1#", &repeated[80..]),
+                ],
+                "",
+            ),
             (
                 "a line scrolled with backspaces",
                 long,
