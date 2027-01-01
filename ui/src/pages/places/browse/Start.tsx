@@ -65,12 +65,14 @@ export function Start({ free }: { free: number }) {
         <EmptyState
           icon={MapPinned}
           title="No devices yet"
-          description="Places shows where things are once Nocturne knows them."
+          description="Places shows where things are once Nocturne knows them. Switches nobody can read are written down in one line each."
           action={
             <>
               <Button variant="primary" onClick={() => void navigate(GET_DEVICES.to)}>
                 {GET_DEVICES.label}
               </Button>
+              {/* Where most switches have no management there is nothing to find. */}
+              <Button onClick={() => void navigate('/places/set')}>Write switches down</Button>
               <Button onClick={() => void navigate('/lab')}>Practise in a lab</Button>
             </>
           }

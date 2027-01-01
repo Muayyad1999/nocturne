@@ -14,8 +14,10 @@ import {
   opsOf,
   placeOf,
   problemsOf,
+  savedWords,
   sitesToUse,
   stoppedRows,
+  type Sheet,
   type Thing,
   without,
   writtenRows,
@@ -51,6 +53,18 @@ describe('the sheet of Set buildings', () => {
     sheet = choose(sheet, [{ key: 'gear:1', was: b }], null);
     expect(placeOf(sheet, { key: 'gear:1', was: b })).toBeNull();
     expect(opsOf(sheet).ops[1]).toEqual({ op: 'gear.save', ref: 'gear:1', place: null });
+  });
+
+  it('says of nothing that it has a place when it has none', () => {
+    const words = (sheet: Sheet) => savedWords(sheet, (key) => key, () => 'HQ / Building B');
+    const box = (sheet: Sheet, name: string, place: Choice | null) => addBox(sheet, { name, ports: '', on: '' }, place);
+    const written = box(EMPTY_SHEET, 'ATTIC', null);
+    expect(words(written)).toBe('box:1 is written down');
+    expect(words(box(written, 'CELLAR', null))).toBe('2 things are saved');
+    expect(words(box(written, 'CELLAR', b))).toBe('2 things are saved, 1 of them with a place');
+    expect(words(choose(EMPTY_SHEET, [free('SW-1')], b))).toBe('SW-1: HQ / Building B');
+    expect(words(choose(EMPTY_SHEET, [free('SW-1'), free('SW-2')], b))).toBe('2 things have their place');
+    expect(words(choose(EMPTY_SHEET, [{ key: 'SW-1', was: b }], null))).toBe('SW-1 is out of its place');
   });
 
   it('is one list of operations, with each new place in it once and first', () => {

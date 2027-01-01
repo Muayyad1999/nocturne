@@ -5,6 +5,7 @@
  */
 
 import type { Applied, GearKind, Op, Problem, Ref } from '@/api/types/places/door';
+import { formatCount } from '@/lib/format';
 import { type Choice, NewPlaces, sameChoice } from '../pick/choice';
 import { certain, choiceOf, pickLines } from '../pick/match';
 import { cleanName, doorName } from '../shared/fold';
@@ -96,6 +97,22 @@ export function dropBox(sheet: Sheet, key: string): Sheet {
 export function countOf(sheet: Sheet): number {
   const things = [...sheet.chosen.keys()].filter((key) => !key.startsWith('box:')).length;
   return things + sheet.boxes.length;
+}
+
+/** What is said once a sheet is saved: only of what got a place that it has one. */
+export function savedWords(sheet: Sheet, nameOf: (key: string) => string, textOf: (choice: Choice) => string): string {
+  const n = countOf(sheet);
+  const placed = [...sheet.chosen].flatMap(([key, choice]) => (choice === null ? [] : [{ key, choice }]));
+  const [first] = placed;
+  if (n === 1 && first) return `${nameOf(first.key)}: ${textOf(first.choice)}`;
+  if (n === 1) {
+    const [box] = sheet.boxes;
+    return box ? `${nameOf(box.key)} is written down` : `${nameOf([...sheet.chosen.keys()][0] ?? '')} is out of its place`;
+  }
+  if (placed.length === n) return `${formatCount(n)} things have their place`;
+  return placed.length === 0
+    ? `${formatCount(n)} things are saved`
+    : `${formatCount(n)} things are saved, ${formatCount(placed.length)} of them with a place`;
 }
 
 /** What stays when these rows are written: those that could not be. */

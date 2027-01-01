@@ -346,6 +346,23 @@ describe('a switch nobody can read', () => {
     ]);
   });
 
+  it('is written down one after the other on the first day, with nothing else there', async () => {
+    without = [];
+    within = [];
+    await open();
+    const name = box().querySelectorAll('input')[0] as HTMLInputElement;
+    expect(document.activeElement).toBe(name);
+    for (const one of ['ATTIC-A', 'ATTIC-B']) {
+      type(name, one);
+      press(name, 'Enter');
+      click(byName('button', 'Add', box()));
+      await settle();
+      // The first row that appears does not take the cursor out of the line.
+      expect(document.activeElement).toBe(name);
+    }
+    expect(button(/^Save/).textContent).toBe('Save 2');
+  });
+
   it('needs a name, and says so where it is missing', async () => {
     await open();
     click(byName('button', 'Add', box()));

@@ -60,6 +60,7 @@ import {
   opsOf,
   placeOf,
   problemsOf,
+  savedWords,
   type RowKey,
   type Sheet,
   sitesToUse,
@@ -179,11 +180,21 @@ export function SetBuildings() {
   };
 
   // The page is opened to type into it: the cursor stands ready in the first
-  // row that has no place.
+  // row that has no place, and where there is no switch at all in the line for
+  // one nobody can read. Whoever types in that line or in the search already is
+  // not called away by the first row that appears.
   const hasBegun = useRef(false);
   useEffect(() => {
-    if (hasBegun.current || loading || keys.length === 0) return;
+    if (hasBegun.current || loading) return;
+    const on = document.activeElement;
+    const isTyping = on instanceof HTMLInputElement && on.type !== 'checkbox' && !on.closest('[role="table"]');
+    if (!isTyping && keys.length === 0 && (error || inScope.length > 0)) return;
     hasBegun.current = true;
+    if (isTyping) return;
+    if (keys.length === 0) {
+      boxRef.current?.focus();
+      return;
+    }
     const first = keys.find((key) => placeOf(sheet, rowOf(key)) === null) ?? keys[0];
     if (first !== undefined) activate(first);
   });
@@ -302,24 +313,25 @@ export function SetBuildings() {
     // what was wrong with it before, nor one just typed to be written in part.
     const known = await check();
     const leave = known ? stoppedRows(problemsOf(known.applied, known.of)) : stopped;
-    const n = countOf(without(sheet, leave));
+    const going = without(sheet, leave);
+    const n = countOf(going);
     if (n === 0) {
       setSaving(false);
       setSaid('Nothing was saved: the rows say why.');
       return;
     }
     const { ops } = opsOf(sheet, leave);
-    const [only] = [...sheet.chosen].filter(([key]) => !leave.has(key));
     const title = `Set buildings: ${plural(n, 'thing')}`;
     const outcome = await door.apply(
       { ops, title, ...(fillSite === undefined ? {} : { fill_site: fillSite }) },
       {
         title,
         late: (after) => finish(after, ops),
-        done:
-          n === 1 && only?.[1]
-            ? `${apart(byRef.get(only[0])?.name ?? boxes.get(only[0])?.name ?? '')} is in ${choiceText(only[1], places)}`
-            : `${formatCount(n)} things have their place`,
+        done: savedWords(
+          going,
+          (key) => apart(byRef.get(key)?.name ?? boxes.get(key)?.name ?? ''),
+          (choice) => choiceText(choice, places),
+        ),
       },
     );
     setSaving(false);
@@ -553,7 +565,9 @@ export function SetBuildings() {
         <span className={styles.count} aria-live="polite">
           {loading
             ? 'Loading…'
-            : free === 0
+            : inScope.length === 0
+              ? ''
+              : free === 0
               ? `All ${formatCount(inScope.length)} have a place`
               : `${formatCount(free)} of ${formatCount(inScope.length)} have no place yet`}
         </span>
