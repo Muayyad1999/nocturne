@@ -82,7 +82,12 @@ export type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
 /** Configuration-mode lines exactly as they would be typed. */
 export interface LinesIntent {
   type: 'lines';
-  /** Section headers included; abbreviations are refused at planning. */
+  /**
+   * Section headers included. Names of ports and sections may be spelled any
+   * way a device takes them, several ports in one header too; the plan says
+   * what is sent for them (`Plan.written`). Keywords that are cut short are
+   * refused at planning, all of them at once (`RefusedLinesDetails`).
+   */
   lines: string[];
 }
 
@@ -155,10 +160,67 @@ export interface GuardPlan {
   effect: string;
 }
 
+/**
+ * A line that is sent in other words than it was given in: the device writes
+ * `interface fa0/1` as `interface FastEthernet0/1`, and takes `interface range
+ * fa0/1 - 4` for four sections.
+ */
+export interface Written {
+  /** The line as it was given. */
+  given: string;
+  /** What is sent for it; several lines where it stood for several. */
+  sent: string[];
+}
+
+/** A word of a line that is not written out, and what it stands for. */
+export interface ShortWord {
+  /** Which word of the line it is, from 0, counted between blanks. */
+  at: number;
+  given: string;
+  full: string;
+}
+
+/** A line that cannot be planned as it is written. */
+export interface RefusedLine {
+  /** Which of the intent's `lines` it is, from 0. */
+  index: number;
+  /** The line, with `<hidden>` for a secret value. */
+  given: string;
+  /**
+   * The line with every keyword written out. `null` where no word is cut
+   * short, or where one can be read in two ways. It can hold `<hidden>`: to
+   * correct the lines a person typed, put `words` into them, never this.
+   */
+  full: string | null;
+  /** A clause: why it is refused. */
+  why: string;
+  /** What to replace in the line as it was typed. Empty where `full` is `null`. */
+  words: ShortWord[];
+}
+
+/**
+ * `error.details` of an `invalid` answer of `changes.preview` about typed
+ * lines: every line that was refused. `index`, `line` and `section` are the
+ * first one's. The job of `changes.plan` has the message only: ask for a
+ * preview of the same lines on that device.
+ */
+export interface RefusedLinesDetails {
+  index: number;
+  line: string;
+  section: string | null;
+  lines: RefusedLine[];
+}
+
 /** Exactly what will be sent to one device, and what it is predicted to do. */
 export interface Plan {
   /** Exactly what will be sent in configuration mode, in order. */
   commands: string[];
+  /**
+   * The lines that are sent in other words than they were given in, each
+   * once. Empty where every line is sent as it was given; absent in the plan
+   * of a change from before there was such a list.
+   */
+  written?: Written[];
   /** What undoes it; empty means it could not be derived (see `warnings`). */
   rollback: string[];
   /** The predicted running configuration, before → after. */

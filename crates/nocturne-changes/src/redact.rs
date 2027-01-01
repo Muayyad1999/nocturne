@@ -869,6 +869,24 @@ mod tests {
     }
 
     #[test]
+    fn what_a_line_was_given_as_is_hidden_like_the_line_that_is_sent() {
+        let line = |community: &str| format!("snmp-server community {community} ro");
+        let mut plan = Plan {
+            commands: vec![line("N0ctComm-R0")],
+            written: vec![Written {
+                given: line(" N0ctComm-R0"),
+                sent: vec![line("N0ctComm-R0")],
+            }],
+            ..Plan::default()
+        };
+        let shown = Shown::of(&[], plan_lines(&plan));
+        shown.plan(&mut plan);
+        let all = serde_json::to_string(&plan).unwrap();
+        assert!(!all.contains("N0ctComm"), "{all}");
+        assert_eq!(plan.written[0].sent, plan.commands);
+    }
+
+    #[test]
     fn a_value_with_a_slash_in_it_is_not_cut_in_two_by_the_path_it_is_named_in() {
         // Nothing is learnt here: these are found by the rules or not at all.
         // A value this short is not looked for out of context either.

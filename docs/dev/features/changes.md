@@ -59,6 +59,7 @@ enum Intent {                                        // #[serde(tag = "type", re
 
 struct Plan {
     commands: Vec<String>,               // exactly what will be sent in configuration mode, in order
+    written: Vec<Written>,               // the lines that are sent in other words than they were given in (Names the way the device writes them); [] where there are none
     rollback: Vec<String>,               // what undoes it, computed from the same diff (empty = cannot be computed; see `warnings`)
     diff: TextDiff,                      // predicted running-config before → after
     risk: Risk,                          // `reasons` hold no secret value (`<hidden>`)
@@ -73,6 +74,7 @@ struct Plan {
     predicted_sha256: String,            // sha256 of the predicted configuration ("" = it could not be predicted)
     profile: String, maturity: String,   // the device type the plan was computed for, and how far it has been checked
 }
+struct Written { given: String, sent: Vec<String> } // one line given, and the one or several sent for it; configuration lines, hidden in a view like `commands`
 struct Risk { level: low|medium|high|critical, reasons: Vec<String> }
 struct ProtectedHit { kind: String, subject: String, command: String, why: String }
 struct GuardPlan { name, minutes, arm: Vec<String>, disarm: Vec<String>, effect }
@@ -253,10 +255,15 @@ For each target, over one CLI session:
 2. Build the command list:
    * `Lines`: the lines as given, validated against the tree: each must be
      parseable into the platform's hierarchy (a sub-command with no section
-     header before it is an error, not a guess). They are sent in the order
-     given, with one exception, which a warning names: QoS lines whose order
-     is all that is wrong with them ([Quality of service](#quality-of-service)).
-   * `Intended`: `hier::remediate(running, intended, syntax)`; for
+     header before it is an error, not a guess), and written the way the
+     device writes them ([below](#names-the-way-the-device-writes-them)).
+     Every line is looked at before one is refused
+     ([Lines that are refused](#lines-that-are-refused)). They are sent in the
+     order given, with one exception, which a warning names: QoS lines whose
+     order is all that is wrong with them ([Quality of
+     service](#quality-of-service)).
+   * `Intended`: `hier::remediate(running, intended, syntax)`, the intended
+     configuration written the way the device writes it first; for
      `exact: false` drop the removals.
    On platforms where `remediate` reports `supported: false`, `Intended` is
    refused with the reason; `Lines` still works.
@@ -265,7 +272,9 @@ For each target, over one CLI session:
    commands to this tree"; that crate is yours to extend in `hier.rs` only,
    with tests) and diff. The predicted config is what `Verify.config`
    compares against after the apply.
-4. Compute `rollback` = `remediate(predicted, running)`. If it cannot be
+4. Compute `rollback` = `remediate(predicted, running)`. A port that only the
+   prediction says something about is emptied line by line: a way back takes
+   no section away that was there ([Applying](#the-way-back), step 7). If it cannot be
    computed, say so in `warnings` and raise the risk one level: a change that
    cannot be undone automatically is not low risk. The same when it can be,
    but on IOS syntax the device would refuse a line of it for a QoS reason
@@ -399,27 +408,133 @@ each VLAN wherever configurations are compared, typed or undone: to undo
 
 A device takes `interface fa0/1` and `interface vlan 99`, and writes
 `interface FastEthernet0/1` and `interface Vlan99`. Everything in a plan goes
-by the text of a section's header: what the change is predicted from, the
-protected resources, the way back, the check afterwards. So the header of an
-interface the device has is written the way its running configuration has it
-before any of them sees it — `interface X`, `no interface X` and `default
-interface X`, in typed lines and at the top level of an intended
-configuration; upper and lower case, a kind cut short, a blank in front of
-the number and leading zeros are all the same name. A change that only spells
-a port differently has the same commands, way back, risk, protected hits and
-`plan_hash` as the one that spells it as the device does. Taken as typed it was
-a section beside the real one: missing after the change, and undone with
-`default interface fa0/1`, which empties the port, or `no interface vlan 99`,
-which deletes the interface the switch is managed through.
+by the text of a line: what the change is predicted from, the protected
+resources, the hash, the way back, the check afterwards. So what somebody
+typed, and an intended configuration, is written the way **this device** writes
+it before any of them sees it. A change that only spells differently has the
+same `commands`, `rollback`, `risk`, `protected_hits`, `guard` and `plan_hash`
+as the one in the device's own words (`tests/property.rs` holds that over
+generated configurations). Taken as typed, `interface fa0/1` was a section
+beside the real one: missing after the change, and undone with `default
+interface fa0/1`, which empties the port, or `no interface vlan 99`, which
+deletes the interface the switch is managed through.
 
+It is done for the grammars of IOS and VRP; lines of the others are sent as
+they are given. What is written otherwise is in the plan, as
+`written: [{given, sent}]`, each line once: no warning, because nothing is
+wrong. It is not part of `plan_hash` (`commands` is), and its lines are hidden
+like the plan's other lines.
+
+**A port** (`names.rs`, `nocturne_drivers::ifname`):
+
+* in a header — `interface X`, `no interface X`, `default interface X`,
+  VLAN interfaces, port channels, sub-interfaces — and where a line names one
+  as an argument: `passive-interface`, `ip route … X`, `ip nat … interface X
+  overload`, `source-interface X`, `track 1 interface X line-protocol`,
+  `standby 1 track X`, `monitor session 1 source interface X - 3`. Which words
+  stand in front of a name is a list (`ifname::mentions`): a word is never
+  taken for a port for how it looks.
+* Upper and lower case, a kind cut short, a blank in front of the number and
+  leading noughts are all the same name. First choice is the name the running
+  configuration has; then the way the device writes others of that kind; then
+  the device type's (`config.interface_kinds`: `port-channel1` on NX-OS,
+  `Port-Channel1` on EOS); then the long form, or the name as it was given
+  (`interface_names`). Where the configuration has the very line in other
+  words, those: IOS keeps the ports of a mirror session by their short names.
+* A name that can be two interfaces is refused with both.
+* What somebody wrote as text is not touched: what follows `description`,
+  `remark`, `name`, `location`, `contact`, `banner`, `password`, `secret`,
+  `key`, `community`, `username`, or a quotation mark.
+* A port the configuration does not have: a warning (``` `SW1` has no
+  `GigabitEthernet0/99` in its configuration; the device may refuse it ```),
+  never low risk, and a dead-man switch. A VLAN interface, loopback, tunnel,
+  port channel or sub-interface this change makes is new, not missing. On a
+  device type that leaves ports without a setting out of its configuration
+  (`config.lists_every_port: false`: IOS XR, ProVision) nothing is said.
 * The header of a sub-interface can say more than its name (`interface
   Serial0/0/0.1 point-to-point`): it is entered by its name alone, and one
-  that says something else than the device has is refused (`invalid`) — it
-  would be a second section, whose way back removes the first.
-* `int gi0/1` is refused like any abbreviated keyword, in an intended
-  configuration too.
-* An interface the device does not have is a new one, under the name it was
-  given.
+  that says something else than the device has is refused, because it would be
+  a second section, whose way back removes the first.
+* A word that looks like one of the device's ports in another spelling, where
+  Nocturne does not know a port to be named, is sent as it is: with a warning,
+  never low, with a dead-man switch.
+
+**Several at once.** `interface range fa0/1 - 4 , gi0/1`, `fa0/1-4`,
+`interface Ethernet1/1-4,Ethernet1/6` are a section for each port with all
+that was typed for them, under each; the plan's `written` has the line with
+the headers sent for it, so a screen can say "written out for 5 ports". Every
+port has to be there, as on the device: one that is not is refused, with the
+last one there is. So is a list that cannot be read for certain, a list kept
+on the device (`interface range macro X`), and a VLAN interface in an
+`interface range` that the configuration does not have ("The interface range
+command only works with VLAN interfaces that have been configured with the
+interface vlan command": Cisco, Catalyst 2960 Configuration Guide, 15.2(1)E,
+[Configuring Interface Characteristics](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960/software/release/15-2_1_e/configuration/guide/2960_scg/swint.html)).
+`vlan 10,20` is a section for each VLAN where configurations are compared
+(above), and is sent as it was given.
+
+**Another section's header** (`sections.rs`) enters the section the device
+has: `vlan 0010`, `router ospf 01`, `line console 0`, `class-map VOICE` for
+`class-map match-any VOICE`, `ip access-list WEB` for `ip access-list extended
+WEB`, `route-map OUT` for its one entry, `address-family ipv4 unicast` for
+`address-family ipv4`. `line vty 0 15` is `line vty 0 4` and `line vty 5 15`
+where those are the groups there are; a part of a group is refused, because
+how the device prints the lines once they are set apart cannot be told. One
+name that the device has as something else is refused with what it has: `ip vrf
+RED` where there is a `vrf definition RED`, `router bgp 65009` beside `router
+bgp 65001`, `ip access-list standard WEB` beside the extended one, `route-map
+TWO` with two entries. Names that differ in capitals alone are two: sent, with
+a warning, never low, with a dead-man switch.
+
+An access list with a number is printed as lines, and edited in its section:
+`no access-list 101 permit ip any any` is refused with the section to write it
+in ("You cannot delete an entry from a numbered access list; trying to do so
+will delete the entire access list": Cisco,
+[IP Access List Overview](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/sec_data_acl/configuration/15-mt/sec-data-acl-15-mt-book/sec-access-list-ov.html)),
+and the way back of a change to one takes the entry out in `ip access-list
+extended 101`
+([numbers as names](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/sec_data_acl/configuration/15-e/sec-data-acl-15-e-book/sec-acl-seq-num.html)).
+
+The check after a change compares lines the same way: a port is the same port
+however it is spelled, and a port with nothing on it is no difference.
+
+What the devices print is from the makers' documentation and the recorded
+configurations in this repository. Nobody here has seen a real device answer
+these lines.
+
+### Lines that are refused
+
+Keywords that are cut short or in capitals (`int fa0/3`, `desc`, `sw acc vl
+10`, `no shut`) are never written out silently: a change is read by people,
+and what an abbreviation meant is for them to say. Every line is looked at
+before the answer, which is one `invalid` with
+
+```jsonc
+"details": {
+  "index": 0, "line": "int gi0/2", "section": null,   // the first of them
+  "lines": [
+    {"index": 0, "given": "int gi0/2", "full": "interface gi0/2",
+     "why": "`int` is an abbreviation of `interface`",
+     "words": [{"at": 0, "given": "int", "full": "interface"}]},
+    {"index": 6, "given": "username ann sec <hidden>",
+     "full": "username ann secret <hidden>",
+     "why": "`sec` is an abbreviation of `secret`",
+     "words": [{"at": 2, "given": "sec", "full": "secret"}]}
+  ]
+}
+```
+
+`full` is there when there is exactly one reading, else `null`. Other reasons
+(a sub-command outside its section, a port that is not there, a marking that
+cannot be checked) are in the same list. `given` and `full` never hold a
+secret value, so a screen that offers to put the full words in replaces
+`words[].at` (counted between blanks, from 0) in the line the person typed,
+and never sends `full`. `changes.preview` answers the details; the job of
+`changes.plan` has the message only.
+
+In an intended configuration a header that is cut short is refused (a word of
+its own, it would be a section no device prints); a line under one is sent as
+it is, with a warning, never low, with a dead-man switch.
 
 ### Risk and protected resources
 
@@ -455,7 +570,9 @@ approval, whatever the autonomy setting):
 
 Risk level = the worst of: protected hits (→ high; management path or
 access → critical); number of sections touched (> 20 → medium); removal of
-whole sections (→ medium); cannot compute rollback (+1); platform profile
+whole sections (→ medium); something the device may take otherwise than it is
+written, or not at all (a port it does not have: → medium, and a dead-man
+switch whatever the level); cannot compute rollback (+1); platform profile
 maturity not `verified` (+1); the device has no dead-man switch (+1 when
 level ≥ high). Low is reserved for additive changes confined to access ports
 / descriptions / VLAN names / NTP / logging / SNMP location-type lines; no
@@ -536,11 +653,23 @@ Per device (in `options.parallel` lanes, in target order):
    `not_run: true` (and `ok: true`: it did not stop the change); the verify
    step counts only the checks made as passed and names the others: `3 checks
    passed; not run: qos`.
-7. **Rollback** = send the plan's `rollback` commands, re-read, and require
-   the running-config to equal the pre-change version; if the stored rollback
-   is not enough, compute `remediate(now, before)` and apply that. Report
-   `rolled_back` or — if the device still differs — `rollback_failed` with
-   the exact remaining diff (in a `rollback` step and in `error`).
+7. **Rollback**: read the device first. Where it holds what the plan
+   predicted, or cannot be read, send the plan's `rollback`; where it holds
+   anything else (it refused a line, or keeps one in other words), the plan's
+   way back is for a state that never was, and `remediate(now, before)` is
+   sent instead. Re-read, and require the running-config to equal the
+   pre-change version; if it does not yet, work out what is left from what the
+   device holds and send that, once. Report `rolled_back` or — if the device
+   still differs — `rollback_failed` with the exact remaining diff (in a
+   `rollback` step and in `error`).
+
+   <a id="the-way-back"></a>**The way back** never takes away what was there:
+   no `default interface X`, `no interface X`, `no vlan N`, `no router …` for a
+   section that existed before the change, whatever the device holds now. A
+   port that came to have a setting loses that setting. The one exception are
+   the maps of a QoS policy, which are removed and typed again at once
+   ([Quality of service](#quality-of-service)), because a device takes a value
+   out of every statement of a class map that lists it.
 
    If the session is lost — during apply or verify, while the change is being
    undone, or before the guard of a verified change is cancelled (until then
@@ -1149,7 +1278,15 @@ Planning: `Lines` and `Intended` (exact and additive) produce the expected
 commands, rollback and predicted diff; trunk allowed-VLAN delta uses
 `add`/`remove`; a user-typed replacing list is a protected hit; management
 SVI / default gateway / VTY hits; `Dangerous` refused; orphan sub-command
-refused; unsupported syntax refused for `Intended`. Apply: happy path
+refused; unsupported syntax refused for `Intended`. Names
+(`tests/names.rs`): every spelling of a port and of a section's header is the
+one the device has, with its protected hits and dead-man switch; a range is a
+section per port, applied and undone on the lab switch; all short words in one
+refusal, and the lines planned once the words are put in; a port that is not
+there is never low; a way back takes no section away, for every kind of
+section, and starts from what the device holds where that is not what was
+predicted. `tests/property.rs`: generated configurations of three makers'
+spelling, and the same change in other words is the same plan. Apply: happy path
 (backup before and after, saved, transcript redacted, audit); drift between
 plan and apply → `conflict`; a rejected line (`reject`) → rolled back and
 the device's running-config equals the before version byte for byte;
