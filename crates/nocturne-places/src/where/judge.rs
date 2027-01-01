@@ -259,7 +259,15 @@ impl Judge<'_> {
                     written.of == follows.of || view.above(&written.of).contains(&follows.of);
                 if agree {
                     draft.row.how.push(format!("{words} agrees: {because}."));
-                } else if !view.above(&follows.of).contains(&written.of) {
+                } else if view.above(&follows.of).contains(&written.of) {
+                    // Somebody wrote the campus, and this is the building.
+                    draft.says.push(if follows.sure {
+                        format!("More exactly in {words}, because {because}")
+                    } else {
+                        format!("Probably in {words} there: {because}")
+                    });
+                    draft.row.place = Some(follows);
+                } else {
                     draft.says.push(format!(
                         "It is written down in {}, and the network shows it in {words}",
                         self.in_words(written)
@@ -808,7 +816,11 @@ impl Judge<'_> {
         if place.is_none() && draft.row.place.is_none() {
             return self.ask_for_its_place(draft, &held.switch);
         }
-        let by_hand = draft.row.place.is_some();
+        // What somebody wrote needs no tap, unless it says less than this.
+        let by_hand = match (&draft.row.place, &place) {
+            (Some(written), Some(place)) => !view.above(&place.of).contains(&written.of),
+            (written, _) => written.is_some(),
+        };
         if let Some(place) = &place
             && !by_hand
         {

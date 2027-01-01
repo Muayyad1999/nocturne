@@ -460,6 +460,26 @@ async fn an_ip_address_says_whose_it_is_once_its_card_is_known() {
     assert_eq!(row["text"], "SW-DIST: nobody has said where it stands.");
 }
 
+#[tokio::test]
+async fn a_place_written_coarsely_is_made_exact_by_the_switch() {
+    let world = World::mapped();
+    two_buildings(&world).await;
+    world
+        .write(json!([
+            {"op": "place.save", "tmp": "s", "name": "North campus", "kind": "site"},
+            {"op": "place.move", "ref": "Building B", "to": "tmp:s"},
+            {"op": "gear.save", "name": "CAM-GATE", "kind": "camera", "macs": [CAM], "place": "tmp:s"},
+        ]))
+        .await;
+    let row = world.whereis("CAM-GATE").await;
+    assert_eq!(
+        place(&row),
+        Some(("North campus / Building B".into(), true)),
+        "{row:#}"
+    );
+    assert!(text(&row["text"]).contains("More exactly in North campus / Building B, because"));
+}
+
 /// Seen in the demo campus: the neighbours are heard on the members, the
 /// addresses are learnt on the group, and nothing says which is which.
 #[tokio::test]
