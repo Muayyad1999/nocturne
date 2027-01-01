@@ -30,8 +30,18 @@ use crate::refs::{AlertRef, ChangeRef, Period};
 /// is asked for, and two handovers never ask for the same one.
 const SAME_MS: i64 = 60_000;
 
+/// Two people who both write about "the last eight hours" chose them a few
+/// minutes apart.
+const TOGETHER_MS: i64 = 15 * 60_000;
+
 fn same(a: i64, b: i64) -> bool {
     (a - b).abs() <= SAME_MS
+}
+
+/// Whether two handovers are about one shift: they share hours, and the other
+/// began no earlier than this one.
+fn is_beside(other: Period, this: Period) -> bool {
+    other.until > this.since && other.since >= this.since - TOGETHER_MS
 }
 
 /// The handover before this one, as a handover names it.
@@ -66,11 +76,16 @@ pub struct Before {
 }
 
 impl Before {
-    /// The latest handover that ended before `until` and was saved before
-    /// `saved_before`, other than `not`.
+    /// The handover before one about `period`: the latest that ended before
+    /// it and was saved before `saved_before`, other than `not`.
+    ///
+    /// One that began with this one is not before it but beside it. Two people
+    /// who write about the same night want all of it in both, and only the
+    /// newest of them calls for whoever comes in: a sheet that says "the other
+    /// one has it" would leave that person without the night.
     pub fn find(
         store: &Store,
-        until: i64,
+        period: Period,
         saved_before: i64,
         not: Option<&str>,
     ) -> AppResult<Before> {
@@ -80,14 +95,17 @@ impl Before {
             store,
             Kind::Handover,
             &Query {
-                until: Some(until),
+                until: Some(period.until),
                 limit: 20,
                 ..Query::default()
             },
         )?;
         for head in &page.heads {
             let head: HandoverHead = serde_json::from_str(head)?;
-            if head.created_at >= saved_before || Some(head.id.as_str()) == not {
+            if head.created_at >= saved_before
+                || Some(head.id.as_str()) == not
+                || is_beside(head.period, period)
+            {
                 continue;
             }
             let body = records::body(store, Kind::Handover, &head.id)?
@@ -338,7 +356,16 @@ mod tests {
     fn without_a_handover_before_it_nothing_is_known() {
         let store = Store::in_memory().unwrap();
         records::ensure_schema(&store).unwrap();
-        let before = Before::find(&store, i64::MAX, i64::MAX, None).unwrap();
+        let before = Before::find(
+            &store,
+            Period {
+                since: 0,
+                until: i64::MAX,
+            },
+            i64::MAX,
+            None,
+        )
+        .unwrap();
         assert_eq!(before.last, None);
         assert!(!before.knows_alert(&alert("firing", None)));
         assert!(!before.knows_event(&event(1_000, Some(2_000))));
@@ -388,14 +415,19 @@ mod tests {
     fn the_last_handover_is_the_latest_one_that_was_there_by_then() {
         let store = Store::in_memory().unwrap();
         records::ensure_schema(&store).unwrap();
-        for (id, until, created_at) in [
-            ("h1", 1_000, 1_100),
-            ("h2", 2_000, 2_100),
-            ("h3", 1_500, 9_000),
+        const HOUR: i64 = 3_600_000;
+        let hours = |since: i64, until: i64| Period {
+            since: since * HOUR,
+            until: until * HOUR,
+        };
+        for (id, period, created_at) in [
+            ("h1", hours(0, 8), 8 * HOUR + 1),
+            ("h2", hours(8, 16), 16 * HOUR + 1),
+            ("h3", hours(4, 12), 30 * HOUR),
         ] {
             let saved = SavedHandover {
                 id: id.into(),
-                period: Period { since: 0, until },
+                period,
                 created_at,
                 ..SavedHandover::default()
             };
@@ -404,7 +436,7 @@ mod tests {
                 Kind::Handover,
                 &records::Record {
                     id: id.into(),
-                    sort: until,
+                    sort: period.until,
                     head: serde_json::to_string(&saved.head()).unwrap(),
                     body: serde_json::to_string(&saved).unwrap(),
                     ..records::Record::default()
@@ -412,16 +444,44 @@ mod tests {
             )
             .unwrap();
         }
-        let last = |until: i64, saved_before: i64, not: Option<&str>| {
-            Before::find(&store, until, saved_before, not)
+        let last = |period: Period, saved_before: i64, not: Option<&str>| {
+            Before::find(&store, period, saved_before, not)
                 .unwrap()
                 .last
                 .map(|last| last.id)
         };
-        assert_eq!(last(3_000, 10_000, None).as_deref(), Some("h2"));
+        let late = i64::MAX;
+        assert_eq!(last(hours(16, 24), late, None).as_deref(), Some("h2"));
+        // Hours that reach back into the shift before, as "the last twelve
+        // hours" do: that one is still the one before.
+        assert_eq!(last(hours(12, 24), late, None).as_deref(), Some("h2"));
         // One that is being changed is not the one before itself, and what
         // was saved after it did not exist when it was written.
-        assert_eq!(last(2_000, 2_100, Some("h2")).as_deref(), Some("h1"));
-        assert_eq!(last(1_000, 10_000, None), None);
+        assert_eq!(
+            last(hours(8, 16), 16 * HOUR + 1, Some("h2")).as_deref(),
+            Some("h1")
+        );
+        assert_eq!(last(hours(0, 8), late, None), None);
+        // A colleague's of the same shift stands beside this one, also when
+        // he chose its beginning some minutes earlier. The one before both of
+        // them is the one before this.
+        let mine = Period {
+            since: 8 * HOUR + 10 * 60_000,
+            until: 16 * HOUR + 10 * 60_000,
+        };
+        assert_eq!(last(mine, 30 * HOUR, None).as_deref(), Some("h1"));
+        // A short one that was over when this began is before it, however
+        // short it was.
+        let after = Period {
+            since: 16 * HOUR,
+            until: 24 * HOUR,
+        };
+        assert!(!is_beside(
+            Period {
+                since: 16 * HOUR - 60_000,
+                until: 16 * HOUR,
+            },
+            after
+        ));
     }
 }

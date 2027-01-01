@@ -412,7 +412,8 @@ pub fn delete(app: &App, id: &str) -> AppResult<Value> {
         "ops.log.delete",
         line.device.as_ref().map(|device| device.id.as_str()),
         "Took a line out of the shift log",
-        json!({"log_id": id, "at": line.at, "by": line.author}),
+        // Who wrote it, which need not be who took it out.
+        json!({"log_id": id, "at": line.at, "written_by": line.author}),
     );
     Ok(json!({"deleted": true}))
 }

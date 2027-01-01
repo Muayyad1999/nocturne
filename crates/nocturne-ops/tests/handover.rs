@@ -420,6 +420,17 @@ async fn the_configuration_page_and_the_handover_tell_one_story() {
     ] {
         assert!(read.contains(&expected), "{expected}\n{read:#?}");
     }
+    // One that reached some of its devices only is still in force on those.
+    for (state, since_then) in [
+        ("partially_applied", ""),
+        ("rolled_back", ", which was taken back since"),
+    ] {
+        fixture(app).config_changes.lock()[1]["change"]["state"] = json!(state);
+        let handover = rpc(app, "handover.generate", period.clone()).await;
+        let expected = format!("SW2 was changed (+1 −0 lines) by Add VLAN 20{since_then}");
+        let read = told(&handover, "changes");
+        assert!(read.contains(&expected), "{expected}\n{read:#?}");
+    }
     let mut asked = fixture(app).params("config.changes").unwrap();
     assert_eq!(asked["since"], period["since"]);
     assert_eq!(asked["until"], period["until"]);
@@ -1340,6 +1351,18 @@ async fn i_have_taken_over_keeps_the_name_and_the_time() {
             ("handover.save", "Saved"),
         ]
     );
+    // Nobody is asked who deletes one, so the trail names whose it was and
+    // does not say that he did it.
+    let deleted = &audit["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["action"] == "handover.delete")
+        .expect("it is in the trail")["detail"];
+    assert_eq!(
+        (&deleted["written_by"], &deleted["by"]),
+        (&json!("Hasan"), &Value::Null)
+    );
 }
 
 #[tokio::test]
@@ -1528,6 +1551,65 @@ async fn what_the_last_handover_told_is_one_line_until_it_moves() {
             "Fan is loud on SW1: “Fan ordered”",
         ]
     );
+}
+
+#[tokio::test]
+async fn two_people_who_write_about_one_night_both_have_all_of_it() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let until = now_ms();
+    let since = until - 8 * HOUR;
+    let evening = rpc(
+        app,
+        "handover.save",
+        json!({"since": since - 8 * HOUR, "until": since, "author": "Rami"}),
+    )
+    .await;
+    let mut fan = alert("fan", &lab.id("SW1"), "medium", since + HOUR);
+    fan["title"] = json!("Fan is loud");
+    fan["rule_name"] = json!("Fan");
+    fixture(app).alerts.lock().push(fan);
+    take_alert(app, "fan", since + 2 * HOUR, "Fan ordered");
+
+    let hers = rpc(
+        app,
+        "handover.save",
+        json!({"since": since, "until": until - MINUTE, "author": "Sara"}),
+    )
+    .await;
+    // He began "the last eight hours" a little later than she did.
+    let his = rpc(
+        app,
+        "handover.save",
+        json!({"since": since + 5 * MINUTE, "until": until, "author": "Ali"}),
+    )
+    .await;
+    for handover in [&hers, &his] {
+        assert_eq!(
+            told(&handover["data"], "taken"),
+            ["Fan is loud on SW1: “Fan ordered”"]
+        );
+        assert_eq!(
+            handover["data"]["last"]["id"], evening["id"],
+            "the one before both of them is the evening's"
+        );
+    }
+    // His is the one the Overview calls for, and it does not send whoever
+    // comes in to hers for what happened.
+    assert_eq!(
+        rpc(app, "overview.get", json!({})).await["handover"]["waiting"]["id"],
+        his["id"]
+    );
+
+    // Whoever goes on from there has read it.
+    let next = rpc(
+        app,
+        "handover.generate",
+        json!({"since": until - 2 * MINUTE, "until": until + MINUTE}),
+    )
+    .await;
+    assert_eq!(next["last"]["id"], his["id"]);
+    assert_eq!(told(&next, "taken").len(), 0);
 }
 
 // ----------------------------------------------------------------- on paper

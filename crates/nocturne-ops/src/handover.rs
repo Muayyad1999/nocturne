@@ -271,7 +271,7 @@ fn period_of(since: i64, until: Option<i64>) -> AppResult<Period> {
 
 pub async fn generate(app: &App, params: &GenerateParams) -> AppResult<Value> {
     let period = period_of(params.since, params.until)?;
-    let before = Before::find(app.store(), period.until, i64::MAX, None)?;
+    let before = Before::find(app.store(), period, i64::MAX, None)?;
     with_sheet(app.store(), gather(app, period, &before).await?, period)
 }
 
@@ -872,7 +872,7 @@ async fn write(
         ));
     }
     let now = now_ms();
-    let before = Before::find(app.store(), period.until, now, None)?;
+    let before = Before::find(app.store(), period, now, None)?;
     let saved = SavedHandover {
         id: new_id(),
         period,
@@ -927,7 +927,7 @@ async fn change(
     }
     let data = match period.filter(|period| *period != stored.period) {
         Some(period) => {
-            let before = Before::find(app.store(), period.until, stored.created_at, Some(id))?;
+            let before = Before::find(app.store(), period, stored.created_at, Some(id))?;
             Some((period, gather(app, period, &before).await?))
         }
         None => None,
@@ -1226,7 +1226,9 @@ pub fn delete(app: &App, id: &str) -> AppResult<Value> {
         "handover.delete",
         None,
         format!("Deleted {}", described(&saved, &Zone::resolve(None)?)),
-        json!({"handover_id": id, "period": saved.period, "by": saved.author}),
+        // Not `by`: nobody was asked who deletes it, and the trail must not
+        // answer with the one whose words are gone.
+        json!({"handover_id": id, "period": saved.period, "written_by": saved.author}),
     );
     Ok(json!({"deleted": removed}))
 }
@@ -1270,7 +1272,7 @@ pub async fn export(app: &App, params: &ExportParams) -> AppResult<Value> {
                 AppError::invalid("say which handover to export: an `id`, or `since` and `until`")
             })?;
             let period = period_of(since, params.until)?;
-            let before = Before::find(app.store(), period.until, i64::MAX, None)?;
+            let before = Before::find(app.store(), period, i64::MAX, None)?;
             SavedHandover {
                 period,
                 data: gather(app, period, &before).await?,
