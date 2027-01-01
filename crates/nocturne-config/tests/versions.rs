@@ -1155,6 +1155,44 @@ async fn what_was_deleted_is_not_called_never_captured() {
 }
 
 #[tokio::test]
+async fn a_pinned_version_left_alone_is_not_taken_for_what_the_device_has_now() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    let ids: Vec<i64> = (1..=3)
+        .map(|n| store(&lab.app, &device, "running", &format!("{CONFIG}vlan {n}\n")))
+        .collect();
+    store(&lab.app, &device, "startup", CONFIG);
+    rpc(
+        &lab.app,
+        "config.pin",
+        json!({"version_id": ids[0], "reason": "acceptance test"}),
+    )
+    .await;
+
+    let gone = rpc(&lab.app, "config.delete", json!({"device_id": device})).await;
+    assert_eq!(
+        (&gone["kept_pinned"], &gone["kept_newest"]),
+        (&json!([ids[0]]), &json!([ids[2]]))
+    );
+    let running = history(&lab.app, &device, "running").await;
+    assert_eq!(column(&running, "number"), [json!(3), json!(1)]);
+    assert!(
+        history(&lab.app, &device, "startup").await.is_empty(),
+        "nothing of this history was to stay, so all of it went"
+    );
+    // The search looks at what the device had last, and not at last spring.
+    let found = rpc(&lab.app, "config.search", json!({"query": "vlan 1"})).await;
+    assert!(
+        found["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|hit| hit["line"] != "vlan 1"),
+        "{found}"
+    );
+}
+
+#[tokio::test]
 async fn a_backup_after_deleting_everything_starts_the_history_over() {
     let lab = lab(&["SW1"]).await;
     let device = lab.id("SW1");

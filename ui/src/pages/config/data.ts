@@ -9,6 +9,7 @@
 
 import {
   keepPreviousData,
+  queryOptions,
   useInfiniteQuery,
   useQuery,
   useQueryClient,
@@ -18,7 +19,7 @@ import {
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { rpc, subscribe } from '@/api/client';
 import type { RpcError } from '@/api/errors';
-import { invalidateMethods, rpcQueryKey, useEvent, useRpc, useRpcMutation } from '@/api/hooks';
+import { rpcQueryKey, useEvent, useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   ComplianceResults,
   ComplianceResultsParams,
@@ -59,7 +60,28 @@ const STORED = [
   'config.pinned',
 ];
 
+/** Of those, the ones after which a device's texts are others. A pin changes none. */
+const READ = STORED.filter((topic) => topic !== 'config.pinned');
+
 // ------------------------------------------------------------------- reading
+
+/**
+ * Whether the answer to a query holds secrets in clear. Every one of those is
+ * recorded as a person looking at them, so it is asked for when somebody
+ * presses the button and not again because something happened elsewhere: a
+ * page left open overnight would fill the audit trail, and raise the alert
+ * about secrets being read again and again.
+ */
+function revealed(queryKey: QueryKey): boolean {
+  return (queryKey[1] as { redact?: boolean } | undefined)?.redact === false;
+}
+
+/** Whether an event is about one of these devices; one that names none may be about any. */
+function concerns(payload: unknown, devices: readonly string[]): boolean {
+  const { device_id: one, device_ids: many } = (payload ?? {}) as { device_id?: string; device_ids?: string[] };
+  const named = many ?? (one === undefined ? [] : [one]);
+  return named.length === 0 || named.some((id) => devices.includes(id));
+}
 
 /**
  * Refreshes what is on screen when a backup ends, whoever started it.
@@ -74,7 +96,9 @@ export function useRefreshAfterBackups(): void {
   const queryClient = useQueryClient();
   useEvent<Pick<Job, 'kind' | 'state'>>('jobs.changed', (job) => {
     if (job.kind !== 'config.backup' || job.state === 'running') return;
-    void invalidateMethods(queryClient, ['config.']);
+    void queryClient.invalidateQueries({
+      predicate: ({ queryKey }) => String(queryKey[0]).startsWith('config.') && !revealed(queryKey),
+    });
   });
 }
 
@@ -96,16 +120,21 @@ const HISTORY_PAGE = 100;
 /** Backups of many devices report in bursts; one refetch answers a burst. */
 const BURST_MS = 100;
 
-/** For a query `useRpc` cannot make: refetches it when one of `topics` fires. */
-function useRefreshOn(topics: readonly string[], queryKey: QueryKey) {
+/**
+ * For a query `useRpc` cannot make: refetches it when one of `topics` fires,
+ * and with `devices` only when that is about one of them.
+ */
+function useRefreshOn(topics: readonly string[], queryKey: QueryKey, devices?: readonly string[]) {
   const queryClient = useQueryClient();
   const refresh = useEffectEvent(() => {
     void queryClient.invalidateQueries({ queryKey, exact: true });
   });
+  const matters = useEffectEvent((payload: unknown) => devices === undefined || concerns(payload, devices));
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribes = topics.map((topic) =>
-      subscribe(topic, () => {
+      subscribe(topic, (event) => {
+        if (!matters(event.payload)) return;
         timer ??= setTimeout(() => {
           timer = undefined;
           refresh();
@@ -157,13 +186,26 @@ export function useVersion(versionId: number | null) {
   );
 }
 
+/**
+ * A configuration, or the comparison of two. With its secrets in clear it is
+ * not read again by coming back to the window either: see {@link revealed}.
+ */
+function textQuery<T>(method: string, params: { redact?: boolean; [name: string]: unknown }) {
+  const queryKey = rpcQueryKey(method, params);
+  return queryOptions<T, RpcError>({
+    queryKey,
+    queryFn: () => rpc<T>(method, params),
+    refetchOnWindowFocus: !revealed(queryKey),
+    refetchOnReconnect: !revealed(queryKey),
+  });
+}
+
 /** One stored version's text. `redact: false` is audited by the backend. */
 export function useConfigText(versionId: number | null, redact: boolean) {
-  return useRpc<ConfigText>(
-    'config.get',
-    { version_id: versionId, redact },
-    { enabled: versionId !== null },
-  );
+  return useQuery({
+    ...textQuery<ConfigText>('config.get', { version_id: versionId, redact }),
+    enabled: versionId !== null,
+  });
 }
 
 /** Unchanged lines the engine keeps around a change. */
@@ -171,33 +213,37 @@ const CONTEXT = 3;
 
 /** The diff between two versions, as the engine computes it. */
 export function useDiff(a: number | null, b: number | null, redact: boolean) {
-  return useRpc<DiffResult>(
-    'config.diff',
-    { a, b, context: CONTEXT, redact },
-    { enabled: a !== null && b !== null && a !== b },
-  );
+  return useQuery({
+    ...textQuery<DiffResult>('config.diff', { a, b, context: CONTEXT, redact }),
+    enabled: a !== null && b !== null && a !== b,
+  });
 }
 
 /** What a device runs against what it has saved, as its last backup read the two. */
 export function useUnsavedLines(deviceId: string, redact: boolean) {
-  return useRpc<DiffResult>(
-    'config.diff',
-    { device_id: deviceId, unsaved: true, context: CONTEXT, redact },
-    { invalidateOn: STORED },
-  );
+  const query = textQuery<DiffResult>('config.diff', {
+    device_id: deviceId,
+    unsaved: true,
+    context: CONTEXT,
+    redact,
+  });
+  useRefreshOn(READ, query.queryKey, [deviceId]);
+  return useQuery(query);
 }
 
 /**
- * Two devices, compared. The last answer stays on screen while the next one
- * is on its way: switching off the devices' own names must not blank the page.
+ * Two devices, compared; `devices` are the two. The last answer stays on
+ * screen while the next one is on its way: switching off the devices' own
+ * names must not blank the page.
  */
-export function useCompare(params: Pick<ConfigCompareParams, 'a' | 'b' | 'kind' | 'hide_own' | 'redact'> | null) {
-  const asked = { ...params, context: CONTEXT };
-  const queryKey = rpcQueryKey('config.compare', asked);
-  useRefreshOn(STORED, queryKey);
-  return useQuery<DiffResult, RpcError>({
-    queryKey,
-    queryFn: () => rpc<DiffResult>('config.compare', asked),
+export function useCompare(
+  params: Pick<ConfigCompareParams, 'a' | 'b' | 'kind' | 'hide_own' | 'redact'> | null,
+  devices: readonly string[],
+) {
+  const query = textQuery<DiffResult>('config.compare', { ...params, context: CONTEXT });
+  useRefreshOn(READ, query.queryKey, devices);
+  return useQuery({
+    ...query,
     enabled: params !== null,
     placeholderData: keepPreviousData,
   });
@@ -267,16 +313,19 @@ export function useDrift(deviceId: string | null, enabled: boolean) {
 
 // ------------------------------------------------------------------ writing
 
+/** What a pin changes: the versions, and what a deletion would take. No text. */
+const PINNED = ['config.versions', 'config.delete'];
+
 export function usePin() {
   return useRpcMutation<ConfigVersion, { version_id: number; reason: string }>('config.pin', {
-    invalidates: ['config.'],
+    invalidates: PINNED,
   });
 }
 
 /** Takes the pin with this reason off; the pins of others stay. */
 export function useUnpin() {
   return useRpcMutation<ConfigVersion, { version_id: number; reason: string }>('config.unpin', {
-    invalidates: ['config.'],
+    invalidates: PINNED,
   });
 }
 
