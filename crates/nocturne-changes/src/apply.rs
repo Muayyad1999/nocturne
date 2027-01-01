@@ -1273,7 +1273,7 @@ pub(crate) fn left_behind(device: &str, armed: &db::ArmedGuard) -> String {
         )
     };
     format!(
-        "The {} of `{device}` was armed before the change was sent, and Nocturne has not cancelled it: it {when} at about {} by Nocturne's clock ({}). {what_now}",
+        "The {} of `{device}` was armed before the change was sent, and nothing says that it was cancelled since: it {when} at about {} by Nocturne's clock ({}). {what_now}",
         guard.name,
         utc(at),
         clause(&guard.effect),
