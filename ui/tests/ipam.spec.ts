@@ -16,6 +16,9 @@
  * * a documented gateway no interface has, and a record outside every block —
  *   the two conflicts the engine reports and refuses to resolve;
  * * a VLAN whose documented name is not what the switches call it;
+ * * the gateway of a VLAN that two switches share (HSRP) and that answers
+ *   nobody: it stands in their stored configurations only;
+ * * one address on two hosts, which changes while the test looks;
  * * an IPv6 /64, whose utilisation is deliberately not a percentage.
  *
  * Every test asserts the browser console stayed clean.
@@ -31,6 +34,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type {
   Address,
   Conflict,
+  NextAddresses,
   PrefixDetail,
   PrefixRow,
   Reconciliation,
@@ -77,11 +81,9 @@ async function waitForJob(id: string): Promise<void> {
 /**
  * Wait for the feature's own debounced sync, rather than asking for one.
  *
- * `ipam` re-reads the collected data 1.5 s after `collect.updated` settles.
- * Calling `ipam.sync` as well races that watcher: both runs read "no block
- * covers this address" and both insert one, which leaves two `discovered`
- * blocks for the same CIDR (see `ui/src/pages/ipam/NOTES.md`). So the seed
- * waits for the automatic one and only asks if it never comes.
+ * `ipam` works the tables through 1.5 s after `collect.updated` settles, and a
+ * person who never opened this screen relies on that. So the seed waits for
+ * the automatic one and only asks if it never comes.
  */
 async function waitForSync(): Promise<void> {
   for (let attempt = 0; attempt < 30; attempt += 1) {
@@ -103,6 +105,13 @@ async function seedCampus(): Promise<void> {
     device_ids: devices.map((device) => device.id),
   });
   await waitForJob(started.job_id);
+  // What is taken without answering is read from the stored configurations.
+  // The hosts have none, so this job does not end well, and need not.
+  const routers = devices.filter((device) => /\/(HQ-EDGE|DS\d|AS\d)$/.test(device.name));
+  const backup = await rpc<{ job_id: string }>('config.backup', {
+    device_ids: routers.map((device) => device.id),
+  });
+  await waitForJob(backup.job_id);
   await waitForSync();
 
   // The plan: a documented estate with a block nothing has ever been seen in,
@@ -252,7 +261,7 @@ test.describe('the blocks', () => {
     await openIpam(page);
 
     // Production first, the lab in a labelled root of its own.
-    await expect(page.getByRole('heading', { name: 'Documented network' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your network' })).toBeVisible();
     const labRoot = page.getByRole('heading', { name: 'Lab: Campus' });
     await expect(labRoot).toBeVisible();
     await expect(
@@ -320,7 +329,9 @@ test.describe('the address grid', () => {
             ? 'documented'
             : address.observed
               ? 'observed'
-              : 'unknown';
+              : address.taken.length > 0
+                ? 'taken'
+                : 'unknown';
     for (const address of detail.addresses) {
       expect(states[address.ip], address.ip).toBe(expected(address));
     }
@@ -400,6 +411,40 @@ test.describe('the address grid', () => {
 });
 
 test.describe('next free', () => {
+  test('the gateway two switches share is never offered, and the block says whose it is', async ({
+    page,
+  }) => {
+    const console_ = watchConsole(page);
+    await openIpam(page);
+    await selectBlock(page, '10.10.30.0/24');
+
+    const spoken = page.getByRole('region', { name: 'Spoken for without answering' });
+    // One line each: both switches of the group, and whoever hands it out.
+    await expect(spoken.getByRole('button', { name: '10.10.30.1', exact: true }).first()).toBeVisible();
+    for (const device of ['Campus/DS1', 'Campus/DS2']) {
+      await expect(spoken.getByText(`the shared HSRP address of group 30 on ${device}`, { exact: false })).toBeVisible();
+    }
+
+    await page.getByRole('button', { name: 'Free space' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Free space in 10.10.30.0/24' });
+    const offered = dialog.getByRole('list', { name: 'Suggested addresses' });
+    await expect(offered.getByRole('listitem')).toHaveCount(3, { timeout: 20_000 });
+    await expect(offered.getByText('10.10.30.1', { exact: true })).toHaveCount(0);
+    await expect(
+      dialog.getByRole('list', { name: 'Spoken for by a configuration' }).getByText('10.10.30.1', { exact: true }).first(),
+    ).toBeVisible();
+
+    // And reserving it by hand is refused, with the reason.
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Reserve…' }).first().click();
+    const reserve = page.getByRole('dialog', { name: 'Reserve addresses in 10.10.30.0/24' });
+    await reserve.getByLabel('Address', { exact: true }).fill('10.10.30.1');
+    await reserve.getByRole('button', { name: 'Reserve it' }).click();
+    await expect(reserve.getByText('HSRP', { exact: false })).toBeVisible({ timeout: 15_000 });
+
+    expect(console_.messages).toEqual([]);
+  });
+
   test('a suggested address carries its basis, with no raw epoch in it', async ({ page }) => {
     const console_ = watchConsole(page);
     await openIpam(page);
@@ -407,17 +452,18 @@ test.describe('next free', () => {
 
     await page.getByRole('button', { name: 'Free space' }).first().click();
     const dialog = page.getByRole('dialog', { name: 'Free space in 10.10.10.0/24' });
-    await expect(dialog.getByText('is not known to be free', { exact: false })).toBeVisible({
-      timeout: 20_000,
+    const answer = await rpc<NextAddresses>('ipam.next_address', {
+      prefix_id: seeded.labStaff,
+      count: 3,
     });
-    // The engine's sentence embeds an epoch in milliseconds; a person cannot
-    // read that, so the screen rewrites the stamp and keeps the claim.
+    await expect(dialog.getByText(answer.basis, { exact: false })).toBeVisible({ timeout: 20_000 });
+    await expect(dialog.getByText('The newest table was read', { exact: false })).toBeVisible();
     expect(await dialog.innerText()).not.toMatch(/\b1[0-9]{12}\b/);
     // What it skipped, and why.
     await expect(dialog.getByText('network address')).toBeVisible();
     await expect(dialog.getByText('configured on an interface')).toBeVisible();
     // The next free child block is a suggestion, and says nothing was created.
-    await expect(dialog.getByText('nothing was created', { exact: false })).toBeVisible();
+    await expect(dialog.getByText('Nothing is created.')).toBeVisible();
 
     expect(console_.messages).toEqual([]);
   });
@@ -639,12 +685,33 @@ test.describe('writing things down', () => {
     await openIpam(page);
     await selectBlock(page, '10.10.10.0/24');
 
-    await page.getByRole('button', { name: 'Reserve' }).first().click();
-    const dialog = page.getByRole('dialog', { name: /Reserve an address in 10.10.10.0\/24/ });
-    await dialog.getByLabel('Address').fill('10.10.10.3');
+    await page.getByRole('button', { name: 'Reserve…' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Reserve addresses in 10.10.10.0/24' });
+    await dialog.getByLabel('Address', { exact: true }).fill('10.10.10.3');
     await dialog.getByRole('button', { name: 'Reserve it' }).click();
     await expect(dialog.getByText('That address is taken')).toBeVisible({ timeout: 15_000 });
     await expect(dialog.getByText('Campus/DS2', { exact: false })).toBeVisible();
+
+    expect(console_.messages).toEqual([]);
+  });
+
+  test('several addresses are reserved side by side and numbered', async ({ page }) => {
+    const console_ = watchConsole(page);
+    await openIpam(page);
+    await selectBlock(page, '10.20.1.0/24');
+
+    await page.getByRole('button', { name: 'Reserve…' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Reserve addresses in 10.20.1.0/24' });
+    await dialog.getByLabel('How many').fill('3');
+    await dialog.getByLabel('Hostname').fill('camera');
+    await dialog.getByRole('button', { name: 'Reserve 3' }).click();
+    await expect(dialog).toBeHidden({ timeout: 15_000 });
+
+    const detail = await rpc<PrefixDetail>('ipam.prefix.get', { id: seeded.staff });
+    const cameras = detail.addresses.filter((row) => row.hostname?.startsWith('camera-'));
+    expect(cameras.map((row) => row.hostname)).toEqual(['camera-1', 'camera-2', 'camera-3']);
+    const last = cameras.map((row) => Number(row.ip.split('.')[3]));
+    expect(last).toEqual([last[0], (last[0] ?? 0) + 1, (last[0] ?? 0) + 2]);
 
     expect(console_.messages).toEqual([]);
   });
@@ -668,6 +735,159 @@ test.describe('writing things down', () => {
     await expect(dialog.getByText(/Written: 1 new/)).toBeVisible({ timeout: 15_000 });
     const after = await rpc<Summary>('ipam.summary');
     expect(after.prefixes).toBe(before.prefixes + 1);
+
+    expect(console_.messages).toEqual([]);
+  });
+});
+
+// Last, because they change the lab under everything above.
+test.describe('the devices, read again', () => {
+  /** Two hosts of the lab with one address, each typed in by hand. */
+  async function typeInto(node: string, ip: string): Promise<void> {
+    await rpc('labs.node.update', {
+      lab_id: labId,
+      node,
+      host: { dhcp: false, ip, mask: '255.255.255.0', gateway: '10.10.10.1' },
+    });
+    // Nobody is in a router's table who has not said a word.
+    await rpc('labs.probe', { lab_id: labId, from: node, to: '10.10.10.2', kind: 'ping' });
+  }
+
+  test('the button asks the devices, says who answered, and finds both holders of one address', async ({
+    page,
+  }) => {
+    const console_ = watchConsole(page);
+    await typeInto('Staff-PC1', '10.10.10.60');
+    await typeInto('Staff-Laptop', '10.10.10.60');
+    await openIpam(page, 'conflicts');
+    await expect(page.getByText('reported, never resolved', { exact: false })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Re-read the devices' }).click();
+    const outcome = page.getByRole('region', { name: 'What came of reading the devices' });
+    await expect(outcome.getByRole('status')).toContainText('answered', { timeout: 120_000 });
+
+    const clash = page.getByRole('article', { name: 'Two holders: 10.10.10.60' });
+    await expect(clash).toBeVisible({ timeout: 20_000 });
+    for (const host of ['Campus/Staff-PC1', 'Campus/Staff-Laptop']) {
+      await expect(clash.getByRole('link', { name: host })).toBeVisible();
+    }
+    // Where each is plugged in, as a link to that switch.
+    await expect(clash.getByText('plugged into', { exact: false })).toHaveCount(2);
+
+    // The search shows both as well, and opens the block that holds it.
+    await page.getByRole('searchbox', { name: /Search blocks/ }).fill('10.10.10.60');
+    const found = page.getByRole('region', { name: 'Addresses that match' });
+    await expect(found.getByText('Campus/Staff-PC1')).toBeVisible({ timeout: 20_000 });
+    await expect(found.getByText('Campus/Staff-Laptop')).toBeVisible();
+
+    expect(console_.messages).toEqual([]);
+  });
+
+  test('a conflict is put aside with a name and a reason, and taken up again', async ({ page }) => {
+    const console_ = watchConsole(page);
+    await openIpam(page, 'conflicts');
+    const clash = page.getByRole('article', { name: 'Two holders: 10.10.10.60' });
+    await clash.getByRole('button', { name: 'Put aside…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Put 10.10.10.60 aside' });
+    await dialog.getByLabel('Why').fill('The printer moves on Friday');
+    await dialog.getByLabel('Your name').fill('Mara');
+    await dialog.getByRole('button', { name: 'Put it aside' }).click();
+    await expect(clash).toHaveCount(0, { timeout: 15_000 });
+
+    const asides = page.getByRole('region', { name: 'Put aside' });
+    await asides.getByRole('button', { name: /^Put aside: 1/ }).click();
+    await expect(
+      asides.getByText(/Put aside until \d{4}-\d\d-\d\d \d\d:\d\d by Mara: The printer moves on Friday/),
+    ).toBeVisible();
+    await asides.getByRole('button', { name: 'Take it up again' }).click();
+    await expect(clash).toBeVisible({ timeout: 15_000 });
+
+    expect(console_.messages).toEqual([]);
+  });
+
+  test('the drawer of an address says who has it, and that nobody was looking a month ago', async ({
+    page,
+  }) => {
+    const console_ = watchConsole(page);
+    await openIpam(page);
+    await selectBlock(page, '10.10.10.0/24');
+    await page.locator('[role="gridcell"][data-ip="10.10.10.10"]').click();
+    const drawer = page.getByRole('dialog', { name: '10.10.10.10' });
+    await expect(
+      drawer.getByRole('region', { name: 'Who has it' }).getByText('Campus/SRV1').first(),
+    ).toBeVisible({ timeout: 15_000 });
+
+    const then = new Date(Date.now() - 30 * 86_400_000);
+    const two = (value: number) => String(value).padStart(2, '0');
+    await drawer
+      .getByLabel('On this day, at this time')
+      .fill(`${then.getFullYear()}-${two(then.getMonth() + 1)}-${two(then.getDate())}T14:20`);
+    await drawer.getByRole('button', { name: 'Who had it then?' }).click();
+    const history = await rpc<{ at: { state: string; detail: string } }>('ipam.address.history', {
+      address: '10.10.10.10',
+      scope: `lab:${labId}`,
+      at: new Date(then.getFullYear(), then.getMonth(), then.getDate(), 14, 20).getTime(),
+    });
+    expect(history.at.state).toBe('not_kept');
+    await expect(drawer.getByText(history.at.detail)).toBeVisible({ timeout: 15_000 });
+
+    // How long it is kept is changed where an answer was not.
+    await drawer.getByRole('button', { name: 'How long it is kept…' }).click();
+    const keep = page.getByRole('dialog', { name: 'How long it is kept who had an address' });
+    await expect(keep.getByLabel('Everybody, in days')).toHaveValue('400');
+    const made = keep.getByLabel(/^Made-up MACs/);
+    await made.fill('0');
+    await expect(keep.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await made.fill('7');
+    await keep.getByRole('button', { name: 'Save' }).click();
+    await expect(keep).toBeHidden({ timeout: 15_000 });
+    const settings = await rpc<{ keep_holders_days: number; keep_private_days: number }>(
+      'settings.get',
+      { section: 'ipam' },
+    );
+    expect([settings.keep_holders_days, settings.keep_private_days]).toEqual([400, 7]);
+
+    expect(console_.messages).toEqual([]);
+  });
+
+  test('a block that a router serves by DHCP says that nobody read its leases', async ({ page }) => {
+    const console_ = watchConsole(page);
+    await openIpam(page);
+    await selectBlock(page, '10.10.10.0/24');
+    const note = page.getByRole('note').filter({ hasText: 'DHCP was not read' });
+    await expect(note).toBeVisible({ timeout: 15_000 });
+    await expect(note.getByRole('link', { name: 'Campus/DS1' }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Free space' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Free space in 10.10.10.0/24' });
+    await expect(dialog.getByText('DHCP was not read', { exact: false })).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.keyboard.press('Escape');
+    // A block nobody serves says nothing of the kind.
+    await selectBlock(page, '10.20.1.0/24');
+    await expect(note).toHaveCount(0);
+
+    expect(console_.messages).toEqual([]);
+  });
+
+  test('a lab that is deleted takes what was only seen in it, and leaves what was written down', async ({
+    page,
+  }) => {
+    const console_ = watchConsole(page);
+    await openIpam(page);
+    await expect(page.getByRole('heading', { name: 'Lab: Campus' })).toBeVisible();
+
+    await rpc('labs.delete', { id: labId });
+    const left = page.getByRole('tree', { name: 'Prefixes in Lab: Campus (deleted)' });
+    await expect(left).toBeVisible({ timeout: 30_000 });
+    await expect(left.getByText('Discovered')).toHaveCount(0);
+    await expect(left.getByText('Staff (lab)')).toBeVisible();
+    await selectBlock(page, '10.10.10.0/24');
+    await expect(
+      page.getByText('The lab Campus is deleted, and its devices with it.', { exact: false }),
+    ).toBeVisible();
+    // Nobody is told an id.
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain(labId);
 
     expect(console_.messages).toEqual([]);
   });
