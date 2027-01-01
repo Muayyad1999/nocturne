@@ -1,0 +1,107 @@
+[
+ {
+  "name": "a clock that was ahead stops the history",
+  "file": "crates/nocturne-ipam/src/holders.rs",
+  "old": "    let Some(newest) = newest.filter(|newest| *newest > now) else {",
+  "new": "    let Some(newest) = newest.filter(|_| false) else {",
+  "test": "cargo test -p nocturne-ipam --test holders a_clock_that_was"
+ },
+ {
+  "name": "the marks of a wrong clock stay in the future",
+  "file": "crates/nocturne-ipam/src/sync.rs",
+  "old": "        forgotten_before(app)?.unwrap_or_default().min(now),",
+  "new": "        forgotten_before(app)?.unwrap_or_default(),",
+  "test": "cargo test -p nocturne-ipam --test holders a_clock_that_was"
+ },
+ {
+  "name": "an entry nobody answered on is a holder",
+  "file": "crates/nocturne-ipam/src/collected.rs",
+  "old": "        .filter(|mac| !mac.is_multicast && mac.bare != \"000000000000\")\n",
+  "new": "",
+  "test": "cargo test -p nocturne-ipam --lib an_arp_entry_without"
+ },
+ {
+  "name": "an old entry nobody answered on is taken over",
+  "file": "crates/nocturne-ipam/src/holders.rs",
+  "old": "            && collected::mac_that_answered(sighting.mac.as_deref().unwrap_or_default()).is_none()\n",
+  "new": "            && sighting.mac.is_none()\n",
+  "test": "cargo test -p nocturne-ipam --lib what_an_older_version"
+ },
+ {
+  "name": "a conflict waits for the day of a wrong clock",
+  "file": "crates/nocturne-ipam/src/alerts.rs",
+  "old": "            Some(told) if told.since > now => {",
+  "new": "            Some(told) if told.since > now && told.raised => {",
+  "test": "cargo test -p nocturne-ipam --test holders a_conflict_found_while"
+ },
+ {
+  "name": "Insights said it of another address",
+  "file": "crates/nocturne-ipam/src/alerts.rs",
+  "old": "finding.subject.split(' ').next() == Some(conflict.subject.as_str())",
+  "new": "finding.subject.starts_with(conflict.subject.as_str())",
+  "test": "cargo test -p nocturne-ipam --test holders nobody_hears"
+ },
+ {
+  "name": "a router is listed for its own addresses",
+  "file": "crates/nocturne-ipam/src/holders.rs",
+  "old": "                       AND o.last_seen IS NULL AND v.kind = 'interface' AND v.scope = w.scope)",
+  "new": "                       AND o.last_seen IS NULL AND v.kind = 'none' AND v.scope = w.scope)",
+  "test": "cargo test -p nocturne-ipam --test holders a_block_names"
+ },
+ {
+  "name": "where nobody can say which labs there are, all are gone",
+  "file": "crates/nocturne-ipam/src/labs.rs",
+  "old": "    let Some(there) = look(app).await else {\n        return Ok(Vec::new());\n    };\n    let with_devices",
+  "new": "    let there = look(app).await.unwrap_or_default();\n    let with_devices",
+  "test": "cargo test -p nocturne-ipam --test taken a_lab_that_is_there"
+ },
+ {
+  "name": "a host that answers after the port was shut is a memory",
+  "file": "crates/nocturne-ipam/src/db.rs",
+  "old": "                        own && heard.heard_at() <= interface.collected_at",
+  "new": "                        own",
+  "test": "cargo test -p nocturne-ipam"
+ },
+ {
+  "name": "the devices of a stopped lab are asked",
+  "file": "crates/nocturne-ipam/src/reread.rs",
+  "old": "running.get(&lab.lab_id) == Some(&false)",
+  "new": "running.get(&lab.lab_id).is_none()",
+  "test": "cargo test -p nocturne-ipam --test reread a_device_of_a_lab"
+ },
+ {
+  "name": "a conflict put aside for a day stays away for good",
+  "file": "crates/nocturne-ipam/src/conflicts.rs",
+  "old": "is_none_or(|until| now < until)",
+  "new": "is_none_or(|_| true)",
+  "test": "cargo test -p nocturne-ipam --test holders a_conflict_that_is_put_aside"
+ },
+ {
+  "name": "a gap in the taken runs is offered from inside",
+  "file": "crates/nocturne-ipam/src/prefixes.rs",
+  "old": "        if to < cursor {\n            continue;\n        }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-ipam --lib free"
+ },
+ {
+  "name": "the screen: who answers for many is not in the block",
+  "file": "ui/src/pages/ipam/PrefixPanel.tsx",
+  "old": "        <OneForMany rows={detail.one_for_many} inLab={isLab} />\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam/PrefixPanel.test.tsx"
+ },
+ {
+  "name": "the screen: a lab is pinged from this computer",
+  "file": "ui/src/pages/ipam/ping.ts",
+  "old": "if (can.here && lab === null)",
+  "new": "if (can.here)",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam/ping.test.ts"
+ },
+ {
+  "name": "the screen: a port behind an uplink is called its own",
+  "file": "ui/src/pages/ipam/history.ts",
+  "old": "port.kind === 'access' ? 'plugged into' : 'somewhere behind'",
+  "new": "port.kind === '' ? 'somewhere behind' : 'plugged into'",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam/history.test.ts"
+ }
+]
