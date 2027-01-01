@@ -108,6 +108,8 @@ test('no camera is named without its place', async ({ page }) => {
     for (const stop of stops) {
       await page.setViewportSize({ width: 1280, height: 800 });
       await stop.open(page, world);
+      // The frame of a page stands there before what it has read.
+      await expect(page.locator(stop.each).first()).toBeAttached();
       // Not the inner text: what is not in sight is laid out only when it is.
       const parts = await page.locator(stop.each).allTextContents();
       expect(parts.length, stop.name).toBeGreaterThan(0);
