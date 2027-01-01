@@ -3183,6 +3183,12 @@ collect:
                 "in horse-battery/2 and horse-battery-staple",
                 "in ********-battery/2 and ********",
             ),
+            // One whose key another one begins with: that one hides the key too.
+            (
+                "0 passphrase=\"key=horse\"\n1 key=horse-battery",
+                "in key=horse-battery",
+                "in ********",
+            ),
             // One that runs into itself.
             (
                 "0 key=coco",
