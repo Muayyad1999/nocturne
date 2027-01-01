@@ -527,6 +527,15 @@ impl ToolCtx {
         Some(platform.policy.classify(command))
     }
 
+    /// How a device of this type is asked to ping `target`, in a form that
+    /// ends by itself. The bare command where the type is not known.
+    pub fn ping_command(&self, profile_id: &str, target: &str) -> String {
+        match profiles::platform(&self.app, profile_id) {
+            Ok(platform) => platform.profile.cli.ping_command(target),
+            Err(_) => format!("ping {target}"),
+        }
+    }
+
     /// Record what the assistant did, with the chat it did it in.
     pub fn audit(&self, action: &str, device_id: Option<&str>, message: String, detail: Value) {
         let mut detail = detail;

@@ -574,6 +574,14 @@ async fn lines_from_change(
             .and_then(Value::as_str)
             .unwrap_or_default();
         let device = nocturne_app::inventory::get(app, device_id)?;
+        // Commands worked out before the device type said that none are to be
+        // used are no better for going there by way of a file.
+        if target.pointer("/intent/type").and_then(Value::as_str) == Some("intended")
+            && let Ok(platform) = nocturne_app::profiles::platform(app, &device.profile)
+            && let Some(why) = platform.profile.config.why_not_computed()
+        {
+            return Err(AppError::invalid(why));
+        }
         // The planned commands are what would really be sent; the intent's own
         // lines are the fallback for a change nobody has planned yet.
         let lines = target

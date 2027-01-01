@@ -344,6 +344,40 @@ async fn a_tool_whose_feature_answers_with_nothing_says_so_rather_than_inventing
     );
 }
 
+/// A bare `ping` of some device types goes on until somebody stops it, and the
+/// answer the model waits for would never come.
+#[tokio::test]
+async fn a_device_is_asked_to_ping_in_a_form_that_ends() {
+    let harness = Harness::new().await;
+    let app = harness.app();
+    app.rpc(
+        "profiles.save",
+        json!({"yaml": "id: test_endless\nname: Pings until it is stopped\nextends: test_ios\ncli:\n  ping: ping {address} count=4\n"}),
+    )
+    .await
+    .expect("a device type");
+    app.rpc(
+        "devices.update",
+        json!({"id": harness.lab.id("SW1"), "profile": "test_endless"}),
+    )
+    .await
+    .expect("SW1 is of that type");
+    harness.script(vec![
+        Step::tool(
+            "device_ping",
+            json!({"device": "SW1", "target": "10.0.0.1"}),
+        ),
+        Step::text("It answers."),
+    ]);
+    harness.send("can SW1 reach 10.0.0.1?").await;
+    let seen = harness.lab.fake("SW1").seen();
+    assert!(
+        seen.contains(&"ping 10.0.0.1 count=4".to_string()),
+        "{seen:?}"
+    );
+    assert!(!seen.contains(&"ping 10.0.0.1".to_string()), "{seen:?}");
+}
+
 #[tokio::test]
 async fn a_lab_built_from_a_design_is_not_said_to_run_or_to_have_been_checked() {
     let harness = Harness::with(Options {

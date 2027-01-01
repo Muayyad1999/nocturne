@@ -105,6 +105,7 @@ config:
   exit: [abort]
   # Nothing to save: `commit` writes the configuration to the persistent store.
   save: []
+  saves_itself: true
   running: show running-config
   # IOS XR has no startup configuration — there is one committed configuration,
   # and that is what comes back after a reload.

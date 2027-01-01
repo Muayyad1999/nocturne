@@ -106,6 +106,8 @@ cli:
     key: ' '
   newline: "\n"
   exit: exit
+  # Without a count it goes on until somebody stops it.
+  ping: ping -c 4 {address}
   errors:
     # The shell could not find the program.
     - '(?i)(?:^|:\s)command not found\b'

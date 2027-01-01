@@ -561,7 +561,7 @@ impl ChangeSummary {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct TargetResult {
     /// `pending`, `applying`, `applied`, `failed`, `rolled_back`,
-    /// `rollback_failed`, `skipped` or `guard_fired`.
+    /// `rollback_failed`, `skipped`, `guard_fired` or `left_as_is`.
     pub state: String,
     #[serde(default)]
     pub started_at: Option<i64>,

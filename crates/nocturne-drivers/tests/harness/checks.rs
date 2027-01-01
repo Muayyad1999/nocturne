@@ -3,8 +3,9 @@
 
 use nocturne_drivers::collect::Recorded;
 use nocturne_drivers::detect::{self, Detection};
-use nocturne_drivers::hier::{ConfigTree, Syntax, remediate};
+use nocturne_drivers::hier::{ConfigTree, Syntax};
 use nocturne_drivers::policy::CommandClass;
+use nocturne_drivers::profile::ConfigSpec;
 
 use super::cases::{DetectCases, ErrorSamples, Errors, PolicyCases, Prompts, Rejected};
 use super::{Subject, entries, name_of};
@@ -449,7 +450,13 @@ pub fn configs(subject: &mut Subject<'_>) {
                 "does not survive parse → render → parse with the profile's syntax",
             );
         }
-        let remediation = remediate(&cleaned, &cleaned, syntax);
+        // Of the grammar, whether or not the type lets its commands be used.
+        let engine = ConfigSpec {
+            syntax,
+            computed: Some(true),
+            ..ConfigSpec::default()
+        };
+        let remediation = engine.remediate(&cleaned, &cleaned);
         if !remediation.commands.is_empty() {
             subject.fail(
                 &file,

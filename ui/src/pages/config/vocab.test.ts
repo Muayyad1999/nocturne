@@ -6,6 +6,7 @@ import {
   captureSentence,
   captureState,
   checkSentence,
+  driftLabel,
   isEmptyCapture,
   originSentence,
   scoreTone,
@@ -228,5 +229,23 @@ describe('words and tones', () => {
     expect(checkSentence({ type: 'snippet', config: 'x' })).toContain('golden block');
     // Something the backend adds later is still described, not dropped.
     expect(checkSentence({ type: 'future_check' })).toContain('future_check');
+  });
+});
+
+describe('driftLabel', () => {
+  const none = { lines: [], added: 0, removed: 0 };
+
+  it('counts the lines of the difference where no commands are worked out', () => {
+    expect(
+      driftLabel({ in_sync: false, supported: false, commands: [], diff: { lines: [], added: 2, removed: 1 } }),
+    ).toBe('3 lines out of step');
+    expect(
+      driftLabel({ in_sync: false, supported: true, commands: ['no vlan 20'], diff: none }),
+    ).toBe('1 line out of step');
+  });
+
+  it('never calls a device that is out of step "0 lines" out of it', () => {
+    expect(driftLabel({ in_sync: false, supported: true, commands: [], diff: none })).toBe('Out of step');
+    expect(driftLabel({ in_sync: true, supported: false, commands: [], diff: none })).toBe('In step');
   });
 });

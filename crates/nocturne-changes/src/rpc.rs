@@ -274,13 +274,9 @@ fn start_planning(app: &App, change: &mut Change) -> AppResult<Planning> {
                                 "{} commands, {} risk{}",
                                 planned.commands.len(),
                                 planned.risk.level.as_str(),
-                                if planned.protected_hits.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(
-                                        ", {} protected resources",
-                                        planned.protected_hits.len()
-                                    )
+                                match crate::protect::touched(&planned.protected_hits) {
+                                    0 => String::new(),
+                                    touched => format!(", {touched} protected resources"),
                                 }
                             ),
                         );
@@ -602,8 +598,8 @@ pub fn register(builder: &mut AppBuilder) {
                         let hide = Hider::for_profiles(&app, std::slice::from_ref(&plan.profile));
                         let hits = hide.hits(&plan.protected_hits);
                         return Err(AppError::forbidden(format!(
-                            "this change touches protected resources on `{name}` ({}). To approve it, type the device's name exactly: `{name}`.",
-                            crate::protect::subjects(&hits)
+                            "this change {}. To approve it, type the device's name exactly: `{name}`.",
+                            crate::protect::why_confirm(&hits, &name)
                         ))
                         .with_details(json!({
                             "device_id": target.device_id,

@@ -10,11 +10,13 @@ import type {
   ConfigVersion,
   Coverage,
   DiffLine,
+  Drift,
   FindingStatus,
   Severity,
 } from '@/api/types/config';
 import type { Job } from '@/api/types/core';
 import type { StatusTone } from '@/design/tone';
+import { plural } from '@/lib/format';
 
 // --------------------------------------------------------------------- words
 
@@ -431,3 +433,15 @@ export const BACKUP_STATE_TONE: Record<BackupDeviceState, StatusTone> = {
   failed: 'crit',
   running: 'idle',
 };
+
+/**
+ * What the pill says. Where no commands are worked out, their number (none)
+ * says nothing about how far the device is off; the difference does.
+ */
+export function driftLabel(
+  drift: Pick<Drift, 'in_sync' | 'supported' | 'commands' | 'diff'>,
+): string {
+  if (drift.in_sync) return 'In step';
+  const lines = drift.supported ? drift.commands.length : drift.diff.added + drift.diff.removed;
+  return lines === 0 ? 'Out of step' : `${plural(lines, 'line')} out of step`;
+}

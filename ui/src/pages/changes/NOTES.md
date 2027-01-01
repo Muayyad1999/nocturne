@@ -52,6 +52,16 @@ Events: `changes.changed`, `changes.progress`, `jobs.changed`,
   an undo, and an applied undo's page says to plan the original again
   instead.
 
+* **A device type without a way back says so before and after.** Three things
+  come from the engine and are shown as it gives them: the
+  `no_dead_man_switch` hit (the callout above the commands, and the reason
+  the name has to be typed), `plan.no_way_back` (there is no undo to show, and
+  why), and the state `left_as_is` with `result.difference`. A check with
+  `not_run` is neither ticked green nor crossed: it has its own mark, and
+  every sentence that used to say "checked" says what was not. `stateSentence`
+  and `ifItFails` in `change.ts` choose the words (unit tested); no component
+  makes up its own.
+
 * **The typed confirmation names the device, and the screen agrees with the
   engine character for character.** `typedConfirmationOk` trims and compares
   case-insensitively, which is exactly what `rpc.rs` does; a screen that

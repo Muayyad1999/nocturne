@@ -18,11 +18,13 @@ export interface ApplyStepperProps {
   result: TargetResult | undefined;
   /** The plan arms a dead-man switch, so its two steps are expected. */
   guard: boolean;
+  /** Nothing is sent to undo it on this device, so no roll back is expected. */
+  noWayBack?: boolean;
   label: string;
 }
 
-export function ApplyStepper({ result, guard, label }: ApplyStepperProps) {
-  const rows = stepper(result, { guard });
+export function ApplyStepper({ result, guard, noWayBack, label }: ApplyStepperProps) {
+  const rows = stepper(result, { guard, noWayBack });
   if (rows.length === 0) return null;
   return (
     <ol className={styles.steps} aria-label={label}>
@@ -60,15 +62,29 @@ export interface ChecksProps {
   label: string;
 }
 
-/** The post-change checks, pass or fail, with the engine's own words. */
+/**
+ * The post-change checks with the engine's own words: passed, failed, or not
+ * made — which is neither, and never wears the tick.
+ */
 export function Checks({ checks, label }: ChecksProps) {
   if (checks.length === 0) return null;
   return (
     <ul className={styles.checks} aria-label={label}>
       {checks.map((check) => (
-        <li key={check.name} className={styles.check} data-ok={check.ok} data-testid="verify-check">
+        <li
+          key={check.name}
+          className={styles.check}
+          data-ok={check.not_run ? 'not-run' : check.ok}
+          data-testid="verify-check"
+        >
           <span className={styles.icon} aria-hidden>
-            {check.ok ? <Check size={13} /> : <Circle size={13} />}
+            {check.not_run ? (
+              <CircleDashed size={13} />
+            ) : check.ok ? (
+              <Check size={13} />
+            ) : (
+              <Circle size={13} />
+            )}
           </span>
           <span className={styles.name}>{check.name}</span>
           <span className={styles.detail}>{check.detail}</span>
