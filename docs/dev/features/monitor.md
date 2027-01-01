@@ -173,15 +173,17 @@ Settings section `monitoring`: `{enabled: true, concurrency: 32,
 down_after: 2, cli_interval_s: 300, retention_days_raw: 7,
 retention_days_rollup: 365, ping_timeout_ms: 1000, checks_enabled: true,
 check_history_days: 90, cert_warn_days: 14, notify_for_lab: false,
-qos_interval_s: 300, qos_max_series: 256}`. With `enabled` off nothing is
-polled, checked or evaluated: open alerts stay open — nobody looked, so nobody
-can say they are over — every screen that shows them says since when, and the
-first evaluation after it is switched on again decides. A
+qos_interval_s: 300, qos_max_series: 256}`. A
 maintenance task calls `samples_maintain` hourly and prunes service-check
 history. `notify_for_lab` decides whether an alert about a lab device is
 announced at all (see Notifications). `qos_interval_s` (30 s to a day) and
 `qos_max_series` (0 to 10,000; 0 is a table and no series) are the QoS
 read's cadence and its series cap (see QoS).
+
+With `enabled` off nothing is polled, checked or evaluated: open alerts stay
+open — nobody looked, so nobody can say they are over — every screen that shows
+them says since when, and the first evaluation after it is switched on again
+decides.
 
 **Reading the series never writes one.** `Store::series_id` creates the
 row it is asked about, which is right for a poll writing a sample and

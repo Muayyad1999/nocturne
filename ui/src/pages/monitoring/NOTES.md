@@ -63,13 +63,6 @@ every chart draws more than one series, so `metrics.query_many` serves both.
   measured* is the whole point. `series.test.ts` has the cases; the
   end-to-end spec proves it against a device that really stopped answering,
   through the chart's table view (a row with a dash).
-* **Who acknowledges second is asked, not told that something failed**
-  (`acknowledgeAsSeen` in `app/LocalAlerts`): the page sends what it showed of
-  the alert, and a colleague who was quicker is named with their note. The name
-  is the one incidents and handovers remember on this screen.
-* **While monitoring is switched off the strip at the top says since when
-  nobody has looked** (`alerts.summary`'s `monitoring_off`). It used to say that
-  no alert can fire, which is not so: logs, detections and scripts raise theirs.
 * **How far apart samples normally are is taken from the data**, as the lower
   median distance between consecutive samples, floored at the bucket width the
   backend answered with; more than 1.5× that is a hole. Not from the device's
@@ -78,6 +71,13 @@ every chart draws more than one series, so `metrics.query_many` serves both.
   is within the jitter and may not be drawn as a hole — an outage of two
   intervals or more always is. Short ranges ask for a step well under a
   minute, which is where this matters least.
+* **Who acknowledges second is asked, not told that something failed**
+  (`acknowledgeAsSeen` in `app/LocalAlerts`): the page sends what it showed of
+  the alert, and a colleague who was quicker is named with their note. The name
+  is the one incidents and handovers remember on this screen.
+* **While monitoring is switched off the strip at the top says since when
+  nobody has looked** (`alerts.summary`'s `monitoring_off`). It used to say that
+  no alert can fire, which is not so: logs, detections and scripts raise theirs.
 * **A device that is down reads as one cause.** The backend holds back the
   interface and threshold alerts of a device that is not answering, so the
   device page leads with the one alert and says in a sentence why the thirty
