@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test --release -p nocturne-places --test places speed -- --nocapture --test-threads 1"], "tests": [], "keep": []}
