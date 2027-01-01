@@ -1637,24 +1637,35 @@ fn child_policies(policy: &Node) -> impl Iterator<Item = &str> {
         .filter_map(|action| child_policy(&action.text))
 }
 
+/// How deep policies are followed into each other: a device takes three
+/// levels. What was looked at once is not looked at again either (`entered`,
+/// `seen`): a configuration in which policies hold each other, which no device
+/// could have and one may still answer with, would take for ever.
+const NESTED: usize = 8;
+
 /// The top-level sections in an order a device takes them in: class maps,
 /// then policy maps (one applied inside another before it), then the rest.
 fn qos_first(nodes: &[Node]) -> Vec<&Node> {
-    fn place<'a>(node: &'a Node, policies: &[&'a Node], placed: &mut Vec<&'a Node>, depth: usize) {
-        if depth > 8 || placed.iter().any(|done| std::ptr::eq(*done, node)) {
+    fn place<'a>(
+        node: &'a Node,
+        policies: &[&'a Node],
+        entered: &mut Vec<&'a Node>,
+        placed: &mut Vec<&'a Node>,
+        depth: usize,
+    ) {
+        if depth > NESTED || entered.iter().any(|seen| std::ptr::eq(*seen, node)) {
             return;
         }
+        entered.push(node);
         for child in child_policies(node) {
             if let Some(found) = policies
                 .iter()
                 .find(|policy| policy_map_name(&policy.text) == Some(child))
             {
-                place(found, policies, placed, depth + 1);
+                place(found, policies, entered, placed, depth + 1);
             }
         }
-        if !placed.iter().any(|done| std::ptr::eq(*done, node)) {
-            placed.push(node);
-        }
+        placed.push(node);
     }
     let mut out: Vec<&Node> = nodes
         .iter()
@@ -1664,9 +1675,9 @@ fn qos_first(nodes: &[Node]) -> Vec<&Node> {
         .iter()
         .filter(|node| node.text.starts_with("policy-map "))
         .collect();
-    let mut placed = Vec::new();
+    let (mut entered, mut placed) = (Vec::new(), Vec::new());
     for policy in &policies {
-        place(policy, &policies, &mut placed, 0);
+        place(policy, &policies, &mut entered, &mut placed, 0);
     }
     out.extend(placed);
     out.extend(nodes.iter().filter(|node| {
@@ -1945,7 +1956,9 @@ fn percent_shares(tree: &ConfigTree, policy: &str) -> Vec<(String, u64)> {
 }
 
 fn total(shares: &[(String, u64)]) -> u64 {
-    shares.iter().map(|(_, percent)| percent).sum()
+    shares
+        .iter()
+        .fold(0, |sum, (_, percent)| sum.saturating_add(*percent))
 }
 
 /// `priority percent N` or `bandwidth percent N`: a line that can take a
@@ -2371,8 +2384,8 @@ fn reserved(tree: &ConfigTree, policy: &str) -> (u64, u64) {
         .flat_map(|node| node.children.iter())
         .filter_map(reservation)
         .fold((0, 0), |(percent, kbps), (_, share)| match share {
-            Share::Percent(more) => (percent + more, kbps),
-            Share::Kbps(more) => (percent, kbps + more),
+            Share::Percent(more) => (percent.saturating_add(more), kbps),
+            Share::Kbps(more) => (percent, kbps.saturating_add(more)),
         })
 }
 
@@ -2380,20 +2393,29 @@ fn reserved(tree: &ConfigTree, policy: &str) -> (u64, u64) {
 /// configuration does not give: the port has neither `bandwidth` nor `speed`,
 /// and no shaper stands around the policy.
 fn rate_unknown(nodes: &[Node], policy: &str) -> bool {
-    fn reaches(nodes: &[Node], at: &str, policy: &str, given: bool, depth: usize) -> bool {
+    fn reaches<'a>(
+        nodes: &'a [Node],
+        at: &'a str,
+        policy: &str,
+        given: bool,
+        seen: &mut HashSet<(&'a str, bool)>,
+        depth: usize,
+    ) -> bool {
         if at == policy {
             return !given;
         }
-        depth < 8
+        depth < NESTED
+            && seen.insert((at, given))
             && find_policy(nodes, at).is_some_and(|node| {
                 node.children.iter().any(|class| {
                     inside(class).is_some_and(|child| {
                         let given = given || shaped_to(class).is_some();
-                        reaches(nodes, child, policy, given, depth + 1)
+                        reaches(nodes, child, policy, given, seen, depth + 1)
                     })
                 })
             })
     }
+    let mut seen = HashSet::new();
     nodes
         .iter()
         .filter(|node| node.text.starts_with("interface "))
@@ -2403,7 +2425,7 @@ fn rate_unknown(nodes: &[Node], policy: &str) -> bool {
                 .iter()
                 .filter_map(|line| attachment(&line.text))
                 .any(|(direction, attached)| {
-                    direction == "output" && reaches(nodes, attached, policy, given, 0)
+                    direction == "output" && reaches(nodes, attached, policy, given, &mut seen, 0)
                 })
         })
 }
@@ -2800,15 +2822,27 @@ fn remove_qos(roots: &mut Vec<Node>, path: &mut Vec<String>, target: &str) -> bo
 }
 
 /// Whether `policy`, or one applied inside it, is not what it will be.
-fn edited(running: &[Node], intended: &[Node], policy: &str, depth: usize) -> bool {
-    match (find_policy(running, policy), find_policy(intended, policy)) {
-        (Some(now), Some(wanted)) => {
-            now.children != wanted.children
-                || (depth < 8
-                    && child_policies(now).any(|child| edited(running, intended, child, depth + 1)))
+fn edited(running: &[Node], intended: &[Node], policy: &str) -> bool {
+    fn within<'a>(
+        running: &'a [Node],
+        intended: &[Node],
+        policy: &'a str,
+        seen: &mut HashSet<&'a str>,
+        depth: usize,
+    ) -> bool {
+        if depth > NESTED || !seen.insert(policy) {
+            return false;
         }
-        _ => true,
+        match (find_policy(running, policy), find_policy(intended, policy)) {
+            (Some(now), Some(wanted)) => {
+                now.children != wanted.children
+                    || child_policies(now)
+                        .any(|child| within(running, intended, child, seen, depth + 1))
+            }
+            _ => true,
+        }
     }
+    within(running, intended, policy, &mut HashSet::new(), 0)
 }
 
 /// What has to come off a device, in an order it accepts, before the rest of
@@ -2939,7 +2973,7 @@ fn mqc_teardown(running: &[Node], intended: &[Node], warnings: &mut Vec<String>)
                         .find(|other| other.text == class.text)
                 })
                 .and_then(inside);
-            let leaves = next != Some(child) && edited(running, intended, child, 0);
+            let leaves = next != Some(child) && edited(running, intended, child);
             if !leaves && !policies_down.contains(&child) {
                 continue;
             }
@@ -3053,13 +3087,18 @@ struct Short {
 /// does: each level may reserve 99 percent of its rate, a share in percent
 /// being that much of the rate; a class with a shaper gives the policy inside
 /// it the shape rate, one without, the same rate. A level whose rate is not
-/// known (`given` is `None` and there is no shaper) is not judged.
-fn short(
-    nodes: &[Node],
-    policy: &str,
+/// known (`given` is `None` and there is no shaper) is not judged. `seen` has
+/// the policies that fit already, each with the rate it fits in.
+fn short<'a>(
+    nodes: &'a [Node],
+    policy: &'a str,
     given: Option<(u64, String)>,
+    seen: &mut HashSet<(&'a str, Option<u64>)>,
     depth: usize,
 ) -> Option<Short> {
+    if !seen.insert((policy, given.as_ref().map(|(kbps, _)| *kbps))) {
+        return None;
+    }
     let node = find_policy(nodes, policy)?;
     let mut left = given
         .as_ref()
@@ -3085,7 +3124,7 @@ fn short(
             left = Some(room - asked);
         }
         if let Some(child) = inside(class)
-            && depth < 8
+            && depth < NESTED
         {
             let shaped = rate_line(class, "shape").map(|(bps, line)| {
                 (
@@ -3093,7 +3132,13 @@ fn short(
                     format!("`{} / {} / {line}`", node.text, class.text),
                 )
             });
-            let found = short(nodes, child, shaped.or_else(|| given.clone()), depth + 1);
+            let found = short(
+                nodes,
+                child,
+                shaped.or_else(|| given.clone()),
+                seen,
+                depth + 1,
+            );
             if found.is_some() {
                 return found;
             }
@@ -3104,7 +3149,14 @@ fn short(
 
 /// Whether what `policy` (one of `nodes`) reserves fits in `kbps`.
 fn fits(nodes: &[Node], policy: &str, kbps: u64) -> bool {
-    short(nodes, policy, Some((kbps, String::new())), 0).is_none()
+    short(
+        nodes,
+        policy,
+        Some((kbps, String::new())),
+        &mut HashSet::new(),
+        0,
+    )
+    .is_none()
 }
 
 /// Whether a rate has to change before the shares carved from it do: when it
@@ -3276,6 +3328,7 @@ impl ConfigTree {
     /// is its own: how much of a rate may be reserved, and whether a port's
     /// `bandwidth` counts at all, differs between releases and platforms.
     pub fn qos_short(&self) -> Option<String> {
+        let mut seen = HashSet::new();
         self.roots
             .iter()
             .filter(|node| node.text.starts_with("interface "))
@@ -3291,7 +3344,7 @@ impl ConfigTree {
                     .iter()
                     .filter_map(|line| attachment(&line.text))
                     .filter(|(direction, _)| *direction == "output")
-                    .find_map(|(_, policy)| short(&self.roots, policy, given.clone(), 0))
+                    .find_map(|(_, policy)| short(&self.roots, policy, given.clone(), &mut seen, 0))
             })
             .map(|short| {
                 format!(
@@ -6141,6 +6194,63 @@ interface GigabitEthernet0/1
             ),
             None
         );
+    }
+
+    /// No device takes a policy that is inside itself, and one that answers
+    /// with such a configuration must not keep Nocturne busy for ever: every
+    /// class used to double the work of the level above it. Nor may what it
+    /// says a class reserves add up to less than one of them.
+    #[test]
+    fn a_configuration_no_device_could_hold_is_read_to_its_end() {
+        let inside_itself = |share: &str| {
+            let mut config = String::new();
+            for policy in ["P", "Q"] {
+                config.push_str(&format!("policy-map {policy}\n"));
+                for class in 0..40 {
+                    config.push_str(&format!(
+                        " class C{class}\n  {share}\n  service-policy {}\n",
+                        if class % 2 == 0 { "P" } else { "Q" }
+                    ));
+                }
+            }
+            format!(
+                "{config}interface GigabitEthernet0/1\n bandwidth 10000\n service-policy output P\n"
+            )
+        };
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (one, other) = (inside_itself("bandwidth 1"), inside_itself("bandwidth 2"));
+            let swapped = one.replace("  service-policy Q", "  shape average 9000000");
+            for to in [&other, &swapped] {
+                let commands = remediate(&one, to, Syntax::Ios).commands;
+                let _ = qos_refusal(&one, &commands);
+                let _ = qos_room_first(&one, &commands);
+            }
+            let no_rate = one.replace(" bandwidth 10000\n", "");
+            let typed = ["policy-map Q", "class C1", "bandwidth 500"];
+            let _ = qos_room_first(&no_rate, &typed.map(str::to_string));
+            let _ = done.send(());
+        });
+        let waited = finished.recv_timeout(std::time::Duration::from_secs(60));
+        assert!(waited.is_ok(), "still at it after a minute");
+
+        let most = u64::MAX;
+        let huge = format!(
+            "policy-map P\n class A\n  bandwidth percent {most}\n class B\n  bandwidth percent 2\n"
+        );
+        let typed = ["policy-map P", "class B", "bandwidth percent 3"].map(str::to_string);
+        assert_eq!(qos_refusal(&huge, &typed), None, "it holds more than that");
+        let typed = [
+            "policy-map P",
+            "class A",
+            &format!("bandwidth percent {most}"),
+            "class B",
+            "bandwidth percent 2",
+        ]
+        .map(str::to_string);
+        let defined = "class-map match-any A\nclass-map match-any B\n";
+        let refusal = qos_refusal(defined, &typed).expect("more than there is");
+        assert_eq!(refusal.index, 2);
     }
 
     #[test]
