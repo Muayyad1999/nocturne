@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-lab --no-fail-fast", "cargo clippy -p nocturne-lab -p nocturne-netsim --all-targets -- -D warnings"], "tests": [], "keep": []}
