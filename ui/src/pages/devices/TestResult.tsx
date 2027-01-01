@@ -4,7 +4,9 @@
  * This is where a user decides whether to trust Nocturne with their network,
  * so the answer is read like a sentence and not like JSON: how far it got,
  * what answered, what Nocturne decided the device is, and anything that
- * deserves a second look (legacy SSH algorithms, an unknown host key).
+ * deserves a second look (legacy SSH algorithms, an unknown host key). Two
+ * failures are not the device's and are put right here: its host key waits
+ * to be judged, or the vault with its password is locked.
  *
  * A device has two ways to answer, a command line and SNMP, and one says
  * nothing about the other: a login that fails must not hide that the counters
@@ -14,6 +16,9 @@
 
 import { CircleCheck, CircleX, TriangleAlert } from 'lucide-react';
 import { Fragment } from 'react';
+import { lookAtHostKey } from '@/app/HostKeyDialog';
+import { openVaultGate } from '@/app/VaultGate';
+import { isBehindTheVault, refusedKeyOf } from '@/app/wayBackIn';
 import { Button } from '@/design/Button';
 import { Icon } from '@/design/Icon';
 import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
@@ -31,9 +36,46 @@ const STAGES: { id: TestStage | 'ready'; label: string }[] = [
   { id: 'ready', label: 'Read the prompt' },
 ];
 
-function stageState(stage: TestStage | 'ready', result: ConnectionTest): 'done' | 'failed' | 'todo' {
+/** A failure whose reason says more than where the connection broke off. */
+interface Cause {
+  /** The stage it belongs to; `null` when the device was not tried at all. */
+  stage: TestStage | null;
+  hint: string;
+  /** What puts it right, from here. */
+  way?: { label: string; go: () => void };
+}
+
+function causeOf(result: ConnectionTest): Cause | null {
+  const { error } = result;
+  if (!error) return null;
+  const key = refusedKeyOf(error);
+  if (key) {
+    return {
+      // It was reached: it answered with a key.
+      stage: 'login',
+      hint: 'The device answered, and Nocturne hung up before anything was sent to it.',
+      way: { label: 'Look at the key…', go: () => lookAtHostKey(key) },
+    };
+  }
+  if (isBehindTheVault(error)) {
+    return {
+      stage: null,
+      hint: 'The device was not tried: what to log in with is in the vault.',
+      way: { label: 'Unlock the vault…', go: openVaultGate },
+    };
+  }
+  // Over SSH the login is part of connecting, so that is where it breaks off.
+  if (error.code === 'auth') return { stage: 'login', hint: STAGE_HINT.login };
+  return null;
+}
+
+function stageState(
+  stage: TestStage | 'ready',
+  result: ConnectionTest,
+  failedAt: TestStage | null | undefined,
+): 'done' | 'failed' | 'todo' {
   if (result.ok) return 'done';
-  const failedIndex = STAGES.findIndex((entry) => entry.id === result.failed_at);
+  const failedIndex = STAGES.findIndex((entry) => entry.id === failedAt);
   const index = STAGES.findIndex((entry) => entry.id === stage);
   if (failedIndex < 0) return 'todo';
   if (index < failedIndex) return 'done';
@@ -73,7 +115,13 @@ export function TestResult({ result, login = true, ...rest }: TestResultProps) {
     <div className={styles.results} role="status">
       {login && <LoginResult result={result} profileName={rest.profileName} />}
       {result.snmp && (
-        <SnmpResult snmp={result.snmp} loggedIn={login && result.ok} {...rest} />
+        <SnmpResult
+          snmp={result.snmp}
+          loggedIn={login && result.ok}
+          // One lock, one button: the login above has it when it waits too.
+          offerUnlock={!(login && result.error && isBehindTheVault(result.error))}
+          {...rest}
+        />
       )}
       {!login && !result.snmp && <NothingTested result={result} />}
     </div>
@@ -104,9 +152,12 @@ function LoginResult({
   profileName?: (id: string) => string;
 }) {
   const info = result.info;
+  const cause = causeOf(result);
+  // `snmp` is where a device fails that is only monitored: no stage of a login.
+  const brokeOffAt = result.failed_at === 'snmp' ? null : result.failed_at;
+  const failedAt = cause ? cause.stage : brokeOffAt;
+  const hint = cause?.hint ?? (failedAt && STAGE_HINT[failedAt]);
   const type = result.profile ? (profileName?.(result.profile) ?? result.profile) : null;
-  const stopped =
-    result.failed_at === 'connect' || result.failed_at === 'login' ? result.failed_at : null;
 
   const facts: KeyValueItem[] = [];
   if (result.hostname) facts.push({ label: 'Calls itself', value: result.hostname, mono: true });
@@ -152,7 +203,7 @@ function LoginResult({
                 →
               </li>
             )}
-            <li className={styles.stage} data-state={stageState(stage.id, result)}>
+            <li className={styles.stage} data-state={stageState(stage.id, result, failedAt)}>
               {stage.label}
             </li>
           </Fragment>
@@ -164,7 +215,12 @@ function LoginResult({
           <p className={styles.message}>
             <Quoted text={result.error.message} />
           </p>
-          {stopped && <p className={styles.hint}>{STAGE_HINT[stopped]}</p>}
+          {hint && <p className={styles.hint}>{hint}</p>}
+          {cause?.way && (
+            <Button size="sm" className={styles.way} onClick={cause.way.go}>
+              {cause.way.label}
+            </Button>
+          )}
         </>
       )}
 
@@ -238,12 +294,15 @@ interface SnmpResultProps extends Omit<TestResultProps, 'result' | 'login'> {
   snmp: SnmpAnswer;
   /** The command line has already said what kind of device it is. */
   loggedIn: boolean;
+  /** Whether the way to unlock the vault belongs here, when that is what it waits for. */
+  offerUnlock: boolean;
 }
 
 /** What came of asking it over SNMP with the login it is monitored with. */
 function SnmpResult({
   snmp,
   loggedIn,
+  offerUnlock,
   profile,
   profileName,
   onUseProfile,
@@ -277,6 +336,11 @@ function SnmpResult({
         <p className={styles.message}>
           <Quoted text={snmp.error.message} />
         </p>
+      )}
+      {offerUnlock && snmp.error && isBehindTheVault(snmp.error) && (
+        <Button size="sm" className={styles.way} onClick={openVaultGate}>
+          Unlock the vault…
+        </Button>
       )}
       {silent && (
         <p className={styles.hint}>

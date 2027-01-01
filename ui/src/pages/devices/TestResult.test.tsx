@@ -8,8 +8,11 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectionTest } from '@/api/types/core';
+import { useHostKeyQuestions } from '@/app/HostKeyDialog/asked';
+import { hostKeyId } from '@/app/HostKeyDialog/words';
+import { useVaultGate } from '@/app/VaultGate/gate';
 import { TestResult, type TestResultProps } from './TestResult';
 
 let root: Root | null = null;
@@ -24,6 +27,10 @@ function render(result: ConnectionTest, props: Partial<TestResultProps> = {}): s
   });
   return host.textContent ?? '';
 }
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
 
 afterEach(() => {
   act(() => root?.unmount());
@@ -288,5 +295,72 @@ describe('what SNMP answers', () => {
     );
     expect(text).toContain('There is nothing to test');
     expect(text).not.toContain('Could not connect');
+  });
+});
+
+describe('a failure that is put right from here', () => {
+  const failed = (error: ConnectionTest['error']): ConnectionTest => ({
+    ok: false,
+    failed_at: 'connect',
+    error,
+    elapsed_ms: 40,
+    profile_detected: false,
+    warnings: [],
+  });
+  const press = (label: string) => {
+    const button = [...(host?.querySelectorAll('button') ?? [])].find((each) => each.textContent === label);
+    expect(button, label).toBeDefined();
+    act(() => button?.click());
+  };
+
+  it('leads to the question about a host key that was refused, at the address that showed it', () => {
+    // Not the device's own address: its jump host's key was refused.
+    const jump = { host: 'jump.example', port: 2222 };
+    const text = render(failed({ code: 'host_key', message: 'the key has changed', details: jump }));
+    expect(text).toContain('The device answered');
+    expect(text).not.toContain('check the address and port');
+    expect(host?.querySelector('[data-state="done"]')?.textContent).toContain('Reach the device');
+    press('Look at the key…');
+    expect(useHostKeyQuestions.getState().asked).toEqual([hostKeyId(jump)]);
+  });
+
+  it('says that nothing was tried behind a locked vault, and asks for the password', () => {
+    useVaultGate.setState({ carriedOn: 1 });
+    const text = render(
+      failed({ code: 'unauthorized', message: 'the credential vault is locked', details: { reason: 'vault_locked' } }),
+    );
+    expect(text).toContain('The device was not tried');
+    expect(host?.querySelector('[data-state="failed"]'), 'no stage of it failed').toBeNull();
+    press('Unlock the vault…');
+    expect(useVaultGate.getState().carriedOn, 'the question is open again').toBeNull();
+  });
+
+  it('leads to the password for SNMP as well, and once when both wait for it', () => {
+    const locked = {
+      code: 'unauthorized' as const,
+      message: 'the credential vault is locked',
+      details: { reason: 'vault_locked' },
+    };
+    const snmp = { ok: false, warnings: [], elapsed_ms: 0, error: locked };
+    const ways = () =>
+      [...(host?.querySelectorAll('button') ?? [])].filter((each) => each.textContent === 'Unlock the vault…');
+
+    render({ ...failed(locked), snmp });
+    expect(ways()).toHaveLength(1);
+    act(() => root?.unmount());
+
+    useVaultGate.setState({ carriedOn: 1 });
+    const text = render({ ...failed(locked), failed_at: 'snmp', snmp }, { login: false });
+    expect(text).toContain('SNMP cannot be asked');
+    expect(ways()).toHaveLength(1);
+    press('Unlock the vault…');
+    expect(useVaultGate.getState().carriedOn, 'the question is open again').toBeNull();
+  });
+
+  it('does not send somebody to the address when the device refused the login', () => {
+    const text = render(failed({ code: 'auth', message: '10.0.0.1 refused the login for admin' }));
+    expect(text).toContain('check the credential');
+    expect(text).not.toContain('check the address and port');
+    expect(host?.querySelector('[data-state="failed"]')?.textContent).toContain('Log in');
   });
 });

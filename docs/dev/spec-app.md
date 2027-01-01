@@ -136,7 +136,7 @@ never come.
 |---|---|
 | `timeout` | Silence. An agent never says that a community is wrong, so this is never called a wrong community: SNMP may be off there, it may expect another one, or something on the way drops the question. Of a device behind a jump host it adds that SNMP does not go through one |
 | `unauthorized`, `details.field` is `monitor.snmp_credential_id` | It answered and refuses the login. Only version 3 does that |
-| `unauthorized` without a field | The vault is locked, and what to ask with is in it. Nothing was asked, and nobody may call it a refusal by the device |
+| `unauthorized`, `details.reason` is `vault_locked` | The vault is locked, and what to ask with is in it. Nothing was asked, and nobody may call it a refusal by the device |
 | `unavailable` | The question could not be sent, or the answer was something else than an answer to it |
 | `invalid` | It cannot be asked as it is set up; `details.field` is `monitor.snmp_credential_id` or `address` |
 

@@ -102,6 +102,10 @@
   gap: var(--sp-8);
 }
 
+.way {
+  align-self: flex-start;
+}
+
 /* The stages a connection goes through, so a failure says where it stopped. */
 .stages {
   display: flex;

@@ -132,6 +132,33 @@ rather than lasting for the size of the step.)
   from the last reading are dropped when the source that produced them was
   asked again and did not answer — not when the other source failed, and
   not on a poll at which the CLI was simply not due.
+* **Not asked is not silent** (`Poll::unknown`). Two kinds of poll find out
+  nothing, and neither is a device that did not answer. *The vault is
+  locked*, and what the device would have been asked with (its SNMP access,
+  its login) is in it; one that answered echoes when it was last seen is
+  still judged by those, and by nothing else: one that was failing or down
+  is not failing once more. *Nothing was due*: a device that is only ever
+  logged in to is polled every `interval_s` and logged in to every
+  `cli_interval_s`. So is one with SNMP switched on whose agent was silent,
+  or had no credential, while a login found the device well: that it is
+  silent in between as well is no news.
+  Such a poll writes no `up`, counts as neither a failure nor a success,
+  raises, repeats and resolves no alert, and publishes `monitor.polled` with
+  `ok: null`. Behind a locked vault `reachable` is then `null`, unless the
+  device was down, which it stays; and it stays `null` after an opening until
+  the device has answered or is down: one failure is not "down" yet, and not
+  "up" either. So it is with a device that has never answered. A poll nothing
+  was due in leaves the device's state, and what `sources.cli` says with its
+  own time, as the last login left them.
+* **A login that failed is tried again at the very next poll**, where a
+  login is the only way to find out that the device is there, until
+  `down_after` has its answer: somebody may have held the last free line, and
+  the minutes in between are no second opinion when nobody asks in them.
+  After that the usual cadence holds, because every try is a login on
+  somebody's device. `monitor.poll_now` always logs in to such a device.
+* **When the vault is opened**, every device and check that was left unasked
+  because of it is due at once instead of at the end of its interval: 50 ms
+  apart, and over a minute at most.
 
 Metrics (series = device + metric + instance):
 `icmp.rtt_ms`, `icmp.loss_pct`, `up` (1/0), `uptime_s`, `cpu.pct`,
@@ -373,7 +400,8 @@ request headers are stored: one of them would eventually carry a token.
   certificate that expired yesterday, a stratum-16 time server). The
   measurement is kept: a 503 still has a response time and a status.
 * `cannot_run` — the check could not be attempted at all: no credential
-  (`no_credential`), nothing to aim at (`no_address`), a name that will not
+  (`no_credential`), one that is in a locked vault (`vault_locked`; it runs
+  as soon as that is open), nothing to aim at (`no_address`), a name that will not
   resolve (`dns_resolve`), a machine that may not send ICMP (`permission`),
   a simulated device (`sim`), parameters that are not valid (`invalid`), an
   object the agent does not have (`snmp_no_such_object`). This says nothing
@@ -508,9 +536,9 @@ until the check's own next run, on its own schedule.
 
 | Method | Params → Result |
 |---|---|
-| `monitor.status` | → `{enabled, devices_monitored, polls_per_min, last_cycle_ms, ping_method, checks: {total, up, warning, down, unknown, cannot_run, disabled}, problems: [..]}` — `problems` has `checks` for what is down and `checks_blind` for what cannot run, counted apart because a blind spot is not a failure; `disabled` is every check that is not being watched (switched off itself, or by its device's or the installation's monitoring switch), and those are in none of the other figures |
-| `monitor.poll_now` | `{device_ids}` → `{job_id}` |
-| `monitor.device` | `{device_id}` → `{state: DeviceState, health: {cpu_pct?, mem_pct?, temp_c?, uptime_s?, at?}, interfaces: [IfStatus], checks: [ServiceCheckView], sources: {icmp, snmp, cli}}`. A source is `{enabled, ok, at, via, error}`; `sources.snmp` can have `ok: true` and an `error`, which then says which health figures the agent's answer could not make (Health over SNMP, above) |
+| `monitor.status` | → `{enabled, devices_monitored, polls_per_min, last_cycle_ms, ping_method, checks: {total, up, warning, down, unknown, cannot_run, disabled}, problems: [..]}` — `problems` has `checks` for what is down and `checks_blind` for what cannot run, counted apart because a blind spot is not a failure; `disabled` is every check that is not being watched (switched off itself, or by its device's or the installation's monitoring switch), and those are in none of the other figures. `vault_locked` comes first when something waits for a locked vault, with the sentence that says how much does and `count` the devices: one problem for the one cause, and none for each device it is the cause for |
+| `monitor.poll_now` | `{device_ids}` → `{job_id}`. The job's result is `{polled, up, down, unknown, failed}`: `unknown` is a device that could not be asked because the vault is locked, `failed` one whose poll broke down |
+| `monitor.device` | `{device_id}` → `{state: DeviceState, health: {cpu_pct?, mem_pct?, temp_c?, uptime_s?, at?}, interfaces: [IfStatus], checks: [ServiceCheckView], sources: {icmp, snmp, cli}}`. A source is `{enabled, ok, at, via, error}`; `at` is when that source was last asked, which for `sources.cli` can be minutes before the last poll; `sources.snmp` can have `ok: true` and an `error`, which then says which health figures the agent's answer could not make (Health over SNMP, above) |
 | `monitor.interfaces` | `{device_id?, filter?, problem_only?, sort?, limit?, cursor?}` → `[IfStatus{device_id, device, name, description, admin_up, oper_up, speed_bps, in_bps, out_bps, util_pct, in_err_ps, out_err_ps, at}]` |
 | `monitor.qos` | `{device_id?, interface?, problem_only?, limit?: 200, cursor?}` → `{rows: [QosStatus], next_cursor, coverage: {devices: [{device_id, state: ok\|unsupported\|failed\|never, at?, unverified, series_capped, error?, classes, series}]}}` — the current QoS table, one row per class, by device and then in the stable class order. `interface` is matched by any spelling of the name (`Gi0/1`), and `""` asks for the classes attached to no interface. `limit` at most 5,000; `next_cursor` is `null` after the last page and is otherwise passed back as `cursor` (`invalid` for anything else); a read that lands between two pages neither repeats nor skips a class that is there before and after it. The coverage is of the device named, or of every device monitoring watches and any other it still holds a read of, and comes with every page. `not_found` for an unknown device. See QoS |
 | `monitor.ifindex` | `{device_id}` → `{at?, interfaces: [{index, name}]}` — the SNMP ifIndex of each interface the agent named, sorted by index, with when the map was last read. `at` is absent (not null) and the list empty for a device that was never read over SNMP. `not_found` for an unknown device. For the trap and flow decoders |
@@ -532,7 +560,7 @@ until the check's own next run, on its own schedule.
 | `checks.kinds` | → what a form can offer: each kind with its default timeout and whether it sees certificates |
 | `alerts.summary` | → `{open, by_severity, newest, on_screens: {firing, worst}}` — every open alert is counted, however many there are (`alerts.list` gives at most 2,000). `on_screens.firing` counts the open alerts in state `firing` (snoozed ones included: a snooze silences, it does not answer) whose `screens` holds at least one screen channel that exists and is switched on now; `worst` is the highest severity among them, `null` when there are none. It is what the desktop's tray and badge show, so a channel switched off takes its alerts out at once (Notifications, *Screen channels*) |
 | `maintenance.list` / `.save` / `.delete` | windows that mute alerts: `{id, name, scope, starts_at, ends_at, recurring?: weekly}` |
-| `notify.channels.list` / `.save` / `.delete` / `.test` | `.list` → `[Channel & {refused: String?}]` by name; `refused` is why nothing is sent to the channel as it is stored (the words of `nothing was sent: <why>`), or that the vault does not give its secret, or `null` — always `null` for a screen channel. `.save {id?, name, kind, enabled?, min_severity?, email?, url?, password?, own_network?, screen?}` → `Channel`. `url` (the URL kinds) and `password` (e-mail) go to the vault and are never returned: absent leaves what is stored, `""` clears it. `min_severity` left out of a new channel is `info`, and `high` for a screen channel. `screen` is a screen channel's settings: absent or `null` keeps what is stored (the defaults for a new one), given it replaces what is stored whole, a field it leaves out taking its default; `builtin` is not a parameter. The kind changes only within a family — the URL kinds, e-mail, screen. A refusal is `invalid` with `details.field` naming the field it is about (`name`, `kind`, `url`, `own_network`, `host`, `from`, `to`, `starttls`, and for screen channels `password`, `email`, `screen`, `repeat_every_s`, `repeat_max`, `quiet`); nothing is written when a save is refused. `.delete {id}` → `{deleted: true}`; `forbidden` for the built-in screen channel. `.test {id}` → `{sent: true, attempts}`, or `unavailable` saying what happened in words; when the channel as stored may not be sent to, the message starts `nothing was sent:` and says why, and no attempt is made. A screen channel's test sends nothing over the network: it publishes `notify.screen_tested` and answers `{sent: true, attempts: 1}`. See Notifications, below |
+| `notify.channels.list` / `.save` / `.delete` / `.test` | `.list` → `[Channel & {refused: String?, locked: bool, held: n}]` by name; `refused` is why nothing is sent to the channel as it is stored (the words of `nothing was sent: <why>`), or why an open vault does not give its secret, or `null` — always `null` for a screen channel. `locked`: its URL or its password is in a locked vault, so nothing is sent to it until that is opened; never for a screen channel. `held` is how many notices would go out then. `.save {id?, name, kind, enabled?, min_severity?, email?, url?, password?, own_network?, screen?}` → `Channel`. `url` (the URL kinds) and `password` (e-mail) go to the vault and are never returned: absent leaves what is stored, `""` clears it. `min_severity` left out of a new channel is `info`, and `high` for a screen channel. `screen` is a screen channel's settings: absent or `null` keeps what is stored (the defaults for a new one), given it replaces what is stored whole, a field it leaves out taking its default; `builtin` is not a parameter. The kind changes only within a family — the URL kinds, e-mail, screen. A refusal is `invalid` with `details.field` naming the field it is about (`name`, `kind`, `url`, `own_network`, `host`, `from`, `to`, `starttls`, and for screen channels `password`, `email`, `screen`, `repeat_every_s`, `repeat_max`, `quiet`); nothing is written when a save is refused. `.delete {id}` → `{deleted: true}`; `forbidden` for the built-in screen channel. `.test {id}` → `{sent: true, attempts}`, or `unavailable` saying what happened in words; when the channel as stored may not be sent to, the message starts `nothing was sent:` and says why, and no attempt is made; `unauthorized` with `details.reason: "vault_locked"` at once, with no attempt, when the channel waits for the vault. A screen channel's test sends nothing over the network: it publishes `notify.screen_tested` and answers `{sent: true, attempts: 1}`. See Notifications, below |
 
 ```rust
 struct Alert { id, rule_id?, rule_name, device_id?, device?, instance?, severity: info|low|medium|high|critical,
@@ -570,7 +598,8 @@ interface utilisation > 90 % for 10 min, a QoS class dropping to congestion
 RTT > 5× the device's 24 h median for 5 min, configuration changed (info),
 service check down (high), certificate about to expire (low), service check
 cannot run (medium, after 10 min — long enough that saving a credential does
-not wake anybody).
+not wake anybody; not for a check that waits for a locked vault, which is one
+alert of its own, below).
 
 A `check_state` rule is keyed on (rule, device, **check name**), so two
 services failing on one device are two alerts, and a rule can name one check
@@ -726,6 +755,33 @@ never the record:
   alert that was never announced resolves silently.
 * `muted_by_maintenance` is a record of the last sighting, announcement or
   resolve, not a live answer; in between it can be out of date.
+
+**A notice for a channel behind a locked vault waits** (`held.rs`,
+collection `monitor_held`, one for each alert and channel, across restarts).
+Where a channel's URL or password cannot be read there is nothing to try
+three times and give up on: a firing notice goes out once, and an outage that
+began while the vault was locked would never have been announced to it. The
+alert counts as announced (`notified_at`, the `notification` of
+`alerts.changed`), since the channels without a secret and the desktop have
+it. Within a second of the vault's opening each channel is sent its own,
+the oldest first and one after another, and each is looked at again before
+it goes: a firing notice whose alert is over is dropped, and one that
+somebody has acknowledged since is not sent; one a window or a snooze has come
+over waits for that as well; `min_severity` and `enabled` are asked as they
+stand then. When an alert ends of which the channel was never told, because
+its notice still waited or was not sent for one of these reasons, its end is
+not sent either: that it is over would be the first the channel hears of it.
+So such a notice is kept, and not counted in `held`, for as long as the alert
+is open. The end of an alert the channel was told of waits like any other.
+
+**A vault that stays locked is one alert** (`monitor:vault_locked`, rule name
+"Vault", medium): "The vault is locked", with how many monitored devices are
+not read and how many channels send nothing. It is raised ten minutes after
+the locking was first seen, when something does wait for the vault, reaches
+the channels that need no secret, and ends when the vault is opened. Closed
+by hand it stays closed until the vault is locked anew. A device counts when
+something is read from it with a secret: a poll over SNMP, a login, or an SNMP
+check on a device that is only pinged. With monitoring switched off none does.
 
 **An alert about a lab device reaches no channel unless `notify_for_lab` is
 on** (default off). A lab is where things are broken on purpose. The alert
@@ -955,8 +1011,8 @@ learns of it from the first alert that was lost, `notify.channels.list`
 gives each channel `refused`: the same `<why>`, worked out for each answer
 from the channel as stored, or `null` — and the channel screen shows it. The
 same place says that a channel's secret cannot be read, in the vault's own
-words: after a restart with a master password, every channel that has one
-sends nothing until the password has been entered. The list itself answers
+words. Behind a locked vault that is no fault of the channel, and `locked`
+says it instead, with how many notices wait (`held`). The list itself answers
 all the same, because the screens take their sounds from it, and an alarm
 that needs no secret must not fall silent over a webhook that does.
 A save that succeeds drops a `last_error` that was such a refusal: it has
@@ -964,12 +1020,15 @@ just passed the rules the refusal named, and the stale words would tell the
 person to do what they have just done.
 
 Events (contract): `devices.state` (from the core), `monitor.polled
-{device_id, at, ok}`, `monitor.interfaces {device_id}` (interface table
+{device_id, at, ok}` (`ok: null` for a poll that says nothing about the
+device), `monitor.interfaces {device_id}` (interface table
 changed), `monitor.qos.updated {device_id}` (what `monitor.qos` answers for
 the device changed: a read replaced its rows, a read that failed took their
 rates away — once for a device that stays unreachable — or its rows were
 dropped because it can no longer be asked), `alerts.changed {alert, notification}`, `monitor.status_changed`
-(`what` is `rules`, `maintenance`, `channel` or `checks`), `checks.ran
+(`what` is `rules`, `maintenance`, `channel` or `checks`; with `channel_id`
+when a notice for that channel starts to wait for the vault or no longer
+does), `checks.ran
 {check_id, device_id, name, kind, at, status, previous, changed, code,
 rtt_ms}` after every service-check run, and `notify.screen_tested
 {channel_id, name}` when a screen channel is tested — every screen listening
@@ -1050,8 +1109,20 @@ announced and a lab alert staying quiet across both; an alert cleared and
 raised again being a new alert, announced again, whatever was done to the
 first (snoozed, acknowledged); a clear landing among an acknowledgement and
 a snooze of the same alert leaving it closed; what resolves for
-`alerts.clear` refusing a rule's alert by itself; the index map asked for
-only after `monitor.polled`;
+`alerts.clear` refusing a rule's alert by itself; with the vault locked, a
+device only SNMP can prove not called down, one that stops answering echoes
+called down all the same, one that was down staying down, one that had missed
+an answer not missing another, a check behind the
+lock raising nothing of its own, and all of them asked again within seconds of
+the opening although their interval is a day; a notice for a channel behind the
+lock sent once after it, not one that was over or taken on by then, and one a
+maintenance window has come over only after that; a test of such a channel
+saying so at once; a
+vault left locked being one alert that its opening ends, and none where nothing
+waits; a switch with a real console on a real port that is only ever logged in
+to staying up between its logins, also with an SNMP agent that never answers,
+being called down as soon after it falls silent as a pinged one, and being asked at once by somebody who presses "Poll
+now"; the index map asked for only after `monitor.polled`;
 `monitor.ifindex` against a fake agent (the agent's names as the interface
 table spells them, a nameless row and a row the poll did not read left
 out, no map for a device never read
@@ -1130,7 +1201,7 @@ screen channels reading every channel it knows after everything that writes
 one has run, and channels a later build wrote, of either sort, costing their
 own notices and never an alert, a raise for another channel or the count of
 what is open; the screens ringing, listed, saved and tested while the vault
-is locked, with every other channel saying what the vault keeps from it; a
+is locked, with every other channel saying whether it waits for the vault; a
 storm of alerts marking the channel while it is switched off,
 renamed and deleted, a hundred times over, undoing none of it; the summary
 right for 2,600 open alerts of which the oldest is the one critical; real

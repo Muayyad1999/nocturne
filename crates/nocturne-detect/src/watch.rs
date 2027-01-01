@@ -51,6 +51,7 @@ fn wanted(event: &Event) -> bool {
         "logs.config_changed"
         | "config.changed"
         | "connect.host_key_changed"
+        | "hostkeys.changed"
         | "changes.changed" => true,
         "logs.signal" => event.payload["kind"] == "reload",
         "audit.appended" => event.payload["source"]
@@ -156,9 +157,11 @@ async fn handle(app: &App, event: &Event) {
             conclude(app, UNPLANNED_RELOAD, checked).await;
         }
         "connect.host_key_changed" if runs(app, &settings, HOST_KEY_CHANGED) => {
-            let found = checks::host_key::check(app, payload, event.at);
+            let found = checks::host_key::check(app, payload, event.at).await;
             conclude(app, HOST_KEY_CHANGED, Ok(found)).await;
         }
+        // Whatever is switched on: what was raised before is over all the same.
+        "hostkeys.changed" => checks::host_key::decided(app, payload).await,
         "changes.changed" if runs(app, &settings, PROTECTED_CHANGE_OUTSIDE_WINDOW) => {
             let checked = checks::protected::check(app, &settings, payload, event.at).await;
             conclude(app, PROTECTED_CHANGE_OUTSIDE_WINDOW, checked).await;

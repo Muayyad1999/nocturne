@@ -11,6 +11,7 @@ pub mod data_dir;
 #[cfg(test)]
 mod editions;
 pub mod events;
+pub mod locked;
 pub mod logging;
 pub mod navigation;
 pub mod notify;
@@ -210,6 +211,9 @@ fn start(
     let _ = handle.notification().on_action(move |performed| {
         if notify::brings_the_window_forward(performed.action_id()) {
             bring_forward(&forward);
+            if locked::is_about_the_vault(performed.notification()) {
+                events::Windows::emit(&Windows(forward.clone()), &locked::ask());
+            }
         }
     });
     let looking = state.clone();
@@ -226,6 +230,7 @@ fn start(
                 .show();
         },
     ));
+    tauri::async_runtime::spawn(locked::watch(&state.app, product(handle), handle.clone()));
     let tray_handle = handle.clone();
     tauri::async_runtime::spawn(tray::follow(
         state.app.clone(),

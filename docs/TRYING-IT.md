@@ -192,7 +192,7 @@ columns. Nothing is written before you have seen what each row becomes. To see i
 on the map as well, **Topology → Links drawn by hand** draws it on the port of the
 managed switch it hangs on, and that port is what can be watched.
 
-Two things worth knowing before you do:
+Four things worth knowing before you do:
 
 * **It is read-only until you say otherwise.** Reads go through a policy that
   only sends a command the device's profile classifies as read-only —
@@ -205,12 +205,28 @@ Two things worth knowing before you do:
   health over SNMP** on the device and choose the login that holds its
   community or version 3 user (or make one there), and it polls every sixty
   seconds. For many devices at once: tick them in the list, **Edit…**.
+* **A master password is your choice** (**Settings → Security**). Without one,
+  whoever can read this computer's disk can read the stored passwords. With
+  one, Nocturne asks for it after every start, on whatever page is open, and
+  logs in to nothing until it has it. **Carry on without it** closes the
+  question and leaves a band at the top of every page that says what stands
+  still. Once it is entered, what has waited goes on by itself. There is no
+  way to recover a forgotten one. But a copy of `vault.key` from before you set
+  it still opens the vault without it, yours and anybody else's: after setting a
+  master password, delete such copies, the ones in backups of the data folder
+  too.
+* **A device that shows another SSH key than before is refused until you have
+  judged it.** That follows every replaced device, and it is also what
+  somebody between you and the device looks like. Nocturne asks, with both
+  keys and, where it knows one, the command that prints the right one on the
+  device itself. Enter changes nothing. What you have not decided waits under
+  **Settings → Security → Refused host keys**.
 
 ## Where your data is, and removing it
 
 Everything Nocturne knows — the inventory, the encrypted credentials, the key
-that decrypts them (`vault.key`, kept beside the database unless you set a
-master password), configuration backups and the log files — is in one
+that decrypts them (`vault.key`, beside the database; encrypted itself once you
+set a master password), configuration backups and the log files — is in one
 folder, shared by both editions and the server:
 
 | | Folder |

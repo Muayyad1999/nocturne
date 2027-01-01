@@ -3675,6 +3675,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hex",
  "indexmap 2.14.2",
+ "md-5",
  "nocturne-ai",
  "nocturne-drivers",
  "nocturne-snmp",
@@ -3907,6 +3908,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nocturne-identify"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hex",
+ "quick-xml 0.42.0",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.11.1",
+ "tempfile",
+]
+
+[[package]]
 name = "nocturne-insights"
 version = "0.1.0"
 dependencies = [
@@ -4023,6 +4039,7 @@ dependencies = [
  "nocturne-netprobe",
  "nocturne-netsim",
  "nocturne-snmp",
+ "nocturne-transport",
  "parking_lot",
  "pretty_assertions",
  "rcgen",

@@ -29,6 +29,7 @@ import type {
   EmailSettings,
   Severity,
 } from '@/api/types/monitor';
+import { openVaultGate } from '@/app/VaultGate';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { Checkbox } from '@/design/Checkbox';
@@ -53,6 +54,7 @@ import {
   channelSecret,
   SEVERITIES,
   severityLabel,
+  waitsForVault,
 } from './vocab';
 
 const EMPTY_EMAIL: EmailSettings = {
@@ -240,6 +242,14 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
           <p className={styles.error} role="status">
             Nothing is sent to this channel as it is saved: {channel.refused}.
           </p>
+        )}
+        {channel?.locked && !channel.refused && (
+          <div className={styles.waits} role="status">
+            <p className={styles.hint}>{waitsForVault(channel)}</p>
+            <Button size="sm" onClick={openVaultGate}>
+              Unlock the vault…
+            </Button>
+          </div>
         )}
         {save.error && refused === null && (
           <p className={styles.error} role="alert">

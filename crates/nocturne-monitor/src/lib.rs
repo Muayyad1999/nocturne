@@ -30,6 +30,7 @@ pub mod alerts;
 pub mod checks;
 pub mod clock;
 mod db;
+pub mod held;
 pub mod ifindex;
 pub mod interfaces;
 pub mod maintenance;
