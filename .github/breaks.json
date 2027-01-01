@@ -1,0 +1,198 @@
+[
+ {
+  "name": "a neighbour's unknown need goes unnamed",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "(None, None) => Some(\"its need is not known\"),",
+  "new": "(None, None) => None,",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "the directions of a neighbour's need swapped",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "(None, Some(_)) => Some(\"what its downlink needs is not known\"),",
+  "new": "(None, Some(_)) => Some(\"what its uplink needs is not known\"),",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a neighbour's unknown uplink need goes unnamed",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "(Some(_), None) => Some(\"what its uplink needs is not known\"),",
+  "new": "(Some(_), None) => None,",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a neighbour's need assumptions dropped altogether",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "assumed.extend(self.need_assumed.iter().map(|what| (*what).to_string()));",
+  "new": "",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a neighbour's assumptions named also out of reach",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "            if !other.reached_from(c) {\n                continue;\n            }\n",
+  "new": "            if !other.reached_from(c) {\n                assumed.extend(other.rests_on(c));\n                continue;\n            }\n",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "harm counted for staying where it is a gain",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "Ok((now - self.share_with(c)?).max(0.0))",
+  "new": "Ok((now - self.share_with(c)?).abs())",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "10 over ln 10 one unit up",
+  "file": "crates/nocturne-rf/src/level.rs",
+  "old": "const TEN_OVER_LN10: f64 = 4.342_944_819_032_518;",
+  "new": "const TEN_OVER_LN10: f64 = 4.342_944_819_032_519;",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a blind end's thermal noise forgotten beside an own radio",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "db(lin(signal - now_db + wider) + more)",
+  "new": "db(lin(signal - now_db) + more)",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "what a blind end's own radios add now is not taken off",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "let more = there - now;",
+  "new": "let more = there;",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "the quiet level of a counted noise ignores own radios",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "        quiet += own;\n",
+  "new": "        quiet += 0.0 * own;\n",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "leak steps meet instead of under",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": ".find(|step| gap_khz < i64::from(step.under_mhz) * 1000)",
+  "new": ".find(|step| gap_khz <= i64::from(step.under_mhz) * 1000)",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "off peak evidence passes where one bin was in the busy hours",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "BinState::Measured => in_busy_hours &= bin.measured_in_busy_hours,",
+  "new": "BinState::Measured => in_busy_hours |= bin.measured_in_busy_hours,",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a history of another channel breaks a tie",
+  "file": "crates/nocturne-rf/src/score/rank.rs",
+  "old": ".any(|done| done.span() == c.span());",
+  "new": ".any(|done| done.span().overlaps(&c.span()));",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "scan cannot tell names the channel itself",
+  "file": "crates/nocturne-rf/src/score/rank.rs",
+  "old": ".filter(|(m, _)| *m != n)",
+  "new": ".filter(|(m, _)| *m >= n)",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a power mode nobody read is one that lowers",
+  "file": "crates/nocturne-rf/src/score/rules.rs",
+  "old": "Some(true) => continue,\n",
+  "new": "Some(true) | None => continue,\n",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "the slave walks what it says it does not",
+  "file": "crates/nocturne-rf/src/score/rules.rs",
+  "old": "(Some(true), _) | (None, true) => {}",
+  "new": "(Some(true), _) | (_, true) => {}",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "rule 7 forgives a drop at a blind end",
+  "file": "crates/nocturne-rf/src/score/rules.rs",
+  "old": "let lives_with_it = now.is_some_and(|now| meets(snr, now));",
+  "new": "let lives_with_it = now.is_some();",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "the unseen end's rule 8 forgets the master",
+  "file": "crates/nocturne-rf/src/score/rules.rs",
+  "old": "        (End::Master, &link.slave.radio),\n    ] {\n        if link.end(unseen)",
+  "new": "    ] {\n        if link.end(unseen)",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "the ratio is not asked",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "            && at_least(draft.scored.a, policy.min_ratio * base)\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "row 5 takes any best",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "verdict.qualified && verdict.best == Some(best_channel)",
+  "new": "verdict.qualified",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "row 6 asks one end",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "if master_passive < policy.coverage_days || slave_passive < policy.coverage_days {",
+  "new": "if master_passive < policy.coverage_days && slave_passive < policy.coverage_days {",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a trial only for rows 2",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "*row == 2 || *row == 3",
+  "new": "*row == 2",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "the share of the airtime is not bounded below",
+  "file": "crates/nocturne-rf/src/need.rs",
+  "old": "const SHARE_BOUNDS: (f64, f64) = (0.1, 0.9);",
+  "new": "const SHARE_BOUNDS: (f64, f64) = (0.0, 0.9);",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a sample without a direction counts as nothing",
+  "file": "crates/nocturne-rf/src/need.rs",
+  "old": "let up = sample.up_bps.filter(|x| x.is_finite() && *x >= 0.0)?;",
+  "new": "let up = sample.up_bps.filter(|x| x.is_finite() && *x >= 0.0).unwrap_or(0.0);",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a stop of the walk covers 40 MHz",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "for k in Channel::new(control, CONTROL_WIDTH_MHZ, 0).span().bins() {",
+  "new": "for k in Channel::new(control, 2 * CONTROL_WIDTH_MHZ, 0).span().bins() {",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "the working channel's floor is taken whole",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "(f64::from(floor) - db(bins as f64), false)",
+  "new": "(f64::from(floor), false)",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "rows that touch are spanned",
+  "file": "crates/nocturne-rf/src/channel.rs",
+  "old": "&& self.lo_khz < other.hi_khz\n",
+  "new": "&& self.lo_khz <= other.hi_khz\n",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a length known on one side is forgotten",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "matches!((self.scan_list_len, now), (Some(then), Some(now)) if then != now)",
+  "new": "self.scan_list_len != now",
+  "test": "cargo test -p nocturne-rf"
+ }
+]
