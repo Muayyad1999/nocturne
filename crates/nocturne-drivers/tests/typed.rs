@@ -396,6 +396,54 @@ async fn any_line_is_run_exactly_as_it_was_read_or_the_console_receives_nothing(
 }
 
 #[test]
+fn an_everyday_long_line_is_taken_where_people_type_one() {
+    let (registry, _) = Registry::builtin();
+    // An RSA key of 4096 bits as `ssh-keygen` writes it.
+    let key = format!(
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQ{}==",
+        "C7".repeat(346)
+    );
+    let script = format!(
+        "/system script add name=night source=\"{}\"",
+        ":log info night; ".repeat(120)
+    );
+    let extended = format!(
+        "ip access-list extended A\n permit tcp host 192.0.2.1 any {}",
+        "x".repeat(180)
+    );
+    for (profile, line) in [
+        (
+            "cisco_ios",
+            extended.split('\n').nth(1).unwrap().to_string(),
+        ),
+        ("cisco_xr", format!("description {}", "x".repeat(900))),
+        ("cisco_nxos", format!("username ops sshkey {key}")),
+        ("arista_eos", format!("username ops ssh-key {key}")),
+        (
+            "juniper_junos",
+            format!("set system login user ops authentication ssh-rsa \"{key}\""),
+        ),
+        ("mikrotik_routeros", script),
+        ("linux", format!("echo {}", "x".repeat(3000))),
+        (
+            "hp_procurve",
+            format!("snmp-server contact \"{}\"", "x".repeat(200)),
+        ),
+    ] {
+        let platform = registry.get(profile).unwrap();
+        platform
+            .keys_for(&line, true)
+            .unwrap_or_else(|problem| panic!("{profile}: {problem}"));
+        // And whoever knows better is told where to say so.
+        let refused = platform.keys_for(&"x".repeat(5000), true).unwrap_err();
+        assert!(
+            refused.to_string().contains("`cli.typing.longest_line`"),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
 fn every_command_that_ships_can_be_typed_on_the_platform_it_is_for() {
     let (registry, errors) = Registry::builtin();
     // A profile with a command of its own that cannot be typed is a problem

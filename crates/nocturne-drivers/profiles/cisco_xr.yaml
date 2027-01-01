@@ -67,6 +67,10 @@ cli:
   # `?` in it is refused.
   typing:
     help_as: null
+    # ASR 9000 Getting Started Guide, "Multipipe Support"
+    # (https://www.manualslib.com/manual/27893/Cisco-Asr-9000.html?page=113):
+    # "the limit of characters that can be typed on the single line (1024)".
+    longest_line: 1024
     # System Management Command Reference, "Terminal Services Commands"
     # (https://www.cisco.com/en/US/docs/ios_xr_sw/iosxr_r3.7/system_management/command/reference/yr37term.html):
     # "banner motd delimiter message delimiter", and the same for the others.

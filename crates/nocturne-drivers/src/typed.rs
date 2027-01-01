@@ -49,6 +49,10 @@ pub struct Typing {
     /// double quotation marks. Without it a line with the help key in it is
     /// refused.
     pub help_as: Option<String>,
+    /// Between double quotation marks the console reads a backslash and two
+    /// hexadecimal digits as one byte, so a letter it does not take can be
+    /// written as its bytes (`\D9\85`), which are plain letters to type.
+    pub byte_escapes: bool,
     /// The longest line the console takes; what is typed beyond it is lost.
     pub longest_line: usize,
     /// The kinds of `banner` (`motd`, `login`) whose text this console reads
@@ -64,6 +68,7 @@ impl Default for Typing {
             characters: Characters::Ascii,
             help_key: Some('?'),
             help_as: None,
+            byte_escapes: false,
             longest_line: 253,
             banners: Vec::new(),
         }
@@ -119,6 +124,9 @@ pub struct Untypable {
     /// What the line is about, as far as its words say ("the description").
     #[serde(skip)]
     about: &'static str,
+    /// The way out as a sentence, where it takes more than another character.
+    #[serde(skip)]
+    way: Option<String>,
 }
 
 impl std::fmt::Display for Untypable {
@@ -163,7 +171,7 @@ impl Untypable {
             Reason::Long => {
                 let (length, limit) = self.length.unwrap_or_default();
                 format!(
-                    "This line is {length} letters long and {on} takes {limit}: the rest would be lost. Make it shorter."
+                    "This line is {length} letters long and {on} takes {limit}: the rest would be lost. Make it shorter, or raise `cli.typing.longest_line` in its device type if you know that it takes more."
                 )
             }
             Reason::Banner if self.instead.is_some() => format!(
@@ -182,6 +190,7 @@ impl Untypable {
                 };
                 let what = capital(&what);
                 let way = match self.instead.as_deref() {
+                    _ if self.way.is_some() => self.way.clone().unwrap_or_default(),
                     Some(" ") => "Write an ordinary blank instead.".to_string(),
                     Some(instead) => format!("Write `{instead}` instead."),
                     None => format!("Write {} in Latin letters.", self.about),
@@ -319,6 +328,30 @@ impl Typing {
         self.keys(text, banners).map(|_| ())
     }
 
+    /// `line` with every letter that cannot be typed written the way the
+    /// refusal of it says, if that makes a line that can be.
+    pub fn written(&self, line: &str) -> Option<String> {
+        // Nothing gets shorter by it, and a long line is looked at again for
+        // every letter in it.
+        if line.chars().count() > self.longest_line {
+            return None;
+        }
+        let mut line = line.to_string();
+        for _ in 0..self.longest_line {
+            let problem = match self.keys(&line, false) {
+                Ok(_) => return Some(line),
+                Err(problem) => problem,
+            };
+            let instead = problem.instead.as_deref()?;
+            if problem.reason != Reason::Letter {
+                return None;
+            }
+            let (at, ch) = line.char_indices().nth(problem.letter - 1)?;
+            line.replace_range(at..at + ch.len_utf8(), instead);
+        }
+        None
+    }
+
     fn row(&self, row_text: &str, row: Option<usize>) -> Result<String, Box<Untypable>> {
         let mut out = String::with_capacity(row_text.len() + 2);
         let mut quoted = false;
@@ -340,8 +373,12 @@ impl Typing {
                 }));
             }
             if self.characters == Characters::Ascii && !ch.is_ascii() {
-                let effect = seven_bits(ch);
-                return Err(Box::new(letter_problem(ch, letter, row, row_text, effect)));
+                let problem = letter_problem(ch, letter, row, row_text, seven_bits(ch));
+                return Err(Box::new(if self.byte_escapes {
+                    as_bytes(problem, ch, quoted)
+                } else {
+                    problem
+                }));
             }
             if is_odd_blank(ch) {
                 return Err(Box::new(letter_problem(
@@ -640,6 +677,7 @@ fn key(ch: char, letter: usize, row: Option<usize>) -> Untypable {
         instead: (ch == '\t').then(|| " ".to_string()),
         length: None,
         about: "it",
+        way: None,
     }
 }
 
@@ -660,6 +698,43 @@ fn letter_problem(
         instead: ordinary(ch).map(str::to_string),
         length: None,
         about: about(text, letter),
+        way: None,
+    }
+}
+
+/// A letter that is not taken, on a console that takes its bytes as escapes
+/// between quotation marks: a letter is worth keeping, a curly quotation mark
+/// out of a document is still better written as the ordinary one.
+fn as_bytes(problem: Untypable, ch: char, quoted: bool) -> Untypable {
+    if problem.instead.is_some() && !ch.is_alphabetic() {
+        let instead = problem.instead.map(|plain| match plain.as_str() {
+            // An ordinary one would end the value it stands in.
+            "\"" if quoted => "\\\"".to_string(),
+            _ => plain,
+        });
+        return Untypable { instead, ..problem };
+    }
+    let bytes: String = ch
+        .encode_utf8(&mut [0; 4])
+        .bytes()
+        .map(|byte| format!("\\{byte:02X}"))
+        .collect();
+    if quoted {
+        Untypable {
+            way: Some(format!(
+                "Write `{bytes}` instead, which it reads as this letter."
+            )),
+            instead: Some(bytes),
+            ..problem
+        }
+    } else {
+        Untypable {
+            way: Some(format!(
+                "Put the value between double quotation marks and write `{bytes}` there, which it reads as this letter."
+            )),
+            instead: None,
+            ..problem
+        }
     }
 }
 
@@ -819,6 +894,7 @@ mod tests {
     fn routeros() -> Typing {
         Typing {
             help_as: Some(r"\3F".into()),
+            byte_escapes: true,
             ..Typing::default()
         }
     }
@@ -900,6 +976,52 @@ mod tests {
             refused(&ios(), "\u{6f}\u{f4}")
                 .sentence("`SW1`")
                 .contains("may make other letters of it. Write `o` instead.")
+        );
+    }
+
+    #[test]
+    fn where_a_console_reads_bytes_a_letter_is_offered_as_its_bytes() {
+        let typing = routeros();
+        let meem = refused(&typing, "/ip address set 0 comment=\"\u{645}\"");
+        assert_eq!(meem.instead.as_deref(), Some(r"\D9\85"));
+        assert!(
+            meem.sentence("`R1`")
+                .ends_with(r"Write `\D9\85` instead, which it reads as this letter."),
+            "{meem}"
+        );
+        // Without quotation marks a backslash is none of it.
+        let bare = refused(&typing, "set comment=\u{645}");
+        assert_eq!(bare.instead, None);
+        assert!(
+            bare.to_string()
+                .contains(r"Put the value between double quotation marks and write `\D9\85` there"),
+            "{bare}"
+        );
+        // The whole line at once. What a document puts in becomes ordinary,
+        // and does not end the value.
+        assert_eq!(
+            typing
+                .written("set comment=\"مكتب \u{201c}caf\u{e9}\u{201d} \u{663}\"")
+                .as_deref(),
+            Some(r#"set comment="\D9\85\D9\83\D8\AA\D8\A8 \"caf\C3\A9\" 3""#)
+        );
+        assert_eq!(
+            ios()
+                .written("description Ali\u{2019}s caf\u{e9}")
+                .as_deref(),
+            Some("description Ali's cafe")
+        );
+        // No answer rather than one that cannot be typed, or a wrong one.
+        for line in [
+            "description مكتب",
+            "description caf\u{e9}\u{15}",
+            &"\u{e9}".repeat(254),
+        ] {
+            assert_eq!(ios().written(line), None, "{line}");
+        }
+        assert_eq!(
+            typing.written(&format!("\"{}\"", "\u{645}".repeat(50))),
+            None
         );
     }
 

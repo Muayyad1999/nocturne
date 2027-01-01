@@ -90,8 +90,16 @@ cli:
     # `\?` of version 6 is no longer on the list. Strings only, so a `?`
     # outside quotation marks is refused.
     help_as: '\3F'
-    # Nothing was found about the longest line: the strict default stands.
-    longest_line: 253
+    # The same table. Each of `\D9\85` is one byte, and the two are the letter
+    # `م` to whoever reads the value as UTF-8 (WinBox 4 does): "the UTF-8
+    # must provided via CLI using the raw UTF-8 escaped into RouterOS string"
+    # (a user's account, https://forum.mikrotik.com/t/utf-8-representation-problem/175026).
+    byte_escapes: true
+    # The longest line is not known: the manual gives none. `/export` writes
+    # whole scripts on one line and `/import` reads them, and the manual's
+    # only figure is for its script editor ("limited to 30 thousand
+    # characters"), so this is a cautious one that lets everyday lines through.
+    longest_line: 4096
   # [admin@MikroTik] >            [admin@Core Router 1] /ip address>
   # [admin@MikroTik] <SAFE> >     [user@rb3011] /interface bridge port>
   # The identity may hold spaces and most punctuation; `[`, `]` and `@` are

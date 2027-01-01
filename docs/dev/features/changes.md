@@ -316,6 +316,7 @@ take it for the Enter key. Write the description in Latin letters. The line:
 | `effect` | What the console does with it. |
 | `instead` | The ordinary character to write, where there is one (`'` for `’`, a blank for a no-break space, `3` for `٣`). For `help`, and for a `banner` of a kind the device type does not name, a sentence. |
 | `length` | `[is, may be]` for `long`. |
+| `instead_line` | The whole line as it can be typed, every such letter replaced (`description Ali's cafe`; on RouterOS a letter between quotation marks becomes its bytes, `\D9\85`). Absent when there is none, and when a secret stands in the line. The message says it too when there is more than one letter. |
 | `line` | The line with its secrets hidden and its keys shown (`description x^Udo erase startup-config`). |
 
 A letter inside a secret value is not told: then only `reason`, `index` and

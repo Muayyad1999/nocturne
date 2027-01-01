@@ -44,9 +44,12 @@ detect:
   priority: 60
 
 cli:
-  # Letters and length as in `_cli_ios_like`: nothing about either was found
-  # in Cisco's NX-OS guides, so the strict reading stands.
+  # Letters as in `_cli_ios_like`: nothing was found in Cisco's NX-OS guides,
+  # so the strict reading stands.
   typing:
+    # Not known either, but an SSH public key is typed on one line (`username …
+    # sshkey ssh-rsa …`), up to 800 letters, so it is more than IOS's.
+    longest_line: 1024
     # Ctrl+V in front of it, as on IOS: "Prepend a 'ctrl-v' key combination
     # before each \"?\" character" (the makers' advice for passwords on MDS
     # switches with NX-OS, passed on by Dell as knowledge base article

@@ -290,6 +290,13 @@ every command through one function (`send_line`), and that function asks
   person: what it is and where, what the console would make of it, and the way
   out. It never quotes the line, which may hold a secret.
 
+`cli.typing.byte_escapes` is for a console whose quoted strings take a byte as
+`\D9`: a letter it does not take is refused all the same, and offered as its
+bytes (`instead`), which somebody then approves as they are typed and as the
+device will show them. `Typing::written(line)` is the whole line with every
+such letter written the way its refusal says, where that makes a line that can
+be typed.
+
 `configure` asks about **every** line before it enters configuration mode, so
 a refusal (`DriverError::Untypable {index, problem}`; `AppError` code
 `invalid`, the fields above as `details`) means that nothing was sent. A line

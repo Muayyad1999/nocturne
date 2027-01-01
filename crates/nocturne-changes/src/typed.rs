@@ -40,7 +40,14 @@ pub fn accept(app: &App, intent: &mut Intent, device: &Device) -> AppResult<()> 
             for (index, line) in config.split('\n').enumerate() {
                 let line = line.trim_matches(' ');
                 if let Some(problem) = typed::key_press(line) {
-                    return Err(refusal(&problem, line, Some(index), &device.name, &hide));
+                    return Err(refusal(
+                        &problem,
+                        line,
+                        Some(index),
+                        None,
+                        &device.name,
+                        &hide,
+                    ));
                 }
             }
             Ok(())
@@ -115,7 +122,7 @@ pub fn check_lines(
     for (index, line) in lines.iter().enumerate() {
         let line = line.trim_matches([' ', '\t']);
         if let Some(problem) = typed::key_press(line) {
-            return Err(refusal(&problem, line, Some(index), device, hide));
+            return Err(refusal(&problem, line, Some(index), None, device, hide));
         }
     }
     let Some(platform) = platform else {
@@ -135,6 +142,7 @@ pub fn check_lines(
                 &problem,
                 line,
                 Some(command.index + row),
+                Some(platform),
                 device,
                 hide,
             ));
@@ -152,7 +160,14 @@ pub fn check_commands(
 ) -> AppResult<()> {
     for command in commands {
         if let Err(problem) = platform.keys_for(command, true) {
-            return Err(refusal(&problem, command, None, device, hide));
+            return Err(refusal(
+                &problem,
+                command,
+                None,
+                Some(platform),
+                device,
+                hide,
+            ));
         }
     }
     Ok(())
@@ -282,7 +297,7 @@ pub fn check_stored(app: &App, change: &Change) -> AppResult<()> {
         ] {
             for line in lines {
                 if let Err(problem) = platform.keys_for(line, true) {
-                    let told = refusal(&problem, line, None, &device, &hide);
+                    let told = refusal(&problem, line, None, None, &device, &hide);
                     return Err(AppError::conflict(format!(
                         "Plan `{}` again: a line it {what} cannot be typed. {}",
                         change.title, told.message
@@ -319,10 +334,16 @@ fn refusal(
     problem: &Untypable,
     line: &str,
     index: Option<usize>,
+    platform: Option<&Platform>,
     device: &str,
     hide: &Hider,
 ) -> AppError {
     let on = format!("`{device}`");
+    // The whole line as it could be typed, unless there is a secret in it.
+    let written = platform
+        .filter(|_| problem.reason == Reason::Letter && hide.line(line) == line)
+        .and_then(|platform| platform.profile.cli.typing.written(line));
+    let strange = line.chars().filter(|ch| !ch.is_ascii()).count();
     let (line, told) = shown(line, problem, hide);
     // A key press is no part of a value anybody chose, and whoever reads this
     // has to learn that one is there.
@@ -349,6 +370,59 @@ fn refusal(
             fields.insert("index".into(), index.into());
         }
         fields.insert("line".into(), line.clone().into());
+        if let Some(written) = &written {
+            fields.insert("instead_line".into(), written.clone().into());
+        }
     }
-    AppError::invalid(format!("{sentence} {origin}: `{line}`.")).with_details(details)
+    // One letter is named already; of more, nobody should be told one by one.
+    let whole = written
+        .filter(|_| strange > 1)
+        .map(|written| format!(" All of it can be typed as `{written}`."))
+        .unwrap_or_default();
+    AppError::invalid(format!("{sentence}{whole} {origin}: `{line}`.")).with_details(details)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_section_that_cannot_be_opened_takes_what_belongs_in_it_along() {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        let platform = registry.get("cisco_ios").unwrap();
+        let hide = Hider::for_patterns(&[]);
+        // What nobody can open is left out with its lines, which would be
+        // typed into the section before it. What stands beside it is kept.
+        let now = "ntp server 192.0.2.9\n";
+        let before = "\
+class-map match-any caf\u{e9}
+ match dscp ef
+class-map match-any VOICE
+ match dscp ef
+policy-map WAN
+ class caf\u{e9}
+  bandwidth percent 10
+ class VOICE
+  priority percent 20
+interface GigabitEthernet0/2
+ description till 4
+ntp server 192.0.2.1
+";
+        let commands = hier::remediate(now, before, Syntax::Ios).commands;
+        let (kept, lost) = way_back(commands.clone(), &platform, &hide);
+        let without = before
+            .replace("class-map match-any caf\u{e9}\n match dscp ef\n", "")
+            .replace(" class caf\u{e9}\n  bandwidth percent 10\n", "");
+        assert_eq!(
+            kept,
+            hier::remediate(now, &without, Syntax::Ios).commands,
+            "of {commands:#?}"
+        );
+        assert_eq!(lost.len(), 2, "{lost:?}");
+        assert!(
+            lost[0].starts_with("`class-map match-any caf\u{e9}`")
+                && lost[1].starts_with("`policy-map WAN / class caf\u{e9}`"),
+            "{lost:?}"
+        );
+    }
 }

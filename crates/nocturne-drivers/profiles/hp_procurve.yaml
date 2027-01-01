@@ -77,7 +77,8 @@ cli:
   # none that makes the next key a letter, so a line with `?` in it is
   # refused. It allows names and passwords "up to 16 printable ASCII
   # characters" and says nothing of other letters or of the longest line: the
-  # strict reading stands for both.
+  # strict reading stands for both. (SSH keys are copied to it as a file, and
+  # no command in the guide is near that long.)
   typing:
     characters: ascii
     help_key: '?'

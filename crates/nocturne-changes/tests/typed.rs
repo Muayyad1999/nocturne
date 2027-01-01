@@ -216,7 +216,26 @@ async fn a_letter_the_switch_would_take_for_enter_is_refused_with_the_way_out() 
         "{}",
         refused.message
     );
-    assert_eq!(refused.details.unwrap()["instead"], "'");
+    let details = refused.details.unwrap();
+    assert_eq!(details["instead"], "'");
+    // The whole line as it can be typed, for a person with more than one.
+    assert_eq!(details["instead_line"], "description Ali's desk");
+    let refused = create(
+        &lab,
+        &[
+            "interface GigabitEthernet0/2",
+            "description Ali\u{2019}s caf\u{e9}",
+        ],
+    )
+    .await
+    .expect_err("a refusal");
+    assert!(
+        refused
+            .message
+            .contains("All of it can be typed as `description Ali's cafe`."),
+        "{}",
+        refused.message
+    );
     // A comment is never sent.
     create(
         &lab,
@@ -245,7 +264,7 @@ async fn a_letter_in_a_secret_is_refused_without_telling_it() {
         said.contains("The secret value in this line") && said.contains("`SW1`"),
         "{said}"
     );
-    for part in ["Hunt", "r2-is", "\u{e9}", "E9", "letter\":"] {
+    for part in ["Hunt", "r2-is", "\u{e9}", "E9", "letter\":", "instead"] {
         assert!(!said.contains(part), "{part}: {said}");
     }
 }
@@ -511,4 +530,54 @@ async fn a_banner_over_several_lines_is_one_command_and_its_text_is_kept() {
         "{}",
         refused.message
     );
+}
+
+#[tokio::test]
+async fn a_configuration_saved_on_windows_has_no_enter_key_in_its_lines() {
+    let lab = lab(&["SW1"]).await;
+    for intent in [
+        json!({"type": "intended", "config": "interface GigabitEthernet0/2\r\n\tdescription till 4\r\n"}),
+        json!({"type": "lines", "lines": ["interface GigabitEthernet0/2\r\n", "description till 4\r"]}),
+    ] {
+        let change = planned(&lab.app, &lab.id("SW1"), intent, json!({})).await;
+        assert_eq!(
+            commands(&change)[..2],
+            ["interface GigabitEthernet0/2", "description till 4"]
+        );
+    }
+    // One in the middle of a line is the Enter key.
+    let refused = lab
+        .app
+        .rpc(
+            "changes.preview",
+            json!({
+                "device_id": lab.id("SW1"),
+                "intent": {"type": "intended", "config": "hostname x\rreload\n"},
+            }),
+        )
+        .await
+        .expect_err("a refusal");
+    assert!(
+        refused.message.contains("`^M` (letter 11)"),
+        "{}",
+        refused.message
+    );
+}
+
+#[tokio::test]
+async fn of_a_device_of_unknown_type_only_a_key_press_is_refused_before_it_is_read() {
+    let lab = lab(&["SW1"]).await;
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": lab.id("SW1"), "profile": "generic"}),
+        )
+        .await
+        .expect("a device nobody has told the type of");
+    // Its console may well take this; what it is will be known at planning.
+    create(&lab, &["interface GigabitEthernet0/2", "description who?"])
+        .await
+        .expect("a change");
+    let refused = create(&lab, &HIDDEN).await.expect_err("a refusal");
+    assert!(refused.message.contains("`^U`"), "{}", refused.message);
 }
