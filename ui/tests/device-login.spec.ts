@@ -363,7 +363,7 @@ test('a community that was changed on the switch is met with silence, and the pa
   poe.setCommunity('somebody-changed-it');
   await page.getByRole('button', { name: 'Test', exact: true }).click();
   await expect(answer).toContainText('SNMP does not answer', { timeout: 60_000 });
-  await expect(answer).toContainText('which community may read?');
+  await expect(answer).toContainText('which community or user may read?');
   // Whether the switch is there at all is the next question. Whether this
   // machine may send a ping is not for a test to decide, so either answer is
   // one, as long as the two are not mixed up.
