@@ -20,6 +20,7 @@ import type {
   DeviceInput,
   DeviceRow,
 } from '@/api/types/core';
+import { ConfirmHost } from '@/design/Dialog';
 import { useVaultGate } from '@/app/VaultGate/gate';
 import { DeviceDrawer, type DeviceDrawerProps } from './DeviceDrawer';
 import { COMMUNITY, deviceRow, login } from './fixtures';
@@ -66,6 +67,7 @@ async function show(props: Partial<DeviceDrawerProps> = {}): Promise<void> {
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
           <DeviceDrawer open device={null} devices={[]} onClose={onClose} {...props} />
+          <ConfirmHost />
         </MemoryRouter>
       </QueryClientProvider>,
     ),
@@ -213,6 +215,7 @@ describe('a device that is only monitored', () => {
     logins = [login('Campus', COMMUNITY)];
     await show();
     await type('Connection', 'none');
+    await type('Address', '10.0.4.2');
     await flip(SNMP);
     await press('New SNMP login…');
     await type('Name', 'Annex', group('New SNMP login'));
@@ -249,6 +252,7 @@ describe('a device that is only monitored', () => {
     await show();
     expect(document.body.textContent).toContain('connects to it as soon as it is saved');
     await type('Connection', 'none');
+    await type('Address', '10.0.4.2');
     expect(document.body.textContent).toContain('never logs in to it');
     // Nobody is promised a watch that nothing is switched on for.
     await flip('Reachability by ping');
@@ -419,6 +423,106 @@ describe('an open form', () => {
       credential_id: '',
       monitor: { snmp: true, snmp_credential_id: 'campus' },
     });
+  });
+
+  it('asks whether a login stays that was made for a device which is then not added', async () => {
+    answers['credentials.delete'] = ({ id }) => {
+      logins = logins.filter((kept) => kept.id !== id);
+      return null;
+    };
+    await show();
+    await type('Address', '10.0.4.2');
+    await flip(SNMP);
+    await type('Community', 'campusread');
+    await press('Save this login');
+    await press('Cancel');
+    expect(onClose, 'the question comes first').not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('Keep the login “SNMP”?');
+    await press('Take out of the vault');
+    expect(sent('credentials.delete')).toEqual([{ id: 'snmp' }]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the login in the vault when that is the answer, and the one for the command line as well', async () => {
+    await show();
+    await press('New credential');
+    await type('Name', 'Campus', nameless());
+    await type('Password', 'secret');
+    await press('Save credential');
+    await press('Cancel');
+    expect(document.body.textContent).toContain('Keep the login “Campus”?');
+    await press('Keep it');
+    expect(sent('credentials.delete')).toEqual([]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks nothing about a login that a device uses, or that was there before', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    await show();
+    await press('Cancel');
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    await type('Address', '10.0.4.2');
+    await type('Connection', 'none');
+    await flip(SNMP);
+    await press('New SNMP login…');
+    await type('Community', 'campusread');
+    await press('Save this login');
+    await press('Add device');
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).not.toContain('Keep the login');
+  });
+
+  it('asks nothing about a login that another device took meanwhile', async () => {
+    await show();
+    await type('Address', '10.0.4.2');
+    await flip(SNMP);
+    await type('Community', 'campusread');
+    await press('Save this login');
+    await show({ devices: [deviceRow({ monitor: { enabled: true, icmp: true, snmp: true, snmp_credential_id: 'snmp', interval_s: 60 } })] });
+    await press('Cancel');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('of a switch without management needs a name and no address, and promises no watch', async () => {
+    await show();
+    await type('Connection', 'none');
+    expect(document.body.textContent).toContain('it is on the list, and not watched');
+    expect(field('Monitor this device').checked).toBe(false);
+    expect(field('Monitor this device').disabled).toBe(true);
+    await press('Add device');
+    expect(said(field('Name'))).toContain('Give it a name');
+    expect(said(field('Address'))).not.toContain('Type the address');
+    expect(sent('devices.create')).toEqual([]);
+
+    await type('Name', 'ATTIC-B');
+    expect(document.body.textContent).toContain('It has no address, so there is nobody to ask.');
+    await press('Add device');
+    expect(sent('devices.create')[0]).toMatchObject({ name: 'ATTIC-B', address: '', transport: 'none' });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('still needs an address where somebody logs in', async () => {
+    await show();
+    await type('Name', 'core-1');
+    await press('Add device');
+    expect(said(field('Address'))).toContain('Type the address');
+    expect(sent('devices.create')).toEqual([]);
+  });
+
+  it('offers to watch a device that is given an address, which nobody could before', async () => {
+    const device = deviceRow({
+      name: 'ATTIC-B',
+      address: '',
+      transport: 'none',
+      monitor: { enabled: false, icmp: true, snmp: false, interval_s: 60 },
+    });
+    await show({ device, devices: [device], at: 'monitoring' });
+    expect(document.activeElement, 'it starts with somewhere to ask').toBe(field('Address'));
+    await type('Address', '10.0.4.9');
+    await press('Watch it from now on');
+    await press('Save changes');
+    expect(sent('devices.update')[0]).toMatchObject({ address: '10.0.4.9', monitor: { enabled: true } });
   });
 
   it('can have its vault unlocked without being left, which would lose what was typed in it', async () => {

@@ -154,6 +154,16 @@ it('says that simulated devices keep how they are monitored', async () => {
   ]);
 });
 
+it('says which devices stay unwatched because they have no address', async () => {
+  devices = [watched('annex-1'), watched('annex-2', { address: '' })];
+  await show();
+  expect(text()).not.toContain('has no address');
+  await flip('Monitoring');
+  expect(text()).toContain('annex-2 has no address, so there is nobody to ask: it stays unwatched.');
+  await flip('SNMP');
+  expect(text(), 'nor does it lack a login').not.toMatch(/annex-2[^.]*Choose an SNMP login/);
+});
+
 it('keeps what was ticked when the engine refuses, and closes the box alone on Escape', async () => {
   change = () => {
     throw new RpcError('invalid', 'annex-2: the port has to be from 1 to 65535');

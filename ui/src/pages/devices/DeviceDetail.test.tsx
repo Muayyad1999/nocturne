@@ -45,7 +45,7 @@ let queryClient: QueryClient;
 let root: Root;
 let host: HTMLElement;
 
-async function show(device: DeviceRow): Promise<void> {
+async function show(device: DeviceRow, search = ''): Promise<void> {
   const answers: Record<string, unknown> = {
     'app.methods': ['devices.test', 'probe.ping'],
     'devices.get': device,
@@ -68,7 +68,7 @@ async function show(device: DeviceRow): Promise<void> {
   act(() =>
     root.render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[`/devices/${device.id}`]}>
+        <MemoryRouter initialEntries={[`/devices/${device.id}${search}`]}>
           <DeviceDetail id={device.id} />
         </MemoryRouter>
       </QueryClientProvider>,
@@ -113,6 +113,26 @@ it('has nothing to press for a device with nothing switched on', async () => {
   );
   expect(button('Test').disabled).toBe(true);
   expect(button('Test').title).toContain('Nothing is switched on');
+});
+
+it('says of a device without an address that there is nobody to ask', async () => {
+  await show(
+    deviceRow({
+      address: '',
+      transport: 'none',
+      monitor: { enabled: false, icmp: true, snmp: true, interval_s: 60 },
+    }),
+  );
+  expect(button('Test').disabled).toBe(true);
+  expect(button('Test').title).toContain('no address');
+  expect(document.body.textContent).toContain('None: it has no address to ask');
+});
+
+it('opens the form its address asks for, and takes that out of the address when it is closed', async () => {
+  await show(deviceRow({ name: 'sw-9' }), '?edit=monitoring');
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Edit sw-9');
+  await press('Close');
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
 it('takes over the name and the type a device answered with, one at a time', async () => {
