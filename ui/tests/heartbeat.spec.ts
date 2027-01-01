@@ -202,8 +202,8 @@ test('a change whose answer never comes is not called undone, and nobody is told
   // Now everything breaks, and nobody listens any more: the browser's second try fails, too.
   await relay.stop();
 
-  await expect(page.getByText(/may have been done or not/).first()).toBeVisible();
-  await expect(page.getByText(/not reachable/)).toHaveCount(0);
+  await expect(drawer.getByText(/may have been done or not/)).toBeVisible();
+  await expect(drawer.getByText(/not reachable/)).toHaveCount(0);
   await expect(offline(page)).toBeVisible();
   expect((await names()).filter((name) => name === 'done-unseen')).toHaveLength(1);
 });
