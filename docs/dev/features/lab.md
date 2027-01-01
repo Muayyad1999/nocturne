@@ -61,10 +61,12 @@ clock; this crate gives it a life: real-time ticking, consoles as
 * **Stopping a lab that is being started** (`starting: true` in `labs.get` and
   `labs.list`) ends the start: what it had loaded is thrown away, and it, and
   every other start of the lab that waited for it, answers `cancelled`, "the
-  lab `X` was stopped while it was being started". A start nobody waits for
-  any more (the client went away) ends as well. `labs.changed` says
-  `starting` when the loading begins and `not_started` when it ended without
-  a running lab. On the page the button is Stop from the first to the last.
+  lab `X` was stopped while it was being started". It answers at once: the
+  thread that loads gives up by itself between two slices of the settle, and
+  in a ring of 90 routers one slice was nearly the whole start. A start nobody
+  waits for any more (the client went away) ends as well. `labs.changed` says
+  `starting` when the loading begins and `not_started` when it ended without a
+  running lab. On the page the button is Stop from the first to the last.
 * **Who starts a stopped lab.** Whoever asks one of its devices for a
   console, and the monitor does so once a minute for every device it
   watches. A lab with a switch or a router in it therefore does not stay

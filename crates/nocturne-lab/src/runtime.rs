@@ -709,7 +709,7 @@ async fn load_and_run(
         loads += 1;
         let spec = record.spec.clone();
         let abandon = cancel.clone();
-        let built = tokio::task::spawn_blocking(move || {
+        let loading = tokio::task::spawn_blocking(move || {
             let mut lab = Lab::from_spec(&spec)?;
             lab.set_realistic_timers(realistic);
             if !settle(&mut lab, settle_us, &abandon) {
@@ -717,10 +717,17 @@ async fn load_and_run(
             }
             let measured = measure_configs(&lab, &configured_nodes(&lab));
             Ok::<_, nocturne_netsim::LabError>(Some((lab, measured)))
-        })
-        .await
-        .map_err(|err| AppError::internal(format!("the lab could not be loaded: {err}")))?
-        .map_err(model::sim_error)?;
+        });
+        // The thread gives up between two slices, and in a large lab the one
+        // in which every router hears of every other takes most of the whole
+        // start: nobody who pressed Stop waits for the end of that.
+        let built = tokio::select! {
+            biased;
+            () = cancel.cancelled() => None,
+            built = loading => built
+                .map_err(|err| AppError::internal(format!("the lab could not be loaded: {err}")))?
+                .map_err(model::sim_error)?,
+        };
         if app.shutdown_token().is_cancelled() {
             return Err(AppError::unavailable("the application is shutting down"));
         }

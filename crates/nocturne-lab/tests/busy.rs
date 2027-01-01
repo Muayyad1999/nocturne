@@ -722,9 +722,9 @@ async fn a_lab_stopped_while_it_is_being_started_does_not_run() {
         (&view["running"], &view["starting"]),
         (&json!(true), &json!(false))
     );
-    // And it gave up rather than loading on for nobody.
+    // And nobody waited for what the simulator was in the middle of.
     assert!(
-        (start.at - stop.at) * 2 < again.took(),
+        (start.at - stop.at) * 5 < again.took(),
         "the start answered {:?} after the stop; a whole one takes {:?}",
         start.at - stop.at,
         again.took()
