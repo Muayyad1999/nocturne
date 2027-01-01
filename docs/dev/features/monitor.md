@@ -668,8 +668,10 @@ never the record:
   raise, any later evaluation that still finds the condition, whether or
   not it counts as a new sighting, or the scheduler's pass below) while it
   is still `firing`, no window covers its device and it is not snoozed;
-  `notified_at` records when. An outage that starts inside a window and
-  outlasts it is therefore announced at the first look after the window
+  `notified_at` records when: the moment the notice went out, not the one at
+  which the poll behind it set out, which for a slow device is minutes
+  earlier (and where `started_at` is). An outage that starts inside a window
+  and outlasts it is therefore announced at the first look after the window
   closes — once. For a check rule that is the device's next poll or the
   next run of any of its checks, not the check's own next run, which can be
   an hour or a day away. Deleting a window or cancelling a snooze has the

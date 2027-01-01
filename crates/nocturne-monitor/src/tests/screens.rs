@@ -22,7 +22,7 @@ use crate::db::{
 use crate::model::{Alert, Channel, Severity};
 use crate::notify::BUILTIN_SCREENS;
 use crate::state::MonitorState;
-use crate::testing::{Harness, ManualClock};
+use crate::testing::{Harness, HostState, ManualClock};
 
 /// What every refusal of a URL, a password, a mail server or a receiver on a
 /// screen channel says.
@@ -3099,5 +3099,44 @@ async fn marking_a_screen_channel_as_sent_never_undoes_what_a_person_just_did_to
     assert!(
         channel(&harness, BUILTIN_SCREENS).await["last_sent_at"].is_number(),
         "and the storm did mark it"
+    );
+}
+
+/// The screens count the repeats from `notified_at`, and take a notice dated
+/// two minutes ago for one they missed, which makes no sound. Dated when the
+/// poll set out, the alert of a switch too busy to answer quickly — the one
+/// most likely to have something to say — would have arrived in silence.
+#[tokio::test(start_paused = true)]
+async fn an_alert_found_by_a_slow_poll_is_dated_when_its_notice_goes_out() {
+    let harness = Harness::new().await;
+    harness.only_rule("none").await;
+    harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"name": "Slow", "severity": "high", "for_s": 0,
+                   "condition": {"type": "threshold", "metric": "icmp.rtt_ms",
+                                 "op": "gt", "value": 100.0}}),
+        )
+        .await;
+    let device = harness.device("SW1", "10.0.0.1", json!({})).await;
+    harness.probe.set(
+        "10.0.0.1",
+        HostState {
+            rtt_ms: 900.0,
+            delay: Duration::from_secs(180),
+            ..HostState::default()
+        },
+    );
+
+    let set_out = harness.now();
+    harness.poll_and_evaluate(&device).await;
+
+    assert!(harness.now() - set_out >= 180_000, "the poll took a while");
+    let alert = harness.open_alerts().remove(0);
+    assert_eq!(alert.screens, [BUILTIN_SCREENS]);
+    assert_eq!(alert.notified_at, Some(harness.now()));
+    assert_eq!(
+        alert.started_at, set_out,
+        "the problem is as old as the poll"
     );
 }
