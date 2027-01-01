@@ -147,9 +147,9 @@ impl Packer {
         packets
     }
 
-    /// A JPEG picture (RFC 2435). The size is what its head says. One too large for the fields of its head, or
-    /// of an odd size, brings the head of the file along (ONVIF Streaming,
-    /// 5.1.4).
+    /// A JPEG picture (RFC 2435) of the given size. One too large for the
+    /// fields of its head, or of an odd size, brings the head of the file
+    /// along (ONVIF Streaming, 5.1.4).
     pub(crate) fn jpeg(
         &mut self,
         (width, height): (u32, u32),
