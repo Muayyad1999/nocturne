@@ -314,6 +314,111 @@ async fn a_pools_gateway_and_what_a_router_translates_to_are_taken() {
     );
 }
 
+/// A poll over SNMP lists the interfaces of some routers without their
+/// addresses, and the plan then offered the router's own address.
+#[tokio::test]
+async fn a_routers_own_address_is_not_offered_when_its_table_lost_it() {
+    let network = Network::with(&["BR1"]).await;
+    let office = documented(
+        &network.app,
+        json!({"cidr": "10.20.0.0/24", "name": "Office"}),
+    )
+    .await;
+    network.keep_configuration("BR1", BRANCH);
+    let first = || async {
+        let next = network
+            .ok("ipam.next_address", json!({"prefix_id": office}))
+            .await;
+        texts(&next["addresses"])[0].clone()
+    };
+    let later = minutes_ago(-5);
+    network.configured("BR1", later, &[("Gi0/0", "")]).await;
+    assert_eq!(first().await, "10.20.0.2");
+    let address = network.address("10.20.0.1").await;
+    assert_eq!(address["address"]["status"], "taken", "{address:#}");
+    assert_eq!(
+        each(&address["address"]["taken"], "says"),
+        ["configured on BR1 (GigabitEthernet0/0)"]
+    );
+
+    // A newer table that does show addresses, and not this one, is believed:
+    // the router has another address now.
+    network
+        .configured("BR1", later + 60_000, &[("Gi0/0", "10.20.0.3/24")])
+        .await;
+    assert_eq!(first().await, "10.20.0.1");
+    // And one that shows it makes it an address in use, as ever.
+    network
+        .configured("BR1", later + 120_000, &[("Gi0/0", "10.20.0.1/24")])
+        .await;
+    let address = network.address("10.20.0.1").await;
+    assert_eq!(address["address"]["status"], "active", "{address:#}");
+    assert_eq!(address["address"]["taken"], json!([]));
+}
+
+/// A lease of a machine that is switched off is in no table that is read here.
+#[tokio::test]
+async fn a_block_a_router_serves_by_dhcp_says_that_its_leases_were_not_read() {
+    let network = Network::with(&["BR1"]).await;
+    let block_of = async |cidr: &str| documented(&network.app, json!({"cidr": cidr})).await;
+    let office = block_of("10.20.0.0/24").await;
+    let beside = block_of("10.20.1.0/24").await;
+    let half = block_of("10.20.0.128/25").await;
+    let served = async |method: &str, params: Value| {
+        each(&network.ok(method, params).await["dhcp_not_read"], "cidr")
+    };
+    assert!(
+        served("ipam.prefix.get", json!({"id": office}))
+            .await
+            .is_empty()
+    );
+
+    network.keep_configuration("BR1", BRANCH);
+    network.ok("ipam.sync", json!({})).await;
+    for id in [&office, &half] {
+        for (method, params) in [
+            ("ipam.prefix.get", json!({"id": id})),
+            ("ipam.next_address", json!({"prefix_id": id})),
+        ] {
+            assert_eq!(
+                served(method, params).await,
+                ["10.20.0.0/24"],
+                "{method} of the block and of a part of it"
+            );
+        }
+    }
+    assert!(
+        served("ipam.next_address", json!({"prefix_id": beside}))
+            .await
+            .is_empty(),
+        "nobody hands out addresses there"
+    );
+    let next = network
+        .ok("ipam.next_address", json!({"prefix_id": office}))
+        .await;
+    assert_eq!(next["dhcp_not_read"][0]["device"], "BR1", "{next:#}");
+    assert_eq!(next["dhcp_not_read"][0]["pool"], "OFFICE");
+    let reserved = network
+        .ok("ipam.address.reserve", json!({"prefix_id": office}))
+        .await;
+    assert!(
+        texts(&reserved["warnings"])
+            .iter()
+            .any(|text| text.contains("DHCP was not read") && text.contains("BR1")),
+        "{reserved:#}"
+    );
+
+    network
+        .ok("devices.delete", json!({"ids": [network.id("BR1")]}))
+        .await;
+    network.ok("ipam.sync", json!({})).await;
+    assert!(
+        served("ipam.prefix.get", json!({"id": office}))
+            .await
+            .is_empty()
+    );
+}
+
 #[tokio::test]
 async fn a_configuration_that_changes_is_read_again_by_itself() {
     let network = Network::with(&["BR1"]).await;
@@ -345,7 +450,7 @@ async fn a_configuration_that_changes_is_read_again_by_itself() {
     tell("config.first_backup");
     network
         .until("the first backup is read", || async {
-            why().await.len() == 3
+            why().await.len() == 4
         })
         .await;
     // The pool is gone from the configuration, and so from the block.
@@ -359,7 +464,7 @@ async fn a_configuration_that_changes_is_read_again_by_itself() {
     tell("config.changed");
     network
         .until("the changed one as well", || async {
-            why().await == ["shut_interface", "dhcp_gateway"]
+            why().await == ["configured", "shut_interface", "dhcp_gateway"]
         })
         .await;
 }
@@ -385,7 +490,7 @@ async fn a_router_that_leaves_takes_its_word_along() {
             .as_array()
             .map_or(0, Vec::len)
     };
-    assert_eq!(taken().await, 3);
+    assert_eq!(taken().await, 4);
     network
         .ok("devices.delete", json!({"ids": [network.id("BR1")]}))
         .await;
@@ -499,6 +604,33 @@ async fn several_addresses_are_held_back_side_by_side_or_not_at_all() {
         ["10.1.10.5", "10.1.10.6"],
         "the first four are left alone"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_people_who_reserve_at_one_moment_get_two_addresses() {
+    let network = Network::with(&[]).await;
+    let cameras = documented(
+        &network.app,
+        json!({"cidr": "10.1.10.0/24", "name": "Cameras"}),
+    )
+    .await;
+    let together = std::sync::Arc::new(tokio::sync::Barrier::new(16));
+    let wishes: Vec<_> = (0..16)
+        .map(|number| {
+            let (app, cameras) = (network.app.clone(), cameras.clone());
+            let together = together.clone();
+            tokio::spawn(async move {
+                together.wait().await;
+                let wish = json!({"prefix_id": cameras, "hostname": format!("cam-{number}")});
+                ok(&app, "ipam.address.reserve", wish).await["address"]["ip"].clone()
+            })
+        })
+        .collect();
+    let mut given = std::collections::BTreeSet::new();
+    for wish in wishes {
+        given.insert(wish.await.expect("an address").to_string());
+    }
+    assert_eq!(given.len(), 16, "one each: {given:?}");
 }
 
 // ----------------------------------------------------------- labs that go

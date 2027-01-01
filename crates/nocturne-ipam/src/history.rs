@@ -40,6 +40,12 @@ pub struct History {
     pub kept_since: Option<i64>,
     /// How many days it is kept.
     pub keep_days: u32,
+    /// Since when it is kept of everybody. Before it, a device that made up
+    /// its MAC and was there for less than a day is missing from this answer.
+    /// `None` when none has been forgotten here.
+    pub private_kept_since: Option<i64>,
+    /// How many days those are kept.
+    pub keep_private_days: u32,
     /// Whose tables tell who has this address.
     pub read_by: Vec<ReadBy>,
     pub at: Option<Moment>,
@@ -77,7 +83,8 @@ pub enum State {
     Nobody,
     /// No table that shows this address was read around that moment.
     NobodyLooking,
-    /// From before anything was kept.
+    /// From before anything was kept, or whoever it may have been is not kept
+    /// for that long.
     NotKept,
 }
 
@@ -85,7 +92,8 @@ pub enum State {
 pub struct Moment {
     pub at: i64,
     pub state: State,
-    /// Who had it. For `changing`: who had it in the reading before.
+    /// Who had it. For `changing`: who had it in the reading before, and
+    /// nobody when it was free then.
     pub holders: Vec<Holder>,
     /// The last one known before that moment and the first one after it,
     /// where the answer is not simply somebody.
@@ -157,14 +165,18 @@ pub fn of(
             device_id: stay.device_id.clone(),
             device: stay.device.clone(),
         });
-    let documented = db::record(store, scope, &address.text)?.is_some();
-    // Below this a private MAC of a day is no longer on record. A lab's are
-    // all private, and all kept.
-    let private_floor = if scope.is_empty() && !documented {
-        sync::private_forgotten_before(app)?
+    // A lab's MACs are all private, and all kept. So is everybody on an
+    // address with a record, from the day somebody wrote it down.
+    let private_floor = if scope.is_empty() {
+        let documented = db::record(store, scope, &address.text)?;
+        sync::private_forgotten_before(app)?.map(|floor| match documented {
+            Some(record) => floor.min(record.created_at),
+            None => floor,
+        })
     } else {
         None
     };
+    let forgotten = sync::forgotten_before(app)?;
     let at = match at {
         Some(at) => Some(moment(
             app,
@@ -172,7 +184,10 @@ pub fn of(
             &named,
             before.as_ref(),
             &looks,
-            private_floor.filter(|floor| at < *floor).is_some(),
+            &Forgotten {
+                everybody: forgotten.is_some_and(|floor| at < floor),
+                private: private_floor.is_some_and(|floor| at < floor),
+            },
             settings,
         )?),
         None => None,
@@ -186,12 +201,13 @@ pub fn of(
         holders: listed,
         total,
         before,
-        kept_since: looks
-            .iter()
-            .map(|look| look.from)
-            .min()
-            .map(|first| first.max(now - i64::from(settings.keep_holders_days) * DAY_MS)),
+        kept_since: looks.iter().map(|look| look.from).min().map(|first| {
+            let kept = now - i64::from(settings.keep_holders_days) * DAY_MS;
+            first.max(kept).max(forgotten.unwrap_or(kept))
+        }),
         keep_days: settings.keep_holders_days,
+        private_kept_since: private_floor,
+        keep_private_days: settings.keep_private_days,
         read_by: read_by(&looks),
         at,
     })
@@ -335,13 +351,20 @@ fn holders_among<'a>(
         .collect()
 }
 
+/// Who is missing from what is known about one moment, because it is too long
+/// ago.
+struct Forgotten {
+    everybody: bool,
+    private: bool,
+}
+
 fn moment(
     app: &App,
     at: i64,
     stays: &[Stay],
     before_us: Option<&Before>,
     looks: &[Look],
-    private_forgotten: bool,
+    forgotten: &Forgotten,
     settings: &Settings,
 ) -> AppResult<Moment> {
     let covers = |look: &&Look| look.from <= at && at <= look.to;
@@ -373,6 +396,15 @@ fn moment(
         };
         return Ok(answer);
     }
+    if forgotten.everybody {
+        answer.state = State::NotKept;
+        answer.detail = format!(
+            "That is longer ago than it is kept who had an address. How long is the setting \
+             keep_holders_days of the address plan, {} days now",
+            settings.keep_holders_days
+        );
+        return Ok(answer);
+    }
 
     // -------------------------------------------------- between two readings
     let leaving: Vec<&Stay> = stays
@@ -380,24 +412,42 @@ fn moment(
         .filter(|stay| stay.last_seen < at && stay.until.is_some_and(|until| at < until))
         .filter(|stay| read_then(stay))
         .collect();
-    if let Some(next_reading) = leaving.iter().filter_map(|stay| stay.until).max() {
-        let coming = stays
-            .iter()
-            .filter(|stay| stay.first_seen > at && stay.first_seen <= next_reading)
-            .filter(|stay| read_then(stay));
+    let next_reading = leaving.iter().filter_map(|stay| stay.until).max();
+    // Somebody who came to an address that was free has nobody leaving before
+    // them, and the minute they came is as unknown.
+    let coming: Vec<&Stay> = stays
+        .iter()
+        .filter(|stay| stay.first_seen > at)
+        .filter(|stay| {
+            next_reading.is_some_and(|next| stay.first_seen <= next)
+                || stay.absent_at.is_some_and(|absent| absent < at)
+        })
+        .filter(|stay| read_then(stay))
+        .collect();
+    if !leaving.is_empty() || !coming.is_empty() {
         answer.state = State::Changing;
-        answer.after = holders_among(app, coming)?.into_iter().next();
+        answer.after = holders_among(app, coming)?
+            .into_iter()
+            .min_by_key(|holder| holder.first_seen);
         answer.holders = holders_among(app, leaving)?;
         let had: Vec<String> = answer.holders.iter().map(identity::label).collect();
         answer.detail = format!(
             "Between two readings: {} in the one before, {} in the one after",
-            had.join(" and "),
+            if had.is_empty() {
+                "nobody".to_string()
+            } else {
+                had.join(" and ")
+            },
             answer
                 .after
                 .as_ref()
                 .map(identity::label)
                 .unwrap_or_else(|| "nobody".to_string())
         );
+        if forgotten.private && (answer.holders.is_empty() || answer.after.is_none()) {
+            answer.detail.push_str(". ");
+            answer.detail.push_str(&forgotten_text(settings));
+        }
         return Ok(answer);
     }
 
@@ -431,16 +481,17 @@ fn moment(
 
     // --------------------------------------------------------------- nobody
     if blind.is_none() && of_hosts.iter().any(covers) {
-        answer.state = State::Nobody;
-        answer.detail = "The tables read around that time show nobody on it".to_string();
-        if private_forgotten {
-            // Said here and nowhere else: only this answer could be wrong
-            // because of it.
-            answer.detail.push_str(&format!(
-                ". A phone with a made-up MAC that was here for less than a day is kept for {} \
-                 days only, so it may have been one of those",
-                settings.keep_private_days
-            ));
+        // "Nobody" is for when that is known. Somebody is asked months later
+        // whose phone it was, and the phone may have been struck off since.
+        if forgotten.private {
+            answer.state = State::NotKept;
+            answer.detail = format!(
+                "Nobody who is still on record. {}",
+                forgotten_text(settings)
+            );
+        } else {
+            answer.state = State::Nobody;
+            answer.detail = "The tables read around that time show nobody on it".to_string();
         }
         return Ok(answer);
     }
@@ -515,6 +566,19 @@ fn moment(
     Ok(answer)
 }
 
+/// Who is missing from an answer about a day long gone, and what says so.
+fn forgotten_text(settings: &Settings) -> String {
+    format!(
+        "A device that makes up its own MAC, as phones do, and was there for less than a day is \
+         kept for {} only: it may have been one of those. How long is the setting \
+         keep_private_days of the address plan",
+        match settings.keep_private_days {
+            1 => "1 day".to_string(),
+            days => format!("{days} days"),
+        }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,6 +596,7 @@ mod tests {
             first_seen: from,
             last_seen: to,
             until: None,
+            absent_at: None,
             open: false,
         }
     }

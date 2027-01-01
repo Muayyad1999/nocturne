@@ -70,7 +70,10 @@ CREATE TABLE IF NOT EXISTS ipam_holder (
     last_seen  INTEGER,
     -- The first reading that no longer showed it; NULL with a last_seen when
     -- nobody has looked since.
-    until      INTEGER
+    until      INTEGER,
+    -- The reading before the first one, which did not show it yet; NULL when
+    -- there was none. Between the two nobody knows who had the address.
+    absent_at  INTEGER
 );
 CREATE INDEX IF NOT EXISTS ipam_holder_address ON ipam_holder (family, ip_key, last_seen);
 CREATE INDEX IF NOT EXISTS ipam_holder_mac ON ipam_holder (mac);
@@ -301,7 +304,8 @@ pub fn record(
                         key.mac,
                         at,
                         None::<i64>,
-                        None::<i64>
+                        None::<i64>,
+                        previous
                     ])?;
                 }
             }
@@ -324,9 +328,10 @@ struct Key {
 }
 
 const INSERT: &str =
-    "INSERT INTO ipam_holder (watch, family, ip_key, mac, first_seen, last_seen, until)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+    "INSERT INTO ipam_holder (watch, family, ip_key, mac, first_seen, last_seen, until, absent_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
 
+/// One stay of an older version, which did not say when it had not been there.
 fn insert(
     conn: &Connection,
     watch: i64,
@@ -343,7 +348,8 @@ fn insert(
         mac,
         first_seen,
         last_seen,
-        until
+        until,
+        None::<i64>
     ])?;
     Ok(())
 }
@@ -614,6 +620,8 @@ pub struct Stay {
     pub first_seen: i64,
     pub last_seen: i64,
     pub until: Option<i64>,
+    /// The reading before the first one, which did not show it yet.
+    pub absent_at: Option<i64>,
     /// In the newest table of a device that is still read.
     pub open: bool,
 }
@@ -638,7 +646,8 @@ fn address_of(family: u8, key: &str) -> Option<Addr> {
 
 const STAY: &str = "SELECT w.scope, w.kind, w.device_id, w.device, w.interface,
        h.family, h.ip_key, h.mac, h.first_seen, h.last_seen, h.until,
-       (SELECT MAX(l.to_at) FROM ipam_look l WHERE l.device_id = w.device_id AND l.kind = w.kind)
+       (SELECT MAX(l.to_at) FROM ipam_look l WHERE l.device_id = w.device_id AND l.kind = w.kind),
+       h.absent_at
   FROM ipam_holder h JOIN ipam_watch w ON w.id = h.watch";
 
 fn stay_of(row: &Row<'_>) -> rusqlite::Result<Stay> {
@@ -667,6 +676,7 @@ fn stay_of(row: &Row<'_>) -> rusqlite::Result<Stay> {
         first_seen,
         last_seen: closed.or(newest).unwrap_or(first_seen).max(first_seen),
         until: row.get(10)?,
+        absent_at: row.get(12)?,
         open: closed.is_none(),
     })
 }
@@ -1324,6 +1334,7 @@ mod tests {
         let stays = count_stays(&store).unwrap() as i64;
         assert_eq!(stays, 20_000);
         let each = (size() - before) / stays;
+        println!("{each} bytes a stay");
         assert!(
             (60..=200).contains(&each),
             "a stay takes {each} bytes with its indexes"

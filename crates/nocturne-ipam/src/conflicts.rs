@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::holders::{self, DAY_MS, MINUTE_MS, Owner, REMEMBERED_MS, Span, Stay};
+use crate::identity::{self, Nameplate};
 use crate::labs::Labs;
 use crate::model::{
     AddressRecord, Conflict, ConflictKind, Dismissed, Holder, Involved, Observation,
@@ -22,7 +23,7 @@ use crate::model::{
 };
 use crate::net::{self, Addr};
 use crate::prefixes::{self, Entry};
-use crate::{db, identity, taken};
+use crate::{db, taken};
 
 /// The redundancy protocol a well-known virtual MAC belongs to, if any.
 ///
@@ -128,6 +129,7 @@ impl Side {
                 first_seen: sighting.first_seen,
                 last_seen: sighting.last_seen,
                 until: None,
+                absent_at: None,
                 open: sighting.current,
             },
             cidr: sighting.cidr.clone(),
@@ -151,21 +153,26 @@ pub struct Case<'a> {
     pub same: &'a Same,
 }
 
-/// The entries of the inventory that are one device, by its serial number.
+/// The entries of the inventory that are one device, by what it says of itself.
 ///
 /// A switch that somebody entered a second time, under its other address or
 /// its other name, has every one of its addresses twice. Calling that a clash
-/// sends a person to renumber a switch that works.
+/// sends a person to renumber a switch that works. Calling two switches one
+/// hides an outage, which is worse: [`Nameplate::is_same`] errs the other way.
 #[derive(Clone, Debug, Default)]
 pub struct Same(BTreeMap<String, String>);
 
 impl Same {
-    fn of(serials: &BTreeMap<String, String>) -> Same {
-        let mut first: BTreeMap<&str, &str> = BTreeMap::new();
-        let mut same = BTreeMap::new();
-        for (device_id, serial) in serials {
-            let stands_for = *first.entry(serial).or_insert(device_id);
-            same.insert(device_id.clone(), stands_for.to_string());
+    fn of(plates: &BTreeMap<String, Nameplate>) -> Same {
+        let mut same: BTreeMap<String, String> = BTreeMap::new();
+        let mut first: Vec<(&String, &Nameplate)> = Vec::new();
+        for (device_id, plate) in plates {
+            match first.iter().find(|(_, known)| known.is_same(plate)) {
+                Some((stands_for, _)) => {
+                    same.insert(device_id.clone(), (*stands_for).clone());
+                }
+                None => first.push((device_id, plate)),
+            }
         }
         Same(same)
     }
@@ -547,26 +554,25 @@ impl Disputes {
         &mut self,
         scope: &str,
         sightings: &[Observation],
-        serials: &BTreeMap<String, String>,
+        plates: &BTreeMap<String, Nameplate>,
+        same: &Same,
     ) {
-        let mut by_serial: BTreeMap<&String, BTreeMap<&String, &Observation>> = BTreeMap::new();
+        let mut of_one: BTreeMap<&str, BTreeMap<&String, &Observation>> = BTreeMap::new();
         for sighting in sightings {
-            if sighting.kind == ObservationKind::Interface
-                && let Some(serial) = serials.get(&sighting.device_id)
-            {
-                by_serial
-                    .entry(serial)
+            if sighting.kind == ObservationKind::Interface {
+                of_one
+                    .entry(same.one(&sighting.device_id))
                     .or_default()
                     .insert(&sighting.device_id, sighting);
             }
         }
-        for (serial, entries) in by_serial {
-            if entries.len() < 2 {
+        for (one, entries) in of_one {
+            let Some(plate) = plates.get(one).filter(|_| entries.len() > 1) else {
                 continue;
-            }
+            };
             let twice = self
                 .twice
-                .entry((scope.to_string(), serial.clone()))
+                .entry((scope.to_string(), plate.serial.clone()))
                 .or_default();
             for (device_id, sighting) in entries {
                 twice
@@ -582,7 +588,7 @@ impl Disputes {
 /// been seen on.
 pub fn disputes(app: &App, settings: &Settings, span: Span<'_>) -> AppResult<Disputes> {
     let store = app.store();
-    let mut serials = identity::Serials::new(app);
+    let mut nameplates = identity::Nameplates::new(app);
     let mut found = Disputes::default();
     let Some(newest) = holders::newest_reading(store)? else {
         return Ok(found);
@@ -606,19 +612,20 @@ pub fn disputes(app: &App, settings: &Settings, span: Span<'_>) -> AppResult<Dis
                 owners.insert(mac, owner);
             }
         }
-        let numbers = serials.of(sightings
+        let plates = nameplates.of(sightings
             .iter()
             .filter(|sighting| sighting.kind == ObservationKind::Interface)
             .map(|sighting| &sighting.device_id)
             .chain(owners.values().map(|owner| &owner.device_id)))?;
-        found.note_twice(&scope, &sightings, &numbers);
+        let same = Same::of(&plates);
+        found.note_twice(&scope, &sightings, &plates, &same);
         let case = Case {
             address: &address,
             sightings: &sightings,
             stays: &stays,
             shared: taken::is_shared(store, &scope, &address)?,
             owners: &owners,
-            same: &Same::of(&numbers),
+            same: &same,
         };
         if let Some(mut dispute) = judge(settings, &case) {
             dispute.scope = scope.clone();

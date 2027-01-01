@@ -15,8 +15,8 @@ use serde_json::json;
 
 use crate::holders::Span;
 use crate::model::{
-    Address, AddressRecord, AddressSource, Disagreement, FreeRange, Holder, Observation,
-    ObservationKind, Prefix, Settings, Status, Taken,
+    Address, AddressRecord, AddressSource, DhcpServed, Disagreement, FreeRange, Holder,
+    Observation, ObservationKind, Prefix, Settings, Status, Taken,
 };
 use crate::net::{self, Addr, Net};
 use crate::prefixes::{self, Entry};
@@ -473,6 +473,9 @@ pub struct NextAddresses {
     /// account. What they share or hand out is not known, and a free address
     /// may be one of those.
     pub not_read: Vec<Missing>,
+    /// The networks in this block a router hands out addresses in. Its leases
+    /// are in no table that is read, so a free address may be one of them.
+    pub dhcp_not_read: Vec<DhcpServed>,
     /// What the answer rests on: an address nothing has answered on is not
     /// known to be free, it is known not to have been seen.
     ///
@@ -661,6 +664,7 @@ pub fn next_free(
         skipped,
         taken: claims.list(),
         not_read: taken::missing(app, &devices_in(app, entry)?)?,
+        dhcp_not_read: taken::dhcp_served(store, scope, block)?,
         basis: basis_text(&observations, floor),
         seen_until: observations
             .iter()
@@ -939,6 +943,21 @@ pub fn reserve(app: &App, settings: &Settings, wish: &Reservation) -> AppResult<
         warnings.push(format!(
             "a DHCP server may give out what is between {} and {}: leave it out there as well",
             dhcp.start, dhcp.end
+        ));
+    }
+    let mut serving: Vec<String> = Vec::new();
+    for served in taken::dhcp_served(app.store(), &entry.scope, &entry.net)? {
+        let block = net::net(&served.cidr)?.net;
+        if addresses.iter().any(|address| block.contains_addr(address))
+            && !serving.contains(&served.device)
+        {
+            serving.push(served.device);
+        }
+    }
+    if !serving.is_empty() {
+        warnings.push(format!(
+            "DHCP was not read: {} hands out addresses in this network, so look there whether one of these is leased",
+            serving.join(" and ")
         ));
     }
     let now = now_ms();

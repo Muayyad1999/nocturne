@@ -13,7 +13,7 @@ use std::time::Instant;
 use nocturne_app::store::Store;
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppResult, collect, inventory};
-use nocturne_drivers::model::Kind;
+use nocturne_drivers::model::{Facts, Kind};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -61,6 +61,15 @@ pub fn holder(store: &Store, stay: &Stay) -> AppResult<Holder> {
         name_from = Some(NameFrom::Record);
         device_id = record.device_id;
     }
+    // What it was called is still true of a device that has been deleted, but
+    // there is no page of it left to open.
+    if let Some(id) = &device_id
+        && store
+            .get::<serde::de::IgnoredAny>(nocturne_app::model::collections::DEVICES, id)?
+            .is_none()
+    {
+        device_id = None;
+    }
     let colon = (!mac.is_empty()).then(|| colon(mac));
     Ok(Holder {
         vendor: colon.as_deref().and_then(nocturne_tools::mac::vendor),
@@ -105,41 +114,85 @@ pub fn label(holder: &Holder) -> String {
     }
 }
 
-// ------------------------------------------------------ the serial number
+// ---------------------------------------------- what a device says it is
 
-/// The serial numbers devices reported, looked up as they are asked for: only
-/// the few that share an address are ever wanted.
-pub struct Serials<'a> {
-    app: &'a App,
-    known: HashMap<String, Option<String>>,
+/// What a device says of itself, as far as it tells one box from another.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Nameplate {
+    pub serial: String,
+    /// The MAC the whole box goes by, where its type prints one.
+    base_mac: String,
+    model: String,
+    hostname: String,
 }
 
-impl<'a> Serials<'a> {
-    pub fn new(app: &'a App) -> Serials<'a> {
-        Serials {
+impl Nameplate {
+    /// `None` without a serial number that could tell two devices apart.
+    fn of(facts: &Facts) -> Option<Nameplate> {
+        let folded = |text: &str| text.trim().to_lowercase();
+        let base_mac = facts
+            .extra
+            .get("base_mac")
+            .map(|mac| holders::bare(Some(mac)))
+            .filter(|mac| mac.len() == 12 && mac.contains(|digit| digit != '0'))
+            .unwrap_or_default();
+        Some(Nameplate {
+            serial: serial(&facts.serial)?,
+            base_mac,
+            model: folded(&facts.model),
+            hostname: folded(&facts.hostname),
+        })
+    }
+
+    /// Is this the same box, and not another one with the same number?
+    ///
+    /// Virtual machines and cheap switches come with one made-up serial number
+    /// for all of them, so the number alone is not enough. Of two boxes said to
+    /// be one, the outage they cause each other is never shown.
+    pub fn is_same(&self, other: &Nameplate) -> bool {
+        let told = |one: &str, other: &str| !one.is_empty() && one == other;
+        self.serial == other.serial
+            && if self.base_mac.is_empty() || other.base_mac.is_empty() {
+                told(&self.model, &other.model) && told(&self.hostname, &other.hostname)
+            } else {
+                self.base_mac == other.base_mac
+            }
+    }
+}
+
+/// What the devices said of themselves, looked up as it is asked for: only the
+/// few that share an address are ever wanted.
+pub struct Nameplates<'a> {
+    app: &'a App,
+    known: HashMap<String, Option<Nameplate>>,
+}
+
+impl<'a> Nameplates<'a> {
+    pub fn new(app: &'a App) -> Nameplates<'a> {
+        Nameplates {
             app,
             known: HashMap::new(),
         }
     }
 
-    /// The number of each of these devices that has one.
+    /// That of each of these devices that has one.
     pub fn of<'d>(
         &mut self,
         device_ids: impl Iterator<Item = &'d String>,
-    ) -> AppResult<BTreeMap<String, String>> {
+    ) -> AppResult<BTreeMap<String, Nameplate>> {
         let mut found = BTreeMap::new();
         for id in device_ids {
-            let serial = match self.known.get(id) {
+            let plate = match self.known.get(id) {
                 Some(known) => known.clone(),
                 None => {
                     let facts = inventory::state_of(self.app, id)?.facts;
-                    let serial = facts.and_then(|facts| serial(&facts.serial));
-                    self.known.insert(id.clone(), serial.clone());
-                    serial
+                    let plate = facts.as_ref().and_then(Nameplate::of);
+                    self.known.insert(id.clone(), plate.clone());
+                    plate
                 }
             };
-            if let Some(serial) = serial {
-                found.insert(id.clone(), serial);
+            if let Some(plate) = plate {
+                found.insert(id.clone(), plate);
             }
         }
         Ok(found)
@@ -328,6 +381,36 @@ mod tests {
         for none in ["", "  ", "Not Specified", "unknown", "0", "0000000"] {
             assert_eq!(serial(none), None, "{none:?}");
         }
+    }
+
+    #[test]
+    fn one_serial_number_alone_does_not_make_two_boxes_one() {
+        let plate = |base_mac: &str, model: &str, hostname: &str| {
+            let mut facts = Facts {
+                serial: "1234567890".into(),
+                model: model.into(),
+                hostname: hostname.into(),
+                ..Facts::default()
+            };
+            if !base_mac.is_empty() {
+                facts.extra.insert("base_mac".into(), base_mac.into());
+            }
+            Nameplate::of(&facts).expect("a serial number")
+        };
+        let known = plate("0011.2233.4455", "X-24", "sw1");
+        // The MAC of the box decides where both print one, whatever somebody
+        // has called it since.
+        assert!(known.is_same(&plate("00:11:22:33:44:55", "X-24", "sw1-new")));
+        assert!(!known.is_same(&plate("00:11:22:33:44:56", "X-24", "sw1")));
+        // Without it, both the model and the name have to agree, and an empty
+        // one agrees with nothing.
+        assert!(known.is_same(&plate("", "x-24", "SW1")));
+        assert!(!known.is_same(&plate("", "X-24", "sw2")));
+        assert!(!known.is_same(&plate("", "X-48", "sw1")));
+        assert!(!plate("", "", "sw1").is_same(&plate("", "", "sw1")));
+        assert!(!plate("", "X-24", "").is_same(&plate("", "X-24", "")));
+        // Zeros in place of a MAC are none.
+        assert!(!plate("0000.0000.0000", "a", "b").is_same(&plate("0000.0000.0000", "c", "d")));
     }
 
     #[test]
