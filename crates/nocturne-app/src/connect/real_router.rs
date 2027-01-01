@@ -1,0 +1,234 @@
+//! Nocturne's own session against a real RouterOS. Nothing here runs by
+//! itself, because it needs a router: name one that may be changed and thrown
+//! away (MikroTik's Cloud Hosted Router in a virtual machine will do).
+//!
+//! ```text
+//! NOCTURNE_ROUTEROS=<address> NOCTURNE_ROUTEROS_PASSWORD=<admin's password> \
+//!   cargo test -p nocturne-app --lib -- --ignored --nocapture real_router
+//! ```
+//!
+//! It passed on RouterOS 7.16.2 and 6.49.17 (CHR) on 1 January 2027. The
+//! scripted routers of the other tests behave as these two did.
+
+use serde_json::json;
+
+use super::*;
+use crate::testing::builder;
+
+/// What the router is and how to get in.
+struct Real {
+    address: String,
+    password: String,
+}
+
+impl Real {
+    fn from_environment() -> Real {
+        let read = |name: &str| {
+            std::env::var(name).unwrap_or_else(|_| panic!("set {name}, see the head of this file"))
+        };
+        Real {
+            address: read("NOCTURNE_ROUTEROS"),
+            password: read("NOCTURNE_ROUTEROS_PASSWORD"),
+        }
+    }
+
+    /// An app that knows the router and signs in to it as `user`.
+    async fn device(&self, user: &str, profile: &str) -> (App, String) {
+        let app = builder().build();
+        let credential = app
+            .rpc(
+                "credentials.create",
+                json!({"name": "router", "username": user, "password": self.password}),
+            )
+            .await
+            .unwrap();
+        let device = app
+            .rpc(
+                "devices.create",
+                json!({
+                    "name": "router", "address": self.address, "profile": profile,
+                    "credential_id": credential["id"],
+                }),
+            )
+            .await
+            .unwrap();
+        (app, device["id"].as_str().unwrap().to_string())
+    }
+
+    async fn sign_in(&self, user: &str) -> Cli {
+        let (app, id) = self.device(user, "mikrotik_routeros").await;
+        cli(&app, &id, CliOptions::default()).await.unwrap()
+    }
+}
+
+async fn exec(cli: &mut Cli, command: &str) -> CommandOutput {
+    let started = Instant::now();
+    let answer = cli.session().exec(command).await;
+    eprintln!("{:?} {command:.120}: {answer:.400?}", started.elapsed());
+    answer.unwrap()
+}
+
+/// Run a command that must print nothing.
+async fn quietly(cli: &mut Cli, command: &str) {
+    let answer = exec(cli, command).await;
+    assert_eq!(
+        (answer.output.as_str(), answer.error),
+        ("", None),
+        "{command}"
+    );
+}
+
+/// An entry whose line is `length` characters long, with a comment of which no
+/// stretch is like another.
+fn long_entry(number: usize, length: usize) -> String {
+    let mut line =
+        format!("/ip firewall address-list add list=long address=192.0.2.{number} comment=\"");
+    let mut count = 1000;
+    while line.len() < length - 1 {
+        line.push_str(&format!("{count} "));
+        count += 7;
+    }
+    line.truncate(length - 1);
+    line.push('"');
+    line
+}
+
+#[tokio::test]
+#[ignore = "needs a real RouterOS to sign in to, see the head of the file"]
+async fn a_real_router_is_identified_and_then_read_whole() {
+    let real = Real::from_environment();
+    let (app, id) = real.device("admin", "").await;
+
+    let started = Instant::now();
+    let mut first = cli(&app, &id, CliOptions::default()).await.unwrap();
+    eprintln!("first contact: {:?}", started.elapsed());
+    assert!(first.detected, "{:?}", first.detection);
+    assert_eq!(first.platform.profile.id, "mikrotik_routeros");
+
+    // A table long enough for a pager, with rows longer than 80 columns. The
+    // first session has to read it as whole as a later one does.
+    let add: Vec<String> = (1..=100)
+        .map(|n| {
+            format!(
+                "/ip firewall address-list add list=paged address=198.51.100.{n} comment=\"the entry with the number {n} of a hundred, and some more words\""
+            )
+        })
+        .collect();
+    let started = Instant::now();
+    let added = first.session().configure(&add).await.unwrap();
+    eprintln!("a hundred lines: {:?}", started.elapsed());
+    assert!(added.ok() && added.lines.iter().all(|line| line.output.is_empty()));
+    let table = "/ip firewall address-list print terse where list=paged";
+    let read = exec(&mut first, table).await.output;
+    first.close().await;
+    assert_eq!(read.lines().count(), 100, "{read}");
+    for row in read.lines() {
+        assert!(
+            row.contains("and some more words") && row.contains("list=paged"),
+            "{row}"
+        );
+    }
+
+    let mut second = cli(&app, &id, CliOptions::default()).await.unwrap();
+    assert!(!second.detected);
+    assert_eq!(exec(&mut second, table).await.output, read);
+
+    // An error leaves the session where it was.
+    let wrong = exec(&mut second, "/ip adress print").await;
+    assert!(wrong.error.is_some(), "{wrong:?}");
+    assert!(
+        exec(&mut second, "/system identity print")
+            .await
+            .output
+            .contains("name:")
+    );
+
+    quietly(
+        &mut second,
+        "/ip firewall address-list remove [find list=paged]",
+    )
+    .await;
+    second.close().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a real RouterOS to sign in to, see the head of the file"]
+async fn a_real_router_stores_long_lines_whole_and_their_echo_is_no_output() {
+    let real = Real::from_environment();
+    let mut session = real.sign_in("admin").await;
+    for (at, length) in [90, 300, 420, 490, 600, 900].into_iter().enumerate() {
+        let line = long_entry(at + 1, length);
+        let comment = line.split('"').nth(1).unwrap().len();
+        quietly(&mut session, &line).await;
+        let stored = exec(
+            &mut session,
+            &format!(
+                ":put [:len [/ip firewall address-list get [find address=192.0.2.{}] comment]]",
+                at + 1
+            ),
+        )
+        .await;
+        assert_eq!(stored.output, comment.to_string(), "{length} characters");
+    }
+    quietly(
+        &mut session,
+        "/ip firewall address-list remove [find list=long]",
+    )
+    .await;
+    session.close().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a real RouterOS to sign in to, see the head of the file"]
+async fn a_real_router_is_read_whatever_it_and_its_user_are_called() {
+    let real = Real::from_environment();
+    let mut admin = real.sign_in("admin").await;
+    let before = admin.hostname().to_string();
+
+    // Arabic is typed and shown in the prompt as escapes, six characters a
+    // letter; `?` is a help key on version 6 and typed as an escape too.
+    let arabic = "\\D9\\85".repeat(21);
+    for name in ["Core @ Site 2", "q\\3Fx", arabic.as_str()] {
+        // In one step back to the prompt, which then shows another name.
+        let renamed = admin
+            .session()
+            .exec(&format!("/system identity set name=\"{name}\""))
+            .await;
+        eprintln!("renamed to {name}: {renamed:?}");
+        let mut next = real.sign_in("admin").await;
+        eprintln!("{name}: prompt {:?}", next.session().prompt());
+        assert_eq!(next.hostname(), name.replace("\\3F", "?"));
+        let identity = exec(&mut next, "/system identity print").await;
+        assert!(identity.output.contains("name: "), "{identity:?}");
+        next.close().await;
+        renamed.unwrap();
+    }
+    quietly(
+        &mut admin,
+        &format!("/system identity set name=\"{before}\""),
+    )
+    .await;
+
+    let password = &real.password;
+    quietly(
+        &mut admin,
+        &format!("/user add name=noc@corp group=full password=\"{password}\""),
+    )
+    .await;
+    for user in ["noc@corp", "admin+ct80w"] {
+        let mut session = real.sign_in(user).await;
+        assert_eq!(session.hostname(), before, "as {user}");
+        exec(&mut session, "/user active print").await;
+        session.close().await;
+    }
+    quietly(&mut admin, "/user remove noc@corp").await;
+    admin.close().await;
+
+    let (app, id) = real.device("nobody", "mikrotik_routeros").await;
+    let refused = cli(&app, &id, CliOptions::default()).await.err().unwrap();
+    assert_eq!(refused.code, "auth");
+    assert!(
+        refused.message.contains("`nobody+ct511w4098h`"),
+        "{refused:?}"
+    );
+}

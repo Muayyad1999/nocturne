@@ -515,7 +515,7 @@ async fn open_as(
                 let refused_here = refused_by_target(&err);
                 let mut err = with_host_key_details(app, device, err.into());
                 if refused_here && let Some(platform) = driver {
-                    err.message.push_str(&sent_name_note(platform, &username));
+                    explain_sent_name(&mut err, platform, &username);
                 }
                 err
             })
@@ -574,25 +574,27 @@ fn refused_by_target(err: &TransportError) -> bool {
         if !tried.first().is_some_and(|first| first.starts_with('[')))
 }
 
-/// What to add to a refused login when the device was given another name than
-/// the credential holds; empty when it was not.
+/// Say in a refused login which name the device was given, when that is not
+/// the one the credential holds.
 ///
 /// The login is deliberately not tried again with the plain name. The device
 /// does not say whether it disliked the name or the password, and a second
 /// round with the same wrong password is one failure more towards a locked
 /// account, at every poll. The usual cause is a device that is not what its
 /// type says, which the person reading this can put right.
-fn sent_name_note(platform: &Platform, username: &str) -> String {
+fn explain_sent_name(err: &mut AppError, platform: &Platform, username: &str) {
     let login = &platform.profile.cli.login;
     let sent = login.login_name(username);
     if sent == username {
-        return String::new();
+        return;
     }
-    format!(
-        ". The name Nocturne gave was `{sent}`: the credential's user name `{username}` with the session options `{}` that the device type {} takes behind it. \
+    err.message = format!(
+        "{}. The name Nocturne gave was `{sent}`: the credential's user name `{username}` with the session options `{}` that the device type {} takes behind it. \
          If the device is of another type, set the right one; if the type is right, check the credential. It was not tried again as `{username}`, because every refused login can count towards locking the account.",
-        login.username_suffix, platform.profile.name,
-    )
+        err.message.trim_end_matches('.'),
+        login.username_suffix,
+        platform.profile.name,
+    );
 }
 
 // ------------------------------------------------------------- CLI sessions
@@ -775,8 +777,10 @@ async fn cli_staged(
     let credential = resolved_credential(app, &device).map_err(connecting)?;
     let logging_in = |err: AppError| ("login", err);
     // Before connecting, because the device type has a say in the name to sign
-    // in with. A device nobody has identified yet gets the plain name.
-    let known = which_platform(app, &device).map_err(logging_in)?;
+    // in with. A device nobody has identified yet gets the plain name. A type
+    // that does not exist therefore fails before anything was sent, and must
+    // not be told as "the device answered".
+    let known = which_platform(app, &device).map_err(connecting)?;
     let driver_credentials = Credentials {
         username: Some(credential.username.clone()).filter(|name| !name.is_empty()),
         password: credential
@@ -801,13 +805,21 @@ async fn cli_staged(
         let info = connection.info().clone();
         let session = CliSession::start(
             Box::new(ConnChannel { connection }),
-            platform,
+            platform.clone(),
             &driver_credentials,
             &session_options,
             Some(tap.clone()),
         )
         .await
-        .map_err(|err| logging_in(login_error(&device, err)))?;
+        .map_err(|err| {
+            // Telnet and a console line ask for the name inside the session.
+            let refused = matches!(err, DriverError::AuthFailed(_));
+            let mut err = login_error(&device, err);
+            if refused {
+                explain_sent_name(&mut err, &platform, &credential.username);
+            }
+            logging_in(err)
+        })?;
         Ok((session, info))
     };
     let (mut session, info, detection) = match known {
@@ -844,7 +856,8 @@ async fn cli_staged(
             // middle of a word, and no reader can tell `interface=bridge-lan
             // publi` from a name. So it is ended and the device signed in to
             // again, once, with the credential it has just accepted. Not on a
-            // serial line, where hanging up does not end a session.
+            // serial line: the port may still be held by the session that is
+            // ending, and could not be opened again.
             let login = &platform.profile.cli.login;
             if is_identified(&detection)
                 && matches!(device.transport, Transport::Ssh | Transport::Telnet)
@@ -1128,6 +1141,9 @@ pub fn init(builder: &mut AppBuilder) {
 
 #[cfg(test)]
 mod login_tests;
+
+#[cfg(test)]
+mod real_router;
 
 #[cfg(test)]
 mod tests {

@@ -6,8 +6,10 @@
 use std::net::SocketAddr;
 
 use nocturne_drivers::model::Kind;
-use nocturne_transport::serve::{ServerHandle, SessionHandler, SshServerConfig, serve_ssh};
-use nocturne_transport::{Input, TransportKind};
+use nocturne_transport::serve::{
+    ServerHandle, SessionHandler, SshServerConfig, serve_ssh, serve_telnet,
+};
+use nocturne_transport::{Backend, Input, TransportKind};
 use serde_json::{Value, json};
 
 use super::*;
@@ -78,39 +80,44 @@ impl SessionHandler for Router {
             kind: Some(TransportKind::Sim),
             ..ConnectionInfo::default()
         };
-        let (connection, mut backend) = Connection::pair(info, 64);
-        tokio::spawn(async move {
-            let say = |text: String| backend.output.send(Output::Data(text.into_bytes().into()));
-            let prompt = "[admin@core-rtr] > ";
-            let _ = say(format!("\r\n  MikroTik RouterOS 7.15.1\r\n\r\n{prompt}")).await;
-            let mut line = String::new();
-            while let Some(input) = backend.input.recv().await {
-                let bytes = match input {
-                    Input::Data(bytes) => bytes,
-                    Input::Close => break,
-                    _ => continue,
-                };
-                for byte in bytes.iter().copied() {
-                    // Only a carriage return is Enter. A line feed stays in
-                    // the line, which is then no command the router knows.
-                    if byte != b'\r' {
-                        line.push(byte as char);
-                        continue;
-                    }
-                    let command = std::mem::take(&mut line);
-                    if command == "quit" {
-                        let _ = backend.output.send(Output::Closed { reason: None }).await;
-                        return;
-                    }
-                    let answer = Router::answer(command.trim())
-                        .lines()
-                        .collect::<Vec<_>>()
-                        .join("\r\n");
-                    let _ = say(format!("{command}\r\n{answer}\r\n\r\n{prompt}")).await;
-                }
-            }
-        });
+        let (connection, backend) = Connection::pair(info, 64);
+        tokio::spawn(Router::console(backend));
         Some(connection)
+    }
+}
+
+impl Router {
+    /// The console, from the greeting until somebody quits.
+    async fn console(mut backend: Backend) {
+        let say = |text: String| backend.output.send(Output::Data(text.into_bytes().into()));
+        let prompt = "[admin@core-rtr] > ";
+        let _ = say(format!("\r\n  MikroTik RouterOS 7.15.1\r\n\r\n{prompt}")).await;
+        let mut line = String::new();
+        while let Some(input) = backend.input.recv().await {
+            let bytes = match input {
+                Input::Data(bytes) => bytes,
+                Input::Close => break,
+                _ => continue,
+            };
+            for byte in bytes.iter().copied() {
+                // Only a carriage return is Enter. A line feed stays in
+                // the line, which is then no command the router knows.
+                if byte != b'\r' {
+                    line.push(byte as char);
+                    continue;
+                }
+                let command = std::mem::take(&mut line);
+                if command == "quit" {
+                    let _ = backend.output.send(Output::Closed { reason: None }).await;
+                    return;
+                }
+                let answer = Router::answer(command.trim())
+                    .lines()
+                    .collect::<Vec<_>>()
+                    .join("\r\n");
+                let _ = say(format!("{command}\r\n{answer}\r\n\r\n{prompt}")).await;
+            }
+        }
     }
 }
 
@@ -321,6 +328,116 @@ async fn a_refused_login_says_which_name_was_sent_and_is_not_tried_again() {
         [""; 0],
         "a second try with the plain name"
     );
+}
+
+/// The same router behind Telnet, where the console itself asks who is there.
+/// It keeps what was typed at its questions. Written by hand.
+#[derive(Clone, Default)]
+struct TelnetRouter {
+    lets_in: bool,
+    typed: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl SessionHandler for TelnetRouter {
+    async fn open(
+        &self,
+        _peer: SocketAddr,
+        _user: Option<&str>,
+        _cols: u16,
+        _rows: u16,
+    ) -> Option<Connection> {
+        let (connection, mut backend) = Connection::pair(ConnectionInfo::default(), 64);
+        let (typed, lets_in) = (self.typed.clone(), self.lets_in);
+        tokio::spawn(async move {
+            let mut say = "\r\nLogin: ".to_string();
+            let mut line = String::new();
+            loop {
+                let data = Output::Data(std::mem::take(&mut say).into_bytes().into());
+                let _ = backend.output.send(data).await;
+                let Some(Input::Data(bytes)) = backend.input.recv().await else {
+                    return;
+                };
+                for byte in bytes.iter().copied() {
+                    if byte != b'\r' {
+                        line.push(byte as char);
+                        continue;
+                    }
+                    typed.lock().push(std::mem::take(&mut line));
+                    if typed.lock().len() % 2 == 1 {
+                        say.push_str("\r\nPassword: ");
+                    } else if lets_in {
+                        return Router::console(backend).await;
+                    } else {
+                        say.push_str(
+                            "\r\nLogin failed, incorrect username or password\r\n\r\nLogin: ",
+                        );
+                    }
+                }
+            }
+        });
+        Some(connection)
+    }
+}
+
+#[tokio::test]
+async fn a_device_identified_over_telnet_is_read_with_the_options_too() {
+    let router = TelnetRouter {
+        lets_in: true,
+        ..TelnetRouter::default()
+    };
+    let server = serve_telnet("127.0.0.1:0".parse().unwrap(), Arc::new(router.clone()))
+        .await
+        .unwrap();
+    let (app, credential) = app_as("admin").await;
+    let extra = json!({"transport": "telnet", "profile": ""});
+    let id = device(&app, &credential, &server, extra).await;
+
+    let mut session = cli(&app, &id, CliOptions::default()).await.unwrap();
+    assert!(session.detected);
+    let identity = session.read("/system identity print").await.unwrap();
+    assert!(identity.output.contains("name:"), "{}", identity.output);
+    session.close().await;
+    assert_eq!(
+        *router.typed.lock(),
+        ["admin", PASSWORD, WITH_OPTIONS, PASSWORD]
+    );
+}
+
+#[tokio::test]
+async fn a_login_refused_over_telnet_says_which_name_was_typed() {
+    let router = TelnetRouter::default();
+    let server = serve_telnet("127.0.0.1:0".parse().unwrap(), Arc::new(router.clone()))
+        .await
+        .unwrap();
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({"transport": "telnet"})).await;
+
+    let err = cli(&app, &id, CliOptions::default()).await.err().unwrap();
+    assert_eq!(*router.typed.lock(), [WITH_OPTIONS, PASSWORD], "typed once");
+    for part in [
+        "incorrect username or password",
+        "The name Nocturne gave was `admin+ct511w4098h`",
+        "user name `admin` ",
+    ] {
+        assert!(err.message.contains(part), "{part}: {}", err.message);
+    }
+    assert!(!err.message.contains(".."), "{}", err.message);
+    assert!(!err.message.contains(PASSWORD), "{}", err.message);
+}
+
+#[tokio::test]
+async fn a_device_whose_type_does_not_exist_is_not_said_to_have_answered() {
+    let router = Router::default();
+    let server = router.serve(&["admin", WITH_OPTIONS]).await;
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({"profile": "mikrotic"})).await;
+    // The screen turns the stage `login` into "The device answered". Nobody
+    // asked it: without its type there is no name to sign in with.
+    let (code, message) = refused(&app, &id).await;
+    assert_eq!(code, "not_found");
+    assert!(message.contains("`mikrotic`"), "{message}");
+    assert_eq!(router.signed_in(), [""; 0]);
 }
 
 #[tokio::test]
