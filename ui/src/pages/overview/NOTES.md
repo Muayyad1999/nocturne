@@ -15,7 +15,7 @@ Tiles.tsx            the five readings, or the reasons there are none
 NeedsAttention.tsx   the merged, ranked list, and what it could not look at
 Running.tsx          jobs running now, with progress and a stop
 Activity.tsx         the merged audit / alert / change feed
-FirstRun.tsx         an empty inventory: two doors, no zeroes
+FirstRun.tsx         an empty inventory: three doors, no zeroes
 Unavailable.tsx      one way of saying "there is no number here", and why
 ```
 
@@ -93,6 +93,15 @@ door). Events: `devices.state`, `devices.changed`, `alerts.changed`,
   of them in tabs before touching the first. Only Acknowledge and Cancel are
   buttons, and Cancel asks first, saying that work already done is not undone.
 
+* **The third first-run door is there when there is something behind it.**
+  *Discover my network* opens the Discovery screen (`pages/discovery`), where
+  this machine's own networks are offered as places to start. `FirstRun.tsx`
+  asks `app.methods` for `discovery.scan` itself, and a build without the
+  feature shows the other two doors only: a door to "not in this build" is a
+  dead end. While the answer is on its way the door is not offered on a guess.
+  Its tests are the discovery screen's (`pages/discovery/entries.test.tsx`,
+  `tests/discovery.spec.ts`).
+
 ## What is missing, and why
 
 * **The topology thumbnail** `spec-ui-pages.md` asks for at the bottom is not
@@ -100,11 +109,6 @@ door). Events: `devices.state`, `devices.changed`, `alerts.changed`,
   renderer for a picture that is already a nav click away; the space is spent
   on the attention list instead. If it is wanted, it belongs in a
   `Thumbnail.tsx` reading `topology.get` with `invalidateOn: ['topology.changed']`.
-* **The third first-run door, *Discover my network*, is not offered.** The
-  engine has the whole `discovery.*` surface, but this build's interface has
-  no discovery screen — no route in `app/routes.tsx`, no page folder — so the
-  door would lead nowhere. Two doors that work beat three with a dead one. The
-  moment a `/discovery` screen lands, the door is four lines in `FirstRun.tsx`.
 * **No per-alert deep link.** Monitoring takes `?device=`, not `?alert=`, so an
   alert row opens that device's monitoring page (or the Alerts tab when the
   alert names no device).

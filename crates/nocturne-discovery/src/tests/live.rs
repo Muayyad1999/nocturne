@@ -14,7 +14,7 @@ use std::time::Duration;
 use nocturne_snmp::{Agent, Auth, Oid, Value as SnmpValue, oids};
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 
 use super::support;
 use crate::probe::{Probes, RealProbes};
@@ -109,15 +109,15 @@ async fn a_real_agent_is_read_with_real_snmp() {
 #[tokio::test]
 async fn a_real_banner_is_read_without_sending_anything_but_the_connection() {
     let port = banner_listener("SSH-2.0-TestIOS\r\n").await;
+    // A port of our own that nobody listens on. The one after the listener's
+    // is only closed until another test's listener is given it.
+    let taken = TcpSocket::new_v4().unwrap();
+    taken.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let closed = taken.local_addr().unwrap().port();
     let probes = RealProbes::default();
 
     let answers = probes
-        .ports(
-            "127.0.0.1".parse().unwrap(),
-            &[port, port + 1],
-            TIMEOUT,
-            true,
-        )
+        .ports("127.0.0.1".parse().unwrap(), &[port, closed], TIMEOUT, true)
         .await;
     let open: Vec<_> = answers.iter().filter(|answer| answer.open).collect();
     assert_eq!(open.len(), 1, "{answers:?}");
@@ -241,17 +241,16 @@ async fn suggest_offers_this_machines_own_networks() {
             !crate::targets::is_internal(block.addr()),
             "{network}"
         );
-        let planned = crate::targets::plan(cidr, 65_536, public, &[]).await;
-        assert!(
-            planned.is_ok(),
-            "{cidr} is offered as a starting point, so it must be scannable: {:?}",
+        let planned = crate::targets::plan(cidr, 4_096, public, &[]).await;
+        assert_eq!(
+            planned.is_err(),
+            network["too_large"].as_bool().unwrap(),
+            "{cidr} is offered as a starting point, so it is scannable or says it is too large: {:?}",
             planned.err()
         );
         if public {
             assert!(
-                crate::targets::plan(cidr, 65_536, false, &[])
-                    .await
-                    .is_err(),
+                crate::targets::plan(cidr, 4_096, false, &[]).await.is_err(),
                 "{cidr} is public, so a scan of it must ask for that"
             );
         }

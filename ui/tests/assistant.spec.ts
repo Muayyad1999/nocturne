@@ -32,10 +32,19 @@ test.describe.configure({ mode: 'serial', timeout: 300_000 });
 
 type Chunk = Record<string, unknown>;
 
-/** One streamed assistant message. `gap` holds the stream open between chunks. */
+/** One streamed assistant message. A promise in it holds the stream open (see `held`). */
 interface Reply {
-  chunks: Chunk[];
-  gap: number;
+  chunks: (Chunk | Promise<void>)[];
+}
+
+/**
+ * A place in an answer where the model stops until the test lets it go on.
+ * A pause counted in milliseconds is over before a busy machine has looked.
+ */
+function held(): { here: Promise<void>; release: () => void } {
+  let release: () => void = () => {};
+  const here = new Promise<void>((done) => (release = done));
+  return { here, release };
 }
 
 export interface FakeModel {
@@ -43,8 +52,8 @@ export interface FakeModel {
   readonly url: string;
   /** Every `/chat/completions` body the engine sent, in order. */
   readonly requests: Record<string, unknown>[];
-  /** Queue the next answer. */
-  reply(chunks: Chunk[], gap?: number): void;
+  /** Queue the next answer. A promise in it is waited for (see `held`). */
+  reply(chunks: (Chunk | Promise<void>)[]): void;
   /** What the connection test should find: a tool call, or only words. */
   toolCalling: 'native' | 'none';
   /** Models `/models` offers. */
@@ -107,17 +116,19 @@ async function startFakeModel(): Promise<FakeModel> {
                 model.toolCalling === 'native'
                   ? [calls('report_ok', { ok: true }, 'probe')]
                   : [text('Everything looks fine to me.'), stopped()],
-              gap: 0,
             }
-          : (queue.shift() ?? { chunks: [text('I have nothing to add.'), stopped()], gap: 0 });
+          : (queue.shift() ?? { chunks: [text('I have nothing to add.'), stopped()] });
 
         response.writeHead(200, {
           'content-type': 'text/event-stream',
           'cache-control': 'no-cache',
         });
         for (const chunk of reply.chunks) {
+          if (chunk instanceof Promise) {
+            await chunk;
+            continue;
+          }
           response.write(`data: ${JSON.stringify(chunk)}\n\n`);
-          if (reply.gap > 0) await new Promise((done) => setTimeout(done, reply.gap));
         }
         response.end('data: [DONE]\n\n');
       })();
@@ -131,8 +142,10 @@ async function startFakeModel(): Promise<FakeModel> {
   return Object.assign(model, {
     url: `http://127.0.0.1:${address.port}/v1`,
     requests,
-    reply: (chunks: Chunk[], gap = 0) => queue.push({ chunks, gap }),
+    reply: (chunks: (Chunk | Promise<void>)[]) => queue.push({ chunks }),
     async stop() {
+      // A test that failed has let nothing go on, and its answer is still open.
+      server.closeAllConnections();
       await new Promise<void>((done) => server.close(() => done()));
     },
   }) as FakeModel;
@@ -586,11 +599,9 @@ test.describe('a conversation', () => {
     await reset(rpc);
     await configure(rpc);
 
-    // A long, slow answer: the window has time to press Stop.
-    model.reply(
-      [text('one '), text('two '), text('three '), text('four '), text('five '), stopped()],
-      900,
-    );
+    // An answer that goes on until it is stopped.
+    const rest = held();
+    model.reply([text('one '), text('two '), rest.here, text('three '), stopped()]);
 
     await openApp(page, '/assistant', { backend });
     await ask(page, 'count slowly');
@@ -599,6 +610,7 @@ test.describe('a conversation', () => {
 
     await expect(page.getByText('Stopped by the user.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+    rest.release();
   });
 });
 
@@ -610,16 +622,17 @@ test.describe('the event stream', () => {
     await configure(rpc);
 
     const marker = 'ERR-DISABLED-MARKER';
-    model.reply(
-      [
-        text('The port is '),
-        text(`${marker} `),
-        text('because of a BPDU guard event '),
-        text('and the neighbour agrees.'),
-        stopped(),
-      ],
-      800,
-    );
+    const reloaded = held();
+    const told = held();
+    model.reply([
+      text('The port is '),
+      text(`${marker} `),
+      reloaded.here,
+      text('because of a BPDU guard event '),
+      told.here,
+      text('and the neighbour agrees.'),
+      stopped(),
+    ]);
 
     await openApp(page, '/assistant', { backend });
     await ask(page, 'why is Gi0/3 down?');
@@ -630,7 +643,13 @@ test.describe('the event stream', () => {
     await pageLoaded(page);
 
     // The window says it joined a turn already under way rather than pretending.
+    // It knows that from a piece in the middle, so it has to be listening when
+    // the next one comes.
+    await expect(log(page).getByText('why is Gi0/3 down?')).toBeVisible();
+    await expect(page.getByText('Engine online')).toBeVisible();
+    reloaded.release();
     await expect(page.getByText(/already being written/)).toBeVisible();
+    told.release();
 
     // When the turn ends, the whole answer is there — exactly once.
     await expect(page.getByText(/the neighbour agrees/)).toBeVisible();
@@ -797,8 +816,10 @@ test.describe('approvals', () => {
     await ask(page, 'read three things off core-rtr1');
     const card = page.getByRole('group', { name: 'Approval needed' });
     for (const command of commands) {
+      // The one that nobody said a word about is found by a page that asks
+      // after two seconds of silence, and a busy machine is slower than that.
+      await expect(card).toContainText(command, { timeout: 30_000 });
       await expect(card).toHaveCount(1);
-      await expect(card).toContainText(command);
       await card.getByRole('button', { name: 'Deny' }).click();
     }
     await expect(page.getByText('Three times no.')).toBeVisible();
@@ -807,6 +828,46 @@ test.describe('approvals', () => {
     // Every step is there once the turn has ended, the ones with a hole too.
     await expect(page.getByRole('button', { name: /Run commands/ })).toHaveCount(3);
     await expect(page.getByText(/did not reach this window/)).toHaveCount(0);
+
+    expect(console.messages).toEqual([]);
+  });
+
+  test('a question is asked though the event stream had died before the message was sent, and nobody had noticed', async ({
+    page,
+    request,
+  }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    await reset(rpc);
+    await configure(rpc, { confirmReads: true });
+    await seedDevice(rpc);
+    model.reply([calls('run_commands', { devices: ['core-rtr1'], commands: ['show version'] }, 'call_dead_socket')]);
+    model.reply([text('Then I leave it at that.'), stopped()]);
+
+    // As when a laptop changes networks: the socket passes for open for a
+    // minute or two, and nothing comes down it. The calls go on, over
+    // connections of their own.
+    let dead = false;
+    let lost = 0;
+    await page.routeWebSocket(/\/api\/events/, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (dead) lost += 1;
+        else socket.send(message);
+      });
+    });
+
+    await openApp(page, '/assistant', { backend });
+    await expect(page.getByRole('heading', { name: 'Ask about your network' })).toBeVisible();
+    dead = true;
+    await ask(page, 'read the version off core-rtr1');
+    const card = page.getByRole('group', { name: 'Approval needed' });
+    await expect(card).toContainText('show version', { timeout: 30_000 });
+    await expect(log(page).getByText('read the version off core-rtr1', { exact: true })).toHaveCount(1);
+    await card.getByRole('button', { name: 'Deny' }).click();
+    await expect(page.getByText('Then I leave it at that.')).toBeVisible({ timeout: 30_000 });
+    await expect(card).toHaveCount(0);
+    expect(lost).toBeGreaterThan(0);
 
     expect(console.messages).toEqual([]);
   });
@@ -823,14 +884,18 @@ test.describe('approvals', () => {
     model.reply([calls('run_commands', { devices: ['core-rtr1'], commands: ['show version'] }, 'call_slow')]);
     model.reply([text('Done.'), stopped()]);
 
-    // The read that opens the conversation is answered after the message was
-    // sent and the turn has begun, as a busy machine does it.
+    // The conversation cannot be read before the message was sent and the turn
+    // has begun, as on a busy machine. Not by a second read either, which a
+    // socket that is made anew asks for: then this would prove nothing.
     let release: () => void = () => {};
     const sent = new Promise<void>((done) => (release = done));
-    let reads = 0;
+    let held = 0;
     await page.route('**/api/rpc', async (route) => {
       const { method } = route.request().postDataJSON() as { method: string };
-      if (method === 'ai.chats.get' && (reads += 1) === 1) await sent;
+      if (method === 'ai.chats.get') {
+        held += 1;
+        await sent;
+      }
       await route.continue();
     });
 
@@ -844,6 +909,8 @@ test.describe('approvals', () => {
         return view.approvals.length;
       })
       .toBe(1);
+    expect(held).toBeGreaterThan(0);
+    await expect(page.getByLabel('Loading the conversation')).toBeVisible();
     release();
 
     const card = page.getByRole('group', { name: 'Approval needed' });
@@ -1720,6 +1787,58 @@ test.describe('the customer ledger switch', () => {
 });
 
 test.describe('the chat history', () => {
+  test('a question right after New chat is asked there, and what was opened stays open, though the answer goes on', async ({
+    page,
+    request,
+  }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    await reset(rpc);
+    await configure(rpc);
+    await seedDevice(rpc);
+    model.reply([thinking('The inventory has it. '), calls('list_devices', { site: 'HQ' })]);
+    const opened = held();
+    model.reply([text('One device '), opened.here, text('at HQ.'), stopped()]);
+
+    await openApp(page, '/assistant', { backend });
+    await ask(page, 'what is at HQ?');
+    const step = log(page).getByRole('button', { name: /List devices/ });
+    const thought = log(page).getByRole('button', { name: 'Thinking' });
+    await expect(log(page).getByText('One device')).toBeVisible();
+    await thought.click();
+    await step.click();
+    await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+    opened.release();
+    await expect(log(page).getByText('One device at HQ.')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0, { timeout: 30_000 });
+    await expect(thought).toHaveAttribute('aria-expanded', 'true');
+    await expect(step).toHaveAttribute('aria-expanded', 'true');
+    await expect(step).toBeFocused();
+
+    // The old conversation is still being answered when the next question is
+    // typed: it is for the new one, and Enter sends it.
+    const asked = held();
+    model.reply([text('It runs '), asked.here, text('IOS 15.'), stopped()]);
+    model.reply([text('None is down.'), stopped()]);
+    await ask(page, 'and what does it run?');
+    await expect(log(page).getByText('It runs')).toBeVisible();
+    await page.getByRole('button', { name: 'New chat' }).first().click();
+    await ask(page, 'is a port down?');
+    await expect(composer(page)).toHaveValue('');
+    await expect(log(page).getByText('None is down.')).toBeVisible({ timeout: 30_000 });
+    await expect(log(page).getByText('is a port down?', { exact: true })).toBeVisible();
+    await expect(log(page).getByText('It runs')).toHaveCount(0);
+
+    const rail = page.getByRole('complementary', { name: 'Conversations' });
+    await rail.getByRole('button', { name: /^what is at HQ/ }).click();
+    await expect(log(page).getByText('and what does it run?')).toBeVisible();
+    asked.release();
+    await expect(log(page).getByText('It runs IOS 15.')).toBeVisible({ timeout: 30_000 });
+    await expect(log(page).getByText('is a port down?')).toHaveCount(0);
+
+    expect(console.messages).toEqual([]);
+  });
+
   test('lists conversations, renames one and deletes one', async ({ page, request }) => {
     const console = watchConsole(page);
     const rpc = rpcFor(request, backend);
@@ -1756,6 +1875,19 @@ test.describe('the chat history', () => {
     await page.getByRole('menuitem', { name: 'Delete' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(rail.getByRole('button', { name: /^Monday incident/ })).toHaveCount(0);
+
+    // The last one as well. Its words go with it, and there is a new one to
+    // ask the next question in. (The window began with an empty list, so it
+    // has made one of its own accord before.)
+    await expect(page.getByText('Second answer.')).toBeVisible();
+    await rail.getByRole('button', { name: /Actions for the second question/ }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(page.getByRole('heading', { name: 'Ask about your network' })).toBeVisible();
+    await expect(page.getByText('Second answer.')).toHaveCount(0);
+    model.reply([text('Third answer.'), stopped()]);
+    await ask(page, 'the third question');
+    await expect(page.getByText('Third answer.')).toBeVisible();
 
     expect(console.messages).toEqual([]);
   });

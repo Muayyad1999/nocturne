@@ -512,12 +512,20 @@ pub fn unused_vlan(world: &World, _settings: &Settings, report: &mut CheckReport
 ///
 /// Look-alikes: **default names** (`default`, `VLAN0010`) say nothing, and
 /// differences of **case, spaces, hyphens and underscores** (`Voice-VLAN`
-/// against `voice_vlan`) are not differences anybody needs to know about.
+/// against `voice_vlan`) are not differences anybody needs to know about. The
+/// name **a lab** gives a VLAN is no second name of the real one.
 pub fn vlan_name_inconsistent(world: &World, _settings: &Settings, report: &mut CheckReport) {
+    for devices in world.networks() {
+        vlan_names_of(world, &devices, report);
+    }
+}
+
+/// The names one network gives its VLANs.
+fn vlan_names_of(world: &World, devices: &[&DeviceData], report: &mut CheckReport) {
     // VLAN id → name key → (spelling, devices)
     let mut names: BTreeMap<u64, BTreeMap<String, (String, Vec<String>)>> = BTreeMap::new();
     let mut any_named = false;
-    for data in &world.devices {
+    for data in devices {
         let Some(vlans) = data.vlans.as_ref() else {
             continue;
         };
@@ -536,7 +544,7 @@ pub fn vlan_name_inconsistent(world: &World, _settings: &Settings, report: &mut 
         }
     }
 
-    for data in world.targets() {
+    for data in devices.iter().filter(|data| world.is_target(data.id())) {
         if data.vlans.is_none() {
             report.skip(data.id(), "no VLAN list collected");
         } else if !any_named {
