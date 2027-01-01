@@ -462,6 +462,31 @@ fn started_with(config: &str) -> (Lab, NodeId) {
     (lab, node)
 }
 
+/// Only what the radio can write anew is taken out of a lab file: a line for a
+/// radio it does not have stays, and is reported at every start.
+#[test]
+fn a_line_for_a_radio_the_node_has_not_stays_in_its_lab_file() {
+    let wrong = "radio Dot11Radio1 tx-power=3";
+    let file = LabSpec {
+        nodes: vec![NodeSpec {
+            name: "R".into(),
+            model: "radio-bridge".into(),
+            startup_config: Some(format!("hostname X\n{wrong}\nend\n")),
+            ..NodeSpec::default()
+        }],
+        ..LabSpec::default()
+    };
+    let mut lab = Lab::from_spec(&file).unwrap();
+    let node = lab.node_by_name("R").unwrap();
+    for _ in 0..2 {
+        let errors = lab.startup_errors(node);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].0, wrong);
+        set(&mut lab, node, &["tx-power 9"]);
+        restart(&mut lab, node);
+    }
+}
+
 /// A line that took an entry away when the radio started has done its work: an
 /// entry of that name that is added later is not taken away by it.
 #[test]
@@ -488,7 +513,7 @@ fn an_entry_survives_a_restart_where_the_lab_file_once_removed_one_of_its_name()
 /// behind a line that ends the reading of the file, or in a banner.
 #[test]
 fn a_setting_and_an_entry_are_stored_where_the_radio_will_read_them() {
-    let banner = "no schedule changes on Sunday\nno schedule g\n\
+    let banner = "no schedule changes on Sunday, 2^3 hours\nno schedule g\n\
                   schedule g startup interval 5 run \"x\"\nradio do0 tx-power=1\nend";
     for file in [
         "hostname X\nEND\n".to_string(),
