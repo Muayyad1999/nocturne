@@ -122,6 +122,16 @@ impl Shell {
     /// stands. Only the class of a line that is no read depends on it, so it
     /// is generous where the shells differ.
     pub(super) fn parts(&self, line: &str) -> Vec<Part> {
+        let mut parts = self.parts_read(line, false);
+        // `$'…'` is one quotation with escapes in it to bash and zsh, and a `$`
+        // before a plain one to dash: a `\'` in it ends it there and not here.
+        if line.contains("$'") {
+            parts.extend(self.parts_read(line, true));
+        }
+        parts
+    }
+
+    fn parts_read(&self, line: &str, escapes: bool) -> Vec<Part> {
         enum Within {
             Double,
             /// A substitution, up to this character.
@@ -170,9 +180,16 @@ impl Shell {
                     piece.push(at, ch, None);
                 }
                 '\'' => {
+                    let escapes = escapes && at > 0 && line.as_bytes()[at - 1] == b'$';
                     piece.push(at, ch, None);
                     while let Some(&(at, ch)) = chars.get(index) {
                         index += 1;
+                        if escapes && ch == '\\' && index < chars.len() {
+                            let (at, ch) = chars[index];
+                            piece.push(at, ch, Some(ch));
+                            index += 1;
+                            continue;
+                        }
                         if ch == '\'' {
                             piece.push(at, ch, None);
                             break;

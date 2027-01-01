@@ -183,7 +183,7 @@ policy:
     - '^(?:ls|ll)(?:\s+-[a-zA-Z1]+|\s+--[a-z\-]+(?:=[\w\-]+)?)*(?:\s+[\w./][\w./\-:@+,]*)*$'
     - '^stat(?:\s+-[fLt]+)*(?:\s+[\w./][\w./\-:@+,]*)+$'
     - '^(?:which(?:\s+-a)?|type|command\s+-v)\s+[\w.][\w.\-]*$'
-    - '^sysctl(?:\s+(?:-n|-e))*(?:\s+(?:-a|[\w./\-]*[\w.][\w./\-]*))$'
+    - '^sysctl(?:\s+(?:-n|-e))*(?:\s+(?:-a|[\w.][\w./\-]*))$'
     # Networking. No verb, or one that shows: `ip addr add …` is a change, and
     # `ip link s` is short for `set`.
     - '^ip(?:\s+-{1,2}(?:s(?:tat(?:istic)?s?)?|d(?:etails?)?|4|6|br(?:ief)?|c(?:olor)?(?:=\w+)?|j(?:son)?|p(?:retty)?|o(?:neline)?|h(?:uman(?:-readable)?)?|r(?:esolve)?|iec|N(?:umeric)?))*\s+(?:addr(?:ess)?|a|link|l|route|r|ro|neigh(?:bour|bor)?|n|rule|ru|vrf|maddr(?:ess)?|mroute|tunnel|tunl|netns|nexthop)(?:\s+(?:show|list|ls|lst)(?:\s+[\w.\-/:@]+)*)?$'
@@ -254,7 +254,7 @@ policy:
       says: 'sends packets as fast as it can; `ping -c 5 10.0.0.1` is a read'
     - match: '^ping6?\s.*-\w*c\s*0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
       says: 'sends more than a thousand packets; up to 1000 are a read'
-    - match: '^ping6?\s.*-\w*i\s*0*(?:[.,][01]\d*|[.,])?(?:\s|$)'
+    - match: '^ping6?\s.*-\w*i\s*(?:0+(?:[.,](?:[01]\d*)?)?|[.,][01]\d*)(?:\s|$)'
       says: 'sends packets without waiting between them; `-i 0.2` and more is a read'
     - match: '^ping6?(?:\s+(?:-[46nqOD]+|-[IWstMQ]\s*\S+|[\w.:%][\w.:%\-]*))+$'
       says: 'goes on until somebody stops it; `ping -c 5 10.0.0.1` is a read'
@@ -272,7 +272,7 @@ policy:
       says: 'writes a file'
     - match: '^(?:tail|journalctl|dmesg)\s(?:.*\s)?-(?:\w*[fFw]\b|-follow)'
       says: 'goes on until somebody stops it; `-n 50` shows the last lines'
-    - match: '^(?:top|htop|less|more|watch|vi|vim|nano)\b'
+    - match: '^(?:top(?:\s+(?:-[cHiSw]+|-[dnopu]\s*\S+))*$|(?:htop|less|more|watch|vi|vim|nano)\b)'
       says: 'is a screen that waits for keys; `top -b -n 1` is a read'
     - match: '^(?:awk|gawk|mawk|sed|perl|python3?|xargs|sh|bash|dash|find)\b'
       says: 'can run commands and write files'

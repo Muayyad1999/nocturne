@@ -230,9 +230,9 @@ policy:
     - '^file\s+(?:delete|copy|rename|archive)\b'
     - '^test\s+\S'
   change:
-    - match: '^ping\s.*\scount\s+0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
+    - match: '^ping\s(?:.*\s)?count\s+0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
       says: 'sends more than a thousand packets; up to 1000 are a read'
-    - match: '^(?:ping|traceroute)\s.*\s(?:interval|wait)\s+0*(?:\.\d*)?(?:\s|$)'
+    - match: '^(?:ping|traceroute)\s(?:.*\s)?(?:interval|wait)\s+(?:0+(?:\.\d*)?|\.\d+)(?:\s|$)'
       says: 'sends packets without waiting between them; a second or more is a read'
     - match: '^file\s+\S+\s.*(?:master\.passwd|spwd\.db|/\.ssh\b|ssh_host_|_key\b|\.(?:pem|key|p12)\b)'
       says: 'reads a file that holds keys or passwords'

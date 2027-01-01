@@ -167,7 +167,7 @@ policy:
   read_only:
     # /ip address print detail, /interface print terse without-paging,
     # /ip route print where dst-address=0.0.0.0/0, print at the current menu.
-    - '^/?(?:[\w\-]+\s+)*print(?:\s+(?:detail|terse|brief|stats|stats-detail|all|count-only|without-paging|show-ids|oid|value-list|as-value|status|proplist=[\w,.\-]+|from=(?:\[\]|[\w*,.\-]+)))*(?:\s+where(?:\s+(?:!?[\w.\-]+(?:(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?)?|(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?|"(?:[^"\\]|\\.)*"|&&|\|\|))+)?$'
+    - '^/?(?:[\w\-]+\s+)*print(?:\s+(?:detail|terse|brief|stats|stats-detail|all|count-only|without-paging|show-ids|oid|value-list|as-value|status|proplist=[\w,.\-]+|from=(?:\[\]|[\w*,.\-]+)))*(?:\s+where(?:\s+(?:!?[\w.\-]+(?:(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?)?|(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?|"(?:[^"\\]|\\.)*"|\d[\w.:/\-]*|&&|\|\|))+)?$'
     # /export, /ip firewall export terse — but not `export file=backup`.
     - '^/?(?:[\w\-]+\s+)*export(?:\s+(?:verbose|terse|compact|hide-sensitive|show-sensitive))*$'
     # /system resource get uptime, /interface get ether1 running,
@@ -190,9 +190,9 @@ policy:
       says: 'goes on until somebody stops it; without `follow` or `interval=` it is a read'
     - match: '^/?tool\s+flood-ping\b'
       says: 'sends packets as fast as the router can; `/ping 10.0.0.1 count=5` is a read'
-    - match: '^/?(?:tool\s+)?ping\s.*\scount=0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
+    - match: '^/?(?:tool\s+)?ping\s(?:.*\s)?count=0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
       says: 'sends more than a thousand packets; `count=1000` and less is a read'
-    - match: '^/?(?:tool\s+)?ping\s.*\sinterval=(?:0*(?:\.0\d*|\.)?s?|0*\d{1,2}ms|\d*us|[0:]+(?:\.0\d*)?)(?:\s|$)'
+    - match: '^/?(?:tool\s+)?ping\s(?:.*\s)?interval=(?:0*(?:\.0\d*|\.)?s?|0*\d{1,2}ms|\d*us|[0:]+(?:\.0\d*)?)(?:\s|$)'
       says: 'sends packets without waiting between them; `interval=100ms` and more is a read'
     - match: '^/?interface\s+wireless\s+align\b'
       says: 'takes the radio out of service while it runs'
@@ -207,7 +207,7 @@ policy:
     escape: '\'
     path: '/'
     inside:
-      - 'find(?:\s+where)?(?:\s+(?:!?[\w.\-]+(?:(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?)?|(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?|"(?:[^"\\]|\\.)*"|&&|\|\|))*'
+      - 'find(?:\s+where)?(?:\s+(?:!?[\w.\-]+(?:(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?)?|(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?|"(?:[^"\\]|\\.)*"|\d[\w.:/\-]*|&&|\|\|))*'
     filters: {}
   dangerous:
     # Everything that takes the device, its configuration or its software away.

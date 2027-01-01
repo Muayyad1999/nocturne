@@ -1,5 +1,5 @@
 use super::*;
-use crate::profile::{Origin, PolicySpec, Registry};
+use crate::profile::{PolicySpec, Registry};
 
 /// The policy of a device type that comes with Nocturne.
 fn shipped(id: &str) -> Policy {
@@ -266,10 +266,10 @@ id: radio_os
 name: Radio OS
 policy:
   read_only:
-- '^/?[\w\-]+(?:\s+[\w\-]+)*\s+monitor\s+[\w\-,.]+(?:\s+once)?\s*$'
-- '^/?[\w\-]+(?:\s+[\w\-]+)*\s+print(?:\s+detail)?\s*$'
+    - '^/?[\w\-]+(?:\s+[\w\-]+)*\s+monitor\s+[\w\-,.]+(?:\s+once)?\s*$'
+    - '^/?[\w\-]+(?:\s+[\w\-]+)*\s+print(?:\s+detail)?\s*$'
   disruptive:
-- '^/?interface\s+wireless\s+(?:scan|align)\b'
+    - '^/?interface\s+wireless\s+(?:scan|align)\b'
 "#;
     let mut registry = Registry::empty();
     let platform = registry.add(PROFILE, Origin::User).unwrap();

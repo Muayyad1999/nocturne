@@ -294,6 +294,11 @@ impl Rules {
                         let rest = rest.trim();
                         if !rest.is_empty() {
                             forms.push(rest.to_string());
+                            // `sudo /sbin/reboot`: the folder is not the name.
+                            let (word, given) = rest.split_once(' ').unwrap_or((rest, ""));
+                            if let Some((_, name)) = word.rsplit_once('/') {
+                                forms.push(format!("{name} {given}").trim_end().to_string());
+                            }
                         }
                     }
                 }

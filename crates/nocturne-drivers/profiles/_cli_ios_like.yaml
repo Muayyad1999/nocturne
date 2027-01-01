@@ -143,7 +143,7 @@ policy:
     # A flood is no read: it can fill a link, and the device's processor.
     - match: '^(?:pi\S*)\s.*\s(?:r|re|rep\w*|c|co\w*)\s+(?:0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))|u\w*)(?:\s|$)'
       says: 'sends more than a thousand packets; up to 1000 are a read'
-    - match: '^(?:pi|tr)\S*\s.*\s(?:t|ti\w*|i|in\w*)\s+0*(?:\.\d*)?(?:\s|$)'
+    - match: '^(?:pi|tr)\S*\s.*\s(?:t|ti\w*|i|in\w*)\s+(?:0+(?:\.\d*)?|\.\d+)(?:\s|$)'
       says: 'sends packets without waiting between them; a timeout or an interval of a second or more is a read'
     - match: '^tr\S*\s.*\s(?:p|pr\w*)\s+0*[1-9]\d+(?:\s|$)'
       says: 'sends ten packets and more to every hop; up to 9 are a read'

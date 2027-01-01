@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::policy::CommandClass;
 use crate::profile::Platform;
 use crate::term::Screen;
 
@@ -464,6 +465,18 @@ impl CliSession {
                 if startup { "startup" } else { "running" }
             ))
         })?;
+        // The command is data somebody wrote, and every caller sends it before
+        // a person has approved anything: it passes the gate like any other.
+        let verdict = self.platform.policy().classify(&command);
+        if verdict.class != CommandClass::ReadOnly {
+            return Err(DriverError::Unsupported(format!(
+                "the `{}` profile reads the {} configuration with a command that is not a read, \
+                 so it was not sent: {}",
+                self.platform.id(),
+                if startup { "startup" } else { "running" },
+                verdict.reason
+            )));
+        }
         let output = self
             .exec_with_timeout(
                 &command,
@@ -1320,6 +1333,8 @@ config:
   running: show running-config
   ignore: ['^Building configuration', '^Current configuration', '^\s*$']
   errors: ['^% ']
+policy:
+  read_only: ['^show\b']
 "#;
 
     pub fn platform() -> Arc<Platform> {
@@ -1434,6 +1449,42 @@ mod tests {
         assert!(!vlans.output.contains("More"));
         let config = session.fetch_config(false).await.unwrap();
         assert_eq!(config, "!\nhostname X\n!\nvlan 10\n name Staff\n!\nend\n");
+    }
+
+    /// A change reads the configuration before anybody has approved it, with
+    /// whatever command the device type names.
+    #[tokio::test(start_paused = true)]
+    async fn a_configuration_command_that_is_no_read_is_not_sent() {
+        let (sent, mut transcript) = tokio::sync::mpsc::unbounded_channel();
+        for command in ["show running-config ; erase startup-config", "backup now"] {
+            let profile = IOS_PROFILE.replace("show running-config", command);
+            assert_ne!(profile, IOS_PROFILE);
+            let platform = crate::profile::Registry::empty()
+                .add(&profile, crate::profile::Origin::User)
+                .unwrap();
+            let mut session = CliSession::start(
+                Box::new(FakeDevice::ssh("SW1")),
+                platform,
+                &credentials(),
+                &SessionOptions::default(),
+                Some(sent.clone()),
+            )
+            .await
+            .unwrap();
+            let refused = session.fetch_config(false).await;
+            assert!(
+                matches!(&refused, Err(DriverError::Unsupported(why)) if why.contains("is not a read")),
+                "{refused:?}"
+            );
+        }
+        while let Ok(item) = transcript.try_recv() {
+            if let Transcript::Sent { text, .. } = item {
+                assert!(
+                    !text.contains("erase") && !text.contains("backup"),
+                    "{text}"
+                );
+            }
+        }
     }
 
     #[tokio::test(start_paused = true)]

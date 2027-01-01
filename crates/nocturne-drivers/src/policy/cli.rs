@@ -466,8 +466,11 @@ impl Cli {
                      takes short forms is not known: write it out"
                 )),
                 (Some(does), true) => refuse(format!("`| {}` {does}", shown(written))),
-                (Some(does), false) => refuse(format!(
+                (Some(does), false) if self.short_filters => refuse(format!(
                     "`| {name}` is short for `| {full}` on this device, which {does}"
+                )),
+                (Some(does), false) => refuse(format!(
+                    "`| {name}` may be short for `| {full}` on this device, which {does}"
                 )),
             },
             [] => {
@@ -628,6 +631,7 @@ impl Cli {
                 false => !cell.quoted && self.separates(cell),
             };
             for command in scan.cells.split(outer) {
+                parts.extend(self.from_the_root(&scan, command));
                 if self.knows_filters {
                     let bar = command.iter().position(|cell| cell.is_live('|'));
                     parts.push(
@@ -643,21 +647,7 @@ impl Cli {
                 }
             }
         }
-        if let Some(slash) = self.path {
-            let rooted: Vec<String> = parts
-                .iter()
-                .flat_map(|part| {
-                    part.match_indices(slash)
-                        .filter(|(at, _)| {
-                            part[..*at]
-                                .chars()
-                                .next_back()
-                                .is_some_and(char::is_whitespace)
-                        })
-                        .map(|(at, _)| part[at..].to_string())
-                })
-                .collect();
-            parts.extend(rooted);
+        if self.path.is_some() {
             let climbed: Vec<String> = parts
                 .iter()
                 .filter(|part| part.contains(".."))
@@ -704,6 +694,18 @@ impl Cli {
         }
         pieces.push(&cells[start..]);
         pieces
+    }
+
+    /// What a word that begins with a slash begins: the path starts over at the
+    /// root there. In a quotation it is only text.
+    fn from_the_root(&self, scan: &Scan, cells: &[Cell]) -> Vec<String> {
+        let Some(slash) = self.path else {
+            return Vec::new();
+        };
+        (1..cells.len())
+            .filter(|at| !cells[*at].quoted && cells[*at].ch == slash && cells[at - 1].is_blank())
+            .map(|at| scan.text(&cells[at..]).to_string())
+            .collect()
     }
 
     /// `/ip address .. .. system reboot` as `/system reboot`.

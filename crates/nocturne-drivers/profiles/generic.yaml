@@ -79,13 +79,13 @@ policy:
   runs:
     - '^(?:do|sudo|nohup|xargs|vsh|bash|sh)(?:\s+-\S+)*\s+'
   change:
-    - match: '^ping\S*\s.*(?:\s-[cn]\s*|\s(?:count|repeat)\s+)0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
+    - match: '^ping\S*\s(?:.*\s)?(?:-[cn]\s*|(?:count|repeat)\s+)0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
       says: 'sends more than a thousand packets; up to 1000 are a read'
     - match: '^ping\S*\s(?:.*\s)?-\w*f'
       says: 'sends packets as fast as it can on some devices; without `-f` it is a read'
-    - match: '^(?:ping|trace)\S*\s.*\s(?:interval|timeout|-i)\s*0*(?:\.\d*)?(?:\s|$)'
+    - match: '^(?:ping|trace)\S*\s(?:.*\s)?(?:interval|timeout|-i)\s*(?:0+(?:\.\d*)?|\.\d+)(?:\s|$)'
       says: 'sends packets without waiting between them; a second or more is a read'
-    - match: '^ping\S*\s.*\s-m\s*\d{1,2}(?:\s|$)'
+    - match: '^ping\S*\s(?:.*\s)?-m\s*\d{1,2}(?:\s|$)'
       says: 'sends packets almost without waiting between them on some devices'
     # Huawei VRP and H3C Comware: with a name after it, the archive is written.
     - match: '^display\s+diagnostic-information\s+\S'
