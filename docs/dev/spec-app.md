@@ -85,7 +85,7 @@ that is taken is `conflict`.
 | `add_tags`, `remove_tags` | lists |
 
 * **All of them or none.** The whole edit is worked out and checked for every
-  device before the first is stored. One audit entry and one `devices.changed`
+  device before the first is stored, and they are stored together. One audit entry and one `devices.changed`
   name all of them.
 * **Simulated devices keep their SNMP settings.** What the patch says of SNMP
   (`monitor_snmp`, `snmp_credential_id`, `snmp_port`) is for the others;
@@ -134,7 +134,7 @@ never come.
 
 | `error.code` | What happened |
 |---|---|
-| `timeout` | Silence. An agent never says that a community is wrong, so this is never called a wrong community: SNMP may be off there, it may expect another one, or something on the way drops the question. Of a device behind a jump host it adds that SNMP does not go through one |
+| `timeout` | Silence. An agent never says that a community is wrong, so this is never called a wrong community: SNMP may be off there, it may expect another one, or something on the way drops the question. Of a question in version 2c it says that an old agent may know version 1 only, which it meets with the same silence. Of a version 3 login with privacy it says that the privacy method or passphrase may be another: net-snmp's agent cannot read such a question and drops it. Of a device behind a jump host it adds that SNMP does not go through one |
 | `unauthorized`, `details.field` is `monitor.snmp_credential_id` | It answered and refuses the login. Only version 3 does that |
 | `unauthorized`, `details.reason` is `vault_locked` | The vault is locked, and what to ask with is in it. Nothing was asked, and nobody may call it a refusal by the device |
 | `unavailable` | The question could not be sent, or the answer was something else than an answer to it |
@@ -185,6 +185,11 @@ One form for adding and editing, for every kind of device. Under the switch
 * **SNMP on with nothing to ask with is stopped**, at the field, and only when
   saving would make it so: a device that already was that way can still be given
   another site, and is told about.
+* **Somebody who knows an address and a web page** is told under *Connection* that
+  *Monitor only* is the choice for it; after that an address is all the form needs.
+* **An address that is in the inventory already** is said where it is typed, with
+  the name of that device and the way to it, and is not refused: two sites behind
+  jump hosts may use the same addresses.
 * **Nothing out of sight keeps a device from being saved.** What is wrong in a
   field that is not there or is switched off is held against nobody, and the
   setting that is stored stays. A refusal by the engine about such a field is
@@ -194,10 +199,12 @@ One form for adding and editing, for every kind of device. Under the switch
 * **A way SNMP does not take** is said beside the login: it is not sent to a host
   name, and not through the jump host the login goes through.
 * **A device that is only monitored** has no field for a port, a login of a
-  command line or a jump host, and its test is the test of SNMP. What it had of
-  them is taken off when it is saved: nobody could see it there, and a login in
-  use cannot be deleted. If SNMP was asked with that login, it is kept as the SNMP
-  login.
+  command line or a jump host, and its test is the test of SNMP. A device that
+  loses its command line here loses them with it; if SNMP was asked with that
+  login, it is kept as the SNMP login. A device that was only monitored already
+  keeps the ones it has, because somebody gave them to it on purpose (a camera's
+  login and port are kept there): the form says "The login “Cameras” is kept with
+  it", and *Take it off* does that.
 * **A simulated device** can have SNMP switched off and not on.
 * **A name of any length stays inside.** The names of devices and logins, and
   what a device calls itself, need not have a place to break at. They wrap where
@@ -216,12 +223,16 @@ A test works on a stored device. When something was changed, or a login is being
 typed, the button says that it saves first (*Save and test SNMP*).
 
 A device that answered is worth more than "ok". When its description is one a
-device type knows, that type is offered; when it is listed under its address, the
-name it gives itself is. After silence there is *Ping it*, which tells a switch
+device type knows, that type is offered, beside the one that was chosen when that is
+another; when it is listed under its address, the name it gives itself is. When
+the login found one kind of device and the description is that of another, both
+are named and nothing is offered: which of them is right is not known here. After silence there is *Ping it*, which tells a switch
 that is off from a community that is wrong. What is not the device's doing is put
 right from the answer: a refused host key leads to its question, and a locked
 vault has *Unlock the vault…*, once, also when the login and SNMP both wait for
-it (`spec-way-back-in.md`). Every answer stands below the end of
+it (`spec-way-back-in.md`). Where nothing was sent because of how the device is set
+up here (no login, a camera), it says that the device was not tried, and not that the
+address may be wrong. Every answer stands below the end of
 a long form, so it is brought into sight whole once it has arrived, and in one
 step for somebody who asked the system for less motion.
 
@@ -236,9 +247,10 @@ and, for ONV, the M in the model name.
 monitored: with the focus on the SNMP login, and when that is missing the reason
 beside it, or on the first switch when SNMP or all of the monitoring is off. It
 is where a message that a device cannot be read over SNMP, or that nothing is
-switched on for it, has to lead; the device's own page does. Closing the form
+switched on for it, leads: from the device's own page, and from the strip above
+Monitoring, which has one line, and one link, for each such device. Closing the form
 takes the parameter out of the address. While Nocturne asks for the master
-password the form waits: it would lie on top of the question.
+password the form lies under the question, and has the focus after it.
 
 **Bulk edit** sets the same four (SNMP, its login with *New…*, its port, *Ask
 every*), says in one sentence what it is about to do, and names the devices that
@@ -250,6 +262,7 @@ Engine, through `App::rpc`: `connect/try_snmp/tests.rs` (every row of the tables
 above against an agent in process, and net-snmp's `snmpd` in versions 1, 2c and 3
 where it is installed) and `inventory.rs`
 (`bulk_update_sets_how_devices_are_monitored`,
+`a_bulk_edit_that_cannot_be_written_to_the_end_is_not_half_done`,
 `a_bulk_edit_one_device_cannot_take_changes_none_of_them`,
 `editing_a_device_keeps_its_snmp_login`,
 `what_cannot_be_monitored_with_is_refused_by_the_name_of_its_field`).
@@ -263,8 +276,5 @@ from the form to the counters, against switches that answer real SNMP.
   `devices.bulk_update` that does not exist.
 * SNMP to a device that is known by a host name. Monitoring sends it to an
   address only, so the test and the form say that instead of trying.
-* The links in Monitoring's strip (`ui/src/pages/monitoring/StatusStrip.tsx`):
-  "SNMP cannot be read" leads to Settings and "nothing is switched on" to the
-  list of devices, not yet to the form.
 * Monitoring asks a simulated device that has SNMP switched on all the same
   (`plan` in `nocturne-monitor/src/poll.rs`).

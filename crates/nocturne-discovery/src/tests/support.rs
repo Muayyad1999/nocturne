@@ -97,6 +97,8 @@ pub struct FakeProbes {
     sent: Mutex<Vec<Sent>>,
     /// Added to every probe, so a test can make one take long enough to cancel.
     delay: Mutex<Duration>,
+    /// Why this machine can send no echo request, when it cannot.
+    no_echo: Mutex<Option<String>>,
     /// Echo requests waiting for their answer, now and at the most.
     waiting: Mutex<(usize, usize)>,
     /// TCP connections waiting for their answer, now and at the most.
@@ -159,6 +161,12 @@ impl FakeProbes {
         std::mem::take(&mut self.looked_up.lock())
     }
 
+    /// A machine with no way left to send an echo request.
+    pub fn without_echo(self: &Arc<Self>, reason: &str) -> Arc<Self> {
+        *self.no_echo.lock() = Some(reason.to_string());
+        self.clone()
+    }
+
     pub fn delay(self: &Arc<Self>, delay: Duration) -> Arc<Self> {
         *self.delay.lock() = delay;
         self.clone()
@@ -219,8 +227,11 @@ impl FakeProbes {
 
 #[async_trait]
 impl Probes for FakeProbes {
-    async fn echo(&self, address: IpAddr, _timeout: Duration) -> Option<f64> {
+    async fn echo(&self, address: IpAddr, _timeout: Duration) -> Result<Option<f64>, String> {
         self.record("echo", address, 0, "");
+        if let Some(reason) = self.no_echo.lock().clone() {
+            return Err(reason);
+        }
         {
             let mut waiting = self.waiting.lock();
             waiting.0 += 1;
@@ -237,10 +248,10 @@ impl Probes for FakeProbes {
             tokio::time::sleep(slow).await;
         }
         self.waiting.lock().0 -= 1;
-        self.hosts
-            .lock()
+        let hosts = self.hosts.lock();
+        Ok(hosts
             .get(&address.to_string())
-            .and_then(|host| host.echo_ms)
+            .and_then(|host| host.echo_ms))
     }
 
     async fn ports(

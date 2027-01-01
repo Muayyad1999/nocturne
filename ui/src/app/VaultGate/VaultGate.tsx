@@ -120,6 +120,8 @@ function Question({ since }: { since: number }) {
       // It comes by itself, and often to a window somebody is about to click
       // to bring it to the front.
       closeOnPressOutside={false}
+      // A form that an address opens comes up after it, and waits for it.
+      front
       size="sm"
       title="Unlock Nocturne"
       description={

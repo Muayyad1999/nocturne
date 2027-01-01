@@ -29,6 +29,11 @@ export interface DialogProps {
    * way to whatever was there a moment ago.
    */
   closeOnPressOutside?: boolean;
+  /**
+   * Stays above every drawer and dialog, also those that open after it: for
+   * the question everything else waits for.
+   */
+  front?: boolean;
   className?: string;
 }
 
@@ -47,6 +52,7 @@ export function Dialog({
   size = 'md',
   dismissible = true,
   closeOnPressOutside = true,
+  front = false,
   className,
 }: DialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -55,6 +61,7 @@ export function Dialog({
 
   useLayer(open, dialogRef, {
     modal: true,
+    front,
     onEscape: close,
     onPressOutside: closeOnPressOutside ? close : undefined,
   });
@@ -63,7 +70,7 @@ export function Dialog({
   if (!open) return null;
   return (
     <Portal>
-      <div className={styles.scrim}>
+      <div className={styles.scrim} data-front={front || undefined}>
         <div
           ref={dialogRef}
           role="dialog"

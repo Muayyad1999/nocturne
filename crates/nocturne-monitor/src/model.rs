@@ -829,6 +829,10 @@ pub struct DeviceRecord {
 pub struct Answered {
     /// An echo, or a connection to its management port.
     pub echoes: bool,
+    /// Its management port, which is asked where no echo was answered. While
+    /// this machine can send no echo, only the silence of that, or of SNMP,
+    /// says that the device is gone.
+    pub port: bool,
     pub snmp: bool,
 }
 

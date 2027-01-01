@@ -3827,9 +3827,11 @@ dependencies = [
  "anyhow",
  "dirs",
  "futures",
+ "icu_normalizer",
  "nocturne-app",
  "nocturne-suite",
  "parking_lot",
+ "regex",
  "rfd",
  "serde",
  "serde_json",
@@ -3891,17 +3893,23 @@ name = "nocturne-drivers"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "bytes",
+ "chrono",
+ "getrandom 0.3.4",
  "include_dir",
  "indexmap 2.14.2",
  "minijinja",
  "nocturne-textfsm",
+ "num-bigint 0.5.1",
  "pretty_assertions",
+ "quick-xml 0.42.0",
  "regex",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "similar",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4078,6 +4086,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "winping-rs",
  "x509-parser",
 ]
 
@@ -4168,6 +4177,19 @@ dependencies = [
 [[package]]
 name = "nocturne-radio"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "nocturne-app",
+ "nocturne-drivers",
+ "nocturne-rf",
+ "nocturne-transport",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "nocturne-rf"
@@ -4394,6 +4416,22 @@ dependencies = [
  "tokio",
  "tracing",
  "zeroize",
+]
+
+[[package]]
+name = "nocturne-video"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "chrono",
+ "hex",
+ "nocturne-transport",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -8631,6 +8669,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winping-rs"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c08a5615d567391ec0bd3563e6530219887ffbe07731dedb45690125ce8fba44"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

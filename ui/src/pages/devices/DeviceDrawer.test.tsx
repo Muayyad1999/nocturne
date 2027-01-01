@@ -327,6 +327,24 @@ describe('a device that is logged in to', () => {
 });
 
 describe('an open form', () => {
+  it('says which device is listed at the address already, and never that it is its own', async () => {
+    const known = deviceRow({ id: 'known', name: 'PoE-SW-05', address: '10.1.0.5' });
+    await show({ devices: [known, deviceRow({ id: 'practice', name: 'R1', address: '10.1.0.9', lab: { lab_id: 'l', node: 'R1' } })] });
+    await type('Address', ' 10.1.0.5 ');
+    expect(document.body.textContent).toContain('“PoE-SW-05” is listed at this address already.');
+    expect([...document.querySelectorAll('a')].find((link) => link.textContent === 'Look at it')?.getAttribute('href')).toBe(
+      '/devices/known',
+    );
+    // One of a lab is in no one's way, and neither is the next address.
+    await type('Address', '10.1.0.9');
+    expect(document.body.textContent).not.toContain('at this address already');
+    act(() => root?.unmount());
+
+    root = createRoot(host as HTMLElement);
+    await show({ device: known, devices: [known] });
+    expect(document.body.textContent).not.toContain('at this address already');
+  });
+
   it('is not put back by a poll, and takes what was changed elsewhere in the rest', async () => {
     const device = deviceRow({ site: 'HQ', role: 'access' });
     await show({ device, devices: [device] });
@@ -360,6 +378,29 @@ describe('an open form', () => {
     expect(said(field('SNMP login'))).toBe('the selected SNMP login no longer exists');
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('keeps the login of a device that is only monitored, says so, and takes it off when asked', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    const device = deviceRow({
+      transport: 'none',
+      credential_id: 'campus',
+      monitor: { enabled: true, icmp: true, snmp: true, interval_s: 60 },
+    });
+    await show({ device, devices: [device] });
+    expect(document.body.textContent).toContain('The login “Campus” is kept with it.');
+    await type('Site', 'Annex');
+    await press('Save changes');
+    expect(sent('devices.update')[0]).toMatchObject({ site: 'Annex', credential_id: 'campus' });
+
+    await press('Take it off');
+    expect(document.body.textContent).not.toContain('is kept with it');
+    await press('Save changes');
+    // SNMP was asked with it, and still is.
+    expect(sent('devices.update')[1]).toMatchObject({
+      credential_id: '',
+      monitor: { snmp: true, snmp_credential_id: 'campus' },
+    });
   });
 
   it('says a refusal at the end when the field it is about is not there', async () => {

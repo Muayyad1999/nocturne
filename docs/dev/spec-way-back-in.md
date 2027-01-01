@@ -181,7 +181,11 @@ While `vault.state` is `locked`, a dialog lies over whatever page is open:
   to bring the window to the front.
 * While a critical or high alert is firing, a line says which, with [Show]. The
   dialog is above everything, and must not be what hides an outage. [Show] carries
-  on without the password and goes to the alerts.
+  on without the password and goes to the alerts. "Above everything" holds for a
+  drawer or dialog that opens later too: one that an address opens (`?edit=…`) lies
+  under it, cannot be typed into, and has the focus once the question is answered
+  (`front` of `Dialog`, `ui/src/design/overlay/layers.ts`). Only the command palette,
+  which a key opens from anywhere, comes over it.
 * A button that leads here and is older than the vault's state (the result of a test
   that was made before) says "The vault is unlocked already" instead of doing nothing.
 

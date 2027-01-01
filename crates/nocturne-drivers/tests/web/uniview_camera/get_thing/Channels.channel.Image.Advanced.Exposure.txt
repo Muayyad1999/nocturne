@@ -1,0 +1,30 @@
+source: LAPI for cameras and recorders, ExposureInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/Image/Advanced/Exposure",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Mode": 0,
+   "WideDynamic": {
+    "Mode": 1,
+    "Level": 5,
+    "OpenSensitivity": 5,
+    "CloseSensitivity": 5,
+    "AntiFlicker": 0
+   },
+   "DayNight": {
+    "Mode": 0,
+    "Sensitivity": 4,
+    "Time": 3
+   }
+  }
+ }
+}

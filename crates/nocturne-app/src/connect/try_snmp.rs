@@ -7,8 +7,9 @@
 //! asked beside the login ([`super::test`]).
 //!
 //! An agent that does not accept a community does not refuse it, it stays
-//! silent. So silence is reported as silence, with what may be behind it, and
-//! never as a wrong community.
+//! silent, and so do many over a wrong privacy passphrase of version 3. So
+//! silence is reported as silence, with what may be behind it, and never as a
+//! wrong login.
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::Instant;
@@ -320,9 +321,15 @@ fn no_answer(device: &Device, target: &Target, err: SnmpError) -> AppError {
     let login = |err: AppError| err.with_details(json!({"field": "monitor.snmp_credential_id"}));
     match err {
         SnmpError::Timeout => {
-            let community = match target.auth {
-                Auth::V3 { .. } => "",
-                _ => "it may expect another community, ",
+            // Version 3 refuses a user and a passphrase it does not know. With
+            // the wrong key for privacy it cannot read the question, and many
+            // agents, net-snmp's among them, drop what they cannot read.
+            let login = match target.auth {
+                Auth::V3 { privacy: None, .. } => "",
+                Auth::V3 { .. } => "it may expect another privacy method or passphrase, ",
+                Auth::V1 { .. } => "it may expect another community, ",
+                // An old agent drops a question of a version it does not know.
+                _ => "it may expect another community or know version 1 only, ",
             };
             let way = match device.jump_device_id {
                 Some(_) => {
@@ -331,7 +338,7 @@ fn no_answer(device: &Device, target: &Target, err: SnmpError) -> AppError {
                 None => "",
             };
             AppError::timeout(format!(
-                "`{name}` does not answer SNMP at {at}: it may be switched off there, {community}or something on the way may drop the question; a device never says which{way}"
+                "`{name}` does not answer SNMP at {at}: it may be switched off there, {login}or something on the way may drop the question; a device never says which{way}"
             ))
         }
         SnmpError::Auth(why) => login(AppError::unauthorized(format!(

@@ -343,8 +343,7 @@ impl Node {
             None => Meta {
                 pdu: fx.new_pdu(),
                 trace,
-                via: 0,
-                hops: 0,
+                ..Meta::default()
             },
         };
         let noun = self.noun();

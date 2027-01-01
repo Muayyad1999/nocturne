@@ -91,7 +91,8 @@ impl Node {
             capabilities: capabilities.to_string(),
             software: format!(
                 "Nocturne Virtual Software ({}), Version {}, RELEASE SOFTWARE (fc1)",
-                self.model.image, self.model.version
+                self.model.image,
+                self.software()
             ),
             mgmt_ip: self.mgmt_ip(),
             native_vlan,

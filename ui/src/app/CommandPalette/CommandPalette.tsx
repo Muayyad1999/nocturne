@@ -77,7 +77,9 @@ function PaletteDialog() {
   const listRef = useRef<HTMLDivElement>(null);
   const listId = useId();
 
-  useLayer(true, dialogRef, { modal: true, onEscape: close, onPressOutside: close });
+  // In front, because it is opened by a key that works everywhere: under the
+  // question for the master password it would be open and nobody would see it.
+  useLayer(true, dialogRef, { modal: true, front: true, onEscape: close, onPressOutside: close });
   useFocusScope(true, dialogRef);
 
   const sections = useMemo(

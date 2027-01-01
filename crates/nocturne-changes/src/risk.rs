@@ -210,20 +210,29 @@ pub fn assess(inputs: &Inputs<'_>) -> Risk {
             inputs.maturity.as_str()
         ));
     }
-    if !inputs.has_guard && level >= RiskLevel::High {
-        level = level.raised();
-        reasons.push(
-            "this device type has no dead-man switch, so a change that cuts the session cannot undo itself"
-                .into(),
-        );
+    let mut risk = Risk { level, reasons };
+    if !inputs.has_guard {
+        without_a_switch(&mut risk, "this device type has no dead-man switch");
     }
-    if reasons.is_empty() {
-        reasons.push(
+    if risk.reasons.is_empty() {
+        risk.reasons.push(
             "it only adds descriptions, VLAN names, access-port settings or management lines"
                 .into(),
         );
     }
-    Risk { level, reasons }
+    risk
+}
+
+/// A change that would have a dead-man switch around it, and has none, is a
+/// level worse. `why` says what keeps this device from having one.
+pub fn without_a_switch(risk: &mut Risk, why: &str) {
+    if risk.level < RiskLevel::High {
+        return;
+    }
+    risk.level = risk.level.raised();
+    risk.reasons.push(format!(
+        "{why}, so a change that cuts the session cannot undo itself"
+    ));
 }
 
 #[cfg(test)]
@@ -342,6 +351,35 @@ mod tests {
                     .iter()
                     .any(|reason| reason.contains("not been verified"))
         );
+    }
+
+    /// Low-risk work has no switch around it anyway, so to have none to put
+    /// around it changes nothing.
+    #[test]
+    fn a_device_that_can_have_no_switch_makes_only_a_risky_change_worse() {
+        for (level, then) in [
+            (RiskLevel::Low, RiskLevel::Low),
+            (RiskLevel::Medium, RiskLevel::Medium),
+            (RiskLevel::High, RiskLevel::Critical),
+            (RiskLevel::Critical, RiskLevel::Critical),
+        ] {
+            let mut risk = Risk {
+                level,
+                reasons: Vec::new(),
+            };
+            without_a_switch(&mut risk, "nothing is saved on it");
+            assert_eq!(risk.level, then);
+            assert_eq!(
+                risk.reasons,
+                if level >= RiskLevel::High {
+                    vec![
+                        "nothing is saved on it, so a change that cuts the session cannot undo itself",
+                    ]
+                } else {
+                    vec![]
+                }
+            );
+        }
     }
 
     #[test]

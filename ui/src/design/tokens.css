@@ -139,6 +139,8 @@
   /* Stacking */
   --z-sticky: 10;
   --z-overlay: 1000;
+  /* What stays above every other layer: see `front` in overlay/layers.ts. */
+  --z-front: 1050;
   --z-toast: 1100;
   --z-tooltip: 1200;
 }

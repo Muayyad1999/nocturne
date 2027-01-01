@@ -89,7 +89,7 @@ export interface Facts {
 /** What Nocturne knows about a device, updated by monitoring and collection. */
 export interface DeviceState {
   device_id: string;
-  /** `null` until the first check — not "down". */
+  /** `null` until the first check, and while this machine cannot ask the device — not "down". */
   reachable?: boolean | null;
   rtt_ms?: number | null;
   last_seen?: number | null;
@@ -985,7 +985,12 @@ export interface ProfileSummary {
   collects: Kind[];
   can_configure: boolean;
   syntax: Syntax;
+  /** Only on a camera's or a recorder's type: it has no command line. */
+  kind?: CameraKind;
 }
+
+/** What a type without a command line is for. */
+export type CameraKind = 'camera' | 'recorder' | 'encoder' | 'intercom';
 
 /** A row of `profiles.list`. */
 export interface ProfileRow extends ProfileSummary {
@@ -1034,6 +1039,28 @@ export interface Guard {
   effect: string;
 }
 
+/** Configuration a device keeps apart from the one it prints: a switch's VLANs. */
+export interface Apart {
+  /** What it is, as it is called in a sentence: `VLANs`. */
+  what: string;
+  /** Patterns for the first line of each of its sections. */
+  lines: string[];
+  /** Patterns for other lines that decide whether the running configuration has it. */
+  moved_by: string[];
+  /** Patterns for the sections every such device has and no configuration of it shows. */
+  fixed: string[];
+  /** The collector that reads it. */
+  collect: Kind | null;
+  /** Expressions, each true for one of the collector's rows at least: else the answer is not the whole list. */
+  always: string[];
+  /** An expression: which of the collector's rows a configuration would speak of. */
+  when: string | null;
+  /** Expressions: the lines it would have for a row. */
+  write: string[];
+  /** Patterns for the lines of a section that the rows say something about. */
+  shows: string[];
+}
+
 /** How configuration is read and written on a platform. */
 export interface ConfigSpec {
   syntax: Syntax;
@@ -1046,10 +1073,13 @@ export interface ConfigSpec {
   /** The command that prints the running configuration. */
   running: string;
   startup?: string | null;
+  /** Patterns for what `startup` answers when nothing was ever saved. */
+  no_startup: string[];
   ignore: string[];
   errors: string[];
   answers: { prompt: string; answer: string }[];
   guard?: Guard | null;
+  apart?: Apart | null;
   secrets: string[];
 }
 
@@ -1166,6 +1196,11 @@ export interface Profile {
     /** Prints the device's own SSH host key. */
     host_key?: string;
   };
+  /**
+   * Only on a camera's or a recorder's type. `cli`, `config` and `policy` are
+   * then nobody's: they hold what a type has that says nothing of its own.
+   */
+  kind?: CameraKind;
 }
 
 export interface ProfileDetail {

@@ -1,0 +1,6 @@
+source: HTTP API 3.35, 4.6.24
+mark: doc
+status: 200
+type: application/json
+
+{"info": [{"failedCode": 0, "deviceID": "uuid:4848", "uniqueChannel": 3}]}

@@ -70,7 +70,6 @@ import {
   KIND_PLURAL,
   TRANSPORT_LABEL,
 } from './device';
-import { useAfterTheVault } from './afterTheVault';
 import { DeviceDrawer } from './DeviceDrawer';
 import { InterfaceDrawer } from './InterfaceDrawer';
 import { checkOfDevice, monitoredOf, ownName, snmpLogin } from './monitoring';
@@ -107,7 +106,6 @@ export default function DeviceDetail({ id }: { id: string }) {
    */
   const [search, setSearch] = useSearchParams();
   const editAt = search.get('edit');
-  const mayOpen = useAfterTheVault();
 
   const inventory = useRpc<DeviceRow[]>('devices.list', undefined, {
     invalidateOn: ['devices.changed'],
@@ -595,7 +593,7 @@ export default function DeviceDetail({ id }: { id: string }) {
       )}
 
       <DeviceDrawer
-        open={editing || (editAt !== null && mayOpen)}
+        open={editing || editAt !== null}
         at={editAt === 'monitoring' ? 'monitoring' : undefined}
         device={data}
         devices={inventory.data ?? []}

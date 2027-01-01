@@ -173,7 +173,7 @@ describe('what SNMP answers', () => {
       { login: false },
     );
     expect(text).toContain('SNMP does not answer');
-    expect(text).toContain('which community may read?');
+    expect(text).toContain('which community or user may read?');
     expect(text).not.toContain('Could not connect');
     // The name the engine quoted is drawn as one, without its punctuation.
     expect(host?.querySelector('code')?.textContent).toBe('AS1');
@@ -270,8 +270,24 @@ describe('what SNMP answers', () => {
     expect(host?.querySelector('button')).toBeNull();
     act(() => root?.unmount());
 
-    // The command line has said what it is.
-    expect(render(recognised, { onUseProfile: use })).not.toContain('Named cisco_ios');
+    // Another one was chosen: both are named, or nobody sees why it is offered.
+    expect(render(recognised, { login: false, profile: 'mikrotik_routeros', onUseProfile: use })).toContain(
+      'it is that of Named cisco_ios, and not of Named mikrotik_routeros, which is chosen for it',
+    );
+    expect(host?.querySelector('button')?.textContent).toBe('Use this device type');
+  });
+
+  it('is put beside what the login found, and a contradiction between the two is said', () => {
+    const snmp = (profile_id: string): ConnectionTest => ({
+      ...OK,
+      snmp: { ...ANSWERED.snmp!, detection: { profile_id, method: 'snmp', evidence: 'its description' } },
+    });
+    const use = vi.fn();
+    expect(render(snmp('cisco_ios'), { onUseProfile: use })).not.toContain('description of');
+    act(() => root?.unmount());
+    const text = render(snmp('mikrotik_routeros'), { onUseProfile: use });
+    expect(text).toContain('the description of Named mikrotik_routeros, and the login was to Named cisco_ios');
+    expect(host?.querySelector('button'), 'which of the two is right is not known here').toBeNull();
   });
 
   it('offers the name it gives itself', () => {
@@ -356,6 +372,19 @@ describe('a failure that is put right from here', () => {
     expect(ways()).toHaveLength(1);
     press('Unlock the vault…');
     expect(useVaultGate.getState().carriedOn, 'the question is open again').toBeNull();
+  });
+
+  it('does not send somebody to the address when nothing was sent to it', () => {
+    const text = render(failed({ code: 'unauthorized', message: '`SW-7` has no credential with a user name' }));
+    expect(text).toContain('The device was not tried. If it only has a web page');
+    expect(text).toContain('“Monitor only”');
+    expect(text).not.toContain('check the address and port');
+    expect(text, 'and nothing took a time').not.toMatch(/\d\s?ms/);
+    act(() => root?.unmount());
+
+    const camera = render(failed({ code: 'invalid', message: '`CAM-1` is a camera, which has no command line' }));
+    expect(camera).toContain('The device was not tried.');
+    expect(camera).not.toContain('check the address and port');
   });
 
   it('does not send somebody to the address when the device refused the login', () => {

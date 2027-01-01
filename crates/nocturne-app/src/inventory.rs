@@ -637,9 +637,10 @@ pub fn bulk_update(app: &App, ids: &[String], patch: BulkPatch) -> AppResult<Bul
         };
         changed.push(checked(app, device, input, Some(&devices))?);
     }
-    for device in &changed {
-        app.store().put(DEVICES, &device.id, device)?;
-    }
+    app.store().put_all(
+        DEVICES,
+        changed.iter().map(|device| (device.id.as_str(), device)),
+    )?;
     if !changed.is_empty() {
         let ids: Vec<&str> = changed.iter().map(|device| device.id.as_str()).collect();
         app.audit(
@@ -2006,6 +2007,36 @@ mod tests {
             (&a["site"], &a["monitor"]["interval_s"]),
             (&json!("HQ"), &json!(60))
         );
+        assert!(events.try_recv().is_err(), "nothing changed, nothing said");
+    }
+
+    #[tokio::test]
+    async fn a_bulk_edit_that_cannot_be_written_to_the_end_is_not_half_done() {
+        let app = app();
+        let a = add(&app, "a", "10.0.0.1", json!({"site": "HQ"})).await;
+        let b = add(&app, "b", "10.0.0.2", json!({"site": "HQ"})).await;
+        // The disk is full after the first of them.
+        app.store()
+            .with(|conn| {
+                conn.execute_batch(&format!(
+                    "CREATE TRIGGER full BEFORE UPDATE ON docs WHEN new.id = '{}'
+                     BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+                    b["id"].as_str().unwrap()
+                ))
+            })
+            .unwrap();
+        let mut events = app.subscribe();
+        let refused = app
+            .rpc(
+                "devices.bulk_update",
+                json!({"ids": [a["id"], b["id"]], "site": "DC1"}),
+            )
+            .await;
+        assert!(refused.is_err());
+        for name in ["a", "b"] {
+            let device = app.rpc("devices.get", json!({"id": name})).await.unwrap();
+            assert_eq!(device["site"], "HQ", "{name}");
+        }
         assert!(events.try_recv().is_err(), "nothing changed, nothing said");
     }
 

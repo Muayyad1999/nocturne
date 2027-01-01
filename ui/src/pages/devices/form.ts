@@ -87,9 +87,12 @@ function setting(text: string, min: number, max: number, stored?: number | null)
  *
  * `logins` is null while they are not known; then the login a device is
  * monitored with goes back as it came. Otherwise a device that is only
- * monitored gets the login the form shows for it by its own name, and the one
- * of a command line it no longer has is taken off: nobody could see it there,
- * and it would keep the login from being deleted.
+ * monitored gets the login the form shows for it by its own name.
+ *
+ * What belonged to a command line is taken off a device that loses it here. A
+ * device that was only monitored before keeps what it has of it: somebody else
+ * gave it to a device they knew has no command line, a camera's login for
+ * example, and giving it another site must not cost it that.
  */
 export function toInput(
   form: DeviceForm,
@@ -99,6 +102,7 @@ export function toInput(
   const monitorOnly = form.transport === 'none';
   const before = stored?.monitor;
   const settled = monitorOnly && logins !== null;
+  const already = stored?.transport === 'none' ? stored : null;
   const snmpLogin =
     settled && form.monitor_snmp
       ? (snmpChoice(form, logins) ?? form.snmp_credential_id)
@@ -107,10 +111,10 @@ export function toInput(
     name: form.name.trim(),
     address: form.address.trim(),
     transport: form.transport,
-    port: monitorOnly ? 0 : port(form.port),
+    port: monitorOnly ? (already?.port ?? 0) : port(form.port),
     profile: form.profile,
-    credential_id: settled ? '' : form.credential_id,
-    jump_device_id: settled ? '' : form.jump_device_id,
+    credential_id: settled ? (keptLogin(form, stored, logins)?.id ?? '') : form.credential_id,
+    jump_device_id: settled ? (already?.jump_device_id ?? '') : form.jump_device_id,
     site: form.site.trim(),
     role: form.role.trim(),
     tags: form.tags,
@@ -128,6 +132,19 @@ export function toInput(
         setting(form.interval_s, MIN_INTERVAL_S, MAX_INTERVAL_S, before?.interval_s) ?? INTERVAL_S,
     },
   };
+}
+
+/**
+ * The login that stays with a device that is only monitored and has no field
+ * for one. The form says it, because it keeps the login from being deleted.
+ */
+export function keptLogin(
+  form: DeviceForm,
+  stored: DeviceRow | null,
+  logins: readonly Credential[],
+): Credential | null {
+  if (form.transport !== 'none' || stored?.transport !== 'none') return null;
+  return logins.find(({ id }) => id === form.credential_id) ?? null;
 }
 
 function same(a: DeviceForm[keyof DeviceForm], b: DeviceForm[keyof DeviceForm]): boolean {
