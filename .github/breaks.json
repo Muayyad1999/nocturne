@@ -1,0 +1,107 @@
+[
+ {
+  "name": "an indented or abbreviated entry is not recognised",
+  "file": "crates/nocturne-netsim/src/device/schedule.rs",
+  "old": "!typed.is_empty() && word.starts_with(&typed.to_ascii_lowercase())",
+  "new": "typed == word",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a radio's line typed by hand stays",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "        .is_some_and(|word| schedule::types(word, \"radio\"))\n",
+  "new": "        .is_some_and(|_| line.starts_with(\"radio \"))\n",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a site is counted in bytes",
+  "file": "crates/nocturne-netsim/src/sim/edit.rs",
+  "old": "site.chars().count() > 64",
+  "new": "site.len() > 64",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "neighbours hear the model's version",
+  "file": "crates/nocturne-netsim/src/sim/neighbors.rs",
+  "old": "                self.software()\n",
+  "new": "                self.model.version\n",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a run tells nobody",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "            fx.changed = true;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a run stays in configuration mode",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "        if shell.in_config() {",
+  "new": "        if shell.in_config() && name.is_empty() {",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "two late faults: the last counts",
+  "file": "crates/nocturne-netsim/src/sim/faults.rs",
+  "old": "all.runs_late_s.max(*by_s)",
+  "new": "*by_s",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a restart asked for by an option never ends",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "std::mem::take(&mut run.restart)",
+  "new": "run.restart",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a new station gets a number that was never used",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "let free = (1..).find(|n| !taken.contains(n)).unwrap_or(u32::MAX);",
+  "new": "let free = taken.iter().max().map_or(1, |n| n + 1);",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "the schedule is not in the running configuration",
+  "file": "crates/nocturne-netsim/src/device/ios/runcfg.rs",
+  "old": "        line(&entry.export(name));\n",
+  "new": "        let _ = (name, entry);\n",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "the station ports are not among the live ones",
+  "file": "crates/nocturne-netsim/src/sim/reconcile.rs",
+  "old": "                .chain(self.station_ports())\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "the steps of a run are judged by the run before",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "let next = node.clock_ms(fx.now) + i64::from(entry.interval_s) * 1000;",
+  "new": "let next = node.schedule_runs.get(name).map_or(0, |run| run.next_shown_ms) + i64::from(entry.interval_s) * 1000;",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a copy that arrived still counts as one of several",
+  "file": "crates/nocturne-netsim/src/sim/port.rs",
+  "old": "        meta.copy &= dst.is_multicast();\n",
+  "new": "        let _ = (dst, &mut meta);\n",
+  "test": "cargo test -p nocturne-netsim"
+ },
+ {
+  "name": "a cut command stops the clock where it was",
+  "file": "crates/nocturne-netsim/src/lab.rs",
+  "old": "            self.world.run_until(limit);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ },
+ {
+  "name": "a repeated wait is counted from the first answer",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "run.stays_until = (retunes && wait > 0).then(|| now.saturating_add(wait));",
+  "new": "run.stays_until = run.stays_until.or((retunes && wait > 0).then(|| now.saturating_add(wait)));",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ }
+]
