@@ -312,9 +312,10 @@ async fn a_lab_built_from_a_design_is_not_said_to_run_or_to_have_been_checked() 
     ]);
     let turn = harness.send("build that design in the lab").await;
     assert_eq!(turn.tool_results()[0].1, "ok");
-    // What the model was answered, without the descriptions of the tools.
+    // What the tool answered, without the briefing and the tools' descriptions.
     let requests = harness.provider().requests();
-    let sent = serde_json::to_string(&requests.last().unwrap().messages).unwrap();
+    let answer = requests.last().and_then(|request| request.messages.last());
+    let sent = serde_json::to_string(&answer.unwrap()).unwrap();
     assert!(sent.contains("made and not started"), "{sent}");
     assert!(sent.contains("nodes: 2"), "{sent}");
     assert!(!sent.contains("reachable"), "{sent}");

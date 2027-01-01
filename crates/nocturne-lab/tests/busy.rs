@@ -630,13 +630,11 @@ async fn a_lab_deleted_while_it_is_being_started_neither_runs_nor_leaves_a_devic
     let ring = id_of(&import_ring(&app, "Ring", RING).await);
 
     let start = ask(&app, "labs.start", json!({ "id": ring }));
-    std::thread::sleep(HEAD_START);
-    let asked = Instant::now();
+    until_being_started(&app, &ring).await;
     app.rpc("labs.delete", json!({ "id": ring }))
         .await
         .expect("the lab is deleted");
     let start = start.await.unwrap();
-    still_busy(&start, asked, "labs.delete");
     let err = start.result.expect_err("a deleted lab does not start");
     assert_eq!(err.code, "not_found", "{err:?}");
     let left = app.rpc("devices.list", json!({})).await.unwrap();
