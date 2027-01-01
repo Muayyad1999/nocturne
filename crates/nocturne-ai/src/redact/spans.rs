@@ -383,11 +383,11 @@ mod blocks {
         )
     });
 
-    pub(super) fn begins_key(line: &str) -> bool {
+    pub(in crate::redact) fn begins_key(line: &str) -> bool {
         line.contains("-----BEGIN ") && KEY_BEGINS.is_match(line)
     }
 
-    pub(super) fn ends_key(line: &str) -> bool {
+    pub(in crate::redact) fn ends_key(line: &str) -> bool {
         line.contains("-----END ") && KEY_ENDS.is_match(line)
     }
 

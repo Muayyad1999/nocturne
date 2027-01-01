@@ -1,0 +1,364 @@
+//! Every maker's secrets, through the whole program.
+//!
+//! Each crate that shows a configuration has a redactor of its own — rules
+//! shared, what goes round them not: what is a prompt, what is a page, what
+//! is counted as a line. Every one is held to the same corpus where it lives.
+//! What only the assembled application can show is that the corpus stays
+//! hidden on the way from the store to a person, a model, a job, an event or
+//! the audit trail: a feature that answers without asking its redactor is
+//! green in all of those tests.
+//!
+//! So a network is filled with the corpus, every method that answers with
+//! text out of a configuration is asked, and the answers are searched for
+//! the values themselves. And for the placeholders: an answer with nothing
+//! in it hides everything.
+
+#[path = "../../nocturne-ai/tests/secrets/mod.rs"]
+mod secrets;
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use nocturne_app::testing::{self, Lab};
+use nocturne_changes::redact::Hider;
+use nocturne_suite::{App, AppBuilder, AppConfig};
+use secrets::{Entry, PLACES, Wanted, corpus, hold, leaves_ordinary_lines, survivor};
+use serde_json::{Value, json};
+use tokio::sync::broadcast::error::TryRecvError;
+
+/// One device for every platform of the corpus, with everything the corpus
+/// has of it stored as its configuration: the startup one, the running one,
+/// and a running one before that, so that there is a difference to show.
+struct Network {
+    lab: Lab,
+    devices: Vec<Filled>,
+}
+
+struct Filled {
+    platform: &'static str,
+    id: String,
+    entries: Vec<Entry>,
+    /// The running configuration, and the one before it.
+    versions: (i64, i64),
+}
+
+fn configuration(entries: &[Entry], name: &str) -> String {
+    let mut text = format!("hostname {name}\n");
+    for entry in entries {
+        text.push_str(&entry.text);
+        text.push_str("\n!\n");
+    }
+    text
+}
+
+/// The ids of every device type Nocturne ships.
+async fn device_types(app: &App) -> Vec<String> {
+    let types = ask(app, "profiles.list", Value::Null).await;
+    let types = types.as_array().expect("a list of device types");
+    let ids = types.iter().filter_map(|entry| entry["id"].as_str());
+    ids.map(str::to_string).collect()
+}
+
+async fn network() -> Network {
+    let mut builder = AppBuilder::new(AppConfig::in_memory()).expect("an in-memory app");
+    nocturne_suite::init(&mut builder);
+    let mut by_platform: BTreeMap<&'static str, Vec<Entry>> = BTreeMap::new();
+    for entry in corpus() {
+        by_platform.entry(entry.platform).or_default().push(entry);
+    }
+    let names: Vec<&str> = by_platform.keys().copied().collect();
+    let lab = testing::lab(builder, &names).await;
+    let types = device_types(&lab.app).await;
+    let mut devices = Vec::new();
+    for (platform, entries) in by_platform {
+        let id = lab.id(platform);
+        // A maker Nocturne has no device type for is a device nobody set a
+        // type on: the built-in rules are all there is.
+        if types.iter().any(|known| known == platform) {
+            lab.app
+                .rpc("devices.update", json!({"id": id, "profile": platform}))
+                .await
+                .expect("the device type");
+        }
+        let store = lab.app.store();
+        let half = entries.len() / 2;
+        let insert = |kind: &str, entries: &[Entry], name: &str| {
+            store
+                .config_insert(&id, kind, &configuration(entries, name), "test", "")
+                .expect("a configuration is stored")
+                .0
+                .id
+        };
+        insert("startup", &entries[..half], "OLD");
+        let before = insert("running", &entries[half..], "OLD");
+        let now = insert("running", &entries, "NEW");
+        devices.push(Filled {
+            platform,
+            id,
+            entries,
+            versions: (now, before),
+        });
+    }
+    Network { lab, devices }
+}
+
+/// Every string of an answer, one to a line.
+fn strings(value: &Value, out: &mut String) {
+    match value {
+        Value::String(text) => {
+            out.push_str(text);
+            out.push('\n');
+        }
+        Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
+        Value::Object(fields) => fields.values().for_each(|item| strings(item, out)),
+        _ => {}
+    }
+}
+
+/// What is wrong with the answers, one line each, until they are all in.
+#[derive(Default)]
+struct Judge {
+    wrong: Vec<String>,
+}
+
+impl Judge {
+    /// `answer` shows none of the values.
+    fn shows_none(&mut self, what: &str, answer: &Value, entries: &[Entry]) {
+        let mut text = String::new();
+        strings(answer, &mut text);
+        for entry in entries {
+            for value in &entry.values {
+                // A PIN of four digits is also a port or a year.
+                if value.len() < 6 {
+                    continue;
+                }
+                if let Some(piece) = survivor(value, &text) {
+                    self.wrong
+                        .push(format!("{what}: `{piece}` of {:?}", entry.text));
+                }
+            }
+        }
+    }
+
+    /// As above, and something was there to hide.
+    fn hides(&mut self, what: &str, answer: &Value, entries: &[Entry]) {
+        self.shows_none(what, answer, entries);
+        let text = answer.to_string();
+        if !text.contains("<secret:") && !text.contains("<hidden>") {
+            self.wrong
+                .push(format!("{what}: nothing was hidden in {text:.200}"));
+        }
+    }
+
+    fn done(self) {
+        let first: Vec<&String> = self.wrong.iter().take(60).collect();
+        assert!(first.is_empty(), "{} wrong: {first:#?}", self.wrong.len());
+    }
+}
+
+async fn ask(app: &App, method: &str, params: Value) -> Value {
+    app.rpc(method, params)
+        .await
+        .unwrap_or_else(|err| panic!("{method}: {err:?}"))
+}
+
+/// Wait for a job and give back all there is to read of it.
+async fn finished(app: &App, started: &Value) -> Value {
+    let id = started["job_id"].as_str().expect("a job");
+    for _ in 0..600 {
+        let job = ask(app, "jobs.get", json!({"id": id})).await;
+        if !matches!(
+            job["state"].as_str(),
+            Some("running" | "queued" | "pending")
+        ) {
+            return job;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the job did not end");
+}
+
+#[tokio::test]
+async fn no_method_answers_with_a_secret_of_any_maker() {
+    let network = network().await;
+    let app = &network.lab.app;
+    let mut events = app.subscribe();
+    let mut judge = Judge::default();
+
+    for device in &network.devices {
+        let Filled {
+            platform,
+            id,
+            entries,
+            versions: (now, before),
+        } = device;
+        for (method, params) in [
+            ("config.get", json!({"version_id": now})),
+            ("config.latest", json!({"device_id": id})),
+            ("config.diff", json!({"a": before, "b": now})),
+            ("config.diff", json!({"device_id": id, "context": 0})),
+            (
+                "config.search",
+                json!({"query": ".", "regex": true, "device_ids": [id], "limit": 5000}),
+            ),
+        ] {
+            let answer = ask(app, method, params).await;
+            judge.hides(&format!("{method} of {platform}"), &answer, entries);
+        }
+        // The value itself as the question: an answer would confirm it.
+        for value in entries.iter().flat_map(|entry| &entry.values) {
+            if value.len() < 8 || !value.chars().all(|ch| ch.is_ascii_graphic()) {
+                continue;
+            }
+            let found = ask(
+                app,
+                "config.search",
+                json!({"query": value, "case": true, "device_ids": [id]}),
+            )
+            .await;
+            assert_eq!(
+                found["matches"],
+                json!([]),
+                "{platform}: {value} was confirmed"
+            );
+        }
+        let text = configuration(entries, "NEW");
+        let kept = ask(
+            app,
+            "evidence.add_text",
+            json!({"title": "what the device said", "text": text, "device_id": id}),
+        )
+        .await;
+        judge.hides(&format!("evidence of {platform}"), &kept, entries);
+        let kept = ask(app, "evidence.get", json!({"id": kept["id"]})).await;
+        judge.hides(&format!("evidence.get of {platform}"), &kept, entries);
+
+        let lines: Vec<&str> = entries
+            .iter()
+            .flat_map(|entry| entry.text.lines())
+            .collect();
+        let quoted: Vec<String> = entries
+            .iter()
+            .filter_map(|entry| entry.at(secrets::Place::Log, &entry.text))
+            .collect();
+        ask(
+            app,
+            "logs.ingest",
+            json!({"device_id": id, "lines": quoted}),
+        )
+        .await;
+        let logged = ask(app, "logs.query", json!({"device_id": id, "limit": 1000})).await;
+        judge.hides(&format!("the log of {platform}"), &logged, entries);
+
+        // What a change says about lines a planner may well refuse: the
+        // refusal quotes them.
+        for answer in [
+            app.rpc(
+                "changes.create",
+                json!({"title": "t", "targets": [{"device_id": id, "intent": {"type": "lines", "lines": lines}}]}),
+            )
+            .await,
+            app.rpc(
+                "changes.preview",
+                json!({"device_id": id, "intent": {"type": "lines", "lines": lines}}),
+            )
+            .await,
+        ] {
+            let said = match answer {
+                Ok(view) => view,
+                Err(err) => json!({"message": err.message, "details": err.details}),
+            };
+            judge.shows_none(&format!("a change on {platform}"), &said, entries);
+        }
+    }
+
+    let all: Vec<Entry> = corpus();
+    let ids: Vec<&String> = network.devices.iter().map(|device| &device.id).collect();
+    let pair = json!({"a": {"device_id": ids[0]}, "b": {"device_id": ids[1]}});
+    judge.hides(
+        "config.compare",
+        &ask(app, "config.compare", pair).await,
+        &all,
+    );
+    judge.shows_none(
+        "config.unsaved",
+        &ask(app, "config.unsaved", json!({})).await,
+        &all,
+    );
+    for (method, params) in [
+        ("insights.scan", json!({})),
+        ("labs.twin", json!({"device_ids": ids, "name": "twin"})),
+    ] {
+        let started = ask(app, method, params).await;
+        judge.shows_none(method, &finished(app, &started).await, &all);
+    }
+    let found = ask(app, "insights.list", json!({"limit": 500})).await;
+    assert!(
+        found.to_string().contains("unsaved_config"),
+        "startup and running differ, and nothing says so"
+    );
+    judge.shows_none("insights.list", &found, &all);
+    for lab in ask(app, "labs.list", json!({}))
+        .await
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let text = ask(
+            app,
+            "labs.export",
+            json!({"id": lab["id"], "format": "yaml"}),
+        )
+        .await;
+        judge.shows_none("labs.export", &text, &all);
+    }
+    for (method, params) in [
+        ("changes.list", json!({})),
+        ("evidence.list", json!({})),
+        ("audit.list", json!({"limit": 1000})),
+        ("audit.search", json!({"text": "enable secret"})),
+        ("jobs.list", json!({})),
+        ("search.query", json!({"query": "secret"})),
+    ] {
+        // A method that wants other words is no reason to look away.
+        match app.rpc(method, params).await {
+            Ok(answer) => judge.shows_none(method, &answer, &all),
+            Err(err) => panic!("{method}: {err:?}"),
+        }
+    }
+    let mut heard = 0;
+    loop {
+        match events.try_recv() {
+            Ok(event) => {
+                heard += 1;
+                judge.shows_none(&format!("the event {}", event.topic), &event.payload, &all);
+            }
+            // More was said than is kept for a listener this slow.
+            Err(TryRecvError::Lagged(_)) => continue,
+            Err(_) => break,
+        }
+    }
+    assert!(heard > 0, "nobody said anything");
+    judge.done();
+}
+
+#[tokio::test]
+async fn what_a_change_says_about_a_line_of_any_maker_holds_no_value() {
+    let lab = testing::lab(testing::builder(), &[]).await;
+    let types = device_types(&lab.app).await;
+    assert!(types.len() >= 9, "{types:?}");
+    let hider = Hider::for_profiles(&lab.app, &types);
+    hold("a change", &corpus(), PLACES, Wanted::NoValue, |text| {
+        hider.text(text)
+    });
+    hold(
+        "a session of a change",
+        &corpus(),
+        PLACES,
+        Wanted::NoValue,
+        |text| hider.transcript(text),
+    );
+    leaves_ordinary_lines("a change", |text| {
+        Hider::for_profiles(&lab.app, &types).text(text)
+    });
+}
