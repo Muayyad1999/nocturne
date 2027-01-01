@@ -26,7 +26,7 @@ This document is the map. Each box below has its own specification under
 ├─────────────────────────────────────────────────────────────────────────────────┤
 │ Feature crates (each: pub fn init(&mut AppBuilder); talk only via RPC + events)  │
 │  terminal  discovery  monitor  logs  insights  topology  ipam  toolbox           │
-│  config    changes    automation    lab    assistant    ops                      │
+│  config    changes    automation    lab    assistant    ops    radio             │
 │  isp — ISP edition only, compiled in behind an optional feature, absent from     │
 │        the free build; see docs/dev/spec-editions.md                             │
 ├─────────────────────────────────────────────────────────────────────────────────┤
@@ -46,6 +46,7 @@ This document is the map. Each box below has its own specification under
 │  tools     subnet/VLSM maths, MAC/OUI, secret decoders, converters, references   │
 │  netsim    deterministic network simulator with an IOS-style CLI                 │
 │  design    requirements → complete network design, proven in the simulator       │
+│  rf        radio links: channels, surveys, a channel's score, a change's timers  │
 │  onvif     the open standard of cameras: writes its questions, reads its answers,│
 │            over any pipe handed in; opens no socket and keeps no login           │
 │  ai        model providers (Anthropic, OpenAI-compatible, Ollama), agent loop,   │

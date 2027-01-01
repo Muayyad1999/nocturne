@@ -292,3 +292,53 @@ fn spanning_tree_blocks_one_port_of_a_triangle_and_fails_over() {
     );
     assert_eq!(replies(&exec(&mut lab, h1, "ping 10.0.0.2 -n 3")), 3);
 }
+
+/// VTP off is transparent without passing messages on, and no lab switch sends
+/// any: what is left to see is that the switch keeps and prints its own VLANs.
+#[test]
+fn a_switch_with_vtp_off_prints_its_vlans_and_comes_back_with_them() {
+    let mut lab = Lab::new("vtp");
+    let s1 = node(&mut lab, "switch", "SW1");
+    cfg(&mut lab, s1, "vlan 10\n name Staff");
+    assert!(!lab.running_config(s1).unwrap().contains("\nvlan 10"));
+    let said = lab.configure(s1, &["vtp mode off".into()]).unwrap();
+    assert!(
+        said.lines
+            .iter()
+            .any(|line| line.output.contains("Setting device to VTP OFF mode.")),
+        "{said:?}"
+    );
+    let run = lab.running_config(s1).unwrap();
+    assert!(run.contains("\nvtp mode off\n"), "{run}");
+    assert!(run.contains("\nvlan 10\n name Staff\n"), "{run}");
+    assert!(
+        exec(&mut lab, s1, "show vtp status").contains("VTP Operating Mode                : Off")
+    );
+
+    let s2 = node(&mut lab, "switch", "SW2");
+    let (from, to) = (run.find("vtp mode off"), run.find("\ninterface "));
+    cfg(&mut lab, s2, &run[from.unwrap()..to.unwrap()]);
+    assert!(
+        lab.running_config(s2)
+            .unwrap()
+            .contains("\nvlan 10\n name Staff\n")
+    );
+}
+
+#[test]
+fn vlan_1_keeps_the_name_it_was_made_with() {
+    let mut lab = Lab::new("vlan1");
+    let s1 = node(&mut lab, "switch", "SW1");
+    let said = lab
+        .configure(s1, &["vlan 1".into(), " name office".into()])
+        .unwrap();
+    assert!(
+        said.lines.iter().any(|line| line
+            .output
+            .contains("Default VLAN 1 may not have its name changed.")),
+        "{said:?}"
+    );
+    assert!(!exec(&mut lab, s1, "show vlan brief").contains("office"));
+    // Its own name is none that was changed.
+    cfg(&mut lab, s1, "vlan 1\n name default");
+}
