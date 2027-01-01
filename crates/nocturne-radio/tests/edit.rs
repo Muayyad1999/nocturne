@@ -476,6 +476,51 @@ async fn a_radio_is_an_end_of_one_link() {
 // -------------------------------------------------------------- tuning a link
 
 #[tokio::test(start_paused = true)]
+async fn what_several_people_do_at_once_is_done_one_after_the_other() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let at_once = async |asked: Vec<Value>| {
+        let asked = asked.into_iter().map(|params| {
+            let app = net.app.clone();
+            tokio::spawn(async move { app.rpc("radio.link.save", params).await })
+        });
+        let mut refused = Vec::new();
+        for answer in asked.collect::<Vec<_>>() {
+            let answer = answer.await.expect("it ends");
+            refused.push(answer.err().map(|err| err.code));
+        }
+        refused
+    };
+    // One radio, and everybody has another far end for it.
+    let mut named = Vec::new();
+    for number in 1..=4 {
+        let house = net.device(&format!("HOUSE-{number}")).await;
+        named.push(json!({"ends": [at(&tower, "wlan1"), at(&house, "wlan1")]}));
+    }
+    let conflict = Some("conflict");
+    assert_eq!(at_once(named).await, [None, conflict, conflict, conflict]);
+    assert_eq!(net.links().await.len(), 1);
+
+    // One link, and nobody undoes what another one sets.
+    let id = net.link().await["id"].clone();
+    let edits = vec![
+        json!({"id": id, "name": "to the houses"}),
+        json!({"id": id, "sync_group": "hill"}),
+        json!({"id": id, "policy": {"evaluate": false}}),
+    ];
+    assert_eq!(at_once(edits).await, [None, None, None]);
+    let link = net.link().await;
+    assert_eq!(
+        (
+            &link["name"],
+            &link["sync_group"],
+            &link["policy"]["evaluate"]
+        ),
+        (&json!("to the houses"), &json!("hill"), &json!(false))
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn what_is_not_given_stays_as_it_is_and_null_takes_it_away() {
     let net = Net::start().await;
     let pair = net.pair("TOWER-A", "HOUSE-7").await;

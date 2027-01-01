@@ -116,7 +116,8 @@ of a radio (`virtual_of`) moves with it, so its stations count as the
 radio's. Of the two figures for how many there are (the rows of
 `radio_peers`, and the radio's own `peers`) the later read is believed, and
 the number is as old as that read. Of two that were read together the larger
-is: a station whose row was not understood is still a station.
+is: a station whose row was not understood is still a station. A radio or a
+station that one read has two rows of is one all the same.
 
 **Somebody who cannot be placed leaves one and nobody open.** When a row of
 the peers does not fit the model, or a station is registered on an interface

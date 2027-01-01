@@ -55,6 +55,17 @@ impl<T: DeserializeOwned> Table<T> {
     }
 }
 
+impl<T> Table<T> {
+    /// Keep the first of the rows that are `about` the same thing. What is
+    /// printed twice is there once, and counted twice it would make a sector
+    /// of a link. Rows that do not say what they are about all stay.
+    fn once_each<K: Ord>(&mut self, about: impl Fn(&T) -> Option<K>) {
+        let mut seen = BTreeSet::new();
+        self.rows
+            .retain(|row| about(row).is_none_or(|it| seen.insert(it)));
+    }
+}
+
 fn read_at<T>(table: &Option<Table<T>>) -> Option<i64> {
     table.as_ref().map(|table| table.at)
 }
@@ -506,7 +517,15 @@ impl Reads {
 
     /// Take over what the core holds now. The same read looked at twice is
     /// one read.
-    pub fn absorb(&mut self, held: Generations) {
+    pub fn absorb(&mut self, mut held: Generations) {
+        let radios = [&mut held.radios, &mut held.radios_before];
+        for radios in radios.into_iter().flatten() {
+            radios.once_each(|radio| Some(radio.interface.clone()));
+        }
+        let peers = [&mut held.peers, &mut held.peers_before];
+        for peers in peers.into_iter().flatten() {
+            peers.once_each(|peer| Some((peer.interface.clone(), Mac::parse(&peer.peer_mac)?)));
+        }
         let news = read_at(&held.peers) != read_at(&self.peers);
         if let (Some(peers), true) = (&held.peers, news) {
             let as_of = |at: i64| {
@@ -808,9 +827,7 @@ impl Air {
                 continue;
             }
             let radios = index.radios.entry((&device.world, mac)).or_default();
-            if !radios.contains(&spot) {
-                radios.push(spot);
-            }
+            radios.push(spot);
         }
         for (device, master) in self.devices.values().flat_map(|device| {
             let reads = self.reads.get(&device.id);

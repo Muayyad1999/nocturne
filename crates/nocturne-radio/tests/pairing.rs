@@ -1373,6 +1373,38 @@ async fn a_station_on_an_interface_that_was_not_read_may_share_the_radio() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_a_device_prints_twice_is_there_once() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let house = net.device("HOUSE-7").await;
+    let twice = |row: Value| [row.clone(), row];
+    let stations = [
+        peer("wlan1", B, "HOUSE"),
+        peer("wlan1", &B.replace(':', "-"), "HOUSE"),
+    ];
+    for _ in 0..3 {
+        net.read(&tower, &twice(master("wlan1", A)), &stations)
+            .await;
+        net.read_radios(&house, &twice(slave("wlan1", B, A))).await;
+    }
+    let link = net.link().await;
+    assert_eq!(
+        (&link["state"], &link["pairing"]["confidence"]),
+        (&json!("observing"), &json!("confirmed"))
+    );
+    let lone = net.device("LONE").await;
+    net.read_radios(&lone, &twice(slave("wlan1", C, D))).await;
+    let page = net.list().await;
+    assert_eq!(page["not_point_to_point"], json!([]));
+    assert_eq!(page["unpaired"].as_array().map(Vec::len), Some(1));
+
+    // Two whose addresses nobody understood may well be two.
+    let unread = twice(peer("wlan1", "4c:5e:c:0:0:b", "HOUSE"));
+    net.read(&tower, &[master("wlan1", A)], &unread).await;
+    assert_eq!(net.link().await["state"], "held");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_radio_whose_row_was_left_out_is_there_as_long_as_somebody_is_on_it() {
     let net = Net::start().await;
     let pair = net.pair("TOWER-A", "HOUSE-7").await;
