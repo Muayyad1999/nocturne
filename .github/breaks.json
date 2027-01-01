@@ -1,0 +1,102 @@
+[
+ {
+  "name": "old refused plan is said to be on the device",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "        run.fail(TargetState::Failed, format!(\"nothing was sent: {why}\"));\n",
+  "new": "        run.step(\"apply\", false, \"refused\");\n        run.fail(TargetState::Failed, format!(\"nothing was sent: {why}\"));\n",
+  "test": "cargo test -p nocturne-changes --test by_hand"
+ },
+ {
+  "name": "lines never committed are on the device",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "run.uncommitted = waits && !result.ok();",
+  "new": "run.uncommitted = waits && result.ok() && !waits;",
+  "test": "cargo test -p nocturne-changes --test by_hand"
+ },
+ {
+  "name": "every lost neighbour was meant",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": ".partition(|neighbor| switched_off.contains(&key(&neighbor.local_interface)))",
+  "new": ".partition(|neighbor| !switched_off.is_empty() && !neighbor.device.is_empty())",
+  "test": "cargo test -p nocturne-changes --lib -- verify::"
+ },
+ {
+  "name": "a device left as it is counts as untouched",
+  "file": "crates/nocturne-changes/src/rollback.rs",
+  "old": "        | TargetState::GuardFired\n        | TargetState::LeftAsIs => true,",
+  "new": "        | TargetState::GuardFired => true,",
+  "test": "cargo test -p nocturne-changes --test by_hand"
+ },
+ {
+  "name": "the approval does not say why the name is asked for",
+  "file": "crates/nocturne-changes/src/protect.rs",
+  "old": "    if touched.len() < hits.len() {",
+  "new": "    if touched.len() > hits.len() {",
+  "test": "cargo test -p nocturne-changes --test by_hand"
+ },
+ {
+  "name": "terms are placed by their lines",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "match found.get(1) {\n                    Some(name) => {\n                        let list",
+  "new": "match found.get(9) {\n                    Some(name) => {\n                        let list",
+  "test": "cargo test -p nocturne-drivers --lib -- profile::"
+ },
+ {
+  "name": "a silent copy of RouterOS computes",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "self.computed.unwrap_or(self.syntax != Syntax::Routeros)",
+  "new": "self.computed.unwrap_or(true)",
+  "test": "cargo test -p nocturne-drivers --lib -- profile::"
+ },
+ {
+  "name": "the drift fix is handed over",
+  "file": "crates/nocturne-config/src/intended.rs",
+  "old": "async fn fix(app: &App, target: &Target) -> AppResult<String> {\n    refuse_computed(app, target)?;",
+  "new": "async fn fix(app: &App, target: &Target) -> AppResult<String> {",
+  "test": "cargo test -p nocturne-config --test drift"
+ },
+ {
+  "name": "the assistant pings without an end",
+  "file": "crates/nocturne-assistant/src/tools/mod.rs",
+  "old": "Ok(platform) => platform.profile.cli.ping_command(target),",
+  "new": "Ok(_) => format!(\"ping {target}\"),",
+  "test": "cargo test -p nocturne-assistant --test tools"
+ },
+ {
+  "name": "computed commands leave as a playbook",
+  "file": "crates/nocturne-automation/src/ansible.rs",
+  "old": "== Some(\"intended\")\n",
+  "new": "== Some(\"intended_\")\n",
+  "test": "cargo test -p nocturne-automation --test ansible"
+ },
+ {
+  "name": "an outcome with kept lines is a failure nobody looks at",
+  "file": "crates/nocturne-detect/src/checks/protected.rs",
+  "old": " | \"left_as_is\")",
+  "new": ")",
+  "test": "cargo test -p nocturne-detect --lib"
+ },
+ {
+  "name": "the timeline forgets what was left",
+  "file": "crates/nocturne-ops/src/timeline.rs",
+  "old": "                \"left_as_is\" => format!(",
+  "new": "                \"left_as_is_\" => format!(",
+  "test": "cargo test -p nocturne-ops --lib -- timeline"
+ },
+ {
+  "name": "an undo is not held to the configuration",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/rollback.rs",
+    "            options.verify.config = true;\n",
+    ""
+   ],
+   [
+    "crates/nocturne-changes/src/apply.rs",
+    "        options.verify.config = true;\n",
+    "        options.verify.config = change.options.verify.config;\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test undo"
+ }
+]
