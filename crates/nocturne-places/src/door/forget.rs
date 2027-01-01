@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use nocturne_app::store::Store;
 use nocturne_app::{App, AppError, AppResult};
-use nocturne_cabling::ident::{Names, Ref};
+use nocturne_cabling::ident::{Names, Ref, RefKind, same_name};
 use nocturne_cabling::model::{Body, End, How, Rec, Row, Src};
 use nocturne_cabling::op::Said;
 use rusqlite::{OptionalExtension, params};
@@ -323,6 +323,9 @@ struct Stood {
     /// Each text, to be looked for in sentences. A number of an own field is
     /// none: the same number in an old title is another one.
     texts: BTreeSet<String>,
+    /// The places it was put together with. Their names are further names of
+    /// this one now, and their rows in the history have them as well.
+    with: BTreeSet<Ref>,
 }
 
 impl Stood {
@@ -356,7 +359,38 @@ fn every_text(app: &App, of: &Ref, what: &What) -> AppResult<Stood> {
     if let Some(row) = base.records.row(of) {
         texts_in(&row.body, what, &mut texts);
     }
-    let steps: Vec<i64> = app.store().with(|conn| {
+    let mut open = vec![of.clone()];
+    while let Some(one) = open.pop() {
+        for step in steps_of(app, &one)? {
+            let Some(detail) = super::step::detail(app.store(), step)? else {
+                continue;
+            };
+            let mut after = None;
+            for row in detail.rows.iter().filter(|row| row.of == one) {
+                let read = |body| row.read(body).ok().flatten();
+                for body in [read(row.before.as_ref()), read(row.after.as_ref())] {
+                    if let Some(body) = &body {
+                        texts_in(body, what, &mut texts);
+                    }
+                    after = body;
+                }
+            }
+            if *what != What::Name {
+                continue;
+            }
+            for gone in after.iter().flat_map(|body| became_part_of(body, &detail)) {
+                if gone != *of && texts.with.insert(gone.clone()) {
+                    open.push(gone);
+                }
+            }
+        }
+    }
+    Ok(texts)
+}
+
+/// Every step that changed a record and still says what it changed.
+fn steps_of(app: &App, of: &Ref) -> AppResult<Vec<i64>> {
+    app.store().with(|conn| {
         conn.prepare(
             "SELECT step FROM places_step_ref
              JOIN places_step ON places_step.id = step
@@ -364,20 +398,27 @@ fn every_text(app: &App, of: &Ref, what: &What) -> AppResult<Stood> {
         )?
         .query_map(params![of.as_str()], |row| row.get(0))?
         .collect()
-    })?;
-    for step in steps {
-        let Some(detail) = super::step::detail(app.store(), step)? else {
-            continue;
-        };
-        for row in detail.rows.iter().filter(|row| row.of == *of) {
-            for body in [&row.before, &row.after] {
-                if let Ok(Some(body)) = row.read(body.as_ref()) {
-                    texts_in(&body, what, &mut texts);
-                }
-            }
-        }
-    }
-    Ok(texts)
+    })
+}
+
+/// The places that went in this step and whose names this one has since.
+fn became_part_of(after: &Body, detail: &Detail) -> Vec<Ref> {
+    let Body::Place(stays) = after else {
+        return Vec::new();
+    };
+    detail
+        .rows
+        .iter()
+        .filter(|row| row.of.is(RefKind::Place) && row.after.is_none())
+        .filter(|row| {
+            let went = row.read(row.before.as_ref()).ok().flatten();
+            went.as_ref().and_then(Body::rec).is_some_and(|went| {
+                let aliases = &stays.rec.aliases;
+                aliases.iter().any(|one| same_name(&one.name, &went.name))
+            })
+        })
+        .map(|row| row.of.clone())
+        .collect()
 }
 
 fn texts_in(body: &Body, what: &What, texts: &mut Stood) {
@@ -421,6 +462,11 @@ struct Read {
 }
 
 impl Erase {
+    /// Itself, or a place that is part of it by now.
+    fn is_of(&self, of: &Ref) -> bool {
+        *of == self.of || self.stood.with.contains(of)
+    }
+
     /// Every step from after one to another that has it somewhere, as it
     /// reads without.
     fn history(&self, store: &Store, after: i64, until: i64) -> AppResult<Read> {
@@ -467,7 +513,10 @@ impl Erase {
         })?;
         lines
             .into_iter()
-            .filter(|(_, title, head)| self.is_in(title) || head.contains(self.of.as_str()))
+            .filter(|(_, title, head)| {
+                let mut own = self.stood.with.iter().chain([&self.of]);
+                self.is_in(title) || own.any(|of| head.contains(of.as_str()))
+            })
             .map(|(step, title, head)| {
                 let mut line: Head = serde_json::from_str(&head).unwrap_or_default();
                 self.in_head(&mut line);
@@ -494,7 +543,7 @@ impl Erase {
         for row in &mut detail.rows {
             let of = row.of.clone();
             for body in [&mut row.before, &mut row.after].into_iter().flatten() {
-                if of == self.of {
+                if self.is_of(&of) {
                     self.in_json(body);
                 }
                 self.quote_in(body);
@@ -518,7 +567,7 @@ impl Erase {
                 write.after = self.all_out(&write.after);
             }
             for (of, name) in &mut detail.names {
-                *name = if *of == self.of {
+                *name = if self.is_of(of) {
                     self.instead.clone()
                 } else {
                     // "SW-B2 7" is the name of a port, and has that of its
@@ -545,7 +594,7 @@ impl Erase {
             return;
         }
         for named in &mut head.refs {
-            named.name = if named.of == self.of {
+            named.name = if self.is_of(&named.of) {
                 self.instead.clone()
             } else {
                 self.all_out(&named.name)

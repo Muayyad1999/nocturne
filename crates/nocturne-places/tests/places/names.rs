@@ -271,7 +271,7 @@ async fn a_device_that_could_not_be_read_once_is_read_again() {
             })
             .unwrap()
     };
-    let good = swap("[]");
+    let good = swap(r#"{"id": 5}"#);
     for _ in 0..2 {
         // Refused, and not answered with what was so before.
         let err = world.refused("places.get", json!({"ref": "SW-OLD"})).await;

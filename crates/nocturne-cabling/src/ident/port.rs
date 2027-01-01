@@ -263,6 +263,15 @@ mod tests {
             "Gi0/2",
             "its own name is its own name"
         );
+        // Nobody who stands before it means the port whose front says 9.
+        let Ports::Listed(ports) = ports else {
+            unreachable!()
+        };
+        let mut ports = ports.to_vec();
+        ports[2].printed = Some("9".into());
+        let ports = Ports::Listed(ports.into());
+        assert_eq!(key(&ports, "9"), "Gi0/3");
+        assert_eq!(key(&ports, "3"), "none of Gi0/1 to Gi0/3, 3 of them");
     }
 
     #[test]
