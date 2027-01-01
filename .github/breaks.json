@@ -1,0 +1,44 @@
+[
+ {
+  "name": "browser: the connections the break killed are used again",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "          if (hasBeenOpen) proveConnections();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/heartbeat.spec.ts --project=e2e --trace off -g 'over a connection that lives'"
+ },
+ {
+  "name": "browser: a change without a name is made twice",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "requestKind(method) === 'change' ? {",
+  "new": "requestKind(method) === 'quick read' ? {",
+  "test": "pnpm --dir ui exec playwright test tests/heartbeat.spec.ts --project=e2e --trace off -g 'made once'"
+ },
+ {
+  "name": "browser: a busy slow line goes offline",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "            lastByteOfLongAnswer,\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/heartbeat.spec.ts --project=e2e --trace off -g 'slow and busy'"
+ },
+ {
+  "name": "a read made in the dark is not asked anew",
+  "file": "ui/src/api/requestLimits.ts",
+  "old": "        else if (!entry.isAnswering) entry.giveUp(ASK_AGAIN);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "a change made in the dark is asked anew",
+  "file": "ui/src/api/requestLimits.ts",
+  "old": "        if (!entry.read) entry.limit(entry.keys ? keysLimit : CHANGE_AFTER_LOSS_MS, unknownOutcomeError);\n        else if (!entry.isAnswering)",
+  "new": "        if (!entry.isAnswering)",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "a question is swallowed while the engine's last answer is old",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "heart.hold_back();",
+  "new": "heart.postpone();",
+  "test": "cargo test -p nocturne-server --lib -- events"
+ }
+]
