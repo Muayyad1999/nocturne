@@ -1744,9 +1744,6 @@ impl Platform {
     }
 }
 
-/// What can be wrong with a command of a collector, which stands at `at`.
-/// `judged` is how the policy takes it.
-fn check_command(
 /// A configuration line without the word that takes it back, or back to what
 /// it was when the device was new.
 fn positive(line: &str) -> &str {
@@ -1799,8 +1796,9 @@ fn check_apart(problems: &mut Vec<String>, apart: &Apart, expressions: &Expressi
     }
 }
 
-/// Everything about one collection step that can be wrong without a device to try it on.
-fn check_step(
+/// What can be wrong with a command of a collector, which stands at `at`.
+/// `judged` is how the policy takes it.
+fn check_command(
     problems: &mut Vec<String>,
     at: &str,
     command: &str,
