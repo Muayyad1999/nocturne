@@ -188,5 +188,5 @@ async fn a_script_that_does_not_say_what_it_saw_acknowledges_as_it_always_did() 
     // Over is over, whatever was seen, and nobody is named for it.
     harness.rpc("alerts.resolve", json!({"id": id})).await;
     let error = refused(&harness, json!({"id": id, "seen": null})).await;
-    assert_eq!((error.code.as_str(), error.details), ("conflict", None));
+    assert_eq!((error.code, error.details), ("conflict", None));
 }
