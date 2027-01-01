@@ -136,7 +136,9 @@ test('what was missed is read over a connection that lives, and not over one the
   await expect(offline(page)).toBeVisible({ timeout: 20_000 });
   relay.forget();
   await expect(online(page)).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText('Uplink of AS4 is down').first()).toBeVisible({ timeout: 10_000 });
+  // Three seconds to find out which of the kept connections are dead; left to
+  // themselves they hold the page up for two or three times as long.
+  await expect(page.getByText('Uplink of AS4 is down').first()).toBeVisible({ timeout: 6_000 });
 });
 
 test('a wire that is cut for a moment goes unmentioned', async ({ page }) => {
