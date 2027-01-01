@@ -94,7 +94,11 @@ cli:
   # an `@` (MikroTik's manual, "User"): [noc@corp@core-rtr] >. So the user is
   # everything up to the last `@` that has no space before it, and the identity
   # is what follows. Lines without `[…@…] …>` are no prompt either way.
-  prompt: '^\[[^\[\]\s]{1,64}@(?P<host>[^\[\]]{1,64})\](?:\s*<SAFE>)?(?:\s*/[\w\-/ ]{0,120})?\s*>\s?$'
+  # Every byte of a name that is not ASCII is shown as `\D9`: an identity of
+  # 32 Arabic letters, which are its 64 bytes, makes a prompt of 192 characters
+  # (seen on 6.49.17). Signed in to without the options, that router shows
+  # only the end of such a prompt behind a `<`: <\D9\85\D9\85] >.
+  prompt: '^(?:\[[^\[\]\s]{1,64}@|<)(?P<host>(?:\\[0-9A-F]{2}|[^\[\]]){1,64})\](?:\s*<SAFE>)?(?:\s*/[\w\-/ ]{0,120})?\s*>\s?$'
   login:
     username_prompt: '(?i)^\s*login:\s*$'
     password_prompt: '(?i)^\s*password:\s*$'
