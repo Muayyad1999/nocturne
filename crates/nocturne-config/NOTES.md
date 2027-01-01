@@ -27,9 +27,9 @@ Scratch: `/tmp/claude-0/-home-user-netops-ai/862b16f9-1524-5810-bc17-cca256bcf36
 - clippy (`--no-deps -- -D warnings`) clean, `cargo fmt -p nocturne-config` applied
 
 ### Next
-Nothing outstanding in this crate. Open items for others are in the report:
-a redaction gap worked around here (`src/redact.rs` `GAP_RULES`), and
-`cargo clippy -p nocturne-config --all-targets -- -D warnings` currently fails
+Nothing outstanding in this crate; `src/redact.rs` has no rules of its own
+any more, they are all the engine's and the device types'. An open item for
+others is in the report: `cargo clippy -p nocturne-config --all-targets -- -D warnings` currently fails
 in `nocturne-drivers` (two `collapsible_if` lints), so it has to be run with
 `--no-deps` until that crate is fixed.
 

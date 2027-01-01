@@ -117,6 +117,10 @@ fn an_unsaved_line_is_shown_without_the_secret_it_sets_whatever_line_of_it_is_sh
         if !entry.is_one_line() && !its_own {
             continue;
         }
+        // And what a device answers when it is asked is no configuration.
+        if !entry.is_one_line() && entry.source == "ios-show" {
+            continue;
+        }
         // Each line by itself, as only a few of many are shown.
         let lines: Vec<&str> = entry.text.lines().collect();
         for missing in 0..lines.len() {
@@ -124,26 +128,30 @@ fn an_unsaved_line_is_shown_without_the_secret_it_sets_whatever_line_of_it_is_sh
                 .filter(|line| *line != missing)
                 .map(|line| lines[line])
                 .collect();
-            let found = run(
-                "unsaved_config",
-                &world(vec![
-                    device("a", "SW1")
-                        .config(&format!("{RUNNING}{}\n", entry.text))
-                        .startup(&format!("{RUNNING}{}\n", saved.join("\n"))),
-                ]),
-            );
-            for finding in &found.findings {
-                asked += 1;
-                for shown in &finding.evidence {
-                    for value in &entry.values {
-                        let piece = secrets::survivor(value, &shown.value);
-                        assert!(piece.is_none(), "{piece:?} of {entry:?} in {}", shown.value);
+            // Typed and not saved; taken out and still saved.
+            let (all, less) = (entry.text.clone(), saved.join("\n"));
+            for (running, startup) in [(&all, &less), (&less, &all)] {
+                let found = run(
+                    "unsaved_config",
+                    &world(vec![
+                        device("a", "SW1")
+                            .config(&format!("{RUNNING}{running}\n"))
+                            .startup(&format!("{RUNNING}{startup}\n")),
+                    ]),
+                );
+                for finding in &found.findings {
+                    asked += 1;
+                    for shown in &finding.evidence {
+                        for value in &entry.values {
+                            let piece = secrets::survivor(value, &shown.value);
+                            assert!(piece.is_none(), "{piece:?} of {entry:?} in {}", shown.value);
+                        }
                     }
                 }
             }
         }
     }
-    assert!(asked > 1_000, "{asked} lines were reported");
+    assert!(asked > 2_000, "{asked} lines were reported");
 }
 
 // --------------------------------------------------------- no recent backup

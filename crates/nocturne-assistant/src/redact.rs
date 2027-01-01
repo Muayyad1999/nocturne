@@ -235,9 +235,12 @@ impl ChatRedactor {
     /// the values once, after the rules have read all of it, also hides a
     /// secret in a row that came *before* the row a rule recognised it in.
     pub fn scrub_json(&self, value: &Value) -> Value {
-        let by_rule = map_strings(value, &|text| self.redactor.redact(text));
+        let by_rule = map_strings(value, None, &|name, text| match name {
+            Some(name) => self.redactor.redact_field(name, text),
+            None => self.redactor.redact(text),
+        });
         let values = self.hidden_anywhere();
-        map_strings(&by_rule, &|text| self.hide(text, &values))
+        map_strings(&by_rule, None, &|_, text| self.hide(text, &values))
     }
 
     /// Put the real values back in place of placeholders, and keep hiding
@@ -298,16 +301,24 @@ impl ChatRedactor {
 }
 
 /// A JSON value with every string in it, keys included, passed through
-/// `change`.
-fn map_strings(value: &Value, change: &dyn Fn(&str) -> String) -> Value {
+/// `change`, which is told the name of the field a text stands in.
+fn map_strings(
+    value: &Value,
+    name: Option<&str>,
+    change: &dyn Fn(Option<&str>, &str) -> String,
+) -> Value {
     match value {
-        Value::String(text) => Value::String(change(text)),
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|item| map_strings(item, change)).collect())
-        }
+        Value::String(text) => Value::String(change(name, text)),
+        // Each of a list is what the field that holds the list says.
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| map_strings(item, name, change))
+                .collect(),
+        ),
         Value::Object(map) => Value::Object(
             map.iter()
-                .map(|(key, item)| (change(key), map_strings(item, change)))
+                .map(|(key, item)| (change(None, key), map_strings(item, Some(key), change)))
                 .collect(),
         ),
         other => other.clone(),
@@ -486,6 +497,33 @@ mod tests {
             }
             assert_eq!(chat.restore(shown).text, entry.text);
         }
+    }
+
+    /// A parser makes `{"community": "…"}` of a table, and nothing in the
+    /// value says what it is.
+    #[test]
+    fn a_value_is_hidden_when_only_the_name_of_its_field_says_what_it_is() {
+        let chat = of_every_type();
+        let rows = serde_json::json!([
+            {"name": "core", "COMMUNITY": "hallway", "access": "ro"},
+            {"PRE_SHARED_KEY": "two words", "psk": ["attic", "cellar"]},
+            {"community": "65000:100", "password": "no", "finding_key": "hallways",
+             "public_key": "attics", "community_list": "cellars"},
+        ]);
+        let shown = chat.scrub_json(&rows);
+        assert_eq!(
+            shown,
+            serde_json::json!([
+                {"name": "core", "COMMUNITY": "<secret:1>", "access": "ro"},
+                {"PRE_SHARED_KEY": "<secret:2>", "psk": ["<secret:3>", "<secret:4>"]},
+                {"community": "65000:100", "password": "no", "finding_key": "hallways",
+                 "public_key": "attics", "community_list": "cellars"},
+            ])
+        );
+        assert_eq!(
+            chat.restore("community <secret:1>").text,
+            "community hallway"
+        );
     }
 
     #[test]

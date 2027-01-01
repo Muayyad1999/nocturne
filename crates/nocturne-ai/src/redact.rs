@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 mod printed;
 mod rules;
+mod shown;
 mod spans;
 
 /// Values so well known that telling the model "this is a default" leaks
@@ -57,6 +58,15 @@ const NOTORIOUS: &[&str] = &[
 
 static TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<secret:(\d+)(?::weak)?>").expect("token pattern must compile"));
+
+/// A field that holds a secret, by its name. Not every `…_key`: most are what
+/// a record is found by.
+static SECRET_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(?:password|passwd|passphrase|secret|psk|community(?:[ _-]?(?:name|string))?|(?:private|preshared|pre[ _-]shared|shared|auth|authentication|encryption)[ _-]?key)$",
+    )
+    .expect("the names compile")
+});
 
 #[derive(Default)]
 struct Table {
@@ -282,6 +292,33 @@ impl Redactor {
         keep(&text[last..], &mut owed, &mut out);
         out.push_str(&"\n".repeat(owed));
         out
+    }
+
+    /// The value of a field, whose name may be all that says what it is:
+    /// `{"community": "…"}`, as a parser makes it of a table. Read by itself
+    /// the value is a word like any other.
+    pub fn redact_field(&self, name: &str, value: &str) -> String {
+        let shown = self.redact(value);
+        if shown != value || value.trim().is_empty() || !SECRET_FIELD.is_match(name) {
+            return shown;
+        }
+        let word = if name.to_ascii_lowercase().contains("community") {
+            "community"
+        } else {
+            "password"
+        };
+        let quote = if value.contains(char::is_whitespace) {
+            "\""
+        } else {
+            ""
+        };
+        // What is no secret in a configuration is none here: `yes`, `md5`,
+        // the community `65000:100` of a route.
+        let line = format!("{word}={quote}{value}{quote}");
+        if spans::find(&line, &[]).is_empty() {
+            return shown;
+        }
+        self.lock().token_for(value)
     }
 
     /// Can there be anything to hide in `text` at all? A quick no: most lines

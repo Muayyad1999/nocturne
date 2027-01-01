@@ -84,6 +84,21 @@ mod tests {
     use nocturne_drivers::profile::Registry;
     use pretty_assertions::assert_eq;
 
+    /// The rules of the engine know what the makers Nocturne ships write; of
+    /// any other only its own device type tells.
+    #[test]
+    fn a_word_only_the_device_type_knows_is_hidden_and_a_broken_pattern_takes_no_other_with_it() {
+        let text = "hostname CORE\nsesame hallway\nsesame attic\n";
+        let own = r"(?m)^sesame (?P<secret>\S+)".to_string();
+        for patterns in [vec![own.clone()], vec!["(".to_string(), own]] {
+            assert_eq!(
+                Redaction::with_patterns(patterns).text(text),
+                "hostname CORE\nsesame <secret:1>\nsesame <secret:2>\n"
+            );
+        }
+        assert_eq!(Redaction::with_patterns(Vec::new()).text(text), text);
+    }
+
     /// The patterns of one device type Nocturne ships, or of all of them.
     fn patterns(only: Option<&str>) -> Vec<String> {
         let (registry, problems) = Registry::builtin();
