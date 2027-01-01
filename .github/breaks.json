@@ -1,0 +1,149 @@
+[
+ {
+  "name": "a moment still to come is taken for the last look",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "             WHERE at <= ?2\",\n            params![POLLED, now],",
+  "new": "             WHERE ?2 IS NOT NULL\",\n            params![POLLED, now],",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::nobody_looks"
+ },
+ {
+  "name": "an acknowledgement is stored and nobody hears of it",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "                detail,\n            );\n            publish(app, alert, None);\n        }\n        // Somebody said",
+  "new": "                detail,\n            );\n        }\n        // Somebody said",
+  "test": "cargo test -p nocturne-monitor --lib"
+ },
+ {
+  "name": "a name of blanks is a name",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "        .map(str::trim)\n        .filter(|author| !author.is_empty());\n    let mut first",
+  "new": "        .map(str::trim);\n    let mut first",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::acknowledging"
+ },
+ {
+  "name": "the note of a resolve has no limit",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "            within(\"note\", params.note.as_deref(), NOTE_MAX)?;\n            let now",
+  "new": "            let now",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::acknowledging"
+ },
+ {
+  "name": "a limit counts bytes",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "text.trim().chars().count()",
+  "new": "text.trim().len()",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::acknowledging"
+ },
+ {
+  "name": "the assistant does not say what it saw",
+  "file": "crates/nocturne-assistant/src/tools/records.rs",
+  "old": "\"author\": ASSISTANT, \"seen\": null}",
+  "new": "\"author\": ASSISTANT}",
+  "test": "cargo test -p nocturne-assistant --test reach"
+ },
+ {
+  "name": "the assistant asks to take an alert from somebody",
+  "file": "crates/nocturne-assistant/src/tools/records.rs",
+  "old": "if alert[\"state\"] == json!(\"acknowledged\") {",
+  "new": "if alert[\"state\"] == json!(\"acknowledged?\") {",
+  "test": "cargo test -p nocturne-assistant --test reach"
+ },
+ {
+  "name": "the model is not told since when",
+  "file": "crates/nocturne-assistant/src/tools/records.rs",
+  "old": "            Some(stands) if error.code == \"conflict\" && stands[\"at\"].is_i64() => {",
+  "new": "            Some(stands) if error.code == \"conflict?\" && stands[\"at\"].is_i64() => {",
+  "test": "cargo test -p nocturne-assistant --test reach"
+ },
+ {
+  "name": "mine goes on top of a third nobody has read of",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "  }, [answered, firstAt]);",
+  "new": "  }, [answered]);",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "a double click takes the sentence away",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "    if (!unread()) close();",
+  "new": "    close();",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "a third person who comes while it is read is not named",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "told && (!refusedFor || told.at > refusedFor.at) ? told : refusedFor",
+  "new": "refusedFor ?? told",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "a press beside the question answers it",
+  "file": "ui/src/app/LocalAlerts/answered.tsx",
+  "old": "        closeOnPressOutside: false,\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "the drawer sends another name than it shows",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "{ note, author }), ({ id })",
+  "new": "{ note, author: storedAuthor() }), ({ id })",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "who was first is also said as a failure",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "      if (!standsFirst(error)) toast.error(error.message);",
+  "new": "      toast.error(error.message);",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "an alert answered while another tab was asked is notified all the same",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "fromSpeaker(() => alerts.has(alert.id) && apis.notifier",
+  "new": "fromSpeaker(() => apis.notifier",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts"
+ },
+ {
+  "name": "the count goes down with a sound",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "if (count) showCount(count.ids, true, count.critical);",
+  "new": "if (count) showCount(count.ids, false, count.critical);",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "a count of none is shown",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "if (more.ids.size > 0 && (",
+  "new": "if ((",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "the strip says a sound has stopped that nobody let ring",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "if ((monitored || alert.rule_id === null) && soundStopped(",
+  "new": "if (soundStopped(",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "a clock set back holds a storm up",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": " || since < 0) evaluate();",
+  "new": ") evaluate();",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "the list says monitoring is off of alerts that do not wait for it",
+  "file": "ui/src/app/LocalAlerts/Strip.tsx",
+  "old": "{monitoringOff && lines.some(waitsForMonitoring) && <p",
+  "new": "{monitoringOff && <p",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "Monitoring does not hear of the switch",
+  "file": "ui/src/pages/monitoring/data.ts",
+  "old": "['alerts.changed', 'settings.changed'] });",
+  "new": "['alerts.changed'] });",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring"
+ }
+]
