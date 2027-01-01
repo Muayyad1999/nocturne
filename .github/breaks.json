@@ -1,0 +1,552 @@
+[
+ {
+  "name": "names: the interface the device has is not looked for",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/names.rs",
+    "        if let Some(found) = self.interfaces.get(&ifname::key(name)) {",
+    "        if let Some(found) = self.interfaces.get(name) {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_port_named_the_short_way the_management_interface"
+ },
+ {
+  "name": "names: a name in a line is sent as it was typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    "            .map(|line| self.device.names.line(line))",
+    "            .map(|line| Ok::<String, String>(line.clone()))"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_port_named_in_a_line"
+ },
+ {
+  "name": "names: a description is read for ports",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/ifname.rs",
+    "        if TEXT_AFTER.contains(&word.to_ascii_lowercase().as_str()) {",
+    "        if false && TEXT_AFTER.contains(&word.to_ascii_lowercase().as_str()) {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-drivers --lib -- ifname && cargo test -p nocturne-changes --lib -- names meant"
+ },
+ {
+  "name": "plan: a port that is not there is not said",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/plan.rs",
+    "    doubts.extend(names.doubts(&commands));",
+    "    let _ = names.doubts(&commands);"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_port_the_device_does_not_have"
+ },
+ {
+  "name": "risk: a doubt does not raise the risk",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/risk.rs",
+    "    if !inputs.doubts.is_empty() {",
+    "    if false && !inputs.doubts.is_empty() {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_port_the_device_does_not_have"
+ },
+ {
+  "name": "plan: a doubt arms no dead-man switch",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/plan.rs",
+    "    let wants_one = left.is_some() || !doubts.is_empty();",
+    "    let wants_one = left.is_some();"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_port_the_device_does_not_have"
+ },
+ {
+  "name": "range: only the first port gets the lines",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    "                self.out.commands.extend(body.iter().cloned());\n            }",
+    "                self.out.commands.extend(body.iter().cloned());\n                break;\n            }"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_range_is_a_section"
+ },
+ {
+  "name": "range: a port that is not there is taken",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/names.rs",
+    "            let to = if there { &mut names } else { &mut missing };",
+    "            let to = if there || true { &mut names } else { &mut missing };"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_range_is_a_section"
+ },
+ {
+  "name": "short words: the first line ends it",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    "    reader.set_apart();\n    let Reader { out, refused, .. } = reader;",
+    "    reader.set_apart();\n    reader.refused.truncate(1);\n    let Reader { out, refused, .. } = reader;"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- every_short_word"
+ },
+ {
+  "name": "short words: a hidden value is quoted",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    "        let (given, full) = self.quotable(line, &read.text);",
+    "        let (given, full) = (line.to_string(), read.text.clone());"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- every_short_word"
+ },
+ {
+  "name": "way back: the plan's own is sent whatever the device holds",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/apply.rs",
+    "    compare::differences(&predicted, &ConfigTree::parse(now, syntax)).is_empty()\n}",
+    "    compare::differences(&predicted, &ConfigTree::parse(now, syntax)).is_empty() || true\n}"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- where_the_device_holds_something_else"
+ },
+ {
+  "name": "way back: a port is reset instead of emptied",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/plan.rs",
+    "        let to = names::with_the_ports_of(&predicted_tree, &base_render);",
+    "        let to = base_render.clone();"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_port_the_device_does_not_have"
+ },
+ {
+  "name": "exact: a port that is not printed is reset",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/plan.rs",
+    "            if *exact && !platform.profile.config.lists_every_port {",
+    "            if false && *exact && !platform.profile.config.lists_every_port {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_port_a_configuration_does_not_name"
+ },
+ {
+  "name": "sections: another number of the same process",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    "            self.device.sections.header(path, &ifname::tidy(line))?\n",
+    "            vec![ifname::tidy(line)]\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_section_typed_in_other_words"
+ },
+ {
+  "name": "sections: leading noughts count (property)",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    "            self.device.sections.header(path, &ifname::tidy(line))?\n",
+    "            vec![ifname::tidy(line)]\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test property -- a_change_is_the_same"
+ },
+ {
+  "name": "check: a port by its text",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/compare.rs",
+    "    match ifname::line_key(text).or_else(|| sections::family(text)) {",
+    "    match sections::family(text) {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --lib -- compare"
+ },
+ {
+  "name": "check: a bare port is a difference",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/compare.rs",
+    "        .filter(|(key, line)| !line.empty_port && !other.contains_key(*key))",
+    "        .filter(|(key, _)| !other.contains_key(*key))"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --lib -- compare"
+ },
+ {
+  "name": "names: a port typed in capitals in a line is refused (property)",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    "                if is_name {\n                    continue;",
+    "                if false && is_name {\n                    continue;"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test property -- a_change_is_the_same"
+ },
+ {
+  "name": "written: nothing is said of what is sent otherwise",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    "        if !self.out.written.contains(&written) {",
+    "        if false && !self.out.written.contains(&written) {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_range_is_a_section a_port_named_in_a_line"
+ },
+ {
+  "name": "redact: a view shows the written lines whole",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/redact.rs",
+    "            *given = self.text(given);\n",
+    "            let _ = given;\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --lib -- what_a_line_was_given_as"
+ },
+ {
+  "name": "range: a kind in two words is a keyword cut short",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/abbrev.rs",
+    "usize::from(words.get(at + 1) == Some(&\"range\"))",
+    "0"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_range_is_a_section"
+ },
+ {
+  "name": "names: the header of a port is sent as it was typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    "} else if let Some(own) = self.device.names.header(line)? {",
+    "} else if let Some(own) = ifname::header(line).map(|_| line.to_string()) {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names -- a_port_named_the_short_way the_management_interface"
+ },
+ {
+  "name": "words: a name in capitals is a keyword in the wrong letters",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/abbrev.rs",
+    "if at > 0 && is_capitals(token) {",
+    "if false && is_capitals(token) {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --lib -- a_line_that_is_written_out"
+ },
+ {
+  "name": "words: `seq` is cut short",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/abbrev.rs",
+    "    \"seq\",\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --lib -- a_line_that_is_written_out"
+ },
+ {
+  "name": "words: what EOS calls a peer group is cut short",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/phrases.rs",
+    "    \"neighbor * peer group *\",\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --lib -- what_a_device_prints"
+ },
+ {
+  "name": "sections: a VLAN's cost on a port is a line for the whole switch",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/hier.rs",
+    "(IOS_GLOBAL.is_match(line) && !IOS_OF_A_PORT.is_match(line))",
+    "IOS_GLOBAL.is_match(line)"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --lib -- a_line_that_is_written_out"
+ },
+ {
+  "name": "sections: a default for all ports is a line of one",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    ".filter(|_| !hier::is_global(line, self.device.syntax()));",
+    ".filter(|_| true);"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --lib -- a_line_that_is_written_out"
+ },
+ {
+  "name": "the port under a new sub-interface is not looked for",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/names.rs",
+    "Some((port, _))\n                    if made",
+    "Some((port, _))\n                    if false && made"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "a sub-interface's sisters do not tell its port",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/names.rs",
+    "own.starts_with(&others)",
+    "own == &others"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --lib"
+ },
+ {
+  "name": "numbers of vty lines overflow",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/sections.rs",
+    "word.parse::<u16>().ok().map(u32::from)",
+    "word.parse::<u32>().ok()"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "a capital No is a word of its own",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/abbrev.rs",
+    "first.filter(|no| *no != words[0])",
+    "first.filter(|_| false)"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "the community behind a version cut short",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/phrases.rs",
+    "    \"snmp-server host * version 1|2c * ...\",\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "a configuration with a secret behind a cut word is taken",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    "if hidden != full {",
+    "if hidden != full && hidden.is_empty() {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "entries of an access list are sent again",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/plan.rs",
+    "if removes || is_entry && has(running, &open, line) {",
+    "if removes || is_entry && false {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "the plan says a list is rebuilt that is only added to",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/plan.rs",
+    "match warning.split_once(hier::REBUILT) {",
+    "match warning.split_once(hier::STAYS) {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "another port with the same start is the same port",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/ifname.rs",
+    "self.rest_of(line).is_some_and(|rest| rest.is_empty())",
+    "self.rest_of(line).is_some()"
+   ]
+  ],
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "the dead-man switch is cancelled before the way back is typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/apply.rs",
+    "    let device = run.device_name.clone();\n    let failed = |err: DriverError, doing: &str| {",
+    "    if let Some((armed, guard)) = undo.guarded() {\n        let _ = disarm(run, cli, guard, armed).await;\n    }\n    let device = run.device_name.clone();\n    let failed = |err: DriverError, doing: &str| {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test qos"
+ },
+ {
+  "name": "v3 the blank a switch prints is lost",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/names.rs",
+    "            let name = name.to_string();\n",
+    "            let name = name.replace(' ', \"\");\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "v3 a commit in the middle is a line",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    "if config.commit.iter().any(|commit| is(commit, false)) {",
+    "if config.commit.iter().any(|commit| is(commit, false)) && config.commit.is_empty() {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "v3 what throws the lines away is sent",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    ".any(|abort| !is_leave(abort) && is(abort, false))",
+    ".any(|abort| is_leave(abort) && is(abort, false) && !is_leave(abort))"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --lib -- what_a_session_does"
+ },
+ {
+  "name": "v3 one line stops the whole way back",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/apply.rs",
+    "let (commands, cannot) = typed::way_back(way.commands, &cli.platform, &run.hide);",
+    "let (commands, cannot) = (way.commands, Vec::new());"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "v3 a line left out is not named",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/apply.rs",
+    "if let Some(said) = typed::lost_warning(&cannot, &device) {",
+    "if let Some(said) = typed::lost_warning(&cannot, &device).filter(|_| false) {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "v3 ranges are limited one by one",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/ifname.rs",
+    "        left -= to - from;\n",
+    "        left -= (to - from) / LONGEST_LIST;\n"
+   ]
+  ],
+  "test": "timeout 900 cargo test -p nocturne-drivers --lib -- ifname"
+ },
+ {
+  "name": "v3 two ways to write an address family differ",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/compare.rs",
+    ".or_else(|| sections::family(text))",
+    ".or_else(|| sections::family(text).filter(|_| false))"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --lib -- compare"
+ },
+ {
+  "name": "v3 the end of an address family leaves nothing",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/hier.rs",
+    "                    path.truncate(at);\n                }\n                return;\n            }\n            if let Some(ports)",
+    "                    path.truncate(at + 1);\n                }\n                return;\n            }\n            if let Some(ports)"
+   ]
+  ],
+  "test": "cargo test -p nocturne-drivers --lib -- hier"
+ },
+ {
+  "name": "v3 lines between two groups are nobodys",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/sections.rs",
+    "if next < group.0 {",
+    "if next + 1000 < group.0 {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --lib -- sections"
+ },
+ {
+  "name": "v3 the end of a section is a difference in the history",
+  "edits": [
+   [
+    "crates/nocturne-config/src/outline.rs",
+    "if outline.syntax == Syntax::Ios && hier::closes_section",
+    "if outline.syntax != Syntax::Ios && hier::closes_section"
+   ]
+  ],
+  "test": "cargo test -p nocturne-config"
+ },
+ {
+  "name": "v3 a switch that does not print bare ports is said to",
+  "edits": [
+   [
+    "crates/nocturne-drivers/profiles/hp_procurve.yaml",
+    "lists_every_port: false",
+    "lists_every_port: true"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "v3 end in the middle is sent",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/meant.rs",
+    "if let Some(index) = self.ended.take() {",
+    "if let Some(index) = self.ended.take().filter(|_| false) {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "v3 an entry of a list goes with all that begin like it",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/hier.rs",
+    "    entry == target\n",
+    "    entry.starts_with(target)\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-drivers --lib -- hier"
+ }
+]
