@@ -110,6 +110,13 @@ pub trait Names {
 
     fn ports(&self, gear: &Ref) -> Ports;
 
+    /// How a port is spelled where something is written about it or plugged
+    /// into it already. Asked only where nobody knows which ports there are:
+    /// `Ether7` and `ether7` are one socket, and get one cable.
+    fn port_written(&self, _gear: &Ref, _key: &str) -> Option<String> {
+        None
+    }
+
     /// The names nearest to a text that leads to nothing, of these kinds, the
     /// nearest first ([`super::Nearest`]).
     fn nearest(&self, text: &str, kinds: &[RefKind]) -> Vec<Known>;

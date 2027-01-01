@@ -1703,7 +1703,8 @@ computer" and may do all.
   the picture of this feature, a ticket, a message, a document, a sign, the
   search or an answer to the assistant.
 * **Forgetting**: `places.forget` clears a text in the record and in every row
-  of the history ("removed on 25 Dec"). Sightings, runs and steps have an end
+  of the history ("removed on 25 Dec"); a place's name also in the Sites that
+  were written with it. Sightings, runs and steps have an end
   of their own in Settings.
 * **Assistant**: `where_is` (takes over `locate_host`), `look_up_places` (one
   tool over the starred methods), `propose_records` (`review.suggest`, asks

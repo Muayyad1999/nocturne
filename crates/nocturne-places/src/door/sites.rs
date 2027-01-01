@@ -293,9 +293,26 @@ fn names_site(value: &Value, text: &str) -> bool {
     }
 }
 
-/// Write them into the inventory. What was written is given back, so that it
-/// can be taken back when the step fails after all.
+/// Write them into the inventory, all with one text in one go. The first that
+/// is refused ends it.
 pub async fn into_the_inventory(app: &App, writes: &[SiteWrite]) -> AppResult<()> {
+    for (text, ids) in by_text(writes) {
+        one_text(app, text, &ids).await?;
+    }
+    Ok(())
+}
+
+/// Put back what was there before, when the step fails after all. What cannot
+/// be put back keeps none of the others from it.
+pub async fn take_back(app: &App, writes: &[SiteWrite]) {
+    for (text, ids) in by_text(&back(writes)) {
+        if let Err(err) = one_text(app, text, &ids).await {
+            tracing::error!("a Site that was written for a step that failed stays: {err}");
+        }
+    }
+}
+
+fn by_text(writes: &[SiteWrite]) -> BTreeMap<&str, Vec<&str>> {
     let mut by_text: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for write in writes {
         by_text
@@ -303,10 +320,12 @@ pub async fn into_the_inventory(app: &App, writes: &[SiteWrite]) -> AppResult<()
             .or_default()
             .push(&write.device_id);
     }
-    for (text, ids) in by_text {
-        app.rpc("devices.bulk_update", json!({"ids": ids, "site": text}))
-            .await?;
-    }
+    by_text
+}
+
+async fn one_text(app: &App, text: &str, ids: &[&str]) -> AppResult<()> {
+    app.rpc("devices.bulk_update", json!({"ids": ids, "site": text}))
+        .await?;
     Ok(())
 }
 
@@ -321,7 +340,7 @@ pub fn read_as_before(now: &Picture, writes: &[SiteWrite]) -> bool {
 }
 
 /// The same, the other way round.
-pub fn back(writes: &[SiteWrite]) -> Vec<SiteWrite> {
+fn back(writes: &[SiteWrite]) -> Vec<SiteWrite> {
     writes
         .iter()
         .map(|write| SiteWrite {

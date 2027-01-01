@@ -437,13 +437,13 @@ async fn with_the_others(
     sheet: &Sheet<'_>,
 ) -> AppResult<()> {
     if let Err(err) = sites::into_the_inventory(app, writes).await {
-        take_back(app, writes).await;
+        sites::take_back(app, writes).await;
         return Err(err);
     }
     let was = match texts.put(app) {
         Ok(was) => was,
         Err(err) => {
-            take_back(app, writes).await;
+            sites::take_back(app, writes).await;
             return Err(err);
         }
     };
@@ -453,14 +453,8 @@ async fn with_the_others(
         Err(err) => err,
     };
     Texts::take_back(app, was);
-    take_back(app, writes).await;
+    sites::take_back(app, writes).await;
     Err(err)
-}
-
-async fn take_back(app: &App, writes: &[SiteWrite]) {
-    if let Err(err) = sites::into_the_inventory(app, &sites::back(writes)).await {
-        tracing::error!("a Site that was written for a step that failed stays: {err}");
-    }
 }
 
 fn why_refused(app: &App, refused: &Refused) -> AppError {

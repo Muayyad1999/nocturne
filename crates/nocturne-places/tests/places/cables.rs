@@ -234,3 +234,34 @@ async fn a_number_on_a_sticker_is_never_given_twice() {
         .await;
     world.get("101").await;
 }
+
+/// Nobody knows which ports it has, so a name is taken as it is typed; but
+/// the same one typed twice is one socket, whoever holds the shift key.
+#[tokio::test]
+async fn a_port_nobody_read_is_one_socket_however_it_is_spelled() {
+    let world = World::new();
+    closet(&world).await;
+    world
+        .write(json!([
+            {"op": "gear.save", "name": "RTR-1", "kind": "router", "place": "Closet 2A"},
+            {"op": "cable.connect", "a": "RTR-1 ether7", "b": "SW-1 1"},
+        ]))
+        .await;
+    let second = json!([{"op": "cable.connect", "a": "RTR-1 Ether7", "b": "SW-1 2"}]);
+    let shown = world.preview(second).await;
+    let (_, code, said) = problems(&shown, 0)
+        .into_iter()
+        .find(|(level, _, _)| level == "stop")
+        .expect("there is a cable in it");
+    assert_eq!(code, "socket_taken", "{said}");
+    // In one list as in two, and for what is written on it.
+    world
+        .write(json!([
+            {"op": "port.write", "ports": "RTR-1 ETHER8", "set": {"label": "Lift"}},
+            {"op": "port.write", "ports": "RTR-1 ether8", "set": {"notes": "ask Bob"}},
+        ]))
+        .await;
+    let port = world.get("RTR-1 Ether8").await;
+    assert_eq!(port["record"]["label"], "Lift", "{port}");
+    assert_eq!(port["record"]["notes"], "ask Bob", "{port}");
+}
