@@ -1,0 +1,183 @@
+[
+ {
+  "name": "a first reading goes on after the lab was stopped",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/ready.rs",
+    "let outcome = while_running(&ctx, &lab, work).await;",
+    "let outcome = work.await;"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --test copies a_lab_that_is_stopped"
+ },
+ {
+  "name": "a twin's job goes on after its lab was stopped",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/twin.rs",
+    "ready::while_running(&ctx, &lab, work).await?;",
+    "let _ = &lab;\n            work.await?;"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --test copies a_twin_that_is_stopped"
+ },
+ {
+  "name": "a missing VLAN is no reason for a VLAN interface that is down, and is taken for one",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/compare.rs",
+    "            .contains(&vlan)\n            .then(||",
+    "            .contains(&vlan)\n            .max(true)\n            .then(||"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --lib compare"
+ },
+ {
+  "name": "the port of a cabled node is offered again",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/ports.rs",
+    "    sim.free_interfaces(node.id)\n        .into_iter()",
+    "    of_model(&node.model)\n        .iter()\n        .cloned()"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --test view"
+ },
+ {
+  "name": "a copy whose login does not work stays shut",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/ready.rs",
+    "Err(Shut::Login(said)) if target.network =>",
+    "Err(Shut::Login(said)) if target.network && said.is_empty() =>"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --test copies a_copy_whose_login"
+ },
+ {
+  "name": "a lab's login is deleted from the vault only by name: never",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/login.rs",
+    "    credentials::delete(app, &credential.id).is_ok()",
+    "    !credential.id.is_empty()"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --test design"
+ },
+ {
+  "name": "the clock is not told while paused or not: told always",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/runtime.rs",
+    "let clock_due = second(sim_time) != second(self.sim_time)\n            && now",
+    "let clock_due = now"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --test view the_clock"
+ },
+ {
+  "name": "an exposed port says that it asks for a login when it does not",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/expose.rs",
+    "Some(said.ends_with(\"Username:\") || said.ends_with(\"Password:\"))",
+    "Some(!said.is_empty())"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --test expose"
+ },
+ {
+  "name": "one refused line is counted as accepted",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/twin.rs",
+    "let accepted = config_lines.saturating_sub(rejected.len());",
+    "let accepted = config_lines;"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --test twin"
+ },
+ {
+  "name": "a renamed copy forgets its device",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/api.rs",
+    "record.copies.insert(name.clone(), copy);",
+    "record.copies.insert(was.clone(), copy);"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "a start goes on loading for as long as somebody draws",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/runtime.rs",
+    "if loads == MAX_LOADS {",
+    "if loads == MAX_LOADS * 1_000 {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --test busy a_start_ends"
+ },
+ {
+  "name": "places moved during a start are not taken over",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/runtime.rs",
+    "sim.move_node(id, node.x, node.y);",
+    "let _ = id;"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --test busy a_lab_tidied"
+ },
+ {
+  "name": "the mark of an edit is taken away after the lab was written",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/runtime.rs",
+    "    lab.dirty.store(false, Ordering::Relaxed);\n    change_record(app, &lab.id, |record| {",
+    "    change_record(app, &lab.id, |record| {"
+   ],
+   [
+    "crates/nocturne-lab/src/runtime.rs",
+    "    .inspect_err(|_| lab.dirty.store(true, Ordering::Relaxed))",
+    "    .inspect(|_| lab.dirty.store(false, Ordering::Relaxed))"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --lib runtime"
+ },
+ {
+  "name": "a late writing goes over the stopped lab",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/runtime.rs",
+    "if running(app, &lab.id).is_some_and(|now| std::ptr::eq(&*now, lab)) {",
+    "if !lab.id.is_empty() {"
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --lib runtime"
+ },
+ {
+  "name": "nobody is told that a copy's console was opened",
+  "edits": [
+   [
+    "crates/nocturne-lab/src/ready.rs",
+    "    runtime::publish_changed(app, lab_id, \"updated\");\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-lab --test copies a_copy_whose_login"
+ },
+ {
+  "name": "a radio setting is kept in the text and not in what is shown",
+  "edits": [
+   [
+    "crates/nocturne-netsim/src/device/ios/radio.rs",
+    ".map(|shown| with_radio_lines(&shown, &lines));",
+    ".map(|shown| with_radio_lines(&shown, &[]));"
+   ]
+  ],
+  "test": "cargo test -p nocturne-netsim --test tier1_lab"
+ }
+]
