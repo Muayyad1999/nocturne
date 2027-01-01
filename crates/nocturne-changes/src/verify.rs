@@ -1059,6 +1059,18 @@ mod tests {
         let check = interface_check(&baseline, Some(&lost), &none, &off);
         assert!(!check.ok);
         assert!(check.detail.ends_with(": ether1"), "{}", check.detail);
+        // And whoever was heard on that one is lost.
+        let silent = collect::Snapshot {
+            neighbors: Some(Vec::new()),
+            ..lost
+        };
+        let check = neighbor_check(&baseline, Some(&silent), &off);
+        assert!(!check.ok);
+        assert!(
+            check.detail.ends_with("gone: core on ether1"),
+            "{}",
+            check.detail
+        );
     }
 
     #[test]
