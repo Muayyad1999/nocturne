@@ -122,6 +122,8 @@ impl Network {
             source: "cli".to_string(),
             rows,
             unverified: false,
+            missing: Vec::new(),
+            kept: Vec::new(),
         };
         store.put(&newest, &id, &table).expect("the store");
     }
