@@ -662,7 +662,8 @@ there is no other way to have commands worked out. What follows from a no:
   an assistant's draft that carries one), `changes.preview`,
   `changes.rollback` (`invalid`; an undo over several makes leaves these
   devices out and its description names them), and in `nocturne-config`
-  `config.restore` and `config.drift.fix` (`unsupported`). `config.drift`
+  `config.restore` and `config.drift.fix` (`unsupported`), and the export of
+  such a change as an Ansible playbook. `config.drift`
   still shows the difference, with no commands and the sentence as a warning.
   A plan worked out before the device type said no is refused when it is
   applied, before anything is sent. One of typed lines from that time goes

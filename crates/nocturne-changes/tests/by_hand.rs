@@ -277,6 +277,12 @@ async fn a_line_refused_in_the_middle_stops_there_says_which_are_in_and_sends_no
         .await
         .unwrap_err();
     assert_eq!(err.code, "conflict", "{}", err.message);
+    // It counts as changed: what is refused is working out the way back.
+    let err = app
+        .rpc("changes.rollback", json!({"id": applied["id"]}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.message, WHY);
 }
 
 #[tokio::test]

@@ -230,6 +230,57 @@ async fn a_change_that_holds_a_hidden_secret_is_not_exported_in_clear_or_as_a_pl
 }
 
 #[tokio::test]
+async fn commands_worked_out_for_a_type_that_refuses_them_are_not_exported_either() {
+    let lab = lab(&["SW1"]).await;
+    let credential = credential(&lab, "s3cret-ansible-pw").await;
+    let device = real_device(&lab, "R-A", &credential).await;
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": device, "profile": "mikrotik_routeros"}),
+        )
+        .await
+        .expect("a RouterOS device");
+    // Planned before the device type said no, and still on record.
+    let change = |id: &str, intent: Value| {
+        json!({"id": id, "title": id, "targets": [{"device_id": device, "intent": intent,
+               "plan": {"commands": ["/ip dns set servers=192.0.2.53"]}}]})
+    };
+    lab.app
+        .state::<common::Changes>()
+        .records
+        .lock()
+        .expect("lock")
+        .extend([
+            change(
+                "worked-out",
+                json!({"type": "intended", "config": "x", "exact": true}),
+            ),
+            change(
+                "typed",
+                json!({"type": "lines", "lines": ["/ip dns set servers=192.0.2.53"]}),
+            ),
+        ]);
+    let refused = lab
+        .app
+        .rpc(
+            "ansible.export_playbook",
+            json!({"change_id": "worked-out"}),
+        )
+        .await
+        .expect_err("nobody stands behind those commands");
+    assert!(
+        refused.message.contains("Type the lines you want"),
+        "{}",
+        refused.message
+    );
+    lab.app
+        .rpc("ansible.export_playbook", json!({"change_id": "typed"}))
+        .await
+        .expect("a person's own lines");
+}
+
+#[tokio::test]
 async fn a_template_exports_as_a_playbook_too_and_an_unmappable_platform_is_unsupported() {
     let lab = lab(&["SW1"]).await;
     let credential = credential(&lab, "s3cret-ansible-pw").await;
