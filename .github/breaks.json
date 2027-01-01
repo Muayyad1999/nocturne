@@ -1,0 +1,226 @@
+[
+ {
+  "name": "ports: any number of groups at once",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "const PORT_GROUPS: usize = 8;",
+  "new": "const PORT_GROUPS: usize = 4096;",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "ports: a long list goes out in one burst",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "const PORTS_TOGETHER: usize = 32;",
+  "new": "const PORTS_TOGETHER: usize = 65_535;",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "ports: only the first group is tried",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "    while let Some(group) = answers.next().await {\n        open",
+  "new": "    if let Some(group) = answers.next().await {\n        open",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "names: sysName localhost is a name",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "Some(name) if is_localhost(&name) => (Some(name), None),",
+  "new": "Some(name) if name.is_empty() => (Some(name), None),",
+  "test": "cargo test -p nocturne-discovery --lib -- naming"
+ },
+ {
+  "name": "names: the address makes a long name longer",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": ".take(LONGEST_NAME - address.len())",
+  "new": ".take(LONGEST_NAME)",
+  "test": "cargo test -p nocturne-discovery --lib -- naming"
+ },
+ {
+  "name": "identify: whatever port 22 says is an SSH banner",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "            && banner.starts_with(\"SSH-\")\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "identify: an interface address takes the place of the one a device is managed at",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "                        scope.entry(address).or_insert_with(|| Match {\n                            device_id: device.id.clone(),\n                            name: device.name.clone(),\n                            interface: Some(interface.name.clone()),\n                        });",
+  "new": "                        scope.insert(address, Match {\n                            device_id: device.id.clone(),\n                            name: device.name.clone(),\n                            interface: Some(interface.name.clone()),\n                        });",
+  "test": "cargo test -p nocturne-discovery --lib"
+ },
+ {
+  "name": "crawl: it adds although it was only to propose",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "} else if plan.add && found.identified() {",
+  "new": "} else if found.identified() {",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "crawl: ARP caches are followed though they were not asked for",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "    if use_arp {\n        let arp",
+  "new": "    if !use_arp || use_arp {\n        let arp",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "crawl: ARP caches are read though they were not asked for",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "    if use_arp {\n        kinds.push(Kind::Arp);",
+  "new": "    {\n        kinds.push(Kind::Arp);",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "crawl: a switch that routes is a switch",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "if has(\"router\") || has(\"r\") {\n        \"router\".into()",
+  "new": "if has(\"router\") && !has(\"switch\") {\n        \"router\".into()",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "crawl: a device named twice as a seed counts twice",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": ".filter(|id| named.insert(id))",
+  "new": ".filter(|id| named.insert(id) || true)",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "crawl: the path leaves out the device that told",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "            chain.push(device.name.clone());\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "crawl: a stop waits for every probe that is under way",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "ctx.race(async { Ok(answers.next().await) }).await?",
+  "new": "Ok::<_, AppError>(answers.next().await)?",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "crawl: a seed that is gone is not counted as unread",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "                Err(error) => {\n                    crawl.failed += 1;\n                    ctx.warn(error.message);",
+  "new": "                Err(error) => {\n                    ctx.warn(error.message);",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "scan: a cursor that is no number is the first page",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "            .map_err(|_| AppError::invalid(\"the cursor is the number of finds already received\"))?,",
+  "new": "            .unwrap_or_default(),",
+  "test": "cargo test -p nocturne-discovery --lib -- records"
+ },
+ {
+  "name": "scan: the audit entry of a deletion does not say what was stopped",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "            stopped.push(scan.id.clone());\n",
+  "new": "            let _ = &mut stopped;\n",
+  "test": "cargo test -p nocturne-discovery --lib -- records"
+ },
+ {
+  "name": "scan: a find keeps the device it was matched to after that is deleted",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "        host.device_id = None;\n        host.device_name = None;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib"
+ },
+ {
+  "name": "settings: a request may not wait longer than the settings do",
+  "file": "crates/nocturne-discovery/src/settings.rs",
+  "old": "asked => asked.clamp(50, 30_000),",
+  "new": "asked => asked.clamp(50, self.timeout_ms),",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "db: a failed scan does not count what it had found",
+  "file": "crates/nocturne-discovery/src/db.rs",
+  "old": "        if let Some(hosts) = &hosts {\n            scan.count(hosts);\n        }\n        scan.state",
+  "new": "        scan.state",
+  "test": "cargo test -p nocturne-discovery --lib -- records"
+ },
+ {
+  "name": "db: deleting a scan leaves its finds in the store",
+  "file": "crates/nocturne-discovery/src/db.rs",
+  "old": "    app.store().delete(HOSTS, scan_id)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- records"
+ },
+ {
+  "name": "targets: the refusal of a public address does not say what it needs",
+  "file": "crates/nocturne-discovery/src/targets.rs",
+  "old": "\"needs\": \"allow_public\"",
+  "new": "\"needs\": \"\"",
+  "test": "cargo test -p nocturne-discovery --lib -- targets"
+ },
+ {
+  "name": "suggest: two addresses on one network offer it twice",
+  "file": "crates/nocturne-discovery/src/suggest.rs",
+  "old": ".any(|known: &SuggestedNetwork| known.cidr == cidr)",
+  "new": ".any(|known: &SuggestedNetwork| known.cidr.is_empty())",
+  "test": "cargo test -p nocturne-discovery --lib -- suggesting"
+ },
+ {
+  "name": "ScanView: a crawl that failed says that nobody was named",
+  "file": "ui/src/pages/discovery/ScanView.tsx",
+  "old": "scan.kind === 'crawl' && scan.state !== 'finished'",
+  "new": "scan.kind === 'crawl' && scan.state === 'running'",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "live: a crawl that was stopped says it was told of too many",
+  "file": "ui/src/pages/discovery/live.ts",
+  "old": "scan.state !== 'finished' || more <= 0",
+  "new": "more <= 0",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "reading: what a selection leaves out is not said",
+  "file": "ui/src/pages/discovery/reading.ts",
+  "old": "if (plan.managed > 0) parts.push(",
+  "new": "if (plan.managed > 1) parts.push(",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "requests: a network picked twice is a target twice",
+  "file": "ui/src/pages/discovery/requests.ts",
+  "old": "  if (tokens.includes(cidr)) return targets;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "ScanDrawer: a network too large to sweep can be picked",
+  "file": "ui/src/pages/discovery/ScanDrawer.tsx",
+  "old": "  if (network.too_large) {",
+  "new": "  if (network.too_large && network.hosts < 0) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "ScanDrawer: credentials without SNMP are offered",
+  "file": "ui/src/pages/discovery/ScanDrawer.tsx",
+  "old": "credential.snmp.version !== '' && credential",
+  "new": "credential.snmp.version !== '?' && credential",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "FindDrawer: a find inside a lab can be added",
+  "file": "ui/src/pages/discovery/FindDrawer.tsx",
+  "old": "          {where === 'new' && (\n            <>\n              <Button icon={Ban}",
+  "new": "          {where !== 'managed' && (\n            <>\n              <Button icon={Ban}",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "AddDialog: a monitoring port other than 161 is not shown",
+  "file": "ui/src/pages/discovery/AddDialog.tsx",
+  "old": "row.snmp_port === null ? 'SNMP' : `SNMP :${row.snmp_port}`",
+  "new": "row.snmp_port === -1 ? '' : 'SNMP'",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "live: a read does not win over what streamed in",
+  "file": "ui/src/pages/discovery/live.ts",
+  "old": "  for (const host of streamed) byKey.set(findKey(host), host);\n  for (const host of read) byKey.set(findKey(host), host);",
+  "new": "  for (const host of read) byKey.set(findKey(host), host);\n  for (const host of streamed) byKey.set(findKey(host), host);",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ }
+]
