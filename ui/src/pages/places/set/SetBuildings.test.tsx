@@ -661,6 +661,13 @@ describe('which rows there are', () => {
     expect(rows().some((row) => row.textContent?.includes('SW-05'))).toBe(false);
   });
 
+  it('asks for no place of what is out of service', async () => {
+    without = without.map((row) => (row.name === 'SW-02' ? { ...row, standing: 'retired' } : row));
+    await open();
+    expect(document.body.textContent).toContain('4 of 4 have no place yet');
+    expect(rows().some((row) => row.textContent?.includes('SW-02'))).toBe(false);
+  });
+
   it('lists switches first and everything on request, and counts what is left', async () => {
     await open();
     expect(rows()).toHaveLength(5);
