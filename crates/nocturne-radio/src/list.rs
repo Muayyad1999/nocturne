@@ -12,7 +12,7 @@ use crate::history;
 use crate::links::{LinkRecord, MASTER, SLAVE};
 use crate::model::{
     Control, Coverage, DeviceCoverage, EndBrief, LinkState, LinkSummary, LinksPage, ReachValue,
-    Sector, Unpaired,
+    ReadState, Sector, Unpaired,
 };
 use crate::order::{Natural, Place};
 use crate::pairing::{Stand, Standing};
@@ -126,6 +126,8 @@ pub async fn links(app: &App, params: LinksParams) -> AppResult<LinksPage> {
                 *entry = coverage::with_the_monitors(entry.clone(), of_it);
             }
         }
+        // Of a device that is never asked nothing can be missing.
+        Err(_) if covered.iter().all(|it| it.state == ReadState::Unsupported) => {}
         Err(gap) => gaps.push(format!(
             "why a radio was not read lately may be missing: {}",
             gap.sentence()

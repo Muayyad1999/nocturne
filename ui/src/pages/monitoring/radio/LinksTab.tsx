@@ -858,7 +858,7 @@ function Coverage({
   return (
     <Panel title="What was read" padding={rows.length > 0 ? 'none' : 'md'}>
       <div className={rows.length > 0 ? styles.above : undefined}>
-        <p className={styles.quiet}>{coverageSentence(countStates(devices))}</p>
+        {devices.length > 0 && <p className={styles.quiet}>{coverageSentence(countStates(devices))}</p>}
         {gaps.length > 0 && (
           <ul className={cx(styles.list, styles.quiet)}>
             {gaps.map((gap) => (
