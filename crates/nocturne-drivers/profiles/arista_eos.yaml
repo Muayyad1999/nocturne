@@ -67,6 +67,36 @@ config:
   # workflow exists in `nocturne-changes`, saying `reload in …` here would
   # claim a guard that has not been tried on an Arista device.
 
+policy:
+  # "Arista EOS User Manual", Command-Line Interface. What follows a `|` is a
+  # filter of the CLI or, when it is none, a command line for bash, so a `|`
+  # always begins the next one and the programs are listed with what they may
+  # be given. `awk`, `sed`, `bash` and the rest run there as they are.
+  line:
+    quotes: {'"': '$`;&<>'}
+    filters:
+      begin: {to_end: false}
+      count: {to_end: false}
+      exclude: {to_end: false}
+      include: {to_end: false}
+      section: {to_end: false}
+      json: ''
+      no-more: ''
+      nz: ''
+      unformatted: ''
+      grep: {exact: true, takes: '(?:(?:-[cinvwxEF]+|-[ABCm]\s*\d+)\s+)*(?:"[^"\-][^"]*"|[\w.:/^][\w.:/,^\-]*)'}
+      egrep: {exact: true, takes: '(?:(?:-[cinvwxEF]+|-[ABCm]\s*\d+)\s+)*(?:"[^"\-][^"]*"|[\w.:/^][\w.:/,^\-]*)'}
+      head: {exact: true, takes: '(?:-n\s*\d+|-\d+)?'}
+      tail: {exact: true, takes: '(?:-n\s*\d+|-\d+)?'}
+      sort: {exact: true, takes: '(?:-[bdfgiMnruV]+(?:\s+|$))*'}
+      uniq: {exact: true, takes: '(?:-[cdiu]+(?:\s+|$))*'}
+      wc: {exact: true, takes: '(?:-[clLmw]+(?:\s+|$))*'}
+      awk: {exact: true, does: runs a program that can run commands and write files}
+      bash: {exact: true, does: runs what it is given as commands}
+      sed: {exact: true, does: runs a program that can write files}
+      sh: {exact: true, does: runs what it is given as commands}
+      xargs: {exact: true, does: runs commands}
+
 collect:
   facts:
     - command: show version

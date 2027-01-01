@@ -47,20 +47,48 @@ config:
   syntax: flat
 
 policy:
+  # What an unknown device gets: a network CLI of any make, or a Linux shell.
+  # So a line is read as strictly as the strictest of them would (there is no
+  # `line` here), and the commands are the ones that read on all of them.
   read_only:
-    - '^(show|display|get|print|list|ping|traceroute|tracert|dir|more|cat|ls|pwd|whoami|uptime|uname|df|free)\b'
-    - '^terminal (length|width|pager)\b'
-    - '^(screen-length|set cli screen-length|set cli screen-width)\b'
+    - '^(?:show|display)\s+\S'
+    - '^get(?:\s+[\w\-./:]+)+$'
+    - '^(?:print|list)(?:\s+[\w\-]+)*$'
+    - '^(?:dir|ls)(?:\s+-[a-zA-Z1]+)*(?:\s+[\w\-./:]+)*$'
+    - '^more\s+(?:[\w\-]+:[\w\-./]*|[\w\-.]+)$'
+    - '^(?:cat|more)\s+(?:/proc/(?:cmdline|cpuinfo|devices|diskstats|filesystems|interrupts|loadavg|mdstat|meminfo|modules|mounts|partitions|softirqs|stat|swaps|uptime|version|vmstat)|/etc/(?:os-release|lsb-release|hostname|debian_version|redhat-release|system-release|issue|hosts|resolv\.conf))$'
+    - '^(?:pwd|whoami|uptime)$'
+    - '^(?:uname|df|free)(?:\s+-[a-zA-Z]+)*$'
+    - '^(?:ping|traceroute|tracert)6?(?:\s+[\w\-.:/%]+)+$'
+    - '^terminal (?:length|width|pager)(?:\s+\w+)*$'
+    - '^(?:screen-length|set cli screen-length|set cli screen-width)(?:\s+\w+)*$'
     # RouterOS and other menu-driven CLIs: a path, then a read-only action.
     # `/system resource print`, `/ip address print detail`, `/interface monitor ether1`.
     # Nothing may follow but more bare words (`detail`, `terse`,
     # `without-paging`): `print file=routes` writes a file.
-    - '^/[\w\-/]+(?:\s+[\w\-]+)*\s+(?:print|get|monitor)(?:\s+[\w\-]+)*\s*$'
+    - '^/[\w\-/]+(?:\s+[\w\-]+)*\s+(?:print|get|monitor)(?:\s+[\w\-]+)*$'
+    - '^/[\w\-/]+/(?:print|get|monitor)(?:\s+[\w\-]+)*$'
     # `/export`, `/export verbose` — but not `/export file=backup`, which writes a file.
-    - '^/?export(?:\s+(?:verbose|terse|compact|hide-sensitive|show-sensitive))*\s*$'
+    - '^/?export(?:\s+(?:verbose|terse|compact|hide-sensitive|show-sensitive))*$'
   dangerous:
     - '^(reload|reboot|restart|shutdown|halt|poweroff|format|erase|delete|rm|mkfs|dd)\b'
     - '^write erase\b'
     - '^request system (reboot|halt|power-off|zeroize)\b'
-    - '^/?system (reboot|shutdown|reset-configuration)\b'
+    - '^/?system[ /]+(reboot|shutdown|reset-configuration)\b'
     - '^(factory-reset|reset saved-configuration|execute factoryreset)\b'
+  runs:
+    - '^(?:do|sudo|nohup|xargs|vsh|bash|sh)(?:\s+-\S+)*\s+'
+  change:
+    - match: '^ping\S*\s.*(?:\s-[cn]\s*|\s(?:count|repeat)\s+)0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
+      says: 'sends more than a thousand packets; up to 1000 are a read'
+    - match: '^ping\S*\s(?:.*\s)?-\w*f'
+      says: 'sends packets as fast as it can on some devices; without `-f` it is a read'
+    - match: '^(?:ping|trace)\S*\s.*\s(?:interval|timeout|-i)\s*0*(?:\.\d*)?(?:\s|$)'
+      says: 'sends packets without waiting between them; a second or more is a read'
+    - match: '^ping\S*\s.*\s-m\s*\d{1,2}(?:\s|$)'
+      says: 'sends packets almost without waiting between them on some devices'
+    # Huawei VRP and H3C Comware: with a name after it, the archive is written.
+    - match: '^display\s+diagnostic-information\s+\S'
+      says: 'writes a file on some devices'
+    - match: '^show\s+tech\S*\s.*\b(?:local-file|file)\b'
+      says: 'writes a file on some devices'

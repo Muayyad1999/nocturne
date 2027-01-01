@@ -1121,7 +1121,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::profile::{Origin, Registry};
+    use crate::profile::{Origin, PolicySpec, Registry};
 
     /// A small IOS-flavoured profile that exercises every combination rule.
     const PROFILE: &str = r#"
@@ -1589,8 +1589,12 @@ Vlan10 is down, mtu 9000, address 10.0.10.1/24
         let loaded = registry.add(PROFILE, Origin::Builtin).unwrap();
         registry.remove("acme");
         let platform = Platform {
-            policy: crate::policy::Policy::new(&[r"^show (version|cpu)\b"], &["^show ip route"])
-                .unwrap(),
+            policy: crate::policy::Policy::new(&PolicySpec {
+                read_only: vec![r"^show (version|cpu)\b".into()],
+                dangerous: vec!["^show ip route".into()],
+                ..PolicySpec::default()
+            })
+            .unwrap(),
             ..Arc::try_unwrap(loaded).ok().unwrap()
         };
         let collector = Collector::new(registry.expressions());
@@ -1666,10 +1670,13 @@ collect:
         let loaded = registry.add(PROFILE, Origin::Builtin).unwrap();
         registry.remove("acme");
         let platform = Platform {
-            policy: crate::policy::Policy::new(&[r"^show\b"], &[r"^reload\b"])
-                .unwrap()
-                .disruptive(&[r"^show interfaces$"])
-                .unwrap(),
+            policy: crate::policy::Policy::new(&PolicySpec {
+                read_only: vec![r"^show\b".into()],
+                disruptive: vec![r"^show interfaces$".into()],
+                dangerous: vec![r"^reload\b".into()],
+                ..PolicySpec::default()
+            })
+            .unwrap(),
             ..Arc::try_unwrap(loaded).ok().unwrap()
         };
         let collector = Collector::new(registry.expressions());

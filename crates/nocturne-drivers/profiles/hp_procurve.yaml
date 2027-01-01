@@ -203,6 +203,21 @@ policy:
     # change, like saving.
     - '^copy\s+(?:tftp|sftp|scp|usb|xmodem|flash|command-output)\S*\s+\S'
     - '^update\s+\S'
+  change:
+    - match: '^ping\s.*\srepetitions\s+0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
+      says: 'sends more than a thousand packets; up to 1000 are a read'
+  # "HP ProVision Basic Operation Guide": `include`, `exclude` and `begin` may
+  # follow a `|`. Nothing was found about short forms of them or about a second
+  # text after another `|`, so neither is taken for a read.
+  line:
+    plain: '()[]{}!'
+    quotes: {'"': '$`', "'": '$`'}
+    filters:
+      begin: {}
+      exclude: {}
+      include: {}
+      redirect: {does: writes a file}
+      tee: {does: writes a file}
 
 collect:
   interfaces:

@@ -159,21 +159,56 @@ config:
 policy:
   # Default-deny. A RouterOS command is a menu path and then an action, so
   # the read-only patterns name the actions that only display things and
-  # insist that the rest of the line is an argument of that action. Anything
-  # with `file=` writes a file and is therefore not read-only.
+  # list every argument such an action may have. Anything with `file=` writes a
+  # file and is therefore not read-only.
+  #
+  # Written with blanks: `/ip/address/print` is the same as `/ip address print`
+  # (`line.path`). `[]` stands for a `[find …]`, which `line.inside` judges.
   read_only:
     # /ip address print detail, /interface print terse without-paging,
     # /ip route print where dst-address=0.0.0.0/0, print at the current menu.
-    - '^/?[\w\-]+(?:/[\w\-]+)*(?:\s+[\w\-]+)*\s+print(?:\s+(?:detail|terse|brief|stats|stats-detail|all|count-only|without-paging|follow-only|oid|append|interval=\S+|proplist=[\w,.\-]+|from=\S+|value-list|as-value|status|where\s.*))*\s*$'
-    - '^print(?:\s+(?:detail|terse|brief|without-paging))*\s*$'
+    - '^/?(?:[\w\-]+\s+)*print(?:\s+(?:detail|terse|brief|stats|stats-detail|all|count-only|without-paging|show-ids|oid|value-list|as-value|status|proplist=[\w,.\-]+|from=(?:\[\]|[\w*,.\-]+)))*(?:\s+where(?:\s+(?:!?[\w.\-]+(?:(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?)?|(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?|"(?:[^"\\]|\\.)*"|&&|\|\|))+)?$'
     # /export, /ip firewall export terse — but not `export file=backup`.
-    - '^/?[\w\-]*(?:/[\w\-]+)*(?:\s+[\w\-]+)*\s*export(?:\s+(?:verbose|terse|compact|hide-sensitive|show-sensitive))*\s*$'
-    # /system resource get uptime, /interface get ether1 running
-    - '^/?[\w\-]+(?:/[\w\-]+)*(?:\s+[\w\-]+)*\s+get\s+[\w\-."\[\]= ]+$'
+    - '^/?(?:[\w\-]+\s+)*export(?:\s+(?:verbose|terse|compact|hide-sensitive|show-sensitive))*$'
+    # /system resource get uptime, /interface get ether1 running,
+    # /interface get [find name=ether1] name
+    - '^/?(?:[\w\-]+\s+)+get(?:\s+(?:number=|value-name=)?(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.\-*]+))*$'
     # /interface ethernet monitor ether1 once, /interface monitor-traffic ether1
-    - '^/?[\w\-]+(?:/[\w\-]+)*(?:\s+[\w\-]+)*\s+monitor(?:-traffic)?\s+[\w\-,.]+(?:\s+(?:once|duration=\S+|interval=\S+))*\s*$'
-    - '^/?(?:ping|tool\s+(?:ping|traceroute|flood-ping|netwatch\s+print))\s+\S'
-    - '^(?:\?|quit|exit)\s*$'
+    - '^/?(?:[\w\-]+\s+)+monitor(?:-traffic)?\s+(?:numbers=|interface=)?(?:"(?:[^"\\]|\\.)*"|\[\]|[\w\-,.*]+)(?:\s+(?:once|aggregate|duration=[\w:.]+|interval=[\w:.]+))*$'
+    # "Ping" and "Traceroute" in the RouterOS manual name the arguments.
+    - '^/?(?:tool\s+)?ping(?:\s+(?:(?:address=)?[\w.:%\-]+|(?:count|size|ttl|dscp)=\d+|interval=[\w:.]+|(?:src-address|interface|vrf|routing-table)=(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)|(?:arp-ping|do-not-fragment)(?:=\w+)?))+$'
+    - '^/?tool\s+traceroute(?:\s+(?:(?:address=)?[\w.:%\-]+|(?:count|size|max-hops|port|dscp)=\d+|(?:duration|timeout)=[\w:.]+|(?:protocol|use-dns|do-not-fragment)=\w+|(?:src-address|interface|vrf|routing-table)=(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)))+$'
+    - '^(?:\?|quit|exit)$'
+  change:
+    # The console takes short forms of an argument, with a `=` or a blank after
+    # it ("Command line interface": `pi 10.1 c 3 si 100`).
+    - match: '[\s(!]f(?:i(?:l(?:e)?)?)?(?:\s*=|\s|$)'
+      says: 'writes what it prints to a file'
+    - match: '[\s(]do\s*='
+      says: 'runs the script after `do=`'
+    - match: '\sprint\s(?:.*\s)?(?:follow|follow-only|interval=\S*)(?:\s|$)'
+      says: 'goes on until somebody stops it; without `follow` or `interval=` it is a read'
+    - match: '^/?tool\s+flood-ping\b'
+      says: 'sends packets as fast as the router can; `/ping 10.0.0.1 count=5` is a read'
+    - match: '^/?(?:tool\s+)?ping\s.*\scount=0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
+      says: 'sends more than a thousand packets; `count=1000` and less is a read'
+    - match: '^/?(?:tool\s+)?ping\s.*\sinterval=(?:0*(?:\.0\d*|\.)?s?|0*\d{1,2}ms|\d*us|[0:]+(?:\.0\d*)?)(?:\s|$)'
+      says: 'sends packets without waiting between them; `interval=100ms` and more is a read'
+    - match: '^/?interface\s+wireless\s+align\b'
+      says: 'takes the radio out of service while it runs'
+  # "Scripting" and "Command line interface" in the RouterOS manual. `<`, `>`,
+  # `!`, `&` and `|` are operators of a condition here, not redirections; a
+  # single quote is no quotation mark; and between two double quotes `$[…]` is
+  # run all the same.
+  line:
+    plain: "!<>&|'"
+    separators: ';'
+    quotes: {'"': '$'}
+    escape: '\'
+    path: '/'
+    inside:
+      - 'find(?:\s+where)?(?:\s+(?:!?[\w.\-]+(?:(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?)?|(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?|"(?:[^"\\]|\\.)*"|&&|\|\|))*'
+    filters: {}
   dangerous:
     # Everything that takes the device, its configuration or its software away.
     - '^/?system\s+(?:reset-configuration|reboot|shutdown)\b'
@@ -184,7 +219,7 @@ policy:
     - '^/?file\s+remove\b'
     - '^/?import\b'
     - '^/?certificate\s+(?:reset-certificate-cache|remove)\b'
-    - '^:execute\b'
+    - '^:?execute\b'
     - '^/?user\s+remove\b'
 
 collect:

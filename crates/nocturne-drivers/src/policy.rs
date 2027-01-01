@@ -210,7 +210,8 @@ impl Policy {
         // Either side of a key press can be all that runs, and so can both as
         // one: Ctrl+L only draws the line again, and `re^Lload` is a reload.
         let without_keys = line.replace(is_key_press, "");
-        let sides = line.split(is_key_press).chain([without_keys.as_str()]);
+        let whole = (without_keys.len() < line.len()).then_some(without_keys.as_str());
+        let sides = line.split(is_key_press).chain(whole);
         for typed in sides {
             let parts = match &self.grammar {
                 Grammar::Cli(cli) => cli.parts(typed),

@@ -229,6 +229,40 @@ policy:
     - '^(?:start\s+shell\b|op\b)'
     - '^file\s+(?:delete|copy|rename|archive)\b'
     - '^test\s+\S'
+  change:
+    - match: '^ping\s.*\scount\s+0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
+      says: 'sends more than a thousand packets; up to 1000 are a read'
+    - match: '^(?:ping|traceroute)\s.*\s(?:interval|wait)\s+0*(?:\.\d*)?(?:\s|$)'
+      says: 'sends packets without waiting between them; a second or more is a read'
+    - match: '^file\s+\S+\s.*(?:master\.passwd|spwd\.db|/\.ssh\b|ssh_host_|_key\b|\.(?:pem|key|p12)\b)'
+      says: 'reads a file that holds keys or passwords'
+  # "Filtering Operational Command Output" (Junos OS CLI User Guide): which
+  # filters there are, that they combine, and that an expression with "any
+  # spaces, operators, or wildcard characters" stands in quotation marks.
+  # Brackets are wildcards for interface names.
+  line:
+    plain: '()[]!'
+    quotes: {'"': ''}
+    escape: '\'
+    short_filters: true
+    filters:
+      compare: '(?:rollback\s+\d+)?'
+      count: ''
+      display: '[\w\-]+(?:\s+[\w\-]+)*'
+      except: {}
+      find: {}
+      hold: ''
+      last: '\d*'
+      match: {}
+      no-more: ''
+      resolve: '(?:full-names)?'
+      trim: '\d+'
+      append: {does: writes a file}
+      clipboard: {does: changes the clipboard of the session}
+      refresh: {does: goes on until somebody stops it}
+      request: {does: sends what is printed to the terminals of other people}
+      save: {does: 'writes a file, here or on another machine'}
+      tee: {does: writes a file}
 
 collect:
   facts:

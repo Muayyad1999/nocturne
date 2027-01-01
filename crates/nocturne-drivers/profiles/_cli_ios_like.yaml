@@ -136,3 +136,37 @@ policy:
     - '^copy\s+(?:tftp|ftp|scp|sftp|https?|rcp|usb\S*|flash|bootflash|disk\d|slot\d|nvram)\S*\s+\S'
     - '^archive\s+download-sw\b'
     - '^(?:tclsh|guestshell|bash|run bash|shell|start shell|app-hosting)\b'
+  runs:
+    # From configuration mode, an exec command.
+    - '^do\s+'
+  change:
+    # A flood is no read: it can fill a link, and the device's processor.
+    - match: '^(?:pi\S*)\s.*\s(?:r|re|rep\w*|c|co\w*)\s+(?:0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))|u\w*)(?:\s|$)'
+      says: 'sends more than a thousand packets; up to 1000 are a read'
+    - match: '^(?:pi|tr)\S*\s.*\s(?:t|ti\w*|i|in\w*)\s+0*(?:\.\d*)?(?:\s|$)'
+      says: 'sends packets without waiting between them; a timeout or an interval of a second or more is a read'
+    - match: '^tr\S*\s.*\s(?:p|pr\w*)\s+0*[1-9]\d+(?:\s|$)'
+      says: 'sends ten packets and more to every hop; up to 9 are a read'
+  # How an IOS line is read: "Using the Command-Line Interface in Cisco IOS
+  # Software" and "Cisco IOS Shell" (cisco.com). Brackets are only text, as the
+  # regular expression after a filter needs them (`| include ^(Vlan|Gi)`).
+  # `;`, `&`, `$`, `<`, `>` and backquotes act once somebody has turned the IOS
+  # shell on (`terminal shell`), which cannot be seen from here.
+  line:
+    plain: '()[]{}!'
+    separators: ';'
+    quotes: {'"': '$`'}
+    # Any unambiguous short form of a filter is that filter: `| r` redirects.
+    short_filters: true
+    filters:
+      # A search pattern goes on to the end of the line, so a `|` in it means
+      # "or": `show running-config | include vlan|interface`.
+      begin: {to_end: true}
+      count: {to_end: true}
+      exclude: {to_end: true}
+      include: {to_end: true}
+      section: {to_end: true}
+      append: {does: writes a file}
+      redirect: {does: writes a file}
+      tee: {does: writes a file}
+      format: {does: runs the output through a file that is not seen here}

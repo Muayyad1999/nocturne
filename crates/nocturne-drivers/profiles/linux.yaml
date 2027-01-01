@@ -121,48 +121,172 @@ config:
     - '(?i)\bPSK="(?P<secret>[^"]*)"'
 
 policy:
-  # The command line is a shell line: see `Policy::shell`. Every simple
-  # command on the line is classified on its own, and a redirection or a
-  # command substitution anywhere makes the line a change.
+  # The command line is a shell line, read by the shell's own rules: every
+  # command on it is judged by itself, and what a shell would put something else
+  # in the place of (a variable, a substitution, a file name pattern) is never
+  # part of a read. Put such characters between two single quotes.
+  #
+  # Every program here was looked up in its manual page (Debian 12) for the
+  # options that write, set, kill, restart, listen for ever or read a file with
+  # secrets in it. So the options are listed, never `-\w+`, and the patterns are
+  # matched exactly as written: `ss -k` is not `ss -K`.
   shell: true
   read_only:
     # The system.
-    - '^uname(?:\s+-[a-zA-Z]+)*$'
-    - '^hostname(?:\s+-[a-zA-Z]+)?$'
-    - '^hostnamectl(?:\s+status)?$'
-    - '^(?:uptime|whoami|id|date|arch|nproc|lscpu|lsmod|lsblk|lsusb|lspci|dmidecode\s+-t\s+\w+)$'
-    - '^(?:free|df|du|vmstat|iostat|mpstat|top|htop|sensors)(?:\s+-{1,2}[\w\-]+)*(?:\s+\d+)*$'
-    # `ps` takes BSD-style options without a dash.
-    - '^ps(?:\s+-{0,2}[\w,\-=]+)*$'
-    - '^lsb_release(?:\s+-[a-z]+)*$'
-    - '^systemctl\s+(?:status|is-active|is-enabled|list-units|list-unit-files|show)\b[\w.@\- ]*$'
-    - '^journalctl\s+-n\s+\d+(?:\s+-u\s+[\w.@\-]+)?$'
-    # Reading files that cannot hurt: /proc (not another process's), /sys,
-    # and the handful of /etc files that say which distribution this is.
-    - '^cat\s+/proc/(?:[a-z_]+|net/[\w.\-]+|sys/[\w./\-]+)$'
-    - '^cat\s+/sys/[\w./\-]+$'
-    - '^cat\s+/etc/(?:os-release|lsb-release|hostname|debian_version|redhat-release|system-release|timezone)$'
-    - '^(?:head|tail)(?:\s+-n\s+\d+)?\s+/(?:proc|sys)/[\w./\-]+$'
-    - '^(?:ls|ll)(?:\s+-[\w]+)*(?:\s+[\w./\-]+)*$'
-    - '^(?:pwd|which\s+[\w.\-]+|type\s+[\w.\-]+|command\s+-v\s+[\w.\-]+)$'
-    # Networking. The verb must be `show` or `list`: without it,
-    # `ip addr add …` would look like a read.
-    - '^ip(?:\s+-[\w\-]+)*\s+(?:addr(?:ess)?|a|link|l|route|r|neigh(?:bour|bor)?|n|rule|vrf|maddr|mroute|tunnel|netns|monitor)\s+(?:show|list)(?:\s+[\w.\-/:@]+)*$'
-    - '^bridge(?:\s+-[\w\-]+)*\s+(?:fdb|link|vlan|mdb)\s+(?:show|list)(?:\s+[\w.\-/:@]+)*$'
-    - '^(?:ss|netstat)(?:\s+-[\w]+)*$'
-    - '^(?:arp|arp\s+-a|route|ifconfig)(?:\s+-[\w]+)*$'
-    - '^ping6?(?:\s+-[\w]+(?:\s+\d+)?)*\s+[\w.\-:]+$'
-    - '^(?:traceroute6?|tracepath6?|mtr\s+--report)\s+[\w.\-:]+$'
-    - '^(?:dig|host|nslookup)\s+[\w.\-]+(?:\s+[\w.@\-]+)?$'
-    - '^lldpctl(?:\s+-f\s+\w+)?$'
-    - '^ethtool(?:\s+-[a-zA-Z])?\s+[\w.\-]+$'
-    - '^grep(?:\s+-[\w]+)*\s+\S+\s+/(?:proc|sys|etc)/[\w./\-]+$'
-    # The filters an engineer puts after a pipe. They read what the command
-    # before them wrote, and take no file of their own.
-    - '^grep(?:\s+-[\w]+)*\s+\S+$'
-    - '^(?:sort|uniq|wc|column|nl|rev|cat)(?:\s+-[\w]+)*$'
-    - '^(?:head|tail)(?:\s+-n\s+\d+)?$'
-    - '^(?:echo\s+[\w .\-]*|true|exit|logout)$'
+    - '^uname(?:\s+--?[a-z\-]+)*$'
+    # `-F` and `-b` set the name.
+    - '^hostname(?:\s+(?:-[aAdfiIsy]|--(?:fqdn|long|short|domain|ip-address|all-ip-addresses|alias|all-fqdns)))*$'
+    - '^hostnamectl(?:\s+status)?(?:\s+--no-pager)?$'
+    # `-s` and a bare number set the clock.
+    - '^date(?:\s+(?:-[uR]|-I\w*|--utc|--rfc-email|--iso-8601(?:=\w+)?|--rfc-3339=\w+|\+\S+))*$'
+    - '^timedatectl(?:\s+(?:status|show|timesync-status|show-timesync))?(?:\s+--no-pager)?$'
+    - '^(?:whoami|arch|lsmod|pwd|true|exit|logout)$'
+    - '^uptime(?:\s+-[ps]+)?$'
+    - '^id(?:\s+-[ugGnr]+)*(?:\s+\w[\w\-]*)?$'
+    - '^nproc(?:\s+--all)?$'
+    - '^w(?:\s+-[hsfi]+)*(?:\s+\w+)?$'
+    - '^who(?:\s+-[abdHlmpqrsTtu]+)*$'
+    - '^last(?:\s+(?:-n\s*\d+|-\d+|-[adiFRwx]+))*(?:\s+\w[\w.\-]*)*$'
+    - '^lscpu(?:\s+(?:-[aBbcJxye]+|-[ep]=[\w,]+))*$'
+    - '^lsblk(?:\s+(?:-[AabDdfiJlMmnOPprSstTz]+|-o\s*[\w,+:\-%]+))*(?:\s+/dev/[\w/\-]+)*$'
+    - '^lsusb(?:\s+-[tv]+|\s+-[ds]\s*[\w:]+)*$'
+    # `-x` and its like read registers that can crash some devices.
+    - '^lspci(?:\s+-(?:[DkmnPtv]+|[ds]\s*[\w:.]+))*$'
+    # `--dump-bin` writes a file.
+    - '^dmidecode(?:\s+(?:-q|-t\s*[\w,]+|-s\s*[\w\-]+))*$'
+    - '^lsb_release(?:\s+-[acdirsv]+)*$'
+    # A delay without a count goes on for ever, and so does `free -s`.
+    - '^free(?:\s+-(?:[bghklmtvw]+|-(?:human|mega|giga|mebi|gibi|total|wide|si)))*$'
+    - '^vmstat(?:\s+-(?:[admnstwy]+|[DS]\s*\w*))*(?:\s+\d{1,2}\s+\d{1,3})?$'
+    - '^iostat(?:\s+-(?:[cdhkmNstxyz]+|p\s*[\w,]+|o\s*JSON))*(?:\s+[a-z]\w*)*(?:\s+\d{1,2}\s+\d{1,3})?$'
+    - '^mpstat(?:\s+-(?:[AnTu]+|[IP]\s*[\w,\-]+|o\s*JSON))*(?:\s+\d{1,2}\s+\d{1,3})?$'
+    - '^df(?:\s+(?:-[ahHiklPT]+|-[tx]\s*\w+|--(?:total|human-readable|inodes|local|print-type|output(?:=[\w,]+)?)))*(?:\s+/[\w./\-]*)*$'
+    - '^du(?:\s+(?:-[abchklmsSx]+|-[abchklmsSx]*d\s*\d+|--max-depth=\d+|--apparent-size))*(?:\s+[\w./][\w./\-]*)*$'
+    # One picture of it; without `-b` it is a screen that waits for keys.
+    - '^top(?:\s+-[cHiSw]+)*\s+(?:-b\s+-n\s*\d{1,2}|-bn\s*\d{1,2}|-n\s*\d{1,2}\s+-b)(?:\s+(?:-[cHiS]+|-w\s*\d*|-o\s*[+\-]?%?\w+|-p\s*[\d,]+|-u\s*\w+|-d\s*\d+))*$'
+    # `-s` sets the limits, `-c` reads another configuration.
+    - '^sensors(?:\s+-[Afju]+)*(?:\s+[\w.\-]+)*$'
+    # A bare `e` among the options without a dash shows the environment of every
+    # process, and passwords stand in those.
+    - '^ps(?:\s+(?:-[AadefFHjlLTw]+|-aux[wf]*|[aflrSTuvwxXjL]+|-[AadefFHjlLTw]*[oO]\s*[\w,=%:\-]+|o\s+[\w,=%:]+|-[pqCgGtuU]\s*[\w,.\-]+|--(?:forest|no-headers?|headers?)|--(?:sort|pid|ppid|user|format)[= ][\w,=%:+\-]+))*$'
+    - '^systemctl(?:\s+(?:--no-pager|--no-legend|--plain|--failed|--all|--full|--user|-a|-l|--(?:type|state)=[\w,\-]+|-t\s*[\w,]+))*$'
+    - '^systemctl(?:\s+(?:--no-pager|--no-legend|--plain|--failed|--all|--full|--user|-a|-l|--(?:type|state)=[\w,\-]+|-t\s*[\w,]+))*\s+(?:status|is-active|is-enabled|is-failed|is-system-running|get-default|list-units|list-unit-files|list-timers|list-sockets|list-jobs|list-dependencies|show)(?:\s+(?:\w[\w.@:\-]*|--no-pager|--no-legend|--plain|--failed|--all|--full|--user|-a|-l|--(?:type|state|property|lines)=[\w,\-]+|-[tp]\s*[\w,]+|-n\s*\d+))*$'
+    # `-f` goes on for ever; `--vacuum-*`, `--rotate`, `--flush`, `--sync`,
+    # `--setup-keys` and `--cursor-file` write.
+    - '^journalctl(?:\s+(?:-[abemqrx]+|-k|-b\s*-?\d+|-n\s*\d+|-u\s*[\w.@:\-]+|-t\s*[\w.@:\-]+|-p\s*[\w.]+|-o\s*[\w\-]+|-g\s*[^\s\-]\S*|-[SU]\s*\S+|--(?:since|until)(?:=|\s+)\S+|--(?:unit|identifier|priority|output|lines|grep|boot)=\S+|--(?:no-pager|no-hostname|utc|reverse|quiet|all|dmesg|boot|list-boots|disk-usage)))+$'
+    # `-c`, `-C` clear the buffer, `-D`, `-E`, `-n` set the console, `-w` waits.
+    - '^dmesg(?:\s+(?:-[dekPpTtux]+|-[lf]\s*[\w,+]+|--(?:level|facility)=[\w,+]+|--(?:since|until)(?:=|\s+)\S+|--(?:ctime|nopager|decode|kernel|reltime)))*$'
+    # Reading files that cannot hurt. `/proc/<number>`, `/proc/self` (somebody's
+    # environment) and `/proc/kmsg` (reading it empties it) are not among them,
+    # and no part of a path may climb out with `..`.
+    - '^(?:cat(?:\s+-[AbeEnstTuv]+)*|tac|(?:head|tail)(?:\s+(?:-[nc]\s*\+?\d+|-\d+|--(?:lines|bytes)=\+?\d+|-q))*|wc(?:\s+-[clLmw]+)*|[ef]?grep(?:\s+(?:-[abcEFGhHiInoPqsTvwxyz]+|-[abcEFGhHiInoPqsTvwxyz]*[ABCm]\s*\d+|-\d+|--colou?r(?:=\w+)?|--line-buffered|--(?:ignore-case|invert-match|count|only-matching|line-number|word-regexp|extended-regexp|fixed-strings|perl-regexp)))*\s+(?:-[abcEFGhHiInoPqsTvwxyz]*e\s*\S+(?:\s+-e\s*\S+)*|[^\s\-]\S*)(?:\s+(?:-[abcEFGhHiInoPqsTvwxyz]+|-[abcEFGhHiInoPqsTvwxyz]*[ABCm]\s*\d+|-\d+|--colou?r(?:=\w+)?|--line-buffered|--(?:ignore-case|invert-match|count|only-matching|line-number|word-regexp|extended-regexp|fixed-strings|perl-regexp)))*)(?:\s+(?:/proc/(?:buddyinfo|cmdline|cpuinfo|crypto|devices|diskstats|filesystems|interrupts|iomem|ioports|loadavg|locks|mdstat|meminfo|misc|modules|mounts|partitions|schedstat|slabinfo|softirqs|stat|swaps|uptime|version|vmstat|zoneinfo|net/[\w\-:@+]+(?:\.[\w\-:@+]+)*|sys(?:/[\w\-:@+]+(?:\.[\w\-:@+]+)*)+)|/sys/(?:block|bus|class|dev|devices|fs|hypervisor|module)(?:/[\w\-:@+]+(?:\.[\w\-:@+]+)*)+|/etc/(?:os-release|lsb-release|hostname|hosts|networks|resolv\.conf|nsswitch\.conf|host\.conf|debian_version|redhat-release|system-release|alpine-release|timezone|issue|motd|protocols|services|passwd|group)|/var/log/(?:syslog|messages|kern\.log|daemon\.log|boot\.log|dmesg|auth\.log|secure|frr/[\w\-]+\.log)(?:\.1)?))+$'
+    - '^(?:ls|ll)(?:\s+-[a-zA-Z1]+|\s+--[a-z\-]+(?:=[\w\-]+)?)*(?:\s+[\w./][\w./\-:@+,]*)*$'
+    - '^stat(?:\s+-[fLt]+)*(?:\s+[\w./][\w./\-:@+,]*)+$'
+    - '^(?:which(?:\s+-a)?|type|command\s+-v)\s+[\w.][\w.\-]*$'
+    - '^sysctl(?:\s+(?:-n|-e))*(?:\s+(?:-a|[\w./\-]*[\w.][\w./\-]*))$'
+    # Networking. No verb, or one that shows: `ip addr add …` is a change, and
+    # `ip link s` is short for `set`.
+    - '^ip(?:\s+-{1,2}(?:s(?:tat(?:istic)?s?)?|d(?:etails?)?|4|6|br(?:ief)?|c(?:olor)?(?:=\w+)?|j(?:son)?|p(?:retty)?|o(?:neline)?|h(?:uman(?:-readable)?)?|r(?:esolve)?|iec|N(?:umeric)?))*\s+(?:addr(?:ess)?|a|link|l|route|r|ro|neigh(?:bour|bor)?|n|rule|ru|vrf|maddr(?:ess)?|mroute|tunnel|tunl|netns|nexthop)(?:\s+(?:show|list|ls|lst)(?:\s+[\w.\-/:@]+)*)?$'
+    - '^ip(?:\s+-{1,2}(?:s(?:tat(?:istic)?s?)?|d(?:etails?)?|4|6|br(?:ief)?|c(?:olor)?(?:=\w+)?|j(?:son)?|p(?:retty)?|o(?:neline)?|h(?:uman(?:-readable)?)?|r(?:esolve)?|iec|N(?:umeric)?))*\s+(?:addr(?:ess)?|a|route|r)\s+(?:s|sh|sho)(?:\s+[\w.\-/:@]+)*$'
+    - '^ip(?:\s+-{1,2}(?:s(?:tat(?:istic)?s?)?|d(?:etails?)?|4|6|br(?:ief)?|c(?:olor)?(?:=\w+)?|j(?:son)?|p(?:retty)?|o(?:neline)?|h(?:uman(?:-readable)?)?|r(?:esolve)?|iec|N(?:umeric)?))*\s+(?:route|r|ro)\s+(?:get|g)(?:\s+[\w.\-/:]+)+$'
+    - '^ip\s+-V$'
+    - '^bridge(?:\s+-(?:s(?:tat(?:istic)?s?)?|d(?:etails?)?|j(?:son)?|p(?:retty)?|o(?:neline)?|c(?:olor)?))*\s+(?:fdb|link|vlan|mdb)(?:\s+(?:show|list|ls|lst)(?:\s+[\w.\-/:@]+)*)?$'
+    # `-K` closes the sockets it lists, `-D` writes them to a file, `-F` reads
+    # one and `-E` goes on for ever.
+    - '^ss(?:\s+(?:-[0146HMOSTZabdeilmnoprstuwxz]+|-f\s*\w+|--(?:tcp|udp|listening|all|numeric|processes|extended|info|summary|no-header|ipv4|ipv6|memory|options)|[^\s\-]\S*))*$'
+    # `-c` goes on for ever.
+    - '^netstat(?:\s+(?:-[46aeglMnoprstuvWwx]+|--(?:tcp|udp|listening|all|numeric|program|programs|extend|interfaces|route|statistics|groups)))*$'
+    # `-s`, `-d` and `-f` write the table.
+    - '^arp(?:\s+(?:-[aenv]+|-i\s*[\w.\-]+))*(?:\s+\w[\w.:\-]*)?$'
+    - '^route(?:\s+(?:-[46nevCF]+|-A\s*\w+))*$'
+    - '^ifconfig(?:\s+-[asv]+)*(?:\s+\w[\w.:\-]*)?$'
+    - '^ping6?(?:\s+(?:-[46nqOD]+|-I\s*[\w.:\-]+|-[WwstQ]\s*\d+(?:\.\d+)?|-i\s*(?:0*[1-9]\d*(?:\.\d+)?|0*\.[2-9]\d*)|-M\s*\w+|-p\s*[0-9a-fA-F]+))*\s+-c\s*0*(?:[1-9]\d{0,2}|1000)(?:\s+(?:-[46nqOD]+|-I\s*[\w.:\-]+|-[WwstQ]\s*\d+(?:\.\d+)?|-i\s*(?:0*[1-9]\d*(?:\.\d+)?|0*\.[2-9]\d*)|-M\s*\w+|-p\s*[0-9a-fA-F]+))*\s+[\w:][\w.\-:%]*(?:\s+(?:-[46nqOD]+|-I\s*[\w.:\-]+|-[WwstQ]\s*\d+(?:\.\d+)?|-i\s*(?:0*[1-9]\d*(?:\.\d+)?|0*\.[2-9]\d*)|-M\s*\w+|-p\s*[0-9a-fA-F]+))*$'
+    - '^ping6?(?:\s+(?:-[46nqOD]+|-I\s*[\w.:\-]+|-[WwstQ]\s*\d+(?:\.\d+)?|-i\s*(?:0*[1-9]\d*(?:\.\d+)?|0*\.[2-9]\d*)|-M\s*\w+|-p\s*[0-9a-fA-F]+))*\s+[\w:][\w.\-:%]*(?:\s+(?:-[46nqOD]+|-I\s*[\w.:\-]+|-[WwstQ]\s*\d+(?:\.\d+)?|-i\s*(?:0*[1-9]\d*(?:\.\d+)?|0*\.[2-9]\d*)|-M\s*\w+|-p\s*[0-9a-fA-F]+))*\s+-c\s*0*(?:[1-9]\d{0,2}|1000)(?:\s+(?:-[46nqOD]+|-I\s*[\w.:\-]+|-[WwstQ]\s*\d+(?:\.\d+)?|-i\s*(?:0*[1-9]\d*(?:\.\d+)?|0*\.[2-9]\d*)|-M\s*\w+|-p\s*[0-9a-fA-F]+))*$'
+    - '^traceroute6?(?:\s+(?:-[46AeFInTUr]+|-[fgilmpstw]\s*[\w.:,\-]+|-q\s*[1-9]))*\s+[\w:][\w.\-:%]*(?:\s+\d+)?$'
+    - '^tracepath6?(?:\s+(?:-[46bn]+|-[lmp]\s*\d+))*\s+[\w:][\w.\-:%]*(?:/\d+)?$'
+    - '^mtr(?:\s+(?:-[46benTuz]+|-[amfPsI]\s*[\w.:\-]+|-c\s*\d{1,3}|--(?:no-dns|show-ips|aslookup)))*\s+(?:-[46bnwz]*[rw][46bnwz]*c?|--report(?:-wide)?)(?:\s+(?:-[46benTuwz]+|-[amfPsI]\s*[\w.:\-]+|-c\s*\d{1,3}|\d{1,3}|--(?:no-dns|show-ips|aslookup)|--report-cycles[= ]\d{1,3}))*\s+[\w:][\w.\-:%]*$'
+    # `-f` reads the questions from a file, `-k` and `-y` are keys.
+    - '^dig(?:\s+(?:@?[\w.:][\w.:\-]*|\+[\w=.\-]+|-[46]|-[tqcp]\s*[\w.]+|-x\s*[\w.:]+))+$'
+    - '^host(?:\s+(?:-[46aCdnrsTv]+|-[tcWR]\s*\w+))*\s+\w[\w.:\-]*(?:\s+\w[\w.:\-]*)?$'
+    - '^nslookup(?:\s+-(?:type|query|q|port|timeout)=\w+|\s+-debug)*\s+\w[\w.:\-]*(?:\s+\w[\w.:\-]*)?$'
+    - '^lldpctl(?:\s+-d)?(?:\s+-f\s*\w+)?(?:\s+[\w.,\-]*\w)?$'
+    - '^lldpcli(?:\s+-f\s*\w+)?\s+show(?:\s+\w[\w.,\-]*)+$'
+    # Every option here is a `--show-…` of the manual page; its neighbours reset
+    # the card (`-r`), test it (`-t`), blink it (`-p`) or write its settings.
+    - '^ethtool(?:\s+--json)?(?:\s+(?:-[acgiklmnPSTux]|--(?:show-[a-z\-]+|driver|statistics|module-info|phy-statistics)))?\s+\w[\w.@\-]*$'
+    - '^(?:iptables|ip6tables)(?:\s+(?:-t\s*\w+|-[nvx]+|--line-numbers))*\s+(?:-[nvx]*[LS][nvx]*|--list|--list-rules)(?:\s+[A-Za-z][\w\-]*)?(?:\s+(?:-t\s*\w+|-[nvx]+|--line-numbers))*$'
+    - '^nft(?:\s+-[ajnsy]+)*\s+list\s+(?:ruleset|tables|table|chains|chain|sets|set|maps|map|counters|hooks)(?:\s+\w[\w.\-]*)*$'
+    - '^nmcli(?:\s+-(?:[tp]|[fc]\s*[\w,.\-]+))*\s+(?:g|general|n|networking|r|radio|c|con|connection|d|dev|device)(?:\s+(?:status|show)(?:\s+\w[\w.:\-]*)*)?$'
+    - '^chronyc(?:\s+-n)?\s+(?:tracking|sources|sourcestats|activity|ntpdata|clients)(?:\s+-[av])*$'
+    - '^ntpq\s+-[np]+$'
+    - '^resolvectl(?:\s+(?:status|dns|domain|statistics)(?:\s+\w[\w.\-]*)*|\s+query(?:\s+\w[\w.:\-]*)+)?$'
+    - '^echo(?:\s+[\w .:,/\-]*)?$'
+  # What may stand after a `|`: programs that read what the command before them
+  # wrote. Only options are listed and no file, since the second file of `uniq`
+  # is one it writes. `awk`, `sed`, `tee`, `xargs`, `less` and `more` can run
+  # commands or write files, and are no reads.
+  line:
+    filters:
+      cat: '(?:-[AbeEnstTuv]+(?:\s+|$))*'
+      column: '(?:(?:-[etxJL]+|-[csoNR]\s*\S+)(?:\s+|$))*'
+      cut: '(?:(?:-[dfcb]\s*\S+|--complement|-s)(?:\s+|$))+'
+      egrep: '(?:(?:-[abcEFGhHiInoPqsTvwxyz]+|-[abcEFGhHiInoPqsTvwxyz]*[ABCm]\s*\d+|-\d+|--colou?r(?:=\w+)?|--line-buffered|--(?:ignore-case|invert-match|count|only-matching|line-number|word-regexp|extended-regexp|fixed-strings|perl-regexp))\s+)*(?:-[abcEFGhHiInoPqsTvwxyz]*e\s*\S+(?:\s+-e\s*\S+)*|[^\s\-]\S*)(?:\s+(?:-[abcEFGhHiInoPqsTvwxyz]+|-[abcEFGhHiInoPqsTvwxyz]*[ABCm]\s*\d+|-\d+|--colou?r(?:=\w+)?|--line-buffered|--(?:ignore-case|invert-match|count|only-matching|line-number|word-regexp|extended-regexp|fixed-strings|perl-regexp)))*'
+      fgrep: '(?:(?:-[abcEFGhHiInoPqsTvwxyz]+|-[abcEFGhHiInoPqsTvwxyz]*[ABCm]\s*\d+|-\d+|--colou?r(?:=\w+)?|--line-buffered|--(?:ignore-case|invert-match|count|only-matching|line-number|word-regexp|extended-regexp|fixed-strings|perl-regexp))\s+)*(?:-[abcEFGhHiInoPqsTvwxyz]*e\s*\S+(?:\s+-e\s*\S+)*|[^\s\-]\S*)(?:\s+(?:-[abcEFGhHiInoPqsTvwxyz]+|-[abcEFGhHiInoPqsTvwxyz]*[ABCm]\s*\d+|-\d+|--colou?r(?:=\w+)?|--line-buffered|--(?:ignore-case|invert-match|count|only-matching|line-number|word-regexp|extended-regexp|fixed-strings|perl-regexp)))*'
+      grep: '(?:(?:-[abcEFGhHiInoPqsTvwxyz]+|-[abcEFGhHiInoPqsTvwxyz]*[ABCm]\s*\d+|-\d+|--colou?r(?:=\w+)?|--line-buffered|--(?:ignore-case|invert-match|count|only-matching|line-number|word-regexp|extended-regexp|fixed-strings|perl-regexp))\s+)*(?:-[abcEFGhHiInoPqsTvwxyz]*e\s*\S+(?:\s+-e\s*\S+)*|[^\s\-]\S*)(?:\s+(?:-[abcEFGhHiInoPqsTvwxyz]+|-[abcEFGhHiInoPqsTvwxyz]*[ABCm]\s*\d+|-\d+|--colou?r(?:=\w+)?|--line-buffered|--(?:ignore-case|invert-match|count|only-matching|line-number|word-regexp|extended-regexp|fixed-strings|perl-regexp)))*'
+      head: '(?:(?:-[nc]\s*-?\d+|-\d+|--lines=-?\d+)(?:\s+|$))*'
+      # Only a path: `env` and `input` of its language read more than the output.
+      jq: '(?:-[rcSMC]+\s+)*(?:\.|(?:\.\w+|\.?\[\d*\])+)'
+      nl: '(?:-[bwsvin]\s*\S+(?:\s+|$))*'
+      rev: ''
+      # `-o` writes a file and `--compress-program` runs one.
+      sort: '(?:(?:-[bdfghiMnRrsuVz]+|-[bdfghiMnRrsuVz]*k\s*[\d.,bdfghiMnRrV]+|-[bdfghiMnRrsuVz]*t\s*\S)(?:\s+|$))*'
+      tac: ''
+      tail: '(?:(?:-[nc]\s*\+?\d+|-\d+|--lines=\+?\d+)(?:\s+|$))*'
+      tr: '(?:-[cds]+\s+)*[^\s\-]\S*(?:\s+[^\s\-]\S*)?'
+      uniq: '(?:(?:-[cdDiu]+|-[fsw]\s*\d+)(?:\s+|$))*'
+      wc: '(?:-[clLmw]+(?:\s+|$))*'
+  change:
+    - match: '^ss\s.*-\w*K|^ss\s.*--ki'
+      says: 'closes the sockets it lists; without `-K` it is a read'
+    - match: '^ss\s.*-\w*E|^ss\s.*--ev'
+      says: 'goes on until somebody stops it'
+    - match: '^ping6?\s(?:.*\s)?-(?:\w*f|-flood)'
+      says: 'sends packets as fast as it can; `ping -c 5 10.0.0.1` is a read'
+    - match: '^ping6?\s.*-\w*c\s*0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
+      says: 'sends more than a thousand packets; up to 1000 are a read'
+    - match: '^ping6?\s.*-\w*i\s*0*(?:[.,][01]\d*|[.,])?(?:\s|$)'
+      says: 'sends packets without waiting between them; `-i 0.2` and more is a read'
+    - match: '^ping6?(?:\s+(?:-[46nqOD]+|-[IWstMQ]\s*\S+|[\w.:%][\w.:%\-]*))+$'
+      says: 'goes on until somebody stops it; `ping -c 5 10.0.0.1` is a read'
+    - match: '^ethtool\s+(?:-r|--negotiate|--reset)\b'
+      says: 'restarts the link; `ethtool eth0` is a read'
+    - match: '^ethtool\s+(?:-t|--test)\b'
+      says: 'tests the card, which takes it off the network; `ethtool eth0` is a read'
+    - match: '^ethtool\s+(?:-p|--identify)\b'
+      says: 'makes the light of the port blink until somebody stops it'
+    - match: '^sensors\s.*-(?:\w*s|-set)\b'
+      says: 'writes the limits of the sensors; `sensors` is a read'
+    - match: '^hostname\s.*-\w*[Fb]|^hostname\s+[^\s\-]'
+      says: 'sets the name of the machine'
+    - match: '^sort\s(?:.*\s)?(?:-\w*o|--o)'
+      says: 'writes a file'
+    - match: '^(?:tail|journalctl|dmesg)\s(?:.*\s)?-(?:\w*[fFw]\b|-follow)'
+      says: 'goes on until somebody stops it; `-n 50` shows the last lines'
+    - match: '^(?:top|htop|less|more|watch|vi|vim|nano)\b'
+      says: 'is a screen that waits for keys; `top -b -n 1` is a read'
+    - match: '^(?:awk|gawk|mawk|sed|perl|python3?|xargs|sh|bash|dash|find)\b'
+      says: 'can run commands and write files'
+    - match: '^tee\b'
+      says: 'writes a file'
+    - match: '^(?:cat|tac|head|tail|grep|egrep|fgrep|wc)\s.*(?:/proc/(?:\d+|self|thread-self)/|shadow|/\.ssh|_key\b|\.pem\b|\.key\b|/\.\.)'
+      says: 'reads a file that can hold keys or passwords'
+    - match: '^cat\s.*/proc/k(?:msg|core)'
+      says: 'takes the messages of the kernel away from who waits for them; `dmesg` is a read'
+  # What stands before a command and runs it.
+  runs:
+    - '^(?:sudo|doas|nohup|nice|ionice|setsid|stdbuf|time|timeout|env|exec|command|builtin|eval|xargs|watch|busybox|chroot|unshare|strace|script)(?:\s+(?:-\S+|\w+=\S*|\d\S*))*\s+'
+    - '^(?:sudo|doas|nice|ionice|timeout|env|xargs|watch)(?:\s+-[a-zA-Z]\s+\S+)+\s+'
+    - '^(?:ba|da|z|k|a|c|fi)?sh(?:\s+-\w+)*\s+'
   dangerous:
     # Takes the machine, its data or its network away.
     - '^(?:rm|rmdir|shred|mkfs(?:\.\w+)?|dd|fdisk|parted|wipefs|mkswap)\b'

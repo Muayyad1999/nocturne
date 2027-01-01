@@ -1,7 +1,41 @@
 use super::*;
+use crate::profile::{Origin, PolicySpec, Registry};
+
+/// The policy of a device type that comes with Nocturne.
+fn shipped(id: &str) -> Policy {
+    let (registry, errors) = Registry::builtin();
+    assert!(errors.is_empty(), "{errors:#?}");
+    registry.get(id).expect(id).policy().clone()
+}
+
+fn patterns(list: &[&str]) -> Vec<String> {
+    list.iter().map(|pattern| pattern.to_string()).collect()
+}
+
+fn spec(read_only: &[&str], disruptive: &[&str], dangerous: &[&str]) -> PolicySpec {
+    PolicySpec {
+        read_only: patterns(read_only),
+        disruptive: patterns(disruptive),
+        dangerous: patterns(dangerous),
+        ..PolicySpec::default()
+    }
+}
+
+/// The same lists where the command line is a shell.
+fn shell(read_only: &[&str], disruptive: &[&str], dangerous: &[&str]) -> Policy {
+    Policy::new(&PolicySpec {
+        shell: true,
+        ..spec(read_only, disruptive, dangerous)
+    })
+    .unwrap()
+}
+
+fn cli(read_only: &[&str], disruptive: &[&str], dangerous: &[&str]) -> Policy {
+    Policy::new(&spec(read_only, disruptive, dangerous)).unwrap()
+}
 
 fn class(command: &str) -> CommandClass {
-    Policy::ios().classify(command).class
+    shipped("cisco_ios").classify(command).class
 }
 
 #[test]
@@ -91,7 +125,7 @@ fn pipes_that_write_and_chained_commands_are_not_read_only() {
 
 #[test]
 fn generic_policy_covers_other_vendors_basics() {
-    let policy = Policy::generic();
+    let policy = shipped("generic");
     assert!(policy.is_read_only("display current-configuration"));
     assert!(policy.is_read_only("get system status"));
     assert!(policy.is_read_only("show configuration | display set"));
@@ -117,16 +151,15 @@ fn generic_policy_covers_other_vendors_basics() {
 
 #[test]
 fn shell_lines_are_judged_command_by_command() {
-    let policy = Policy::new(
+    let policy = shell(
         &[
             r"^uname(\s+-[a-z]+)*$",
             r"^cat\s+/proc/[\w/]+$",
             r"^grep\s+[\w .'|-]+$",
         ],
+        &[],
         &[r"^rm\b", r"^reboot\b"],
-    )
-    .unwrap()
-    .shell(true);
+    );
     for command in [
         "uname -a",
         "cat /proc/meminfo",
@@ -175,11 +208,11 @@ fn shell_lines_are_judged_command_by_command() {
     }
     let verdict = policy.classify("cat /proc/meminfo | sh");
     assert!(verdict.reason.contains("`sh`"), "{}", verdict.reason);
-    // The same line on a network CLI: the pipe is an output filter.
-    let cli = Policy::new(&[r"^cat\b"], &[r"^rm\b"]).unwrap();
+    // On a network CLI a `|` is followed by a filter, and `sh` is none.
+    let cli = cli(&[r"^cat\b"], &[], &[r"^rm\b"]);
     assert_eq!(
         cli.classify("cat /proc/meminfo | sh").class,
-        CommandClass::ReadOnly
+        CommandClass::Change
     );
 }
 
@@ -191,10 +224,7 @@ fn disruptive_sorts_between_change_and_dangerous() {
 
     // A line is as bad as its worst part, so the order is what decides a
     // line that mixes them, whichever part comes first.
-    let policy = Policy::new(&[r"^show\b"], &[r"^reload\b"])
-        .unwrap()
-        .disruptive(&[r"^survey\b"])
-        .unwrap();
+    let policy = cli(&[r"^show\b"], &[r"^survey\b"], &[r"^reload\b"]);
     for (line, class) in [
         ("show version ; survey wlan1", Disruptive),
         ("configure terminal ; survey wlan1", Disruptive),
@@ -208,10 +238,8 @@ fn disruptive_sorts_between_change_and_dangerous() {
 
     // One command on the disruptive and the dangerous list is dangerous,
     // the worse of the two, on a network CLI and in a shell alike.
-    let both = Policy::new(&[r"^show\b"], &[r"^survey\s+all\b"])
-        .unwrap()
-        .disruptive(&[r"^survey\b"])
-        .unwrap();
+    let lists: [&[&str]; 3] = [&[r"^show\b"], &[r"^survey\b"], &[r"^survey\s+all\b"]];
+    let both = cli(lists[0], lists[1], lists[2]);
     let verdict = both.classify("survey all");
     assert_eq!(verdict.class, Dangerous, "{verdict:?}");
     assert_eq!(
@@ -219,7 +247,12 @@ fn disruptive_sorts_between_change_and_dangerous() {
         "`survey all` can take the device, its configuration or its software away"
     );
     assert_eq!(both.classify("survey wlan1").class, Disruptive);
-    assert_eq!(both.shell(true).classify("survey all").class, Dangerous);
+    assert_eq!(
+        shell(lists[0], lists[1], lists[2])
+            .classify("survey all")
+            .class,
+        Dangerous
+    );
 }
 
 #[test]
@@ -257,10 +290,7 @@ policy:
 
     // Behind an output filter on a network CLI, the command is still what
     // decides.
-    let cli = Policy::new(&[r"^show\b"], &[r"^reload\b"])
-        .unwrap()
-        .disruptive(&[r"^show radio scan\b"])
-        .unwrap();
+    let cli = cli(&[r"^show\b"], &[r"^show radio scan\b"], &[r"^reload\b"]);
     assert_eq!(
         cli.classify("show radio scan wlan1 | include 5180").class,
         CommandClass::Disruptive
@@ -272,11 +302,11 @@ policy:
 
     // The same where the command line is a shell, where a redirection
     // would otherwise decide first.
-    let shell = Policy::new(&[r"^radioctl\s+(?:status|survey)\b"], &[r"^reboot\b"])
-        .unwrap()
-        .disruptive(&[r"^radioctl\s+survey\b"])
-        .unwrap()
-        .shell(true);
+    let shell = shell(
+        &[r"^radioctl\s+(?:status|survey)\b"],
+        &[r"^radioctl\s+survey\b"],
+        &[r"^reboot\b"],
+    );
     for (line, class) in [
         ("radioctl status wlan0", CommandClass::ReadOnly),
         ("radioctl survey wlan0", CommandClass::Disruptive),
@@ -318,7 +348,7 @@ fn a_line_with_a_key_press_in_it_is_what_it_lets_run_and_never_a_read() {
         // A tab completes a word and takes nothing back.
         ("show\tversion", ReadOnly),
     ] {
-        assert_eq!(Policy::ios().classify(line).class, class, "{line:?}");
+        assert_eq!(shipped("cisco_ios").classify(line).class, class, "{line:?}");
     }
     // Where neither side is on a list the key is what there is to say, and
     // not that `[A` is no known command; it is shown, since a person
@@ -333,7 +363,7 @@ fn a_line_with_a_key_press_in_it_is_what_it_lets_run_and_never_a_read() {
         ("show version\u{7f}", "show version^?", "7F"),
     ] {
         assert_eq!(
-            Policy::ios().classify(line).reason,
+            shipped("cisco_ios").classify(line).reason,
             format!(
                 "`{shown}` holds a control character (U+00{key}), which is a key press to \
                  the device, so what it runs is not what is written here"
@@ -342,13 +372,13 @@ fn a_line_with_a_key_press_in_it_is_what_it_lets_run_and_never_a_read() {
     }
     // One side on a list has that list's words, for that side alone.
     assert_eq!(
-        Policy::ios().classify("show version\u{15}reload").reason,
+        shipped("cisco_ios")
+            .classify("show version\u{15}reload")
+            .reason,
         "`reload` can take the device, its configuration or its software away"
     );
     // In a shell the same keys edit the line.
-    let shell = Policy::new(&[r"^uname\b"], &[r"^reboot\b"])
-        .unwrap()
-        .shell(true);
+    let shell = shell(&[r"^uname\b"], &[], &[r"^reboot\b"]);
     for (line, class) in [
         ("uname -a", ReadOnly),
         ("uname -a\u{15}reboot", Dangerous),
@@ -362,11 +392,15 @@ fn a_line_with_a_key_press_in_it_is_what_it_lets_run_and_never_a_read() {
 fn a_second_blank_does_not_take_a_command_off_its_list() {
     use CommandClass::{Change, Dangerous, Disruptive, ReadOnly};
     // The radio of docs/profiles.md, whose survey begins like a read.
-    let radio = Policy::new(&[r"^radio (?:print|monitor)\b"], &[r"^factory reset\b"])
-        .unwrap()
-        .disruptive(&[r"^radio monitor scan\b"])
-        .unwrap();
-    for policy in [radio.clone(), radio.shell(true)] {
+    let lists: [&[&str]; 3] = [
+        &[r"^radio (?:print|monitor)\b"],
+        &[r"^radio monitor scan\b"],
+        &[r"^factory reset\b"],
+    ];
+    for policy in [
+        cli(lists[0], lists[1], lists[2]),
+        shell(lists[0], lists[1], lists[2]),
+    ] {
         for (line, class) in [
             ("radio monitor wlan1", ReadOnly),
             ("radio monitor scan wlan1", Disruptive),
@@ -389,7 +423,7 @@ fn a_second_blank_does_not_take_a_command_off_its_list() {
 
 #[test]
 fn reasons_name_the_offending_part() {
-    let verdict = Policy::ios().classify("show clock ; write erase");
+    let verdict = shipped("cisco_ios").classify("show clock ; write erase");
     assert_eq!(verdict.class, CommandClass::Dangerous);
     assert!(verdict.reason.contains("write erase"));
 }

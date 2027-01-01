@@ -253,10 +253,7 @@ impl Cli {
             }
         }
         if commands == 0 {
-            return Err(change(format!(
-                "`{}` holds no command",
-                shown(line)
-            )));
+            return Err(change(format!("`{}` holds no command", shown(line))));
         }
         if let Some(open) = scan.open {
             return Err(change(format!(
@@ -275,7 +272,12 @@ impl Cli {
     }
 
     /// One command, up to its first filter.
-    fn read_command(&self, rules: &Rules, scan: &Scan, cells: &[Cell]) -> Result<(), Classification> {
+    fn read_command(
+        &self,
+        rules: &Rules,
+        scan: &Scan,
+        cells: &[Cell],
+    ) -> Result<(), Classification> {
         let text = scan.text(cells);
         if let Some(listed) = rules.listed(text, &self.forms(text)) {
             return Err(listed);
@@ -306,7 +308,10 @@ impl Cli {
                     let inner = scan.text(&rest[..end]);
                     let quoted = self.view(scan, &rest[..end], search)?;
                     if !rest[end].is_live(']')
-                        || !self.inside.iter().any(|allowed| allowed.is_match(quoted.trim()))
+                        || !self
+                            .inside
+                            .iter()
+                            .any(|allowed| allowed.is_match(quoted.trim()))
                     {
                         return Err(change(format!(
                             "`[{}]` is a command the device runs before the rest of the line, and \
@@ -346,11 +351,10 @@ impl Cli {
             let written = scan.text(piece);
             if end == 0 {
                 return Err(match named.first() {
-                    Some(cell) if cell.ch != '|' => self.acts_on(cell.ch, &format!("| {written}"), true),
-                    _ => change(format!(
-                        "nothing follows a `|` in `{}`",
-                        shown(scan.line)
-                    )),
+                    Some(cell) if cell.ch != '|' => {
+                        self.acts_on(cell.ch, &format!("| {written}"), true)
+                    }
+                    _ => change(format!("nothing follows a `|` in `{}`", shown(scan.line))),
                 });
             }
             let name = scan.text(&named[..end]);
@@ -421,7 +425,12 @@ impl Cli {
                 return Ok((&cells[..bar], Some(after)));
             }
             let mut words = scan
-                .text(&after[..after.iter().position(|cell| cell.is_live('|')).unwrap_or(after.len())])
+                .text(
+                    &after[..after
+                        .iter()
+                        .position(|cell| cell.is_live('|'))
+                        .unwrap_or(after.len())],
+                )
                 .split_whitespace();
             if let (Some(name), Some(_)) = (words.next(), words.next())
                 && let Some((full, does)) = self.does(name)
@@ -456,9 +465,7 @@ impl Cli {
                     "`| {name}` looks like short for `| {full}`, but whether this device type \
                      takes short forms is not known: write it out"
                 )),
-                (Some(does), true) => {
-                    refuse(format!("`| {}` {does}", shown(written)))
-                }
+                (Some(does), true) => refuse(format!("`| {}` {does}", shown(written))),
                 (Some(does), false) => refuse(format!(
                     "`| {name}` is short for `| {full}` on this device, which {does}"
                 )),
@@ -540,7 +547,9 @@ impl Cli {
             '$' => "`$` puts a variable or the output of another command into the line",
             '!' => "`!` recalls an earlier command on some devices",
             '[' | ']' => "what stands in `[ ]` is run as a command on some devices",
-            '(' | ')' => "what stands in `( )` is worked out by some devices before the command runs",
+            '(' | ')' => {
+                "what stands in `( )` is worked out by some devices before the command runs"
+            }
             '{' | '}' => "what stands in `{ }` is run as a script on some devices",
             _ => "the device acts on a character of it",
         };
@@ -576,9 +585,7 @@ impl Cli {
         let mut rest = text;
         loop {
             let trimmed = rest.trim_start();
-            let end = trimmed
-                .find(char::is_whitespace)
-                .unwrap_or(trimmed.len());
+            let end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
             let word = &trimmed[..end];
             // A slash that begins a word starts over at the root, so what
             // stands before it is not a part of this path.

@@ -128,6 +128,28 @@ policy:
     - '^cl(?:e(?:a(?:r)?)?)?\s+configuration\b'
     - '^load\s+\S'
     - '^(?:process restart|run\b|attach location)'
+  runs_extra:
+    - '^adm(?:i(?:n)?)?\s+'
+  change_extra:
+    # "Cisco IOS XR: Collecting show tech-support": it leaves an archive in
+    # harddisk:/showtech unless it is told another place.
+    - match: '^(?:adm\w*\s+)?sh(?:o(?:w)?)?\s+tec(?:h(?:-\S*)?)?(?:\s|$)'
+      says: 'writes an archive to the disk of the device'
+  # "Using Cisco IOS XR Software", Filtering show Command Output and Multipipe
+  # Support: up to eight pipes, and "if you want to give pipe character (|) as a
+  # pattern, you must give it in double quotes".
+  line:
+    quotes: {'"': '$`;&<>'}
+    filters:
+      begin: {to_end: false}
+      count: {to_end: false}
+      exclude: {to_end: false}
+      include: {to_end: false}
+      section: {to_end: false}
+      file: {does: writes a file}
+      # Unix programs by name; the ones that take a file, move one, set the
+      # clock or run others (`xargs`, `script`, `mv`) are not among them.
+      utility: '(?:[ef]grep(?:\s+(?:-[chinvwx]+|-[ABC]\s*\d+))*\s+[^\s\-]\S*|(?:head|tail)(?:\s+(?:(?:count|-n)\s*\d+|-\d+))?|wc(?:\s+(?:lines|words|bytes|-[clw]+))?|sort(?:\s+-[bdfnru]+)*|uniq(?:\s+-[cdu]+)*|cut(?:\s+(?:list|fields|-[bcf])\s*[\d,\-]+|\s+(?:delimiter|-d)\s*\S+)+)'
 
 collect:
   facts:

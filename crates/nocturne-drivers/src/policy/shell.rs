@@ -270,7 +270,10 @@ fn forms(view: &str) -> Vec<String> {
     let mut program = spaced.as_str();
     while let Some((word, rest)) = program.split_once(' ') {
         let assigns = word.split_once('=').is_some_and(|(name, _)| {
-            !name.is_empty() && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
         });
         if !assigns && !LEADING.contains(&word) {
             break;
@@ -321,7 +324,9 @@ fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
                 }
             }
             '\\' => match next {
-                None => return refuse("a `\\` at the end makes the next command a part of this one"),
+                None => {
+                    return refuse("a `\\` at the end makes the next command a part of this one");
+                }
                 Some(next) if next.is_ascii_alphanumeric() || next == '!' => {
                     return refuse(
                         "what a `\\` before a letter, a digit or a `!` means depends on the \
@@ -407,7 +412,10 @@ fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
             continue;
         };
         if view.trim().is_empty() {
-            return refuse(&format!("nothing stands before `{}`", &line[at..at + length]));
+            return refuse(&format!(
+                "nothing stands before `{}`",
+                &line[at..at + length]
+            ));
         }
         commands.push(Simple {
             written: line[start..at].trim(),
@@ -497,6 +505,8 @@ fn quotation(
         }
         before = ch;
     }
-    Err("a quotation in it is never closed, so the shell would take the next command for a part of \
-         this one")
+    Err(
+        "a quotation in it is never closed, so the shell would take the next command for a part of \
+         this one",
+    )
 }

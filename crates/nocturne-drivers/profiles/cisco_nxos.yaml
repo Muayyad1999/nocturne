@@ -100,6 +100,42 @@ policy:
   read_only_extra:
     - '^ping6\s+\S'
     - '^traceroute6\s+\S'
+  # "Cisco Nexus 9000 Series NX-OS Fundamentals Configuration Guide",
+  # Understanding the Command-Line Interface. Here a `|` always begins the next
+  # filter, and some of those are programs that run others.
+  line:
+    # Only the `|` and what a pattern needs is known to be safe between quotes.
+    quotes: {'"': '$`;&<>', "'": '$`;&<>'}
+    filters:
+      begin: {to_end: false}
+      count: {to_end: false}
+      exclude: {to_end: false}
+      include: {to_end: false}
+      section: {to_end: false}
+      cut: '(?:-d\s*\S+\s+)?-[bcf]\s*[\d,\-]+(?:\s+-d\s*\S+)?'
+      egrep: '(?:(?:ignore-case|invert-match|line-exp|line-number|word-exp|count|(?:next|prev)\s+\d+|-[civnwx]+|-[ABC]\s*\d+)\s+)*[^\s\-]\S*'
+      grep: '(?:(?:ignore-case|invert-match|line-exp|line-number|word-exp|count|(?:next|prev)\s+\d+|-[civnwx]+|-[ABC]\s*\d+)\s+)*[^\s\-]\S*'
+      head: '(?:(?:lines|bytes|-n|-c)\s*\d+|-?\d+)?'
+      human: ''
+      json: ''
+      json-pretty: ''
+      last: '\d*'
+      no-more: ''
+      sort: '(?:-[bdfgiMnru]+(?:\s+|$))*'
+      tr: '(?:-[cds]+\s+)*[^\s\-]\S*(?:\s+[^\s\-]\S*)?'
+      uniq: '(?:-[cdiu]+(?:\s+|$))*'
+      wc: '(?:-[clLmw]+(?:\s+|$))*'
+      xml: ''
+      awk: {does: can run commands and write files}
+      diff: {does: keeps a copy of the output on the device}
+      email: {does: sends the output away}
+      less: {does: 'waits for keys, and one of them runs commands'}
+      sed: {does: can write files}
+      source: {does: runs a script}
+      vsh: {does: runs what it is given as commands}
+      xargs: {does: runs commands}
+      xmlin: {does: turns the session into another one}
+      xmlout: {does: turns the session into another one}
 
 
 collect:
