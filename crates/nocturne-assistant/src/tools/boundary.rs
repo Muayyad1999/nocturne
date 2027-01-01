@@ -177,6 +177,30 @@ pub const LEDGER: &[Method] = &[
 /// decided about; the suite's test refuses the build until somebody does.
 pub const NEVER: &[(&str, &[&str])] = &[
     (
+        "Writes down where things are, or takes it back. Only a person does that, or says yes to \
+         it.",
+        &[
+            "places.apply",
+            "places.set",
+            "places.undo",
+            "places.forget",
+        ],
+    ),
+    (
+        "A code or a password people type: a door's, an alarm's, the visitors' Wi-Fi. No model \
+         ever sees one, nor that there is one.",
+        &[
+            "places.secret.names",
+            "places.secret.set",
+            "places.secret.show",
+        ],
+    ),
+    (
+        "About people: whom to call, who has a key, who did what, what somebody's own screens \
+         show.",
+        &["places.contacts", "places.history", "places.mine"],
+    ),
+    (
         "A change is approved by a person, bound to its plan's hash; whether one is applied is \
          the change engine's decision (`changes.assistant_apply`); an undo is a change a person \
          starts; and a change a person made is theirs to edit, withdraw or delete.",
@@ -637,6 +661,11 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "metrics.top",
             "monitor.status",
             "overview.get",
+            "places.contents",
+            "places.get",
+            "places.list",
+            "places.of",
+            "places.summary",
             "playbooks.get",
             "playbooks.list",
             "playbooks.run_get",
