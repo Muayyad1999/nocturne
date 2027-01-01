@@ -246,7 +246,11 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
     than an interval of silence, and when a call could not reach the server. If
     the page is offline already, the first two make it connect at once.
     Time is taken from `performance.now()`, not from the clock on the wall. An
-    event announced as large gets the time a line of 8 kbit/s needs for it.
+    event announced as large gets the time a line of 8 kbit/s needs for it. So a
+    path that dies in the very middle of one is noticed that much later: a
+    minute for 60 KB. A page cannot see how much of an event has arrived, and
+    the other mistake, giving up a slow line that lives, would be made again and
+    again.
   * A line that is slow and busy is not a dead one. While an answer to one of
     the page's own calls has been arriving for more than 5 s, the stream waits
     behind it in the same line, and is given up only when those bytes stop, too
@@ -277,6 +281,9 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
     connection is known to be dead have 15 s (reads) and 30 s (changes). A read
     made then is asked anew, once, when the connection is back, because it may
     be waiting over one that is not.
+    A change whose connection broke under it, or in the middle of its answer, is
+    reported the same way and at once: "may have been done or not", never "not
+    reachable, try again", unless the page knew already that the server was away.
     Nothing that may change something is ever sent again by the page, and where
     a browser does it behind the page's back, the server knows it by the name
     the call carries and carries it out once (`docs/dev/spec-server.md`, "Once,

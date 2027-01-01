@@ -261,7 +261,8 @@ function slowError(): RpcError {
   return new RpcError('timeout', 'Nocturne did not answer within a minute. It may be busy; try again.');
 }
 
-function unknownOutcomeError(): RpcError {
+/** For a change whose answer was lost: nobody knows whether it was done. */
+export function unknownOutcomeError(): RpcError {
   return new RpcError(
     'timeout',
     'The connection to Nocturne was lost before it answered. This may have been done or not: look before you do it again.',

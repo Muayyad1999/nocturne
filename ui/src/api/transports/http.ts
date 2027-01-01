@@ -11,7 +11,7 @@
 
 import { errorFromStatus, isEnvelope, unreachableError, unwrapEnvelope } from '../errors';
 import { parseEvent } from '../events';
-import { ASK_AGAIN, createRequestLimits, requestKind } from '../requestLimits';
+import { ASK_AGAIN, createRequestLimits, requestKind, unknownOutcomeError } from '../requestLimits';
 import { parseHeartbeat, watchStream, type StreamWatch } from '../streamWatch';
 import type { Transport } from '../transport';
 
@@ -64,10 +64,10 @@ interface Answer {
   lastByteAt: number;
 }
 
-/** The body as JSON, with a word for each piece of it that arrives. */
-async function readJson(response: Response, onBytes: () => void): Promise<unknown> {
+/** The body, with a word for each piece of it that arrives. */
+async function readText(response: Response, onBytes: () => void): Promise<string> {
   const reader = response.body?.getReader();
-  if (!reader) return response.json();
+  if (!reader) return response.text();
   const decoder = new TextDecoder();
   const pieces: string[] = [];
   for (;;) {
@@ -77,7 +77,7 @@ async function readJson(response: Response, onBytes: () => void): Promise<unknow
     pieces.push(decoder.decode(value, { stream: true }));
   }
   pieces.push(decoder.decode());
-  return JSON.parse(pieces.join(''));
+  return pieces.join('');
 }
 
 export interface HttpTransportOptions {
@@ -124,6 +124,8 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
   const limits = createRequestLimits(() => performance.now() - lastByteOfLongAnswer(Infinity) < BEHIND_IT_MS);
   /** Has the open event stream, if there is one, show that it lives. */
   let doubtStream: () => void = () => undefined;
+  /** Whether the event stream stands, and with it, as far as anybody knows, the way to the server. */
+  let isConnected = false;
 
   /** Under way after a break: calls wait for it. */
   let proving: Promise<void> | null = null;
@@ -158,10 +160,12 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
     const flight = limits.begin(method);
     // A browser may send a request again by itself when the connection under
     // it breaks, a change like anything else. The server knows it by this.
-    const named = requestKind(method) === 'change' ? { ...headers, [CALL_HEADER]: callName() } : headers;
+    const isChange = requestKind(method) === 'change';
+    const named = isChange ? { ...headers, [CALL_HEADER]: callName() } : headers;
     try {
       if (proving) await proving;
       const sentAt = performance.now();
+      const wasConnected = isConnected;
       let response: Response;
       try {
         response = await fetch(rpcUrl, {
@@ -175,16 +179,27 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
         // If the server cannot be reached, perhaps the event stream is dead
         // as well and has not noticed.
         doubtStream();
-        throw unreachableError();
+        // The browser does not say whether the connection was refused or broke
+        // under the call. While the server was there a moment ago, a change may
+        // have reached it, and "try again" would be bad advice.
+        throw isChange && wasConnected ? unknownOutcomeError() : unreachableError();
       }
       flight.answering();
 
-      let reply: unknown;
+      let text: string;
       try {
-        reply = await readJson(response, followAnswer(sentAt));
+        text = await readText(response, followAnswer(sentAt));
       } catch {
         if (flight.givenUp) throw flight.givenUp;
-        // Not JSON, or a connection that died in the middle of the answer.
+        // The connection died in the middle of the answer.
+        doubtStream();
+        throw isChange ? unknownOutcomeError() : unreachableError();
+      }
+      let reply: unknown;
+      try {
+        reply = JSON.parse(text);
+      } catch {
+        // Not from Nocturne: a proxy in front of a server that is not there.
         doubtStream();
       }
       // Transport-level failures carry the same envelope as application errors.
@@ -229,6 +244,7 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
         watch?.stop();
         watch = undefined;
         isOpen = false;
+        isConnected = false;
         if (!socket) return;
         socket.onopen = null;
         socket.onmessage = null;
@@ -269,6 +285,7 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
         opening.onopen = () => {
           clearTimeout(connectTimer);
           isOpen = true;
+          isConnected = true;
           if (hasBeenOpen) proveConnections();
           hasBeenOpen = true;
           attempt = 0;

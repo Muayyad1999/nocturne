@@ -49,6 +49,9 @@ const ANNOUNCED_BYTES: usize = 4 * 1024;
 /// Clients have next to nothing to say on this socket; anything bigger is not ours.
 const MAX_CLIENT_MESSAGE_BYTES: usize = 64 * 1024;
 
+/// A timer later than this was held up, and the silence it measured proves nothing.
+const LATE: Duration = Duration::from_secs(1);
+
 /// How long the closing handshake may take before the socket is simply dropped.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -279,7 +282,13 @@ where
     R: Stream<Item = Result<Message, E>> + Unpin,
 {
     loop {
+        let listening_since = Instant::now();
         match tokio::time::timeout(idle_timeout, stream.next()).await {
+            // This computer slept, or was too busy to listen: what the client
+            // said meanwhile may be waiting right here, and one on the same
+            // computer slept as well. On Windows the clock goes on in a sleep,
+            // and without this every page would flicker to offline at each wake.
+            Err(_) if listening_since.elapsed() >= idle_timeout + LATE => {}
             Err(_) => return Ended::Silent,
             Ok(None | Some(Err(_))) => return Ended::Lost,
             Ok(Some(Ok(Message::Close(_)))) => return Ended::ClosedByPeer,
@@ -728,6 +737,36 @@ mod tests {
         }
         assert_eq!(session.seconds(), 60);
         ended(session.task).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_is_not_dropped_for_the_time_the_server_itself_slept() {
+        let mut session = Session::start(None, 64, 64);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        // Eight hours go by at once: no timer fired meanwhile, and all are late.
+        tokio::time::advance(Duration::from_secs(8 * 3600)).await;
+        assert_eq!(
+            session.frame().await,
+            Some(Message::Ping(Default::default())),
+            "it is asked first"
+        );
+        session.pong();
+        tokio::time::sleep(Duration::from_secs(50)).await;
+        assert!(!session.task.is_finished());
+
+        // One that says nothing afterwards either is dropped as ever.
+        let silent_since = session.started.elapsed() - Duration::from_secs(50);
+        loop {
+            match session.frame().await {
+                Some(Message::Ping(_)) => {}
+                Some(Message::Close(Some(frame))) => break assert_eq!(frame.code, 1008),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert_eq!(
+            session.started.elapsed() - silent_since,
+            Duration::from_secs(60)
+        );
     }
 
     #[tokio::test(start_paused = true)]

@@ -200,10 +200,15 @@ impl Calls {
         known.tidied = Some(Instant::now());
         // The oldest first; a tenth more than must be, so that a busy server
         // does not do this for every call.
-        let most = if known.calls.len() > MAX_CALLS {
+        let most_calls = if known.calls.len() > MAX_CALLS {
             MAX_CALLS / 10 * 9
         } else {
             MAX_CALLS
+        };
+        let most_bytes = if known.bytes > MAX_KEPT_BYTES {
+            MAX_KEPT_BYTES / 10 * 9
+        } else {
+            MAX_KEPT_BYTES
         };
         let mut ended: Vec<(Instant, String)> = known
             .calls
@@ -212,11 +217,11 @@ impl Calls {
             .collect();
         ended.sort_by_key(|(at, _)| *at);
         for (at, id) in &ended {
-            if at.elapsed() >= KEEP || known.calls.len() > most {
+            if at.elapsed() >= KEEP || known.calls.len() > most_calls {
                 if let Some(call) = known.calls.remove(id) {
                     known.bytes -= call.ended.map_or(0, |(_, size)| size);
                 }
-            } else if known.bytes > MAX_KEPT_BYTES {
+            } else if known.bytes > most_bytes {
                 let Some(call) = known.calls.get_mut(id) else {
                     continue;
                 };
@@ -346,6 +351,27 @@ mod tests {
             "conflict"
         );
         assert_eq!(read(again(begin(&calls, "new"))).await["ok"], true);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_store_of_answers_that_is_full_is_not_gone_through_for_every_call() {
+        let calls = Calls::default();
+        let body = answer(&"x".repeat(MAX_KEPT_BYTES / 100)).await;
+        let mut times_tidied = 0;
+        for n in 0..200 {
+            tokio::time::advance(Duration::from_millis(1)).await;
+            let before = calls.lock().tidied;
+            first(begin(&calls, &n.to_string())).0.finish(body.clone());
+            let known = calls.lock();
+            assert!(known.bytes <= MAX_KEPT_BYTES);
+            times_tidied += usize::from(known.tidied != before);
+        }
+        assert!(times_tidied < 20, "{times_tidied}");
+        assert_eq!(read(again(begin(&calls, "199"))).await["ok"], true);
+        assert_eq!(
+            read(again(begin(&calls, "0"))).await["error"]["code"],
+            "conflict"
+        );
     }
 
     #[tokio::test(start_paused = true)]

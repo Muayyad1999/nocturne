@@ -494,6 +494,34 @@ describe('http transport: events', () => {
     expect(states.at(-1)).toBe('offline');
   });
 
+  it('does not tell anybody to do a change again that broke off under way', async () => {
+    const socket = openAlive();
+    const broken = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"ok":'));
+            controller.error(new TypeError('network error'));
+          },
+        }),
+      );
+    const outcome = (method: string) => transport.request(method, {}).then(undefined, (error: RpcError) => error);
+    const mayBeDone = { code: 'timeout', message: expect.stringContaining('may have been done or not') as string };
+
+    // The connection was reset, or nobody listens any more: the browser does not say which.
+    expect(await outcome('changes.apply')).toMatchObject(mayBeDone);
+    expect(await outcome('devices.list')).toMatchObject({ code: 'unavailable' });
+    // It broke in the middle of the answer.
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(broken())));
+    expect(await outcome('changes.apply')).toMatchObject(mayBeDone);
+    expect(await outcome('devices.list')).toMatchObject({ code: 'unavailable' });
+
+    // Known to be away: then it never got there.
+    socket.drop();
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    expect(await outcome('changes.apply')).toMatchObject({ code: 'unavailable' });
+  });
+
   it('stops listening to the browser once it is closed', () => {
     const shut = open();
     shut();
