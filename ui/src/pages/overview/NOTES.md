@@ -118,9 +118,10 @@ door). Events: `devices.state`, `devices.changed`, `alerts.changed`,
   renderer for a picture that is already a nav click away; the space is spent
   on the attention list instead. If it is wanted, it belongs in a
   `Thumbnail.tsx` reading `topology.get` with `invalidateOn: ['topology.changed']`.
-* **No per-alert deep link.** Monitoring takes `?device=`, not `?alert=`, so an
-  alert row opens that device's monitoring page (or the Alerts tab when the
-  alert names no device).
+* **An alert row does not open its alert yet.** It opens that device's
+  monitoring page (or the Alerts tab when the alert names no device).
+  `/monitoring/alerts?alert=<id>` opens one alert since Monitoring has it in its
+  address, so the rows and the activity feed can point there.
 * **Insights rows cannot open the finding.** There is no insights route in this
   build either (`pages/insights` exists with no route), so an insight row opens
   its device.

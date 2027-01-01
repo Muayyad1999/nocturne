@@ -37,6 +37,7 @@ import type { RpcError } from '@/api/errors';
 import { invalidateMethods, useRpc, useRpcMutation } from '@/api/hooks';
 import type { DeviceRow } from '@/api/types/core';
 import type { Overview, OverviewParams } from '@/api/types/ops';
+import { alertAcknowledged, readFiringAgain } from '@/app/LocalAlerts';
 import { toast } from '@/design/Toast';
 
 /** Every topic that can change something on this screen. */
@@ -140,11 +141,30 @@ export function useDevices() {
 
 // ------------------------------------------------------------------- writes
 
-/** Acknowledging an alert from the attention list: it stays open, but it is seen. */
+/**
+ * Acknowledging an alert from the attention list: it stays open, but it is seen.
+ *
+ * This screen may be ringing for it, and the event that would stop that does
+ * not come while the event stream is down: it is told as soon as the engine
+ * has answered, before the lists are read again, which can take a while.
+ */
 export function useAcknowledge(): UseMutationResult<unknown, RpcError, { id: string }> {
-  return useRpcMutation<unknown, { id: string }>('alerts.ack', {
-    invalidates: ['alerts.', 'overview.'],
-    errorToast: 'That alert could not be acknowledged',
+  const queryClient = useQueryClient();
+  const readAgain = () => invalidateMethods(queryClient, ['alerts.', 'overview.']);
+  return useMutation<unknown, RpcError, { id: string }>({
+    mutationFn: (params) => rpc('alerts.ack', params),
+    onSuccess: async (_, { id }) => {
+      alertAcknowledged(id);
+      // Awaited so the button stays busy until the list shows the change.
+      await readAgain();
+    },
+    onError: async (error) => {
+      toast.error('That alert could not be acknowledged', { description: error.message });
+      if (error.code !== 'conflict') return;
+      // It is not waiting for an answer any more, whatever this page shows.
+      readFiringAgain();
+      await readAgain();
+    },
   });
 }
 
