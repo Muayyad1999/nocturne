@@ -1,0 +1,1 @@
+{"server": "free", "commands": [], "tests": [], "keep": ["cargo clippy -p nocturne-automation -p nocturne-ai -p nocturne-app --all-targets -- -D warnings"]}
