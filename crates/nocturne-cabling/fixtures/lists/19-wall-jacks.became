@@ -1,0 +1,16 @@
+about jacks | cells parted by semicolon | headings in row 1
+column "Room" is room
+column "Outlet" is jack
+column "Patch panel" is panel
+column "Panel port" is panel_port
+column "User" is sits
+ASKS [within] Nothing says in which building the new rooms, floors and closets of this list are. Which is it? (Building A | Building B | Building C | Library | In none) rows [2, 3, 4]
+rows: 3 ask, 1 skipped
+
+1 skipped: The headings
+
+2 ask: Waits for an answer
+
+3 ask: Waits for an answer
+
+4 ask: Waits for an answer

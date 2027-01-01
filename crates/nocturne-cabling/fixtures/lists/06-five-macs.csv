@@ -1,0 +1,9 @@
+Name;MAC;Building
+CAM-01;3C:EF:8C:01:02:03;Building A
+CAM-02;3c-ef-8c-01-02-04;Building A
+CAM-03;3cef.8c01.0205;Building A
+CAM-04;3CEF8C010206;Building B
+CAM-05;3cef8c-010207;Building B
+CAM-06;1,12233E+11;Building B
+CAM-07;1122334455;Building B
+CAM-08;n/a;Building B

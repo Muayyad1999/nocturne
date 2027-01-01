@@ -797,6 +797,9 @@ pub async fn plan_on(
         commands,
         written,
         rollback,
+        by_items: syntax == Syntax::Routeros
+            && by_hand.is_none()
+            && matches!(intent, Intent::Intended { .. }),
         diff,
         risk,
         protected_hits,

@@ -71,6 +71,8 @@ detect:
   priority: 60
 
 cli:
+  # Without a count it goes on until somebody stops it.
+  ping: ping {address} count 4
   # admin@edge-rtr>          operational mode
   # admin@edge-rtr#          configuration mode
   # root@edge-rtr%           the FreeBSD shell — deliberately NOT matched: a
@@ -148,6 +150,13 @@ config:
   # Junos has no startup configuration. The committed configuration *is* what
   # comes back after a reboot; previous ones are `rollback 1` … `rollback 49`.
   startup: null
+  # Lists Junos works through from the first to the last. Each of their
+  # entries takes several lines, so it is the names that are compared.
+  ordered:
+    - '^set firewall (?:family \S+ )?filter (?:"[^"]*"|\S+) term ("[^"]*"|\S+)'
+    - '^set policy-options policy-statement (?:"[^"]*"|\S+) term ("[^"]*"|\S+)'
+    - '^set security nat (?:source|destination|static) rule-set (?:"[^"]*"|\S+) rule ("[^"]*"|\S+)'
+    - '^set security policies (?:from-zone \S+ to-zone \S+|global) policy ("[^"]*"|\S+)'
   ignore:
     # "## Last commit: 2024-01-16 13:28:11 UTC by admin"
     - '^##\s+Last commit:'

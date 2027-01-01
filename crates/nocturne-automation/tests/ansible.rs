@@ -230,6 +230,73 @@ async fn a_change_that_holds_a_hidden_secret_is_not_exported_in_clear_or_as_a_pl
 }
 
 #[tokio::test]
+async fn commands_nobody_stands_behind_are_not_exported_either() {
+    let lab = lab(&["SW1"]).await;
+    let credential = credential(&lab, "s3cret-ansible-pw").await;
+    let device = real_device(&lab, "R-A", &credential).await;
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": device, "profile": "mikrotik_routeros"}),
+        )
+        .await
+        .expect("a RouterOS device");
+    let change = |id: &str, intent: Value, by_items: bool| {
+        json!({"id": id, "title": id, "targets": [{"device_id": device, "intent": intent,
+               "plan": {"commands": ["/ip dns set servers=192.0.2.53"], "by_items": by_items}}]})
+    };
+    let intended = json!({"type": "intended", "config": "x", "exact": true});
+    lab.app
+        .state::<common::Changes>()
+        .records
+        .lock()
+        .expect("lock")
+        .extend([
+            // Planned when RouterOS was compared line by line, and still on
+            // record.
+            change("line by line", intended.clone(), false),
+            change("item by item", intended, true),
+            change(
+                "typed",
+                json!({"type": "lines", "lines": ["/ip dns set servers=192.0.2.53"]}),
+                false,
+            ),
+        ]);
+    let export = |id: &'static str| {
+        lab.app
+            .rpc("ansible.export_playbook", json!({"change_id": id}))
+    };
+    let refused = export("line by line")
+        .await
+        .expect_err("nobody stands behind those commands");
+    assert!(
+        refused.message.contains("plan the change again"),
+        "{}",
+        refused.message
+    );
+    export("item by item").await.expect("worked out as today");
+    export("typed").await.expect("a person's own lines");
+
+    // A device type that takes no computed line at all.
+    lab.app
+        .rpc(
+            "profiles.save",
+            json!({"yaml": "id: by_hand\nname: By hand\nextends: mikrotik_routeros\nconfig:\n  computed: false\n  computed_why: Type the lines you want.\n"}),
+        )
+        .await
+        .expect("a device type");
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": device, "profile": "by_hand"}),
+        )
+        .await
+        .expect("it is of that type");
+    let refused = export("item by item").await.expect_err("not for this type");
+    assert_eq!(refused.message, "Type the lines you want.");
+}
+
+#[tokio::test]
 async fn a_template_exports_as_a_playbook_too_and_an_unmappable_platform_is_unsupported() {
     let lab = lab(&["SW1"]).await;
     let credential = credential(&lab, "s3cret-ansible-pw").await;

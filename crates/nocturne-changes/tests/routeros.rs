@@ -112,6 +112,8 @@ async fn a_rule_that_shares_its_properties_with_others_is_the_only_one_that_goes
     );
     let change = planned(&app, &id, exactly(&wanted), options()).await;
     assert_eq!(commands(&change).len(), 1, "{change:#}");
+    // What leaves Nocturne by another way (a playbook) is told by this.
+    assert_eq!(change["targets"][0]["plan"]["by_items"], true, "{change:#}");
     let warned = warnings(&change);
     assert!(
         warned.contains("This takes 1 item off `R1`") && warned.contains("general"),

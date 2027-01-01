@@ -2,6 +2,7 @@
 
 use nocturne_app::model::Device;
 use nocturne_app::{App, AppError, AppResult, Router, inventory, util};
+use nocturne_drivers::hier::Syntax;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -233,6 +234,26 @@ pub fn register(router: &mut Router) {
         // The device must still exist; the change pipeline would say so too,
         // but the error is clearer from here.
         let device = inventory::get(&app, &insight.device_id)?;
+        // These lines are the program's own, and nobody has checked them for a
+        // type that takes none of those. All of them are written in the words
+        // of IOS, and a finding can be about a device that speaks another
+        // language (the name of a VLAN is read from all of them).
+        if let Ok(platform) = nocturne_app::profiles::platform(&app, &device.profile) {
+            let config = &platform.profile.config;
+            if let Some(why) = config.why_not_computed() {
+                return Err(AppError::new("unsupported", why));
+            }
+            if config.syntax != Syntax::Ios {
+                return Err(AppError::new(
+                    "unsupported",
+                    format!(
+                        "The lines of this fix are written for a device configured like Cisco \
+                         IOS, and {} is a {}. Type the lines you want in a change of your own.",
+                        device.name, platform.profile.name
+                    ),
+                ));
+            }
+        }
         let change = app
             .rpc(
                 "changes.create",

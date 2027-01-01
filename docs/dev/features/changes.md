@@ -74,6 +74,7 @@ struct Plan {
     apart: Option<String>,               // what the device keeps apart from the configuration it prints, where the change is about it (Planning)
     guard: Option<GuardPlan>,            // the dead-man switch that will be armed, if any
     no_way_back: String,                 // why nothing is sent to undo this change, whatever goes wrong (the device type's reason; "" = a way back is worked out)
+    by_items: bool,                      // RouterOS: the commands were worked out item by item; absent in the plan of an earlier version
     plan_hash: String,                   // sha256 over device, commands, rollback, base_sha256, apart, options
     planned_at,
     predicted_sha256: String,            // sha256 of the predicted configuration ("" = it could not be predicted)
@@ -798,7 +799,8 @@ Per device (in `options.parallel` lanes, in target order):
    switched off by the change where the change could not be predicted, and the
    check names it instead of failing; where the plan could be predicted, the
    plan says which interfaces that may be. One that is down and still switched
-   on fails the check either way.
+   on fails the check either way. A neighbour that was heard on an interface
+   switched off like this is named too, and is not one that was lost.
 7. **Rollback**: read the device first. Where it holds what the plan
    predicted, or cannot be read, send the plan's `rollback`; where it holds
    anything else (it refused a line, or keeps one in other words), the plan's
@@ -933,13 +935,17 @@ way to have commands worked out. What follows from a no:
   an assistant's draft that carries one), `changes.preview`,
   `changes.rollback` (`invalid`; an undo over several makes leaves these
   devices out and its description names them), and in `nocturne-config`
-  `config.restore` and `config.drift.fix` (`unsupported`). `config.drift`
-  still shows the difference, with no commands and the sentence as a warning.
+  `config.restore` and `config.drift.fix` (`unsupported`), the fix of a finding
+  (`insights.fix`, `unsupported`), and the export of a computed change as an
+  Ansible playbook (`invalid`). `config.drift` still shows the difference, with
+  no commands and the sentence as a warning.
   A plan worked out before the device type said no is refused when it is
-  applied, before anything is sent. So is, on RouterOS, a plan whose commands
-  are not the ones that are worked out for it now: an approval from the time
-  when its configurations were compared as lines of text is for commands that
-  find other entries than they show.
+  applied, before anything is sent. One of typed lines from that time goes
+  through like any other, without the name being asked for again; the way back
+  it had worked out is not sent. Refused too is, on RouterOS, a plan whose
+  commands are not the ones that are worked out for it now: an approval from
+  the time when its configurations were compared as lines of text is for
+  commands that find other entries than they show.
 * **Typed lines go through.** The plan carries `no_way_back`, no `rollback`,
   the warning about the missing dead-man switch and the typed confirmation.
 * **No way back is sent**, after no failure: not after a refused line, a
@@ -947,8 +953,10 @@ way to have commands worked out. What follows from a no:
   The target ends `left_as_is` and its `error` says which lines the device
   accepted, which one it refused and which were not sent; `difference` shows
   what is different, read from the device; `after_version_id` is the
-  configuration it was left with. Only when no line was accepted and the
-  configuration reads the same as before does the target end `failed`. After a
+  configuration it was left with. On a type with a `commit`, lines that were
+  never committed are said to have had no effect, and not to be on the
+  device. Only when no line was accepted and the configuration reads the same
+  as before does the target end `failed`. After a
   lost session the device is reached again and only read; one that is not
   reached again is `left_as_is` too, with "may be half-changed" and no
   `difference`: what it holds is not known.

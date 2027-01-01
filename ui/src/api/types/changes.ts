@@ -230,6 +230,11 @@ export interface Plan {
   written?: Written[];
   /** What undoes it; empty means it could not be derived (see `warnings`). */
   rollback: string[];
+  /**
+   * RouterOS: the commands were worked out item by item. Absent on a plan of an
+   * earlier version, which is made again before it can be sent or exported.
+   */
+  by_items?: boolean;
   /** The predicted running configuration, before → after. */
   diff: TextDiff;
   risk: Risk;

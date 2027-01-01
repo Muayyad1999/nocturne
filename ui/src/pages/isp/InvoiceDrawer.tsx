@@ -23,6 +23,10 @@
  * an amount written off with its reason. The four figures are shown together
  * so that they can be seen to add up, and the two kinds are never merged.
  *
+ * An invoice that replaces another, or was replaced, says so with a link and
+ * the other's number. The record holds an id for each, which is nothing
+ * anybody can read out over the telephone, so it is never written here.
+ *
  * The dates on an invoice — its period, when it was issued, when it falls
  * due — are days of the calendar the invoice was **written in**
  * (`utc_offset_minutes` on the invoice), not of the browser's zone and not
@@ -32,7 +36,7 @@
 import { Ban, Plus, ReceiptText, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import type { CreditNote, InvoiceView } from '@/api/types/isp';
+import type { CreditNote, InvoiceRef, InvoiceView } from '@/api/types/isp';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
@@ -45,9 +49,11 @@ import { Skeleton } from '@/design/Skeleton';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { AmountField } from './AmountField';
+import { isolated, named } from './bidi';
 import {
   dueText,
   invoiceActions,
+  invoiceName,
   invoicePeriod,
   lineSubtitle,
   settlement,
@@ -55,6 +61,7 @@ import {
   voidBlockedReason,
 } from './billing-rows';
 import { dayStart, dayText, dayTimeText, offsetName } from './calendar';
+import { sentence } from './closing';
 import { CreditDialog, VoidCreditDialog } from './CreditDialogs';
 import { CreditNoteList } from './CreditNoteList';
 import {
@@ -70,14 +77,18 @@ import {
 import { Amount, Words } from './Figures';
 import { digitsOf, formatMoney, parseAmount, rateText } from './money';
 import { PaymentDialog } from './PaymentDialog';
+import { Refused } from './Refused';
+import { RoundOffer } from './RoundOffer';
 import styles from './isp.module.css';
 
 export interface InvoiceDrawerProps {
   invoiceId: string | null;
   onClose: () => void;
+  /** Shows another invoice in this one's place: the one it replaces, or its replacement. */
+  onOpenInvoice: (id: string) => void;
 }
 
-export function InvoiceDrawer({ invoiceId, onClose }: InvoiceDrawerProps) {
+export function InvoiceDrawer({ invoiceId, onClose, onOpenInvoice }: InvoiceDrawerProps) {
   const invoice = useInvoice(invoiceId);
   const [paying, setPaying] = useState(false);
 
@@ -88,7 +99,9 @@ export function InvoiceDrawer({ invoiceId, onClose }: InvoiceDrawerProps) {
       size="lg"
       title={invoice.data?.number ?? (invoice.isPending ? 'Invoice' : 'Draft invoice')}
       description={
-        invoice.data ? `${invoice.data.customer_name} · ${invoicePeriod(invoice.data)}` : undefined
+        invoice.data
+          ? `${named(invoice.data.customer_name)} · ${invoicePeriod(invoice.data)}`
+          : undefined
       }
     >
       {invoice.isError && (
@@ -101,7 +114,15 @@ export function InvoiceDrawer({ invoiceId, onClose }: InvoiceDrawerProps) {
       )}
       {invoice.isPending && <Skeleton shape="block" height={280} />}
       {invoice.data && (
-        <Body invoice={invoice.data} onClose={onClose} onPay={() => setPaying(true)} />
+        // One body per invoice: a question asked of the last one is not
+        // still open when the link to its replacement is followed.
+        <Body
+          key={invoice.data.id}
+          invoice={invoice.data}
+          onClose={onClose}
+          onPay={() => setPaying(true)}
+          onOpenInvoice={onOpenInvoice}
+        />
       )}
       {invoice.data && (
         <PaymentDialog
@@ -121,10 +142,12 @@ function Body({
   invoice,
   onClose,
   onPay,
+  onOpenInvoice,
 }: {
   invoice: InvoiceView;
   onClose: () => void;
   onPay: () => void;
+  onOpenInvoice: (id: string) => void;
 }) {
   const [asking, setAsking] = useState<Asking>('none');
   const [voidingCredit, setVoidingCredit] = useState<CreditNote | null>(null);
@@ -136,6 +159,23 @@ function Body({
   // own offset, for the dates it was written with.
   const calendar = useCalendar();
   const own = invoice.utc_offset_minutes;
+  const link = (label: string, other: InvoiceRef | null) =>
+    other === null
+      ? []
+      : [
+          {
+            label,
+            value: (
+              <button
+                type="button"
+                className={styles.linkButton}
+                onClick={() => onOpenInvoice(other.id)}
+              >
+                {invoiceName(other)}
+              </button>
+            ),
+          },
+        ];
 
   return (
     <div className={styles.sections}>
@@ -161,6 +201,17 @@ function Body({
             value: invoicePeriod(invoice),
             mono: true,
           },
+          ...(invoice.for_subscription === null
+            ? []
+            : [
+                {
+                  label: 'Made for',
+                  value: `${
+                    invoice.lines.find((line) => line.kind === 'subscription')?.tariff_name ??
+                    'one plan'
+                  } alone. Any other plan of theirs is billed apart.`,
+                },
+              ]),
           {
             label: 'Issued',
             value:
@@ -201,22 +252,8 @@ function Body({
                 },
               ]
             : []),
-          ...(invoice.replaces
-            ? [
-                {
-                  label: 'Replaces',
-                  value: <code>{invoice.replaces}</code>,
-                },
-              ]
-            : []),
-          ...(invoice.replaced_by
-            ? [
-                {
-                  label: 'Replaced by',
-                  value: <code>{invoice.replaced_by}</code>,
-                },
-              ]
-            : []),
+          ...link('Replaces', invoice.replaces_invoice),
+          ...link('Replaced by', invoice.replaced_by_invoice),
         ]}
       />
 
@@ -241,14 +278,9 @@ function Body({
           {invoice.lines.map((line) => (
             <tr key={line.id}>
               <td>
-                <span className={styles.lineDescription}>{line.description}</span>
+                <span className={styles.lineDescription}>{isolated(line.description)}</span>
                 {lineSubtitle(line, formatMoney) !== '' && (
                   <span className={styles.lineSubtitle}>{lineSubtitle(line, formatMoney)}</span>
-                )}
-                {line.full_period_price && line.prorated && (
-                  <span className={styles.lineSubtitle}>
-                    a whole period at these terms is {formatMoney(line.full_period_price)}
-                  </span>
                 )}
               </td>
               <td>
@@ -280,6 +312,9 @@ function Body({
           </tr>
         </tfoot>
       </table>
+
+      <Refused error={removeLine.error} />
+      {invoice.state === 'draft' && <RoundOffer totals={[invoice.total]} draft={invoice} />}
 
       {/* The sum, in the order it is done: total, less paid, less credited.
           Only an issued invoice is owed: a draft has not been asked for and
@@ -359,6 +394,7 @@ function Body({
         reissue={asking === 'reissue'}
         invoice={invoice}
         onClose={() => setAsking('none')}
+        onOpenInvoice={onOpenInvoice}
       />
       <LineDialog open={asking === 'line'} invoice={invoice} onClose={() => setAsking('none')} />
       <CreditDialog
@@ -411,7 +447,7 @@ function Payments({ invoice }: { invoice: InvoiceView }) {
               {payment.conversion && (
                 <span className={styles.lineSubtitle}>
                   taken at {rateText(payment.conversion, currencies.data ?? [])}, as it was quoted
-                  {payment.settled_exact ? '' : ' (the conversion rounded minor units away)'}
+                  {payment.settled_exact ? '' : ' (what it settles was rounded)'}
                 </span>
               )}
             </td>
@@ -504,7 +540,7 @@ function IssueDialog({
       }
     >
       <div className={styles.form}>
-        {issue.error && <p className={styles.error}>{issue.error.message}</p>}
+        <Refused error={issue.error} />
         <Field
           label="Due date"
           hint={`Leave it empty for your payment terms (ISP → Settings). It may be the day of issue and not a day before it, and the invoice is overdue only once that day is over. A day of the invoice’s calendar (${offsetName(
@@ -529,11 +565,13 @@ function VoidDialog({
   reissue,
   invoice,
   onClose,
+  onOpenInvoice,
 }: {
   open: boolean;
   reissue: boolean;
   invoice: InvoiceView;
   onClose: () => void;
+  onOpenInvoice: (id: string) => void;
 }) {
   const voidIt = useVoidInvoice();
   const reissueIt = useReissueInvoice();
@@ -553,7 +591,10 @@ function VoidDialog({
     if (reissue) {
       reissueIt.mutate(params, {
         onSuccess: (result) => {
-          toast.success('Voided, and a draft replacement is ready', { description: result.note });
+          toast.success('Voided, and a draft replacement is ready', {
+            description: sentence(result.note),
+            action: { label: 'Open the draft', onSelect: () => onOpenInvoice(result.draft.id) },
+          });
           onClose();
         },
       });
@@ -595,7 +636,7 @@ function VoidDialog({
       }
     >
       <div className={styles.form}>
-        {mutation.error && <p className={styles.error}>{mutation.error.message}</p>}
+        <Refused error={mutation.error} />
         <Field label="Reason" required hint="This is what the trail will say happened.">
           <Textarea
             autoFocus
@@ -675,7 +716,7 @@ function LineDialog({
       }
     >
       <div className={styles.form}>
-        {add.error && <p className={styles.error}>{add.error.message}</p>}
+        <Refused error={add.error} />
         <Field label="Description" required>
           <Input
             autoFocus

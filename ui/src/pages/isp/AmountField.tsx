@@ -10,9 +10,9 @@
  * It also says what the currency's minor unit *is*, because the whole trap is
  * that it is not always a hundredth: with `IQD` selected the hint says the
  * dinar is written in whole units, and `1.5` is refused here rather than
- * rounded on the way in. Below the field, what was typed is echoed as the
- * number of minor units that will be sent, so an amount in a currency the
- * person is not used to can be checked before it is a ledger entry.
+ * rounded on the way in. Below the field, what was typed is echoed the way it
+ * will be written everywhere else, its digits in threes and its currency
+ * beside it, so that a nought too many is seen before it is a ledger entry.
  */
 
 import { useId } from 'react';
@@ -20,8 +20,7 @@ import type { CurrencyRow } from '@/api/types/isp';
 import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
-import { formatCount } from '@/lib/format';
-import { currencyHint, parseAmount } from './money';
+import { currencyHint, formatMoney, parseAmount } from './money';
 import styles from './isp.module.css';
 
 export interface AmountFieldProps {
@@ -64,7 +63,6 @@ export function AmountField({
   // the exact mistake this feature is built against.
   const parsed = digits === undefined || value.trim() === '' ? null : parseAmount(value, currency, digits);
   const own = parsed && !parsed.ok ? parsed.error : undefined;
-  const minor = parsed?.ok === true ? parsed.amount.minor : null;
 
   return (
     <Field
@@ -75,11 +73,17 @@ export function AmountField({
         <>
           {hint ? `${hint} ` : ''}
           {currencyHint(row)}
-          {minor !== null && (
+          {row && parsed?.ok === true && (
             <>
               {' '}
-              Sent as {formatCount(minor)} minor unit{minor === 1 || minor === -1 ? '' : 's'} of{' '}
-              {currency}.
+              That is{' '}
+              {formatMoney({
+                currency: row.code,
+                minor: parsed.amount.minor,
+                digits: row.digits,
+                text: parsed.amount.text,
+              })}
+              .
             </>
           )}
         </>

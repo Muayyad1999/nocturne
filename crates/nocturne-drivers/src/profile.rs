@@ -327,7 +327,9 @@ pub struct ConfigSpec {
     /// Patterns for the start of the lines whose order decides what they do
     /// (the rules of a firewall). Lines for which a pattern matches the same
     /// text are in one list, and the same lines in another order are another
-    /// configuration.
+    /// configuration. Where an entry takes several lines (a term of a Junos
+    /// filter), a pattern holds its name in a group: then the list is what
+    /// stands before the name, and the order of the names is what counts.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ordered: Vec<String>,
     /// Command that prints the running configuration.
@@ -453,11 +455,22 @@ impl ConfigSpec {
         let lists = |text: &str| -> IndexMap<String, Vec<String>> {
             let mut lists: IndexMap<String, Vec<String>> = IndexMap::new();
             for line in text.lines().map(str::trim) {
-                if let Some(start) = patterns.iter().find_map(|pattern| pattern.find(line)) {
-                    lists
-                        .entry(start.as_str().trim().to_string())
+                let Some(found) = patterns.iter().find_map(|pattern| pattern.captures(line)) else {
+                    continue;
+                };
+                match found.get(1) {
+                    Some(name) => {
+                        let list = lists
+                            .entry(line[..name.start()].trim().to_string())
+                            .or_default();
+                        if !list.iter().any(|known| known == name.as_str()) {
+                            list.push(name.as_str().to_string());
+                        }
+                    }
+                    None => lists
+                        .entry(found[0].trim().to_string())
                         .or_default()
-                        .push(line.to_string());
+                        .push(line.to_string()),
                 }
             }
             lists
@@ -2602,6 +2615,8 @@ cli:
         };
         // A bare `/ping` of RouterOS goes on until somebody stops it.
         assert_eq!(ping("mikrotik_routeros"), "/ping 192.0.2.7 count=4");
+        assert_eq!(ping("juniper_junos"), "ping 192.0.2.7 count 4");
+        assert_eq!(ping("linux"), "ping -c 4 192.0.2.7");
         assert_eq!(ping("cisco_ios"), "ping 192.0.2.7");
     }
 
@@ -2646,6 +2661,56 @@ cli:
                 )
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn an_entry_of_several_lines_is_placed_by_its_name() {
+        let platform = Registry::builtin().0.get("juniper_junos").unwrap();
+        let config = &platform.profile.config;
+        let term = |name: &str, lines: &[&str]| -> String {
+            lines
+                .iter()
+                .map(|line| format!("set firewall family inet filter EDGE term {name} {line}\n"))
+                .collect()
+        };
+        let ssh = term("SSH", &["from protocol tcp", "then accept"]);
+        let rest = term("REST", &["then discard"]);
+        let address = "set interfaces ge-0/0/0 unit 0 family inet address 10.0.0.1/24\n";
+        let wanted = format!("{address}{ssh}{rest}");
+        assert_eq!(
+            config.order_differs(&wanted, &format!("{rest}{ssh}{address}")),
+            vec!["set firewall family inet filter EDGE term"]
+        );
+        // What stands inside a term is in no order, nor is one filter against
+        // another.
+        let other = ssh.replace("EDGE", "CORE");
+        let same = format!(
+            "{other}{}{rest}{address}",
+            term("SSH", &["then accept", "from protocol tcp"])
+        );
+        assert!(
+            config
+                .order_differs(&format!("{wanted}{other}"), &same)
+                .is_empty()
+        );
+        for (first, second) in [
+            (
+                "set policy-options policy-statement OUT term A then accept",
+                "set policy-options policy-statement OUT term \"B 2\" then reject",
+            ),
+            (
+                "set security nat source rule-set OUT rule A then source-nat off",
+                "set security nat source rule-set OUT rule B then source-nat interface",
+            ),
+            (
+                "set security policies from-zone a to-zone b policy A then permit",
+                "set security policies from-zone a to-zone b policy B then deny",
+            ),
+        ] {
+            let found =
+                config.order_differs(&format!("{first}\n{second}"), &format!("{second}\n{first}"));
+            assert_eq!(found.len(), 1, "{first}");
+        }
     }
 
     /// A platform prints a value with quotes or without, and its profile has a

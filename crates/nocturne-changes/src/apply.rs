@@ -366,6 +366,8 @@ struct Run<'a> {
     hide: Hider,
     /// How many of the plan's lines the device took, once that is known.
     accepted: Option<usize>,
+    /// The lines were waiting for a commit that did not come about.
+    uncommitted: bool,
 }
 
 /// Where a device's result goes: its target in the change that is applied.
@@ -517,6 +519,7 @@ async fn apply_device(
         // Until the session says what the device really is.
         hide: Hider::for_profiles(app, std::slice::from_ref(&device.profile)),
         accepted: None,
+        uncommitted: false,
     };
 
     // 1. Connect.
@@ -556,10 +559,10 @@ async fn apply_device(
     run.hide.learn_lines(&plan.rollback);
     // A plan made and approved before its device type said that nothing
     // worked out is sent to it. The approval was for lines Nocturne no longer
-    // stands behind.
+    // stands behind. Not a step `apply`: that one means that the device may
+    // hold some of the change.
     if let (Intent::Intended { .. }, Some(why)) = (intent, &no_way_back) {
-        run.step("apply", false, format!("nothing was sent: {why}"));
-        run.fail(TargetState::Failed, why.clone());
+        run.fail(TargetState::Failed, format!("nothing was sent: {why}"));
         finish(&mut run, cli, settings).await;
         return run.result;
     }
@@ -623,7 +626,6 @@ async fn apply_device(
             "the commands of this plan are not the ones Nocturne works out for `{}` today: it was planned by an earlier version. Nothing was sent. Plan again and approve the new plan",
             device.name
         );
-        run.step("apply", false, message.clone());
         run.fail(TargetState::Failed, message);
         finish(&mut run, cli, settings).await;
         return run.result;
@@ -829,7 +831,15 @@ async fn apply_device(
     let rejected = match sent {
         Ok(result) => {
             run.sent(&result.lines);
-            run.accepted = Some(result.failed_at.unwrap_or(result.lines.len()));
+            // Where lines wait for a commit, none of them took effect without
+            // it, whatever the device said to each.
+            let waits = !cli.platform.profile.config.commit.is_empty();
+            run.uncommitted = waits && !result.ok();
+            run.accepted = Some(match result.failed_at {
+                _ if run.uncommitted => 0,
+                Some(at) => at,
+                None => result.lines.len(),
+            });
             match (result.failed_at, result.commit_error.clone()) {
                 (None, None) => {
                     run.step(
@@ -1882,6 +1892,7 @@ async fn leave_as_is(
     let on_it = what_is_in(
         undo.plan.commands.len(),
         run.accepted,
+        run.uncommitted,
         run.result.failed_line,
     );
     // It may end in the device's own words, full stop and all.
@@ -1934,7 +1945,12 @@ async fn leave_as_is(
 }
 
 /// Which of the `total` lines the device has, as sentences.
-fn what_is_in(total: usize, accepted: Option<usize>, refused: Option<usize>) -> String {
+fn what_is_in(
+    total: usize,
+    accepted: Option<usize>,
+    uncommitted: bool,
+    refused: Option<usize>,
+) -> String {
     let lines = |from: usize, to: usize| {
         if from == to {
             format!("line {from}")
@@ -1946,6 +1962,9 @@ fn what_is_in(total: usize, accepted: Option<usize>, refused: Option<usize>) -> 
         return "How many of the lines reached the device is not known.".into();
     };
     let mut said = match accepted {
+        _ if uncommitted => {
+            "The lines were never committed, so none of them took effect.".to_string()
+        }
         0 => "None of the lines was accepted.".to_string(),
         1 if total == 1 => "The line was accepted and is on the device.".to_string(),
         all if all == total => format!("All {total} lines were accepted and are on the device."),

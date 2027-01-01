@@ -169,15 +169,22 @@ pub async fn run_checks(
         }
     };
 
+    // Where nothing predicts what the lines do, nothing says which interfaces
+    // they switch off either, and the device is asked.
+    let switched_off = if plan.predicted_sha256.is_empty() {
+        switched_off(baseline, now.as_ref())
+    } else {
+        BTreeSet::new()
+    };
     if verify.neighbors {
-        checks.push(neighbor_check(baseline, now.as_ref()));
+        checks.push(neighbor_check(baseline, now.as_ref(), &switched_off));
     }
     if verify.interfaces {
         checks.push(interface_check(
             baseline,
             now.as_ref(),
             &shut_down_by(plan, syntax),
-            plan.predicted_sha256.is_empty(),
+            &switched_off,
         ));
     }
     if verify.routes {
@@ -566,7 +573,38 @@ async fn qos_check(
     })
 }
 
-fn neighbor_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check {
+/// The interfaces that were switched on and up before the change and are
+/// switched off now, by [`key`]. One that is did not go down by itself.
+fn switched_off(baseline: &Baseline, now: Option<&collect::Snapshot>) -> BTreeSet<String> {
+    let after = now.and_then(|now| now.interfaces.as_deref());
+    let off: BTreeSet<String> = after
+        .unwrap_or_default()
+        .iter()
+        .filter(|interface| interface.admin_up == Some(false))
+        .map(|interface| key(&interface.name))
+        .collect();
+    baseline
+        .interfaces
+        .iter()
+        .flatten()
+        .filter(|interface| interface.admin_up == Some(true))
+        .map(|interface| key(&interface.name))
+        .filter(|name| off.contains(name))
+        .collect()
+}
+
+/// An interface's name in the form two lists of them are compared by.
+fn key(interface: &str) -> String {
+    ifname::long(interface).to_ascii_lowercase()
+}
+
+/// `switched_off`: interfaces the change switched off. Who was heard there
+/// cannot be heard any more, and that was meant.
+fn neighbor_check(
+    baseline: &Baseline,
+    now: Option<&collect::Snapshot>,
+    switched_off: &BTreeSet<String>,
+) -> Check {
     let name = "neighbours".to_string();
     let (Some(before), Some(after)) = (
         &baseline.neighbors,
@@ -579,23 +617,36 @@ fn neighbor_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check
             not_run: true,
         };
     };
-    let key = |neighbor: &Neighbor| {
+    let seen = |neighbor: &Neighbor| {
         (
-            ifname::long(&neighbor.local_interface).to_ascii_lowercase(),
+            key(&neighbor.local_interface),
             neighbor.device.trim().to_ascii_lowercase(),
         )
     };
-    let after_keys: BTreeSet<_> = after.iter().map(key).collect();
-    let lost: Vec<String> = before
+    let after_keys: BTreeSet<_> = after.iter().map(seen).collect();
+    let (meant, lost): (Vec<&Neighbor>, Vec<&Neighbor>) = before
         .iter()
-        .filter(|neighbor| !after_keys.contains(&key(neighbor)))
-        .map(|neighbor| format!("{} on {}", neighbor.device, neighbor.local_interface))
-        .collect();
+        .filter(|neighbor| !after_keys.contains(&seen(neighbor)))
+        .partition(|neighbor| switched_off.contains(&key(&neighbor.local_interface)));
+    let named = |neighbors: &[&Neighbor]| {
+        neighbors
+            .iter()
+            .map(|neighbor| format!("{} on {}", neighbor.device, neighbor.local_interface))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     if lost.is_empty() {
         Check {
             name,
             ok: true,
-            detail: format!("all {} neighbours are still there", before.len()),
+            detail: if meant.is_empty() {
+                format!("all {} neighbours are still there", before.len())
+            } else {
+                format!(
+                    "every neighbour is still there, apart from those on an interface that was switched off during this change: {}",
+                    named(&meant)
+                )
+            },
             not_run: false,
         }
     } else {
@@ -604,7 +655,7 @@ fn neighbor_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check
             ok: false,
             detail: format!(
                 "neighbours that were there before are gone: {}",
-                lost.join(", ")
+                named(&lost)
             ),
             not_run: false,
         }
@@ -615,7 +666,7 @@ fn interface_check(
     baseline: &Baseline,
     now: Option<&collect::Snapshot>,
     expected_down: &BTreeSet<String>,
-    unpredicted: bool,
+    switched_off: &BTreeSet<String>,
 ) -> Check {
     let name = "interfaces".to_string();
     let (Some(before), Some(after)) = (
@@ -631,12 +682,7 @@ fn interface_check(
     };
     let state_now: std::collections::HashMap<String, &Interface> = after
         .iter()
-        .map(|interface| {
-            (
-                ifname::long(&interface.name).to_ascii_lowercase(),
-                interface,
-            )
-        })
+        .map(|interface| (key(&interface.name), interface))
         .collect();
     let mut down: Vec<String> = Vec::new();
     let mut disabled: Vec<String> = Vec::new();
@@ -644,7 +690,7 @@ fn interface_check(
         .iter()
         .filter(|interface| interface.oper_up == Some(true))
     {
-        let key = ifname::long(&interface.name).to_ascii_lowercase();
+        let key = key(&interface.name);
         if expected_down.contains(&key) {
             continue;
         }
@@ -654,11 +700,7 @@ fn interface_check(
         if now.oper_up != Some(false) {
             continue;
         }
-        // Where nothing predicts what the lines do, nothing says which
-        // interfaces they switch off either. The device does: one that was
-        // switched on a moment ago and is switched off now did not go down by
-        // itself.
-        if unpredicted && interface.admin_up == Some(true) && now.admin_up == Some(false) {
+        if switched_off.contains(&key) {
             disabled.push(interface.name.clone());
         } else {
             down.push(interface.name.clone());
@@ -945,6 +987,11 @@ mod tests {
 
     #[test]
     fn an_interface_switched_off_by_lines_nobody_can_predict_is_meant_to_be_down() {
+        let heard = |on: &str, device: &str| Neighbor {
+            local_interface: on.into(),
+            device: device.into(),
+            ..Neighbor::default()
+        };
         let interface = |name: &str, admin: bool, oper: bool| Interface {
             name: name.into(),
             admin_up: Some(admin),
@@ -956,10 +1003,12 @@ mod tests {
                 interface("vlan20", true, true),
                 interface("ether1", true, true),
             ]),
+            neighbors: Some(vec![heard("vlan20", "desk"), heard("ether1", "core")]),
             ..Baseline::default()
         };
         let after = |rows: Vec<Interface>| collect::Snapshot {
             interfaces: Some(rows),
+            neighbors: Some(vec![heard("ether1", "core")]),
             ..collect::Snapshot::default()
         };
         let switched_off = after(vec![
@@ -967,7 +1016,8 @@ mod tests {
             interface("ether1", true, true),
         ]);
         let none = BTreeSet::new();
-        let check = interface_check(&baseline, Some(&switched_off), &none, true);
+        let off = super::switched_off(&baseline, Some(&switched_off));
+        let check = interface_check(&baseline, Some(&switched_off), &none, &off);
         assert!(check.ok, "{}", check.detail);
         assert!(
             check
@@ -976,8 +1026,22 @@ mod tests {
             "{}",
             check.detail
         );
+        // Nor is whoever was heard on it gone by accident.
+        let check = neighbor_check(&baseline, Some(&switched_off), &off);
+        assert!(check.ok, "{}", check.detail);
+        assert!(
+            check.detail.ends_with(": desk on vlan20"),
+            "{}",
+            check.detail
+        );
+        assert!(!neighbor_check(&baseline, Some(&switched_off), &none).ok);
         // A look that failed afterwards is no fault of the device type.
-        let check = interface_check(&baseline, None, &none, true);
+        let check = interface_check(
+            &baseline,
+            None,
+            &none,
+            &super::switched_off(&baseline, None),
+        );
         assert!(check.not_run);
         assert!(
             check.detail.contains("could not be read after"),
@@ -985,16 +1049,29 @@ mod tests {
             check.detail
         );
         // Where the lines are understood, the lines say which ones.
-        assert!(!interface_check(&baseline, Some(&switched_off), &none, false).ok);
+        assert!(!interface_check(&baseline, Some(&switched_off), &none, &none).ok);
 
         // One that is still switched on and has gone down was not meant to.
         let lost = after(vec![
             interface("vlan20", false, false),
             interface("ether1", true, false),
         ]);
-        let check = interface_check(&baseline, Some(&lost), &none, true);
+        let off = super::switched_off(&baseline, Some(&lost));
+        let check = interface_check(&baseline, Some(&lost), &none, &off);
         assert!(!check.ok);
         assert!(check.detail.ends_with(": ether1"), "{}", check.detail);
+        // And whoever was heard on that one is lost.
+        let silent = collect::Snapshot {
+            neighbors: Some(Vec::new()),
+            ..lost
+        };
+        let check = neighbor_check(&baseline, Some(&silent), &off);
+        assert!(!check.ok);
+        assert!(
+            check.detail.ends_with("gone: core on ether1"),
+            "{}",
+            check.detail
+        );
     }
 
     #[test]

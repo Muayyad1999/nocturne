@@ -60,6 +60,7 @@ use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::jobs::{self, JobCtx, JobSpec};
 use nocturne_app::model::{Device, Transport};
 use nocturne_app::{App, AppBuilder, NoParams, credentials};
+use nocturne_drivers::hier::Syntax;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -574,6 +575,25 @@ async fn lines_from_change(
             .and_then(Value::as_str)
             .unwrap_or_default();
         let device = nocturne_app::inventory::get(app, device_id)?;
+        // Commands worked out before the device type said that none are to be
+        // used are no better for going there by way of a file.
+        if target.pointer("/intent/type").and_then(Value::as_str) == Some("intended")
+            && let Ok(platform) = nocturne_app::profiles::platform(app, &device.profile)
+        {
+            let config = &platform.profile.config;
+            if let Some(why) = config.why_not_computed() {
+                return Err(AppError::invalid(why));
+            }
+            if config.syntax == Syntax::Routeros
+                && target.pointer("/plan/by_items") != Some(&Value::Bool(true))
+            {
+                return Err(AppError::invalid(format!(
+                    "the commands for {} were worked out by an earlier version, which could find \
+                     other entries than it showed: plan the change again",
+                    device.name
+                )));
+            }
+        }
         // The planned commands are what would really be sent; the intent's own
         // lines are the fallback for a change nobody has planned yet.
         let lines = target

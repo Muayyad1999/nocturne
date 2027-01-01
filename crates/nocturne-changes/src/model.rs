@@ -160,6 +160,11 @@ pub struct Plan {
     /// What undoes it, computed from the same diff (empty = it could not be
     /// computed; see `warnings`).
     pub rollback: Vec<String>,
+    /// RouterOS: the commands were worked out item by item. A plan of an
+    /// earlier version does not say so: there its configurations were compared
+    /// as lines, and nobody stands behind what came of that.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_items: bool,
     /// Predicted running configuration, before → after.
     pub diff: TextDiff,
     pub risk: Risk,
