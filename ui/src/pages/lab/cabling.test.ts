@@ -1,22 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { CliKind, IfView, NodeView } from '@/api/types/lab';
-import { CABLE_OFF, cableHint, cancelEnd, clickNode, consoleRefusal, defaultInterface } from './cabling';
+import type { CliKind, NodePorts, NodeView } from '@/api/types/lab';
+import {
+  CABLE_OFF,
+  cableHint,
+  cancelEnd,
+  clickNode,
+  consoleRefusal,
+  defaultInterface,
+  portChoices,
+} from './cabling';
 
-function port(name: string, link: number | null = null): IfView {
-  return {
-    name,
-    short: name,
-    link,
-    admin_up: true,
-    oper_up: false,
-    light: 'off',
-    ip: null,
-    mode: 'routed',
-    description: '',
-  };
-}
-
-function node(name: string, interfaces: IfView[], cli: CliKind = 'ios'): NodeView {
+function node(name: string, cli: CliKind = 'ios'): NodeView {
   return {
     id: 1,
     name,
@@ -27,42 +21,66 @@ function node(name: string, interfaces: IfView[], cli: CliKind = 'ios'): NodeVie
     y: 0,
     powered: true,
     cli,
-    interfaces,
+    interfaces: [],
     mgmt_ip: null,
   };
 }
 
-const R1 = node('R1', [port('GigabitEthernet0/0'), port('GigabitEthernet0/1')]);
-const R2 = node('R2', [port('GigabitEthernet0/0')]);
-const FULL = node('FULL', [port('Ethernet0', 4)], 'host');
+function ports(free: string[], total = free.length, console: string | null = 'Console'): NodePorts {
+  return { free, total, console };
+}
+
+const R1 = node('R1');
+const R2 = node('R2');
+const ROOM = ports(['GigabitEthernet0/0', 'GigabitEthernet0/1']);
 
 describe('the cable tool', () => {
   it('does nothing while it is off', () => {
-    expect(clickNode(CABLE_OFF, R1)).toEqual({ tool: CABLE_OFF });
+    expect(clickNode(CABLE_OFF, R1, ROOM)).toEqual({ tool: CABLE_OFF });
   });
 
   it('takes the first end, then asks for the cable on the second', () => {
-    const first = clickNode({ mode: 'armed' }, R1);
+    const first = clickNode({ mode: 'armed' }, R1, ROOM);
     expect(first.tool).toEqual({ mode: 'from', node: 'R1' });
     expect(first.connect).toBeUndefined();
 
-    const second = clickNode(first.tool, R2);
+    const second = clickNode(first.tool, R2, ROOM);
     expect(second.connect).toEqual({ a: 'R1', b: 'R2' });
     // The tool stays on, so a second cable is two more clicks.
     expect(second.tool).toEqual({ mode: 'armed' });
   });
 
-  it('refuses a node whose every port is cabled, and says which', () => {
-    const step = clickNode({ mode: 'armed' }, FULL);
-    expect(step.connect).toBeUndefined();
-    expect(step.refused).toContain('FULL has no free interface');
-    expect(step.refused).toContain('1 of its ports');
+  it('refuses a node whose every port is cabled, and says how many that are', () => {
+    const one = clickNode({ mode: 'armed' }, node('PC1', 'host'), ports([], 1, null));
+    expect(one.connect).toBeUndefined();
+    expect(one.refused).toContain('PC1 has no free port: its one port is cabled');
     // The first end is not lost because of a click on a full node.
-    expect(step.tool).toEqual({ mode: 'armed' });
+    expect(one.tool).toEqual({ mode: 'armed' });
+    expect(clickNode({ mode: 'armed' }, R1, ports([], 4)).refused).toContain('all 4 of its ports');
+  });
+
+  it('does not take an interface for a port: a node with VLAN interfaces only has none', () => {
+    const subject = node('RADIO');
+    subject.interfaces = [
+      {
+        name: 'Vlan10',
+        short: 'Vl10',
+        link: null,
+        admin_up: true,
+        oper_up: true,
+        light: 'off',
+        ip: '10.0.10.1/24',
+        mode: 'routed',
+        description: '',
+      },
+    ];
+    expect(clickNode({ mode: 'armed' }, subject, ports([], 0)).refused).toBe(
+      'RADIO has no port a cable can be put into.',
+    );
   });
 
   it('refuses a cable from a node to itself', () => {
-    const step = clickNode({ mode: 'from', node: 'R1' }, R1);
+    const step = clickNode({ mode: 'from', node: 'R1' }, R1, ROOM);
     expect(step.refused).toBe('A cable needs two different nodes.');
     expect(step.connect).toBeUndefined();
     expect(step.tool).toEqual({ mode: 'from', node: 'R1' });
@@ -83,33 +101,36 @@ describe('the cable tool', () => {
 
 describe('the port a cable would take', () => {
   it('is the first free one', () => {
-    const subject = node('R1', [port('GigabitEthernet0/0', 2), port('GigabitEthernet0/1')]);
-    expect(defaultInterface(subject, 'auto')).toBe('GigabitEthernet0/1');
+    expect(defaultInterface(ROOM, 'auto')).toBe('GigabitEthernet0/0');
   });
 
   it('prefers a Gigabit port for fibre, as the backend does', () => {
-    const subject = node('SW1', [port('FastEthernet0/1'), port('GigabitEthernet0/1')]);
+    const subject = ports(['FastEthernet0/1', 'GigabitEthernet0/1']);
     expect(defaultInterface(subject, 'fiber')).toBe('GigabitEthernet0/1');
     expect(defaultInterface(subject, 'copper')).toBe('FastEthernet0/1');
   });
 
-  it('is the console pseudo-port for a console cable, by the kind of command line', () => {
-    expect(defaultInterface(R1, 'console')).toBe('Console');
-    expect(defaultInterface(node('PC1', [port('Ethernet0')], 'host'), 'console')).toBe('RS232');
-    expect(defaultInterface(node('AP1', [port('GigabitEthernet0')], 'none'), 'console')).toBeNull();
+  it('is the console port for a console cable, and only while nothing is in it', () => {
+    expect(defaultInterface(ports([], 1, 'RS232'), 'console')).toBe('RS232');
+    expect(defaultInterface(ports(['GigabitEthernet0'], 1, null), 'console')).toBeNull();
+    expect(portChoices(ROOM, 'console')).toEqual(['Console']);
   });
 
   it('is nothing when every port is taken', () => {
-    expect(defaultInterface(FULL, 'auto')).toBeNull();
+    expect(defaultInterface(ports([], 1), 'auto')).toBeNull();
   });
 });
 
 describe('consoleRefusal', () => {
   it('explains that a node without a command line has no console port', () => {
-    expect(consoleRefusal(node('AP1', [port('GigabitEthernet0')], 'none'))).toContain('no console port');
+    expect(consoleRefusal(node('AP1', 'none'), ports([], 1, null))).toContain('no console port');
   });
 
-  it('has nothing to say about a node that has one', () => {
-    expect(consoleRefusal(R1)).toBeNull();
+  it('says when the console port has a cable in it', () => {
+    expect(consoleRefusal(R1, ports([], 1, null))).toBe('The console port of R1 has a cable in it.');
+  });
+
+  it('has nothing to say about a node that has a free one', () => {
+    expect(consoleRefusal(R1, ROOM)).toBeNull();
   });
 });

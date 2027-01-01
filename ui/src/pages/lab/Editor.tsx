@@ -3,14 +3,13 @@
  *
  * Every piece of state on this screen that a person could care about lives in
  * the backend. The canvas is `labs.get`, refreshed by `labs.changed`; the
- * link lights are `labs.tick`; the open consoles are `terminal.list`. Close
+ * clock and the link lights are `labs.tick`; the open consoles are `terminal.list`. Close
  * the window and open it again and the screen comes back as the simulator
  * has it, not as this browser last remembered it — the only thing kept here
  * is which pane is how wide.
  */
 
 import {
-  CircleStop,
   FlaskConical,
   Pause,
   Play,
@@ -19,8 +18,8 @@ import {
   Terminal as TerminalIcon,
   Trash,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useEvent, useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   LabView,
@@ -51,14 +50,26 @@ import { rpc } from '@/api/client';
 import { RpcError } from '@/api/errors';
 import { Canvas, type Selection } from './Canvas';
 import { CableDialog } from './CableDialog';
+import { CompareDrawer } from './CompareDrawer';
 import { ConsoleDock, useLabConsoles } from './ConsoleDock';
 import { Inspector } from './Inspector';
 import { Palette } from './Palette';
 import { Reachability } from './Reachability';
+import { notStarted, RunState, secondOfDoubleClick } from './RunState';
 import { TablesDrawer } from './TablesDrawer';
 import { CABLE_OFF, cableHint, cancelEnd, clickNode, type CableTool } from './cabling';
 import styles from './Editor.module.css';
-import { NODE_W, freeSpot, simClock, type LinkLights, type Point } from './model';
+import {
+  NODE_W,
+  clockNow,
+  freeSpot,
+  portsOf,
+  simClock,
+  type ClockTick,
+  type LinkLights,
+  type Point,
+} from './model';
+import { deletionWords } from './words';
 
 const SPEEDS = [
   { value: '0', label: 'Paused' },
@@ -78,11 +89,13 @@ export default function LabEditor({ id }: { id: string }) {
   const [selection, setSelection] = useState<Selection>(null);
   const [cable, setCable] = useState<CableTool>(CABLE_OFF);
   const [lights, setLights] = useState<LinkLights>(new Map());
+  const [tick, setTick] = useState<ClockTick | null>(null);
   const [renaming, setRenaming] = useState<NodeView | null>(null);
   const [newName, setNewName] = useState('');
   const [cabling, setCabling] = useState<NodeView | null>(null);
   const [cableError, setCableError] = useState<string | null>(null);
   const [tablesFor, setTablesFor] = useState<string | null>(null);
+  const [comparing, setComparing] = useState<string | null>(null);
   const [reachability, setReachability] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
   const [dockHeight, setDockHeight] = useState(readDockHeight);
@@ -92,22 +105,25 @@ export default function LabEditor({ id }: { id: string }) {
 
   const consoles = useLabConsoles(lab.data);
 
-  // Link lights and rates: four times a second at most, and only while
-  // something changed. They are laid over the snapshot, never stored in it.
+  // The clock, about once a second, and with it the link lights and rates
+  // when one of them changed. They are laid over the snapshot, never stored
+  // in it.
   useEvent<LabsTickEvent>('labs.tick', (payload) => {
     if (payload.lab_id !== id) return;
-    setLights(new Map(payload.links.map((link) => [link.id, link])));
+    setTick({ simTime: payload.sim_time, at: Date.now() });
+    if (payload.links) setLights(new Map(payload.links.map((link) => [link.id, link])));
   });
   // A stopped lab has no lights at all; a restarted one has new ones.
   useEvent<LabsChangedEvent>('labs.changed', (payload) => {
     if (payload.lab_id === id && (payload.reason === 'stopped' || payload.reason === 'started')) {
       setLights(new Map());
+      setTick(null);
     }
   });
 
   const start = useRpcMutation<LabView, { id: string }>('labs.start', {
     invalidates: ['labs.'],
-    errorToast: 'The lab did not start',
+    errorToast: notStarted,
   });
   const stop = useRpcMutation<unknown, { id: string }>('labs.stop', {
     invalidates: ['labs.'],
@@ -148,6 +164,7 @@ export default function LabEditor({ id }: { id: string }) {
 
   const data = lab.data;
   const running = data?.running ?? false;
+  const starting = data?.starting ?? false;
   const nodeCount = data?.snapshot.nodes.length ?? 0;
   const busy =
     addNode.isPending ||
@@ -179,6 +196,29 @@ export default function LabEditor({ id }: { id: string }) {
     if (docked !== wasDocked.current) viewportRef.current?.fit();
     wasDocked.current = docked;
   }, [docked]);
+
+  // A link into the lab can name what to look at: `?console=AS1` opens that
+  // node's console, `?cable=4` selects that cable. It is done once, when the
+  // lab has arrived, and then forgotten, or going back would do it again.
+  const [query, setQuery] = useSearchParams();
+  const followed = useEffectEvent(() => {
+    if (!data) return;
+    const wanted = query.get('console');
+    const link = query.get('cable');
+    if (wanted === null && link === null) return;
+    const node = data.snapshot.nodes.find((candidate) => candidate.name === wanted);
+    if (node) {
+      setSelection({ kind: 'node', name: node.name });
+      consoles.open(node);
+    } else if (link !== null && data.snapshot.links.some((item) => String(item.id) === link)) {
+      setSelection({ kind: 'link', id: Number(link) });
+    }
+    setQuery({}, { replace: true });
+  });
+  const arrived = data !== undefined && !consoles.reading;
+  useEffect(() => {
+    if (arrived) followed();
+  }, [arrived, query]);
 
   // Esc puts the cable tool away before anything else gets the key.
   useEffect(() => {
@@ -258,7 +298,8 @@ export default function LabEditor({ id }: { id: string }) {
   };
 
   const onCableClick = (node: NodeView) => {
-    const step = clickNode(cable, node);
+    if (!data) return;
+    const step = clickNode(cable, node, portsOf(data, node.name));
     setCable(step.tool);
     if (step.refused) toast.error(step.refused);
     if (step.connect) connect({ a: { node: step.connect.a }, b: { node: step.connect.b } });
@@ -277,7 +318,11 @@ export default function LabEditor({ id }: { id: string }) {
   const deleteNode = async (node: NodeView) => {
     const ok = await confirm({
       title: `Delete ${node.name}?`,
-      description: `${node.name} and every cable to it are removed from this lab, and its simulated device leaves the inventory with everything collected from it.`,
+      description: `${node.name} and every cable to it are removed from this lab${
+        data.devices[node.name]
+          ? ', and its device leaves the inventory with everything collected from it'
+          : ''
+      }.`,
       confirmLabel: 'Delete',
       tone: 'danger',
     });
@@ -289,7 +334,7 @@ export default function LabEditor({ id }: { id: string }) {
   const deleteLab = async () => {
     const ok = await confirm({
       title: `Delete ${data.name}?`,
-      description: `The lab, its ${data.snapshot.nodes.length} simulated devices and everything collected from them are removed. This cannot be undone.`,
+      description: deletionWords({ nodes: nodeCount, devices: Object.keys(data.devices).length }),
       confirmLabel: 'Delete the lab',
       tone: 'danger',
       confirmText: data.name,
@@ -321,12 +366,10 @@ export default function LabEditor({ id }: { id: string }) {
       <Toolbar className={styles.toolbar}>
         <span className={styles.name}>{data.name}</span>
         <LabPill />
-        <StatusPill tone={running ? 'ok' : 'idle'} icon={running ? Play : CircleStop}>
-          {running ? 'Running' : 'Stopped'}
-        </StatusPill>
+        <RunState running={running} starting={starting || start.isPending} />
         {running && (
-          <span className={styles.clock} title="Simulated time since this lab was created">
-            {simClock(data.sim_time)}
+          <span className={styles.clock} title="Simulated time since this lab was started">
+            {simClock(clockNow(data, lab.dataUpdatedAt, tick))}
           </span>
         )}
         {data.unsaved_nodes.length > 0 && (
@@ -375,8 +418,15 @@ export default function LabEditor({ id }: { id: string }) {
           aria-label={`Delete the lab ${data.name}`}
           onClick={() => void deleteLab()}
         />
-        {running ? (
-          <Button size="sm" icon={Pause} loading={stop.isPending} onClick={() => void stopLab()}>
+        {running || starting ? (
+          <Button
+            size="sm"
+            icon={Pause}
+            loading={stop.isPending}
+            onClick={(event) => {
+              if (!secondOfDoubleClick(event)) void stopLab();
+            }}
+          >
             Stop
           </Button>
         ) : (
@@ -456,6 +506,7 @@ export default function LabEditor({ id }: { id: string }) {
           <div className={styles.inspector}>
             <Inspector
               lab={data}
+              models={catalog.data}
               lights={lights}
               selection={selection}
               busy={busy}
@@ -470,6 +521,7 @@ export default function LabEditor({ id }: { id: string }) {
               }}
               onDelete={(node) => void deleteNode(node)}
               onTables={(node) => setTablesFor(node.name)}
+              onCompare={(node) => setComparing(node.name)}
               onCableFrom={(node) => {
                 setCableError(null);
                 setCabling(node);
@@ -510,7 +562,7 @@ export default function LabEditor({ id }: { id: string }) {
         onClose={() => setReachability(false)}
         lab={data}
         onStart={() => start.mutate({ id })}
-        starting={start.isPending}
+        starting={starting || start.isPending}
       />
       <TablesDrawer
         open={tablesFor !== null}
@@ -518,6 +570,12 @@ export default function LabEditor({ id }: { id: string }) {
         labId={id}
         labRunning={running}
         node={tablesFor}
+      />
+      <CompareDrawer
+        open={comparing !== null}
+        onClose={() => setComparing(null)}
+        lab={data}
+        node={comparing}
       />
       <CableDialog
         open={cabling !== null}
@@ -535,7 +593,11 @@ export default function LabEditor({ id }: { id: string }) {
         open={renaming !== null}
         onClose={() => setRenaming(null)}
         title={`Rename ${renaming?.name ?? ''}`}
-        description="The simulated device in the inventory is renamed with it."
+        description={
+          renaming && data.devices[renaming.name]
+            ? 'The simulated device in the inventory is renamed with it.'
+            : undefined
+        }
         footer={
           <>
             <Button onClick={() => setRenaming(null)}>Cancel</Button>

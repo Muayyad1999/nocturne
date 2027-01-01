@@ -1,0 +1,4 @@
+HQ / Building A / Floor 1 / Closet 1A
+HQ / Building A / Floor 2 / Closet 2A
+HQ / Building D / Floor 1
+HQ / Building D / Floor 1 / Room 12

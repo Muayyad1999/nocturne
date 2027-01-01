@@ -18,12 +18,15 @@ import { Input } from '@/design/Input';
 import { TagInput } from '@/design/TagInput';
 import { Textarea } from '@/design/Textarea';
 import styles from './Dialogs.module.css';
+import { SiteField } from './SiteField';
+import type { LabNames } from './tree';
 
 export interface VlanDialogProps {
   open: boolean;
   /** The row being documented or edited; null to create one from scratch. */
   row: VlanRow | null;
   defaultSite: string;
+  labNames: LabNames;
   /** Every block, so a VLAN can be linked to the ones that carry it. */
   prefixes: readonly PrefixRow[];
   saving: boolean;
@@ -36,6 +39,7 @@ export function VlanDialog({
   open,
   row,
   defaultSite,
+  labNames,
   prefixes,
   saving,
   error,
@@ -143,14 +147,12 @@ export function VlanDialog({
         )}
 
         <div className={styles.pair}>
-          <Field label="Site" hint="A lab’s VLANs carry their lab’s namespace.">
-            <Input
-              value={site}
-              onChange={(event) => setSite(event.target.value)}
-              disabled={row !== null}
-              placeholder="HQ"
-            />
-          </Field>
+          <SiteField
+            value={site}
+            onChange={setSite}
+            labNames={labNames}
+            fixed={row !== null}
+          />
           <Field
             label="Blocks"
             hint="The blocks this VLAN carries, by CIDR."
