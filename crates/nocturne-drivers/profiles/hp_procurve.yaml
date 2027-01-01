@@ -188,6 +188,8 @@ policy:
     - '^terminal\s+(?:length|width)\s+\d+$'
     # The files of the switch, which take no name here.
     - '^dir$'
+    # Another way to say `show running-config` ("Basic Operation Guide").
+    - '^wr(?:ite)?\s+t(?:erm(?:inal)?)?$'
     # Ending the session. `end`, which leaves configuration mode, is a mode
     # change and is not here.
     - '^(?:exit|logout|quit)$'

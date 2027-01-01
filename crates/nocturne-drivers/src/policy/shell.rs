@@ -129,11 +129,26 @@ impl Shell {
                 "`{written}`: `{name}` stands after a `|` in a read; at the start of a line it \
                  waits for the keyboard"
             ))),
-            // What it has too much is a file, as a rule.
-            (false, false) => Err(change(format!(
-                "`{written}`: what `{name}` is given here is not on this platform's list; a read \
-                 names a file that is known to hold no keys or passwords"
-            ))),
+            (false, false) => {
+                // What it has too much is a file, as a rule, and then the
+                // reason is that file and nothing about the program.
+                let file = given.split(' ').find(|word| {
+                    word.contains('/')
+                        && !word.starts_with('-')
+                        && rules.read(word, &[format!("cat {word}")]).is_err()
+                });
+                Err(change(match file {
+                    Some(file) => format!(
+                        "`{written}`: `{}` is not on this platform's list of files that are known \
+                         to hold no keys or passwords",
+                        shown(file)
+                    ),
+                    None => format!(
+                        "`{written}`: what `{name}` is given here is not on this platform's list; \
+                         a read names a file that is known to hold no keys or passwords"
+                    ),
+                }))
+            }
         }
     }
 
