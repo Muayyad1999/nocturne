@@ -450,6 +450,10 @@ fn there_and_back(a: &str, b: &str) -> Result<(), String> {
             marked(&there, refusal.index)
         ));
     }
+    // Nor does the plan warn of a line on the way that the router takes.
+    if let Some(why) = hier::qos_over_on_the_way(a, &there) {
+        return Err(format!("there: {why}\n{}", marked(&there, there.len())));
+    }
     let mut predicted = ConfigTree::parse(a, Syntax::Ios);
     predicted.apply(&there, Syntax::Ios);
     let back = hier::remediate(&predicted.render(), a, Syntax::Ios).commands;

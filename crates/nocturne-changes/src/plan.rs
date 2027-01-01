@@ -504,8 +504,8 @@ pub async fn plan_on(
     // The device refuses to remove a class map or policy map in use, to name
     // one that is not there yet, to attach a second policy in one direction,
     // to let a policy reserve more than 99 percent and to give its classes
-    // bandwidth in two units, and few of those refusals are worded so that the
-    // driver sees them: sent, such a change would be half taken — the lines
+    // bandwidth in two units, and not all of those refusals are worded so that
+    // the driver sees them: sent, such a change would be half taken — the lines
     // before the refused one stay — and caught only by its verification. So it
     // is refused here, before anything is sent, with the reason and the way
     // past it.
@@ -549,6 +549,14 @@ pub async fn plan_on(
     {
         warnings.push(format!(
             "By the rates the configuration gives, {short}: `{}` may refuse that line, and the change is then rolled back. Raise the rate, or ask for less.",
+            device.name
+        ));
+    }
+    // The same of a share that fits at the end and not on the way there, where
+    // no order of the lines was found that avoids it.
+    if line_by_line && let Some(why) = hier::qos_over_on_the_way(&running, &commands) {
+        warnings.push(format!(
+            "On the way, {why}, and no order of these lines avoids that: `{}` may refuse that line, and the change is then rolled back. Give each class its share once, or make this two changes, the one that lowers a share first.",
             device.name
         ));
     }

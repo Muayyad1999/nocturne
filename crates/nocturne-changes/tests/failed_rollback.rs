@@ -686,6 +686,58 @@ async fn a_share_in_kbit_s_that_does_not_fit_is_said_in_the_plan_and_undone_when
     pretty_assertions::assert_eq!(canonical(&r.running("R1")), canonical(&before));
 }
 
+/// A class is given a share twice, up and then down again, and what it has in
+/// between does not fit beside the others. There is no order of these lines
+/// to send instead, and the end fits: the plan says what will happen on the
+/// way, and the router, which refuses the first of the two, is put back.
+#[tokio::test]
+async fn a_share_given_twice_that_does_not_fit_in_between_is_said_in_the_plan() {
+    let r = in_service(&[("R1", "router")]).await;
+    let app = r.app();
+    r.by_hand(
+        "R1",
+        &texts(&[
+            "class-map match-any BULK",
+            " match dscp cs1",
+            "class-map match-any VIDEO",
+            " match dscp af41",
+            "policy-map P",
+            " class BULK",
+            "  bandwidth 5000",
+            " class VIDEO",
+            "  bandwidth 4000",
+            "interface GigabitEthernet0/1",
+            " bandwidth 10000",
+            " service-policy output P",
+        ]),
+    );
+    let before = r.running("R1");
+    let typed = |first: u32| {
+        lines(&texts(&[
+            "policy-map P",
+            " class BULK",
+            &format!("  bandwidth {first}"),
+            "  bandwidth 5500",
+        ]))
+    };
+    let options = json!({"guard_minutes": 5});
+    let fits = planned(app, &r.id("R1"), typed(5_800), options.clone()).await;
+    let warnings = plan(&fits)["warnings"].to_string();
+    assert!(!warnings.contains("On the way"), "{warnings}");
+
+    let change = planned(app, &r.id("R1"), typed(9_000), options).await;
+    let warnings = plan(&change)["warnings"].to_string();
+    for says in [
+        "On the way, after `bandwidth 9000` `policy-map P / class VIDEO / bandwidth 4000` needs 4000 kbit/s where `interface GigabitEthernet0/1 / bandwidth 10000` leaves 900",
+        "no order of these lines avoids that: `R1` may refuse that line",
+    ] {
+        assert!(warnings.contains(says), "`{says}` is not in: {warnings}");
+    }
+    let change = apply(app, &change).await;
+    assert_eq!(target_state(&change), "rolled_back", "{}", story(&change));
+    pretty_assertions::assert_eq!(canonical(&r.running("R1")), canonical(&before));
+}
+
 /// A shaper put on a class that stays is taken off again by its whole line.
 /// The way back used to say `no shape average`, which the router refuses
 /// without the rate, so every change that added a shaper, undone, stopped

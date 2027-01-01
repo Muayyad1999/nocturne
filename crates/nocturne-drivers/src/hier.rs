@@ -2376,6 +2376,19 @@ pub fn qos_room_first(running: &str, commands: &[String]) -> Option<RoomFirst> {
     None
 }
 
+/// What the first of `commands` does after which a policy asks for more than
+/// there is, or perhaps more, although the change does not end there: a clause
+/// that starts with "after". A percentage is refused (`qos_refusal`); this is
+/// for the shares in kbit/s, which are the device's to judge, once no better
+/// order was found ([`qos_room_first`]): a class that is given a share twice,
+/// up and then down, has none.
+pub fn qos_over_on_the_way(running: &str, commands: &[String]) -> Option<String> {
+    let start = ConfigTree::parse(running, Syntax::Ios);
+    let mut end = start.clone();
+    end.apply(commands, Syntax::Ios);
+    goes_over_on_the_way(&start, &end, commands, true)
+}
+
 /// What a policy reserves, in percent and in kbit/s: the two cannot be added
 /// up without the rate they are carved from.
 fn reserved(tree: &ConfigTree, policy: &str) -> (u64, u64) {
@@ -3438,13 +3451,11 @@ impl ConfigTree {
 /// more than 99 percent, or a class's bandwidth in another unit than the
 /// others'.
 ///
-/// Few of those refusals are worded so that the IOS device type's error
+/// Not all of those refusals are worded so that the IOS device type's error
 /// patterns see them: the simulator's of the first and the third are not, and
-/// of the shares, IOS 12.4 is reported on Cisco's community forum to say `Sum
-/// total of class bandwidths exceeds 99 percent`, without the `%` they are
-/// known by. Sent, such a change would be half taken and only caught by its
-/// verification. So each is refused before anything is sent, with the way
-/// past it.
+/// how every release words the others is not known. Sent, such a change would
+/// be half taken and perhaps only caught by its verification. So each is
+/// refused before anything is sent, with the way past it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QosRefusal {
     /// Index into the commands of the line the device would refuse.
@@ -6101,6 +6112,24 @@ interface GigabitEthernet0/1
                 "`policy-map P / class A / bandwidth 9000` needs 9000 kbit/s where `policy-map PARENT / class class-default / shape average 8000000` leaves 7920"
             )
         );
+        // One policy in two places has to fit in the smaller one, whichever
+        // comes first: on two ports, and inside two shapers.
+        for (first, second) in [(20_000, 10_000), (10_000, 20_000)] {
+            let ports = format!(
+                "{}interface GigabitEthernet0/2\n bandwidth {second}\n service-policy output P\n",
+                policy_of(&shares, &format!(" bandwidth {first}\n"))
+            );
+            let said = short(&ports).expect("one of them has no room");
+            assert!(said.contains("bandwidth 10000` leaves 4900"), "{said}");
+            let shapers = format!(
+                "policy-map P\n class A\n  bandwidth 12000\npolicy-map PARENT\n class A\n  shape average {first}000\n  service-policy P\n class B\n  shape average {second}000\n  service-policy P\ninterface GigabitEthernet0/1\n service-policy output PARENT\n"
+            );
+            let said = short(&shapers).expect("one of them has no room");
+            assert!(
+                said.contains("shape average 10000000` leaves 9900"),
+                "{said}"
+            );
+        }
         // Arriving traffic is not queued.
         assert_eq!(
             short(&policy_of(&shares, " bandwidth 10000\n").replace("output P", "input P")),
@@ -6243,14 +6272,14 @@ interface GigabitEthernet0/1
         let typed = [
             "policy-map P",
             "class A",
-            &format!("bandwidth percent {most}"),
-            "class B",
             "bandwidth percent 2",
+            "class B",
+            &format!("bandwidth percent {most}"),
         ]
         .map(str::to_string);
         let defined = "class-map match-any A\nclass-map match-any B\n";
         let refusal = qos_refusal(defined, &typed).expect("more than there is");
-        assert_eq!(refusal.index, 2);
+        assert_eq!(refusal.index, 4);
     }
 
     #[test]
