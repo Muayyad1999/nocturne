@@ -10,7 +10,7 @@ use crate::rules::{Code, Problem, looks_like_a_secret};
 use super::around::{Around, Near};
 use super::columns::Columns;
 use super::grid::{Grid, Line, MAX_COLUMNS, Separator, without_bullet};
-use super::layout::{Layout, Section, Skip, is_a_place};
+use super::layout::{Layout, Section, Skip, could_be_a_heading, is_a_place};
 use super::outline::{self, entries};
 use super::reader::{Item, Reader, Work, names_in, plain_row, shown};
 use super::role::{About, Plain};
@@ -54,6 +54,15 @@ fn read_all(
     };
     if grid.lines.is_empty() {
         return Err("There is nothing in this text.".into());
+    }
+    if choices.about.is_none() && choices.header.is_none() && has_a_field_a_line(&grid) {
+        return Err(
+            "This text has one thing in several lines, a field in each: Switch: SW-1, and below \
+             it Building: B. That cannot be read yet. Write one line for each thing and its fields \
+             beside each other, with their names above them: Switch, Building, and below that \
+             SW-1, B."
+                .into(),
+        );
     }
     let corrected = correct(&mut grid, choices);
     let mut layout = if by_lines {
@@ -200,6 +209,32 @@ fn read_all(
     };
     reading.count();
     Ok((reading, grid, layout))
+}
+
+/// `Switch: SW-1`, `Building: B`, `Ports: 8`, and then the next switch: the
+/// words that stand over columns elsewhere stand in front of the lines. Read
+/// as a table it would make a building called "Ports".
+fn has_a_field_a_line(grid: &Grid) -> bool {
+    if grid.columns != 2 || grid.lines.len() < 3 {
+        return false;
+    }
+    let mut fields: HashMap<String, u32> = HashMap::new();
+    for line in &grid.lines {
+        let (Some(field), value) = (line.cell(0), line.cell(1)) else {
+            return false;
+        };
+        // "Switch 1" is which, and not what.
+        let is_field = !field.contains(char::is_numeric)
+            && could_be_a_heading(field)
+            && super::lexicon::senses(field).sure;
+        let is_value = value
+            .is_none_or(|value| !could_be_a_heading(value) || !super::lexicon::senses(value).sure);
+        if !is_field || !is_value {
+            return false;
+        }
+        *fields.entry(crate::ident::fold(field).key).or_default() += 1;
+    }
+    fields.len() >= 2
 }
 
 /// Whether its lines are places that stand in one another.
@@ -421,10 +456,8 @@ fn sections_in_lines(grid: &Grid, layout: &mut Layout, near: &Near<'_>, is_said:
         if is_place || open.len() != before {
             let path: Vec<&str> = open.iter().map(|(_, text)| text.as_str()).collect();
             section = (!path.is_empty()).then(|| {
-                layout.sections.push(Section {
-                    n: grid.lines[*line].n,
-                    text: path.join(" / "),
-                });
+                let n = grid.lines[*line].n;
+                layout.sections.push(Section::of(n, &path.join(" / ")));
                 layout.sections.len() - 1
             });
         }

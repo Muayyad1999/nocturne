@@ -12,7 +12,7 @@ use super::asks::{ABOVE, Asks, NEW, NONE};
 use super::cell::{DayOrder, Says, one_line, order_of_days, says};
 use super::columns::Columns;
 use super::grid::Grid;
-use super::layout::{Layout, Skip};
+use super::layout::{Layout, Section, Skip};
 use super::line::{self, Part};
 use super::others::Written;
 use super::places::{Book, Got, Hint, Spot};
@@ -513,23 +513,43 @@ impl<'a> Reader<'a> {
             if known(value) {
                 return false;
             }
-            let Some((name, parts)) = line::sentence(value, is_a_place, known) else {
+            let (name, said) = line::sentence(value, is_a_place, known)
+                .unwrap_or_else(|| (value.to_owned(), Vec::new()));
+            let (name, mut parts) = line::without_addresses(&name);
+            parts.extend(said);
+            if parts.is_empty() || name.is_empty() && parts.len() == 1 {
+                // Only a name. A column of nothing but addresses is no column
+                // of names, so one alone is left as it is.
                 return false;
-            };
-            work.items.push(Item {
-                cell: at,
-                column,
-                role: Plain::Name.into(),
-                text: name.clone(),
-            });
-            work.cells[at].means = Some(name);
+            }
+            if !name.is_empty() {
+                work.items.push(Item {
+                    cell: at,
+                    column,
+                    role: Plain::Name.into(),
+                    text: name.clone(),
+                });
+                work.cells[at].means = Some(name);
+            }
             for part in parts {
                 let cell = work.cells.len();
                 work.cells.push(ReadCell {
                     column,
                     ..ReadCell::default()
                 });
+                let unheard = match &part {
+                    Part::Address(text) | Part::Mac(text) => {
+                        let text = super::things::without_length(text).to_owned();
+                        (!known(&text)).then_some(text)
+                    }
+                    _ => None,
+                };
                 part_of(work, cell, column, part);
+                if let Some(text) = unheard {
+                    work.cells[cell].means = Some(format!(
+                        "{text}, by which nothing is found: it is not written"
+                    ));
+                }
             }
             return true;
         }
@@ -560,7 +580,13 @@ impl<'a> Reader<'a> {
         let mut at = self.within.clone();
         let mut said = false;
         if let Some(section) = work.section {
-            let text = self.layout.sections[section].text.clone();
+            let Section { n, text, secret } = self.layout.sections[section].clone();
+            if let Some(what) = secret {
+                return Got::Not(format!(
+                    "Row {n} says where this is, and reads like {what} as well. Write only the \
+                     name of the place there."
+                ));
+            }
             let (got, asked) =
                 self.book
                     .way(&mut self.asks, work.n, at.as_ref(), &text, Hint::default());
@@ -955,6 +981,8 @@ fn part_of(work: &mut Work, at: usize, column: u32, part: Part) {
         Part::HangsOn(text) => (Plain::HangsOn, text),
         Part::Ports(text) => (Plain::Ports, text),
         Part::Kind(kind) => (Plain::Kind, kind.label().to_owned()),
+        Part::Address(text) => (Plain::Address, text),
+        Part::Mac(text) => (Plain::Mac, text),
     };
     let cell = &mut work.cells[at];
     cell.role = Some(plain.into());

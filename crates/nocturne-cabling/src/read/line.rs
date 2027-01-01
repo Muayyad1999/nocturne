@@ -4,8 +4,9 @@
 use crate::ident::fold;
 use crate::model::{FrameForm, GearKind};
 
-use super::cell::{cable_type, colour, length_mm, number, one_line, sockets, unit};
+use super::cell::{Mac, cable_type, colour, length_mm, macs, number, one_line, sockets, unit};
 use super::lexicon::{kind_by_name, levels, place_name, thing_kind};
+use super::things::without_length;
 
 /// `SW-B2 1-24 to Panel A 1-24 blue 1m`, and longer ways: `SW-B2 7 → Panel A 7
 /// → jack 204-2 → Camera 14`.
@@ -273,6 +274,8 @@ pub(super) enum Part {
     /// "8 ports"
     Ports(String),
     Kind(GearKind),
+    Address(String),
+    Mac(String),
 }
 
 const IN: &[&str] = &[
@@ -336,12 +339,58 @@ pub(super) fn part(text: &str, is_a_place: impl Fn(&str) -> bool) -> Option<Part
 /// `SW-1`, `Camera 12`, or what something is called: no beginning of the name
 /// of a place, as `UPS room 2` is.
 fn is_a_name(text: &str, is_there: impl Fn(&str) -> bool) -> bool {
-    if is_there(text) {
+    if is_there(text) || text.split_whitespace().any(|word| found_by(word).is_some()) {
+        return true;
+    }
+    // `ATTIC-C`: capitals, a dash and which one, as people call their boxes.
+    // `NORTH-WING` says itself that it is a place.
+    let is_called_so = !text.contains(char::is_whitespace)
+        && !text.contains(char::is_lowercase)
+        && text.rsplit_once(['-', '_']).is_some_and(|(what, which)| {
+            what.chars().filter(|ch| ch.is_alphabetic()).count() >= 2
+                && (1..=4).contains(&which.chars().count())
+        });
+    if is_called_so && place_name(text).is_none() {
         return true;
     }
     text.contains(|ch: char| ch.is_ascii_digit() || matches!(ch, '-' | '_'))
         && kind_by_name(text).is_some()
         && place_name(text).is_none()
+}
+
+/// An address or a MAC address as one word: a device is found by it, and it is
+/// no part of a name.
+pub(super) fn found_by(word: &str) -> Option<Part> {
+    if without_length(word).parse::<std::net::IpAddr>().is_ok() {
+        Some(Part::Address(word.to_owned()))
+    } else if !word.bytes().all(|byte| byte.is_ascii_digit()) && matches!(macs(word), Mac::Are(_)) {
+        // Twelve digits in a line are as well the number on a sticker.
+        Some(Part::Mac(word.to_owned()))
+    } else {
+        None
+    }
+}
+
+/// Takes the addresses out of what a line calls a thing: `SW-1 10.0.0.5`.
+pub(super) fn without_addresses(name: &str) -> (String, Vec<Part>) {
+    let mut parts = Vec::new();
+    let rest: Vec<&str> = name
+        .split_whitespace()
+        .filter(|word| {
+            let word = word.trim_matches(['(', ')', '[', ']', ',', ';']);
+            let part = found_by(word);
+            let is_name = part.is_none();
+            parts.extend(part);
+            is_name
+        })
+        .collect();
+    if parts.is_empty() {
+        return (name.to_owned(), parts);
+    }
+    (
+        rest.join(" ").trim_matches([' ', ',', ':', '-']).to_owned(),
+        parts,
+    )
 }
 
 /// A whole sentence about one thing, `ATTIC-B 8 ports in Building C hangs on

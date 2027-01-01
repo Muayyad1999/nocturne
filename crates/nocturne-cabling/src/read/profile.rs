@@ -46,6 +46,7 @@ pub(super) struct Profile {
     /// Three to eight digits and nothing else.
     pub pin: usize,
     pub long: usize,
+    pub one_word: usize,
     /// A letter or a short number: `B`, `204`, `2A`.
     pub bare: usize,
     pub digit: usize,
@@ -158,6 +159,7 @@ impl Profile {
                     .all(|ch| ch.is_ascii_digit() || matches!(ch, '#' | '*')),
         );
         add(&mut self.long, words >= 4);
+        add(&mut self.one_word, words == 1);
         add(&mut self.bare, is_bare(text));
         add(&mut self.digit, text.chars().any(char::is_numeric));
         add(&mut self.thing_and_port, thing_and_port(names, text));
@@ -246,8 +248,19 @@ pub(super) fn is_port(text: &str) -> bool {
     BEGINNINGS.split_whitespace().any(|known| known == begin)
 }
 
-/// How many ports in words, and not only a number.
+/// How many ports in words, and not only a number. `POE-01` is what somebody
+/// calls a switch.
 pub(super) fn says_how_many(text: &str) -> bool {
+    let is_called_so = text.trim_start().starts_with(char::is_alphabetic)
+        && text.split_whitespace().next().is_some_and(|word| {
+            word.contains(['-', '_']) && word.ends_with(char::is_numeric)
+                || word.chars().all(char::is_alphabetic)
+                    && text.split_whitespace().count() > 1
+                    && !text.contains(['+', ',', ':'])
+        });
+    if is_called_so {
+        return false;
+    }
     if text.chars().count() > 60 || cell::sockets(text).is_none() {
         return false;
     }

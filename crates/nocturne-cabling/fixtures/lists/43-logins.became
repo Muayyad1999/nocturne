@@ -1,0 +1,19 @@
+about things | cells parted by semicolon | no headings
+column "-" is name
+column "-" is address (Devices of the inventory are found by it. It is written nowhere: for things that are not in the inventory, make it a field of your own.)
+column "-" is login
+column "-" is leave (It looks like a password. It is never kept as text: put it into the vault, or leave it out.)
+rows: 3 new
+makes 3 x camera
+
+1 new: New camera
+    (held back) 
+  > gear.save kind="camera" tmp="g1" name="CAM-51"
+
+2 new: New camera
+    (held back) 
+  > gear.save kind="camera" tmp="g2" name="CAM-52"
+
+3 new: New camera
+    (held back) 
+  > gear.save kind="camera" tmp="g3" name="CAM-53"

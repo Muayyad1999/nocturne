@@ -82,6 +82,8 @@ fn by_heading(senses: &Senses) -> Option<Guess> {
     // From what leaves no doubt to what leaves some.
     Some(if has(Sense::Running) {
         Nothing("It counts the rows.")
+    } else if has(Sense::HowMany) || has(Sense::Count) && senses.place().is_some() {
+        Nothing("It says how many there are, and not which.")
     } else if has(Sense::Mac) {
         Is(Plain::Mac)
     } else if has(Sense::Ip) {
@@ -344,6 +346,12 @@ impl Columns {
             .map(|(index, column)| match &column.role {
                 Role::Plain(plain) if *plain != Plain::Leave => Some(Guess::Is(*plain)),
                 _ if self.is_settled(index) => None,
+                // *Floors* over names of floors is no count of them.
+                _ if column.senses.has(Sense::HowMany)
+                    && !column.profile.mostly(column.profile.whole, 50) =>
+                {
+                    Some(Guess::Place(PlaceKind::Floor, Part::Whole))
+                }
                 _ => by_heading(&column.senses),
             })
             .collect()
@@ -979,7 +987,9 @@ impl Columns {
         let mut left = Vec::new();
         for index in open {
             let profile = &self.all[index].profile;
-            let plain = if profile.mostly(profile.mac, 60) {
+            let plain = if self.is_who_logs_in(index) {
+                Plain::Login
+            } else if profile.mostly(profile.mac, 60) {
                 Plain::Mac
             } else if profile.mostly(profile.address, 60) {
                 Plain::Address
@@ -1000,6 +1010,31 @@ impl Columns {
             self.give(index, plain, Because::Cells);
         }
         self.names_and_the_rest(left);
+    }
+
+    /// `admin` right before a password: one word in many rows, and nothing
+    /// that is known of a place or a thing.
+    fn is_who_logs_in(&self, index: usize) -> bool {
+        let column = &self.all[index];
+        let profile = &column.profile;
+        let before_a_secret = self
+            .all
+            .get(index + 1)
+            .is_some_and(|next| next.secret.is_some());
+        // The names of the rows stand before it, and are not it.
+        let has_names = self.all[..index].iter().any(|one| {
+            let profile = &one.profile;
+            let is_number = profile.counts_up || profile.mostly(profile.whole, 80);
+            let is_address = profile.mostly(profile.mac, 60) || profile.mostly(profile.address, 60);
+            profile.filled > 0 && !is_number && !is_address
+        });
+        let is_one_for_all = profile.filled > 1 && profile.distinct * 2 <= profile.filled;
+        before_a_secret
+            && (has_names || is_one_for_all)
+            && column.heading.is_none()
+            && profile.place + profile.thing + profile.address + profile.mac + profile.path == 0
+            && !profile.mostly(profile.digit, 50)
+            && profile.mostly(profile.one_word, 90)
     }
 
     /// … and then the names: those of things there are, else the first column

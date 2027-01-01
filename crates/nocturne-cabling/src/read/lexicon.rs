@@ -82,6 +82,8 @@ pub enum Sense {
     Number,
     /// Counts the rows and says nothing.
     Running,
+    /// "Floors": how many a building has, and none of them by name.
+    HowMany,
     /// Known, and of no use here: a mail address, a price.
     Other,
 }
@@ -203,8 +205,7 @@ const AT_THE_END: &[(Sense, &str)] = &[
     ),
     (
         Place(P::Floor),
-        "floor floors flr fl level storey story etage stockwerk stock geschoss geschoß \
-         ebene",
+        "floor flr fl level storey story etage stockwerk stock geschoss geschoß ebene",
     ),
     (
         Place(P::Room),
@@ -352,6 +353,10 @@ const AT_THE_END: &[(Sense, &str)] = &[
          rowid",
     ),
     (
+        HowMany,
+        "floors levels storeys stories etagen stockwerke geschosse",
+    ),
+    (
         Other,
         "email mail price cost preis kosten link url photo foto picture image version \
          firmware ios software os speed duplex geschwindigkeit updated modified changed \
@@ -448,6 +453,7 @@ const AT_THE_BEGINNING: &[(Sense, &str)] = &[
     (Hours, "horaires horaire horario مواعيد"),
     (Phone, "telefono movil هاتف الهاتف جوال تلفون"),
     (Number, "numero num رقم"),
+    (HowMany, "etages niveaux pisos plantas طوابق الطوابق ادوار"),
     (Other, "correo courriel prix precio سعر"),
 ];
 
@@ -996,7 +1002,8 @@ pub fn levels(text: &str) -> Option<Vec<String>> {
 pub fn word_for(kind: PlaceKind, heading: Option<&str>) -> Option<String> {
     let own = heading.and_then(|heading| {
         let name = place_name(heading).filter(|name| name.kind == kind)?;
-        // As the list spells it, where its heading is that word and no more.
+        // As the list spells it, where its heading is that word and no more;
+        // a name begins with a capital all the same.
         let is_word = name.core.is_empty() && heading.trim().chars().all(char::is_alphabetic);
         Some(
             if is_word
@@ -1004,7 +1011,13 @@ pub fn word_for(kind: PlaceKind, heading: Option<&str>) -> Option<String> {
                     .keys()
                     .any(|key| words().places.contains_key(key))
             {
-                heading.trim().to_owned()
+                let mut letters = heading.trim().chars();
+                letters
+                    .next()
+                    .into_iter()
+                    .flat_map(char::to_uppercase)
+                    .chain(letters)
+                    .collect()
             } else {
                 name.word.to_owned()
             },

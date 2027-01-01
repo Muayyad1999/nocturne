@@ -1575,7 +1575,7 @@ fn ports_said(work: &mut Work) -> Option<(Item, String)> {
     Some((item, sockets.to_string()))
 }
 
-fn without_length(address: &str) -> &str {
+pub(super) fn without_length(address: &str) -> &str {
     let address = address.trim();
     address
         .split_once('/')

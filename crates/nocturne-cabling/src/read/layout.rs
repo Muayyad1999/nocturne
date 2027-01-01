@@ -23,7 +23,26 @@ pub(super) struct Header {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Section {
     pub n: u32,
+    /// Nothing where [`Section::secret`] says something.
     pub text: String,
+    /// What the line reads like besides, `Building B PIN 4711`: then it is
+    /// not taken as a name, and the rows below it are not written.
+    pub secret: Option<&'static str>,
+}
+
+impl Section {
+    pub fn of(n: u32, text: &str) -> Section {
+        let secret = looks_like_a_secret(text);
+        Section {
+            n,
+            text: if secret.is_some() {
+                String::new()
+            } else {
+                text.to_owned()
+            },
+            secret,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +172,18 @@ impl Layout {
             })
             .collect();
         let mut section = None;
+        if !has_places.contains(&true)
+            && let Some(above) = self.place_above(lines, names, first)
+        {
+            for (at, skip) in &mut self.skipped {
+                if lines[*at].n == above.n {
+                    *skip = Skip::Section;
+                }
+            }
+            self.titles.pop();
+            self.sections.push(above);
+            section = Some(0);
+        }
         for (i, line) in lines.iter().enumerate().skip(first) {
             if headings
                 .as_ref()
@@ -169,10 +200,8 @@ impl Layout {
             let alone = filled.next().filter(|_| filled.next().is_none());
             if let Some((column, text)) = alone.filter(|_| is_table) {
                 if is_a_place(names, text) && !(column > 0 && has_places[column]) {
-                    self.sections.push(Section {
-                        n: line.n,
-                        text: text.trim_end_matches(':').trim_end().to_owned(),
-                    });
+                    let text = text.trim_end_matches(':').trim_end();
+                    self.sections.push(Section::of(line.n, text));
                     section = Some(self.sections.len() - 1);
                     self.skipped.push((i, Skip::Section));
                     continue;
@@ -186,6 +215,33 @@ impl Layout {
             self.rows.push((i, section));
         }
         self.rows_after_all(grid);
+    }
+
+    /// `Building B` right above the headings is where the rows below them are,
+    /// where no column says it: one table a building, the next with the same
+    /// headings again. `Campus switches` is a title and no name of a place.
+    fn place_above(&self, lines: &[Line], names: &dyn Names, first: usize) -> Option<Section> {
+        let header = self.header.as_ref()?;
+        let line = &lines[first.checked_sub(2)?];
+        let says_where = header.whole.iter().any(|heading| {
+            let senses = lexicon::senses(heading);
+            senses.place().is_some() || senses.has(lexicon::Sense::AnyPlace)
+        });
+        let mut filled = line.filled();
+        let (Some((_, text)), None) = (filled.next(), filled.next()) else {
+            return None;
+        };
+        let text = text.trim_end_matches(':').trim_end();
+        let is_known = fold(text)
+            .keys()
+            .any(|key| names.called(key).iter().any(|it| it.of.is(RefKind::Place)));
+        // `Building B PIN 4711` says where as well, and a person has to part
+        // the two.
+        let says_which = place_name(text).is_some_and(|name| {
+            super::profile::is_bare(&name.core) && is_a_place(names, text)
+                || looks_like_a_secret(text).is_some()
+        });
+        (!says_where && (is_known || says_which)).then(|| Section::of(line.n, text))
     }
 
     /// A building that stands where buildings stand, with no row below it, is
@@ -301,26 +357,33 @@ fn is_total(line: &Line) -> bool {
 }
 
 /// Whether a cell could be the heading of a column at all.
-fn could_be_a_heading(cell: &str) -> bool {
+pub(super) fn could_be_a_heading(cell: &str) -> bool {
     let letters = cell.chars().filter(|ch| ch.is_alphabetic()).count();
-    let digits = cell.chars().filter(char::is_ascii_digit).count();
+    let digits = cell.chars().filter(|ch| ch.is_numeric()).count();
     if letters == 0 && cell != "#" || cell.chars().count() > 60 {
         return false;
     }
     // `IPv4`, `Name 2`, but not `SW-B2` or `10.0.0.1`.
     let is_word_and_number = cell
         .rsplit_once(' ')
-        .is_some_and(|(_, last)| last.chars().all(|ch| ch.is_ascii_digit()));
+        .is_some_and(|(_, last)| last.chars().all(char::is_numeric));
     if digits > 0 && !(digits == 1 && (is_word_and_number || letters >= 3 && !cell.contains('-'))) {
         return false;
     }
     if says(cell) != Says::Something || macs(cell) != Mac::No {
         return false;
     }
-    // `Building B` is a building; `Building name` is a heading.
-    !place_name(cell).is_some_and(|name| {
-        name.core.chars().count() == 1 || name.core.chars().any(|ch| ch.is_ascii_digit())
-    })
+    // `Building B` is a building; `Building name` is a heading. And so is
+    // `SW-CORE Building B` no heading.
+    let is_which = |text: &str| {
+        place_name(text).is_some_and(|name| {
+            name.core.chars().count() == 1 || name.core.chars().any(|ch| ch.is_ascii_digit())
+        })
+    };
+    !cell
+        .char_indices()
+        .filter(|(at, ch)| *at == 0 || ch.is_whitespace())
+        .any(|(at, _)| is_which(cell[at..].trim_start()))
 }
 
 fn find_header(grid: &Grid) -> Option<usize> {
@@ -357,11 +420,24 @@ fn find_header(grid: &Grid) -> Option<usize> {
                 || known >= 1 && known + unlike >= 3
                 || known >= 1 && unlike >= 1 && filled.len() <= 3
         };
-        if is_one && best.is_none_or(|(_, score)| known * 2 + unlike > score) {
+        let is_better = best.is_none_or(|(before, score)| {
+            // The same headings over the next block of rows are no better ones.
+            known * 2 + unlike > score && !are_the_same(&lines[before], line)
+        });
+        if is_one && is_better {
             best = Some((at, known * 2 + unlike));
         }
     }
     best.map(|(at, _)| at)
+}
+
+fn are_the_same(one: &Line, other: &Line) -> bool {
+    one.cells.len() == other.cells.len()
+        && one
+            .cells
+            .iter()
+            .zip(&other.cells)
+            .all(|(one, other)| fold(one).key == fold(other).key)
 }
 
 /// Whether the cells below have digits where this one has none.

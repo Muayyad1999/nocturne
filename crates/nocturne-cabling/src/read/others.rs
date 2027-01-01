@@ -248,17 +248,25 @@ impl Reader<'_> {
         let parent = match closest(entry, above) {
             Some(Above::Is(parent)) => Some(parent.clone()),
             Some(Above::Open | Above::Left) => {
-                // The line above it has a question or a mistake, and nothing
-                // can be made in nothing.
+                // The line above it has a question, and nothing can be made in
+                // nothing.
                 above.push((entry.depth, Above::Open));
                 work.waits = true;
                 work.say.push("Waits for the line above it".into());
                 return;
             }
+            Some(Above::Stopped) => {
+                above.push((entry.depth, Above::Stopped));
+                work.stop(
+                    Code::NotFound,
+                    "The line that it stands in names no place, so nothing says where this is.",
+                );
+                return;
+            }
             None => self.within.clone(),
         };
         let Some(item) = work.items.first().cloned() else {
-            above.push((entry.depth, Above::Open));
+            above.push((entry.depth, Above::Stopped));
             work.stop(Code::NoName, "It names no place.");
             return;
         };
@@ -281,7 +289,12 @@ impl Reader<'_> {
             work.asked(Some(item.cell), ask);
         }
         let spot = self.place_got(work, got);
-        above.push((entry.depth, spot.clone().map_or(Above::Open, Above::Is)));
+        let here = match &spot {
+            Some(spot) => Above::Is(spot.clone()),
+            None if work.waits => Above::Open,
+            None => Above::Stopped,
+        };
+        above.push((entry.depth, here));
         let Some(spot) = spot else { return };
         let of = match &spot {
             Spot::There(of) => Some(of.clone()),
@@ -636,12 +649,15 @@ fn form_label(form: FrameForm) -> &'static str {
         .find(|(own, ..)| *own == form)
         .map_or("something else", |(_, _, label)| label)
 }
+
 /// What became of a line that others stand in.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Above {
     Is(Spot),
-    /// It has a question or a mistake.
+    /// It has a question.
     Open,
+    /// It has a mistake, and no answer here repairs that.
+    Stopped,
     /// Somebody left it out, and what is in it with it: in the line before it
     /// these would be in the wrong place.
     Left,

@@ -205,6 +205,110 @@ fn a_text_that_reads_like_a_secret_goes_nowhere_by_itself() {
     }
 }
 
+/// The line above the rows says where they are, and it is no cell of theirs:
+/// its PIN is as much a secret as one in a column.
+#[test]
+fn a_secret_in_the_line_that_says_where_makes_no_building() {
+    let lists = [
+        list("41"),
+        "Building B PIN 4711\nName;Ports\nSW-31;8\nSW-32;8\n".to_owned(),
+        "Building B PIN 4711:\n  SW-31\n  SW-32\n".to_owned(),
+    ];
+    for text in lists {
+        let reading = read_list(&text, json!({}));
+        assert!(reading.will_make.places.is_empty(), "{text}");
+        assert_eq!(counts(&reading)["stopped"], 2, "{text}");
+        assert!(!everything(&reading).contains("4711"), "{text}");
+        let rows = reading.open();
+        let few = campus();
+        let around = Around {
+            records: &few,
+            fields: &[],
+            uses: &[],
+            remembered: &|_, _| None,
+            begins: &super::lists::begins,
+        };
+        let csv = rest_as_csv(&text, &Choices::default(), &around, &rows).unwrap();
+        assert!(csv.contains("SW-3"), "{csv}");
+        assert!(!csv.contains("4711"), "{csv}");
+    }
+    let tree = read_list(&list("48"), json!({}));
+    assert!(!everything(&tree).contains("4711"));
+    assert!(
+        row(&tree, 3).say.contains("names no place"),
+        "a closet on a floor that was not read waits for no answer: {}",
+        row(&tree, 3).say
+    );
+}
+
+/// `admin` beside every password is who logs in, and no building of that name.
+#[test]
+fn a_user_name_before_a_password_is_no_place() {
+    let reading = read_list(&list("43"), json!({}));
+    assert!(reading.will_make.places.is_empty());
+    assert_eq!(reading.columns[2].role, Plain::Login.into());
+    assert!(!everything(&reading).contains("Hunter2"));
+}
+
+#[test]
+fn every_block_of_a_list_is_read_with_its_own_building() {
+    let reading = read_list(&list("39"), json!({}));
+    assert_eq!(counts(&reading), is(&[("new", 4), ("skipped", 4)]));
+    let told = super::lists::became(&reading);
+    assert_eq!(
+        told.matches("New switch in Building B").count(),
+        2,
+        "{told}"
+    );
+    assert_eq!(
+        told.matches("New switch in Building D").count(),
+        2,
+        "{told}"
+    );
+}
+
+#[test]
+fn an_address_in_a_line_is_not_passed_over() {
+    let reading = read_list(&list("42"), json!({}));
+    let told = super::lists::became(&reading);
+    assert_eq!(row(&reading, 1).say, "Goes to Building A", "found by it");
+    for n in [2, 3, 5] {
+        let cells = &row(&reading, n).cells;
+        assert!(
+            cells.iter().any(|cell| cell
+                .means
+                .as_deref()
+                .is_some_and(|means| means.ends_with("it is not written"))),
+            "{n}: {told}"
+        );
+    }
+    // Four numbers with dots in front of every line are addresses; in a tree
+    // they say how deep it is.
+    let tree = read_list(
+        "1. Gym\n1.1 Floor 1\n1.1.1 Closet 1G\n1.1.1.1 Rack 7\n",
+        json!({}),
+    );
+    assert_eq!(tree.will_make.places.len(), 4);
+}
+
+#[test]
+fn a_thing_told_in_several_lines_is_refused_and_not_made_up() {
+    let few = campus();
+    for text in [
+        "Switch: SW-1\nBuilding: B\nPorts: 8\n\nSwitch: SW-2\nBuilding: C\nPorts: 8\n",
+        "Name: SW-1\nBuilding: B\nNotes: behind the door\n",
+    ] {
+        let why = read_in(&few, text, json!({})).unwrap_err();
+        assert!(why.contains("one line for each thing"), "{why}");
+    }
+    // A switch and its building in every line is a table.
+    let table = read_list(
+        "Switch 1: Building B\nSwitch 2: Building C\nSwitch 3: Building C\n",
+        json!({}),
+    );
+    assert_eq!(counts(&table), is(&[("new", 3)]));
+}
+
 #[test]
 fn a_secret_goes_to_the_vault_or_to_the_logins_when_somebody_says_so() {
     let text = "Camera;User;Password\nCAM-9;admin;hunter2\nCAM-8;admin;\n";

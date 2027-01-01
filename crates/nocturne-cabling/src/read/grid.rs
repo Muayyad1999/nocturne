@@ -100,7 +100,10 @@ impl Grid {
                 MAX_BYTES / (1024 * 1024)
             ));
         }
-        let text = plain_lines(text);
+        let mut text = plain_lines(text);
+        if matches!(wanted, None | Some(Separator::Comma)) && parts_with_arabic_commas(&text) {
+            text = text.replace('،', ",");
+        }
         let (said, text) = said_separator(&text);
         let separator = wanted.or(said).unwrap_or_else(|| guess(text));
         let mut rows = match separator.letter() {
@@ -156,6 +159,20 @@ fn plain_lines(text: &str) -> String {
         .replace(['\u{B}', '\u{C}'], " ")
 }
 
+/// `سويتش 1، مبنى 3`: the comma of an Arabic keyboard, where no other parts
+/// the cells. In a single remark it stays what it is.
+fn parts_with_arabic_commas(text: &str) -> bool {
+    let lines = || {
+        text.lines()
+            .filter(|line| !line.trim().is_empty())
+            .take(300)
+    };
+    let with = lines().filter(|line| line.contains('،')).count();
+    with > 0
+        && with * 100 >= lines().count() * 60
+        && !lines().any(|line| line.contains([',', ';', '\t', '|']))
+}
+
 /// `sep=;` on the first line, as spreadsheets write it. They do not count it
 /// as a row, so neither do we.
 fn said_separator(text: &str) -> (Option<Separator>, &str) {
@@ -209,7 +226,13 @@ fn guess(text: &str) -> Separator {
         Separator::Colon,
         Separator::Dash,
     ] {
-        if share(&|line| first_gap(without_bullet(line.trim()), separator).is_some()) >= 80 {
+        let parts = |line: &str| first_gap(without_bullet(line.trim()), separator).is_some();
+        // A short list with what it is about above it. ` - ` stands in names,
+        // too, and a tree has its building above its floors.
+        let but_the_title = separator != Separator::Dash
+            && matches!(sample.as_slice(), [title, rest @ ..]
+                if rest.len() >= 2 && !parts(title) && rest.iter().all(|line| parts(line)));
+        if share(&parts) >= 80 || but_the_title {
             return separator;
         }
     }
@@ -220,22 +243,38 @@ fn guess(text: &str) -> Separator {
 /// not as in `1,5` or `1,3,7`.
 fn parts_with(line: &str, letter: char) -> bool {
     let mut quoted = false;
-    let mut before = ' ';
-    let mut chars = line.chars().peekable();
-    while let Some(ch) = chars.next() {
+    for (at, ch) in line.char_indices() {
         if ch == '"' {
             quoted = !quoted;
         } else if ch == letter && !quoted {
-            let in_a_number = before.is_ascii_digit()
-                && chars.peek().is_some_and(char::is_ascii_digit)
-                && letter == ',';
+            let (before, behind) = (&line[..at], &line[at + ch.len_utf8()..]);
+            let in_a_number = letter == ','
+                && behind.starts_with(|ch: char| ch.is_ascii_digit())
+                && ends_in_a_number(before);
             if !in_a_number {
                 return true;
             }
         }
-        before = ch;
     }
     false
+}
+
+/// Whether the last word of a text is a number that a comma can go on with:
+/// the `1` of `1,5`, the `1-4` of `1-4,7`, the `Gi1/0/1` of `Gi1/0/1,3`. Not
+/// the name in `SW-1,204`, nor the address in `10.0.0.5,24`.
+fn ends_in_a_number(text: &str) -> bool {
+    let word = text
+        .rsplit([' ', '\t', ',', ';', '"'])
+        .next()
+        .unwrap_or_default();
+    let number = word.trim_start_matches(|ch: char| ch.is_ascii_alphabetic());
+    let is_port = number.len() == word.len() || number.contains('/');
+    is_port
+        && number.ends_with(|ch: char| ch.is_ascii_digit())
+        && number.matches('.').count() < 2
+        && number
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || matches!(ch, '/' | '-' | '.'))
 }
 
 /// Where the first gap of a line is, and how long.
@@ -526,6 +565,27 @@ mod tests {
             cut("Panel A 1,3,7\nPanel B 1,5").0,
             Separator::Line,
             "a comma in a number parts nothing"
+        );
+        assert_eq!(
+            cut("SW-1,204\nSW-2,205").1,
+            ["1: SW-1 | 204", "2: SW-2 | 205"],
+            "the number of a name ends before the comma"
+        );
+        assert_eq!(cut("10.0.0.5,24\n10.0.0.6,24").0, Separator::Comma);
+        assert_eq!(
+            cut("Gi1/0/1,3 uplinks\nGi1/0/5,7 uplinks").0,
+            Separator::Line
+        );
+        assert_eq!(
+            cut("Attic\nSW-1 = B\nSW-2 = C").1,
+            ["1: Attic", "2: SW-1 | B", "3: SW-2 | C"],
+            "a title over a short list"
+        );
+        assert_eq!(cut("سويتش ١، مبنى ٣\nسويتش ٢، مبنى ٤").0, Separator::Comma);
+        assert_eq!(
+            cut("SW-1;أ، ب\nSW-2;ج").1[0],
+            "1: SW-1 | أ، ب",
+            "an Arabic comma in a cell is text"
         );
         assert_eq!(
             cut("00:11:22:33:44:55\n10:11:22:33:44:66").0,

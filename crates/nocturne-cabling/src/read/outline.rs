@@ -1,5 +1,7 @@
 //! Lines that stand further from the edge the deeper they are.
 
+use std::net::Ipv4Addr;
+
 use crate::ident::{Names, RefKind, fold, split_path};
 use crate::model::PlaceKind;
 
@@ -59,8 +61,15 @@ pub(super) fn entries<'g>(lines: impl Iterator<Item = &'g Line> + Clone) -> Vec<
             .unwrap_or_default()
     };
     // All of them have a number, or the numbers are names.
-    let by_number =
-        lines.clone().count() > 1 && lines.clone().all(|line| numbered(text_of(line)).is_some());
+    // `10.0.2.2 Building A` under `10.0.2.1 Building A` is no such number: a
+    // tree has something above its fourth level.
+    let begins_with_an_address = |line: &'g Line| {
+        let first = text_of(line).split_whitespace().next();
+        first.is_some_and(|word| word.parse::<Ipv4Addr>().is_ok())
+    };
+    let by_number = lines.clone().count() > 1
+        && lines.clone().all(|line| numbered(text_of(line)).is_some())
+        && !lines.clone().all(begins_with_an_address);
     lines
         .map(|line| {
             let text = text_of(line);
