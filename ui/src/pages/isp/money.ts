@@ -12,7 +12,7 @@
  *   `minor` as a string, using the `digits` the backend sent with it. A
  *   float never enters the arithmetic, so there is nothing to round.
  * * **An amount somebody types never becomes a float either.**
- *   {@link parseAmount} validates the text the way the backend does and
+ *   {@link parseAmount} reads what people write, `50,000` and `٥٠٬٠٠٠`, and
  *   returns whole minor units, worked out by padding the fraction and
  *   concatenating the digits. `25.5` in USD is `2550`, and `1.5` in IQD is a
  *   refusal rather than `1`, because a dinar has no halves. The backend
@@ -49,11 +49,7 @@ import type {
   Totals,
 } from '@/api/types/isp';
 
-/**
- * Groups digits in threes: a narrow space that no line may break at. The thin
- * space of `lib/format` allows a break, and an amount in a sentence that ends
- * its line on `settled 11`, before `667 IQD`, says eleven.
- */
+/** Groups digits in threes, as `lib/format` does: no line breaks inside a figure. */
 const GROUP = '\u202f';
 /** No-break space between a figure and its currency code. */
 const NBSP = ' ';
@@ -167,42 +163,114 @@ export interface Amount {
 
 export type AmountResult = { ok: true; amount: Amount } | { ok: false; error: string };
 
+/** Everything between two thousands that is a blank, ours among them. */
+const BLANKS = /[ \u00a0\u2009\u202f]/g;
+/** What decides the order of a line on screen and is no part of a figure. */
+const DIRECTION = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * The same figure in the characters a computer counts with: the digits of an
+ * Arabic or a Persian keyboard, their comma and their decimal point, and every
+ * kind of blank. What is none of these stays, and is refused further on.
+ */
+export function plainFigure(typed: string): string {
+  return typed
+    .replace(DIRECTION, '')
+    .replace(/[\u0660-\u0669]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[\u06f0-\u06f9]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0))
+    .replace(/\u066b/g, '.')
+    .replace(/[\u066c\u060c]/g, ',')
+    .replace(/[\u2212\u2013]/g, '-')
+    .replace(BLANKS, ' ')
+    .trim();
+}
+
+/** Thousands, set apart the same way from the first to the last: `1,250,000`. */
+const GROUPED = /^[1-9]\d{0,2}(?:([ ,.])\d{3})(?:\1\d{3})*$/;
+
+/** A figure's whole part and its decimals, or why there is no telling. */
+function partsOf(
+  body: string,
+  currency: string,
+  places: number,
+): { whole: string; fraction: string } | { error: string } {
+  const points = body.split('.').length - 1;
+  // Two points cannot both be a decimal point, and where there are no decimals
+  // one cannot be it either: `50.000` dinars is fifty thousand.
+  if ((points > 1 || (points === 1 && places === 0)) && GROUPED.test(body)) {
+    return { whole: body.replaceAll('.', ''), fraction: '' };
+  }
+  if (points > 1) return { error: SEPARATORS };
+  const [front = '', fraction = ''] = body.split('.');
+  if (!/^\d*$/.test(fraction)) return { error: SEPARATORS };
+  if (/^\d*$/.test(front)) return { whole: front, fraction };
+  const digits = front.replace(/[ ,]/g, '');
+  const decimals = /^(\d+),(\d+)$/.exec(front);
+  if (points === 0 && decimals && decimals[2]?.length === 3 && places === 3) {
+    // One dinar of Jordan and a quarter, or twelve hundred and fifty.
+    return {
+      error: `That can be read in two ways. Write ${digits}, or ${decimals[1]}.${decimals[2]}.`,
+    };
+  }
+  if (GROUPED.test(front)) return { whole: digits, fraction };
+  if (points === 0 && decimals && (decimals[2]?.length ?? 0) <= places) {
+    return { error: `${currency} is written with a point: ${decimals[1]}.${decimals[2]}.` };
+  }
+  return { error: SEPARATORS };
+}
+
+const SEPARATORS =
+  'A comma or a space stands only between thousands, like 50,000, and a point before the decimals.';
+
 /**
  * What somebody typed, as whole minor units of `currency` — or why it is not
  * an amount.
  *
- * The rules are the backend's (`money::Money::parse`): digits, at most one
- * decimal point, an optional leading minus, no thousands separator and no
- * currency symbol, and never more decimals than the currency has. They are
- * repeated here so the field can say so while it is being typed in; the
- * backend still checks, and its refusal is shown if the two ever disagree.
+ * People write `50,000`, `50 000` and `٥٠٬٠٠٠`, and copy `50 000 IQD` from
+ * these very pages. All of it is taken, on one condition: a separator counts
+ * as one only where it can be nothing else. `1,5` is refused and not read as
+ * fifteen, and `1,250` in a currency with three decimals is asked about. What
+ * was understood stands beside the field (`AmountField.tsx`), so that a
+ * nought too many is seen before it is in the books.
+ *
+ * What is left is the backend's rule (`money::Money::parse`): digits, at most
+ * one decimal point, an optional leading minus, and never more decimals than
+ * the currency has.
  */
 export function parseAmount(raw: string, currency: string, digits: number): AmountResult {
   const places = Number.isFinite(digits) ? Math.max(0, Math.trunc(digits)) : 0;
-  const text = raw.trim();
+  let text = plainFigure(raw);
+  // As our own pages write it, with the currency behind it.
+  const code = / ?([A-Z]{3})$/i.exec(text);
+  if (code?.[1] && /\d/.test(text)) {
+    if (code[1].toUpperCase() !== currency) {
+      return {
+        ok: false,
+        error: `That says ${code[1].toUpperCase()}, and this is an amount in ${currency}.`,
+      };
+    }
+    text = text.slice(0, code.index);
+  }
   if (text === '') return { ok: false, error: 'Enter an amount.' };
 
   const negative = text.startsWith('-');
-  const body = negative ? text.slice(1) : text;
-  if (!/^\d*\.?\d*$/.test(body)) {
-    return {
-      ok: false,
-      error:
-        'Only digits, one decimal point and a leading minus sign: no spaces, no thousands ' +
-        'separator and no currency symbol.',
-    };
+  const body = negative ? text.slice(1).trim() : text;
+  if (!/^[\d., ]*$/.test(body)) {
+    return { ok: false, error: 'Only a figure: no letters and no sign of a currency.' };
   }
-  const [whole = '', fraction = ''] = body.split('.');
-  if (whole === '' && fraction === '') return { ok: false, error: 'Enter an amount.' };
+  if (body === '' || body === '.') return { ok: false, error: 'Enter an amount.' };
+  const parts = partsOf(body, currency, places);
+  if ('error' in parts) return { ok: false, error: parts.error };
+  const { whole, fraction } = parts;
   if (fraction.length > places) {
     return {
       ok: false,
       error:
         places === 0
           ? `${currency} is written in whole units, without decimals: 1500, not 1.5.`
-          : `${currency} has ${places} decimal place${places === 1 ? '' : 's'}, so ${
+          : `${currency} has ${places} decimal place${places === 1 ? '' : 's'}, and this has ${
               fraction.length
-            } of them cannot be represented without inventing a rounding.`,
+            }. Nothing is rounded here: write the amount that was meant.`,
     };
   }
 
@@ -217,6 +285,17 @@ export function parseAmount(raw: string, currency: string, digits: number): Amou
     ok: true,
     amount: { minor, input: { currency, minor }, text: plainAmount(minor, places) },
   };
+}
+
+/** The currencies with the ones in use first, as they were named, and the rest as they were. */
+export function inUseFirst(
+  currencies: readonly CurrencyRow[],
+  used: readonly string[],
+): CurrencyRow[] {
+  const first = [...new Set(used)].flatMap(
+    (code) => currencies.find((row) => row.code === code) ?? [],
+  );
+  return [...first, ...currencies.filter((row) => !first.includes(row))];
 }
 
 /** How many minor digits a currency has, from `isp.currencies`. */

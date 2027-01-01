@@ -5,44 +5,71 @@
  * only way money ever enters the ledger — and the figures here are what the
  * person taking the money says they took, not a calculation.
  *
- * The part that needs care is a payment in a currency the invoice is not in.
- * There is no rate feed and there never will be, so whoever takes the payment
- * enters the rate they were given, and it is stored **on that payment** and
- * never looked up again: a receipt from March still reconciles in November
- * because the figure is not recomputed. A rate is typed as it was quoted, so
- * much of the second currency for one of the first (`1 USD = 1320 IQD`), and
- * the direction can be swapped: the other way round is 0.00076 dollars to the
- * dinar, which is no amount of dollars at all, and the payment would settle
- * nothing.
+ * One act of paying is one payment, whatever it is for. Somebody brings
+ * 75,000 dinars for three months: that is one receipt with one number, and
+ * beside the form stands which bills it pays and how much of each, before
+ * anything is written ({@link BillSplit}). Where a bill is open the money goes
+ * to bills, the longest due first; that it stands on account instead is a
+ * choice somebody makes here, by ticking none. Opened from one bill, it is for
+ * that one.
  *
- * A payment with no invoice is money on account, kept in the currency it
- * arrived in; a rate on one of those is refused, because there is nothing to
- * convert it towards yet.
+ * What does not have to be typed is there: what the ticked bills come to, in
+ * the currency that is being handed over and at the rate that was typed, so
+ * that nobody needs a calculator to say how many dinars a 25 dollar bill is;
+ * the way the last payment came in; the rate typed earlier today
+ * (`remembered.ts`). Each is only what stands in the field, and what is typed
+ * over it is what is recorded.
+ *
+ * A rate belongs to money that pays a bill in another currency
+ * ({@link RateField}). Money on account is kept in the currency it arrived in;
+ * there is nothing to convert it towards yet.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useId, useState } from 'react';
 import type { InvoiceView, PaymentInput } from '@/api/types/isp';
 import { Button } from '@/design/Button';
 import { Combobox } from '@/design/Combobox';
 import { Dialog } from '@/design/Dialog';
+import { ErrorState } from '@/design/ErrorState';
 import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
-import { Select } from '@/design/Select';
+import { Skeleton } from '@/design/Skeleton';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { formatCount } from '@/lib/format';
 import { AmountField } from './AmountField';
 import { named } from './bidi';
+import { BillSplit } from './BillSplit';
 import { dayStart, dayText, offsetName } from './calendar';
 import { sentences } from './closing';
-import { useCalendar, useCurrencies, useCustomers, useInvoices, useRecordPayment } from './data';
-import { digitsOf, formatMoney, parseAmount, parseRate } from './money';
-import { useOnOpen } from './opening';
+import {
+  useCalendar,
+  useCurrencies,
+  useCustomers,
+  usePaymentPreview,
+  usePaymentTotals,
+  useRecordPayment,
+} from './data';
+import { amountText, digitsOf, formatMoney, parseAmount } from './money';
+import { RateField } from './RateField';
+import {
+  chosenBills,
+  conversionOf,
+  paysText,
+  rateDraft,
+  settlesOf,
+  toggled,
+  type Chosen,
+} from './receipts';
 import { Refused } from './Refused';
+import { lastMethod, rateOfToday, remember } from './remembered';
+import { useSettled } from './settled';
 import styles from './isp.module.css';
 
 /** How many customers the picker holds. Beyond this, use the customer's own page. */
 const PICKER = 500;
+/** How long the typing has to stand still before the split is worked out again. */
+const TYPING_MS = 250;
 
 export interface PaymentDialogProps {
   open: boolean;
@@ -55,283 +82,387 @@ export interface PaymentDialogProps {
   defaultCurrency?: string;
 }
 
-export function PaymentDialog({
-  open,
+/**
+ * A form of its own each time it opens. The invoice it was opened on is read
+ * again while the payment is being recorded, and comes back changed before the
+ * answer does (`opening.ts`), so what it was given counts once.
+ */
+export function PaymentDialog({ open, ...rest }: PaymentDialogProps) {
+  return open ? <Payment {...rest} /> : null;
+}
+
+function Payment({
   onClose,
   customerId,
   invoice,
   defaultCurrency,
-}: PaymentDialogProps) {
-  const currencies = useCurrencies();
+}: Omit<PaymentDialogProps, 'open'>) {
+  const currencies = useCurrencies().data ?? [];
   const calendar = useCalendar();
   const record = useRecordPayment();
-  const reset = record.reset;
+  const ways = usePaymentTotals({}).data;
+  const waysId = useId();
+  const peopleId = useId();
 
   const [customer, setCustomer] = useState<string | null>(customerId ?? null);
-  const [invoiceId, setInvoiceId] = useState(invoice?.id ?? '');
-  const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState(invoice?.currency ?? defaultCurrency ?? '');
-  const [method, setMethod] = useState('');
+  const [chosen, setChosen] = useState<Chosen>(invoice ? [invoice.id] : 'all');
+  /** Null until somebody types: then it is what the ticked bills come to. */
+  const [amount, setAmount] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [method, setMethod] = useState(lastMethod);
   const [reference, setReference] = useState('');
+  const [takenBy, setTakenBy] = useState('');
   const [note, setNote] = useState('');
   const [at, setAt] = useState('');
-  const [rate, setRate] = useState('');
-  const [swapped, setSwapped] = useState(false);
+  const [rateText, setRateText] = useState<string | null>(null);
+  const [turned, setTurned] = useState(false);
 
   // The picker is only loaded when the dialog needs one.
   const picker = useCustomers(customerId ? { limit: 1 } : { limit: PICKER });
-  // The customer's own open invoices, to settle one of them.
-  const theirInvoices = useInvoices(
-    customer && !invoice ? { customer_id: customer, state: 'issued', limit: 200 } : { limit: 1 },
+  const reading = !record.isPending && !record.isSuccess;
+
+  // Their unpaid bills, whatever is typed: the engine's own list of them.
+  const open = usePaymentPreview(
+    customer ? { customer_id: customer, settles: 'oldest_first' } : null,
+    reading,
   );
+  const bills = open.data?.split ?? [];
+  const theirs = chosenBills(chosen, bills);
+  const billed = bills[0]?.outstanding.currency ?? null;
+  const currency =
+    picked ??
+    billed ??
+    invoice?.currency ??
+    defaultCurrency ??
+    picker.data?.customers.find((row) => row.id === customer)?.currency ??
+    '';
 
-  const chosenCustomer = useMemo(
-    () => picker.data?.customers.find((row) => row.id === customer) ?? null,
-    [picker.data, customer],
+  const today = calendar === null ? '' : dayText(Date.now(), calendar);
+  const needsRate = theirs.length > 0 && billed !== null && currency !== '' && currency !== billed;
+  const rate = needsRate
+    ? rateDraft(
+        billed,
+        currency,
+        { text: rateText, turned },
+        rateOfToday(billed, currency, today),
+        currencies,
+      )
+    : null;
+  const conversion = conversionOf(rate);
+
+  const digits = digitsOf(currencies, currency);
+  const typed =
+    amount === null || digits === undefined ? null : parseAmount(amount, currency, digits);
+  const settles = settlesOf(chosen, bills);
+  // What the payment would do, as far as it is known. Without an amount, what
+  // the ticked bills come to is the answer that is asked for.
+  const asking: PaymentInput | null =
+    customer === null ||
+    !open.data ||
+    currency === '' ||
+    (amount === null && !settles) ||
+    (amount !== null && !(typed?.ok && typed.amount.minor > 0)) ||
+    (needsRate && !conversion)
+      ? null
+      : {
+          customer_id: customer,
+          ...(settles ? { settles } : {}),
+          ...(typed?.ok ? { amount: typed.amount.input } : { currency }),
+          ...(conversion ? { conversion } : {}),
+        };
+  const asked = useSettled(
+    asking,
+    (amount === null || amount === '') && (rateText === null || rateText === '') ? 0 : TYPING_MS,
   );
+  const preview = usePaymentPreview(asked, reading);
+  const worked = asked !== null && preview.data && !preview.isError ? preview.data : null;
+  const all = worked?.pays_all ?? null;
+  const shown = amount ?? (all ? amountText(all) : '');
+  const received = typed?.ok ? typed.amount : null;
 
-  const chosenInvoice =
-    invoice ?? theirInvoices.data?.find((row) => row.id === invoiceId) ?? null;
-
-  // As it opens and not again (`opening.ts`): the invoice this was opened on
-  // is read again while the payment is being recorded, and comes back
-  // changed before the answer does.
-  useOnOpen(open, () => {
-    setCustomer(customerId ?? null);
-    setInvoiceId(invoice?.id ?? '');
-    setAmount('');
-    setCurrency(invoice?.currency ?? defaultCurrency ?? '');
-    setMethod('');
-    setReference('');
-    setNote('');
-    setAt('');
-    setRate('');
-    setSwapped(false);
-    reset();
-  });
-
-  // Without an explicit choice, a payment is in the currency of the invoice
-  // it settles, or of the customer's account.
-  useEffect(() => {
-    if (!open || currency !== '') return;
-    const guess = chosenInvoice?.currency ?? chosenCustomer?.currency;
-    if (guess) setCurrency(guess);
-  }, [open, currency, chosenInvoice?.currency, chosenCustomer?.currency]);
-
-  const digits = digitsOf(currencies.data ?? [], currency);
-  const parsed = digits === undefined ? null : parseAmount(amount, currency, digits);
-  const needsRate = chosenInvoice !== null && currency !== '' && currency !== chosenInvoice.currency;
-  // One of the first currency is worth so much of the second.
-  const first = swapped ? currency : (chosenInvoice?.currency ?? '');
-  const second = swapped ? (chosenInvoice?.currency ?? '') : currency;
-  const parsedRate = needsRate ? parseRate(first, second, rate, currencies.data ?? []) : null;
   // The day the money changed hands, in the business's calendar. A date that
   // was typed and cannot be read is not "now".
   const paidAt = dayStart(at, calendar);
   const dateUnread = at.trim() !== '' && paidAt === null;
   const ready =
-    customer !== null &&
-    parsed?.ok === true &&
-    parsed.amount.minor > 0 &&
+    worked !== null &&
+    !preview.isFetching &&
+    worked.payment.amount.minor > 0 &&
     method.trim() !== '' &&
-    !dateUnread &&
-    (!needsRate || parsedRate?.ok === true);
+    !dateUnread;
 
-  const submit = () => {
-    if (!parsed?.ok || customer === null) return;
-    const input: PaymentInput = {
-      customer_id: customer,
-      ...(chosenInvoice ? { invoice_id: chosenInvoice.id } : {}),
-      amount: parsed.amount.input,
-      method: method.trim(),
-      ...(reference.trim() === '' ? {} : { reference: reference.trim() }),
-      ...(note.trim() === '' ? {} : { note: note.trim() }),
-      ...(paidAt === null ? {} : { at: paidAt }),
-      ...(parsedRate?.ok
-        ? { conversion: { from: first, to: second, rate: parsedRate.rate.rate } }
-        : {}),
-    };
-    record.mutate(input, {
-      onSuccess: (recorded) => {
-        const settled = recorded.payment.settled;
-        toast.success(
-          settled
-            ? `${formatMoney(recorded.payment.amount)} received, settling ${formatMoney(settled)}`
-            : `${formatMoney(recorded.payment.amount)} received, on account`,
-          {
-            description:
-              recorded.warnings.length > 0
-                ? sentences(recorded.warnings)
-                : recorded.invoice
-                  ? `${named(recorded.invoice.customer_name)}: ${formatMoney(
-                      recorded.invoice.outstanding,
-                    )} outstanding on that invoice.`
-                  : 'It is not against an invoice yet, and is reported as money on account.',
-          },
-        );
-        onClose();
+  const submit = (dateConfirmed = false) => {
+    if (customer === null || worked === null) return;
+    record.mutate(
+      {
+        customer_id: customer,
+        ...(settles ? { settles } : {}),
+        amount: { currency, minor: worked.payment.amount.minor },
+        method: method.trim(),
+        ...(reference.trim() === '' ? {} : { reference: reference.trim() }),
+        ...(takenBy.trim() === '' ? {} : { taken_by: takenBy.trim() }),
+        ...(note.trim() === '' ? {} : { note: note.trim() }),
+        ...(paidAt === null ? {} : { at: paidAt }),
+        ...(conversion ? { conversion } : {}),
+        ...(dateConfirmed ? { date_confirmed: true } : {}),
       },
-    });
+      {
+        onSuccess: (recorded) => {
+          remember(
+            method.trim(),
+            rate && conversion ? { from: rate.from, to: rate.to, text: rate.text, day: today } : null,
+            today,
+          );
+          const pays = paysText(recorded.split);
+          toast.success(
+            `${recorded.payment.number ?? 'The payment'}: ${formatMoney(recorded.payment.amount)} received`,
+            {
+              description: [
+                pays === ''
+                  ? 'It pays no bill, and stands on account.'
+                  : `It pays ${pays}.`,
+                sentences(recorded.warnings),
+              ]
+                .filter((part) => part !== '')
+                .join(' '),
+            },
+          );
+          onClose();
+        },
+      },
+    );
   };
 
-  const openInvoices = (theirInvoices.data ?? []).filter(
-    (row) => row.state === 'issued' && row.outstanding.minor > 0,
-  );
+  /** Another customer has other bills, and another currency. */
+  const chooseCustomer = (id: string | null) => {
+    setCustomer(id);
+    setChosen('all');
+    setAmount(null);
+    setPicked(null);
+    setRateText(null);
+    setTurned(false);
+    record.reset();
+  };
+
+  const refusal = record.error ?? (asked === null ? null : preview.error);
+  const more = all && received && received.minor !== all.minor ? all : null;
 
   return (
     <Dialog
-      open={open}
+      open
       onClose={onClose}
-      size="md"
+      size="lg"
       title="Record a payment"
-      description="What was actually received: the amount, when, how, and which invoice it settles. Nothing else can mark an invoice paid."
+      description={
+        invoice
+          ? `From ${named(invoice.customer_name)}: what was actually received, and the bills it pays. Nothing else can mark an invoice paid.`
+          : 'What was actually received, and the bills it pays. Nothing else can mark an invoice paid.'
+      }
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={record.isPending} disabled={!ready} onClick={submit}>
+          <Button
+            variant="primary"
+            loading={record.isPending}
+            disabled={!ready}
+            onClick={() => submit()}
+          >
             Record it
           </Button>
         </>
       }
     >
       <div className={styles.form}>
-        <Refused error={record.error} />
-
-        {customerId === undefined && (
-          <Field
-            label="Customer"
-            required
-            hint={
-              (picker.data?.matching ?? 0) > PICKER
-                ? `The first ${formatCount(PICKER)} customers by name. For anybody else, record it from their own page.`
-                : undefined
-            }
-          >
-            <Combobox
-              value={customer}
-              onChange={setCustomer}
-              placeholder="Search by name or code"
-              options={(picker.data?.customers ?? []).map((row) => ({
-                value: row.id,
-                label: row.name,
-                description: [row.code, row.currency].filter(Boolean).join(' · '),
-              }))}
-            />
-          </Field>
-        )}
-
-        {invoice === undefined && (
-          <Field
-            label="Against"
-            hint="A payment with no invoice is money on account: real money, kept in the currency it arrived in, not yet against anything."
-          >
-            <Select
-              value={invoiceId}
-              disabled={customer === null}
-              onChange={(event) => setInvoiceId(event.target.value)}
-              options={[
-                { value: '', label: 'On account (no invoice)' },
-                ...openInvoices.map((row) => ({
-                  value: row.id,
-                  label: `${row.number ?? 'draft'} · ${formatMoney(row.outstanding)} outstanding · due ${
-                    row.due_at === null ? 'unset' : dayText(row.due_at, row.utc_offset_minutes)
-                  }`,
-                })),
-              ]}
-            />
-          </Field>
-        )}
-
-        {invoice && (
-          <p className={styles.note}>
-            Against invoice {invoice.number ?? '(a draft)'} for {named(invoice.customer_name)}:{' '}
-            {formatMoney(invoice.outstanding)} outstanding of {formatMoney(invoice.total)}.
-          </p>
-        )}
-
-        <AmountField
-          label="Amount received"
-          required
-          autoFocus
-          value={amount}
-          onChange={setAmount}
-          currency={currency}
-          onCurrencyChange={setCurrency}
-          currencies={currencies.data ?? []}
-          hint="What was handed over, in the currency it was handed over in."
+        <Refused
+          error={refusal}
+          onDateRight={() => submit(true)}
+          pending={record.isPending}
         />
+        <div className={styles.split}>
+          <div className={styles.form}>
+            {customerId === undefined && (
+              <Field
+                label="Customer"
+                required
+                hint={
+                  (picker.data?.matching ?? 0) > PICKER
+                    ? `The first ${formatCount(PICKER)} customers by name. For anybody else, record it from their own page.`
+                    : undefined
+                }
+              >
+                <Combobox
+                  value={customer}
+                  onChange={chooseCustomer}
+                  placeholder="Search by name or code"
+                  options={(picker.data?.customers ?? []).map((row) => ({
+                    value: row.id,
+                    label: row.name,
+                    description: [row.code, row.currency].filter(Boolean).join(' · '),
+                  }))}
+                />
+              </Field>
+            )}
 
-        {needsRate && chosenInvoice && (
-          <Field
-            label="Rate it was taken at"
-            required
-            error={parsedRate?.ok === false ? parsedRate.error : undefined}
-            hint={
-              <>
-                The invoice is in {chosenInvoice.currency} and this payment is in {currency}, so the
-                rate you were given is recorded on the payment and never looked up again.{' '}
-                {parsedRate?.ok
-                  ? `As quoted: ${parsedRate.rate.text}.`
-                  : `Enter it the way it was quoted to you: how many ${second} for 1 ${first}.`}
-              </>
-            }
-          >
-            <div className={styles.rateRow}>
-              <Input
-                mono
-                inputMode="decimal"
-                value={rate}
-                placeholder="1320"
-                invalid={parsedRate?.ok === false}
-                onChange={(event) => setRate(event.target.value)}
+            <AmountField
+              label="Amount received"
+              required
+              autoFocus={customerId !== undefined}
+              value={shown}
+              onChange={(value) => {
+                setAmount(value);
+                record.reset();
+              }}
+              currency={currency}
+              onCurrencyChange={(code) => {
+                // The same figure in another currency is another amount.
+                setPicked(code);
+                setAmount(null);
+                setRateText(null);
+                setTurned(false);
+                record.reset();
+              }}
+              currencies={currencies}
+              error={
+                received && received.minor <= 0
+                  ? 'A payment is more than nothing. One that was wrong is voided, not taken off.'
+                  : undefined
+              }
+              hint={
+                more ? (
+                  <>
+                    The ticked bills come to{' '}
+                    <button
+                      type="button"
+                      className={styles.linkButton}
+                      onClick={() => setAmount(null)}
+                    >
+                      {formatMoney(more)}
+                    </button>
+                    .
+                  </>
+                ) : amount === null && all ? (
+                  'What the ticked bills come to. Type what was handed over if it is another sum.'
+                ) : (
+                  'What was handed over, in the currency it was handed over in.'
+                )
+              }
+            />
+
+            {rate && billed !== null && (
+              <RateField
+                rate={rate}
+                bills={billed}
+                money={currency}
+                onChange={(text) => {
+                  setRateText(text);
+                  record.reset();
+                }}
+                onTurn={() => {
+                  setTurned(!turned);
+                  setRateText('');
+                }}
               />
-              <Button size="sm" onClick={() => setSwapped(!swapped)}>
-                {`1 ${first} → ${second}`}
-              </Button>
+            )}
+
+            <div className={styles.pair}>
+              <Field label="How it came in" required hint="Cash, bank transfer, a wallet.">
+                <Input
+                  list={waysId}
+                  value={method}
+                  onChange={(event) => setMethod(event.target.value)}
+                  placeholder="cash"
+                />
+              </Field>
+              <Field label="Taken by" hint="Who took it, if that is worth knowing.">
+                <Input
+                  list={peopleId}
+                  value={takenBy}
+                  onChange={(event) => setTakenBy(event.target.value)}
+                />
+              </Field>
             </div>
-          </Field>
-        )}
+            <Names id={waysId} names={ways?.by_method} />
+            <Names id={peopleId} names={ways?.by_person} />
 
-        <div className={styles.pair}>
-          <Field label="How it came in" required hint="Cash, bank transfer, a wallet — your own words.">
-            <Input
-              value={method}
-              onChange={(event) => setMethod(event.target.value)}
-              placeholder="cash"
-            />
-          </Field>
-          <Field label="Reference">
-            <Input
-              mono
-              value={reference}
-              onChange={(event) => setReference(event.target.value)}
-              placeholder="receipt or transfer number"
-            />
-          </Field>
+            <div className={styles.pair}>
+              <Field
+                label="Day it was received"
+                error={
+                  dateUnread
+                    ? calendar === null
+                      ? 'The business’s calendar is not known, so a date cannot be read. Leave it empty for now.'
+                      : 'That is not a date.'
+                    : undefined
+                }
+                hint={
+                  calendar === null
+                    ? 'Empty is now.'
+                    : `Empty is now: today is ${today} (${offsetName(calendar)}).`
+                }
+              >
+                <Input type="date" value={at} onChange={(event) => setAt(event.target.value)} />
+              </Field>
+              <Field label="Reference">
+                <Input
+                  mono
+                  value={reference}
+                  onChange={(event) => setReference(event.target.value)}
+                  placeholder="a transfer’s number"
+                />
+              </Field>
+            </div>
+
+            <Field label="Note">
+              <Textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
+            </Field>
+          </div>
+
+          <div className={styles.form} role="group" aria-label="What it pays">
+            <p className={styles.statLabel}>What it pays</p>
+            {customer === null ? (
+              <p className={styles.note}>Choose a customer to see what they owe.</p>
+            ) : open.isError ? (
+              <ErrorState
+                size="compact"
+                title="What they owe could not be read"
+                error={open.error}
+                onRetry={() => void open.refetch()}
+              />
+            ) : !open.data ? (
+              <Skeleton shape="block" height={120} />
+            ) : bills.length === 0 ? (
+              <p className={styles.note}>
+                They owe nothing. This money stands on account, where it can be set against a later
+                bill.
+              </p>
+            ) : (
+              <BillSplit
+                bills={bills}
+                split={worked?.split ?? null}
+                chosen={chosen}
+                left={worked?.left ?? null}
+                onToggle={(id) => {
+                  setChosen(toggled(chosen, bills, id));
+                  record.reset();
+                }}
+              />
+            )}
+          </div>
         </div>
-
-        <Field
-          label="When the money changed hands"
-          error={
-            dateUnread
-              ? calendar === null
-                ? 'The business’s calendar is not known, so a date cannot be read. Leave it empty for now.'
-                : 'That is not a date.'
-              : undefined
-          }
-          hint={
-            calendar === null
-              ? 'Leave it empty for now.'
-              : `Leave it empty for now. A day of the business’s calendar (${offsetName(calendar)}); today is ${dayText(Date.now(), calendar)}.`
-          }
-        >
-          <Input type="date" value={at} onChange={(event) => setAt(event.target.value)} />
-        </Field>
-
-        <Field label="Note">
-          <Textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
-        </Field>
       </div>
     </Dialog>
+  );
+}
+
+/** What has been typed here before, offered again. */
+function Names({ id, names }: { id: string; names: readonly { name: string }[] | undefined }) {
+  return (
+    <datalist id={id}>
+      {(names ?? [])
+        .filter((row) => row.name !== '')
+        .map((row) => (
+          <option key={row.name} value={row.name} />
+        ))}
+    </datalist>
   );
 }

@@ -10,8 +10,12 @@
 /** Shown wherever a value is missing. */
 export const EMPTY = '—';
 
-/** Thin space: groups digits in threes without the ambiguity of a comma or a point. */
-const GROUP = '\u2009';
+/**
+ * Groups digits in threes without the ambiguity of a comma or a point: a
+ * narrow space that no line may break at. After the thin space one could, and
+ * a line that ends on `settled 11`, before `667`, says eleven.
+ */
+const GROUP = '\u202f';
 /** No-break space between a value and its unit. */
 const NBSP = '\u00a0';
 const MINUS = '\u2212';

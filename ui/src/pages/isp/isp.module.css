@@ -414,6 +414,11 @@
   text-align: right;
 }
 
+.lines td.right,
+.lines th.right {
+  text-align: right;
+}
+
 .lines tfoot td {
   border-bottom: 0;
   color: var(--text-1);
@@ -481,6 +486,14 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 110px;
   gap: var(--sp-8);
+}
+
+/* What was understood of an amount, at the end of the field it was typed in. */
+.understood {
+  color: var(--text-2);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .inlineFields {

@@ -1,18 +1,20 @@
 /**
  * Everything these screens read and write.
  *
- * Four events keep them current, and the feature publishes nothing on a
- * read: `isp.changed {kinds}` after a customer, tariff, subscription or link
- * is saved, `isp.invoices.changed` after an invoice is drafted, issued,
- * voided or edited, `isp.payments.changed` after a payment is recorded or
- * voided, and `isp.credits.changed` after a credit note is issued, set
- * against an invoice or voided. Every list here is invalidated by all four
+ * Five events keep them current, and the feature publishes nothing on a
+ * read: `isp.changed {kinds}` after a customer, tariff, single charge,
+ * subscription or link is saved, `isp.invoices.changed` after an invoice is
+ * drafted, issued, voided or edited, `isp.payments.changed` after a payment is
+ * recorded, set against a bill, taken back from one or voided,
+ * `isp.deposits.changed` after a deposit is taken or comes to its end, and
+ * `isp.credits.changed` after a credit note is issued, set
+ * against an invoice or voided. Every list here is invalidated by all of them
  * rather than by the one that looks relevant: a payment or a credit note
  * changes an invoice's derived status, an issued invoice changes the
  * arrears, and a new subscription changes what a run would bill. Nothing
  * polls — a ledger does not change because a second went by.
  *
- * A fifth event is the core's: `settings.changed`. The `isp` section holds
+ * A sixth event is the core's: `settings.changed`. The `isp` section holds
  * the business's calendar, which decides what is overdue and where a month
  * begins, so a change to it re-reads the ledger ({@link useSettingsWatch}).
  * The calendar itself is read with {@link useCalendar}: every date these
@@ -68,6 +70,7 @@ import type {
   CreditNote,
   CreditsParams,
   CurrencyRow,
+  Customer,
   CustomerDetail,
   CustomerInput,
   CustomerPage,
@@ -75,10 +78,14 @@ import type {
   CustomerStateParams,
   Deleted,
   DeletedCustomer,
+  Deposit,
+  DepositInput,
+  DepositsParams,
   DraftedInvoice,
   DraftParams,
   EndedSubscription,
   EndSubscriptionParams,
+  GiveBackParams,
   Invoice,
   InvoicesParams,
   InvoiceView,
@@ -87,30 +94,45 @@ import type {
   IssueManyParams,
   IssueParams,
   IssueResult,
+  KeepDepositParams,
+  KeptDeposit,
+  LineInput,
+  LineRemoveParams,
   Link,
   LinkCapacity,
   LinkInput,
-  LineInput,
-  LineRemoveParams,
   Margin,
   MarginParams,
+  NextBill,
+  NextBillInput,
+  NextBillRemoveParams,
   Payment,
   PaymentInput,
   PaymentsParams,
+  PaymentTotals,
+  PricedCharge,
+  PricedChargeInput,
+  PromiseParams,
   RecordedPayment,
   Reissued,
+  ReopenedDeposit,
   Revenue,
   RevenueParams,
   RunParams,
   RunResult,
+  SavedCharge,
   SavedCustomer,
   SavedLink,
   SavedSubscription,
   SavedTariff,
+  SettledPayments,
+  SettleParams,
   StateChange,
   SubscriptionInput,
   SubscriptionRow,
   Summary,
+  TakeBackParams,
+  TakenBack,
   TariffInput,
   TariffRow,
   UsageParams,
@@ -120,6 +142,7 @@ import type {
   VoidPaymentParams,
 } from '@/api/types/isp';
 import { isOffset, type Offset } from './calendar';
+import { inUseFirst } from './money';
 
 /**
  * Every topic that can make anything on these screens out of date.
@@ -132,6 +155,7 @@ export const CHANGED = [
   'isp.changed',
   'isp.invoices.changed',
   'isp.payments.changed',
+  'isp.deposits.changed',
   'isp.credits.changed',
 ];
 
@@ -206,9 +230,24 @@ export function useSettingsWatch(): void {
  * The currencies the backend accepts, with their minor digits. A fixed table
  * in the engine, so it is read once and never invalidated; every amount field
  * needs it to know whether a decimal point is allowed at all.
+ *
+ * In every list of them those in use come first: twenty-one are known, and
+ * who is paid in dinars and dollars should not look for them among the rest.
  */
 export function useCurrencies() {
-  return useRpc<CurrencyRow[]>('isp.currencies');
+  const read = useRpc<CurrencyRow[]>('isp.currencies');
+  const table = read.data;
+  const summary = useSummary().data;
+  const data = useMemo(() => {
+    if (!table || !summary) return table;
+    return inUseFirst(table, [
+      ...[...summary.by_currency]
+        .sort((one, other) => other.customers - one.customers)
+        .map((row) => row.currency),
+      ...summary.received_30d.map((money) => money.currency),
+    ]);
+  }, [table, summary]);
+  return { data, error: read.error, isPending: read.isPending };
 }
 
 export function useSummary() {
@@ -230,6 +269,14 @@ export function useCustomer(id: string | null, invoices = 20) {
 
 export function useSaveCustomer() {
   return useRpcMutation<SavedCustomer, CustomerInput>('isp.customer.save', {
+    invalidates: INVALIDATES,
+    errorToast: false,
+  });
+}
+
+/** The day a customer said they would pay, or none. */
+export function usePromise() {
+  return useRpcMutation<Customer, PromiseParams>('isp.customer.promise', {
     invalidates: INVALIDATES,
     errorToast: false,
   });
@@ -263,6 +310,37 @@ export function useSaveTariff() {
 
 export function useDeleteTariff() {
   return useRpcMutation<Deleted, { id: string }>('isp.tariff.delete', {
+    invalidates: INVALIDATES,
+  });
+}
+
+// ------------------------------------------------------------- single charges
+
+/** What is charged once: an installation, a visit, a router. */
+export function useCharges() {
+  return useRpc<PricedCharge[]>('isp.charges', undefined, live);
+}
+
+export function useSaveCharge() {
+  return useRpcMutation<SavedCharge, PricedChargeInput>('isp.charge.save', {
+    invalidates: INVALIDATES,
+    errorToast: false,
+  });
+}
+
+export function useDeleteCharge() {
+  return useRpcMutation<Deleted, { id: string }>('isp.charge.delete', { invalidates: INVALIDATES });
+}
+
+export function useAddToNextBill() {
+  return useRpcMutation<NextBill, NextBillInput>('isp.next_bill.add', {
+    invalidates: INVALIDATES,
+    errorToast: false,
+  });
+}
+
+export function useTakeOffNextBill() {
+  return useRpcMutation<NextBill, NextBillRemoveParams>('isp.next_bill.remove', {
     invalidates: INVALIDATES,
   });
 }
@@ -429,6 +507,47 @@ export function usePayments(params: PaymentsParams) {
   return useRpc<Payment[]>('isp.payments', params, live);
 }
 
+/** What all the payments a list is filtered to come to, not the page on screen. */
+export function usePaymentTotals(params: PaymentsParams) {
+  return useRpc<PaymentTotals>('isp.payments.totals', params, live);
+}
+
+/**
+ * What a payment would do to their bills, before there is one. Worked out by
+ * the engine, like {@link useDraftPreview}, and stopped the same way while the
+ * payment itself is being written.
+ */
+export function usePaymentPreview(params: PaymentInput | null, reading = true) {
+  return useRpc<RecordedPayment>(
+    'isp.payment.record',
+    params ? { ...params, dry_run: true } : undefined,
+    { ...live, enabled: params !== null && reading },
+  );
+}
+
+/** Sets money on account against bills. No money comes in by it. */
+export function useSettlePayment() {
+  return useRpcMutation<SettledPayments, SettleParams>('isp.payment.settle', {
+    invalidates: INVALIDATES,
+    errorToast: false,
+  });
+}
+
+export function useSettlePreview(params: SettleParams | null, reading = true) {
+  return useRpc<SettledPayments>(
+    'isp.payment.settle',
+    params ? { ...params, dry_run: true } : undefined,
+    { ...live, enabled: params !== null && reading },
+  );
+}
+
+export function useTakeBackPayment() {
+  return useRpcMutation<TakenBack, TakeBackParams>('isp.payment.take_back', {
+    invalidates: INVALIDATES,
+    errorToast: false,
+  });
+}
+
 export function useRecordPayment() {
   return useRpcMutation<RecordedPayment, PaymentInput>('isp.payment.record', {
     invalidates: INVALIDATES,
@@ -438,6 +557,48 @@ export function useRecordPayment() {
 
 export function useVoidPayment() {
   return useRpcMutation<Payment, VoidPaymentParams>('isp.payment.void', {
+    invalidates: INVALIDATES,
+    errorToast: false,
+  });
+}
+
+// ------------------------------------------------------------------- deposits
+
+export function useDeposits(params: DepositsParams, enabled = true) {
+  return useRpc<Deposit[]>('isp.deposits', params, { ...live, enabled });
+}
+
+export function useTakeDeposit() {
+  return useRpcMutation<Deposit, DepositInput>('isp.deposit.take', {
+    invalidates: INVALIDATES,
+    errorToast: false,
+  });
+}
+
+export function useGiveBackDeposit() {
+  return useRpcMutation<Deposit, GiveBackParams>('isp.deposit.give_back', {
+    invalidates: INVALIDATES,
+    errorToast: false,
+  });
+}
+
+export function useKeepDeposit() {
+  return useRpcMutation<KeptDeposit, KeepDepositParams>('isp.deposit.keep', {
+    invalidates: INVALIDATES,
+    errorToast: false,
+  });
+}
+
+/** Takes back how a deposit ended: it is held again. */
+export function useReopenDeposit() {
+  return useRpcMutation<ReopenedDeposit, { id: string; reason: string }>('isp.deposit.reopen', {
+    invalidates: INVALIDATES,
+    errorToast: false,
+  });
+}
+
+export function useVoidDeposit() {
+  return useRpcMutation<Deposit, { id: string; reason: string }>('isp.deposit.void', {
     invalidates: INVALIDATES,
     errorToast: false,
   });

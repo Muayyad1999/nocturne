@@ -427,13 +427,13 @@ async fn a_payment_in_another_currency_keeps_its_rate_and_still_reconciles() {
             json!({
                 "customer_id": customer,
                 "invoice_id": second_id,
-                "amount": {"currency": "IQD", "minor": 4_000},
+                "amount": {"currency": "IQD", "minor": 3_950},
                 "method": "cash",
                 "conversion": {"from": "USD", "to": "IQD", "rate": 1_320},
             }),
         )
         .await;
-    assert_eq!(third["payment"]["settled"]["minor"], json!(303));
+    assert_eq!(third["payment"]["settled"]["minor"], json!(299));
     assert_eq!(third["payment"]["settled_exact"], json!(false));
     assert!(
         !list(&third["warnings"]).is_empty(),

@@ -11,11 +11,12 @@ fn now() -> i64 {
 }
 
 fn iqd(minor: i64) -> Value {
-    json!({"currency": "IQD", "minor": minor})
+    json!({"currency": "IQD", "minor": minor, "digits": 0, "text": minor.to_string()})
 }
 
 fn usd(minor: i64) -> Value {
-    json!({"currency": "USD", "minor": minor})
+    let text = format!("{}.{:02}", minor / 100, minor % 100);
+    json!({"currency": "USD", "minor": minor, "digits": 2, "text": text})
 }
 
 /// A day of a UTC calendar, so many days from today.

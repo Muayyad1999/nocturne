@@ -667,7 +667,8 @@ async fn money_standing_in_a_customers_favour_is_in_their_balance_and_the_arrear
     assert_eq!(rows[0]["overpaid"]["minor"], 2_000);
     assert_eq!(rows[0]["invoices"], 1);
 
-    // An overpayment is the same fact reached the other way.
+    // More money than the bill asks for is not in their favour there: the rest
+    // of it is theirs on account, where it can be set against the next one.
     let (other, second) = a_hundred_dollar_invoice(&isp, "Tikrit Link").await;
     isp.ok(
         "isp.payment.record",
@@ -676,10 +677,11 @@ async fn money_standing_in_a_customers_favour_is_in_their_balance_and_the_arrear
     )
     .await;
     let theirs = isp.ok("isp.arrears", json!({"customer_id": other})).await;
-    assert_eq!(theirs["overpaid"][0]["minor"], 2_500, "{theirs:#}");
-    assert_eq!(list(&theirs["customers_overpaid"]).len(), 1);
+    assert_eq!(theirs["overpaid"], json!([]), "{theirs:#}");
+    let balance = isp.ok("isp.customer.get", json!({"id": other})).await["balance"].clone();
+    assert_eq!(balance["on_account"][0]["minor"], 2_500, "{balance:#}");
     let everyone = isp.ok("isp.arrears", json!({})).await;
-    assert_eq!(everyone["overpaid"][0]["minor"], 4_500, "{everyone:#}");
+    assert_eq!(everyone["overpaid"][0]["minor"], 2_000, "{everyone:#}");
 
     // Withdrawing the credit takes the first customer out of credit again.
     let note = list(

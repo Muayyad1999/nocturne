@@ -14,11 +14,12 @@ fn now() -> i64 {
 }
 
 fn iqd(minor: i64) -> Value {
-    json!({"currency": "IQD", "minor": minor})
+    json!({"currency": "IQD", "minor": minor, "digits": 0, "text": minor.to_string()})
 }
 
 fn usd(minor: i64) -> Value {
-    json!({"currency": "USD", "minor": minor})
+    let text = format!("{}.{:02}", minor / 100, minor % 100);
+    json!({"currency": "USD", "minor": minor, "digits": 2, "text": text})
 }
 
 /// A bill of exactly this much that fell due so many days ago, and its id.

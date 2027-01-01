@@ -533,7 +533,7 @@ describe('a choice that is the engine’s table', () => {
     expect(codecOption(G711)).toEqual({
       value: 'g711',
       label: 'G.711',
-      hint: '64 000 bps · 80 bytes every 10 ms · 20 ms (160 bytes) per packet by default · MOS 4.1.',
+      hint: '64 000 bps · 80 bytes every 10 ms · 20 ms (160 bytes) per packet by default · MOS 4.1.',
     });
   });
 

@@ -130,9 +130,9 @@ describe('the bounds of a sweep', () => {
     expect(parseBounded('', { min: 1, max: 10, unit: 'things' })).toEqual({ value: undefined });
     expect(parseBounded('2.5', { min: 1, max: 10, unit: 'things' })).toEqual({ error: 'A whole number of things.' });
     expect(parseBounded('0', { min: 1, max: 10, unit: 'things' })).toEqual({ error: 'At least 1 things.' });
-    // Numbers are grouped with a thin space, as everywhere else (`lib/format`).
+    // Numbers are grouped with a narrow space that never breaks, as everywhere else (`lib/format`).
     expect(parseBounded('4097', { min: 1, max: 4096, unit: 'addresses', bound: 'The settings' })).toEqual({
-      error: 'The settings allow at most 4\u2009096 addresses.',
+      error: 'The settings allow at most 4\u202f096 addresses.',
     });
   });
 });

@@ -113,7 +113,7 @@ describe('evidence, field by field, as text', () => {
     const evidence = { audit_entry_ids: [12345, 12346], through_audit_id: 12346, count: 12345 };
     expect(fact(evidence, 'audit_entry_ids')?.value).toBe('12345, 12346');
     expect(fact(evidence, 'through_audit_id')?.value).toBe('12346');
-    expect(fact(evidence, 'count')?.value).toBe('12 345');
+    expect(fact(evidence, 'count')?.value).toBe('12 345');
   });
 
   it('lays out the devices of a protected change and says "none" for an empty list', () => {

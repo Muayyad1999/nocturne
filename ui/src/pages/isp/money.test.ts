@@ -125,9 +125,66 @@ describe('entering an amount', () => {
   });
 
   it('refuses what is not digits, naming what is not allowed', () => {
-    for (const bad of ['', '  ', 'abc', '1,000', '$10', '1.2.3', '10 00', '1-0']) {
+    for (const bad of ['', '  ', 'abc', '$10', '1.2.3', '10 00', '1-0', '.', '-', 'IQD', '1e3']) {
       expect(parseAmount(bad, 'USD', 2).ok, bad).toBe(false);
     }
+  });
+
+  it('takes an amount as people write it, and as these pages write it', () => {
+    const fifty = [
+      '50,000',
+      '50 000',
+      '50\u2009000',
+      '50\u00a0000',
+      '50\u202f000',
+      '50.000',
+      '٥٠٠٠٠',
+      '٥٠٬٠٠٠',
+      '٥٠،٠٠٠',
+      '۵۰۰۰۰',
+      '۵۰٬۰۰۰',
+      '\u200f50,000\u200f',
+      formatMoney({ currency: 'IQD', minor: 50_000, digits: 0, text: '50000' }),
+    ];
+    for (const typed of fifty) {
+      expect(parseAmount(typed, 'IQD', 0), typed).toMatchObject({
+        ok: true,
+        amount: { minor: 50_000, input: { currency: 'IQD', minor: 50_000 } },
+      });
+    }
+    for (const typed of ['1,250.50', '1 250.50', '1250.50', '١٬٢٥٠٫٥٠', '1,250.50 USD']) {
+      expect(parseAmount(typed, 'USD', 2), typed).toMatchObject({ amount: { minor: 125_050 } });
+    }
+    expect(parseAmount('1,250,000', 'IQD', 0)).toMatchObject({ amount: { minor: 1_250_000 } });
+    expect(parseAmount('1.250.000', 'USD', 2)).toMatchObject({ amount: { minor: 125_000_000 } });
+    expect(parseAmount('\u221250,000', 'IQD', 0)).toMatchObject({ amount: { minor: -50_000 } });
+  });
+
+  it('takes a separator for one only where it can be nothing else', () => {
+    const said = (typed: string, currency: string, digits: number) => {
+      const parsed = parseAmount(typed, currency, digits);
+      return parsed.ok ? `${typed} was taken for ${parsed.amount.minor}` : parsed.error;
+    };
+    // A comma before two figures is somebody's decimal point.
+    expect(said('25,50', 'USD', 2)).toContain('25.50');
+    expect(said('1,5', 'USD', 2)).toContain('1.5');
+    // Three decimals, and one group of three: twelve hundred and fifty, or one
+    // and a quarter. Nobody but the person who typed it knows.
+    expect(said('1,250', 'JOD', 3)).toBe('That can be read in two ways. Write 1250, or 1.250.');
+    expect(parseAmount('1,250,000', 'JOD', 3)).toMatchObject({ amount: { minor: 1_250_000_000 } });
+    expect(parseAmount('1.250', 'JOD', 3)).toMatchObject({ amount: { minor: 1_250 } });
+    for (const bad of ['50,00', '5,0000', ',500', '500,', '50,000 000', '0,500', '1,000.5,0']) {
+      expect(said(bad, 'IQD', 0), bad).not.toContain('was taken for');
+      expect(said(bad, 'USD', 2), bad).not.toContain('was taken for');
+    }
+    // A dot is the point where there are decimals, and no separator.
+    expect(said('1.250', 'USD', 2)).toContain('2 decimal places');
+    expect(said('0.500', 'IQD', 0)).toContain('whole units');
+  });
+
+  it('does not put a figure in dollars into a field for dinars', () => {
+    const parsed = parseAmount('25.00 USD', 'IQD', 0);
+    expect(parsed.ok ? '' : parsed.error).toBe('That says USD, and this is an amount in IQD.');
   });
 
   it('refuses an amount too large to hold exactly', () => {
@@ -195,10 +252,12 @@ describe('what a screen says about a currency and a rate', () => {
         rate: { rate: 108, text: '1 EUR = 1.08\u00a0USD' },
       });
       expect(parseRate('USD', 'JOD', '0.709', currencies)).toMatchObject({ rate: { rate: 709 } });
-      expect(parseRate('USD', 'IQD', ' 1320 ', currencies)).toEqual({
-        ok: true,
-        rate: { rate: 1320, text: '1 USD = 1\u202f320\u00a0IQD' },
-      });
+      for (const typed of [' 1320 ', '1,320', '1 320', '١٣٢٠']) {
+        expect(parseRate('USD', 'IQD', typed, currencies), typed).toEqual({
+          ok: true,
+          rate: { rate: 1320, text: '1 USD = 1\u202f320\u00a0IQD' },
+        });
+      }
     });
 
     it('is read back in full, so that a hundredfold is seen', () => {
@@ -208,7 +267,7 @@ describe('what a screen says about a currency and a rate', () => {
     });
 
     it('is refused with a reason when it is not a rate', () => {
-      for (const bad of ['0', '0.00', '-5', 'abc', '1,320', '1.085', '99999999999999999999']) {
+      for (const bad of ['0', '0.00', '-5', 'abc', '1,3', '1.085', '99999999999999999999']) {
         const parsed = parseRate('EUR', 'USD', bad, currencies);
         expect(parsed?.ok, bad).toBe(false);
         expect(parsed?.ok === false && parsed.error.length, bad).toBeGreaterThan(20);

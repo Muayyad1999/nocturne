@@ -336,7 +336,7 @@ const block = (sections: readonly Section[], title: string | undefined): Fact[] 
  * Everything a list of sections puts on screen, as one text, with the thin
  * spaces that group digits taken out so a figure reads as the engine sent it.
  */
-const onScreen = (sections: unknown): string => JSON.stringify(sections).replace(/\u2009/g, '');
+const onScreen = (sections: unknown): string => JSON.stringify(sections).replace(/\u202f/g, '');
 
 describe('the engine’s per-hop-behaviour sentence, laid out', () => {
   it('reads the behaviour, the drop precedence and the source out of an assured-forwarding sentence', () => {
@@ -487,9 +487,9 @@ describe('a marking, in every form', () => {
 describe('what voice calls cost', () => {
   it('shows the per-call and total figures as the engine wrote them, with the exact bits beside', () => {
     const top = block(voiceSections(g729OverMlppp), undefined);
-    expect(top.find((entry) => entry.label === 'Per call')?.value).toBe('11.6 kbps (11\u2009600 bps)');
+    expect(top.find((entry) => entry.label === 'Per call')?.value).toBe('11.6 kbps (11\u202f600 bps)');
     expect(top.find((entry) => entry.label === 'Total')?.value).toBe(
-      '116 kbps (116\u2009000 bps) for 10 calls',
+      '116 kbps (116\u202f000 bps) for 10 calls',
     );
     expect(top.find((entry) => entry.label === 'Each packet')?.value).toBe('29 bytes, 50 of them a second');
   });
@@ -502,7 +502,7 @@ describe('what voice calls cost', () => {
     expect(block(sections, undefined).find((entry) => entry.label === 'Total')?.value).toBe(
       '99 bps (99 bps) for 10 calls',
     );
-    expect(JSON.stringify(sections)).not.toContain('116\u2009000');
+    expect(JSON.stringify(sections)).not.toContain('116\u202f000');
     const parts = sections.find((section) => section.kind === 'table');
     expect(parts?.kind === 'table' && parts.note).toBe('31 bytes in all.');
   });
@@ -550,8 +550,8 @@ describe('what voice calls cost', () => {
     );
     expect(estimate?.kind === 'facts' && estimate.title).toContain('an estimate');
     expect(estimate?.kind === 'facts' && estimate.facts.map((entry) => entry.value)).toEqual([
-      '7.54 kbps (7\u2009540 bps)',
-      '75.4 kbps (75\u2009400 bps)',
+      '7.54 kbps (7\u202f540 bps)',
+      '75.4 kbps (75\u202f400 bps)',
       'at best 35 %',
     ]);
     // The full figure is still the one at the top.

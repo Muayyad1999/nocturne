@@ -958,8 +958,16 @@ async fn a_bill_from_before_whole_days_keeps_its_figure_and_its_days() {
         )
         .await;
     assert_eq!(err.code, "conflict", "{}", err.message);
+    // The newest entry in these books is a year old, so the date is asked about.
+    let asked = isp
+        .err("isp.invoice.issue", json!({"id": "an-old-draft"}))
+        .await;
+    assert_eq!(asked.details.expect("why")["reason"], json!("clock"));
     let issued = isp
-        .ok("isp.invoice.issue", json!({"id": "an-old-draft"}))
+        .ok(
+            "isp.invoice.issue",
+            json!({"id": "an-old-draft", "date_confirmed": true}),
+        )
         .await;
     assert_eq!(issued["total"]["minor"], json!(28_520));
 }

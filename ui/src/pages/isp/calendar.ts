@@ -213,6 +213,24 @@ export function nextMonth(value: string): string | null {
     : monthName(parsed.year, parsed.month + 1);
 }
 
+/** An instant's day as a person says it: `3 March 2031`. For a date to be believed or not. */
+export function longDay(at: number, offset: number): string {
+  const clock = wallClock(at, offset);
+  return clock
+    ? `${clock.getUTCDate()} ${MONTH_NAMES[clock.getUTCMonth()] ?? ''} ${clock.getUTCFullYear()}`
+    : EMPTY;
+}
+
+/** The day of the week of a `YYYY-MM-DD`: `Thursday`. Empty for what is no date. */
+export function weekday(day: string): string {
+  const start = dayStart(day, 0);
+  return start === null
+    ? ''
+    : (['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][
+        new Date(start).getUTCDay()
+      ] ?? '');
+}
+
 /** `2026-10` as a person says it: `October 2026`. */
 export function monthLabel(value: string): string {
   const parsed = parseMonth(value);

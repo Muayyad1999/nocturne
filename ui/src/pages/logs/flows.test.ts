@@ -90,8 +90,8 @@ describe('sampled figures are labelled, not multiplied', () => {
 
   it('spells several rates out', () => {
     expect(ratesPhrase([100])).toBe('1 in 100');
-    expect(ratesPhrase([100, 1000])).toBe('1 in 100 and 1 in 1 000');
-    expect(ratesPhrase([10, 100, 1000])).toBe('1 in 10, 1 in 100, 1 in 1 000');
+    expect(ratesPhrase([100, 1000])).toBe('1 in 100 and 1 in 1 000');
+    expect(ratesPhrase([10, 100, 1000])).toBe('1 in 10, 1 in 100, 1 in 1 000');
   });
 });
 

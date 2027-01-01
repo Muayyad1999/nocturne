@@ -492,8 +492,8 @@ test.describe('the device list at scale', () => {
     await openApp(page, '/devices', { backend });
 
     const facets = await rpc<{ total: number }>('devices.facets');
-    // `formatCount` groups digits with a thin space, as the toolbar shows them.
-    const shown = String(facets.total).replace(/\B(?=(\d{3})+(?!\d))/g, '\u2009');
+    // `formatCount` groups digits with a narrow space that never breaks, as the toolbar shows them.
+    const shown = String(facets.total).replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f');
     await expect(page.getByText(`${shown} devices`)).toBeVisible({ timeout: 60_000 });
 
     // Only the visible rows are in the DOM: the table virtualises above 200.

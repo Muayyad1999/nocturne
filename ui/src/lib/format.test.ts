@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { bytesQuantity, EMPTY, formatBytes, formatCompact, formatCount, formatDelta, formatDuration, formatNumber, formatPercent, formatRate, plural, rateQuantity } from './format';
 
 const NBSP = '\u00a0';
-const GROUP = '\u2009';
+const GROUP = '\u202f';
 const MINUS = '\u2212';
 
 describe('missing values', () => {
@@ -27,7 +27,7 @@ describe('missing values', () => {
 });
 
 describe('formatCount / formatNumber', () => {
-  it('groups digits with a thin space', () => {
+  it('groups digits with a narrow space that never breaks', () => {
     expect(formatCount(0)).toBe('0');
     expect(formatCount(999)).toBe('999');
     expect(formatCount(1204)).toBe(`1${GROUP}204`);
