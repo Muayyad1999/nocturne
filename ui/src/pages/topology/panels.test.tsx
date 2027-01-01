@@ -213,6 +213,10 @@ describe('find a host', () => {
     render(panel({ located: located(null, [campus], 'SW1'), pending: true }));
     expect(words()).not.toContain('This is about');
     expect(words()).not.toContain('Look there');
+    // Nor that nothing was found: that was said of the question before.
+    render(panel({ error: new RpcError('not_found', 'nobody has it'), pending: true }));
+    expect(words()).not.toContain('Nothing found');
+    expect(words()).not.toContain('nobody has it');
   });
 
   it('says nothing about networks where there is only a lab', () => {

@@ -948,6 +948,36 @@ async fn there_is_no_path_from_the_real_network_into_a_lab_and_the_answer_says_s
          network of its own, and no path leads from one into another"
     );
     assert_eq!(answer["also_in"], json!([null]), "where it can be followed");
+
+    // A name both networks have is the one of the network that was asked.
+    let answer = call(
+        &app,
+        "topology.path",
+        json!({"from": "SW1", "to": real.r1, "lab_id": "campus"}),
+    )
+    .await;
+    assert_eq!(
+        answer["stopped_because"],
+        "Campus/SW1 is in the lab Campus and R1 is in the real network: a lab is a network of its \
+         own, and no path leads from one into another"
+    );
+}
+
+#[tokio::test]
+async fn a_name_nobody_has_is_said_to_be_missing_where_it_was_looked_for() {
+    let app = with_labs(CAMPUS).build();
+    small_campus(&app, REAL);
+    small_campus(&app, TWIN);
+    for (params, place) in [
+        (json!({"query": "SW9"}), "is in the inventory."),
+        (
+            json!({"query": "SW9", "lab_id": "campus"}),
+            "is in the lab Campus.",
+        ),
+    ] {
+        let error = app.rpc("locate.host", params).await.expect_err("no SW9");
+        assert!(error.message.contains(place), "{}", error.message);
+    }
 }
 
 // -------------------------------------------------------------- find a host
@@ -1314,6 +1344,14 @@ async fn with_only_a_lab_nothing_is_different() {
             without_times(call(&real, method, params.clone()).await),
             "{method} {params}"
         );
+    }
+
+    // No box around all there is either.
+    for format in ["mermaid", "dot"] {
+        let export = call(&demo, "topology.export", json!({"format": format})).await;
+        let text = export["text"].as_str().expect("a drawing");
+        assert!(text.contains("Campus/SW1"), "{text}");
+        assert!(!text.contains("subgraph"), "{text}");
     }
 }
 
@@ -1753,7 +1791,16 @@ async fn a_lab_moved_in_a_view_of_it_alone_does_not_end_on_the_real_network() {
     let (before, _) = whole_map(&app).await;
     // The screen stores every place it shows with the one that was moved.
     let filter = json!({"filter": {"site": "Lab: Campus"}});
-    let shown = places(&call(&app, "topology.get", filter).await, true);
+    let shown = places(&call(&app, "topology.get", filter.clone()).await, true);
+    // Nothing that was deleted since keeps a place from it.
+    let free = shown.values().next().expect("a place");
+    let gone = json!({
+        "long-gone": {"x": free.x, "y": free.y},
+        "u:ap-attic@old-lab": {"x": free.x, "y": free.y},
+    });
+    call(&app, "topology.layout.save", json!({"positions": gone})).await;
+    let again = places(&call(&app, "topology.get", filter).await, true);
+    assert_eq!(again, shown);
     assert_eq!(shown.len(), 5);
     let alone = with_labs(CAMPUS).build();
     small_campus(&alone, TWIN);
