@@ -852,7 +852,7 @@ radio:
 | Key of a stack | Meaning |
 |---|---|
 | `menu`, `line`, `line_parser` | The stack's lines in the configuration, the one of a radio (`{default_name}` is put in as a literal), and a `regex` that takes that line apart: each match is one property, its groups are `key` and `value`. A match with an empty `key` is passed over. |
-| `values` | The pattern the **whole** of each value must match before it goes into a command: fields of the `radio` row, and `control_mhz`. A pattern that admits a space serves only where the value stands between double quotes, and one that admits a `"`, a `;` or a `$` serves nowhere. Keep `,` out of a radio's name: `a,b` is two radios. |
+| `values` | The pattern the **whole** of each value must match before it goes into a command: fields of the `radio` row, and `control_mhz`. A pattern that admits a space serves only where the value stands between double quotes, and one that admits a `"` or a `$` serves nowhere. Keep `,` out of a radio's name: `a,b` is two radios. Whatever the pattern, a value with a letter beyond ASCII is not put into a command: RouterOS 7 drops such letters as they are typed, and what is left can be another radio's name. |
 | `allowed`, `effective_scan_list` | Reads: the channels the device says it may use (`control_mhz`, `widths`, `radar`, `max_power_dbm`, `restrictions`), and the list a slave will walk (`control_mhz`). `steps` have a `command`, a `parser`, a `map` and, from the second on, `merge_on`. Map `radar` to nothing when the device prints no mark: that is not "no radar". `allowed.indoor_only` lists the restriction words that mean "not outdoors". |
 | `survey` | Measurements that take the radio off the air: `link_effect` is `down`, `none` or `unknown` (the default, treated as `down`), `measures` is `networks`, `max_s` the longest it may take. Rows: `address`, `ssid`, `name`, `control_mhz`, `width_mhz`, `offset_mhz`, `signal_dbm`, `noise_floor_dbm`. |
 | `change` | The two things that are ever changed: `set_channel` on a master and `set_scan` on a slave. `keys` are the properties of the radio's line the change may alter, and no other. |
@@ -865,11 +865,13 @@ radio:
 
 `radio.guard` is the revert the *device* runs when nobody confirms in time. It
 differs from `config.guard` in that it carries the lines that undo the change:
-`{rollback}` in `body`. The body first removes its own entry, so that it runs
-once whatever becomes of the rest, and last leaves a mark, which is the only
-proof that it ran. The joined body goes through `escape`, one replacement after
+`{rollback}` in `body`. The body first removes its own entry, with the line
+`disarm` has for it, so that it runs once whatever becomes of the rest, and last
+leaves a mark, which is the only proof that it ran. The joined body goes through `escape`, one replacement after
 the other, and into `arm`. Its four reads (`clock`, `check`, `mark_read`,
-`leftover`) have patterns of their own, whose first group is the value. A date
+`leftover`) have patterns of their own, whose first group is the value. Every
+guard's name begins with `nocturne-guard-`, and `leftover.name` and `line` must
+hold that, or they would find somebody else's entries. A date
 format is written with `%Y %m %d %e %b %a %H %M %S` and literal text, and
 gives a whole date and time; one of `armed.formats` may leave out the year or
 the whole date, and then means the next such moment from the device's clock on.

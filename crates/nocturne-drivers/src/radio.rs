@@ -82,6 +82,12 @@ pub fn row_command(
         .get(stack)
         .and_then(|stack| stack.values.get(INTERFACE))
         .ok_or_else(|| format!("`radio.stacks.{stack}.values` has no pattern for `interface`"))?;
+    if !interface.is_ascii() {
+        return Err(
+            "its name has letters beyond ASCII, and a device that loses them on the command line would answer for another radio"
+                .into(),
+        );
+    }
     if !admits(pattern, interface) {
         return Err(format!(
             "its name does not match `{pattern}`, and nothing else is put into a command"
@@ -162,10 +168,13 @@ fn put(command: &str, interface: &str) -> String {
 }
 
 /// Whether a value may be put into a command: the pattern matches all of it,
-/// and not a part, and no control character is in it, whatever the pattern
-/// says of those: a line break ends one command and begins the next.
+/// and not a part, and, whatever the pattern says of those, nothing in it is a
+/// control character (a line break ends one command and begins the next) or
+/// beyond ASCII. RouterOS 7 throws such letters away as they are typed, so the
+/// name of one radio would become that of another.
 fn admits(pattern: &str, value: &str) -> bool {
     !value.trim().is_empty()
+        && value.is_ascii()
         && !value.chars().any(char::is_control)
         && whole(pattern).is_ok_and(|pattern| pattern.is_match(value))
 }
@@ -863,6 +872,10 @@ collect:
             (".*", "", false),
             (".*", "  ", false),
             ("(?s).*", "tower A", true),
+            // RouterOS 7 drops the letter as it is typed, and `wlan1` is
+            // another radio. `\w` has every alphabet's letters in it.
+            (r"\w+", "wlan1\u{0645}", false),
+            (r"\w+", "wlan1", true),
         ] {
             assert_eq!(admits(pattern, name), admitted, "{pattern:?} for {name:?}");
         }
@@ -1523,7 +1536,7 @@ collect:
     async fn a_radio_whose_name_is_not_a_plain_word_is_listed_and_not_monitored() {
         let mut device = both_stacks().with(
             WIRELESS,
-            "0 R name=\"wlan1\" frequency=5180\n1 R name=\"tower A\" frequency=5500\n2 R name=\"b once; /system reboot\" frequency=5520\n",
+            "0 R name=\"wlan1\" frequency=5180\n1 R name=\"tower A\" frequency=5500\n2 R name=\"b once; /system reboot\" frequency=5520\n3 R name=\"wlan1\u{0645}\" frequency=5540\n",
         );
         let snapshot = collect(STACKS, &mut device, &[Kind::Radio]).await;
         assert_eq!(
@@ -1539,6 +1552,7 @@ collect:
                 ("wlan1", Some(5180), Some(-104)),
                 ("tower A", Some(5500), None),
                 ("b once; /system reboot", Some(5520), None),
+                ("wlan1\u{0645}", Some(5540), None),
                 ("wlan60-1", Some(58320), None),
             ]
         );
@@ -1554,13 +1568,14 @@ collect:
         let (code, message) = problem(&snapshot);
         assert_eq!(code, ProblemCode::Partial);
         assert!(
-            message.starts_with("2 radios were listed and not asked for more")
+            message.starts_with("3 radios were listed and not asked for more")
                 && message.contains("\"tower A\": its name does not match `[A-Za-z0-9._-]+`")
-                && message.contains("\"b once; /system reboot\": its name does not match"),
+                && message.contains("\"b once; /system reboot\": its name does not match")
+                && message.contains("\"wlan1\u{0645}\": its name has letters beyond ASCII"),
             "{message}"
         );
         let refused: Vec<_> = snapshot.steps.iter().filter(|step| !step.ok).collect();
-        assert_eq!(refused.len(), 2, "{refused:#?}");
+        assert_eq!(refused.len(), 3, "{refused:#?}");
         for step in refused {
             assert_eq!(step.command, "/interface wireless monitor {interface} once");
         }

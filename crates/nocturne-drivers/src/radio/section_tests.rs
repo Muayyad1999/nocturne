@@ -943,6 +943,67 @@ fn no_value_can_bring_more_than_itself_into_a_command() {
 }
 
 #[test]
+fn what_a_pattern_admits_is_read_off_the_pattern_and_not_tried() {
+    let interface = "interface: '^\\d*[A-Za-z_][A-Za-z0-9_.-]{0,31}$'";
+    let line = "radio.stacks.wireless.change.set_channel.lines[0]";
+    for (pattern, found) in [
+        // Nobody would think of trying `sfp-9;`.
+        (r"^sfp-9[0-9;]{1,8}$", "';'"),
+        (r"^(?:wlan[0-9]+|backhaul(?: [a-z]+=[a-z]+)?)$", "' '"),
+        (r"^ether\d+\$?$", "'$'"),
+        (r"^tower.$", "' '"),
+        (r"^wlan\*$", "'*'"),
+        (r"^uplink[+-/]1$", "','"),
+    ] {
+        let problems = refused(&with(ROUTER, interface, &format!("interface: '{pattern}'")));
+        let wanted = format!("{line}: `{{interface}}` may hold {found} by its pattern");
+        assert!(
+            problems.iter().any(|problem| problem.starts_with(&wanted)),
+            "{pattern}: {problems:#?}"
+        );
+    }
+    // What stands for a place and not for a character, and a class that leaves
+    // all of them out, bring nothing along.
+    for pattern in [r"^\bwlan\d+\b$", r"^[^\x00-,/:-@\[-^`{-~]+$"] {
+        load(&with(ROUTER, interface, &format!("interface: '{pattern}'")));
+    }
+}
+
+#[test]
+fn a_command_with_many_values_in_it_is_judged_without_trying_them_all() {
+    // Six samples each: 2 thousand million commands, from one line of a file.
+    let names = [
+        "mac",
+        "ssid",
+        "bssid",
+        "band",
+        "name",
+        "protocol",
+        "state",
+        "mode",
+        "enabled",
+        "installation",
+        "default_name",
+        "interface",
+    ];
+    let values: String = names[..10]
+        .iter()
+        .map(|name| format!("        {name}: '[a-z0-9]+'\n"))
+        .collect();
+    let taken: Vec<String> = names.iter().map(|name| format!("{{{name}}}")).collect();
+    let many = with(
+        ROUTER,
+        "      values:\n",
+        &format!("      values:\n{values}"),
+    );
+    load(&with(
+        &many,
+        "info scan-list {interface}",
+        &format!("info scan-list {}", taken.join(" ")),
+    ));
+}
+
+#[test]
 fn a_radios_name_cannot_be_the_names_of_two() {
     for (value, old, new, line) in [
         (
@@ -1438,6 +1499,12 @@ fn a_revert_that_could_run_twice_or_leave_no_mark_is_refused() {
         (removes, "", "it must remove its own entry by `{name}`"),
         (marks, "", "it must leave a mark that holds `{name}`"),
         ("      - '{rollback}'\n", "", "give `{rollback}` once"),
+        // It names itself and stays where it is.
+        (
+            removes,
+            "      - ':log info \"{name} begins\"'\n",
+            "with a line of `disarm`",
+        ),
     ] {
         one_problem(old, new, "radio.guard.body", says);
     }
@@ -1480,6 +1547,12 @@ fn a_guard_that_could_not_be_armed_or_read_back_is_refused() {
             "escape",
             "rule 2 would be made again on what rule 1 writes",
         ),
+        (
+            "['\\', '\\\\'], ",
+            "",
+            "escape",
+            "nothing says how a `\\` that is in the text already is written",
+        ),
         (" on-event=\"{body}\"", "", "arm", "it must hold `{body}`"),
         (
             "delay: '{seconds}s'",
@@ -1500,6 +1573,12 @@ fn a_guard_that_could_not_be_armed_or_read_back_is_refused() {
             "it must hold `{date}`",
         ),
         (
+            "fields: {time: 'time: (\\S+)', date: 'date: (\\S+)'}\n      instant: '{date} {time}'",
+            "instant: now",
+            "clock.fields",
+            "where in the answer the time stands",
+        ),
+        (
             "run_count: 'run-count=(\\d+)'",
             "run_count: 'run-count=\\d+'",
             "armed.run_count",
@@ -1510,6 +1589,20 @@ fn a_guard_that_could_not_be_armed_or_read_back_is_refused() {
             "name: 'nocturne-guard-[a-z2-7]{16}'",
             "leftover.name",
             "has no group",
+        ),
+        // Somebody else's entries are not Nocturne's to remove, nor a reason
+        // to change nothing on the device.
+        (
+            "name: 'name=\"?(nocturne-guard-[a-z2-7]{16}(-[12])?)'",
+            "name: 'name=\"?([^\" ]+)'",
+            "leftover.name",
+            "somebody else's entry",
+        ),
+        (
+            "\\bname=nocturne-guard-[a-z2-7]{16}(-[12])?\\b'",
+            "\\bname='",
+            "line",
+            "somebody else's entry",
         ),
         (
             "tolerance_s: 10",

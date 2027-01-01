@@ -184,7 +184,9 @@ Semantics (write them into the module docs and `docs/profiles.md`):
     device is sent must not be for the device to say. A `Partial` problem says
     how many there were.
   * The whole name must match `radio.stacks.<stack>.values.interface`; a name
-    with a control character in it, or a blank one, never does. The command
+    with a control character or a letter beyond ASCII in it, or a blank one,
+    never does: RouterOS 7 drops such letters as they are typed, and what is
+    left can be the name of another radio. The command
     with the name in it is then classified, and is sent only when it is
     read-only.
   * A radio that fails either test, or whose `for` cannot be evaluated, is not
