@@ -305,6 +305,8 @@ a.tile:hover {
   display: flex;
   flex-direction: column;
   gap: var(--sp-12);
+  /* An alert's detail can be a line of a log, with a key or a path in it as long as the drawer is wide. */
+  overflow-wrap: anywhere;
 }
 
 .drawerActions {
