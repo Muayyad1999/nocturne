@@ -189,9 +189,15 @@ turn counts on from the number before that turn, so a number seen before says
 nothing about a turn not seen before.
 
 An answer is stored before the chat that says no turn is running. A process
-killed at any moment therefore leaves the answer, or a turn in `pending_turn`,
-which the next start ends with a notice in the chat; never a question with
-nothing under it.
+killed at any moment after `ai.send` answered therefore leaves the answer, or
+a turn in `pending_turn`, which the next start ends with a notice in the chat;
+never a question with nothing under it. A chat whose history the version that
+starts cannot read (a newer one wrote it) is ended the same way, and keeps no
+other chat from it.
+
+`messages` are in the order they were said, whatever the machine's clock did
+in between: the last one belongs to the turn in `pending_turn`, if there is
+one.
 
 History is stored append-only and verbatim (`nocturne_ai::Message` including
 `raw` provider blocks — Anthropic thinking signatures must be replayed

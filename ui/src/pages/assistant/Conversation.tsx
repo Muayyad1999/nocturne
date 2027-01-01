@@ -38,7 +38,7 @@ const BEHIND_THE_VAULT =
  * what a person learns in one is true in the other.
  */
 export function Conversation({ bootstrap, onAddProvider, variant }: ConversationProps) {
-  const { chatId, unavailable } = bootstrap;
+  const { chatId, starting, unavailable } = bootstrap;
   const status = useAiStatus();
   const chat = useLiveChat(chatId);
   const presets = useRpc<AiPreset[]>('ai.presets');
@@ -56,20 +56,29 @@ export function Conversation({ bootstrap, onAddProvider, variant }: Conversation
     setRefused(null);
     setSending(false);
   }, [chatId]);
+  useEffect(() => {
+    if (starting) setSending(false);
+  }, [starting]);
 
-  // While the vault is locked the engine takes no message (`vault_locked`), and
-  // the field is emptied by the time it has said so.
+  // While the vault is locked the engine takes no message (`vault_locked`).
+  // Said here before it is asked, with the question that settles it.
   const locked = useGate() !== null;
   useEffect(() => {
     if (!locked) setRefused(null);
   }, [locked]);
 
   const configured = status.data?.configured ?? false;
-  const answering = isAnswering(chat.snapshot, chat.view?.chat.pending_turn);
+  // An answer that is still being written in the old conversation holds back
+  // nothing that is meant for the new one: Enter right after *New chat* would
+  // do nothing, and say nothing.
+  const answering = !starting && isAnswering(chat.snapshot, chat.view?.chat.pending_turn);
   const provider = providers.data?.find((entry) => entry.id === chat.view?.chat.provider_id);
 
-  const send = (text: string): boolean | void => {
-    if (!configured) {
+  const send = (text: string): false | Promise<boolean> => {
+    // Known to have no model. While that is not known yet, the message is
+    // sent like any other: kept in the field it would be there to be sent
+    // once more, though the engine has it.
+    if (status.data && !configured) {
       // The composer explains itself rather than failing: the words are the
       // backend's own, and what was typed stays in the field.
       setRefused(unavailable?.message ?? null);
@@ -87,15 +96,19 @@ export function Conversation({ bootstrap, onAddProvider, variant }: Conversation
       return false;
     }
     setSending(true);
-    void bootstrap
+    return bootstrap
       .ensureChat()
       .then((id) => startTurn(id, text))
-      .catch((failure: unknown) => {
-        if (failure instanceof RpcError) {
-          if (failure.code === 'unavailable') setRefused(failure.message);
-          else toast.error('That message was not sent', { description: failure.message });
-        }
-      })
+      .then(
+        () => true,
+        (failure: unknown) => {
+          if (failure instanceof RpcError) {
+            if (failure.code === 'unavailable') setRefused(failure.message);
+            else toast.error('That message was not sent', { description: failure.message });
+          }
+          return false;
+        },
+      )
       .finally(() => setSending(false));
   };
 
@@ -250,7 +263,7 @@ export function Conversation({ bootstrap, onAddProvider, variant }: Conversation
                   ? provider.name
                   : `${provider.name} · Enter sends, Shift+Enter for a new line${
                       status.data?.redaction
-                        ? ' · secrets are removed before the model sees anything'
+                        ? ' · secrets in what it reads are hidden from the model, what you type is not'
                         : ''
                     }`}
               </span>
