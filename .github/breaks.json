@@ -1,0 +1,16 @@
+[
+ {
+  "name": "each port of a new panel becomes a panel",
+  "file": "crates/nocturne-cabling/src/read/ends.rs",
+  "old": "has_numbered_ports(kind) && has_a_name_of_its_own(thing.trim())",
+  "new": "has_numbered_ports(kind) && thing.is_empty()",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ },
+ {
+  "name": "one blank between a name and its building makes a building of both",
+  "file": "crates/nocturne-cabling/src/read/line.rs",
+  "old": "!is_placed && is_a_name(name, is_there)",
+  "new": "is_placed && is_a_name(name, is_there)",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ }
+]
