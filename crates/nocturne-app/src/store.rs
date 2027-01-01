@@ -123,6 +123,30 @@ const FINE_RETENTION_MS: i64 = 30 * 86_400_000;
 const COARSE_RETENTION_MS: i64 = 400 * 86_400_000;
 const FINE_RES_S: i64 = 300;
 const COARSE_RES_S: i64 = 3_600;
+const HOUR_MS: i64 = 3_600_000;
+const DAY_MS: i64 = 24 * HOUR_MS;
+
+/// Under this key: the moment up to which samples have been rolled up.
+const ROLLED_TO: &str = "samples.rolled_to";
+
+/// Hourly values of the series `?3` to `?4`, from the 5-minute ones of `?1` up to `?2`.
+const HOURS_FROM_FINE: &str = "
+    INSERT INTO rollups (series_id, res, bucket, min, max, avg, count)
+    SELECT series_id, 3600, (bucket / 3600000) * 3600000, MIN(min), MAX(max), SUM(avg * count) / SUM(count), SUM(count)
+    FROM rollups WHERE series_id BETWEEN ?3 AND ?4 AND res = 300 AND bucket >= ?1 AND bucket < ?2
+    GROUP BY series_id, bucket / 3600000";
+
+/// A bucket worked out again replaces the stored one unless it knows less:
+/// with some of its samples aged out, the stored value is the true one.
+const KEEP_THE_FULLER: &str = "
+    ON CONFLICT (series_id, res, bucket) DO UPDATE
+    SET min = excluded.min, max = excluded.max, avg = excluded.avg, count = excluded.count
+    WHERE excluded.count >= rollups.count";
+
+/// The beginning of the bucket of `seconds` that `at` lies in.
+fn floor_to(at: i64, seconds: i64) -> i64 {
+    at.div_euclid(seconds * 1_000) * seconds * 1_000
+}
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -646,27 +670,82 @@ impl Store {
     }
 
     /// Fold raw samples into 5-minute and hourly roll-ups and drop what has
-    /// aged out. Idempotent; meant to run every few minutes.
+    /// aged out. Idempotent; meant to run every few minutes to an hour.
+    ///
+    /// Two things keep a stored bucket whole. Every range starts at the
+    /// beginning of a bucket and every cut is made at the beginning of an
+    /// hour, so no bucket is ever worked out from the part of itself that
+    /// lies inside the range. And each pass starts where the last one ended,
+    /// however long ago that was: what was measured in the last minutes
+    /// before the application was closed for a weekend is rolled up on
+    /// Monday, before the raw samples are dropped.
     pub fn samples_maintain(&self, now: i64) -> AppResult<()> {
+        let rolled_to: Option<i64> = self.kv_get(ROLLED_TO)?;
+        if rolled_to.is_none() {
+            self.mend_hours(now)?;
+        }
+        // Recomputing what is recent costs nothing and takes in a sample
+        // that was stored late.
+        let fine_from = (now - 6 * HOUR_MS).min(rolled_to.unwrap_or(0));
+        let coarse_from = (now - 3 * DAY_MS).min(rolled_to.unwrap_or(i64::MAX));
         self.relaxed(|tx| {
-            // Complete 5-minute buckets from raw samples (recomputing recent ones is harmless).
             tx.execute(
-                "INSERT OR REPLACE INTO rollups (series_id, res, bucket, min, max, avg, count)
-                 SELECT series_id, 300, (ts / 300000) * 300000, MIN(value), MAX(value), AVG(value), COUNT(*)
-                 FROM samples WHERE ts >= ?1 AND ts < ?2 GROUP BY series_id, ts / 300000",
-                params![now - 6 * 3_600_000, (now / 300_000) * 300_000],
+                &format!(
+                    "INSERT INTO rollups (series_id, res, bucket, min, max, avg, count)
+                     SELECT series_id, 300, (ts / 300000) * 300000, MIN(value), MAX(value), AVG(value), COUNT(*)
+                     FROM samples WHERE ts >= ?1 AND ts < ?2 GROUP BY series_id, ts / 300000
+                     {KEEP_THE_FULLER}"
+                ),
+                params![floor_to(fine_from, FINE_RES_S), floor_to(now, FINE_RES_S)],
             )?;
             tx.execute(
-                "INSERT OR REPLACE INTO rollups (series_id, res, bucket, min, max, avg, count)
-                 SELECT series_id, 3600, (bucket / 3600000) * 3600000, MIN(min), MAX(max), SUM(avg * count) / SUM(count), SUM(count)
-                 FROM rollups WHERE res = 300 AND bucket >= ?1 AND bucket < ?2 GROUP BY series_id, bucket / 3600000",
-                params![now - 3 * 86_400_000, (now / 3_600_000) * 3_600_000],
+                &format!("{HOURS_FROM_FINE} {KEEP_THE_FULLER}"),
+                params![
+                    floor_to(coarse_from, COARSE_RES_S),
+                    floor_to(now, COARSE_RES_S),
+                    i64::MIN,
+                    i64::MAX
+                ],
             )?;
-            tx.execute("DELETE FROM samples WHERE ts < ?1", params![now - RAW_RETENTION_MS])?;
-            tx.execute("DELETE FROM rollups WHERE res = 300 AND bucket < ?1", params![now - FINE_RETENTION_MS])?;
-            tx.execute("DELETE FROM rollups WHERE res = 3600 AND bucket < ?1", params![now - COARSE_RETENTION_MS])?;
+            let cut = |keep: i64| floor_to(now - keep, COARSE_RES_S);
+            tx.execute("DELETE FROM samples WHERE ts < ?1", params![cut(RAW_RETENTION_MS)])?;
+            tx.execute("DELETE FROM rollups WHERE res = 300 AND bucket < ?1", params![cut(FINE_RETENTION_MS)])?;
+            tx.execute("DELETE FROM rollups WHERE res = 3600 AND bucket < ?1", params![cut(COARSE_RETENTION_MS)])?;
+            tx.execute(
+                "INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![ROLLED_TO, now.to_string()],
+            )?;
             Ok(())
         })
+    }
+
+    /// Work every hourly value out again from the 5-minute ones that are
+    /// still there. Up to this version each hour was replaced, once it was
+    /// three days old, by what its last part alone said; the 5-minute values
+    /// were never touched, so 30 days of hours can be put right.
+    ///
+    /// Done once, by the first pass that finds no [`ROLLED_TO`]. A month of
+    /// every series is too much to hold the store for, so it goes a few
+    /// series at a time and everybody else gets in between; cut off half way
+    /// it starts over at the next pass, which changes nothing twice.
+    fn mend_hours(&self, now: i64) -> AppResult<()> {
+        let series: Vec<i64> = self.with(|conn| {
+            let mut statement = conn.prepare("SELECT id FROM series ORDER BY id")?;
+            let rows = statement.query_map([], |row| row.get(0))?;
+            rows.collect()
+        })?;
+        for few in series.chunks(50) {
+            let (Some(first), Some(last)) = (few.first(), few.last()) else {
+                continue;
+            };
+            self.relaxed(|tx| {
+                tx.execute(
+                    &format!("{HOURS_FROM_FINE} {KEEP_THE_FULLER}"),
+                    params![0, floor_to(now, COARSE_RES_S), first, last],
+                )
+            })?;
+        }
+        Ok(())
     }
 
     /// Remove every series, sample and roll-up of a device.
@@ -1551,6 +1630,155 @@ mod tests {
         assert_eq!(store.series_of("dev1").unwrap().len(), 2);
         store.samples_forget_device("dev1").unwrap();
         assert!(store.series_of("dev1").unwrap().is_empty());
+    }
+
+    /// Every hourly value of `series` as `(bucket, min, max, avg, count)`.
+    fn hours_of(store: &Store, series: i64) -> Vec<(i64, f64, f64, f64, i64)> {
+        store
+            .with(|conn| {
+                let mut statement = conn.prepare(
+                    "SELECT bucket, min, max, avg, count FROM rollups
+                     WHERE series_id = ?1 AND res = 3600 ORDER BY bucket",
+                )?;
+                let rows = statement.query_map(params![series], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                })?;
+                rows.collect()
+            })
+            .unwrap()
+    }
+
+    /// The beginning of an hour some while ago, for tests that say what lies in which bucket.
+    fn an_hour_ago_times(hours: i64) -> i64 {
+        floor_to(now_ms(), COARSE_RES_S) - hours * HOUR_MS
+    }
+
+    /// One sample a minute for an hour, whose value is the minute.
+    fn a_minute_each(series: i64, hour: i64) -> Vec<(i64, i64, f64)> {
+        (0..60)
+            .map(|minute| (series, hour + minute * 60_000, minute as f64))
+            .collect()
+    }
+
+    /// The pass used to begin three days back to the minute and put what the
+    /// rest of that hour said in the place of the whole hour. With a pass
+    /// each hour that happened to every hourly value there was.
+    #[test]
+    fn an_hourly_value_three_days_old_still_covers_its_whole_hour() {
+        let store = Store::in_memory().unwrap();
+        let series = store.series_id("dev1", "if.in_bps", "Gi0/1").unwrap();
+        let hour = an_hour_ago_times(0);
+        store.samples_insert(&a_minute_each(series, hour)).unwrap();
+
+        // Forty minutes past each hour, for as long as a five-minute value is kept and longer.
+        for pass in 1..=31 * 24 {
+            store
+                .samples_maintain(hour + pass * HOUR_MS + 40 * 60_000)
+                .unwrap();
+        }
+        assert_eq!(hours_of(&store, series), [(hour, 0.0, 59.0, 29.5, 60)]);
+        let fine: i64 = store
+            .with(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM rollups WHERE res = 300", [], |row| {
+                    row.get(0)
+                })
+            })
+            .unwrap();
+        assert_eq!(fine, 0, "the five-minute values have aged out meanwhile");
+    }
+
+    /// The pass looked back six hours and no further, so whatever lay between
+    /// the last pass and the end of the working day was dropped with the raw
+    /// samples and never seen again.
+    #[test]
+    fn what_was_measured_just_before_a_long_closing_is_rolled_up_at_the_next_start() {
+        let store = Store::in_memory().unwrap();
+        let series = store.series_id("dev1", "cpu.pct", "").unwrap();
+        let hour = an_hour_ago_times(0);
+        store.samples_insert(&a_minute_each(series, hour)).unwrap();
+        // The last pass of the day lies in the middle of a five-minute
+        // bucket, of which it has so far rolled up nothing.
+        store.samples_maintain(hour + 32 * 60_000).unwrap();
+        assert!(hours_of(&store, series).is_empty(), "the hour is not over");
+
+        // Ten days off.
+        store.samples_maintain(hour + 10 * DAY_MS).unwrap();
+        assert_eq!(hours_of(&store, series), [(hour, 0.0, 59.0, 29.5, 60)]);
+        let fine: Vec<i64> = store
+            .with(|conn| {
+                let mut statement = conn.prepare(
+                    "SELECT count FROM rollups WHERE series_id = ?1 AND res = 300 ORDER BY bucket",
+                )?;
+                let rows = statement.query_map(params![series], |row| row.get(0))?;
+                rows.collect()
+            })
+            .unwrap();
+        assert_eq!(fine, [5; 12], "every five-minute value is whole as well");
+        let raw: i64 = store
+            .with(|conn| conn.query_row("SELECT COUNT(*) FROM samples", [], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(raw, 0);
+    }
+
+    /// What earlier versions left: hours that know only their last part,
+    /// beside five-minute values nobody ever damaged.
+    #[test]
+    fn hours_an_earlier_version_cut_short_are_worked_out_again_once() {
+        let store = Store::in_memory().unwrap();
+        let series = store.series_id("dev1", "if.in_bps", "Gi0/1").unwrap();
+        let now = an_hour_ago_times(0) + 40 * 60_000;
+        let (old, older, gone) = (
+            an_hour_ago_times(20 * 24),
+            an_hour_ago_times(29 * 24),
+            an_hour_ago_times(60 * 24),
+        );
+        let hourly = |bucket: i64, min: f64, count: i64| {
+            store
+                .with(|conn| {
+                    conn.execute(
+                        "INSERT INTO rollups VALUES (?1, 3600, ?2, ?3, 59.0, 50.0, ?4)",
+                        params![series, bucket, min, count],
+                    )
+                })
+                .unwrap();
+        };
+        let fine = |hour: i64, from: i64| {
+            for five in from..12 {
+                let low = (five * 5) as f64;
+                store
+                    .with(|conn| {
+                        conn.execute(
+                            "INSERT INTO rollups VALUES (?1, 300, ?2, ?3, ?4, ?5, 5)",
+                            params![series, hour + five * 300_000, low, low + 4.0, low + 2.0],
+                        )
+                    })
+                    .unwrap();
+            }
+        };
+        hourly(old, 40.0, 20);
+        fine(old, 0);
+        // An hour at the edge of what is still there: only its end is left,
+        // and the stored value knows the whole of it.
+        hourly(older, 0.0, 60);
+        fine(older, 8);
+        // Nothing is left to repair this one from.
+        hourly(gone, 40.0, 20);
+
+        store.samples_maintain(now).unwrap();
+        assert_eq!(
+            hours_of(&store, series),
+            [
+                (gone, 40.0, 59.0, 50.0, 20),
+                (older, 0.0, 59.0, 50.0, 60),
+                (old, 0.0, 59.0, 29.5, 60),
+            ]
+        );
     }
 
     /// serde_json reads numbers the quick way unless it is told otherwise, and

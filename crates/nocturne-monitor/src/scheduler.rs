@@ -363,9 +363,12 @@ pub fn run_maintenance(app: &App, now: i64) -> nocturne_app::AppResult<()> {
     let settings = MonitorSettings::load(app);
     app.store().samples_maintain(now)?;
     // The store keeps raw samples for two days and roll-ups for just over a
-    // year; the settings can only ask for less than that.
-    let raw_before = now - i64::from(settings.retention_days_raw) * 86_400_000;
-    let rollup_before = now - i64::from(settings.retention_days_rollup) * 86_400_000;
+    // year; the settings can only ask for less than that. Cut at the
+    // beginning of an hour, like the store's own: half a bucket left behind
+    // would be taken for a whole one.
+    let cut = |days: u32| (now - i64::from(days) * 86_400_000).div_euclid(3_600_000) * 3_600_000;
+    let raw_before = cut(settings.retention_days_raw);
+    let rollup_before = cut(settings.retention_days_rollup);
     app.store().with(|conn| {
         conn.execute("DELETE FROM samples WHERE ts < ?1", [raw_before])?;
         conn.execute("DELETE FROM rollups WHERE bucket < ?1", [rollup_before])

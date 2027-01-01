@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-app --lib store", "cargo test -p nocturne-monitor --lib"], "tests": [], "keep": []}

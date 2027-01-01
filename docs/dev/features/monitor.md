@@ -187,6 +187,21 @@ announced at all (see Notifications). `qos_interval_s` (30 s to a day) and
 `qos_max_series` (0 to 10,000; 0 is a table and no series) are the QoS
 read's cadence and its series cap (see QoS).
 
+**A stored hour is the whole hour.** `samples_maintain` folds raw samples into
+5-minute values and those into hourly ones. Every pass starts at the beginning
+of a bucket and where the last pass ended (`kv`, `samples.rolled_to`), however
+long ago that was, and rolls up before it deletes; a value worked out again
+from fewer samples than the stored one never replaces it. Versions before this
+one did neither: each hourly value was replaced, once it was three days old, by
+what the last part of its hour said, and what was measured between the last
+pass and a closing of more than five hours was never rolled up at all. The
+first pass of this version repairs the hours of the last 30 days from the
+5-minute values, which were always right. What is older stays as it is: such an
+hour still shows the minimum, the maximum and the average of its last part
+only, and nothing is left to tell what the rest of it was. Whatever was worked
+out from hourly values before the repair (a report, an invoice by the 95th
+percentile) is not worked out again by itself.
+
 **Reading the series never writes one.** `Store::series_id` creates the
 row it is asked about, which is right for a poll writing a sample and
 wrong for anything that only looks: a row left behind by a read reads
