@@ -181,12 +181,10 @@ impl Refusals {
         settled
     }
 
-    /// Somebody has decided about `fingerprint`, or about every key of this
-    /// host: should it be refused again, that is news.
-    fn decided(&self, id: &str, fingerprint: Option<&str>) {
-        self.0.lock().met.retain(|(host, key), _| {
-            host != id || fingerprint.is_some_and(|fingerprint| fingerprint != key)
-        });
+    /// Somebody has decided about this host: a key that is refused here
+    /// afterwards is news, also one that was refused before.
+    fn decided(&self, id: &str) {
+        self.0.lock().met.retain(|(host, _), _| host != id);
     }
 
     fn list(&self) -> Vec<Refusal> {
@@ -539,7 +537,7 @@ fn trust(app: &App, params: TrustParams) -> AppResult<KnownHost> {
     connect.refusals.settle(&id, |refusal| {
         refusal.mismatch.presented.fingerprint == record.fingerprint
     });
-    connect.refusals.decided(&id, Some(&record.fingerprint));
+    connect.refusals.decided(&id);
     let devices: Vec<Device> = app.store().list(DEVICES)?;
     let endpoints = by_endpoint(&devices);
     app.audit(
@@ -576,7 +574,7 @@ fn forget(app: &App, params: HostParams) -> AppResult<bool> {
     let settled = connect
         .refusals
         .settle(&id, |refusal| refusal.mismatch.known.is_some());
-    connect.refusals.decided(&id, None);
+    connect.refusals.decided(&id);
     if removed {
         app.audit(
             "hostkeys.forget",
