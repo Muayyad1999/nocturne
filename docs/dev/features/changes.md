@@ -346,10 +346,10 @@ what the change is predicted from and goes back to:
   not be read on their own … without them this can be neither checked nor
   undone"): that a device shows none is not that it has none. An answer
   without the rows every such device has (`config.apart.always`: VLAN 1 and
-  VLAN 1005) is such a read, whatever it says instead. So does a line
-  that what is read says nothing about (`remote-span` in a VLAN), which would
-  be missing whatever the device made of it, and be taken away by the undo
-  where it had been there before;
+  VLAN 1005) is such a read, whatever it says instead. A line that what is
+  read says nothing about (`remote-span` in a VLAN) refuses the plan as well:
+  it would be missing whatever the device made of it, and be taken away by the
+  undo where it had been there before;
 * the reload of a dead-man switch does not undo it, because it is saved apart
   too: the switch's `effect` says that it may stay as it is then;
 * a section every such device has and no configuration of it shows
@@ -378,7 +378,13 @@ many, is planned and sent as `no vlan 30`. What a VLAN or a switch is anyway is
 printed by none, so it is not missing afterwards: `state active`, `name
 VLAN0040` in VLAN 40 (`VLAN40` is a name like any other), `vtp mode server`. In
 an additive configuration such a line still makes a suspended VLAN active, and
-a configuration without it does not.
+a configuration without it does not. Nor does one ask for `aaa new-model` by not
+repeating the `no aaa new-model` that the device prints. `vlan 40` with nothing
+in it does ask for VLAN 40.
+
+No two VLANs of a switch have one name. Where a computed change, a rollback
+among them, gives a name to one VLAN that another still has, the other gives it
+up first (`no name`).
 
 Switches of one VTP domain give each other their VLANs. A change that makes
 VLAN 40 on several servers of one domain finds it on the second already, and
@@ -1252,10 +1258,11 @@ that name, and the default name typed is applied; a line with a blank too many
 is about its VLAN; `vtp mode server` is applied; the undo of a change to a time
 server leaves the VLANs of a switch since set to print them; an additive
 configuration does not wake a suspended VLAN and does when it says so; to
-suspend a VLAN in use is a protected hit; and a VLAN is said to
-outlive the reload of the guard, and does. In `profile.rs`: the lines IOS would have for what `show
-vlan` says, and what can be wrong with `config.apart`. In `hier.rs`: a line of
-several VLANs is a section for each, compared, typed and undone.
+suspend a VLAN in use is a protected hit; a name that moved from one VLAN to
+another is back where it was; and a VLAN is said to outlive the reload of the
+guard, and does. In `profile.rs`: the lines IOS would have for what `show vlan`
+says, and what can be wrong with `config.apart`. In `hier.rs`: a line of several
+VLANs is a section for each, compared, typed and undone.
 
 Secrets (`tests/secrets.rs`, synthetic configurations): a device whose
 configuration holds an enable secret, a type 7 password, a community, a

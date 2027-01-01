@@ -2075,6 +2075,8 @@ fn extras(document: &Yaml, path: &str, into: &mut Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use super::*;
 
     const BASE: &str = r#"
@@ -2372,7 +2374,7 @@ config:
             serde_json::json!({"id": 1005, "name": "trnet-default", "status": "act/unsup"}),
         );
         let written = |rows: &[serde_json::Value]| ios.write_apart(rows, &registry.expressions());
-        for part in [&[][..], &[first.clone()], &[last.clone()]] {
+        for part in [&[][..], slice::from_ref(&first), slice::from_ref(&last)] {
             let err = written(part).expect_err("not the whole list");
             assert!(err.contains("not the whole list"), "{err}");
         }
