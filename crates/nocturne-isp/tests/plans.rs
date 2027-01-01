@@ -844,6 +844,15 @@ async fn cancelling_an_account_ends_its_plans_on_the_day_they_left() {
     )
     .await;
     let coming = sold(&isp, &customer, &tariff, &in_days(5)).await;
+    // A plan with a first day in an earlier month is proposed bills from the
+    // month it was entered in, which is this one. With a bill of its first
+    // days it is proposed the rest, whatever day of a month this runs on.
+    isp.ok(
+        "isp.invoice.draft",
+        json!({"customer_id": customer, "subscription_id": running,
+               "first_day": first, "last_day": in_days(-51)}),
+    )
+    .await;
 
     // A day that has not come is the plan's last day and not the account's.
     let err = isp
@@ -896,7 +905,10 @@ async fn cancelling_an_account_ends_its_plans_on_the_day_they_left() {
         .iter()
         .find(|plan| plan["subscription_id"] == json!(running))
         .expect("the plan that ran");
-    assert_eq!(final_bill["unbilled"]["last_day"], json!(in_days(-5)));
+    assert_eq!(
+        final_bill["unbilled"],
+        json!({"first_day": in_days(-50), "last_day": in_days(-5), "days": 46})
+    );
     assert!(
         set["note"]
             .as_str()
