@@ -25,6 +25,7 @@ pub mod attach;
 pub mod back;
 pub mod bridge;
 pub mod cases;
+pub mod changed;
 pub mod clips;
 pub mod clocks;
 pub mod cones;
@@ -68,7 +69,6 @@ pub mod recorders;
 pub mod reference;
 pub mod remedies;
 pub mod replace;
-pub mod rights;
 pub mod rounds;
 pub mod rules;
 pub mod save;
@@ -99,7 +99,7 @@ pub mod wrong;
 pub fn init(builder: &mut nocturne_app::AppBuilder) {
     // First: every other module reads the records.
     db::init(builder);
-    rights::init(builder);
+    changed::init(builder);
     place::init(builder);
     search::init(builder);
     say::init(builder);

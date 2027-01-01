@@ -21,10 +21,14 @@ parking_lot.workspace = true
 # Lists come as a spreadsheet pastes or saves them: commas, semicolons, tabs.
 csv.workspace = true
 base64.workspace = true
+# The sentence says "since 17:42" in the time of the computer that says it.
+chrono.workspace = true
 regex.workspace = true
 # The record and its steps live in this feature's own tables: a step is found
 # by camera, which a document collection cannot do without reading all of them.
 rusqlite.workspace = true
+# Passwords out of somebody's list wait in memory for a yes or a no.
+zeroize.workspace = true
 
 [dev-dependencies]
 nocturne-app = { workspace = true, features = ["testing"] }

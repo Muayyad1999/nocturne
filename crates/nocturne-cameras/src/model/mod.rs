@@ -581,7 +581,10 @@ impl Camera {
                             lens.channel
                         ));
                     }
-                    if lens.turn.is_some_and(|turn| ![0, 90, 180, 270].contains(&turn)) {
+                    if lens
+                        .turn
+                        .is_some_and(|turn| ![0, 90, 180, 270].contains(&turn))
+                    {
                         return fail("a picture is turned by 0, 90, 180 or 270 degrees".into());
                     }
                     line("the name of a lens", &lens.name, limits::NAME)?;

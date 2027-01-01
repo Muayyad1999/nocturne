@@ -1,0 +1,251 @@
+//! An application with the cameras in it, and a network that says where they
+//! hang.
+//!
+//! The network is topology's part, and a feature does not link to another. So
+//! `locate.hosts` is answered here from a table of addresses each test writes,
+//! in the shape `docs/dev/features/topology.md` gives. That the two agree is
+//! tested where both are, in `nocturne-suite/tests/cameras.rs`.
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use nocturne_app::jobs::{self, JobState};
+use nocturne_app::util::now_ms;
+use nocturne_app::{App, AppBuilder, AppConfig, collect};
+use nocturne_drivers::model::Kind;
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+
+/// Where an address was learnt: switch, port, how many are there, what kind of
+/// port topology takes it for.
+#[derive(Clone)]
+pub struct Learnt {
+    pub switch: String,
+    pub port: &'static str,
+    pub macs: usize,
+    pub kind: &'static str,
+    pub at: i64,
+}
+
+#[derive(Default)]
+pub struct Wires {
+    /// By MAC address, or by IP address where a router lists it.
+    pub learnt: BTreeMap<String, Vec<Learnt>>,
+    /// IP address → MAC address.
+    pub arp: BTreeMap<String, String>,
+    pub links: Vec<Value>,
+}
+
+pub struct Net {
+    pub app: App,
+    pub wires: Arc<Mutex<Wires>>,
+}
+
+pub fn net() -> Net {
+    net_in(AppConfig::in_memory())
+}
+
+pub fn net_in(config: AppConfig) -> Net {
+    let mut builder = AppBuilder::new(config).expect("an app");
+    nocturne_app::init(&mut builder);
+    nocturne_cameras::init(&mut builder);
+    let wires = Arc::new(Mutex::new(Wires::default()));
+    let asked = wires.clone();
+    builder
+        .router
+        .add("locate.hosts", move |app: App, params: Value| {
+            let asked = asked.clone();
+            async move {
+                let wires = asked.lock();
+                let rows: Vec<Value> = params["queries"]
+                    .as_array()
+                    .expect("queries")
+                    .iter()
+                    .map(|query| {
+                        let query = query.as_str().expect("a text");
+                        answer(&app, &wires, query)
+                    })
+                    .collect();
+                Ok(rows)
+            }
+        });
+    let drawn = wires.clone();
+    builder
+        .router
+        .add("topology.manual.list", move |_: App, _: Value| {
+            let links = drawn.lock().links.clone();
+            async move { Ok(links) }
+        });
+    let drawn = wires.clone();
+    builder
+        .router
+        .add("topology.manual.save", move |app: App, link: Value| {
+            drawn.lock().links.push(link.clone());
+            app.publish("topology.changed", &json!({"reason": "manual"}));
+            async move { Ok(link) }
+        });
+    Net {
+        app: builder.build(),
+        wires,
+    }
+}
+
+fn answer(app: &App, wires: &Wires, query: &str) -> Value {
+    let (mac, ip) = match query.parse::<std::net::IpAddr>() {
+        Ok(_) => match wires.arp.get(query) {
+            Some(mac) => (mac.clone(), Some(query)),
+            None => {
+                return json!({"query": query, "error": {
+                    "code": "not_found",
+                    "message": format!("{query} is in no collected ARP table"),
+                    "details": {"step": "arp"},
+                }});
+            }
+        },
+        Err(_) => (query.to_string(), None),
+    };
+    let locations: Vec<Value> = wires
+        .learnt
+        .get(&mac)
+        .into_iter()
+        .flatten()
+        .map(|one| {
+            let device = nocturne_app::inventory::get(app, &one.switch).expect("a switch");
+            json!({
+                "device_id": one.switch, "device": device.name, "interface": one.port,
+                "kind": one.kind, "seen_at": one.at, "macs_on_port": one.macs,
+                "entry_kind": "dynamic", "why": "a test says so",
+            })
+        })
+        .collect();
+    let best = (!locations.is_empty()).then_some(0);
+    json!({"query": query, "found": {
+        "mac": mac, "ip": ip, "locations": locations, "best": best,
+        "how": [format!("{query} was looked for")],
+    }})
+}
+
+impl Net {
+    pub async fn rpc(&self, method: &str, params: Value) -> Value {
+        match self.app.rpc(method, params.clone()).await {
+            Ok(value) => value,
+            Err(err) => panic!("{method} {params}: {err:?}"),
+        }
+    }
+
+    pub async fn refused(&self, method: &str, params: Value) -> nocturne_app::error::AppError {
+        match self.app.rpc(method, params.clone()).await {
+            Ok(value) => panic!("{method} {params} was not refused: {value}"),
+            Err(err) => err,
+        }
+    }
+
+    /// A switch that was read, in a building.
+    pub async fn switch(&self, name: &str, building: &str) -> String {
+        let id = self.unread_switch(name, building).await;
+        collect::store(&self.app, &id, Kind::MacTable, Vec::new(), "test").unwrap();
+        id
+    }
+
+    /// A switch that could be read and was not.
+    pub async fn unread_switch(&self, name: &str, building: &str) -> String {
+        let count = nocturne_app::inventory::list(&self.app, &Default::default())
+            .unwrap()
+            .len();
+        let device = self
+            .rpc(
+                "devices.create",
+                json!({"name": name, "address": format!("198.51.100.{}", count + 1),
+                       "profile": "cisco_ios", "site": building, "role": "access"}),
+            )
+            .await;
+        device["id"].as_str().unwrap().to_string()
+    }
+
+    /// Something has learnt an address; and whoever asks is told again.
+    pub fn learn(&self, address: &str, learnt: Vec<Learnt>) {
+        self.wires.lock().learnt.insert(address.to_string(), learnt);
+        nocturne_cameras::place::throw_away(&self.app);
+    }
+
+    pub fn arp(&self, ip: &str, mac: &str) {
+        self.wires.lock().arp.insert(ip.into(), mac.into());
+        nocturne_cameras::place::throw_away(&self.app);
+    }
+
+    /// Take rows in and wait for it.
+    pub async fn add(&self, params: Value) -> Value {
+        let started = self.rpc("cameras.add", params).await;
+        let job = jobs::wait(&self.app, started["job_id"].as_str().expect("a job"))
+            .await
+            .unwrap();
+        assert_eq!(job.state, JobState::Succeeded, "{job:?}");
+        job.result.expect("a result")
+    }
+
+    /// One camera, and its id.
+    pub async fn camera(&self, row: Value) -> String {
+        let outcome = self.add(json!({"rows": [row]})).await;
+        outcome["added"][0]["device_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("nothing was added: {outcome:#}"))
+            .to_string()
+    }
+
+    pub async fn row(&self, device_id: &str) -> Value {
+        let list = self.rpc("cameras.list", json!({"ids": [device_id]})).await;
+        list["rows"][0].clone()
+    }
+
+    pub async fn line(&self, device_id: &str) -> String {
+        self.row(device_id).await["where"]["line"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    pub async fn names(&self, filter: Value) -> Vec<String> {
+        self.rpc("cameras.list", filter).await["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    pub async fn save(&self, device_id: &str, set: Value) -> Value {
+        let rev = self.row(device_id).await["rev"].clone();
+        self.rpc(
+            "cameras.save",
+            json!({"rows": [{"device_id": device_id, "rev": rev, "set": set}]}),
+        )
+        .await
+    }
+}
+
+pub fn alone(switch: &str, port: &'static str) -> Learnt {
+    with(switch, port, 1)
+}
+
+/// A port with so many addresses on it.
+pub fn with(switch: &str, port: &'static str, macs: usize) -> Learnt {
+    Learnt {
+        switch: switch.into(),
+        port,
+        macs,
+        kind: if macs > 3 { "trunk" } else { "access" },
+        at: now_ms(),
+    }
+}
+
+pub fn uplink(switch: &str, port: &'static str, macs: usize) -> Learnt {
+    Learnt {
+        kind: "uplink",
+        ..with(switch, port, macs)
+    }
+}
+
+pub fn mac(n: u8) -> String {
+    format!("3c:ef:8c:00:01:{n:02x}")
+}
