@@ -5,7 +5,6 @@
 use nocturne_automation::builtins;
 use nocturne_automation::model::TemplateKind;
 use nocturne_drivers::profile::Registry;
-use nocturne_drivers::typed;
 use regex::Regex;
 
 #[test]
@@ -25,7 +24,7 @@ fn every_line_of_a_built_in_template_can_be_typed_on_the_device_types_it_is_for(
             let config = template.kind == TemplateKind::Config;
             for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
                 // Its text and its end are on lines of their own.
-                if typed::opens_banner(line).is_some() {
+                if platform.profile.cli.typing.opens_banner(line).is_some() {
                     continue;
                 }
                 if let Err(problem) = platform.keys_for(line, config) {

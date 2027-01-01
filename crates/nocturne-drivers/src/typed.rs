@@ -51,6 +51,11 @@ pub struct Typing {
     pub help_as: Option<String>,
     /// The longest line the console takes; what is typed beyond it is lost.
     pub longest_line: usize,
+    /// The kinds of `banner` (`motd`, `login`) whose text this console reads
+    /// between two signs, over several lines too. On one that does not, the
+    /// first line is an error and every line of the text is run as a command,
+    /// so a kind that is not named here is not typed in several lines.
+    pub banners: Vec<String>,
 }
 
 impl Default for Typing {
@@ -60,6 +65,7 @@ impl Default for Typing {
             help_key: Some('?'),
             help_as: None,
             longest_line: 253,
+            banners: Vec::new(),
         }
     }
 }
@@ -160,6 +166,11 @@ impl Untypable {
                     "This line is {length} letters long and {on} takes {limit}: the rest would be lost. Make it shorter."
                 )
             }
+            Reason::Banner if self.instead.is_some() => format!(
+                "Nocturne cannot tell where the text of this banner ends on {on}: {}. {}",
+                self.effect,
+                self.instead.as_deref().unwrap_or_default()
+            ),
             Reason::Banner => format!(
                 "The text of this banner does not end where it should: {on} reads from the first `{shown}` to the next one and {}. Write the whole banner in one piece, and begin and end its text with a sign that does not occur in it.",
                 self.effect
@@ -242,15 +253,6 @@ pub fn without_tabs(text: &str) -> Cow<'_, str> {
     Cow::Owned(rows.join("\n"))
 }
 
-/// For a `banner …` whose text goes on after this line: the sign that will
-/// end it. Until then every line is its text and no command.
-pub fn opens_banner(line: &str) -> Option<char> {
-    let sign = BANNER.captures(line)?.get(1)?;
-    (!line[sign.end()..].contains(sign.as_str()))
-        .then(|| sign.as_str().chars().next())
-        .flatten()
-}
-
 /// The first control character in a line that is a key press to any console
 /// there is, whatever its type. For a text whose device type is not known, or
 /// of which most is never typed.
@@ -262,6 +264,22 @@ pub fn key_press(line: &str) -> Option<Untypable> {
 }
 
 impl Typing {
+    /// For a `banner …` whose text goes on after this line: the sign that
+    /// will end it. Until then every line is its text and no command.
+    pub fn opens_banner(&self, line: &str) -> Option<char> {
+        let found = BANNER.captures(line)?;
+        let sign = found.get(2)?;
+        (self.reads_banner(&found[1]) && !line[sign.end()..].contains(sign.as_str()))
+            .then(|| sign.as_str().chars().next())
+            .flatten()
+    }
+
+    fn reads_banner(&self, kind: &str) -> bool {
+        self.banners
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(kind))
+    }
+
     /// What to type so that the console is left with exactly `text`, or the
     /// first thing in `text` that makes this impossible.
     ///
@@ -269,15 +287,20 @@ impl Typing {
     /// a complete `banner …`, which is one command in several lines on the
     /// platforms that have it; the breaks are still `\n` in the answer.
     pub fn keys(&self, text: &str, banners: bool) -> Result<String, Box<Untypable>> {
-        let banner = banners.then(|| BANNER.captures(text)).flatten();
-        if let Some(sign) = banner.as_ref().and_then(|found| found.get(1)) {
-            self.banner_ends(text, sign.as_str(), sign.end())?;
+        let mut banner = false;
+        if banners && let Some(found) = BANNER.captures(text) {
+            if !self.reads_banner(&found[1]) {
+                self.other_banner(text, &found)?;
+            } else if let Some(sign) = found.get(2) {
+                self.banner_ends(text, sign.as_str(), sign.end())?;
+                banner = true;
+            }
         }
         let rows = text.split('\n').count();
         let mut out = String::with_capacity(text.len() + 2);
         for (index, row) in text.split('\n').enumerate() {
             if index > 0 {
-                if banner.is_none() {
+                if !banner {
                     let before = text.split('\n').next().unwrap_or_default();
                     return Err(Box::new(Untypable {
                         reason: Reason::Break,
@@ -431,6 +454,59 @@ impl Typing {
         Ok(())
     }
 
+    /// A `banner` whose next word is no kind this device type names. It may be
+    /// one the console knows and the type does not, one cut short (`mot`), or
+    /// the text itself, which IOS takes without a kind (`banner #Hi#`). It is
+    /// typed only on one line, and only if the text ends on it whichever of
+    /// these it is; else the lines after it would be text, or its text
+    /// commands.
+    fn other_banner(&self, text: &str, found: &regex::Captures<'_>) -> Result<(), Box<Untypable>> {
+        let closed = |from: usize| {
+            let mut letters = text[from..].chars();
+            letters
+                .next()
+                .is_some_and(|sign| letters.any(|letter| letter == sign))
+        };
+        let word = found[1].to_ascii_lowercase();
+        let cut_short = self.banners.iter().any(|kind| kind.starts_with(&word));
+        // A kind begins with a letter; anything else is the sign of the text.
+        let may_be_kind = word.starts_with(|first: char| first.is_ascii_alphabetic());
+        let ends = found
+            .iter()
+            .skip(1)
+            .take(if may_be_kind { 2 } else { 1 })
+            .flatten()
+            .all(|part| closed(part.start()));
+        if !text.contains('\n') && !cut_short && ends {
+            return Ok(());
+        }
+        let at = found.get(1).map_or(0, |word| word.start());
+        let known: Vec<String> = self
+            .banners
+            .iter()
+            .map(|kind| format!("`banner {kind}`"))
+            .collect();
+        Err(Box::new(Untypable {
+            reason: Reason::Banner,
+            effect: "its device type does not name this kind".into(),
+            instead: Some(if known.is_empty() {
+                "Set it by hand in the terminal.".into()
+            } else {
+                format!(
+                    "Write out which one it is ({}), or set it by hand in the terminal.",
+                    known.join(", ")
+                )
+            }),
+            ..letter_problem(
+                text[at..].chars().next().unwrap_or_default(),
+                text[..at].chars().count() + 1,
+                None,
+                text,
+                String::new(),
+            )
+        }))
+    }
+
     /// What is wrong with the values of this section of a profile.
     pub(crate) fn problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
@@ -472,13 +548,23 @@ impl Typing {
                 self.longest_line
             ));
         }
+        for kind in &self.banners {
+            if kind.is_empty() || !kind.chars().all(|ch| ch.is_ascii_lowercase() || ch == '-') {
+                problems.push(format!(
+                    "cli.typing.banners: `{}` is not the word after `banner`, in small letters",
+                    visible(kind)
+                ));
+            }
+        }
         problems
     }
 }
 
-/// `banner motd #…`: the sign its text begins and ends with.
+/// `banner motd #…`: its kind, and the sign its text begins and ends with.
+/// Blanks only, and never `\s`: what stands after a line break is another
+/// command and not the kind of this one.
 static BANNER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^\s*banner\s+\S+[ ]+(\S)").expect("banner pattern"));
+    LazyLock::new(|| Regex::new(r"(?i)^ *banner +(\S+)(?: +(\S))?").expect("banner pattern"));
 
 fn caret(ch: char) -> String {
     match ch {
@@ -628,6 +714,7 @@ fn is_hidden(ch: char) -> bool {
             | 0x200B..=0x200F
             | 0x2028..=0x202E
             | 0x2060..=0x206F
+            | 0x2800
             | 0x3164
             | 0xFE00..=0xFE0F
             | 0xFEFF
@@ -724,6 +811,7 @@ mod tests {
     fn ios() -> Typing {
         Typing {
             help_as: Some("\u{16}?".into()),
+            banners: vec!["motd".into(), "login".into()],
             ..Typing::default()
         }
     }
@@ -945,6 +1033,46 @@ mod tests {
     }
 
     #[test]
+    fn a_banner_the_console_may_read_another_way_is_not_typed() {
+        // Each of these is a banner to somebody who reads it, and on the
+        // console some line of it is a command.
+        for text in [
+            // The word after the line break is no kind of banner.
+            "banner\ndo reload in 5 r",
+            // IOS takes a text without a kind: this one ends in line 2.
+            "banner # b\n#\ndo reload\nb",
+            // Not a kind this console has.
+            "banner exec #\nreload\n#",
+            // A kind cut short, and a text that goes on.
+            "banner mot #\nhim\n#",
+            "banner mot #him",
+            "banner #him",
+            "banner exec #hi there",
+        ] {
+            let problem = refused(&ios(), text);
+            assert!(
+                matches!(problem.reason, Reason::Banner | Reason::Break),
+                "{text}: {problem:?}"
+            );
+        }
+        let sentence = refused(&ios(), "banner exec #\nreload\n#").sentence("`SW1`");
+        assert_eq!(
+            sentence,
+            "Nocturne cannot tell where the text of this banner ends on `SW1`: its device type does not name this kind. Write out which one it is (`banner motd`, `banner login`), or set it by hand in the terminal."
+        );
+        // A console that reads no text between signs runs all of them.
+        for text in ["banner motd #\nreload\n#", "banner motd", "banner login"] {
+            let problem = refused(&Typing::default(), text);
+            assert_eq!(problem.reason, Reason::Banner, "{text}");
+            assert!(problem.to_string().contains("by hand"), "{problem}");
+        }
+        // On one line, and ended whichever way it is read.
+        for text in ["banner #Hi there#", "banner last-login", "no banner motd"] {
+            assert!(ios().check(text, true).is_ok(), "{text}");
+        }
+    }
+
+    #[test]
     fn a_tab_becomes_a_blank_and_an_indented_configuration_keeps_its_levels() {
         for (text, clean) in [
             ("no tab  here", "no tab  here"),
@@ -1011,6 +1139,13 @@ mod tests {
                     ..Typing::default()
                 },
                 "longest_line",
+            ),
+            (
+                Typing {
+                    banners: vec!["banner motd".into()],
+                    ..Typing::default()
+                },
+                "banners",
             ),
         ] {
             let problems = typing.problems();

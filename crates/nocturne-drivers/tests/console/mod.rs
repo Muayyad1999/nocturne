@@ -26,6 +26,12 @@ pub struct Habits {
     pub quotes: bool,
     /// A letter that makes the help key after it text (RouterOS's `\?`).
     pub escape: Option<char>,
+    /// The kinds of `banner` whose text it reads between two signs.
+    pub banners: &'static [&'static str],
+    /// `banner` and a text without a kind is the banner `motd` (IOS). Where
+    /// it is not, such a line is an error, and the lines after it are
+    /// commands.
+    pub bare_banner: bool,
     /// The letters a line holds; what is typed beyond them is dropped.
     pub longest: usize,
 }
@@ -38,6 +44,8 @@ impl Habits {
             help: Some('?'),
             quotes: false,
             escape: None,
+            banners: &["motd", "login", "exec", "incoming"],
+            bare_banner: true,
             longest: 253,
         }
     }
@@ -57,6 +65,8 @@ impl Habits {
             help: None,
             quotes: true,
             escape: None,
+            banners: &["motd"],
+            bare_banner: false,
             longest: 4096,
         }
     }
@@ -219,12 +229,10 @@ impl Console {
             "configure terminal" => self.config = true,
             "end" => self.config = false,
             _ => {
-                let mut words = text.trim().splitn(3, ' ');
                 if self.config
-                    && words.next() == Some("banner")
-                    && let Some(rest) = words.nth(1)
+                    && let Some(rest) = self.banner_text(text.trim())
                     && let Some(end) = rest.bytes().next()
-                    && !rest[1..].contains(end as char)
+                    && !rest.as_bytes()[1..].contains(&end)
                 {
                     self.banner = Some(end);
                     return;
@@ -232,6 +240,26 @@ impl Console {
             }
         }
         self.prompt();
+    }
+
+    /// The text a `banner …` command begins, its sign in front.
+    fn banner_text<'a>(&self, command: &'a str) -> Option<&'a str> {
+        let (word, rest) = command.split_once(' ')?;
+        if !word.eq_ignore_ascii_case("banner") {
+            return None;
+        }
+        let rest = rest.trim_start();
+        let (kind, text) = rest.split_once(' ').unwrap_or((rest, ""));
+        // A kind may be cut short, like every keyword.
+        if self
+            .habits
+            .banners
+            .iter()
+            .any(|known| known.starts_with(&kind.to_ascii_lowercase()))
+        {
+            return Some(text.trim_start());
+        }
+        self.habits.bare_banner.then_some(rest)
     }
 
     fn key(&mut self, byte: u8) {

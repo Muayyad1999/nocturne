@@ -67,6 +67,10 @@ cli:
   # `?` in it is refused.
   typing:
     help_as: null
+    # System Management Command Reference, "Terminal Services Commands"
+    # (https://www.cisco.com/en/US/docs/ios_xr_sw/iosxr_r3.7/system_management/command/reference/yr37term.html):
+    # "banner motd delimiter message delimiter", and the same for the others.
+    banners: [motd, login, exec, incoming]
   # RP/0/RSP0/CPU0:core-rtr#            the usual prompt
   # RP/0/RSP0/CPU0:core-rtr(config)#    configuration mode
   # RP/0/RP0/CPU0:ncs(config-if)#       a submode

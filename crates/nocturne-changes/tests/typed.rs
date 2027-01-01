@@ -367,7 +367,7 @@ async fn a_way_back_that_cannot_be_typed_is_said_before_the_approval_and_never_l
 async fn quoting() -> Lab {
     let profile = verified_profile()
         .replace(VERIFIED_PROFILE, "test_ios_quoting")
-        .replace("\ncli:\n", "\ncli:\n  typing: {help_as: \"\\x16?\"}\n");
+        .replace("  typing: {", "  typing: {help_as: \"\\x16?\", ");
     let lab = lab_with(&["SW1"], &[profile]).await;
     lab.app
         .rpc(
@@ -487,6 +487,17 @@ async fn a_banner_over_several_lines_is_one_command_and_its_text_is_kept() {
     assert_eq!(
         (&details["index"], &details["letter"]),
         (&json!(2), &json!(4))
+    );
+    // A kind of banner this switch does not have: its lines would be run.
+    let refused = create(&lab, &["banner exec #", "reload", "#"])
+        .await
+        .expect_err("a refusal");
+    let details = refused.details.unwrap();
+    assert_eq!(
+        (&details["index"], &details["reason"]),
+        (&json!(0), &json!("banner")),
+        "{}",
+        refused.message
     );
     // Without its end the commands after it would be its text.
     let refused = create(

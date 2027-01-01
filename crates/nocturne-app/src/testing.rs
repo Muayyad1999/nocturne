@@ -35,6 +35,7 @@ cli:
   enable: {}
   init: ['terminal length 0']
   errors: ['^% ']
+  typing: {banners: [motd, login]}
 config:
   syntax: ios
   enter: ['configure terminal']

@@ -18,6 +18,7 @@ use nocturne_drivers::hier::{self, ApplyReport, ConfigTree, Syntax};
 use nocturne_drivers::model::{Interface, Kind, Neighbor};
 use nocturne_drivers::policy::CommandClass;
 use nocturne_drivers::profile::Platform;
+use nocturne_drivers::typed::Typing;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -83,6 +84,7 @@ pub fn predict(running: &str, commands: &[String], syntax: Syntax) -> (ConfigTre
 fn validate_lines(
     lines: &[String],
     syntax: Syntax,
+    typing: &Typing,
     hide: &Hider,
 ) -> AppResult<(Vec<String>, Vec<String>)> {
     let mut commands: Vec<String> = Vec::new();
@@ -92,7 +94,7 @@ fn validate_lines(
         index,
         text,
         banner,
-    } in typed::commands_of(lines, syntax)
+    } in typed::commands_of(lines, syntax, typing)
     {
         let line = text.trim();
         if line.is_empty() || line.starts_with('!') || line.starts_with('#') {
@@ -286,7 +288,7 @@ pub async fn plan_on(
     let (mut commands, unknown) = match intent {
         Intent::Lines { lines } => {
             typed::check_lines(lines, Some(&platform), &device.name, &hide)?;
-            validate_lines(lines, syntax, &hide)?
+            validate_lines(lines, syntax, &platform.profile.cli.typing, &hide)?
         }
         Intent::Intended { config, exact } => {
             let remediation = hier::remediate(&running, config, syntax);
@@ -588,7 +590,7 @@ mod tests {
     /// The checks of a hand-written list, with the engine's own rules for
     /// what is a secret.
     fn validate_lines(lines: &[String], syntax: Syntax) -> AppResult<(Vec<String>, Vec<String>)> {
-        super::validate_lines(lines, syntax, &Hider::for_patterns(&[]))
+        super::validate_lines(lines, syntax, &Typing::default(), &Hider::for_patterns(&[]))
     }
 
     #[test]

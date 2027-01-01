@@ -50,6 +50,15 @@ cli:
     # by name: press Ctrl and v before it
     # (https://community.cisco.com/t5/networking-knowledge-base/bgp-regular-expression-with-the-character-is-not-configured/ta-p/3131019).
     help_as: "\x16?"
+    # Configuration Fundamentals Command Reference 12.2, "Connection, Menu,
+    # and System Banner Commands"
+    # (https://www3-realm.cisco.com/en/US/docs/ios/12_2/configfun/command/reference/frf004.html):
+    # "banner motd d message d", and the same for `exec`, `incoming` and
+    # `login`. Without one of these words it is `motd` as well, and its text
+    # begins at once. The kinds that came later (`prompt-timeout`,
+    # `config-save`) are not named here: a release without them would run
+    # their text as commands.
+    banners: [motd, login, exec, incoming]
   # Added to `_cli_ios_like`'s error patterns, which know a refusal by its
   # leading `%`. These refusals of IOS's QoS commands have none, so a line
   # that met one on a device was taken as applied and only the change's

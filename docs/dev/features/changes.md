@@ -314,7 +314,7 @@ take it for the Enter key. Write the description in Latin letters. The line:
 | `letter` | Where in the line, from 1, blanks in front not counted. For `long`, the first letter that would be lost. |
 | `character`, `code` | `^U` and `U+0015`; the letter itself and its number. Empty for `long`. |
 | `effect` | What the console does with it. |
-| `instead` | The ordinary character to write, where there is one (`'` for `’`, a blank for a no-break space, `3` for `٣`). For `help`, a sentence. |
+| `instead` | The ordinary character to write, where there is one (`'` for `’`, a blank for a no-break space, `3` for `٣`). For `help`, and for a `banner` of a kind the device type does not name, a sentence. |
 | `length` | `[is, may be]` for `long`. |
 | `line` | The line with its secrets hidden and its keys shown (`description x^Udo erase startup-config`). |
 

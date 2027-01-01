@@ -1049,7 +1049,7 @@ impl Platform {
     /// command, or what makes that impossible. `config`: the command is typed
     /// in configuration mode, the one place where a command may have several
     /// lines (a banner, on the platforms whose configuration is read the way
-    /// IOS writes it).
+    /// IOS writes it, of the kinds `cli.typing.banners` names).
     pub fn keys_for(&self, command: &str, config: bool) -> Result<String, Box<Untypable>> {
         let banners = config && self.profile.config.syntax == Syntax::Ios;
         self.profile.cli.typing.keys(command, banners)

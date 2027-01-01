@@ -83,6 +83,10 @@ cli:
     help_key: '?'
     help_as: null
     longest_line: 253
+    # The same guide, "Custom Login Banners for the Console and Telnet
+    # Interfaces": "banner motd < delimiter >", then the text and the
+    # delimiter again.
+    banners: [motd]
   # ACC-SW-01#              named switch, manager mode
   # ACC-SW-01>              operator mode
   # ACC-SW-01(config)#      configuration

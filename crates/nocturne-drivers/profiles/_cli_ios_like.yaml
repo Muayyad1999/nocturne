@@ -43,6 +43,9 @@ cli:
     # the entire typed line is limited to 253 characters"
     # (https://community.cisco.com/t5/other-network-architecture/unable-to-delete-a-configuration-statement/m-p/2950388).
     longest_line: 253
+    # Which banners take a text between two signs is said by each platform:
+    # on one that does not know the kind, the lines of the text are commands.
+    banners: []
   # host            = letters, digits, dot, dash, underscore; IOS shortens it to 20 characters in config mode
   # (mode)          = only in configuration: (config), (config-if-range), (dhcp-config), (ca-trustpoint), …
   # no spaces anywhere, so an output line is not taken for a prompt

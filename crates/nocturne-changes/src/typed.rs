@@ -13,7 +13,7 @@ use nocturne_app::{App, inventory, profiles};
 use nocturne_drivers::detect::GENERIC;
 use nocturne_drivers::hier::{self, Syntax};
 use nocturne_drivers::profile::Platform;
-use nocturne_drivers::typed::{self, Reason, Untypable};
+use nocturne_drivers::typed::{self, Reason, Typing, Untypable};
 use serde_json::{Value, json};
 
 use crate::model::{Change, Intent, Risk, RiskLevel};
@@ -75,14 +75,15 @@ pub struct Written {
     pub banner: bool,
 }
 
-/// The commands a hand-written list of lines means.
-pub fn commands_of(lines: &[String], syntax: Syntax) -> Vec<Written> {
+/// The commands a hand-written list of lines means on a console that reads
+/// what is typed to it like this.
+pub fn commands_of(lines: &[String], syntax: Syntax, typing: &Typing) -> Vec<Written> {
     let mut commands = Vec::with_capacity(lines.len());
     let mut index = 0;
     while let Some(line) = lines.get(index) {
         // A banner without an end is left as it is, and refused for that.
         let end = (syntax == Syntax::Ios)
-            .then(|| typed::opens_banner(line.trim()))
+            .then(|| typing.opens_banner(line.trim()))
             .flatten()
             .and_then(|sign| {
                 lines[index + 1..]
@@ -120,7 +121,8 @@ pub fn check_lines(
     let Some(platform) = platform else {
         return Ok(());
     };
-    for command in commands_of(lines, platform.profile.config.syntax) {
+    let profile = &platform.profile;
+    for command in commands_of(lines, profile.config.syntax, &profile.cli.typing) {
         let text = command.text.trim();
         if text.is_empty() || text.starts_with(['!', '#']) {
             continue;

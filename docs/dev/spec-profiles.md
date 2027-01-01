@@ -294,11 +294,15 @@ every command through one function (`send_line`), and that function asks
 a refusal (`DriverError::Untypable {index, problem}`; `AppError` code
 `invalid`, the fields above as `details`) means that nothing was sent. A line
 break is taken only inside a `banner`, in configuration mode, on `syntax:
-ios`, and only when the banner's text ends where the command ends: earlier,
+ios`, of a kind `cli.typing.banners` names, and only when the banner's text ends where the command ends: earlier,
 and the rest of it would run as commands; never, and the commands after it
 would become its text. One that begins with the two characters `^C`, as a
 device prints its own sign, has to end with both: some read them as one sign
-and some read the `^` alone.
+and some read the `^` alone. What the word after `banner` is matters as much:
+IOS takes `banner #Hi#` without a kind, and a console that does not know a kind
+answers its first line with an error and runs the lines of the text. So a
+banner whose kind the device type does not name is typed only when it is one
+line whose text ends on it, whichever way it is read.
 
 Not held to this: a password typed at the question for one (a line break
 inside it is refused, its letters are not looked at, and the error does not

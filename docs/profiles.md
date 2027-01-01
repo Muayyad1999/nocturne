@@ -423,7 +423,8 @@ have done.
 Some things are refused on every platform, whatever the profile says: control
 characters, tabs (in a change a tab between words becomes a blank before the
 plan is made), characters nobody can see, and a line break, except inside a
-`banner` in configuration mode on `syntax: ios`. The rest is the platform's:
+`banner` in configuration mode on `syntax: ios`, of a kind the profile names.
+The rest is the platform's:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -431,6 +432,7 @@ plan is made), characters nobody can see, and a line break, except inside a
 | `help_key` | `'?'` | The key that is answered with help at once. `null` where there is none (a shell). |
 | `help_as` | `null` | What to type to have the help key taken as a letter: `"\x16?"` (Ctrl+V, then `?`), or an escape of the platform's quoted strings that begins with a backslash, such as `'\3F'`, which is then used only between double quotation marks. `null`: a line with the help key in it is refused. |
 | `longest_line` | `253` | The longest line the console takes; what is typed beyond it would be lost, so a longer one is refused. |
+| `banners` | `[]` | For `syntax: ios`: the kinds of `banner` (`[motd, login]`) whose text the console reads from one sign to the next, over several lines too. A banner of another kind is typed only when it is one line whose text ends on it. Name only what every release you use knows: on one that does not know the kind, the lines of its text are run as commands. |
 
 What the built-in types say, and the page each value comes from, is in the
 comments of the profiles themselves:
@@ -441,6 +443,11 @@ comments of the profiles themselves:
 | `cisco_xr`, `juniper_junos`, `hp_procurve`, `generic` | `ascii` | refused | 253 |
 | `mikrotik_routeros` | `ascii` | `\3F`, in quotation marks | 253 |
 | `linux` | `ascii` | a letter like any other | 4095 |
+
+Banners of several lines: `motd`, `login`, `exec` and `incoming` on `cisco_ios`
+and `cisco_xr`, `motd` on `cisco_nxos` and `hp_procurve`, none on `arista_eos`,
+whose console asks for the text and ends it at a line `EOF`; there a banner is
+set by hand in the terminal.
 
 253 is measured on IOS only. For the other types no published limit was found
 and the strict default stands; if yours takes longer lines (a long key, a

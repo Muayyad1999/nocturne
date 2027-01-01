@@ -187,6 +187,41 @@ async fn a_banner_of_several_lines_is_typed_as_one_command() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_text_that_only_looks_like_a_banner_does_not_bring_a_command_with_it() {
+    for (profile, habits, banner) in [
+        // The word after the line break is a command, not a kind of banner.
+        ("cisco_ios", Habits::ios(), "banner\ndo reload in 5 r"),
+        // The text begins with the `#`, and has ended when `do reload` comes.
+        ("cisco_ios", Habits::ios(), "banner # b\n#\ndo reload\nb"),
+        // A console that knows no such banner runs the lines of it.
+        (
+            "cisco_nxos",
+            Habits {
+                banners: &["motd"],
+                bare_banner: false,
+                ..Habits::ios()
+            },
+            "banner login #\nreload\n#",
+        ),
+        (
+            "arista_eos",
+            Habits {
+                banners: &[],
+                bare_banner: false,
+                ..Habits::ios()
+            },
+            "banner motd #\nreload now\n#",
+        ),
+    ] {
+        let (mut session, seen) = session(profile, habits).await;
+        let result = session.configure(&lines(&[banner])).await;
+        let (bytes, ran) = typed(&seen);
+        assert!(result.is_err(), "{banner:?}: {result:?}");
+        assert!(ran.is_empty() && bytes.is_empty(), "the device ran {ran:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_echo_of_a_text_is_not_taken_for_the_prompt_of_the_device() {
     let (mut session, seen) = session("cisco_ios", Habits::ios()).await;
     // Echoed letter by letter, each of these is `Desk#` for a moment.
@@ -252,6 +287,13 @@ impl Random {
             "ip route ",
             "banner motd #",
             "banner motd ^C",
+            "Banner  login #",
+            "banner exec ",
+            "banner mot #",
+            "banner slip-ppp #",
+            "banner #",
+            "banner # b",
+            "banner\n",
             "username a secret ",
             "",
         ]));
@@ -275,11 +317,15 @@ impl Random {
                 *self.of(&['a', 'b', 'C', 'd', '7', '0', '-', '/', '.', ' '])
             };
             line.push(ch);
+            // A text over several lines, as a banner has.
+            if line.starts_with("banner") && self.below(25) == 0 {
+                line.push('\n');
+            }
         }
         if self.below(6) == 0 {
             line.push_str(&"long ".repeat(45 + self.below(12)));
         }
-        if line.starts_with("banner") && self.below(2) == 0 {
+        if line.to_lowercase().starts_with("banner") && self.below(2) == 0 {
             line.push_str(self.of(&["#", "\n#", "^C", "\n^C"]));
         }
         line.trim().to_string()
@@ -334,7 +380,9 @@ async fn any_line_is_run_exactly_as_it_was_read_or_the_console_receives_nothing(
         // Cisco IOS as it ships.
         let ios = typed_whole_or_not_at_all(profile("{}"), Habits::ios(), seed);
         let utf8 = typed_whole_or_not_at_all(
-            profile("{ characters: utf8, help_key: null, help_as: null, longest_line: 4095 }"),
+            profile(
+                "{ characters: utf8, help_key: null, help_as: null, longest_line: 4095, banners: [motd] }",
+            ),
             Habits::utf8(),
             seed,
         );

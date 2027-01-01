@@ -43,6 +43,11 @@ cli:
     # type a question mark that is not a request for help, Ctrl+V goes before
     # it.
     help_as: "\x16?"
+    # EOS reads no sign: `banner motd` stands alone and is answered with
+    # "Enter TEXT message. Type 'EOF' on its own line to end."
+    # (https://www.arista.com/en/um-eos/eos-managing-display-attributes). Typed the way of IOS the first line is an
+    # error and the text is run as commands, so a banner is not typed at all.
+    banners: []
   # EOS takes a terminal width up to 32767, which keeps `show running-config`
   # off a second line on wide output.
   init:
