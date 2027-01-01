@@ -538,6 +538,21 @@ async fn an_answer_that_is_not_the_list_of_vlans_is_not_an_empty_list() {
     );
 }
 
+/// The session dies over `show vlan` once the change is in. That is a session
+/// lost, which is opened again, and not a switch whose VLANs cannot be read.
+#[tokio::test]
+async fn a_session_lost_while_the_vlans_are_read_is_opened_again_to_finish() {
+    let lab = office_switch().await;
+    let before = vlans(&lab, "SW1");
+    let change = planned_lines(&lab, &["vlan 40"], json!({})).await;
+    // Read before the change, and after it.
+    answering::lose_the_session(&lab, "show vlan", 1);
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "rolled_back", "{}", story(&after));
+    assert!(story(&after).contains("reconnect ok"), "{}", story(&after));
+    assert_eq!(vlans(&lab, "SW1"), before);
+}
+
 /// `VLAN40` in VLAN 40 is a name somebody chose; what one without a name is
 /// called is `VLAN0040`. The one was taken for the other, so that the change
 /// that gave it was undone, and a VLAN put back lost it.

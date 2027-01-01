@@ -1283,8 +1283,9 @@ applied, a switch that holds some of it is named with its way back, which is
 then planned, one whose reload timer runs is `guard_fired` with the time, and
 the second is said not to have been touched; a fault on one device does not
 drop the session of another; a store that refuses to write for two seconds
-costs neither the other device nor the record; nothing is sent to a device
-while it cannot be written down that it is; and a record that cannot be read
+costs neither the other device nor the record, and where it refuses until the
+apply has given up, the change is closed, with its way back, once it writes
+again; nothing is sent to a device while it cannot be written down that it is; and a record that cannot be read
 does not keep the others from being closed.
 
 The guard when something goes wrong with it, or with the session that has to
@@ -1314,7 +1315,8 @@ back, not put back, never reached again; tokio's clock stands in for the
 minutes), and its time is by the PC's clock as it is set now; a change planned
 before an earlier one left its guard is sent back to planning, one that arms
 none on purpose says at its end that the earlier one fires, and a guard the
-switch refuses leaves the earlier one on record; a session that dies while the
+switch refuses leaves the earlier one on record, or none where there was none;
+a guard whose configuration from before is gone is still the way back; a session that dies while the
 checks are read, with no guard, is not a change that passed them, and the way
 back is there once the switch answers; a change that could not be saved says
 so; a plan that arms a guard names the unsaved lines a reload would take

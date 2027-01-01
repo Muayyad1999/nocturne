@@ -1054,17 +1054,22 @@ async fn start_apply(app: &App, mut change: Change, origin: &str) -> AppResult<S
             // store would not take it. Left `applying`, the change could be
             // neither cancelled, undone nor deleted until the next start.
             if outcome.is_err()
-                && let Ok(mut change) = db::get(&app, &change_id)
-                && change.state == ChangeState::Applying
-                && let Err(err) = db::abandon(
-                    &app,
-                    &mut change,
-                    "Nocturne could not write down how the apply ended",
-                )
+                && let Err(err) = close_unwritten(&app, &change_id)
             {
                 tracing::error!(%err, change_id, "a change that is over still reads as being applied");
+                // The job is over and says so. The record follows as soon as
+                // the store takes it, and until then nobody else has the
+                // change.
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        if close_unwritten(&app, &change_id).is_ok() {
+                            break;
+                        }
+                    }
+                    drop(claim);
+                });
             }
-            drop(claim);
             outcome
         },
     );
@@ -1090,6 +1095,21 @@ async fn start_apply(app: &App, mut change: Change, origin: &str) -> AppResult<S
         json!({"change_id": change.id, "job_id": job.id, "origin": origin, "approved_by": approved_by}),
     );
     Ok(Started { job_id: job.id })
+}
+
+/// Close a change whose apply is over without having said how. An error only
+/// while the store refuses to write: a record that cannot be read, or is gone,
+/// is none the better for being asked for again.
+fn close_unwritten(app: &App, change_id: &str) -> AppResult<()> {
+    match db::get(app, change_id) {
+        Ok(mut change) if change.state == ChangeState::Applying => db::abandon(
+            app,
+            &mut change,
+            "Nocturne could not write down how the apply ended",
+        )
+        .map(|_| ()),
+        _ => Ok(()),
+    }
 }
 
 /// Kept so the UI's summary type and the backend's cannot drift apart.

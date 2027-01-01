@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use common::*;
 use nocturne_app::connect::ConnectState;
+use nocturne_app::jobs::JobState;
 use nocturne_app::testing::{self, FakeDevice, FakeSim};
 use nocturne_app::{App, AppResult};
 use nocturne_transport::Connection;
@@ -435,6 +436,65 @@ async fn a_store_that_will_not_write_for_a_moment_loses_neither_device_nor_recor
     assert_eq!(state_of(&after, 1), "failed");
     says(&error_at(&after, 1), &["`SW2` is unreachable"]);
     assert_eq!(after["state"], "failed");
+}
+
+/// The store refuses for longer than an apply waits for it. The change used to
+/// read as being applied until Nocturne was started again, and could until
+/// then be neither undone, cancelled nor deleted.
+#[tokio::test]
+async fn a_change_whose_end_could_not_be_written_is_closed_once_the_store_takes_it() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let change = over(
+        app,
+        &lab.ids(),
+        json!({"guard_minutes": 0, "verify": {"settle_s": 0}}),
+    )
+    .await;
+    approve(app, &change).await.expect("approve");
+    let full = app.clone();
+    when_step(app, "apply", move || {
+        full.store()
+            .with(|db| {
+                db.execute_batch(
+                    "CREATE TRIGGER full BEFORE UPDATE ON docs WHEN NEW.collection = 'changes'
+                     BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+                )
+            })
+            .expect("the disk is full");
+    });
+    let job = try_job(app, "changes.apply", json!({"id": change["id"]}))
+        .await
+        .expect("started");
+    assert_eq!(job.state, JobState::Failed, "{:?}", job.error);
+    let id = change["id"].as_str().unwrap();
+    assert_eq!(get(app, id).await["state"], "applying");
+
+    app.store()
+        .with(|db| db.execute_batch("DROP TRIGGER full"))
+        .expect("there is room again");
+    let mut after = get(app, id).await;
+    for _ in 0..200 {
+        if after["state"] != "applying" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        after = get(app, id).await;
+    }
+    assert_eq!(after["state"], "failed", "{after:#}");
+    says(
+        &error_at(&after, 0),
+        &[
+            "Nocturne could not write down how the apply ended",
+            "check it",
+        ],
+    );
+    let undo = undo_of(app, id, json!([])).await;
+    assert!(
+        commands(&undo).contains(&"description desk 12".to_string()),
+        "the way back is there: {:?}",
+        commands(&undo)
+    );
 }
 
 /// A device nothing can be written down about is not changed: after a crash

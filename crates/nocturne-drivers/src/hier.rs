@@ -5573,6 +5573,19 @@ interface GigabitEthernet0/1
                 < place(&commands, "class class-default", "service-policy BIG"),
             "{commands:#?}"
         );
+        // And one that only leaves the class, staying on the device.
+        let without = narrow.replace("  service-policy SMALL\n", "");
+        assert_eq!(
+            reaches(&wide, &without),
+            strings(&[
+                "policy-map PARENT",
+                "class class-default",
+                "no service-policy BIG",
+                "shape average 10000000",
+                "exit",
+                "exit",
+            ])
+        );
     }
 
     #[test]
@@ -6250,8 +6263,14 @@ interface GigabitEthernet0/1
         std::thread::spawn(move || {
             let (one, other) = (inside_itself("bandwidth 1"), inside_itself("bandwidth 2"));
             let swapped = one.replace("  service-policy Q", "  shape average 9000000");
-            for to in [&other, &swapped] {
-                let commands = remediate(&one, to, Syntax::Ios).commands;
+            // A class lets go of a policy that stays as it is.
+            let parent = "policy-map PARENT\n class class-default\n  shape average 9000000\n";
+            let (holds, lets_go) = (
+                format!("{one}{parent}  service-policy P\n"),
+                format!("{one}{parent}"),
+            );
+            for (from, to) in [(&one, &other), (&one, &swapped), (&holds, &lets_go)] {
+                let commands = remediate(from, to, Syntax::Ios).commands;
                 let _ = qos_refusal(&one, &commands);
                 let _ = qos_room_first(&one, &commands);
             }
