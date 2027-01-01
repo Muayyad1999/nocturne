@@ -1841,6 +1841,56 @@ fn a_list_that_could_not_be_read_is_not_called_empty() {
 }
 
 #[test]
+fn a_shorter_list_leaves_nothing_of_the_longer_one_behind() {
+    // Two computers may sign in, and then one: on a make that takes single
+    // fields the second would go on being let in.
+    let make = make("dahua_camera");
+    let mut bench = Bench::new(make.clone());
+    let mut visit = Visit::new(&make, &mut bench);
+    let wanted = want("only", json!(["192.0.2.9"]));
+    let written = now(visit.write("network.allow", ONE, &wanted, 0));
+    assert_eq!(written.outcome, Outcome::Done, "{written:?}");
+    let after = now(visit.setting("network.allow", ONE));
+    assert_eq!(after.ours["only"], json!(["192.0.2.9"]));
+    let (_, line, _) = bench
+        .sent
+        .iter()
+        .find(|(name, _, _)| name == "set_config")
+        .expect("it was sent");
+    let fields = query(line);
+    for (name, value) in [("TrustList[0]", "192.0.2.9"), ("TrustList[1]", "")] {
+        let field = (format!("AccessFilter.{name}"), value.to_string());
+        assert!(fields.contains(&field), "{line}");
+    }
+}
+
+#[test]
+fn a_day_of_a_plan_says_how_many_pieces_it_has() {
+    let make = make("uniview_camera");
+    let mut bench = Bench::new(make.clone());
+    let mut visit = Visit::new(&make, &mut bench);
+    let wanted = want(
+        "week",
+        json!([
+            {"day": "mon", "from": "06:00", "to": "08:00", "kinds": ["always"]},
+            {"day": "mon", "from": "17:00", "to": "22:00", "kinds": ["always"]},
+            {"day": "sun", "from": "00:00", "to": "24:00", "kinds": ["always"]},
+        ]),
+    );
+    let written = now(visit.write("motion.week", ONE, &wanted, 0));
+    assert_eq!(written.outcome, Outcome::Done, "{written:?}");
+    let (_, _, body) = bench.sent.last().expect("it was sent");
+    let body: Value = serde_json::from_str(body).expect("JSON");
+    let mut pieces = BTreeMap::new();
+    for day in body["Days"].as_array().expect("the days") {
+        let slots = day["TimeSectionInfos"].as_array().map_or(0, Vec::len) as u64;
+        assert_eq!(day["Num"].as_u64(), Some(slots), "{day}");
+        pieces.insert(day["ID"].as_u64().expect("its number"), slots);
+    }
+    assert_eq!((pieces[&1], pieces[&2], pieces[&7]), (2, 0, 1), "{body}");
+}
+
+#[test]
 fn a_change_that_breaks_off_says_what_became_of_its_first_half() {
     let make = make("uniview_camera");
     let wanted = json!({"kind": "manual", "server": "198.51.100.9"})
