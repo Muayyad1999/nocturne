@@ -691,10 +691,17 @@ test.describe('the list', () => {
 
     await search.fill('Karwan, port 7');
     await expect(page.getByText('1 finished change does.')).toBeVisible();
-
     await search.fill('Karwan');
+    await expect(page.getByText('2 finished changes do.')).toBeVisible();
+
+    // One more is made and given up meanwhile, and is counted at once.
+    const id = await planned(rpc, 'Customer Karwan, port 9', device, ['interface FastEthernet0/9', 'description number 9']);
+    await expect(table.locator('tbody tr').filter({ hasText: 'Karwan, port 9' })).toHaveCount(1);
+    await rpc('changes.cancel', { id });
+    await expect(page.getByText('3 finished changes do.')).toBeVisible();
+
     await page.getByRole('button', { name: 'Show them' }).click();
-    await expect(table.locator('tbody tr')).toHaveCount(2);
+    await expect(table.locator('tbody tr')).toHaveCount(3);
     await expect(page.getByRole('combobox', { name: 'Filter by state' })).toHaveValue('');
 
     expect(console.messages).toEqual([]);

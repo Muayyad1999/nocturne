@@ -1001,6 +1001,25 @@ mod tests {
         // What the platform has no read for was never going to come.
         let unsupported = run(json!(["radio"])).await;
         assert_eq!(unsupported.state, jobs::JobState::Succeeded);
+
+        // It was not read either: with the other out of reach, nobody was.
+        let ghost = app
+            .rpc(
+                "devices.create",
+                json!({"name": "ghost", "address": "192.0.2.9", "transport": "none"}),
+            )
+            .await
+            .unwrap();
+        let params = json!({"device_ids": [lab.id("SW1"), ghost["id"]], "kinds": ["radio"]});
+        let started = app.rpc("collect.run", params).await.unwrap();
+        let none = jobs::wait(app, started["job_id"].as_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(none.state, jobs::JobState::Failed);
+        assert_eq!(
+            none.error.as_deref(),
+            Some("1 of 2 failed, 1 skipped; it worked for none")
+        );
     }
 
     #[tokio::test]

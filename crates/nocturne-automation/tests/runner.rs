@@ -472,6 +472,28 @@ async fn a_device_already_in_another_run_is_skipped_and_says_which_run_has_it() 
         lab.fake("SW1").seen().is_empty(),
         "no second session was opened on the busy device"
     );
+
+    // While it is busy, a run that fails on the other one worked for nobody.
+    let lease = state
+        .claim(&lab.id("SW1"), "run-earlier", "Nightly health check")
+        .expect("the device is free again");
+    let started = lab
+        .app
+        .rpc(
+            "runner.run",
+            json!({"filter": {}, "commands": ["show frobnicate"]}),
+        )
+        .await
+        .expect("the run starts");
+    let job = common::finished(&lab.app, &started).await;
+    drop(lease);
+    assert_eq!(
+        (job.state, job.error.as_deref()),
+        (
+            nocturne_app::jobs::JobState::Failed,
+            Some("1 of 2 failed, 1 skipped; it worked for none")
+        )
+    );
 }
 
 #[tokio::test]
