@@ -22,6 +22,7 @@ use serde_json::json;
 use crate::api::invoices_changed;
 use crate::billing::{self, Order, PeriodAsk, Skipped, Window, counted};
 use crate::calendar::{Calendar, WIDEST_SHIFT_MS, day_text};
+use crate::clock;
 use crate::db;
 use crate::model::{Customer, CustomerState, Invoice, InvoiceState, LineKind, Settings, Span};
 use crate::money::{Money, Totals};
@@ -65,6 +66,10 @@ pub struct RunParams {
     /// Issue each draft as it is made, instead of leaving it to be checked.
     #[serde(default)]
     pub issue: bool,
+    /// Somebody looked at the date those invoices will carry, and it is right
+    /// ([`crate::clock`]).
+    #[serde(default)]
+    pub date_confirmed: bool,
 }
 
 impl RunParams {
@@ -123,6 +128,8 @@ pub struct RunRow {
     lines: u32,
     /// What each plan is charged, and for which days.
     charges: Vec<RunCharge>,
+    /// What waited for this bill and is charged once.
+    once: Vec<RunOnce>,
     skipped_subscriptions: Vec<Skipped>,
     /// Days before this period that are on no bill either.
     earlier: Option<Stretch>,
@@ -141,6 +148,25 @@ struct RunCharge {
     /// How many days the price is for, when it was charged by the days.
     period_days: Option<i64>,
     amount: Money,
+}
+
+/// A single charge that was agreed to go on the next bill.
+#[derive(Debug, Serialize)]
+struct RunOnce {
+    description: String,
+    amount: Money,
+}
+
+fn once_of(invoice: &Invoice) -> Vec<RunOnce> {
+    invoice
+        .lines
+        .iter()
+        .filter(|line| line.charge_id.is_some())
+        .map(|line| RunOnce {
+            description: line.description.clone(),
+            amount: line.amount,
+        })
+        .collect()
 }
 
 fn charges_of(invoice: &Invoice) -> Vec<RunCharge> {
@@ -348,6 +374,13 @@ pub fn run(app: &App, settings: &Settings, params: &RunParams) -> AppResult<RunR
     let mut drafted: Vec<Invoice> = Vec::new();
     let mut issued: Vec<Invoice> = Vec::new();
     let run = util::new_id();
+    if !params.dry_run && params.issue {
+        // Asked once and before the first is written, or every customer would
+        // be left a draft with the same question on it.
+        db::atomically(store, |conn| {
+            clock::believed(conn, &calendar, None, util::now_ms(), params.date_confirmed)
+        })?;
+    }
     if !params.dry_run {
         app.audit(
             "isp.invoice.run.start",
@@ -462,7 +495,7 @@ pub fn run(app: &App, settings: &Settings, params: &RunParams) -> AppResult<RunR
         let mut invoice = built.invoice;
         let mut not_issued = None;
         if !params.dry_run && params.issue {
-            match billing::issue(app, settings, &invoice.id, None, None) {
+            match billing::issue(app, settings, &invoice.id, None, None, true) {
                 Ok(frozen) => invoice = frozen,
                 Err(err) => not_issued = Some(err.message),
             }
@@ -476,6 +509,7 @@ pub fn run(app: &App, settings: &Settings, params: &RunParams) -> AppResult<RunR
             total: invoice.total,
             lines: count(invoice.lines.len()),
             charges: charges_of(&invoice),
+            once: once_of(&invoice),
             skipped_subscriptions: built.skipped,
             earlier: built.earlier,
             warnings: built.warnings,
@@ -591,6 +625,7 @@ pub struct IssueOrder {
     pub dry_run: bool,
     pub due_at: Option<i64>,
     pub issued_at: Option<i64>,
+    pub date_confirmed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -658,6 +693,18 @@ pub fn issue_drafts(app: &App, settings: &Settings, order: &IssueOrder) -> AppRe
     }
     let run = util::new_id();
     if !order.dry_run {
+        let calendar = Calendar::of(settings)?;
+        db::atomically(store, |conn| {
+            clock::believed(
+                conn,
+                &calendar,
+                order.issued_at,
+                util::now_ms(),
+                order.date_confirmed,
+            )
+        })?;
+    }
+    if !order.dry_run {
         app.audit(
             "isp.invoice.issue.start",
             None,
@@ -686,7 +733,14 @@ pub fn issue_drafts(app: &App, settings: &Settings, order: &IssueOrder) -> AppRe
         let done = if order.dry_run {
             billing::would_issue(app, settings, &draft.id, order.due_at, order.issued_at)
         } else {
-            billing::issue(app, settings, &draft.id, order.due_at, order.issued_at)
+            billing::issue(
+                app,
+                settings,
+                &draft.id,
+                order.due_at,
+                order.issued_at,
+                true,
+            )
         };
         let invoice = match done {
             Ok(invoice) => invoice,

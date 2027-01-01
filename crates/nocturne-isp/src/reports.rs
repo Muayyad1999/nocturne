@@ -8,13 +8,14 @@
 //! date attached ([`Revenue::converted`]).
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use nocturne_app::{App, AppError, AppResult, util};
 use serde::{Deserialize, Serialize};
 
-use crate::calendar::{Calendar, DAY_MS};
+use crate::calendar::{Calendar, DAY_MS, parse_day};
 use crate::db;
-use crate::model::{CustomerState, InvoiceState, Settings};
+use crate::model::{Customer, CustomerState, InvoiceState, Settings};
 use crate::money::{
     Conversion, ConversionInput, Converted, Currency, Money, Totals, convert_totals,
 };
@@ -58,18 +59,59 @@ pub struct CurrencyArrears {
     pub invoices: u32,
 }
 
-/// What one customer owes, in one currency.
+/// What one customer owes, in one currency, with what somebody needs who is
+/// about to ring them: this is a list that is worked through, and a name and
+/// a sum are no use on the telephone.
 #[derive(Clone, Debug, Serialize)]
 pub struct CustomerArrears {
     pub customer_id: String,
     pub customer_name: String,
+    pub code: String,
     pub state: CustomerState,
+    pub phone: String,
+    pub address: String,
+    pub tower: Option<String>,
     pub outstanding: Money,
+    /// The part of it whose day is over.
+    pub overdue: Money,
     /// Days overdue of their oldest unpaid invoice, counted exactly as an
     /// invoice's own `days_overdue` is; `None` when nothing of theirs is
     /// overdue.
     pub oldest_days: Option<i64>,
     pub invoices: u32,
+    /// The day they said they would pay, while a bill it was about is unpaid.
+    pub promise: Option<Promised>,
+    /// Their money on account, which is beside what they owe and is never
+    /// taken off it here: whoever reads this sets it against a bill.
+    pub on_account: Totals,
+    /// Their money held in deposits, which is for something else.
+    pub deposits: Totals,
+}
+
+/// A promise as it stands today.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Promised {
+    pub day: String,
+    pub note: String,
+    pub made_at: i64,
+    /// Whole days until it: nothing on the day itself, and less than nothing
+    /// once it is over.
+    pub in_days: i64,
+}
+
+impl CustomerArrears {
+    /// Where somebody working through the list finds them: first whoever said
+    /// they would pay by today, then whoever is late, then what is not yet
+    /// due, and last the ones who named a day that has not come, whom nobody
+    /// needs to ring before it.
+    fn place(&self) -> u8 {
+        match &self.promise {
+            Some(promise) if promise.in_days <= 0 => 0,
+            Some(_) => 3,
+            None if self.oldest_days.is_some() => 1,
+            None => 2,
+        }
+    }
 }
 
 /// What stands in one customer's favour, in one currency.
@@ -90,7 +132,9 @@ pub struct Arrears {
     /// figure is not a number, and this result deliberately has nowhere to
     /// put it.
     pub by_currency: Vec<CurrencyArrears>,
-    /// Who owes what, worst first within each currency.
+    /// Who owes what, in the order to work through: a promise whose day has
+    /// come, then the longest overdue, then what is not due yet, and a promise
+    /// for a day to come at the end.
     pub customers: Vec<CustomerArrears>,
     /// What has been settled beyond the total of an issued invoice — paid
     /// more than it charged, or credited after it was paid — per currency.
@@ -137,20 +181,24 @@ pub fn arrears(app: &App, settings: &Settings, customer_id: Option<&str>) -> App
     // Per currency, then per customer; nothing crosses a currency boundary.
     let mut per_currency: BTreeMap<&'static str, CurrencyArrears> = BTreeMap::new();
     let mut per_customer: BTreeMap<(String, &'static str), CustomerArrears> = BTreeMap::new();
-    let mut names: BTreeMap<String, (String, CustomerState)> = BTreeMap::new();
+    let mut known: BTreeMap<String, Customer> = BTreeMap::new();
+    // When the bills went out that somebody still owes for, by customer.
+    let mut asked_for: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     // The ledger outlives the customer record; what is owed by, or to, an
     // account that was deleted is still money, and saying so is better than
     // dropping it.
-    let mut named = |customer_id: &str| -> AppResult<(String, CustomerState)> {
-        if let Some(known) = names.get(customer_id) {
+    let mut whose = |customer_id: &str| -> AppResult<Customer> {
+        if let Some(known) = known.get(customer_id) {
             return Ok(known.clone());
         }
-        let known = match db::customer(store, customer_id)? {
-            Some(customer) => (customer.name, customer.state),
-            None => ("(deleted customer)".to_string(), CustomerState::Cancelled),
-        };
-        names.insert(customer_id.to_string(), known.clone());
-        Ok(known)
+        let customer = db::customer(store, customer_id)?.unwrap_or_else(|| Customer {
+            id: customer_id.to_string(),
+            name: "(deleted customer)".to_string(),
+            state: CustomerState::Cancelled,
+            ..Customer::default()
+        });
+        known.insert(customer_id.to_string(), customer.clone());
+        Ok(customer)
     };
 
     for shortfall in &shortfalls {
@@ -202,18 +250,36 @@ pub fn arrears(app: &App, settings: &Settings, customer_id: Option<&str>) -> App
         bucket.amount = bucket.amount.plus(outstanding)?;
         bucket.invoices += 1;
 
-        let (name, state) = named(&shortfall.customer_id)?;
-        let row = per_customer
-            .entry((shortfall.customer_id.clone(), currency.code()))
-            .or_insert_with(|| CustomerArrears {
-                customer_id: shortfall.customer_id.clone(),
-                customer_name: name,
-                state,
-                outstanding: Money::zero(currency),
-                oldest_days: None,
-                invoices: 0,
-            });
+        asked_for
+            .entry(shortfall.customer_id.clone())
+            .or_default()
+            .extend(shortfall.issued_at);
+        let row = match per_customer.entry((shortfall.customer_id.clone(), currency.code())) {
+            Entry::Occupied(row) => row.into_mut(),
+            Entry::Vacant(place) => {
+                let customer = whose(&shortfall.customer_id)?;
+                place.insert(CustomerArrears {
+                    customer_id: shortfall.customer_id.clone(),
+                    customer_name: customer.name,
+                    code: customer.code,
+                    state: customer.state,
+                    phone: customer.contact.phone,
+                    address: customer.contact.address,
+                    tower: customer.service.tower,
+                    outstanding: Money::zero(currency),
+                    overdue: Money::zero(currency),
+                    oldest_days: None,
+                    invoices: 0,
+                    promise: None,
+                    on_account: Totals::new(),
+                    deposits: Totals::new(),
+                })
+            }
+        };
         row.outstanding = row.outstanding.plus(outstanding)?;
+        if days_overdue.is_some() {
+            row.overdue = row.overdue.plus(outstanding)?;
+        }
         row.invoices += 1;
         row.oldest_days = match (row.oldest_days, days_overdue) {
             (Some(old), Some(days)) => Some(old.max(days)),
@@ -230,12 +296,44 @@ pub fn arrears(app: &App, settings: &Settings, customer_id: Option<&str>) -> App
     }
 
     let mut customers: Vec<CustomerArrears> = per_customer.into_values().collect();
+    let on_account = by_customer(db::held(store, customer_id)?)?;
+    let deposits = by_customer(db::deposits_held(store, customer_id)?)?;
+    for row in &mut customers {
+        row.on_account = on_account
+            .get(&row.customer_id)
+            .cloned()
+            .unwrap_or_default();
+        row.deposits = deposits.get(&row.customer_id).cloned().unwrap_or_default();
+        let customer = whose(&row.customer_id)?;
+        let issued = asked_for.get(&row.customer_id).cloned().unwrap_or_default();
+        row.promise = match customer.promised(issued) {
+            None => None,
+            Some(promise) => Some(Promised {
+                in_days: parse_day(&promise.day)? - today.day(now),
+                day: promise.day.clone(),
+                note: promise.note.clone(),
+                made_at: promise.made_at,
+            }),
+        };
+    }
     customers.sort_by(|a, b| {
-        a.outstanding
-            .currency
-            .code()
-            .cmp(b.outstanding.currency.code())
+        // Two sums are only compared within one currency; across them the
+        // days decide, and then the name of the currency.
+        a.place()
+            .cmp(&b.place())
+            .then_with(|| match (&a.promise, &b.promise) {
+                (Some(a), Some(b)) => a.in_days.cmp(&b.in_days),
+                _ => std::cmp::Ordering::Equal,
+            })
+            .then(b.oldest_days.cmp(&a.oldest_days))
+            .then_with(|| {
+                a.outstanding
+                    .currency
+                    .code()
+                    .cmp(b.outstanding.currency.code())
+            })
             .then(b.outstanding.minor.cmp(&a.outstanding.minor))
+            .then_with(|| a.customer_name.cmp(&b.customer_name))
     });
 
     let mut overpaid = Totals::new();
@@ -243,13 +341,13 @@ pub fn arrears(app: &App, settings: &Settings, customer_id: Option<&str>) -> App
     for overpayment in db::overpayments(store, customer_id)? {
         let amount = overpayment.overpaid()?;
         overpaid.add(amount)?;
-        let (name, state) = named(&overpayment.customer_id)?;
+        let customer = whose(&overpayment.customer_id)?;
         let row = in_credit
             .entry((overpayment.customer_id.clone(), amount.currency.code()))
             .or_insert_with(|| CustomerOverpaid {
                 customer_id: overpayment.customer_id.clone(),
-                customer_name: name,
-                state,
+                customer_name: customer.name,
+                state: customer.state,
                 overpaid: Money::zero(amount.currency),
                 invoices: 0,
             });
@@ -277,6 +375,17 @@ pub fn arrears(app: &App, settings: &Settings, customer_id: Option<&str>) -> App
                owed and is not taken off it."
             .to_string(),
     })
+}
+
+/// Sums by customer and currency, as one set of figures for each customer.
+fn by_customer(sums: BTreeMap<(String, String), i64>) -> AppResult<BTreeMap<String, Totals>> {
+    let mut of: BTreeMap<String, Totals> = BTreeMap::new();
+    for ((customer_id, code), minor) in sums {
+        of.entry(customer_id)
+            .or_default()
+            .add(Money::new(minor, Currency::of(&code)?))?;
+    }
+    Ok(of)
 }
 
 // ------------------------------------------------------------------ revenue
@@ -309,7 +418,9 @@ pub struct Revenue {
     /// What was invoiced in the window, per currency.
     pub issued: Totals,
     /// What was actually received in the window, in the currency it was
-    /// received in — which is not the same list.
+    /// received in — which is not the same list. Each receipt once, on the day
+    /// the money came, whatever it was set against and when; a deposit only
+    /// from the day it was kept.
     pub received: Totals,
     /// What is owed right now, per currency.
     pub outstanding: Totals,

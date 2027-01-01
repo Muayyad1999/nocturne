@@ -1,4 +1,4 @@
-//! Where the ledger lives: five tables of this feature's own, and two
+//! Where the ledger lives: seven tables of this feature's own, and three
 //! document collections for the records there are only dozens of.
 //!
 //! A feature crate cannot add a migration to the core's `SCHEMA`
@@ -8,8 +8,8 @@
 //! Why tables rather than documents: the arrears report is "every invoice
 //! that fell due before this date and is still short, aged, per currency",
 //! over ten years of invoices and payments. That is a join and two indexes,
-//! not a scan of a document collection. Tariffs and links are dozens of rows
-//! that are always read whole, so they stay documents.
+//! not a scan of a document collection. Tariffs, links and single charges are
+//! dozens of rows that are always read whole, so they stay documents.
 //!
 //! **Every money column is an INTEGER of minor units with its currency in a
 //! column beside it.** There is no REAL column in this schema and there must
@@ -31,7 +31,7 @@
 //! "is this period already billed?" and the insert that follows it cannot
 //! have another request land between them.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nocturne_app::store::Store;
 use nocturne_app::{AppError, AppResult, util};
@@ -40,7 +40,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::model::{
-    CreditNote, Customer, CustomerState, Invoice, InvoiceState, Payment, Subscription,
+    CreditNote, Customer, CustomerState, Deposit, DepositState, Invoice, InvoiceState, Payment,
+    PaymentState, Settlement, SettlementState, Subscription,
 };
 use crate::money::{Currency, Money, overflow};
 
@@ -104,13 +105,13 @@ CREATE INDEX IF NOT EXISTS isp_invoice_due ON isp_invoice (state, due_at);
 CREATE TABLE IF NOT EXISTS isp_payment (
     id               TEXT PRIMARY KEY,
     customer_id      TEXT NOT NULL,
-    -- '' for a payment on account: received, not yet against an invoice.
+    -- From when a payment settled one invoice or none. Nothing writes this or
+    -- the two `settled` columns any more, and one thing reads them: the
+    -- statement that makes a row of isp_settlement of each (`adopt`).
     invoice_id       TEXT NOT NULL DEFAULT '',
     -- What was handed over.
     currency         TEXT NOT NULL,
     minor            INTEGER NOT NULL,
-    -- What it settles, in the invoice's currency, worked out once at the rate
-    -- it was taken at. '' and 0 when it settles nothing.
     settled_currency TEXT NOT NULL DEFAULT '',
     settled_minor    INTEGER NOT NULL DEFAULT 0,
     state            TEXT NOT NULL,
@@ -119,6 +120,48 @@ CREATE TABLE IF NOT EXISTS isp_payment (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS isp_payment_customer ON isp_payment (customer_id, at);
 CREATE INDEX IF NOT EXISTS isp_payment_invoice ON isp_payment (invoice_id);
+
+-- So much of one payment, against one bill. What is paid on a bill, and what
+-- of a payment is still on account, are both sums over this table; the
+-- payment itself is counted once, in its own.
+CREATE TABLE IF NOT EXISTS isp_settlement (
+    id               TEXT PRIMARY KEY,
+    payment_id       TEXT NOT NULL,
+    customer_id      TEXT NOT NULL,
+    invoice_id       TEXT NOT NULL,
+    -- How much of what was handed over it uses, in that currency.
+    currency         TEXT NOT NULL,
+    minor            INTEGER NOT NULL,
+    -- What it settles, in the invoice's currency, worked out once at the rate
+    -- it was set at.
+    settled_currency TEXT NOT NULL,
+    settled_minor    INTEGER NOT NULL,
+    -- 'standing' or 'taken_back'. A void payment settles nothing either, and
+    -- that is asked of the payment.
+    state            TEXT NOT NULL,
+    at               INTEGER NOT NULL,
+    body             TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS isp_settlement_payment ON isp_settlement (payment_id);
+CREATE INDEX IF NOT EXISTS isp_settlement_invoice ON isp_settlement (invoice_id, state);
+CREATE INDEX IF NOT EXISTS isp_settlement_customer ON isp_settlement (customer_id, state);
+
+-- The customer's money, held for something they took home. Its own table
+-- rather than a kind of payment: nothing that sums isp_payment may count it.
+CREATE TABLE IF NOT EXISTS isp_deposit (
+    id          TEXT PRIMARY KEY,
+    number      TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    currency    TEXT NOT NULL,
+    minor       INTEGER NOT NULL,
+    -- 'held', 'given_back', 'kept' or 'void'.
+    state       TEXT NOT NULL,
+    at          INTEGER NOT NULL,
+    ended_at    INTEGER,
+    body        TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS isp_deposit_customer ON isp_deposit (customer_id, at);
+CREATE INDEX IF NOT EXISTS isp_deposit_state ON isp_deposit (state, at);
 
 -- A credit note: money a customer stopped owing. Its own table rather than a
 -- negative payment, because a negative payment would be counted as money
@@ -141,7 +184,71 @@ CREATE INDEX IF NOT EXISTS isp_credit_invoice ON isp_credit (invoice_id);
 ";
 
 pub fn init(store: &Store) -> AppResult<()> {
-    store.with(|conn| conn.execute_batch(SCHEMA))
+    store.with(|conn| conn.execute_batch(SCHEMA))?;
+    atomically(store, adopt)
+}
+
+/// Give every payment that names its bill itself the settlement it stands
+/// for: the money recorded before one payment could settle several bills.
+///
+/// It is asked for at every start and not once, because a data directory can
+/// have been open in an older version in between. The settlement takes the
+/// payment's own id, so a payment gets one and never a second — also when it
+/// was taken back since.
+fn adopt(conn: &Connection) -> AppResult<()> {
+    /// What such a payment said about itself.
+    #[derive(Deserialize)]
+    struct Before {
+        #[serde(default)]
+        conversion: Option<crate::money::Conversion>,
+        #[serde(default)]
+        settled: Option<Money>,
+        #[serde(default = "yes")]
+        settled_exact: bool,
+    }
+    fn yes() -> bool {
+        true
+    }
+    let rows: Vec<(Settlement, Before)> = {
+        let mut statement = conn.prepare(
+            "SELECT p.id, p.customer_id, p.invoice_id, p.currency, p.minor, p.at, p.body
+               FROM isp_payment p
+              WHERE p.invoice_id <> ''
+                AND NOT EXISTS (SELECT 1 FROM isp_settlement s WHERE s.id = p.id)",
+        )?;
+        let rows = statement.query_map([], |row| {
+            let currency = currency_of(row, 3)?;
+            Ok((
+                Settlement {
+                    id: row.get(0)?,
+                    payment_id: row.get(0)?,
+                    customer_id: row.get(1)?,
+                    invoice_id: row.get(2)?,
+                    amount: Money::new(row.get(4)?, currency),
+                    at: row.get(5)?,
+                    ..Settlement::default()
+                },
+                body_of(row, 6)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (settlement, before) in rows {
+        put_settlement(
+            conn,
+            &Settlement {
+                // One that settled nothing that anybody wrote down counted
+                // for nothing, and goes on doing so.
+                settled: before
+                    .settled
+                    .unwrap_or_else(|| Money::zero(settlement.amount.currency)),
+                conversion: before.conversion,
+                settled_exact: before.settled_exact,
+                ..settlement
+            },
+        )?;
+    }
+    Ok(())
 }
 
 /// Where a query runs: on the store, which takes its lock for that one
@@ -212,6 +319,7 @@ pub fn atomically<T>(
 /// Records there are only dozens of, and that are always read whole.
 pub const TARIFFS: &str = "isp_tariffs";
 pub const LINKS: &str = "isp_links";
+pub const CHARGES: &str = "isp_charges";
 
 /// The key the next invoice number's counter lives under, per year.
 fn number_key(year: i32) -> String {
@@ -220,6 +328,26 @@ fn number_key(year: i32) -> String {
 
 fn credit_number_key(year: i32) -> String {
     format!("isp.credit_number.{year}")
+}
+
+fn receipt_number_key(year: i32) -> String {
+    format!("isp.receipt_number.{year}")
+}
+
+fn deposit_number_key(year: i32) -> String {
+    format!("isp.deposit_number.{year}")
+}
+
+/// A currency out of a column, which is only ever one this crate wrote there.
+fn currency_of(row: &Row<'_>, index: usize) -> rusqlite::Result<Currency> {
+    let code: String = row.get(index)?;
+    Currency::of(&code).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Text,
+            Box::new(std::io::Error::other(err.message)),
+        )
+    })
 }
 
 fn body_of<T: serde::de::DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
@@ -807,20 +935,13 @@ pub fn served(db: &impl Sql, tower: Option<&str>) -> AppResult<Vec<Served>> {
              ORDER BY c.name COLLATE NOCASE, s.started_at"
         ))?;
         let rows = statement.query_map(params_from_iter(values.iter()), |row| {
-            let currency: String = row.get(4)?;
             Ok(Served {
                 subscription: subscription_of(row, 0, now)?,
                 customer_id: row.get(1)?,
                 customer_name: row.get(2)?,
                 customer_state: CustomerState::of(&row.get::<_, String>(3)?)
                     .unwrap_or(CustomerState::Active),
-                currency: Currency::of(&currency).map_err(|err| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        4,
-                        rusqlite::types::Type::Text,
-                        Box::new(std::io::Error::other(err.message)),
-                    )
-                })?,
+                currency: currency_of(row, 4)?,
                 tower: row.get(5)?,
                 device_id: row.get(6)?,
                 interface: row.get(7)?,
@@ -1099,76 +1220,230 @@ pub fn next_invoice_number(conn: &Connection, year: i32, prefix: &str) -> AppRes
     Ok(format!("{prefix}{year}-{next:04}"))
 }
 
+// ------------------------------------------------------------- the last entry
+
+/// Where the moment of the last paper this crate dated by the clock is kept.
+const LAST_ENTRY: &str = "isp.last_entry";
+
+/// When the clock was last written onto paper here, or `None` in books nothing
+/// was ever written in. Books from before this was noted answer with the
+/// newest moment they hold that a clock wrote: not the dates on the papers,
+/// which can be typed in from a year ago.
+pub fn last_entry(conn: &Connection) -> AppResult<Option<i64>> {
+    let noted: Option<String> = conn
+        .query_row(
+            "SELECT value FROM kv WHERE key = ?1",
+            params![LAST_ENTRY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(at) = noted.and_then(|text| serde_json::from_str::<i64>(&text).ok()) {
+        return Ok(Some(at));
+    }
+    Ok(conn.query_row(
+        "SELECT MAX(at) FROM (
+             SELECT MAX(created_at) AS at FROM isp_invoice
+             UNION ALL
+             SELECT MAX(json_extract(body, '$.recorded_at')) FROM isp_payment
+             UNION ALL
+             SELECT MAX(json_extract(body, '$.recorded_at')) FROM isp_credit)",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn note_entry(conn: &Connection, now: i64) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO kv (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![LAST_ENTRY, now.to_string()],
+    )?;
+    Ok(())
+}
+
 // ------------------------------------------------------------------ payments
+
+/// The next receipt number, prefixed `R-` beside an invoice's year and a
+/// credit note's `CN-`. Taken inside [`atomically`] like both.
+pub fn next_receipt_number(conn: &Connection, year: i32, prefix: &str) -> AppResult<String> {
+    let next = next_in_sequence(conn, &receipt_number_key(year))?;
+    Ok(format!("{prefix}R-{year}-{next:04}"))
+}
 
 pub fn put_payment(db: &impl Sql, payment: &Payment) -> AppResult<()> {
     db.with(|conn| write_payment(conn, payment))
 }
 
+/// What is read from the settlements is not written here, so that there is
+/// one place that says what a payment settles.
 fn write_payment(conn: &Connection, payment: &Payment) -> rusqlite::Result<()> {
+    let stored = Payment {
+        settles: Vec::new(),
+        on_account: Money::zero(payment.amount.currency),
+        invoice_id: None,
+        conversion: None,
+        settled: None,
+        settled_exact: true,
+        ..payment.clone()
+    };
     conn.execute(
-        "INSERT INTO isp_payment (id, customer_id, invoice_id, currency, minor,
-                                  settled_currency, settled_minor, state, at, body)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-         ON CONFLICT (id) DO UPDATE SET invoice_id = excluded.invoice_id,
-             settled_currency = excluded.settled_currency,
-             settled_minor = excluded.settled_minor, state = excluded.state,
-             body = excluded.body",
+        "INSERT INTO isp_payment (id, customer_id, currency, minor, state, at, body)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (id) DO UPDATE SET state = excluded.state, body = excluded.body",
         params![
-            payment.id,
-            payment.customer_id,
-            payment.invoice_id.clone().unwrap_or_default(),
-            payment.amount.currency.code(),
-            payment.amount.minor,
-            payment
-                .settled
-                .map(|settled| settled.currency.code())
-                .unwrap_or_default(),
-            payment.settled.map(|settled| settled.minor).unwrap_or(0),
-            serde_json::to_value(payment.state)
-                .ok()
-                .and_then(|value| value.as_str().map(str::to_string))
-                .unwrap_or_default(),
-            payment.at,
-            to_sql(payment)?,
+            stored.id,
+            stored.customer_id,
+            stored.amount.currency.code(),
+            stored.amount.minor,
+            match stored.state {
+                PaymentState::Recorded => "recorded",
+                PaymentState::Void => "void",
+            },
+            stored.at,
+            to_sql(&stored)?,
         ],
     )?;
     Ok(())
 }
 
-pub fn payment(db: &impl Sql, id: &str) -> AppResult<Option<Payment>> {
+pub fn put_settlement(db: &impl Sql, settlement: &Settlement) -> AppResult<()> {
+    let stored = Settlement {
+        invoice_number: None,
+        ..settlement.clone()
+    };
     db.with(|conn| {
-        conn.query_row(
-            "SELECT body FROM isp_payment WHERE id = ?1",
-            params![id],
-            |row| body_of(row, 0),
-        )
-        .optional()
+        conn.execute(
+            "INSERT INTO isp_settlement (id, payment_id, customer_id, invoice_id, currency, minor,
+                                         settled_currency, settled_minor, state, at, body)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT (id) DO UPDATE SET state = excluded.state, body = excluded.body",
+            params![
+                stored.id,
+                stored.payment_id,
+                stored.customer_id,
+                stored.invoice_id,
+                stored.amount.currency.code(),
+                stored.amount.minor,
+                stored.settled.currency.code(),
+                stored.settled.minor,
+                match stored.state {
+                    SettlementState::Standing => "standing",
+                    SettlementState::TakenBack => "taken_back",
+                },
+                stored.at,
+                to_sql(&stored)?,
+            ],
+        )?;
+        Ok(())
     })
+}
+
+/// How many payments are asked about in one statement.
+const ASKED_AT_ONCE: usize = 500;
+
+/// Read what each payment settles into it, in the order the bills fell due.
+fn with_settlements(conn: &Connection, payments: Vec<Payment>) -> AppResult<Vec<Payment>> {
+    let mut of: HashMap<String, Vec<Settlement>> = HashMap::new();
+    for some in payments.chunks(ASKED_AT_ONCE) {
+        let marks = vec!["?"; some.len()].join(", ");
+        let mut statement = conn.prepare(&format!(
+            "SELECT s.body, i.number
+               FROM isp_settlement s LEFT JOIN isp_invoice i ON i.id = s.invoice_id
+              WHERE s.payment_id IN ({marks})
+              ORDER BY s.at, i.due_at, i.period_start, s.id"
+        ))?;
+        let rows = statement.query_map(
+            params_from_iter(some.iter().map(|payment| &payment.id)),
+            |row| {
+                let mut settlement: Settlement = body_of(row, 0)?;
+                settlement.invoice_number = row
+                    .get::<_, Option<String>>(1)?
+                    .filter(|number| !number.is_empty());
+                Ok(settlement)
+            },
+        )?;
+        for row in rows {
+            let row = row?;
+            of.entry(row.payment_id.clone()).or_default().push(row);
+        }
+    }
+    payments
+        .into_iter()
+        .map(|payment| {
+            let settles = of.remove(&payment.id).unwrap_or_default();
+            payment.with(settles)
+        })
+        .collect()
+}
+
+/// [`with_settlements`] in the same hold of the connection as the query that
+/// found the payments, so that the two describe one moment.
+fn payments_found(
+    db: &impl Sql,
+    find: impl FnOnce(&Connection) -> AppResult<Vec<Payment>>,
+) -> AppResult<Vec<Payment>> {
+    db.with(|conn| Ok(find(conn).and_then(|found| with_settlements(conn, found))))?
+}
+
+pub fn payment(db: &impl Sql, id: &str) -> AppResult<Option<Payment>> {
+    let found = payments_found(db, |conn| {
+        Ok(conn
+            .query_row(
+                "SELECT body FROM isp_payment WHERE id = ?1",
+                params![id],
+                |row| body_of::<Payment>(row, 0),
+            )
+            .optional()?
+            .into_iter()
+            .collect())
+    })?;
+    Ok(found.into_iter().next())
 }
 
 pub fn require_payment(db: &impl Sql, id: &str) -> AppResult<Payment> {
     payment(db, id)?.ok_or_else(|| missing("payment", id))
 }
 
+/// A customer's payments with money left that no bill has used, the first to
+/// come first.
+pub fn with_money_left(db: &impl Sql, customer_id: &str) -> AppResult<Vec<Payment>> {
+    let mut found = payments_found(db, |conn| {
+        let mut statement = conn.prepare_cached(
+            "SELECT body FROM isp_payment WHERE customer_id = ?1 AND state = 'recorded'
+              ORDER BY at, id",
+        )?;
+        let rows = statement.query_map(params![customer_id], |row| body_of(row, 0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })?;
+    found.retain(|payment| payment.on_account.minor > 0);
+    Ok(found)
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PaymentQuery {
     pub customer_id: Option<String>,
+    /// Payments that settle any of this invoice.
     pub invoice_id: Option<String>,
     /// Payments taken at or after this moment.
     pub since: Option<i64>,
     pub until: Option<i64>,
     /// `recorded` or `void`; both by default.
     pub state: Option<String>,
+    /// How it came in, in the ISP's own words and whatever their capitals.
+    pub method: Option<String>,
+    /// Who took it; `""` is the payments nobody put a name to.
+    pub taken_by: Option<String>,
     pub limit: Option<u32>,
     /// The id of the last payment of the page before: this page
     /// begins after it.
     pub cursor: Option<String>,
 }
 
-pub fn payments(db: &impl Sql, query: &PaymentQuery) -> AppResult<Vec<Payment>> {
-    let limit = i64::from(query.limit.unwrap_or(100).clamp(1, 2_000));
+/// The payments a query asks for, as conditions on `isp_payment`.
+fn payment_clauses(
+    query: &PaymentQuery,
+) -> AppResult<(Vec<&'static str>, Vec<rusqlite::types::Value>)> {
     let mut clauses: Vec<&str> = Vec::new();
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
     if let Some(customer_id) = &query.customer_id {
@@ -1176,7 +1451,10 @@ pub fn payments(db: &impl Sql, query: &PaymentQuery) -> AppResult<Vec<Payment>> 
         values.push(customer_id.clone().into());
     }
     if let Some(invoice_id) = &query.invoice_id {
-        clauses.push("invoice_id = ?");
+        clauses.push(
+            "id IN (SELECT payment_id FROM isp_settlement
+                     WHERE invoice_id = ? AND state = 'standing')",
+        );
         values.push(invoice_id.clone().into());
     }
     if let Some(since) = query.since {
@@ -1200,20 +1478,93 @@ pub fn payments(db: &impl Sql, query: &PaymentQuery) -> AppResult<Vec<Payment>> 
         clauses.push("state = ?");
         values.push(state.to_string().into());
     }
-    newest_first(
-        db,
-        "isp_payment",
-        "payment",
-        clauses,
-        values,
-        cursor_of(query.cursor.as_deref()),
-        limit,
-    )
+    if let Some(method) = &query.method {
+        clauses.push("COALESCE(json_extract(body, '$.method'), '') = ? COLLATE NOCASE");
+        values.push(method.trim().to_string().into());
+    }
+    if let Some(taken_by) = &query.taken_by {
+        clauses.push("COALESCE(json_extract(body, '$.taken_by'), '') = ? COLLATE NOCASE");
+        values.push(taken_by.trim().to_string().into());
+    }
+    Ok((clauses, values))
+}
+
+pub fn payments(db: &impl Sql, query: &PaymentQuery) -> AppResult<Vec<Payment>> {
+    let limit = i64::from(query.limit.unwrap_or(100).clamp(1, 2_000));
+    let (clauses, values) = payment_clauses(query)?;
+    payments_found(db, |conn| {
+        newest_first(
+            conn,
+            "isp_payment",
+            "payment",
+            clauses,
+            values,
+            cursor_of(query.cursor.as_deref()),
+            limit,
+        )
+    })
+}
+
+/// Payments that came in one way, were taken by one person and are in one
+/// currency: what they come to and how many there are.
+pub struct Takings {
+    pub method: String,
+    pub taken_by: String,
+    /// They were deposits until they were kept: nothing was handed over.
+    pub kept_deposits: bool,
+    pub amount: Money,
+    pub payments: u64,
+}
+
+/// What a query's payments come to, without the void ones. Every row of the
+/// books that matches, and not of a page of them.
+pub fn takings(db: &impl Sql, query: &PaymentQuery) -> AppResult<Vec<Takings>> {
+    let (mut clauses, values) = payment_clauses(query)?;
+    clauses.push("state = 'recorded'");
+    struct Row {
+        takings: Takings,
+        sum: (i64, i64),
+    }
+    let rows: Vec<Row> = db.with(|conn| {
+        let mut statement = conn.prepare(&format!(
+            "SELECT currency, {}, COUNT(*), method, taken_by, kept FROM (
+                 SELECT currency, minor,
+                        COALESCE(json_extract(body, '$.method'), '') AS method,
+                        COALESCE(json_extract(body, '$.taken_by'), '') AS taken_by,
+                        json_extract(body, '$.deposit_id') IS NOT NULL AS kept
+                   FROM isp_payment WHERE {})
+              GROUP BY method COLLATE NOCASE, taken_by COLLATE NOCASE, kept, currency
+              ORDER BY method COLLATE NOCASE, taken_by COLLATE NOCASE, kept, currency",
+            halves("minor"),
+            clauses.join(" AND ")
+        ))?;
+        let rows = statement.query_map(params_from_iter(values.iter()), |row| {
+            Ok(Row {
+                sum: (row.get(1)?, row.get(2)?),
+                takings: Takings {
+                    amount: Money::zero(currency_of(row, 0)?),
+                    payments: row.get::<_, i64>(3)?.max(0) as u64,
+                    method: row.get(4)?,
+                    taken_by: row.get(5)?,
+                    kept_deposits: row.get(6)?,
+                },
+            })
+        })?;
+        rows.collect()
+    })?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(Takings {
+                amount: Money::new(whole(row.sum.0, row.sum.1)?, row.takings.amount.currency),
+                ..row.takings
+            })
+        })
+        .collect()
 }
 
 /// A page of a table listed by `at DESC, id`, after the row `cursor` names.
 fn newest_first<T: serde::de::DeserializeOwned>(
-    db: &impl Sql,
+    conn: &Connection,
     table: &str,
     what: &str,
     mut clauses: Vec<&str>,
@@ -1221,44 +1572,40 @@ fn newest_first<T: serde::de::DeserializeOwned>(
     cursor: Option<&str>,
     limit: i64,
 ) -> AppResult<Vec<T>> {
-    let page = db.with(|conn| {
-        if let Some(cursor) = cursor {
-            let Some(at) = moment_of(conn, table, cursor)? else {
-                return Ok(None);
-            };
-            clauses.push("(at < ? OR (at = ? AND id > ?))");
-            values.extend([at.into(), at.into(), cursor.to_string().into()]);
-        }
-        let where_clause = if clauses.is_empty() {
-            String::new()
-        } else {
-            format!(" WHERE {}", clauses.join(" AND "))
+    if let Some(cursor) = cursor {
+        let Some(at) = moment_of(conn, table, cursor)? else {
+            return Err(not_a_row(what, cursor));
         };
-        values.push(limit.into());
-        let mut statement = conn.prepare(&format!(
-            "SELECT body FROM {table}{where_clause} ORDER BY at DESC, id LIMIT ?"
-        ))?;
-        statement
-            .query_map(params_from_iter(values.iter()), |row| body_of(row, 0))?
-            .collect::<rusqlite::Result<Vec<T>>>()
-            .map(Some)
-    })?;
-    page.ok_or_else(|| not_a_row(what, cursor.unwrap_or_default()))
+        clauses.push("(at < ? OR (at = ? AND id > ?))");
+        values.extend([at.into(), at.into(), cursor.to_string().into()]);
+    }
+    let where_clause = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", clauses.join(" AND "))
+    };
+    values.push(limit.into());
+    let mut statement = conn.prepare(&format!(
+        "SELECT body FROM {table}{where_clause} ORDER BY at DESC, id LIMIT ?"
+    ))?;
+    let rows = statement.query_map(params_from_iter(values.iter()), |row| body_of(row, 0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<T>>>()?)
 }
 
 /// What has been settled against one invoice, in that invoice's currency.
 ///
-/// Only recorded payments whose settled figure is in the invoice's own
-/// currency count — and a payment's settled figure was worked out once, at
-/// the rate it was taken at, so this sum does not move when a later payment
-/// uses a different rate.
+/// Only what still stands, of payments that are not void, in the invoice's own
+/// currency counts — and what a payment settles was worked out once, at the
+/// rate it was taken at, so this sum does not move when a later payment uses
+/// a different rate.
 pub fn settled_of_invoice(db: &impl Sql, invoice: &Invoice) -> AppResult<Money> {
     let (high, low): (i64, i64) = db.with(|conn| {
         conn.query_row(
             &format!(
-                "SELECT {} FROM isp_payment
-                  WHERE invoice_id = ?1 AND state = 'recorded' AND settled_currency = ?2",
-                halves("settled_minor")
+                "SELECT {} FROM isp_settlement s JOIN isp_payment p ON p.id = s.payment_id
+                  WHERE s.invoice_id = ?1 AND s.state = 'standing' AND p.state = 'recorded'
+                    AND s.settled_currency = ?2",
+                halves("s.settled_minor")
             ),
             params![invoice.id, invoice.currency.code()],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -1281,28 +1628,265 @@ pub fn received_between(db: &impl Sql, since: i64, until: i64) -> AppResult<Vec<
     )
 }
 
-/// Payments on account: received, recorded, not against any invoice.
+/// Money on account: what was received, less what of it stands against an
+/// invoice. A currency nothing is left in is not in the answer.
 pub fn on_account(db: &impl Sql, customer_id: Option<&str>) -> AppResult<Vec<(String, i64)>> {
+    let mut left: BTreeMap<String, i64> = BTreeMap::new();
+    for ((_, currency), minor) in held(db, customer_id)? {
+        let sum = left.entry(currency).or_default();
+        *sum = sum
+            .checked_add(minor)
+            .ok_or_else(|| overflow("adding up"))?;
+    }
+    Ok(left.into_iter().collect())
+}
+
+/// Money on account by customer and currency, for everybody or for one.
+pub fn held(
+    db: &impl Sql,
+    customer_id: Option<&str>,
+) -> AppResult<BTreeMap<(String, String), i64>> {
     let (filter, values): (&str, Vec<rusqlite::types::Value>) = match customer_id {
-        Some(id) => (" AND customer_id = ?", vec![id.to_string().into()]),
+        Some(id) => (" AND p.customer_id = ?", vec![id.to_string().into()]),
         None => ("", Vec::new()),
     };
-    per_currency(
+    let received = per_customer(
         db,
         &format!(
-            "SELECT currency, {} FROM isp_payment
-              WHERE state = 'recorded' AND invoice_id = ''{filter}
-              GROUP BY currency ORDER BY currency",
-            halves("minor")
+            "SELECT p.customer_id, p.currency, {} FROM isp_payment p
+              WHERE p.state = 'recorded'{filter} GROUP BY p.customer_id, p.currency",
+            halves("p.minor")
         ),
         &values,
-    )
+    )?;
+    let used = per_customer(
+        db,
+        &format!(
+            "SELECT p.customer_id, p.currency, {}
+               FROM isp_settlement s JOIN isp_payment p ON p.id = s.payment_id
+              WHERE s.state = 'standing' AND p.state = 'recorded'{filter}
+              GROUP BY p.customer_id, p.currency",
+            halves("s.minor")
+        ),
+        &values,
+    )?;
+    received
+        .into_iter()
+        .map(|(whose, minor)| {
+            let left = minor
+                .checked_sub(used.get(&whose).copied().unwrap_or(0))
+                .ok_or_else(|| overflow("taking away"))?;
+            Ok((whose, left))
+        })
+        .filter(|left| !matches!(left, Ok((_, 0))))
+        .collect()
+}
+
+/// A sum per customer and currency, taken in [`halves`] by `sql` — which
+/// selects the customer, the currency and then the two halves.
+fn per_customer(
+    db: &impl Sql,
+    sql: &str,
+    values: &[rusqlite::types::Value],
+) -> AppResult<BTreeMap<(String, String), i64>> {
+    type Halved = ((String, String), i64, i64);
+    let rows: Vec<Halved> = db.with(|conn| {
+        let mut statement = conn.prepare(sql)?;
+        let rows = statement.query_map(params_from_iter(values.iter()), |row| {
+            Ok(((row.get(0)?, row.get(1)?), row.get(2)?, row.get(3)?))
+        })?;
+        rows.collect()
+    })?;
+    rows.into_iter()
+        .map(|(whose, high, low)| Ok((whose, whole(high, low)?)))
+        .collect()
 }
 
 pub fn count_payments(db: &impl Sql, customer_id: &str) -> AppResult<u64> {
     let count: i64 = db.with(|conn| {
         conn.query_row(
             "SELECT COUNT(*) FROM isp_payment WHERE customer_id = ?1",
+            params![customer_id],
+            |row| row.get(0),
+        )
+    })?;
+    Ok(count.max(0) as u64)
+}
+
+// ----------------------------------------------------------------- deposits
+
+/// The next number for a deposit, prefixed `D-`: the paper a customer brings
+/// back to be given their money must not be taken for one that says they paid.
+pub fn next_deposit_number(conn: &Connection, year: i32, prefix: &str) -> AppResult<String> {
+    let next = next_in_sequence(conn, &deposit_number_key(year))?;
+    Ok(format!("{prefix}D-{year}-{next:04}"))
+}
+
+pub fn put_deposit(db: &impl Sql, deposit: &Deposit) -> AppResult<()> {
+    db.with(|conn| {
+        conn.execute(
+            "INSERT INTO isp_deposit (id, number, customer_id, currency, minor, state, at,
+                                      ended_at, body)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT (id) DO UPDATE SET state = excluded.state, ended_at = excluded.ended_at,
+                 body = excluded.body",
+            params![
+                deposit.id,
+                deposit.number,
+                deposit.customer_id,
+                deposit.amount.currency.code(),
+                deposit.amount.minor,
+                deposit.state.as_str(),
+                deposit.at,
+                deposit.ended_at,
+                to_sql(deposit)?,
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+pub fn deposit(db: &impl Sql, id: &str) -> AppResult<Option<Deposit>> {
+    db.with(|conn| {
+        conn.query_row(
+            "SELECT body FROM isp_deposit WHERE id = ?1",
+            params![id],
+            |row| body_of(row, 0),
+        )
+        .optional()
+    })
+}
+
+pub fn require_deposit(db: &impl Sql, id: &str) -> AppResult<Deposit> {
+    deposit(db, id)?.ok_or_else(|| missing("deposit", id))
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct DepositQuery {
+    pub customer_id: Option<String>,
+    /// `held`, `given_back`, `kept` or `void`; all of them by default.
+    pub state: Option<String>,
+    /// Deposits taken at or after this moment.
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+    pub limit: Option<u32>,
+    /// The id of the last deposit of the page before: this page
+    /// begins after it.
+    pub cursor: Option<String>,
+}
+
+pub fn deposits(db: &impl Sql, query: &DepositQuery) -> AppResult<Vec<Deposit>> {
+    let limit = i64::from(query.limit.unwrap_or(100).clamp(1, 2_000));
+    let mut clauses: Vec<&str> = Vec::new();
+    let mut values: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(customer_id) = &query.customer_id {
+        clauses.push("customer_id = ?");
+        values.push(customer_id.clone().into());
+    }
+    if let Some(state) = &query.state {
+        clauses.push("state = ?");
+        values.push(DepositState::of(state)?.as_str().to_string().into());
+    }
+    if let Some(since) = query.since {
+        clauses.push("at >= ?");
+        values.push(since.into());
+    }
+    if let Some(until) = query.until {
+        clauses.push("at < ?");
+        values.push(until.into());
+    }
+    db.with(|conn| {
+        Ok(newest_first(
+            conn,
+            "isp_deposit",
+            "deposit",
+            clauses,
+            values,
+            cursor_of(query.cursor.as_deref()),
+            limit,
+        ))
+    })?
+}
+
+/// What is held in deposits now, by customer and currency.
+pub fn deposits_held(
+    db: &impl Sql,
+    customer_id: Option<&str>,
+) -> AppResult<BTreeMap<(String, String), i64>> {
+    let (filter, values): (&str, Vec<rusqlite::types::Value>) = match customer_id {
+        Some(id) => (" AND customer_id = ?", vec![id.to_string().into()]),
+        None => ("", Vec::new()),
+    };
+    per_customer(
+        db,
+        &format!(
+            "SELECT customer_id, currency, {} FROM isp_deposit
+              WHERE state = 'held'{filter} GROUP BY customer_id, currency",
+            halves("minor")
+        ),
+        &values,
+    )
+}
+
+/// Which side of the drawer: deposits taken into it, or given back out of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drawer {
+    In,
+    Out,
+}
+
+/// Deposits that went into the drawer or out of it, by the same filters as
+/// payments. One that was given back went in all the same, on its own day;
+/// one that was recorded in error did neither.
+pub fn deposits_moved(
+    db: &impl Sql,
+    query: &PaymentQuery,
+    way: Drawer,
+) -> AppResult<Vec<(String, i64)>> {
+    let (day, by, only) = match way {
+        Drawer::In => ("at", "$.taken_by", "state <> 'void'"),
+        Drawer::Out => ("ended_at", "$.ended_by", "state = 'given_back'"),
+    };
+    let mut clauses: Vec<String> = vec![only.to_string()];
+    let mut values: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(customer_id) = &query.customer_id {
+        clauses.push("customer_id = ?".to_string());
+        values.push(customer_id.clone().into());
+    }
+    if let Some(since) = query.since {
+        clauses.push(format!("{day} >= ?"));
+        values.push(since.into());
+    }
+    if let Some(until) = query.until {
+        clauses.push(format!("{day} < ?"));
+        values.push(until.into());
+    }
+    if let Some(method) = &query.method {
+        clauses.push("COALESCE(json_extract(body, '$.method'), '') = ? COLLATE NOCASE".to_string());
+        values.push(method.trim().to_string().into());
+    }
+    if let Some(taken_by) = &query.taken_by {
+        clauses.push(format!(
+            "COALESCE(json_extract(body, '{by}'), '') = ? COLLATE NOCASE"
+        ));
+        values.push(taken_by.trim().to_string().into());
+    }
+    per_currency(
+        db,
+        &format!(
+            "SELECT currency, {} FROM isp_deposit WHERE {} GROUP BY currency ORDER BY currency",
+            halves("minor"),
+            clauses.join(" AND ")
+        ),
+        &values,
+    )
+}
+
+pub fn count_deposits(db: &impl Sql, customer_id: &str) -> AppResult<u64> {
+    let count: i64 = db.with(|conn| {
+        conn.query_row(
+            "SELECT COUNT(*) FROM isp_deposit WHERE customer_id = ?1",
             params![customer_id],
             |row| row.get(0),
         )
@@ -1407,15 +1991,17 @@ pub fn credits(db: &impl Sql, query: &CreditQuery) -> AppResult<Vec<CreditNote>>
         clauses.push("state = ?");
         values.push(state.to_string().into());
     }
-    newest_first(
-        db,
-        "isp_credit",
-        "credit note",
-        clauses,
-        values,
-        cursor_of(query.cursor.as_deref()),
-        limit,
-    )
+    db.with(|conn| {
+        Ok(newest_first(
+            conn,
+            "isp_credit",
+            "credit note",
+            clauses,
+            values,
+            cursor_of(query.cursor.as_deref()),
+            limit,
+        ))
+    })?
 }
 
 /// What has been credited against one invoice, in that invoice's currency.
@@ -1563,12 +2149,16 @@ fn unsettled(
                         (total_minor % {HALF} - paid_low - credited_low) % {HALF} AS owed_low
                    FROM (
                      SELECT i.id, i.number, i.customer_id, i.currency, i.total_minor,
-                            COALESCE((SELECT SUM(p.settled_minor / {HALF}) FROM isp_payment p
-                                       WHERE p.invoice_id = i.id AND p.state = 'recorded'
-                                         AND p.settled_currency = i.currency), 0) AS paid_high,
-                            COALESCE((SELECT SUM(p.settled_minor % {HALF}) FROM isp_payment p
-                                       WHERE p.invoice_id = i.id AND p.state = 'recorded'
-                                         AND p.settled_currency = i.currency), 0) AS paid_low,
+                            COALESCE((SELECT SUM(s.settled_minor / {HALF}) FROM isp_settlement s
+                                        JOIN isp_payment p ON p.id = s.payment_id
+                                       WHERE s.invoice_id = i.id AND s.state = 'standing'
+                                         AND p.state = 'recorded'
+                                         AND s.settled_currency = i.currency), 0) AS paid_high,
+                            COALESCE((SELECT SUM(s.settled_minor % {HALF}) FROM isp_settlement s
+                                        JOIN isp_payment p ON p.id = s.payment_id
+                                       WHERE s.invoice_id = i.id AND s.state = 'standing'
+                                         AND p.state = 'recorded'
+                                         AND s.settled_currency = i.currency), 0) AS paid_low,
                             COALESCE((SELECT SUM(c.minor / {HALF}) FROM isp_credit c
                                        WHERE c.invoice_id = i.id AND c.state = 'issued'
                                          AND c.currency = i.currency), 0) AS credited_high,
@@ -1586,19 +2176,12 @@ fn unsettled(
               ORDER BY due_at, period_start"
         ))?;
         let rows = statement.query_map(params_from_iter(values.iter()), |row| {
-            let currency: String = row.get(3)?;
             Ok(Row {
                 shortfall: Shortfall {
                     invoice_id: row.get(0)?,
                     number: row.get(1)?,
                     customer_id: row.get(2)?,
-                    currency: Currency::of(&currency).map_err(|err| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            3,
-                            rusqlite::types::Type::Text,
-                            Box::new(std::io::Error::other(err.message)),
-                        )
-                    })?,
+                    currency: currency_of(row, 3)?,
                     total_minor: row.get(4)?,
                     paid_minor: 0,
                     credited_minor: 0,

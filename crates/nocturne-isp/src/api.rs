@@ -10,16 +10,21 @@
 //! record and tells whoever is reading that nothing was sent — cutting the
 //! service off is a decision a person makes on the router.
 
+use std::collections::BTreeSet;
+
 use nocturne_app::{App, AppBuilder, AppError, AppResult, NoParams, settings, util};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::billing::counted;
 use crate::calendar::{Calendar, day_text};
-use crate::model::{Customer, Invoice, InvoiceView, LARGEST_ROUNDING, Settings, Subscription};
+use crate::model::{
+    Customer, Deposit, Invoice, InvoiceView, LARGEST_ROUNDING, Payment, Settings, Settlement,
+    Subscription, speed,
+};
 use crate::money::{CURRENCIES, Currency, Money};
 use crate::reports::open_end;
-use crate::{billing, db, network, plans, records, reports, runs};
+use crate::{billing, charges, db, deposits, network, payments, plans, records, reports, runs};
 
 pub const SETTINGS_SECTION: &str = "isp";
 
@@ -78,16 +83,68 @@ pub(crate) fn invoices_changed(app: &App, change: &str, invoices: &[&Invoice]) {
     );
 }
 
-fn payment_changed(app: &App, change: &str, payment: &crate::model::Payment) {
+/// Money came in, was set against bills, taken off them or withdrawn. Every
+/// bill that reads differently for it is named.
+fn payments_changed(app: &App, change: &str, payments: &[&Payment], invoice_ids: &[String]) {
     app.publish(
         "isp.payments.changed",
         &json!({
             "change": change,
-            "ids": [payment.id],
-            "customer_ids": [payment.customer_id],
-            "invoice_ids": payment.invoice_id.iter().collect::<Vec<_>>(),
+            "ids": payments.iter().map(|payment| &payment.id).collect::<Vec<_>>(),
+            "customer_ids": payments
+                .iter()
+                .map(|payment| &payment.customer_id)
+                .collect::<BTreeSet<_>>(),
+            "invoice_ids": invoice_ids,
         }),
     );
+}
+
+/// The bills a payment stands against, oldest first.
+fn bills_of(payment: &Payment) -> Vec<String> {
+    payment
+        .settles
+        .iter()
+        .filter(|settlement| settlement.stands())
+        .map(|settlement| settlement.invoice_id.clone())
+        .collect()
+}
+
+fn deposit_changed(app: &App, change: &str, deposit: &Deposit) {
+    app.publish(
+        "isp.deposits.changed",
+        &json!({
+            "change": change,
+            "ids": [deposit.id],
+            "customer_ids": [deposit.customer_id],
+        }),
+    );
+}
+
+/// What some settlements pay, for the trail: the bills by number, each with
+/// how much of it, and the rate when there was one.
+fn paid_by(settlements: &[&Settlement]) -> String {
+    settlements
+        .iter()
+        .map(|one| {
+            format!(
+                "{} of {}{}",
+                one.settled.said(),
+                match &one.invoice_number {
+                    Some(number) => format!("invoice {number}"),
+                    None => "an invoice".to_string(),
+                },
+                match &one.conversion {
+                    Some(conversion) => format!(
+                        " ({})",
+                        billing::conversion_note(conversion, one.amount, one.settled)
+                    ),
+                    None => String::new(),
+                }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A credit note was issued, set against an invoice or voided.
@@ -267,6 +324,9 @@ struct IssueParams {
     /// in the future.
     #[serde(default)]
     issued_at: Option<i64>,
+    /// Somebody looked at the date and it is right ([`crate::clock`]).
+    #[serde(default)]
+    date_confirmed: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -282,6 +342,14 @@ struct AllocateParams {
     id: String,
     /// The invoice to set it against.
     invoice_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TakeOffParams {
+    customer_id: String,
+    /// The charge that waits for their next bill.
+    id: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -408,7 +476,7 @@ fn value<T: Serialize>(result: T) -> AppResult<Value> {
         .map_err(|err| AppError::internal(format!("the answer could not be written: {err}")))
 }
 
-/// The invoice a payment or a credit note stands against, for the trail: by
+/// The invoice a credit note stands against, for the trail: by
 /// its number, which is what somebody reading it has on paper.
 fn against(view: Option<&InvoiceView>, invoice_id: Option<&String>) -> String {
     match (
@@ -419,6 +487,37 @@ fn against(view: Option<&InvoiceView>, invoice_id: Option<&String>) -> String {
         (None, Some(_)) => " against an invoice".to_string(),
         (None, None) => " on account".to_string(),
     }
+}
+
+fn audit_void(app: &App, payment: &Payment) {
+    let settles: Vec<&Settlement> = payment
+        .settles
+        .iter()
+        .filter(|settlement| settlement.stands())
+        .collect();
+    app.audit(
+        "isp.payment.void",
+        None,
+        format!(
+            "Voided {} of {} from customer {}{}",
+            payment.called(),
+            payment.amount.said(),
+            payment.customer_id,
+            if settles.is_empty() {
+                String::new()
+            } else {
+                format!(", which had paid {}", paid_by(&settles))
+            }
+        ),
+        json!({
+            "payment": payment.id,
+            "number": payment.number,
+            "customer": payment.customer_id,
+            "settles": payment.settles,
+            "amount": payment.amount,
+            "reason": payment.void_reason,
+        }),
+    );
 }
 
 fn invoice_views(app: &App, invoices: Vec<Invoice>) -> AppResult<Vec<InvoiceView>> {
@@ -523,6 +622,17 @@ pub fn init(builder: &mut AppBuilder) {
                 // next: a screen that worked it out would be a second
                 // calendar.
                 "billing": billing,
+                // What was agreed once and is on no bill yet, and the money
+                // of theirs that is held for something.
+                "next_bill": customer.to_charge(&bills),
+                "deposits": db::deposits(
+                    app.store(),
+                    &db::DepositQuery {
+                        customer_id: Some(customer.id.clone()),
+                        limit: Some(500),
+                        ..db::DepositQuery::default()
+                    },
+                )?,
                 "invoices": invoice_views(&app, invoices)?,
                 "balance": billing::balance(&app, &customer.id)?,
                 "usage": usage,
@@ -601,6 +711,81 @@ pub fn init(builder: &mut AppBuilder) {
     );
 
     router.add(
+        "isp.customer.promise",
+        |app: App, params: records::PromiseInput| async move {
+            let customer = records::promise(&app, &config(&app)?, &params)?;
+            app.audit(
+                "isp.customer.promise",
+                None,
+                match &customer.promise {
+                    Some(promise) => {
+                        format!(
+                            "Customer {} promised to pay on {}",
+                            customer.id, promise.day
+                        )
+                    }
+                    None => format!("Took off the promise of customer {} to pay", customer.id),
+                },
+                json!({
+                    "customer": customer.id,
+                    "day": customer.promise.as_ref().map(|promise| &promise.day),
+                    "note": customer.promise.as_ref().map(|promise| &promise.note),
+                }),
+            );
+            changed(&app, &["customers"]);
+            Ok(customer)
+        },
+    );
+
+    router.add(
+        "isp.next_bill.add",
+        |app: App, params: charges::NextBillInput| async move {
+            let done = charges::add_to_next_bill(&app, params)?;
+            app.audit(
+                "isp.next_bill.add",
+                None,
+                format!(
+                    "Put a charge of {} on the next bill of customer {}",
+                    done.charge.amount.said(),
+                    done.customer_id
+                ),
+                json!({
+                    "customer": done.customer_id,
+                    "charge": done.charge.id,
+                    "description": done.charge.description,
+                    "amount": done.charge.amount,
+                }),
+            );
+            changed(&app, &["customers"]);
+            Ok(done)
+        },
+    );
+
+    router.add(
+        "isp.next_bill.remove",
+        |app: App, params: TakeOffParams| async move {
+            let done = charges::take_off_next_bill(&app, &params.customer_id, &params.id)?;
+            app.audit(
+                "isp.next_bill.remove",
+                None,
+                format!(
+                    "Took a charge of {} off the next bill of customer {}",
+                    done.charge.amount.said(),
+                    done.customer_id
+                ),
+                json!({
+                    "customer": done.customer_id,
+                    "charge": done.charge.id,
+                    "description": done.charge.description,
+                    "amount": done.charge.amount,
+                }),
+            );
+            changed(&app, &["customers"]);
+            Ok(done)
+        },
+    );
+
+    router.add(
         "isp.customer.delete",
         |app: App, params: IdParams| async move {
             let deleted = records::delete_customer(&app, &params.id)?;
@@ -609,7 +794,8 @@ pub fn init(builder: &mut AppBuilder) {
                     "isp.customer.delete",
                     None,
                     format!(
-                        "Deleted customer {} (they had no invoices, payments or credit notes)",
+                        "Deleted customer {} (they had no invoices, payments, deposits or credit \
+                         notes)",
                         params.id
                     ),
                     json!({"customer": params.id, "name": deleted.name}),
@@ -634,10 +820,10 @@ pub fn init(builder: &mut AppBuilder) {
                 "isp.tariff.save",
                 None,
                 format!(
-                    "{} tariff {} ({} Mbit/s, {} {})",
+                    "{} tariff {} ({}, {} {})",
                     if saved.created { "Added" } else { "Updated" },
                     saved.tariff.name,
-                    saved.tariff.mbit,
+                    speed(saved.tariff.mbit, saved.tariff.upload_mbit),
                     saved.period_price.said(),
                     saved.tariff.period.each()
                 ),
@@ -664,6 +850,49 @@ pub fn init(builder: &mut AppBuilder) {
                     json!({"tariff": params.id}),
                 );
                 changed(&app, &["tariffs"]);
+            }
+            Ok(json!({"deleted": deleted, "name": name}))
+        },
+    );
+
+    // ------------------------------------------------------- single charges
+
+    router.add("isp.charges", |app: App, _: NoParams| async move {
+        charges::prices(&app)
+    });
+
+    router.add(
+        "isp.charge.save",
+        |app: App, params: charges::PriceInput| async move {
+            let (charge, created) = charges::save_price(&app, params)?;
+            app.audit(
+                "isp.charge.save",
+                None,
+                format!(
+                    "{} {} in the price list at {}",
+                    if created { "Put" } else { "Changed" },
+                    charge.name,
+                    charge.price.said()
+                ),
+                json!({"charge": charge.id, "price": charge.price}),
+            );
+            changed(&app, &["charges"]);
+            Ok(json!({"charge": charge, "created": created}))
+        },
+    );
+
+    router.add(
+        "isp.charge.delete",
+        |app: App, params: IdParams| async move {
+            let (deleted, name) = charges::delete_price(&app, &params.id)?;
+            if deleted {
+                app.audit(
+                    "isp.charge.delete",
+                    None,
+                    format!("Took {name} off the price list"),
+                    json!({"charge": params.id}),
+                );
+                changed(&app, &["charges"]);
             }
             Ok(json!({"deleted": deleted, "name": name}))
         },
@@ -700,12 +929,20 @@ pub fn init(builder: &mut AppBuilder) {
                 "isp.subscription.create",
                 None,
                 format!(
-                    "Subscribed customer {} to {} at {} {} ({} Mbit/s) from {first_day}",
+                    "Subscribed customer {} to {} at {} {} ({}) from {first_day}{}",
                     sold.customer_id,
                     sold.tariff_name,
                     sold.price.said(),
                     sold.period.each(),
-                    sold.mbit
+                    speed(sold.mbit, sold.upload_mbit),
+                    if saved.charges.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            ", and put {} on their next bill",
+                            counted(saved.charges.len(), "single charge")
+                        )
+                    }
                 ),
                 json!({
                     "subscription": sold.id,
@@ -713,10 +950,16 @@ pub fn init(builder: &mut AppBuilder) {
                     "tariff": sold.tariff_id,
                     "agreed_price": sold.price,
                     "agreed_mbit": sold.mbit,
+                    "agreed_upload_mbit": sold.upload_mbit,
                     "first_day": first_day,
+                    "charges": saved.charges,
                 }),
             );
-            changed(&app, &["subscriptions"]);
+            if saved.charges.is_empty() {
+                changed(&app, &["subscriptions"]);
+            } else {
+                changed(&app, &["subscriptions", "customers"]);
+            }
             Ok(saved)
         },
     );
@@ -732,13 +975,13 @@ pub fn init(builder: &mut AppBuilder) {
                 "isp.subscription.amend",
                 None,
                 format!(
-                    "Amended customer {}'s terms to {} at {} {} ({} Mbit/s) from {first_day}; the \
+                    "Amended customer {}'s terms to {} at {} {} ({}) from {first_day}; the \
                      old subscription ended rather than being rewritten",
                     new.customer_id,
                     new.tariff_name,
                     new.price.said(),
                     new.period.each(),
-                    new.mbit
+                    speed(new.mbit, new.upload_mbit)
                 ),
                 json!({
                     "subscription": new.id,
@@ -747,6 +990,7 @@ pub fn init(builder: &mut AppBuilder) {
                     "tariff": new.tariff_id,
                     "agreed_price": new.price,
                     "agreed_mbit": new.mbit,
+                    "agreed_upload_mbit": new.upload_mbit,
                     "first_day": first_day,
                 }),
             );
@@ -982,6 +1226,7 @@ pub fn init(builder: &mut AppBuilder) {
                         dry_run: params.dry_run.unwrap_or(true),
                         due_at: params.due_at,
                         issued_at: params.issued_at,
+                        date_confirmed: params.date_confirmed,
                     };
                     return runs::issue_drafts(&app, &settings, &order).and_then(value);
                 }
@@ -995,7 +1240,14 @@ pub fn init(builder: &mut AppBuilder) {
                 return billing::would_issue(&app, &settings, id, params.due_at, params.issued_at)
                     .and_then(value);
             }
-            let invoice = billing::issue(&app, &settings, id, params.due_at, params.issued_at)?;
+            let invoice = billing::issue(
+                &app,
+                &settings,
+                id,
+                params.due_at,
+                params.issued_at,
+                params.date_confirmed,
+            )?;
             app.audit(
                 "isp.invoice.issue",
                 None,
@@ -1094,66 +1346,318 @@ pub fn init(builder: &mut AppBuilder) {
     );
 
     router.add(
+        "isp.payments.totals",
+        |app: App, params: db::PaymentQuery| async move { payments::takings(&app, &params) },
+    );
+
+    router.add(
         "isp.payment.record",
-        |app: App, params: billing::PaymentInput| async move {
-            let recorded = billing::record_payment(&app, &calendar(&app)?, params)?;
+        |app: App, params: payments::PaymentInput| async move {
+            let settings = config(&app)?;
+            let recorded = payments::record(&app, &settings, &Calendar::of(&settings)?, &params)?;
+            if recorded.dry_run {
+                return Ok(recorded);
+            }
             let payment = &recorded.payment;
+            let settles: Vec<&Settlement> = payment.settles.iter().collect();
             app.audit(
                 "isp.payment.record",
                 None,
-                // How it came in is in the ISP's own words, so it goes with
-                // the other things somebody typed: in the detail.
+                // How it came in and who took it are in somebody's own words,
+                // so they go with the other things that were typed: in the
+                // detail.
                 format!(
-                    "Recorded {} from customer {}{}{}",
+                    "Recorded {} from customer {} as {}{}",
                     payment.amount.said(),
                     payment.customer_id,
-                    match (&payment.conversion, &payment.settled) {
-                        (Some(conversion), Some(settled)) => format!(
-                            " ({})",
-                            billing::conversion_note(conversion, payment.amount, *settled)
+                    payment.called(),
+                    match (settles.is_empty(), recorded.left.minor > 0) {
+                        (true, _) => ", on account".to_string(),
+                        (false, false) => format!(", for {}", paid_by(&settles)),
+                        (false, true) => format!(
+                            ", for {}, and {} on account",
+                            paid_by(&settles),
+                            recorded.left.said()
                         ),
-                        _ => String::new(),
-                    },
-                    against(recorded.invoice.as_ref(), payment.invoice_id.as_ref())
+                    }
                 ),
                 json!({
                     "payment": payment.id,
+                    "number": payment.number,
                     "customer": payment.customer_id,
-                    "invoice": payment.invoice_id,
                     "amount": payment.amount,
                     "method": payment.method,
-                    "conversion": payment.conversion,
-                    "settled": payment.settled,
-                    "settled_exact": payment.settled_exact,
+                    "taken_by": payment.taken_by,
+                    "settles": payment.settles,
+                    "on_account": payment.on_account,
+                    "date_confirmed": params.date_confirmed,
                 }),
             );
-            payment_changed(&app, "recorded", payment);
+            payments_changed(&app, "recorded", &[payment], &bills_of(payment));
             Ok(recorded)
+        },
+    );
+
+    router.add(
+        "isp.payment.settle",
+        |app: App, params: payments::SettleInput| async move {
+            let settled = payments::settle(&app, &calendar(&app)?, &params)?;
+            if settled.dry_run {
+                return Ok(settled);
+            }
+            let bills: Vec<&payments::SplitRow> = settled
+                .split
+                .iter()
+                .filter(|row| row.settles.minor > 0)
+                .collect();
+            app.audit(
+                "isp.payment.settle",
+                None,
+                format!(
+                    "Set {} that customer {} had on account against {}; {} is left there",
+                    settled.on_account.minus(settled.left)?.said(),
+                    settled.customer_id,
+                    bills
+                        .iter()
+                        .map(|row| format!(
+                            "invoice {} ({})",
+                            row.number.clone().unwrap_or_default(),
+                            row.settles.said()
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    if settled.left.is_zero() {
+                        "nothing".to_string()
+                    } else {
+                        settled.left.said()
+                    }
+                ),
+                json!({
+                    "customer": settled.customer_id,
+                    "payments": settled
+                        .payments
+                        .iter()
+                        .map(|payment| json!({
+                            "payment": payment.id,
+                            "number": payment.number,
+                            "settles": payment.settles,
+                        }))
+                        .collect::<Vec<_>>(),
+                    "left": settled.left,
+                }),
+            );
+            payments_changed(
+                &app,
+                "settled",
+                &settled.payments.iter().collect::<Vec<_>>(),
+                &bills
+                    .iter()
+                    .map(|row| row.invoice_id.clone())
+                    .collect::<Vec<_>>(),
+            );
+            Ok(settled)
+        },
+    );
+
+    router.add(
+        "isp.payment.take_back",
+        |app: App, params: payments::TakeBackInput| async move {
+            let taken = payments::take_back(&app, &calendar(&app)?, &params)?;
+            let payment = &taken.payment;
+            app.audit(
+                "isp.payment.take_back",
+                None,
+                format!(
+                    "Took {} back from customer {}: it was {}, and is on account",
+                    payment.called(),
+                    payment.customer_id,
+                    paid_by(&taken.settlements.iter().collect::<Vec<_>>())
+                ),
+                json!({
+                    "payment": payment.id,
+                    "number": payment.number,
+                    "customer": payment.customer_id,
+                    "settlements": taken.settlements,
+                    "reason": params.reason.trim(),
+                }),
+            );
+            payments_changed(
+                &app,
+                "taken_back",
+                &[payment],
+                &taken
+                    .settlements
+                    .iter()
+                    .map(|settlement| settlement.invoice_id.clone())
+                    .collect::<Vec<_>>(),
+            );
+            Ok(taken)
         },
     );
 
     router.add(
         "isp.payment.void",
         |app: App, params: ReasonParams| async move {
-            let payment = billing::void_payment(&app, &params.id, &params.reason)?;
+            let payment = payments::void(&app, &params.id, &params.reason)?;
+            audit_void(&app, &payment);
+            payments_changed(&app, "voided", &[&payment], &bills_of(&payment));
+            if let Some(deposit_id) = &payment.deposit_id {
+                deposit_changed(
+                    &app,
+                    "reopened",
+                    &db::require_deposit(app.store(), deposit_id)?,
+                );
+            }
+            Ok(payment)
+        },
+    );
+
+    // ------------------------------------------------------------- deposits
+
+    router.add(
+        "isp.deposits",
+        |app: App, params: db::DepositQuery| async move { db::deposits(app.store(), &params) },
+    );
+
+    router.add(
+        "isp.deposit.take",
+        |app: App, params: deposits::DepositInput| async move {
+            let settings = config(&app)?;
+            let deposit = deposits::take(&app, &settings, &Calendar::of(&settings)?, &params)?;
             app.audit(
-                "isp.payment.void",
+                "isp.deposit.take",
                 None,
                 format!(
-                    "Voided a payment of {} from customer {}",
-                    payment.amount.said(),
-                    payment.customer_id
+                    "Took a deposit of {} from customer {}, as {}",
+                    deposit.amount.said(),
+                    deposit.customer_id,
+                    deposit.number
                 ),
                 json!({
-                    "payment": payment.id,
-                    "customer": payment.customer_id,
-                    "invoice": payment.invoice_id,
-                    "amount": payment.amount,
-                    "reason": payment.void_reason,
+                    "deposit": deposit.id,
+                    "number": deposit.number,
+                    "customer": deposit.customer_id,
+                    "amount": deposit.amount,
+                    "held_for": deposit.held_for,
+                    "method": deposit.method,
+                    "taken_by": deposit.taken_by,
+                    "date_confirmed": params.date_confirmed,
                 }),
             );
-            payment_changed(&app, "voided", &payment);
-            Ok(payment)
+            deposit_changed(&app, "taken", &deposit);
+            Ok(deposit)
+        },
+    );
+
+    router.add(
+        "isp.deposit.give_back",
+        |app: App, params: deposits::GiveBackInput| async move {
+            let deposit = deposits::give_back(&app, &calendar(&app)?, &params)?;
+            app.audit(
+                "isp.deposit.give_back",
+                None,
+                format!(
+                    "Gave deposit {} of {} back to customer {}",
+                    deposit.number,
+                    deposit.amount.said(),
+                    deposit.customer_id
+                ),
+                json!({
+                    "deposit": deposit.id,
+                    "number": deposit.number,
+                    "customer": deposit.customer_id,
+                    "amount": deposit.amount,
+                    "by": deposit.ended_by,
+                    "note": deposit.ended_note,
+                }),
+            );
+            deposit_changed(&app, "given_back", &deposit);
+            Ok(deposit)
+        },
+    );
+
+    router.add(
+        "isp.deposit.keep",
+        |app: App, params: deposits::KeepInput| async move {
+            let kept = deposits::keep(&app, &calendar(&app)?, &params)?;
+            app.audit(
+                "isp.deposit.keep",
+                None,
+                format!(
+                    "Kept deposit {} of {} from customer {}: it is money on account now",
+                    kept.deposit.number,
+                    kept.deposit.amount.said(),
+                    kept.deposit.customer_id
+                ),
+                json!({
+                    "deposit": kept.deposit.id,
+                    "number": kept.deposit.number,
+                    "customer": kept.deposit.customer_id,
+                    "amount": kept.deposit.amount,
+                    "payment": kept.payment.id,
+                    "reason": kept.deposit.ended_note,
+                }),
+            );
+            deposit_changed(&app, "kept", &kept.deposit);
+            payments_changed(&app, "recorded", &[&kept.payment], &[]);
+            Ok(kept)
+        },
+    );
+
+    router.add(
+        "isp.deposit.reopen",
+        |app: App, params: ReasonParams| async move {
+            let reopened = deposits::reopen(&app, &params.id, &params.reason)?;
+            let deposit = &reopened.deposit;
+            app.audit(
+                "isp.deposit.reopen",
+                None,
+                format!(
+                    "Took back the end of deposit {} of {} from customer {}: it is held again",
+                    deposit.number,
+                    deposit.amount.said(),
+                    deposit.customer_id
+                ),
+                json!({
+                    "deposit": deposit.id,
+                    "number": deposit.number,
+                    "customer": deposit.customer_id,
+                    "amount": deposit.amount,
+                    "voided_payment": reopened.voided.as_ref().map(|payment| &payment.id),
+                    "reason": params.reason.trim(),
+                }),
+            );
+            deposit_changed(&app, "reopened", deposit);
+            if let Some(payment) = &reopened.voided {
+                payments_changed(&app, "voided", &[payment], &bills_of(payment));
+            }
+            Ok(reopened)
+        },
+    );
+
+    router.add(
+        "isp.deposit.void",
+        |app: App, params: ReasonParams| async move {
+            let deposit = deposits::void(&app, &calendar(&app)?, &params.id, &params.reason)?;
+            app.audit(
+                "isp.deposit.void",
+                None,
+                format!(
+                    "Voided deposit {} of {} from customer {}",
+                    deposit.number,
+                    deposit.amount.said(),
+                    deposit.customer_id
+                ),
+                json!({
+                    "deposit": deposit.id,
+                    "number": deposit.number,
+                    "customer": deposit.customer_id,
+                    "amount": deposit.amount,
+                    "reason": deposit.ended_note,
+                }),
+            );
+            deposit_changed(&app, "voided", &deposit);
+            Ok(deposit)
         },
     );
 

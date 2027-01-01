@@ -178,8 +178,66 @@ pub struct Customer {
     pub service: Service,
     pub tags: Vec<String>,
     pub notes: String,
+    /// When they said they would pay. Read through [`Customer::promised`]:
+    /// it is about the debts there were when it was made.
+    pub promise: Option<Promise>,
+    /// Single charges agreed with them and to go on their next bill. They
+    /// stay here once they are on one: which bill, if any, is asked of the
+    /// bills, as it is for a day of a plan.
+    pub next_bill: Vec<NextCharge>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// The day a customer said they would pay on, in the words of whoever they
+/// said it to.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Promise {
+    /// A day of the business's calendar, `2026-01-08`.
+    pub day: String,
+    pub note: String,
+    pub made_at: i64,
+}
+
+/// One thing to charge for once, waiting for a bill.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NextCharge {
+    pub id: String,
+    pub description: String,
+    /// Always in the currency the customer is billed in.
+    pub amount: Money,
+    pub added_at: i64,
+}
+
+impl Customer {
+    /// The single charges that are on no bill, given their bills that are not
+    /// void. A bill that is withdrawn gives back what was on it, and so does a
+    /// draft the line is taken off.
+    pub fn to_charge(&self, bills: &[Invoice]) -> Vec<NextCharge> {
+        self.next_bill
+            .iter()
+            .filter(|charge| {
+                !bills.iter().any(|bill| {
+                    bill.lines
+                        .iter()
+                        .any(|line| line.charge_id.as_deref() == Some(&charge.id))
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The promise, while any bill it was made about is still unpaid: a day
+    /// named in March for what was owed in March says nothing about June.
+    /// `issued` are the days those bills went out.
+    pub fn promised(&self, issued: impl IntoIterator<Item = i64>) -> Option<&Promise> {
+        let promise = self.promise.as_ref()?;
+        issued
+            .into_iter()
+            .any(|at| at <= promise.made_at)
+            .then_some(promise)
+    }
 }
 
 impl Default for Customer {
@@ -199,6 +257,8 @@ impl Default for Customer {
             service: Service::default(),
             tags: Vec::new(),
             notes: String::new(),
+            promise: None,
+            next_bill: Vec::new(),
             created_at: 0,
             updated_at: 0,
         }
@@ -295,6 +355,10 @@ pub struct Tariff {
     pub description: String,
     /// What the plan sells, in megabits per second.
     pub mbit: i64,
+    /// The speed the other way, from the customer, where it is another one.
+    /// `None` is the same both ways. Nothing is priced, added up or compared
+    /// by it: what is sold is `mbit`.
+    pub upload_mbit: Option<i64>,
     pub unit: Unit,
     /// Per megabit for [`Unit::PerMbit`], the whole plan for [`Unit::Flat`].
     pub price: Money,
@@ -310,6 +374,7 @@ impl Default for Tariff {
             name: String::new(),
             description: String::new(),
             mbit: 0,
+            upload_mbit: None,
             unit: Unit::Flat,
             price: Currency::of("USD")
                 .expect("USD is in the currency table")
@@ -340,6 +405,29 @@ pub fn megabits(mbit: i64, what: &str) -> AppResult<i64> {
         )));
     }
     Ok(mbit)
+}
+
+/// The upload speed of a plan as somebody entered it: nothing said, a zero or
+/// the same as the other way is a plan that is the same both ways.
+pub fn upload(entered: Option<i64>, mbit: i64) -> AppResult<Option<i64>> {
+    let Some(up) = entered.filter(|up| *up != 0 && *up != mbit) else {
+        return Ok(None);
+    };
+    if up < 0 {
+        return Err(AppError::invalid(
+            "an upload speed is a number of megabits, or nothing when it is the same both ways",
+        ));
+    }
+    megabits(up, "an upload speed").map(Some)
+}
+
+/// A plan's speed for a sentence: `10 Mbit/s`, or `10/2 Mbit/s` when it is
+/// not the same both ways.
+pub fn speed(mbit: i64, upload: Option<i64>) -> String {
+    match upload {
+        Some(up) => format!("{mbit}/{up} Mbit/s"),
+        None => format!("{mbit} Mbit/s"),
+    }
 }
 
 /// The figure for one whole period at these terms.
@@ -393,6 +481,8 @@ pub struct Subscription {
     pub tariff_name: String,
     /// The agreed megabits.
     pub mbit: i64,
+    /// The agreed speed from the customer, where it is another one.
+    pub upload_mbit: Option<i64>,
     pub unit: Unit,
     /// The agreed unit price (per megabit, or the flat figure).
     pub unit_price: Money,
@@ -430,6 +520,7 @@ impl Default for Subscription {
             tariff_id: String::new(),
             tariff_name: String::new(),
             mbit: 0,
+            upload_mbit: None,
             unit: Unit::Flat,
             unit_price: usd.zero(),
             price: usd.zero(),
@@ -637,6 +728,9 @@ pub struct InvoiceLine {
     /// The tariff's name as the subscription recorded it.
     pub tariff_name: Option<String>,
     pub mbit: Option<i64>,
+    pub upload_mbit: Option<i64>,
+    /// Which of the customer's single charges this is ([`NextCharge`]).
+    pub charge_id: Option<String>,
     pub unit: Option<Unit>,
     pub unit_price: Option<Money>,
     /// What one whole period at these terms would have cost.
@@ -657,6 +751,8 @@ impl Default for InvoiceLine {
             subscription_id: None,
             tariff_name: None,
             mbit: None,
+            upload_mbit: None,
+            charge_id: None,
             unit: None,
             unit_price: None,
             full_period_price: None,
@@ -802,7 +898,8 @@ pub struct InvoiceView {
     /// Whole days past its due day, when it is overdue: `1` throughout the
     /// day after it fell due. The arrears report counts the same way.
     pub days_overdue: Option<i64>,
-    /// The payments recorded against it, newest first.
+    /// The payments that stand against it, newest first. One can be against
+    /// other bills as well: what it settles here is in its `settles`.
     pub payments: Vec<Payment>,
     /// The credit notes against it, newest first.
     pub credits: Vec<CreditNote>,
@@ -913,58 +1010,321 @@ pub enum PaymentState {
     Void,
 }
 
-/// What was actually received.
+/// One act of paying: what was handed over, once, whatever it settles.
+///
+/// What it settles is not part of it. Each bill it pays, and how much of each,
+/// is a [`Settlement`] of its own, made when the money came in or any time
+/// after, and taken back with a reason; what no settlement uses stands on
+/// account. So a report that counts money counts these, each on the day it
+/// came, and setting money against a bill months later moves nothing into
+/// another month.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Payment {
     pub id: String,
+    /// The number of the receipt. `None` on money recorded before receipts
+    /// had one: a number given out later would be on no paper.
+    pub number: Option<String>,
     pub customer_id: String,
-    /// The invoice it settles. `None` is a payment on account: real money,
-    /// not yet against anything.
-    pub invoice_id: Option<String>,
     /// The amount and currency that were handed over.
     pub amount: Money,
-    /// The rate it was taken at, when the customer paid in a currency other
-    /// than the one they were invoiced in. Stored, never looked up again.
-    pub conversion: Option<Conversion>,
-    /// What this payment settles, in the invoice's currency — worked out once,
-    /// when it was taken, from the rate above. A receipt from March still
-    /// reconciles in November because this figure is not recomputed.
-    pub settled: Option<Money>,
-    /// False when the conversion rounded minor units away.
-    pub settled_exact: bool,
     /// Cash, bank transfer, a mobile wallet — the ISP's own words.
     pub method: String,
     pub reference: String,
     pub note: String,
+    /// Who took the money, as it was typed. Empty until somebody says.
+    pub taken_by: String,
     /// When the money changed hands.
     pub at: i64,
     pub state: PaymentState,
     pub void_reason: String,
     pub voided_at: Option<i64>,
+    /// The deposit this was until it was kept. Nothing was handed over then:
+    /// that happened when the deposit was taken.
+    pub deposit_id: Option<String>,
     pub recorded_at: i64,
+
+    // The rest is read from the settlements each time and never from here.
+    /// Every bill it was set against, what was taken back included.
+    pub settles: Vec<Settlement>,
+    /// What no bill has used. Nothing, once it is void.
+    pub on_account: Money,
+    /// The bill, its rate and what it settles there, when all of this payment
+    /// stands against one bill. `None` otherwise: `settles` has each of them.
+    pub invoice_id: Option<String>,
+    pub conversion: Option<Conversion>,
+    pub settled: Option<Money>,
+    /// False when the conversion rounded minor units away.
+    pub settled_exact: bool,
 }
 
 impl Default for Payment {
     fn default() -> Self {
+        let nothing = Currency::of("USD")
+            .expect("USD is in the currency table")
+            .zero();
         Payment {
             id: String::new(),
+            number: None,
             customer_id: String::new(),
-            invoice_id: None,
-            amount: Currency::of("USD")
-                .expect("USD is in the currency table")
-                .zero(),
-            conversion: None,
-            settled: None,
-            settled_exact: true,
+            amount: nothing,
             method: String::new(),
             reference: String::new(),
             note: String::new(),
+            taken_by: String::new(),
             at: 0,
             state: PaymentState::Recorded,
             void_reason: String::new(),
             voided_at: None,
+            deposit_id: None,
             recorded_at: 0,
+            settles: Vec::new(),
+            on_account: nothing,
+            invoice_id: None,
+            conversion: None,
+            settled: None,
+            settled_exact: true,
+        }
+    }
+}
+
+impl Payment {
+    /// Read what the settlements say into the payment that is shown.
+    pub fn with(mut self, settles: Vec<Settlement>) -> AppResult<Payment> {
+        let mut left = self.amount;
+        for one in settles.iter().filter(|one| one.stands()) {
+            left = left.minus(one.amount)?;
+        }
+        self.on_account = if self.state == PaymentState::Void {
+            Money::zero(self.amount.currency)
+        } else {
+            left
+        };
+        let mut standing = settles.iter().filter(|one| one.stands());
+        let whole = match (standing.next(), standing.next()) {
+            (Some(only), None) if only.amount == self.amount => Some(only.clone()),
+            _ => None,
+        };
+        self.settled_exact = whole.as_ref().is_none_or(|one| one.settled_exact);
+        self.conversion = whole.as_ref().and_then(|one| one.conversion);
+        self.settled = whole.as_ref().map(|one| one.settled);
+        self.invoice_id = whole.map(|one| one.invoice_id);
+        self.settles = settles;
+        Ok(self)
+    }
+
+    /// How a sentence calls it: by the number on the receipt.
+    pub fn called(&self) -> String {
+        match &self.number {
+            Some(number) => format!("receipt {number}"),
+            None => "a payment".to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettlementState {
+    #[default]
+    Standing,
+    /// Taken off the bill again, with a reason: the money is on account.
+    TakenBack,
+}
+
+/// So much of one payment, against one bill.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settlement {
+    pub id: String,
+    pub payment_id: String,
+    pub customer_id: String,
+    pub invoice_id: String,
+    /// The bill's number, which is read with it and not stored in it.
+    pub invoice_number: Option<String>,
+    /// How much of what was handed over it uses, in that currency.
+    pub amount: Money,
+    /// The rate it was worked out at, when the money was in another currency
+    /// than the bill. Stored, never looked up again.
+    pub conversion: Option<Conversion>,
+    /// What it settles, in the bill's currency — worked out once, when it was
+    /// set, from the rate above. A receipt from March still reconciles in
+    /// November because this figure is not recomputed.
+    pub settled: Money,
+    /// False when the conversion rounded minor units away.
+    pub settled_exact: bool,
+    /// When the money was set against the bill, which can be long after it
+    /// came.
+    pub at: i64,
+    pub state: SettlementState,
+    pub reason: String,
+    pub taken_back_at: Option<i64>,
+}
+
+impl Default for Settlement {
+    fn default() -> Self {
+        let nothing = Currency::of("USD")
+            .expect("USD is in the currency table")
+            .zero();
+        Settlement {
+            id: String::new(),
+            payment_id: String::new(),
+            customer_id: String::new(),
+            invoice_id: String::new(),
+            invoice_number: None,
+            amount: nothing,
+            conversion: None,
+            settled: nothing,
+            settled_exact: true,
+            at: 0,
+            state: SettlementState::Standing,
+            reason: String::new(),
+            taken_back_at: None,
+        }
+    }
+}
+
+impl Settlement {
+    pub fn stands(&self) -> bool {
+        self.state == SettlementState::Standing
+    }
+}
+
+// ------------------------------------------------------------------- deposit
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DepositState {
+    /// In the drawer, and the customer's.
+    #[default]
+    Held,
+    GivenBack,
+    /// Ours now, for a reason: it became a payment on that day.
+    Kept,
+    /// Recorded in error and withdrawn, with a reason. Never deleted.
+    Void,
+}
+
+impl DepositState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DepositState::Held => "held",
+            DepositState::GivenBack => "given_back",
+            DepositState::Kept => "kept",
+            DepositState::Void => "void",
+        }
+    }
+
+    pub fn of(text: &str) -> AppResult<DepositState> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "held" => Ok(DepositState::Held),
+            "given_back" => Ok(DepositState::GivenBack),
+            "kept" => Ok(DepositState::Kept),
+            "void" | "voided" => Ok(DepositState::Void),
+            other => Err(AppError::invalid(format!(
+                "“{other}” is not a deposit state (held, given_back, kept, void)"
+            ))),
+        }
+    }
+}
+
+/// The customer's money in our drawer: for a router they took home, until
+/// they bring it back.
+///
+/// Deliberately not a [`Payment`], and in a table of its own, so that no sum
+/// of what was received or of what stands on an account can take it in by
+/// forgetting to leave it out.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Deposit {
+    pub id: String,
+    /// A sequence of its own, and visibly not a receipt for a payment.
+    pub number: String,
+    pub customer_id: String,
+    pub amount: Money,
+    /// What it is held for: a router, a dish.
+    pub held_for: String,
+    pub method: String,
+    pub reference: String,
+    pub note: String,
+    pub taken_by: String,
+    pub at: i64,
+    pub state: DepositState,
+    /// When it was given back, kept or withdrawn.
+    pub ended_at: Option<i64>,
+    /// Who gave it back.
+    pub ended_by: String,
+    /// Why it was kept or withdrawn, or the note it was given back with.
+    pub ended_note: String,
+    /// The payment it became, when it was kept.
+    pub payment_id: Option<String>,
+    /// Ends that were undone, oldest first.
+    pub undone: Vec<UndoneEnd>,
+    pub recorded_at: i64,
+}
+
+/// A deposit that was marked given back or kept by mistake, and is held again.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UndoneEnd {
+    pub state: DepositState,
+    pub ended_at: i64,
+    pub ended_by: String,
+    pub ended_note: String,
+    pub undone_at: i64,
+    pub reason: String,
+}
+
+impl Default for Deposit {
+    fn default() -> Self {
+        Deposit {
+            id: String::new(),
+            number: String::new(),
+            customer_id: String::new(),
+            amount: Currency::of("USD")
+                .expect("USD is in the currency table")
+                .zero(),
+            held_for: String::new(),
+            method: String::new(),
+            reference: String::new(),
+            note: String::new(),
+            taken_by: String::new(),
+            at: 0,
+            state: DepositState::Held,
+            ended_at: None,
+            ended_by: String::new(),
+            ended_note: String::new(),
+            payment_id: None,
+            undone: Vec::new(),
+            recorded_at: 0,
+        }
+    }
+}
+
+// ------------------------------------------------------------ single charges
+
+/// Something in the price list that is charged once: an installation, a
+/// visit, a router.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PricedCharge {
+    pub id: String,
+    /// What the line on the bill says.
+    pub name: String,
+    pub price: Money,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl Default for PricedCharge {
+    fn default() -> Self {
+        PricedCharge {
+            id: String::new(),
+            name: String::new(),
+            price: Currency::of("USD")
+                .expect("USD is in the currency table")
+                .zero(),
+            created_at: 0,
+            updated_at: 0,
         }
     }
 }

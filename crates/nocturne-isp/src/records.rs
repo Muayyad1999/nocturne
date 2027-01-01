@@ -20,12 +20,13 @@ use nocturne_app::{App, AppError, AppResult, inventory, util};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use crate::billing::counted;
+use crate::billing::{ChargeInput, counted};
 use crate::calendar::{Calendar, day_text, parse_day};
+use crate::charges;
 use crate::db;
 use crate::model::{
-    Customer, CustomerState, Link, Period, Service, Settings, Subscription, SubscriptionState,
-    Tariff, Unit, agreed_price, megabits, period_price,
+    Customer, CustomerState, Link, NextCharge, Period, Promise, Service, Settings, Subscription,
+    SubscriptionState, Tariff, Unit, agreed_price, megabits, period_price, upload,
 };
 use crate::money::{Currency, Money};
 use crate::plans::{self, Closing};
@@ -158,6 +159,14 @@ pub fn save_customer(app: &App, mut input: CustomerInput) -> AppResult<SavedCust
                             counted(whole(subscriptions), "subscription"),
                             before.currency,
                             before.currency
+                        )));
+                    }
+                    if !customer.to_charge(&[]).is_empty() {
+                        return Err(AppError::conflict(format!(
+                            "{} has a charge in {} waiting for their next bill, which will be in \
+                             {wanted} then. Take it off first, and add it again at its price in \
+                             {wanted}.",
+                            before.name, before.currency
                         )));
                     }
                     customer.currency = wanted;
@@ -375,6 +384,52 @@ pub fn set_customer_state(
     })
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromiseInput {
+    pub id: String,
+    /// The day they said they would pay, `2026-01-08`. None takes the promise
+    /// off.
+    #[serde(default)]
+    pub day: Option<String>,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// Write down the day a customer said they would pay, in place of any they
+/// said before.
+pub fn promise(app: &App, settings: &Settings, input: &PromiseInput) -> AppResult<Customer> {
+    let business = Calendar::of(settings)?;
+    let day = input
+        .day
+        .as_deref()
+        .map(str::trim)
+        .filter(|day| !day.is_empty())
+        .map(parse_day)
+        .transpose()?;
+    db::atomically(app.store(), |conn| {
+        let now = util::now_ms();
+        let mut customer = db::require_customer(conn, input.id.trim())?;
+        customer.promise = match day {
+            None => None,
+            Some(day) if day < business.day(now) => {
+                return Err(AppError::invalid(format!(
+                    "{} is over. A promise is for a day to come, or for today",
+                    day_text(day)
+                )));
+            }
+            Some(day) => Some(Promise {
+                day: day_text(day),
+                note: input.note.trim().to_string(),
+                made_at: now,
+            }),
+        };
+        customer.updated_at = now;
+        db::put_customer(conn, &customer)?;
+        Ok(customer)
+    })
+}
+
 /// End every plan of a customer that has not ended, on this day. One that was
 /// to begin after it is taken back.
 fn end_with_the_account(
@@ -458,15 +513,21 @@ pub fn delete_customer(app: &App, id: &str) -> AppResult<DeletedCustomer> {
         let invoices = db::count_invoices(conn, id)?;
         let payments = db::count_payments(conn, id)?;
         let credits = db::count_credits(conn, id)?;
-        if invoices > 0 || payments > 0 || credits > 0 {
+        let deposits = db::count_deposits(conn, id)?;
+        if invoices > 0 || payments > 0 || credits > 0 || deposits > 0 {
             return Err(AppError::conflict(format!(
-                "{} has {}, {} and {}, and deleting a customer does not delete their ledger — \
+                "{} has {}, {} and {}{}, and deleting a customer does not delete their ledger — \
                  somebody will ask about them. An account can be cancelled instead: its \
                  invoices, payments and credit notes stay.",
                 customer.name,
                 counted(whole(invoices), "invoice"),
                 counted(whole(payments), "payment"),
-                counted(whole(credits), "credit note")
+                counted(whole(credits), "credit note"),
+                if deposits > 0 {
+                    format!(", and {} beside them", counted(whole(deposits), "deposit"))
+                } else {
+                    String::new()
+                }
             )));
         }
         // Nothing charged for these, so there is nothing for them to be the
@@ -489,6 +550,9 @@ pub struct TariffInput {
     pub name: Option<String>,
     pub description: Option<String>,
     pub mbit: Option<i64>,
+    /// The speed the other way, where it is another one; `0` is the same both
+    /// ways.
+    pub upload_mbit: Option<i64>,
     /// `per_mbit` or `flat`.
     pub unit: Option<String>,
     /// Per megabit for `per_mbit`, the whole plan for `flat`.
@@ -584,6 +648,7 @@ pub fn save_tariff(app: &App, input: TariffInput) -> AppResult<SavedTariff> {
     if let Some(mbit) = input.mbit {
         tariff.mbit = mbit;
     }
+    tariff.upload_mbit = upload(input.upload_mbit.or(tariff.upload_mbit), tariff.mbit)?;
     if let Some(unit) = &input.unit {
         tariff.unit = Unit::of(unit)?;
     }
@@ -657,6 +722,8 @@ pub struct SubscriptionInput {
     pub tariff_id: Option<String>,
     /// Override the tariff's megabits for this customer.
     pub mbit: Option<i64>,
+    /// Override the speed the other way; `0` is the same both ways.
+    pub upload_mbit: Option<i64>,
     /// Override the tariff's unit price (a negotiated figure).
     pub price: Option<Money>,
     /// Override the tariff's pricing unit.
@@ -668,6 +735,9 @@ pub struct SubscriptionInput {
     /// The same as a moment, for a caller that has one. One or the other.
     pub started_at: Option<i64>,
     pub note: Option<String>,
+    /// What is charged once with it, on the next bill: an installation, a
+    /// router ([`crate::charges`]).
+    pub charges: Vec<ChargeInput>,
 }
 
 #[derive(Debug, Serialize)]
@@ -675,6 +745,8 @@ pub struct SavedSubscription {
     pub subscription: Subscription,
     /// The subscription this one replaced, when terms were amended.
     pub ended: Option<Subscription>,
+    /// What was agreed with it and waits for the next bill.
+    pub charges: Vec<NextCharge>,
     pub note: String,
     /// Things worth telling the person who agreed it, that are not errors.
     pub warnings: Vec<String>,
@@ -730,6 +802,7 @@ pub fn create_subscription(
             "a subscription is for a number of megabits: say how many",
         ));
     }
+    let upload_mbit = upload(input.upload_mbit.or(tariff.upload_mbit), mbit)?;
     let unit_price = input.price.unwrap_or(tariff.price);
     if unit_price.is_negative() {
         return Err(AppError::invalid("an agreed price cannot be negative"));
@@ -739,8 +812,8 @@ pub fn create_subscription(
     // The customer's currency is checked in the transaction that writes the
     // subscription: a currency change is refused once a plan exists, and the
     // two would otherwise each pass the other's check.
-    let (subscription, warnings) = db::atomically(store, |conn| {
-        let customer = db::require_customer(conn, customer_id)?;
+    let (subscription, charges, warnings) = db::atomically(store, |conn| {
+        let mut customer = db::require_customer(conn, customer_id)?;
         if customer.state == CustomerState::Cancelled {
             return Err(AppError::conflict(format!(
                 "{} is cancelled; reactivate the account before selling them a plan",
@@ -754,6 +827,7 @@ pub fn create_subscription(
             tariff_id: tariff.id.clone(),
             tariff_name: tariff.name.clone(),
             mbit,
+            upload_mbit,
             unit,
             unit_price,
             price,
@@ -769,12 +843,21 @@ pub fn create_subscription(
             updated_at: now,
         };
         db::put_subscription(conn, &subscription)?;
+        let charges = input
+            .charges
+            .iter()
+            .map(|charge| charges::agree(&mut customer, charge, now))
+            .collect::<AppResult<Vec<_>>>()?;
+        if !charges.is_empty() {
+            db::put_customer(conn, &customer)?;
+        }
         let warnings = sold_warnings(conn, &business, &subscription)?;
-        Ok((subscription, warnings))
+        Ok((subscription, charges, warnings))
     })?;
     Ok(SavedSubscription {
         subscription,
         ended: None,
+        charges,
         note: format!(
             "the agreed megabits and price are this subscription's own copy; changing the tariff \
              “{}” later will not move them",
@@ -1191,6 +1274,9 @@ pub struct AmendInput {
     pub tariff_id: Option<String>,
     #[serde(default)]
     pub mbit: Option<i64>,
+    /// The speed the other way; `0` is the same both ways.
+    #[serde(default)]
+    pub upload_mbit: Option<i64>,
     #[serde(default)]
     pub price: Option<Money>,
     #[serde(default)]
@@ -1287,6 +1373,7 @@ pub fn amend_subscription(
         Ok(SavedSubscription {
             subscription: db::require_subscription(conn, &after.id)?,
             ended: Some(db::require_subscription(conn, &ended.id)?),
+            charges: Vec::new(),
             note: "the old terms ended rather than being overwritten: invoices already issued on \
                    them are untouched and still say what they said"
                 .to_string(),
@@ -1349,6 +1436,7 @@ fn amended_terms(
 ) -> AppResult<Subscription> {
     if tariff.is_none()
         && input.mbit.is_none()
+        && input.upload_mbit.is_none()
         && input.price.is_none()
         && input.unit.is_none()
         && input.period.is_none()
@@ -1363,6 +1451,7 @@ fn amended_terms(
             tariff_id: tariff.id.clone(),
             tariff_name: tariff.name.clone(),
             mbit: tariff.mbit,
+            upload_mbit: tariff.upload_mbit,
             unit: tariff.unit,
             unit_price: tariff.price,
             period: tariff.period,
@@ -1397,6 +1486,7 @@ fn amended_terms(
     }
     let after = Subscription {
         mbit,
+        upload_mbit: upload(input.upload_mbit.or(base.upload_mbit), mbit)?,
         unit,
         unit_price,
         price: agreed_price(unit, unit_price, mbit)?,

@@ -39,17 +39,21 @@
 //!
 //! | | written by | lives in | changed by |
 //! |---|---|---|---|
-//! | **records** | a person | [`model::Customer`], [`model::Tariff`], [`model::Subscription`], [`model::Link`] | `isp.customer.*`, `isp.tariff.*`, `isp.subscription.*`, `isp.link.*` |
-//! | **the ledger** | a person, once | [`model::Invoice`], [`model::Payment`], [`model::CreditNote`] | `isp.invoice.*`, `isp.payment.*`, `isp.credit.*` — issue, void, record; never recalculate |
+//! | **records** | a person | [`model::Customer`], [`model::Tariff`], [`model::Subscription`], [`model::PricedCharge`], [`model::Link`] | `isp.customer.*`, `isp.tariff.*`, `isp.subscription.*`, `isp.charge.*`, `isp.next_bill.*`, `isp.link.*` |
+//! | **the ledger** | a person, once | [`model::Invoice`], [`model::Payment`], [`model::Deposit`], [`model::CreditNote`] | `isp.invoice.*`, `isp.payment.*`, `isp.deposit.*`, `isp.credit.*` — issue, void, record; never recalculate |
 //! | **the network** | devices | nothing here | nothing: it is read through `monitor.*` at the moment a report is asked for |
 
 pub mod api;
 pub mod billing;
 pub mod calendar;
+pub mod charges;
+pub mod clock;
 pub mod db;
+pub mod deposits;
 pub mod model;
 pub mod money;
 pub mod network;
+pub mod payments;
 pub mod plans;
 pub mod records;
 pub mod reports;

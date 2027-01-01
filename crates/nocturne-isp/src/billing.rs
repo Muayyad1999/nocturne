@@ -1,4 +1,5 @@
-//! Invoices and payments: the part that has to be right.
+//! Invoices and credit notes: the part that has to be right. (What pays them
+//! is [`crate::payments`].)
 //!
 //! Three rules from `docs/dev/features/isp.md` are implemented here rather
 //! than hoped for:
@@ -49,13 +50,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::calendar::{Calendar, DAY_MS, Days, add_months, month_of, parse_day};
+use crate::clock;
 use crate::db;
 use crate::model::{
     CreditNote, CreditState, Customer, CustomerState, Invoice, InvoiceLine, InvoiceRef,
-    InvoiceState, InvoiceStatus, InvoiceView, LARGEST_ROUNDING, LineKind, Payment, PaymentState,
-    Period, Proration, Settings, Span, Subscription,
+    InvoiceState, InvoiceStatus, InvoiceView, LARGEST_ROUNDING, LineKind, Period, Proration,
+    Settings, Span, Subscription, speed,
 };
-use crate::money::{Conversion, ConversionInput, Currency, Money, Totals};
+use crate::money::{Conversion, Currency, Money, Totals};
 use crate::plans::{self, Plan, Stretch, invoice_ref, own_periods};
 
 /// `1 plan`, `2 plans`: a sentence that counts something.
@@ -865,6 +867,19 @@ fn build_on(
             .map(|(part, (amount, proration))| line_of(calendar, part, amount, proration))
             .collect();
     }
+    // What was agreed to go on their next bill goes on the next one that bills
+    // them a plan, or on one that is for single charges and names none. A
+    // period with no plan to charge is not the occasion: that bill would be
+    // for a month, and the month could then not be billed for a plan they are
+    // sold in the middle of it.
+    if !lines.is_empty() || (window.span == Span::Charge && order.charge.is_none()) {
+        for waiting in customer.to_charge(&invoices) {
+            lines.push(InvoiceLine {
+                charge_id: Some(waiting.id),
+                ..adjustment(&waiting.description, waiting.amount, customer.currency)?
+            });
+        }
+    }
     if let Some(charge) = &order.charge {
         let line = adjustment(&charge.description, charge.amount, customer.currency)?;
         if charge.amount.minor <= 0 {
@@ -931,9 +946,9 @@ fn line_of(
         id: util::new_id(),
         kind: LineKind::Subscription,
         description: format!(
-            "{} — {} Mbit/s{}",
+            "{} — {}{}",
             terms.tariff_name,
-            terms.mbit,
+            speed(terms.mbit, terms.upload_mbit),
             if proration.is_some() {
                 " (part period)"
             } else {
@@ -943,6 +958,8 @@ fn line_of(
         subscription_id: Some(terms.id.clone()),
         tariff_name: Some(terms.tariff_name.clone()),
         mbit: Some(terms.mbit),
+        upload_mbit: terms.upload_mbit,
+        charge_id: None,
         unit: Some(terms.unit),
         unit_price: Some(terms.unit_price),
         full_period_price: Some(terms.price),
@@ -1149,7 +1166,7 @@ pub fn remove_line(app: &App, invoice_id: &str, line_id: &str) -> AppResult<Invo
 
 /// How a refusal names an invoice: by its number, and never by an id nobody
 /// has seen.
-fn named(invoice: &Invoice) -> String {
+pub(crate) fn named(invoice: &Invoice) -> String {
     match &invoice.number {
         Some(number) => format!("invoice {number}"),
         None => "that draft".to_string(),
@@ -1200,10 +1217,14 @@ pub fn issue(
     id: &str,
     due_at: Option<i64>,
     issued_at: Option<i64>,
+    date_confirmed: bool,
 ) -> AppResult<Invoice> {
     db::atomically(app.store(), |conn| {
+        let now = util::now_ms();
         let mut invoice = db::require_invoice(conn, id)?;
-        let year = settle_terms(&mut invoice, settings, due_at, issued_at, util::now_ms())?;
+        let year = settle_terms(&mut invoice, settings, due_at, issued_at, now)?;
+        let calendar = Calendar::stored(invoice.utc_offset_minutes);
+        clock::believed(conn, &calendar, issued_at, now, date_confirmed)?;
         invoice.number = Some(db::next_invoice_number(
             conn,
             year,
@@ -1312,15 +1333,17 @@ fn void_on(conn: &Connection, id: &str, reason: &str) -> AppResult<Invoice> {
     )?;
     if !settled.is_empty() {
         return Err(AppError::conflict(format!(
-            "{} recorded against {}, and voiding it would hide money that was actually received. \
-             Void the payment first if it was recorded in error.",
+            "{} against {}, and voiding it would hide money that was actually received. Take it \
+             off this invoice first: it then stands on account, and can be set against the one \
+             that replaces this.",
             if settled.len() == 1 {
-                "1 payment is".to_string()
+                "1 payment stands".to_string()
             } else {
-                format!("{} payments are", settled.len())
+                format!("{} payments stand", settled.len())
             },
             named(&invoice)
-        )));
+        ))
+        .with_details(json!({"reason": "paid"})));
     }
     let credited = db::credits(
         conn,
@@ -1426,215 +1449,6 @@ pub fn reissue(app: &App, id: &str, reason: &str) -> AppResult<Reissued> {
     })
 }
 
-// ------------------------------------------------------------------ payments
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PaymentInput {
-    pub customer_id: String,
-    /// The invoice it settles. Leave it out for a payment on account.
-    #[serde(default)]
-    pub invoice_id: Option<String>,
-    pub amount: Money,
-    /// Cash, bank transfer, a mobile wallet — the ISP's own words.
-    #[serde(default)]
-    pub method: String,
-    #[serde(default)]
-    pub reference: String,
-    #[serde(default)]
-    pub note: String,
-    /// When the money changed hands; now by default.
-    #[serde(default)]
-    pub at: Option<i64>,
-    /// Required when the money is in a currency other than the invoice's.
-    #[serde(default)]
-    pub conversion: Option<ConversionInput>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct RecordedPayment {
-    pub payment: Payment,
-    /// The invoice as it now reads, when the payment settles one.
-    pub invoice: Option<InvoiceView>,
-    pub warnings: Vec<String>,
-}
-
-pub fn record_payment(
-    app: &App,
-    calendar: &Calendar,
-    input: PaymentInput,
-) -> AppResult<RecordedPayment> {
-    db::atomically(app.store(), |conn| {
-        let now = util::now_ms();
-        let at = input.at.unwrap_or(now);
-        let customer = db::require_customer(conn, input.customer_id.trim())?;
-        if input.amount.minor <= 0 {
-            return Err(AppError::invalid(
-                "a payment is what was received, so it is more than nothing. A correction is a \
-                 void of the payment that was wrong, not a negative one.",
-            ));
-        }
-        input.amount.enterable("a payment")?;
-        if input.method.trim().is_empty() {
-            return Err(AppError::invalid(
-                "say how the money came in (cash, bank transfer, a wallet): a payment with no \
-                 method cannot be reconciled against anything",
-            ));
-        }
-        let mut warnings: Vec<String> = Vec::new();
-        let invoice = match input
-            .invoice_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-        {
-            Some(id) => Some(db::require_invoice(conn, id)?),
-            None => None,
-        };
-
-        let (conversion, settled, settled_exact) = match &invoice {
-            None => {
-                if input.conversion.is_some() {
-                    return Err(AppError::invalid(
-                        "a rate belongs to a payment that settles an invoice in another currency; \
-                         this one is on account, so it is simply the amount that was received",
-                    ));
-                }
-                (None, None, true)
-            }
-            Some(invoice) => {
-                if invoice.customer_id != customer.id {
-                    return Err(AppError::invalid(format!(
-                        "{} belongs to another customer",
-                        named(invoice)
-                    )));
-                }
-                match invoice.state {
-                    InvoiceState::Issued => {}
-                    InvoiceState::Draft => {
-                        return Err(AppError::conflict(
-                            "that invoice is still a draft: issue it before taking money against \
-                             it, or record the payment on account",
-                        ));
-                    }
-                    InvoiceState::Void => {
-                        return Err(AppError::conflict(format!(
-                            "{} is void; record the payment against the invoice that replaced \
-                             it, or on account",
-                            named(invoice)
-                        )));
-                    }
-                }
-                if input.amount.currency == invoice.currency {
-                    if input.conversion.is_some() {
-                        return Err(AppError::invalid(format!(
-                            "this payment and {} are both in {}: there is nothing to convert, so \
-                             no rate is recorded",
-                            named(invoice),
-                            invoice.currency
-                        )));
-                    }
-                    (None, Some(input.amount), true)
-                } else {
-                    let conversion = input
-                        .conversion
-                        .as_ref()
-                        .ok_or_else(|| {
-                            AppError::invalid(format!(
-                                "this payment is in {} and the invoice is in {}. Enter the rate \
-                                 you actually got: there is no rate feed, and nothing here will \
-                                 guess one.",
-                                input.amount.currency, invoice.currency
-                            ))
-                        })?
-                        .resolve(at)?;
-                    if !conversion.relates(input.amount.currency, invoice.currency) {
-                        return Err(AppError::invalid(format!(
-                            "that rate is between {} and {}, and this payment settles {} against \
-                             an invoice in {}",
-                            conversion.from, conversion.to, input.amount.currency, invoice.currency
-                        )));
-                    }
-                    let applied = conversion.apply(input.amount)?;
-                    // What it settles is added up as well, in the invoice's
-                    // currency, and a rate can make a sensible amount absurd.
-                    applied.amount.enterable("what this payment settles")?;
-                    if !applied.exact {
-                        warnings.push(format!(
-                            "at that rate {} is {}, which was rounded, and that is what the \
-                             invoice is settled by; the rate and the amount received are both \
-                             recorded",
-                            input.amount.said(),
-                            applied.amount.said()
-                        ));
-                    }
-                    (Some(conversion), Some(applied.amount), applied.exact)
-                }
-            }
-        };
-
-        let payment = Payment {
-            id: util::new_id(),
-            customer_id: customer.id.clone(),
-            invoice_id: invoice.as_ref().map(|invoice| invoice.id.clone()),
-            amount: input.amount,
-            conversion,
-            settled,
-            settled_exact,
-            method: input.method.trim().to_string(),
-            reference: input.reference.trim().to_string(),
-            note: input.note,
-            at,
-            state: PaymentState::Recorded,
-            void_reason: String::new(),
-            voided_at: None,
-            recorded_at: now,
-        };
-        db::put_payment(conn, &payment)?;
-
-        let view = match invoice {
-            Some(invoice) => {
-                let view = invoice_view(conn, calendar, invoice, now)?;
-                if view.outstanding.is_negative() {
-                    warnings.push(format!(
-                        "{} is now overpaid by {}; the extra stays recorded against it rather \
-                         than being moved anywhere on its own",
-                        named(&view.invoice),
-                        Money::new(-view.outstanding.minor, view.outstanding.currency).said()
-                    ));
-                }
-                Some(view)
-            }
-            None => None,
-        };
-        Ok(RecordedPayment {
-            payment,
-            invoice: view,
-            warnings,
-        })
-    })
-}
-
-pub fn void_payment(app: &App, id: &str, reason: &str) -> AppResult<Payment> {
-    db::atomically(app.store(), |conn| {
-        let mut payment = db::require_payment(conn, id)?;
-        if reason.trim().is_empty() {
-            return Err(AppError::invalid(
-                "voiding a payment needs a reason: money that was recorded and then withdrawn has \
-                 to say why",
-            ));
-        }
-        if payment.state == PaymentState::Void {
-            return Err(AppError::conflict("that payment is already void"));
-        }
-        payment.state = PaymentState::Void;
-        payment.void_reason = reason.trim().to_string();
-        payment.voided_at = Some(util::now_ms());
-        db::put_payment(conn, &payment)?;
-        Ok(payment)
-    })
-}
-
 // ----------------------------------------------------------- credit notes
 
 #[derive(Debug, Deserialize)]
@@ -1652,6 +1466,9 @@ pub struct CreditInput {
     /// When it was agreed; now by default.
     #[serde(default)]
     pub at: Option<i64>,
+    /// Somebody looked at the date and it is right ([`clock`]).
+    #[serde(default)]
+    pub date_confirmed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1715,6 +1532,7 @@ pub fn issue_credit(
             None => None,
         };
 
+        clock::believed(conn, calendar, input.at, now, input.date_confirmed)?;
         // The business's year, as an invoice's number is: a note agreed in
         // the first hours of 1 January is this year's.
         let year = calendar.year(at)?;
@@ -2026,7 +1844,8 @@ pub struct Balance {
     pub customer_id: String,
     /// What is still owed on issued invoices, in the invoices' currency.
     pub outstanding: Totals,
-    /// Money received and not yet against an invoice, as it was received.
+    /// Money received and not yet against an invoice, as it was received:
+    /// also what is left of a payment that was more than its bills.
     pub on_account: Totals,
     /// Credit notes standing against the account rather than one invoice.
     /// Not money: nobody can be paid out of this.
