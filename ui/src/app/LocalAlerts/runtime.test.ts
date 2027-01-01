@@ -1065,19 +1065,26 @@ describe('what goes wrong around it', () => {
     expect(answered.screen.sirens()).toBe(1);
     expect(answered.screen.lines()).toEqual([]);
 
-    // Also when the lid closed on its first tone, or something else is heard of before the first look.
-    for (const first of [(screen: Harness) => screen.change(firing({ severity: 'low' })), () => {}]) {
-      const screen = await started(screenHarness({ desktop: true }));
-      screen.announce(firing());
-      await pass(1_500);
-      screen.setList([], 5_000);
-      vi.setSystemTime(Date.now() + 90_500);
-      first(screen);
-      await pass(10_000);
-      expect(screen.sirens()).toBe(0);
-    }
+    // Also when the lid closed in the two seconds before the sound, and its slot is not over yet.
+    const closed = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { repeat_every_s: 600 })] }));
+    closed.announce(firing());
+    await pass(1_500);
+    closed.setList([], 5_000);
+    vi.setSystemTime(Date.now() + 90_500);
+    await pass(10_000);
+    expect(closed.sirens()).toBe(0);
 
-    // Nobody had; and one announced as it woke is not held up by the question.
+    // One announced as it wakes, before this screen has looked at anything, is not held up by the question.
+    const waking = await night();
+    waking.screen.setList([], 8_000);
+    await pass(500);
+    vi.setSystemTime(Date.now() + 4 * MINUTE);
+    waking.screen.announce(firing({ severity: 'high' }));
+    await pass(3_000);
+    expect(waking.screen.sirens()).toBe(1);
+    expect(waking.screen.frequencies().slice(-3)).toEqual([880, 880, 880]);
+
+    // Nobody had: it goes on once that is known, whatever else has sounded meanwhile.
     const still = await night();
     still.screen.setList([still.alert], 3_000);
     await asleep(4 * MINUTE);
