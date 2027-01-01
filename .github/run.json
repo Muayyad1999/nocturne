@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo test -p nocturne-drivers --lib --tests"], "tests": [], "keep": []}
