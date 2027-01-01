@@ -267,6 +267,13 @@ function unknownOutcomeError(): RpcError {
   );
 }
 
+/**
+ * A read asked while the connection was dead, when there is one again: it
+ * waits over a connection that may never answer, and holds one of the six a
+ * browser has. So it is asked anew, which only a read may be.
+ */
+export const ASK_AGAIN = unreachableError();
+
 export interface Flight {
   /** Aborted when the call is given up. */
   readonly signal: AbortSignal;
@@ -294,6 +301,7 @@ export function createRequestLimits(isLineBusy: () => boolean = () => false): Re
   interface Waiting {
     read: boolean;
     keys: boolean;
+    isAnswering: boolean;
     giveUp(error: RpcError): void;
     limit(ms: number, error: () => RpcError): void;
   }
@@ -311,6 +319,7 @@ export function createRequestLimits(isLineBusy: () => boolean = () => false): Re
       const entry: Waiting = {
         read: kind !== 'change',
         keys: KEYS.test(method),
+        isAnswering: false,
         giveUp(error) {
           givenUp ??= error;
           controller.abort();
@@ -336,7 +345,10 @@ export function createRequestLimits(isLineBusy: () => boolean = () => false): Re
         get givenUp() {
           return givenUp;
         },
-        answering: () => clearTimeout(timer),
+        answering() {
+          clearTimeout(timer);
+          entry.isAnswering = true;
+        },
         end() {
           clearTimeout(timer);
           waiting.delete(entry);
@@ -358,8 +370,9 @@ export function createRequestLimits(isLineBusy: () => boolean = () => false): Re
       if (!isLost) return;
       isLost = false;
       const keysLimit = Math.min(performance.now() - lostAt + KEYS_AFTER_RETURN_MS, CHANGE_AFTER_LOSS_MS);
-      for (const entry of waiting) {
+      for (const entry of [...waiting]) {
         if (!entry.read) entry.limit(entry.keys ? keysLimit : CHANGE_AFTER_LOSS_MS, unknownOutcomeError);
+        else if (!entry.isAnswering) entry.giveUp(ASK_AGAIN);
       }
     },
   };

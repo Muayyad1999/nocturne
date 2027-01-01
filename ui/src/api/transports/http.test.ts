@@ -587,6 +587,30 @@ describe('http transport: events', () => {
     expect(answered.at(-1)).toBe('rpc');
   });
 
+  it('asks a read made in the dark anew when there is light, and lets a change be', async () => {
+    const fetchMock = silentServer();
+    openAlive();
+    await vi.advanceTimersByTimeAsync(13_000);
+    const read = fate(transport.request('devices.list', {}));
+    const change = fate(transport.request('devices.create', {}));
+    await vi.advanceTimersByTimeAsync(1_000);
+    const sent = (method: string) => fetchMock.mock.calls.filter(([, init]) => String(init?.body).includes(method));
+    expect(sent('devices.list')).toHaveLength(1);
+
+    fetchMock.mockImplementation((_url, init) =>
+      String(init?.body).includes('devices.list')
+        ? Promise.resolve(reply({ ok: true, result: 7 }))
+        : Promise.resolve(reply({ status: 'ok' })),
+    );
+    FakeSocket.latest.open();
+    FakeSocket.latest.beat();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toEqual({ result: 7 });
+    expect(sent('devices.list')).toHaveLength(2);
+    expect(change).toEqual({});
+    expect(sent('devices.create')).toHaveLength(1);
+  });
+
   it('waits for a change as long as it takes while the connection lives', async () => {
     silentServer();
     openAlive();

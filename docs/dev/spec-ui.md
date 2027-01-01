@@ -269,7 +269,9 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
     then they have arrived or never will, and nothing typed later is sent
     before that, so that old keys cannot arrive behind new ones. The terminal
     says that they may be missing; the session stays open. Calls made while the
-    connection is known to be dead have 15 s (reads) and 30 s (changes).
+    connection is known to be dead have 15 s (reads) and 30 s (changes). A read
+    made then is asked anew, once, when the connection is back, because it may
+    be waiting over one that is not.
     Nothing that may change something is ever sent again by the page, and where
     a browser does it behind the page's back, the server knows it by the name
     the call carries and carries it out once (`docs/dev/spec-server.md`, "Once,

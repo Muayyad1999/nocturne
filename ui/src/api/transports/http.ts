@@ -11,7 +11,7 @@
 
 import { errorFromStatus, isEnvelope, unreachableError, unwrapEnvelope } from '../errors';
 import { parseEvent } from '../events';
-import { createRequestLimits, requestKind } from '../requestLimits';
+import { ASK_AGAIN, createRequestLimits, requestKind } from '../requestLimits';
 import { parseHeartbeat, watchStream, type StreamWatch } from '../streamWatch';
 import type { Transport } from '../transport';
 
@@ -154,48 +154,59 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
     proving = round;
   };
 
+  const requestOnce = async (method: string, params: unknown): Promise<unknown> => {
+    const flight = limits.begin(method);
+    // A browser may send a request again by itself when the connection under
+    // it breaks, a change like anything else. The server knows it by this.
+    const named = requestKind(method) === 'change' ? { ...headers, [CALL_HEADER]: callName() } : headers;
+    try {
+      if (proving) await proving;
+      const sentAt = performance.now();
+      let response: Response;
+      try {
+        response = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: named,
+          body: JSON.stringify({ method, params }),
+          signal: flight.signal,
+        });
+      } catch {
+        if (flight.givenUp) throw flight.givenUp;
+        // If the server cannot be reached, perhaps the event stream is dead
+        // as well and has not noticed.
+        doubtStream();
+        throw unreachableError();
+      }
+      flight.answering();
+
+      let reply: unknown;
+      try {
+        reply = await readJson(response, followAnswer(sentAt));
+      } catch {
+        if (flight.givenUp) throw flight.givenUp;
+        // Not JSON, or a connection that died in the middle of the answer.
+        doubtStream();
+      }
+      // Transport-level failures carry the same envelope as application errors.
+      if (isEnvelope(reply)) return unwrapEnvelope(reply);
+      if (!response.ok) throw errorFromStatus(response.status);
+      return unwrapEnvelope(reply);
+    } finally {
+      flight.end();
+    }
+  };
+
   return {
     kind: 'http',
 
     async request(method, params) {
-      const flight = limits.begin(method);
-      // A browser may send a request again by itself when the connection under
-      // it breaks, a change like anything else. The server knows it by this.
-      const named = requestKind(method) === 'change' ? { ...headers, [CALL_HEADER]: callName() } : headers;
-      try {
-        if (proving) await proving;
-        const sentAt = performance.now();
-        let response: Response;
+      for (;;) {
         try {
-          response = await fetch(rpcUrl, {
-            method: 'POST',
-            headers: named,
-            body: JSON.stringify({ method, params }),
-            signal: flight.signal,
-          });
-        } catch {
-          if (flight.givenUp) throw flight.givenUp;
-          // If the server cannot be reached, perhaps the event stream is dead
-          // as well and has not noticed.
-          doubtStream();
-          throw unreachableError();
+          return await requestOnce(method, params);
+        } catch (error) {
+          // Once for each time the connection comes back, and only a read.
+          if (error !== ASK_AGAIN) throw error;
         }
-        flight.answering();
-
-        let reply: unknown;
-        try {
-          reply = await readJson(response, followAnswer(sentAt));
-        } catch {
-          if (flight.givenUp) throw flight.givenUp;
-          // Not JSON, or a connection that died in the middle of the answer.
-          doubtStream();
-        }
-        // Transport-level failures carry the same envelope as application errors.
-        if (isEnvelope(reply)) return unwrapEnvelope(reply);
-        if (!response.ok) throw errorFromStatus(response.status);
-        return unwrapEnvelope(reply);
-      } finally {
-        flight.end();
       }
     },
 
