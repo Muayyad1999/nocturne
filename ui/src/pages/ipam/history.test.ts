@@ -12,6 +12,7 @@ import {
   keptText,
   makerText,
   momentWords,
+  struckOffText,
   portWords,
   readByText,
   seenByText,
@@ -72,6 +73,8 @@ function history(over: Partial<AddressHistory> = {}): AddressHistory {
     before: null,
     kept_since: NOON - 30 * DAY,
     keep_days: 400,
+    private_kept_since: null,
+    keep_private_days: 2,
     read_by: [],
     at: null,
     ...over,
@@ -231,6 +234,12 @@ describe('the list', () => {
   it('says since when it is kept, and says nothing was read instead of "nobody"', () => {
     expect(keptText(history())).toBe('Kept since 2026-11-24, and for 400 days.');
     expect(keptText(history({ kept_since: null }))).toContain('has ever been read');
+    // Nobody is missing from a list that is younger than that.
+    expect(struckOffText(history())).toBeNull();
+    expect(struckOffText(history({ private_kept_since: NOON - 31 * DAY }))).toBeNull();
+    expect(struckOffText(history({ private_kept_since: NOON - 2 * DAY }))).toContain(
+      'kept for 2 days',
+    );
   });
 
   it('says that it is cut, and by how much', () => {

@@ -12,7 +12,7 @@
 //! address, the host name, the description, the device, the interface and the
 //! MAC in both notations.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use nocturne_app::store::Store;
 use nocturne_app::{AppResult, util};
@@ -211,6 +211,21 @@ fn write_record(conn: &Connection, record: &AddressRecord) -> rusqlite::Result<(
         ],
     )?;
     Ok(())
+}
+
+/// The addresses the newest interface table of a device shows.
+pub fn configured_on(store: &Store, device_id: &str) -> AppResult<BTreeSet<net::Addr>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare_cached(
+            "SELECT ip FROM ipam_observation WHERE device_id = ?1 AND kind = 'interface'",
+        )?;
+        let rows = statement.query_map(params![device_id], |row| row.get::<_, String>(0))?;
+        let mut shown = BTreeSet::new();
+        for ip in rows {
+            shown.extend(net::addr(&ip?));
+        }
+        Ok(shown)
+    })
 }
 
 pub fn put_record(store: &Store, record: &AddressRecord) -> AppResult<()> {

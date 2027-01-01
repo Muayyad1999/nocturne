@@ -286,6 +286,8 @@ export type TakenBy =
   | 'glbp'
   | 'anycast'
   | 'dhcp_gateway'
+  /** On an interface by the configuration alone: the table does not show it. */
+  | 'configured'
   | 'shut_interface'
   | 'nat_pool'
   | 'static_nat'
@@ -317,6 +319,17 @@ export interface NotRead {
   reason: string;
   /** A backup of its configuration would tell. An end host has none to store. */
   can_be_stored: boolean;
+}
+
+/** A network a router hands out addresses in, by its stored configuration. */
+export interface DhcpServed {
+  device_id: string;
+  device: string;
+  /** The name of the pool, where it has one. */
+  pool?: string;
+  cidr: string;
+  /** When the configuration that says so was read. */
+  read_at: number;
 }
 
 /** A record and the network disagreeing about one field of one address. */
@@ -512,6 +525,8 @@ export interface PrefixDetail {
   taken: Taken[];
   /** The devices of this block whose configuration could not be asked for more. */
   not_read: NotRead[];
+  /** The networks in here with DHCP: their leases are in no table that is read. */
+  dhcp_not_read: DhcpServed[];
   /** The devices that could have seen anything in this block. */
   coverage: DeviceCoverage[];
 }
@@ -649,6 +664,8 @@ export interface NextAddresses {
   widest: FreeRange | null;
   /** Devices whose configuration could not be asked: one may share a free address. */
   not_read: NotRead[];
+  /** The networks in here with DHCP: a free address may be leased. */
+  dhcp_not_read: DhcpServed[];
   /** What the answer rests on. Show it: "not seen" is not "free". */
   basis: string;
   /** When the newest sighting in the block was collected; null = there is none. */
@@ -719,12 +736,13 @@ export interface Moment {
   at: number;
   /**
    * `held`: somebody had it. `changing`: the readings before and after say
-   * different things. `nobody`: tables were read, and none showed anybody.
-   * `nobody_looking`: no table that shows it was read then. `not_kept`: from
-   * before anything was kept.
+   * different things, also when one of them showed nobody. `nobody`: tables
+   * were read, and none showed anybody. `nobody_looking`: no table that shows
+   * it was read then. `not_kept`: from before anything was kept, or so long
+   * ago that a phone with a made-up MAC would be struck off by now.
    */
   state: MomentState;
-  /** Who had it; for `changing`, who had it in the reading before. */
+  /** Who had it; for `changing`, who had it in the reading before, or nobody. */
   holders: Holder[];
   /** The last one known before that moment, and the first one after it. */
   before: Holder | null;
@@ -759,6 +777,12 @@ export interface AddressHistory {
   /** Since when it is kept who had it; null = no table that shows it was ever read. */
   kept_since: number | null;
   keep_days: number;
+  /**
+   * Before this, a device that made up its MAC and was there for less than a
+   * day is struck off and missing here. null = nobody is missing.
+   */
+  private_kept_since: number | null;
+  keep_private_days: number;
   read_by: ReadBy[];
   at: Moment | null;
 }

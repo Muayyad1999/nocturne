@@ -21,7 +21,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { useConnection } from '@/api/connection';
 import { useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
 import type { RpcError } from '@/api/errors';
-import type { DeviceRow, Job, JobCancelled, JobStarted } from '@/api/types/core';
+import type {
+  DeviceRow,
+  Job,
+  JobCancelled,
+  JobStarted,
+  SettingsSetParams,
+} from '@/api/types/core';
 import type {
   AddressDetail,
   AddressHistory,
@@ -35,6 +41,7 @@ import type {
   ExportResult,
   ImportParams,
   ImportResult,
+  IpamSettings,
   LearnParams,
   LearnPlan,
   NextAddressParams,
@@ -143,6 +150,23 @@ export function useAddressHistory(key: AddressKey | null) {
     key ? { address: key.ip, scope: key.scope, limit: MOST_HOLDERS } : undefined,
     { enabled: key !== null, invalidateOn: CHANGED },
   );
+}
+
+/** How long it is kept who had an address, among the other settings. */
+export function useIpamSettings(enabled: boolean) {
+  return useRpc<IpamSettings>(
+    'settings.get',
+    { section: 'ipam' },
+    { enabled, invalidateOn: ['settings.changed'] },
+  );
+}
+
+/** Saves some of them: `settings.set` merges key by key. */
+export function useSaveIpamSettings() {
+  return useRpcMutation<IpamSettings, SettingsSetParams>('settings.set', {
+    invalidates: ['settings.', 'ipam.'],
+    errorToast: false,
+  });
 }
 
 /** Who had it at one moment. Asked beside the list, so that the list stays. */

@@ -831,6 +831,42 @@ test.describe('the devices, read again', () => {
     expect(history.at.state).toBe('not_kept');
     await expect(drawer.getByText(history.at.detail)).toBeVisible({ timeout: 15_000 });
 
+    // How long it is kept is changed where an answer was not.
+    await drawer.getByRole('button', { name: 'How long it is kept…' }).click();
+    const keep = page.getByRole('dialog', { name: 'How long it is kept who had an address' });
+    await expect(keep.getByLabel('Everybody, in days')).toHaveValue('400');
+    const made = keep.getByLabel(/^Made-up MACs/);
+    await made.fill('0');
+    await expect(keep.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await made.fill('7');
+    await keep.getByRole('button', { name: 'Save' }).click();
+    await expect(keep).toBeHidden({ timeout: 15_000 });
+    const settings = await rpc<{ keep_holders_days: number; keep_private_days: number }>(
+      'settings.get',
+      { section: 'ipam' },
+    );
+    expect([settings.keep_holders_days, settings.keep_private_days]).toEqual([400, 7]);
+
+    expect(console_.messages).toEqual([]);
+  });
+
+  test('a block that a router serves by DHCP says that nobody read its leases', async ({ page }) => {
+    const console_ = watchConsole(page);
+    await openIpam(page);
+    await selectBlock(page, '10.10.10.0/24');
+    const note = page.getByRole('note').filter({ hasText: 'DHCP was not read' });
+    await expect(note).toBeVisible({ timeout: 15_000 });
+    await expect(note.getByRole('link', { name: 'Campus/DS1' }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Free space' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Free space in 10.10.10.0/24' });
+    await expect(dialog.getByText('DHCP was not read', { exact: false })).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.keyboard.press('Escape');
+    // A block nobody serves says nothing of the kind.
+    await selectBlock(page, '10.20.1.0/24');
+    await expect(note).toHaveCount(0);
+
     expect(console_.messages).toEqual([]);
   });
 

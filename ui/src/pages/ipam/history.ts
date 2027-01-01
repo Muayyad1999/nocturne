@@ -117,10 +117,10 @@ export interface MomentWords {
 
 const MOMENT_WORDS: Record<MomentState, MomentWords> = {
   held: { title: 'It was in use', tone: 'ok' },
-  changing: { title: 'It changed hands around then', tone: 'info' },
+  changing: { title: 'It changed around then', tone: 'info' },
   nobody: { title: 'Nobody had it', tone: 'idle' },
   nobody_looking: { title: 'Nobody was looking then', tone: 'warn' },
-  not_kept: { title: 'That is before anything was kept', tone: 'idle' },
+  not_kept: { title: 'That is not kept', tone: 'warn' },
 };
 
 export function momentWords(moment: Moment): MomentWords {
@@ -155,6 +155,16 @@ export function fromLocalInput(text: string): number | null {
 export function keptText(history: AddressHistory): string {
   if (history.kept_since === null) return NEVER_READ;
   return `Kept since ${formatDate(history.kept_since)}, and for ${plural(history.keep_days, 'day')}.`;
+}
+
+/**
+ * Who is missing from the list, or null when nobody is. Without it, a list
+ * that ends says "nobody else" about a phone that was here last month.
+ */
+export function struckOffText(history: AddressHistory): string | null {
+  if (history.kept_since === null || history.private_kept_since === null) return null;
+  if (history.private_kept_since <= history.kept_since) return null;
+  return `Devices that make up their own MAC, as phones do, are kept for ${plural(history.keep_private_days, 'day')} when they were here for less than a day.`;
 }
 
 /** Those who had it and have it no more, newest first. */

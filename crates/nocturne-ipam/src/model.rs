@@ -360,7 +360,8 @@ pub struct Holder {
     pub shared_by: Option<String>,
     pub name: Option<String>,
     pub name_from: Option<NameFrom>,
-    /// The device of the inventory this is.
+    /// The device of the inventory this is. `None` as well once that device
+    /// has been deleted, though its name is still known.
     pub device_id: Option<String>,
     /// `interface` when a device has the address configured, `arp` when it
     /// only answered.
@@ -406,6 +407,9 @@ pub enum TakenBy {
     Glbp,
     /// One address on several routers on purpose.
     Anycast,
+    /// On an interface, by the word of a configuration alone: the interface
+    /// table that was read does not say so.
+    Configured,
     /// On an interface that is shut down.
     ShutInterface,
     /// The far side of a fixed translation.
@@ -444,6 +448,19 @@ pub struct Taken {
     /// One sentence: "the HSRP address of group 30 on DS1 (Vlan30)".
     #[serde(default)]
     pub says: String,
+}
+
+/// A network a router hands out addresses in, by its stored configuration.
+/// Which of them are leased stands in no table that is read here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DhcpServed {
+    pub device_id: String,
+    pub device: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<String>,
+    pub cidr: String,
+    /// When the configuration that says so was read from the device.
+    pub read_at: i64,
 }
 
 /// The lab a namespace belongs to, by its name.

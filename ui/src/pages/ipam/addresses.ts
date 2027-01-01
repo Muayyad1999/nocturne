@@ -62,7 +62,7 @@ export const STATE_WORDS: Record<AddressState, StateWords> = {
   taken: {
     label: 'Spoken for, silent',
     meaning:
-      'Nobody wrote this address down and nothing answers on it, but a stored configuration uses it: a shared gateway, a pool, an interface that is shut down. It is not free.',
+      'Nobody wrote this address down and nothing answers on it, but a stored configuration uses it: a shared gateway, a pool, an interface that is shut down or whose table left it out. It is not free.',
     tone: 'maint',
   },
   unknown: {

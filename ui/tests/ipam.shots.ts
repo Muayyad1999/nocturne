@@ -237,6 +237,20 @@ for (const theme of THEMES) {
     await shoot(page, theme, 'address-disagreement');
     await page.keyboard.press('Escape');
 
+    // Who had an address, a month ago as well, and for how long that is kept.
+    await page.locator('[role="gridcell"][data-ip="10.10.10.60"]').click();
+    const holder = page.getByRole('dialog', { name: '10.10.10.60' });
+    await holder.getByLabel('On this day, at this time').fill('2026-06-03T14:20');
+    await holder.getByRole('button', { name: 'Who had it then?' }).click();
+    await expect(holder.getByText('That is not kept')).toBeVisible({ timeout: 15_000 });
+    await holder.getByText('That is not kept').scrollIntoViewIfNeeded();
+    await shoot(page, theme, 'address-history');
+    await holder.getByRole('button', { name: 'How long it is kept…' }).click();
+    await expect(page.getByLabel('Everybody, in days')).toBeVisible();
+    await shoot(page, theme, 'keep');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+
     // A block nobody has documented at all.
     await block(page, '10.10.30.0/24').click();
     await expect(page.getByRole('heading', { name: '10.10.30.0/24' })).toBeVisible();

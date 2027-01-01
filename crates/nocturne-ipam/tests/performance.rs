@@ -6,9 +6,12 @@
 //! this runs unoptimised alongside the rest of the suite, where most of the
 //! time goes into serde rather than into SQLite.
 
+mod common;
+
 use std::time::{Duration, Instant};
 
-use nocturne_app::App;
+use common::network::Network;
+use nocturne_app::{App, AppBuilder, AppConfig};
 use nocturne_ipam::db;
 use nocturne_ipam::model::{AddressRecord, Observation, ObservationKind, Status};
 use serde_json::{Value, json};
@@ -204,6 +207,140 @@ async fn fifty_thousand_addresses_stay_quick_to_list_and_to_search() {
         ("ipam.search by MAC", by_mac),
         ("ipam.prefix.get", grid),
         ("ipam.next_address", next_free),
+    ] {
+        assert!(taken < BUDGET, "{what} took {taken:?}, over {BUDGET:?}");
+    }
+}
+
+/// How long the history of the test below is. A build that is not optimised
+/// runs beside everything else, and the whole 400 days are for a person who
+/// wants the numbers.
+const DAYS: i64 = if cfg!(debug_assertions) { 10 } else { 400 };
+
+/// Five thousand addresses that each go to somebody else every day, kept for
+/// as long as they are kept. The numbers in `docs/dev/features/ipam.md` are
+/// what this prints in a release build.
+#[tokio::test]
+async fn the_holders_of_a_year_do_not_make_the_application_slow() {
+    const DAY: i64 = 24 * 3_600_000;
+    const ADDRESSES: u32 = 5_000;
+    let dir = tempfile::tempdir().expect("a directory");
+    let open = || {
+        let mut builder = AppBuilder::new(AppConfig::at(dir.path())).expect("the store opens");
+        nocturne_app::init(&mut builder);
+        nocturne_ipam::init(&mut builder);
+        builder.build()
+    };
+    let now = nocturne_app::util::now_ms();
+    let network = Network::of(open(), &["R1"]).await;
+    network
+        .configured("R1", now - 3_600_000, &[("Vlan10", "10.40.0.1/16")])
+        .await;
+    let table: Vec<(String, String)> = (0..ADDRESSES)
+        .map(|n| {
+            let (high, low) = (n / 250, n % 250 + 1);
+            (
+                format!("10.40.{}.{low}", high + 1),
+                format!("00:1b:21:{high:02x}:{low:02x}:01"),
+            )
+        })
+        .collect();
+    let entries: Vec<(&str, &str, &str)> = table
+        .iter()
+        .map(|(ip, mac)| (ip.as_str(), mac.as_str(), "0"))
+        .collect();
+    network.arp("R1", now - 1_800_000, &entries).await;
+    let size = || -> u64 {
+        std::fs::read_dir(dir.path())
+            .expect("the directory")
+            .filter_map(|file| file.ok()?.metadata().ok())
+            .map(|file| file.len())
+            .sum()
+    };
+    let before = size();
+
+    // The year, written as the syncs of it would have left it.
+    let store = network.app.store().clone();
+    store
+        .transaction(|tx| {
+            tx.execute(
+                "INSERT INTO ipam_look (scope, kind, device_id, device, from_at, to_at, readings)
+                 SELECT scope, kind, device_id, device, from_at - ?1, to_at - 60000, 100
+                   FROM ipam_look",
+                [DAYS * DAY],
+            )?;
+            tx.execute(
+                "WITH RECURSIVE day(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM day WHERE n < ?1)
+                 INSERT INTO ipam_holder (watch, family, ip_key, mac, first_seen, last_seen, until)
+                 SELECT h.watch, h.family, h.ip_key,
+                        printf('001b21%06x', (h.id * 401 + day.n) % 16777216),
+                        h.first_seen - day.n * ?2, h.first_seen - day.n * ?2 + ?2 / 2,
+                        h.first_seen - day.n * ?2 + ?2 / 2 + 300000
+                   FROM day CROSS JOIN ipam_holder h WHERE h.last_seen IS NULL
+                  ORDER BY day.n DESC",
+                [DAYS - 1, DAY],
+            )
+        })
+        .expect("the year is written");
+    store
+        .with(|conn| conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())))
+        .expect("a checkpoint");
+    let grown = size().saturating_sub(before);
+
+    let (answer, history) = ok(
+        &network.app,
+        "ipam.address.history",
+        json!({"address": "10.40.7.77", "at": now - DAYS * DAY / 2}),
+    )
+    .await;
+    assert_eq!(answer["total"], DAYS);
+    assert_eq!(answer["at"]["state"], "held", "{:#}", answer["at"]);
+
+    // One reading where a tenth has changed hands, as in the morning.
+    let morning: Vec<(String, String)> = table
+        .iter()
+        .enumerate()
+        .map(|(n, (ip, mac))| {
+            let mac = if n % 10 == 0 {
+                mac.replace("00:1b:21", "00:1b:22")
+            } else {
+                mac.clone()
+            };
+            (ip.clone(), mac)
+        })
+        .collect();
+    let entries: Vec<(&str, &str, &str)> = morning
+        .iter()
+        .map(|(ip, mac)| (ip.as_str(), mac.as_str(), "0"))
+        .collect();
+    network.write_arp("R1", now - 600_000, &entries);
+    let (worked, sync) = ok(&network.app, "ipam.sync", json!({})).await;
+    assert_eq!(worked["addresses_changed_hands"], 500, "{worked:#}");
+    network.write_arp("R1", now - 60_000, &entries);
+    let (_, quiet) = ok(&network.app, "ipam.sync", json!({})).await;
+    let (_, conflicts) = ok(&network.app, "ipam.conflicts", json!({})).await;
+
+    drop(network);
+    let started = Instant::now();
+    let app = open();
+    let start = started.elapsed();
+    assert!(app.rpc("ipam.summary", json!({})).await.is_ok());
+
+    println!(
+        "{ADDRESSES} addresses, a new holder a day each, {DAYS} days: {} stays\n\
+         \x20 on disk: {} MB\n\
+         \x20 ipam.address.history with a moment: {history:?}\n\
+         \x20 ipam.sync, a tenth changed: {sync:?}, nothing changed: {quiet:?}\n\
+         \x20 ipam.conflicts: {conflicts:?}\n\
+         \x20 opening the application: {start:?}",
+        i64::from(ADDRESSES) * DAYS,
+        grown / 1_000_000,
+    );
+    for (what, taken) in [
+        ("ipam.address.history", history),
+        ("ipam.sync", sync),
+        ("ipam.conflicts", conflicts),
+        ("opening the application", start),
     ] {
         assert!(taken < BUDGET, "{what} took {taken:?}, over {BUDGET:?}");
     }

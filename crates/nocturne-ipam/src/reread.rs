@@ -195,6 +195,11 @@ pub async fn start(app: &App, settings: Settings, wanted: &[String]) -> AppResul
         .iter()
         .map(|question| question.device_id.clone())
         .collect();
+    let state = app.state::<sync::SyncState>();
+    let _one_press_at_a_time = state
+        .starting
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let at_it = jobs::list(
         app,
         &JobFilter {
@@ -327,16 +332,20 @@ async fn ask(ctx: &JobCtx, question: &Question) -> Answer {
                 Ok(None)
             )
     };
-    let missing: Vec<String> = snapshot
+    let (never_there, missing): (Vec<_>, Vec<_>) = snapshot
         .problems
         .iter()
         .filter(|problem| {
-            question.kinds.contains(&problem.kind)
-                && problem.code != ProblemCode::Unsupported
-                && !has_none(problem.kind)
+            question.kinds.contains(&problem.kind) && problem.code != ProblemCode::Unsupported
         })
-        .map(|problem| format!("{}: {}", table_name(problem.kind), problem.message))
-        .collect();
+        .partition(|problem| has_none(problem.kind));
+    let told = |problems: Vec<&nocturne_drivers::collect::Problem>| {
+        problems
+            .iter()
+            .map(|problem| format!("{}: {}", table_name(problem.kind), problem.message))
+            .collect::<Vec<_>>()
+    };
+    let (never_there, missing) = (told(never_there), told(missing));
     let read_any = question.kinds.iter().any(|kind| snapshot.has(*kind));
     let level = if missing.is_empty() { "info" } else { "warn" };
     let reason = missing.join("; ");
@@ -344,7 +353,16 @@ async fn ask(ctx: &JobCtx, question: &Question) -> Answer {
         &question.device_id,
         level,
         if missing.is_empty() {
-            format!("{} answered", question.device)
+            // It may have failed for another reason, the first time it was
+            // asked for: whoever wonders finds it here.
+            match never_there.as_slice() {
+                [] => format!("{} answered", question.device),
+                without => format!(
+                    "{} answered, without {}",
+                    question.device,
+                    without.join("; ")
+                ),
+            }
         } else {
             format!("{}: {reason}", question.device)
         },

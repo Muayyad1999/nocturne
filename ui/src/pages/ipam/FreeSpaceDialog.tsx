@@ -27,7 +27,7 @@ import { formatCount } from '@/lib/format';
 import { nextAddressSummary, rangeText, skippedLines } from './addresses';
 import { useNextAddress, useNextPrefix } from './data';
 import styles from './Dialogs.module.css';
-import { NotRead } from './NotRead';
+import { DhcpNotRead, NotRead } from './NotRead';
 import type { PingSource } from './ping';
 import { PingIt } from './PingIt';
 
@@ -320,6 +320,7 @@ function Basis({ answer }: { answer: NextAddresses }) {
           </>
         )}
       </p>
+      <DhcpNotRead rows={answer.dhcp_not_read} />
       <NotRead rows={answer.not_read} title="One of these may still be spoken for:" />
       {skipped.length === 0 ? (
         <p className={styles.quiet}>Nothing in this block had to be skipped.</p>
