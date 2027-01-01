@@ -8,6 +8,8 @@ import {
   CONNECT_MAX_MS,
   CONNECT_MIN_MS,
   RECONNECT_MAX_MS,
+  KEPT_CONNECTIONS,
+  PROVE_MS,
   RECONNECT_MIN_MS,
   createHttpTransport,
   reconnectDelay,
@@ -220,6 +222,7 @@ describe('http transport: events', () => {
     vi.useFakeTimers();
     FakeSocket.instances = [];
     vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
     states = [];
     sinces = [];
     watched = [];
@@ -520,7 +523,46 @@ describe('http transport: events', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(change.error).toMatchObject({ name: 'RpcError', code: 'timeout' });
     expect(change.error?.message).toContain('may have been done or not');
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/rpc'))).toHaveLength(2);
+  });
+
+  it('gives up what was waiting when the stream was closed and then nobody answers', async () => {
+    silentServer();
+    openAlive();
+    const read = fate(transport.request('devices.list', {}));
+    const change = fate(transport.request('changes.apply', { id: 'c1' }));
+    FakeSocket.latest.drop();
+    await vi.advanceTimersByTimeAsync(RECONNECT_MIN_MS + CONNECT_MAX_MS);
+    expect(read.error).toMatchObject({ code: 'unavailable' });
+    expect(change).toEqual({});
+    // Further attempts that fail do not put it off.
+    await vi.advanceTimersByTimeAsync(CHANGE_AFTER_LOSS_MS);
+    expect(change.error).toMatchObject({ code: 'timeout' });
+  });
+
+  it('sends nothing over a connection the break has killed', async () => {
+    const answered: string[] = [];
+    let dead = KEPT_CONNECTIONS - 2;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>((url, init) => {
+        answered.push(String(url).split('/api/')[1] ?? '');
+        if (!String(url).endsWith('/health') || dead-- <= 0) return Promise.resolve(reply({ ok: true, result: 1 }));
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        });
+      }),
+    );
+    openAlive();
+    await vi.advanceTimersByTimeAsync(13_000);
+    FakeSocket.latest.open();
+    FakeSocket.latest.beat();
+    const change = fate(transport.request('changes.apply', { id: 'c1' }));
+    await vi.advanceTimersByTimeAsync(PROVE_MS - 1);
+    expect(answered).toEqual(Array.from({ length: KEPT_CONNECTIONS }, () => 'health'));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(change).toEqual({ result: 1 });
+    expect(answered.at(-1)).toBe('rpc');
   });
 
   it('waits for a change as long as it takes while the connection lives', async () => {

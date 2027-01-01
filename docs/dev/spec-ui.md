@@ -248,7 +248,8 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
   * Connecting has a limit of 10 s, then 20 s for each further attempt.
   * **Calls** are told apart by the last word of the method's name, from a list
     of those that only read; a name that is not on it is taken for a change. A
-    read is given up (`unavailable`) as soon as the connection is found dead;
+    read is given up (`unavailable`) as soon as the connection is found dead
+    (or was closed, and the next attempt met with silence);
     one that only reads what the engine has stored also when its answer has not
     begun after 60 s (`timeout`). A change is waited for as long as the
     connection stands, because some take minutes. Once the connection was lost
@@ -257,6 +258,11 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
     connection is known to be dead have 15 s (reads) and 30 s (changes).
     Nothing that may change something is ever sent again by itself, and giving
     up ends the waiting, not the work: the server finishes what it was asked.
+  * After a break the browser still holds the connections it kept for the next
+    calls, and some of them may have died with the stream. Six small questions
+    (`GET /api/health`) try them at once; one that is not answered within 3 s
+    is given up, which closes its connection, and calls wait for that. In
+    ordinary life it takes a round trip.
   * **After a gap** (`queryClient.ts`) everything read with `useRpc` is read
     again: after a break, after `events.lagged`, and when the first connection
     took more than one attempt. A first answer that is still on its way is let

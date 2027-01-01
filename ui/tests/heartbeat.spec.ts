@@ -126,6 +126,19 @@ test('a dead connection is noticed within seconds, and what was missed is on the
   await expect(page.getByText('Uplink of AS3 is down').first()).toBeVisible();
 });
 
+test('what was missed is read over a connection that lives, and not over one the browser kept', async ({ page }) => {
+  await openApp(page, '/monitoring/alerts', { backend: { ...backend, url: relay.url } });
+  await expect(online(page)).toBeVisible();
+  await expect(page.getByText('Uplink of AS3 is down').first()).toBeVisible();
+
+  relay.freeze();
+  await raise('Uplink of AS4 is down');
+  await expect(offline(page)).toBeVisible({ timeout: 20_000 });
+  relay.forget();
+  await expect(online(page)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('Uplink of AS4 is down').first()).toBeVisible({ timeout: 10_000 });
+});
+
 test('a wire that is cut for a moment goes unmentioned', async ({ page }) => {
   await openApp(page, '/monitoring/alerts', { backend: { ...backend, url: relay.url } });
   await expect(online(page)).toBeVisible();

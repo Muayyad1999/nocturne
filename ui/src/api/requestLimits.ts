@@ -144,6 +144,7 @@ export function createRequestLimits(): RequestLimits {
     },
 
     lost() {
+      if (isLost) return;
       isLost = true;
       for (const entry of [...waiting]) {
         if (entry.read) entry.giveUp(unreachableError());

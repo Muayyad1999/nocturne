@@ -16,7 +16,13 @@ export interface Relay {
   /** Connections made since the relay was started. */
   readonly connections: () => number;
   freeze(): void;
+  /** Passes bytes again, those that were held back first. */
   thaw(): void;
+  /**
+   * Lets new connections through and leaves the old ones dead for good: a
+   * firewall that came back without a memory of them.
+   */
+  forget(): void;
   stop(): Promise<void>;
 }
 
@@ -29,6 +35,7 @@ export interface Relay {
 export async function startRelay(target: string): Promise<Relay> {
   const { hostname, port } = new URL(target);
   const pairs = new Set<{ near: Socket; far: Socket }>();
+  const forgotten = new Set<{ near: Socket; far: Socket }>();
   let frozen = false;
   let connections = 0;
 
@@ -40,7 +47,7 @@ export async function startRelay(target: string): Promise<Relay> {
     const over = (other: Socket) => () => {
       const pass = () => {
         // The word of it does not get through a cut wire, either.
-        if (frozen) setTimeout(pass, 50);
+        if (frozen || forgotten.has(pair)) setTimeout(pass, 50).unref();
         else {
           // After what is still to be written, not instead of it.
           other.end();
@@ -81,6 +88,10 @@ export async function startRelay(target: string): Promise<Relay> {
         near.resume();
         far.resume();
       }
+    },
+    forget() {
+      frozen = false;
+      for (const pair of pairs) forgotten.add(pair);
     },
     async stop() {
       frozen = false;

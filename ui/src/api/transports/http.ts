@@ -32,6 +32,11 @@ export function connectLimit(attempt: number): number {
   return attempt === 0 ? CONNECT_MIN_MS : CONNECT_MAX_MS;
 }
 
+/** As many connections as a browser keeps for the calls to one server. */
+export const KEPT_CONNECTIONS = 6;
+/** How long each of them has to show, after a break, that it still leads anywhere. */
+export const PROVE_MS = 3_000;
+
 /** The server's sign of life: part of the transport, not an event for anybody. */
 const HEARTBEAT_TOPIC = 'events.heartbeat';
 /** What the server answers with one at once. */
@@ -46,6 +51,7 @@ export interface HttpTransportOptions {
 
 export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): Transport {
   const rpcUrl = new URL('api/rpc', baseUrl);
+  const healthUrl = new URL('api/health', baseUrl);
   const eventsUrl = new URL('api/events', baseUrl);
   eventsUrl.protocol = eventsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
   // Browsers cannot set headers on a WebSocket, so the token travels in the query.
@@ -60,12 +66,42 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
   /** Has the open event stream, if there is one, show that it lives. */
   let doubtStream: () => void = () => undefined;
 
+  /** Under way after a break: calls wait for it. */
+  let proving: Promise<void> | null = null;
+
+  /**
+   * Gets rid of the connections that died with the stream. The browser keeps
+   * some for the next calls and does not know that they lead nowhere any more;
+   * a call sent over one of them waits for minutes, and a change among them
+   * can neither be repeated nor be said to have failed. So each is tried with
+   * a question that costs nothing, and giving the question up closes it.
+   */
+  const proveConnections = () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PROVE_MS);
+    const ask = async () => {
+      try {
+        // Not from the cache, which would also let one question wait for another.
+        const response = await fetch(healthUrl, { cache: 'no-store', signal: controller.signal });
+        await response.arrayBuffer();
+      } catch {
+        // Dead, and now closed.
+      }
+    };
+    const round = Promise.all(Array.from({ length: KEPT_CONNECTIONS }, ask)).then(() => {
+      clearTimeout(timer);
+      if (proving === round) proving = null;
+    });
+    proving = round;
+  };
+
   return {
     kind: 'http',
 
     async request(method, params) {
       const flight = limits.begin(method);
       try {
+        if (proving) await proving;
         let response: Response;
         try {
           response = await fetch(rpcUrl, {
@@ -109,6 +145,7 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
       let retryTimer: ReturnType<typeof setTimeout> | undefined;
       let connectTimer: ReturnType<typeof setTimeout> | undefined;
       let attempt = 0;
+      let hasBeenOpen = false;
       let closed = false;
 
       /** Turns away from the socket there is, without waiting for its handshake or hearing of it again. */
@@ -149,10 +186,17 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
           return;
         }
         const opening = socket;
-        connectTimer = setTimeout(retry, connectLimit(attempt));
+        connectTimer = setTimeout(() => {
+          // Somebody closed the last connection, and now nobody answers: what
+          // is still waiting for its answer waits in front of the same silence.
+          if (hasBeenOpen) limits.lost();
+          retry();
+        }, connectLimit(attempt));
         opening.onopen = () => {
           clearTimeout(connectTimer);
           isOpen = true;
+          if (hasBeenOpen) proveConnections();
+          hasBeenOpen = true;
           attempt = 0;
           isWatched = false;
           watch = watchStream({
