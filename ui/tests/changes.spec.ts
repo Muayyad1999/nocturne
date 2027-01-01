@@ -560,6 +560,8 @@ test.describe('a device type nothing is worked out for', () => {
     await expect(card.getByTestId('left-as-is')).toContainText(why, { timeout: 120_000 });
     await expect(card).toContainText('accepted line 1 of 3');
     await expect(card).toContainText('Line 3 was not sent');
+    await expect(card.getByTestId('command-line').nth(1)).toContainText('rejected');
+    await expect(card.getByTestId('command-line').nth(2)).toContainText('not sent');
     await expect(card.getByTestId('apply-step').filter({ hasText: 'Not undone' })).toBeVisible();
     await expect(card.getByTestId('apply-step').filter({ hasText: 'Roll back' })).toHaveCount(0);
     await expect(page.getByText('what such a device took of it is still on it')).toBeVisible();

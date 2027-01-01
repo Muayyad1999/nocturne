@@ -53,6 +53,7 @@
   font-family: var(--font-ui);
   font-size: var(--fs-11);
   white-space: nowrap;
+  color: var(--text-3);
 }
 
 .note[data-kind='order'] {
