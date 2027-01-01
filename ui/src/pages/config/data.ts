@@ -277,7 +277,9 @@ export function useBackup(): BackupRun {
 
     if (data.state === 'cancelled') toast.info('Backup cancelled', { description: detail });
     else if (data.state === 'failed') {
-      toast.error('The backup did not finish', { description: data.error ?? detail });
+      // One that failed for every device did finish, and saved nothing.
+      const title = data.failed?.length ? 'Nothing was backed up' : 'The backup did not finish';
+      toast.error(title, { description: data.error ?? detail });
     } else if (failed > 0) {
       toast.warning(`Backed up ${plural(stored, 'device')}`, { description: detail });
     } else {

@@ -150,8 +150,11 @@ export function useBackup(): DeviceJob {
     reported.current = data.id;
     if (data.state === 'cancelled') toast.info('Backup cancelled');
     else if (data.state === 'failed') {
-      toast.warning('The backup did not finish', { description: data.error ?? undefined });
-    } else toast.success(data.title);
+      // One that failed for every device did finish, and saved nothing.
+      const title = data.failed?.length ? 'Nothing was backed up' : 'The backup did not finish';
+      toast.warning(title, { description: data.error ?? undefined });
+    } else if (data.failed?.length) toast.warning(data.title, { description: data.message });
+    else toast.success(data.title);
   }, [data]);
 
   return {

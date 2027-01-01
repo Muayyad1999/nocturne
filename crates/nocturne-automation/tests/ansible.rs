@@ -350,6 +350,53 @@ ls -l "$inventory" | cut -c1-10 > "$probe/mode"
     }
 
     #[tokio::test]
+    async fn a_playbook_that_worked_on_no_device_has_failed() {
+        let lab = lab(&["SW1"]).await;
+        let credential = credential(&lab, "s3cret-ansible-pw").await;
+        real_device(&lab, "SW-A", &credential).await;
+        real_device(&lab, "SW-B", &credential).await;
+        let home = tempfile::tempdir().expect("a temporary directory");
+        let playbook = home.path().join("site.yml");
+        std::fs::write(&playbook, "- hosts: all\n  tasks: []\n").expect("a playbook file");
+        let script = script(
+            home.path(),
+            r#"#!/bin/sh
+echo 'PLAY RECAP *********'
+echo 'SW-A                       : ok=2    changed=0    unreachable=0    failed=1    skipped=0'
+echo 'SW-B                       : ok=0    changed=0    unreachable=1    failed=0    skipped=0'
+exit 4
+"#,
+        );
+        use_script(&lab, &script).await;
+        let started = lab
+            .app
+            .rpc(
+                "ansible.run",
+                json!({"playbook_path": playbook, "filter": {"site": "DC"}}),
+            )
+            .await
+            .expect("ansible.run");
+        let job = common::finished(&lab.app, &started).await;
+        assert_eq!(
+            (job.state, job.error.as_deref()),
+            (nocturne_app::jobs::JobState::Failed, Some("all 2 failed"))
+        );
+        let said: Vec<&str> = job
+            .log
+            .iter()
+            .filter(|line| line.level == "error")
+            .map(|line| line.message.as_str())
+            .collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(
+            said[0].starts_with("SW-A failed: ")
+                && said[1].starts_with("SW-B could not be reached: "),
+            "{said:?}"
+        );
+        assert_eq!(job.result.expect("the tally is kept")["unreached"], 1);
+    }
+
+    #[tokio::test]
     async fn credentials_reach_the_playbook_only_through_the_environment() {
         let lab = lab(&["SW1"]).await;
         let credential = credential(&lab, "s3cret-ansible-pw").await;
@@ -390,6 +437,8 @@ echo 'SW-B                       : ok=0    changed=0    unreachable=1    failed=
             nocturne_app::jobs::JobState::Succeeded,
             "{job:?}"
         );
+        // SW-B could not be reached, and the job does not hide it.
+        assert_eq!(job.message, "1 of 2 failed");
 
         // The credentials were in the environment, and only there.
         let environment = std::fs::read_to_string(probe.join("env")).expect("the env probe");

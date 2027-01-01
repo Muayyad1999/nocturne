@@ -884,6 +884,24 @@ mod tests {
                 .unwrap()
                 .contains("monitor-only")
         );
+        // Two of three were read: done, and not without a word about the third.
+        assert_eq!(job.failed, [unreachable["id"].as_str().unwrap()]);
+        assert_eq!(job.message, "1 of 3 failed");
+
+        // Nothing was read at all: failed, and what each device said is kept.
+        let started = app
+            .rpc("collect.run", json!({"id": unreachable["id"]}))
+            .await
+            .unwrap();
+        let job = jobs::wait(app, started["job_id"].as_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(job.state, jobs::JobState::Failed);
+        assert!(job.error.unwrap().contains("monitor-only"));
+        let result = job.result.unwrap();
+        assert_eq!(result["failed"], 1);
+        assert_eq!(result["devices"][0]["name"], "ghost");
+
         assert_eq!(latest_all(app, Kind::Vlans).unwrap().len(), 2);
         assert_eq!(
             app.rpc("collect.run", json!({})).await.unwrap_err().code,

@@ -1177,6 +1177,13 @@ export interface Job {
   /** Who started it: `user`, `schedule`, `assistant` or `system`. */
   origin: string;
   device_ids: string[];
+  /**
+   * The devices it did not work for, each once. Where that is all of them the
+   * job ends as `failed` and keeps its `result`; where it is some, the state
+   * stays and `message` says "6 of 40 failed". Empty for a change, which says
+   * itself how each device ended. Absent from a recorded job of before.
+   */
+  failed?: string[];
   done: number;
   /** `0` while the amount of work is unknown. */
   total: number;

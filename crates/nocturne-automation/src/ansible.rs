@@ -1130,6 +1130,9 @@ async fn execute(
                 .with_state(DeviceState::Skipped)
             }
         };
+        if matches!(result.state, DeviceState::Failed | DeviceState::Unreached) {
+            ctx.device(&device.id, "error", runner::went_wrong(&result));
+        }
         results.push(result);
     }
 

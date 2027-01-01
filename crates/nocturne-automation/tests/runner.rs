@@ -56,6 +56,10 @@ async fn a_run_records_every_device_it_selected_including_the_ones_it_could_not_
     let run_id = started["run_id"].as_str().expect("a run id").to_string();
     let job = common::finished(&lab.app, &started).await;
     assert_eq!(job.state, nocturne_app::jobs::JobState::Succeeded);
+    assert_eq!(
+        job.message, "1 of 3 failed",
+        "and its job does not hide the one"
+    );
 
     let results = results(&lab.app, &run_id).await;
     assert_eq!(results.len(), 3, "a selected device always has a result");
@@ -118,7 +122,16 @@ async fn one_device_that_rejects_a_command_does_not_spoil_the_others() {
         .await
         .expect("the run starts");
     let run_id = started["run_id"].as_str().expect("run id").to_string();
-    common::finished(&lab.app, &started).await;
+    let job = common::finished(&lab.app, &started).await;
+    assert_eq!(
+        (job.state, job.error.as_deref()),
+        (nocturne_app::jobs::JobState::Failed, Some("all 2 failed")),
+        "a run that worked on no device has not succeeded"
+    );
+    assert_eq!(
+        job.result.expect("the tally is kept")["run_id"],
+        json!(run_id)
+    );
 
     let results = results(&lab.app, &run_id).await;
     assert_eq!(results.len(), 2);
