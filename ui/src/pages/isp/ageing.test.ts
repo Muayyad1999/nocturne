@@ -47,6 +47,16 @@ function report(currency: 'USD' | 'IQD', total: number, overdue: number): Curren
   };
 }
 
+const ringing = {
+  code: '',
+  phone: '',
+  address: '',
+  tower: null,
+  promise: null,
+  on_account: [],
+  deposits: [],
+};
+
 const ARREARS: Arrears = {
   as_of: 5_000,
   by_currency: [report('IQD', 149_000, 0), report('USD', 3_534, 3_534)],
@@ -55,7 +65,9 @@ const ARREARS: Arrears = {
       customer_id: 'c1',
       customer_name: 'Zagros Net',
       state: 'active',
+      ...ringing,
       outstanding: money('IQD', 149_000),
+      overdue: money('IQD', 0),
       oldest_days: null,
       invoices: 1,
     },
@@ -63,7 +75,9 @@ const ARREARS: Arrears = {
       customer_id: 'c2',
       customer_name: 'Measured Mahmoud',
       state: 'suspended',
+      ...ringing,
       outstanding: money('USD', 3_534),
+      overdue: money('USD', 3_534),
       oldest_days: 38,
       invoices: 1,
     },

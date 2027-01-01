@@ -32,9 +32,32 @@ import { dayStart, monthWindow } from './calendar';
 
 const usd = (minor: number, text: string) => ({ currency: 'USD' as const, minor, digits: 2, text });
 
+/** A payment that stands against the invoice whole, unless something else is said. */
 function payment(over: Partial<Payment> = {}): Payment {
+  const settled = over.settled ?? usd(2500, '25.00');
   return {
     id: 'p1',
+    number: 'R-2026-0001',
+    taken_by: '',
+    deposit_id: null,
+    on_account: usd(0, '0.00'),
+    settles: [
+      {
+        id: 's1',
+        payment_id: 'p1',
+        customer_id: 'c1',
+        invoice_id: 'i1',
+        invoice_number: null,
+        amount: settled,
+        conversion: null,
+        settled,
+        settled_exact: true,
+        at: 1_000,
+        state: 'standing',
+        reason: '',
+        taken_back_at: null,
+      },
+    ],
     customer_id: 'c1',
     invoice_id: 'i1',
     amount: usd(2500, '25.00'),
@@ -148,6 +171,7 @@ function run(over: Partial<RunResult> = {}): RunResult {
         total: { currency: 'USD', minor: 25000, digits: 2, text: '250.00' },
         lines: 1,
         charges: [],
+      once: [],
         skipped_subscriptions: [],
         earlier: null,
         warnings: [],
@@ -162,6 +186,7 @@ function run(over: Partial<RunResult> = {}): RunResult {
         total: { currency: 'IQD', minor: 150000, digits: 0, text: '150000' },
         lines: 1,
         charges: [],
+      once: [],
         skipped_subscriptions: [
           {
             subscription_id: 's9',
@@ -228,6 +253,18 @@ describe('what may be done to an invoice', () => {
     expect(invoiceActions(paid).reissue).toBe(false);
     expect(voidBlockedReason(paid)).toContain('hide money that was actually received');
     expect(voidBlockedReason(invoice())).toBeNull();
+  });
+
+  it('offers to void it again once the payment was taken off it, though it stays in its history', () => {
+    const stood = payment();
+    const off = {
+      ...stood,
+      settles: stood.settles.map((one) => ({ ...one, state: 'taken_back' as const, reason: 'x' })),
+    };
+    const free = invoice({ state: 'issued', status: 'issued', payments: [off] });
+    expect(invoiceActions(free).void).toBe(true);
+    expect(voidBlockedReason(free)).toBeNull();
+    expect(settlement(free).find((row) => row.label === 'Paid')?.note).toBe('no payment recorded');
   });
 
   it('does not offer to void or reissue an invoice a credit note stands against, and says which note', () => {
@@ -567,6 +604,8 @@ describe('a line that covers part of a period', () => {
       subscription_id: 's1',
       tariff_name: 'Home 50',
       mbit: 50,
+      upload_mbit: null,
+      charge_id: null,
       unit: 'flat',
       unit_price: { currency: 'IQD', minor: 35_000, digits: 0, text: '35000' },
       full_period_price: { currency: 'IQD', minor: 35_000, digits: 0, text: '35000' },
@@ -618,6 +657,8 @@ describe('a line that covers part of a period', () => {
           subscription_id: 's1',
           tariff_name: 'Business 50',
           mbit: 20,
+          upload_mbit: null,
+          charge_id: null,
           unit: 'per_mbit',
           unit_price: { currency: 'USD', minor: 400, digits: 2, text: '4.00' },
           full_period_price: { currency: 'USD', minor: 8000, digits: 2, text: '80.00' },
@@ -642,6 +683,8 @@ describe('a line that covers part of a period', () => {
           subscription_id: 's2',
           tariff_name: 'Business 50',
           mbit: 50,
+          upload_mbit: null,
+          charge_id: null,
           unit: 'flat',
           unit_price: { currency: 'USD', minor: 25000, digits: 2, text: '250.00' },
           full_period_price: { currency: 'USD', minor: 25000, digits: 2, text: '250.00' },

@@ -8,13 +8,14 @@
  */
 
 const FORMULA = /^[=+\-@\t\r]/;
+const TO_QUOTE = /[",\r\n]/;
 const PHONE = /^\+[\d\s()./-]+$/;
 
 function cell(value: string | number | null): string {
   const text = value === null ? '' : String(value);
   const safe =
     typeof value === 'string' && FORMULA.test(text) && !PHONE.test(text) ? `'${text}` : text;
-  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+  return TO_QUOTE.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
 
 export function csvText(

@@ -225,6 +225,7 @@ const previewed = {
       total: dollars(5_000),
       lines: 1,
       charges: [],
+      once: [],
       skipped_subscriptions: [],
       earlier: null,
       warnings: [],

@@ -456,6 +456,11 @@ function Billed({ row, preview, tools }: { row: RunRow; preview: boolean; tools:
             </Dated>
           </span>
         ))}
+        {row.once.map((charge, index) => (
+          <span key={`once ${index}`} className={styles.lineSubtitle}>
+            {charge.description}, once — {formatMoney(charge.amount)}
+          </span>
+        ))}
         <NotCharged
           customerId={customer}
           skipped={row.skipped_subscriptions}
