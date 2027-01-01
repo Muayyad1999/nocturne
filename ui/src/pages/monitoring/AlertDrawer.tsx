@@ -101,7 +101,7 @@ export function AlertDrawer({ alert, readAt, error, onRetry, onClose }: AlertDra
               <Button
                 icon={Check}
                 loading={actions.pending}
-                onClick={() => actions.acknowledge(alert, note.trim() || undefined)}
+                onClick={() => actions.acknowledge(alert, note.trim() || undefined, author)}
               >
                 Acknowledge
               </Button>
@@ -134,7 +134,7 @@ export function AlertDrawer({ alert, readAt, error, onRetry, onClose }: AlertDra
             alert={alert}
             onTop={
               alert.state === 'acknowledged' && (
-                <Button size="sm" loading={actions.pending} onClick={() => actions.acknowledge(alert, note.trim() || undefined)}>
+                <Button size="sm" loading={actions.pending} onClick={() => actions.acknowledge(alert, note.trim() || undefined, author)}>
                   Put mine on top
                 </Button>
               )

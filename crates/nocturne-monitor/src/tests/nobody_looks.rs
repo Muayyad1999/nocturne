@@ -80,4 +80,22 @@ async fn the_last_look_is_a_service_checks_run_where_that_came_later_and_unknown
     let ran = harness.now();
     assert!(ran > polled);
     assert_eq!(off(&harness).await, json!({"last_look_at": ran}));
+
+    // Polled while this machine's clock was a day ahead: that says nothing
+    // about when, and the screens would speak of tomorrow.
+    let later = harness.device("SW2", "10.0.0.2", json!({})).await;
+    harness.poll(&later).await;
+    harness
+        .app
+        .store()
+        .with(|conn| {
+            conn.execute(
+                "UPDATE docs SET body = json_set(body, '$.last_poll_at', ?1)
+             WHERE collection = ?2 AND id = ?3",
+                rusqlite::params![ran + 86_400_000, crate::db::collections::DEVICES, later],
+            )
+            .map(drop)
+        })
+        .unwrap();
+    assert_eq!(off(&harness).await, json!({"last_look_at": ran}));
 }

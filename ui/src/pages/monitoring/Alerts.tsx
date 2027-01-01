@@ -30,6 +30,7 @@ import { TimeAgo } from '@/design/TimeAgo';
 import { toast } from '@/design/Toast';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { formatCount } from '@/lib/format';
+import { storedAuthor } from '@/pages/ops/author';
 import styles from './Monitoring.module.css';
 import { OpenAlert } from './OpenAlert';
 import { SEVERITIES, severityLabel, severityRank, severityTone } from './vocab';
@@ -90,8 +91,9 @@ export function useAlertActions() {
 
   return {
     pending: reading || ack.isPending || resolve.isPending || snooze.isPending,
-    acknowledge: (alert: Alert, note?: string) =>
-      void carry(acknowledgeAsSeen(ack.mutateAsync, alert, note), ({ id }) => alertAcknowledged(id)),
+    /** `author`: as the page shows it; the name this screen remembers where the page shows none. */
+    acknowledge: (alert: Alert, note?: string, author = storedAuthor()) =>
+      void carry(acknowledgeAsSeen(ack.mutateAsync, alert, { note, author }), ({ id }) => alertAcknowledged(id)),
     snooze: (alert: Alert, minutes: number) =>
       void carry(snooze.mutateAsync({ id: alert.id, minutes }), readFiringAgain),
     resolve: async (alert: Alert, note?: string) => {

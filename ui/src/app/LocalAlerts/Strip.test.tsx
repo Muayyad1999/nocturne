@@ -635,6 +635,7 @@ describe('the strip', () => {
     expect(dialog()?.textContent).not.toContain('Every screen stops ringing');
     expect(engine.calls).toEqual([{ method: 'alerts.get', params: { id: alert.id } }]);
     expect(() => button('Acknowledge', dialog()!)).toThrow();
+    await act(() => vi.advanceTimersByTimeAsync(500));
     act(() => [...dialog()!.querySelectorAll('button')].find((found) => found.textContent === 'Close')?.click());
     expect(dialog()).toBeNull();
     expect(engine.calls.filter((call) => call.method === 'alerts.ack')).toEqual([]);
@@ -694,7 +695,10 @@ describe('the strip', () => {
     const at = new Date(2026, 11, 4, 14, 30).getTime();
     vi.setSystemTime(at + 20_000);
     await startScreen();
-    const close = () => act(() => button('Close', dialog()!.querySelector('footer')!).click());
+    const close = async () => {
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      act(() => button('Close', dialog()!.querySelector('footer')!).click());
+    };
 
     expect((await refusedWith({ by: 'Sara', at, note: 'replacing the PSU' })).querySelector('[role="status"]')?.textContent).toBe(
       'Sara acknowledged this 21 seconds ago: “replacing the PSU”.',
@@ -704,7 +708,7 @@ describe('the strip', () => {
     expect(dialog()!.querySelector('[role="alert"]')).toBeNull();
     expect(() => button('Acknowledge', dialog()!)).toThrow();
     expect(useToasts.getState().toasts).toEqual([]);
-    close();
+    await close();
     expect(dialog()).toBeNull();
 
     // Nobody's name, no note, and a page that was left open since the day before.
@@ -712,7 +716,7 @@ describe('the strip', () => {
     expect((await refusedWith({ by: null, at: yesterday, note: ' ' })).querySelector('[role="status"]')?.textContent).toBe(
       'Somebody acknowledged this at 23:05 on 2026-12-03.',
     );
-    close();
+    await close();
 
     // A conflict that does not say who was first is a refusal like any other.
     expect((await refusedWith(undefined)).querySelector('[role="alert"]')?.textContent).toBe('the alert is acknowledged already');
@@ -747,6 +751,8 @@ describe('the strip', () => {
     // The second press of a double click was not meant for what has just appeared there.
     await press('Put mine on top');
     expect(sent()).toHaveLength(1);
+    await press('Close');
+    expect(says(), 'nor may it take the sentence away unread').toContain('Sara acknowledged this');
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(says()).toBe('Sara acknowledged this 5 seconds ago: “on my way”.');
 
@@ -757,6 +763,9 @@ describe('the strip', () => {
     expect(sent()[1]).toEqual({ ...mine, seen: { at } });
     expect(says()).toBe('Lina acknowledged this 1 second ago.');
 
+    // Whoever pressed again had read Sara's name, not Lina's.
+    await press('Put mine on top');
+    expect(sent()).toHaveLength(2);
     engine.answers['alerts.ack'] = {};
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     await press('Put mine on top');

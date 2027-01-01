@@ -40,6 +40,7 @@ import type { Alert } from '@/api/types/monitor';
 import type { Overview, OverviewParams } from '@/api/types/ops';
 import { acknowledgeAsSeen, alertAcknowledged, readFiringAgain } from '@/app/LocalAlerts';
 import { toast } from '@/design/Toast';
+import { storedAuthor } from '@/pages/ops/author';
 
 /** Every topic that can change something on this screen. */
 export const TOPICS = [
@@ -153,7 +154,7 @@ export function useAcknowledge(): UseMutationResult<Alert | null, RpcError, { id
   const readAgain = () => invalidateMethods(queryClient, ['alerts.', 'overview.']);
   return useMutation<Alert | null, RpcError, { id: string }>({
     // The button is there only while the alert waits for an acknowledgement.
-    mutationFn: ({ id }) => acknowledgeAsSeen((params) => rpc<Alert>('alerts.ack', params), { id, acked_at: null }),
+    mutationFn: ({ id }) => acknowledgeAsSeen((params) => rpc<Alert>('alerts.ack', params), { id, acked_at: null }, { author: storedAuthor() }),
     onSuccess: async (alert, { id }) => {
       if (alert) alertAcknowledged(id);
       // Awaited so the button stays busy until the list shows the change.

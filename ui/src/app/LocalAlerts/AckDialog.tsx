@@ -43,8 +43,8 @@ export function askToAcknowledge(alert: Alert): void {
   useAckTarget.setState({ alert });
 }
 
-/** A press on "Put mine on top" so soon after it appeared was aimed at what stood there before. */
-export const ON_TOP_GUARD_MS = 500;
+/** A press so soon after what happened was said was aimed at what stood there before, and answers nothing. */
+const UNREAD_MS = 500;
 
 /** What became of an alert that no longer waits for an answer, where it is not known whose it has; `now` while the engine has not said. */
 function answeredWords(now: Alert | undefined): string {
@@ -78,7 +78,7 @@ export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' |
   const first = over ? null : latest;
   const alertId = useId();
   const outcome = useRef<HTMLParagraphElement>(null);
-  const offeredAt = useRef(0);
+  const saidAt = useRef(0);
 
   // The buttons change their meaning, and the focus goes with them: what is
   // typed next must not press one that has just appeared. It is also how a
@@ -86,10 +86,12 @@ export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' |
   useLayoutEffect(() => {
     if (answered) outcome.current?.focus();
   }, [answered]);
-  const onTopOffered = first !== null;
+  // Again for a third person: whoever reads Sara's name must not put theirs on top of Lina's.
+  const firstAt = first?.at;
   useLayoutEffect(() => {
-    if (onTopOffered) offeredAt.current = performance.now();
-  }, [onTopOffered]);
+    if (answered) saidAt.current = performance.now();
+  }, [answered, firstAt]);
+  const unread = () => performance.now() - saidAt.current < UNREAD_MS;
 
   const close = () => {
     useAckTarget.setState({ alert: null });
@@ -130,7 +132,13 @@ export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' |
   };
 
   const putOnTop = () => {
-    if (first && performance.now() - offeredAt.current >= ON_TOP_GUARD_MS) acknowledge({ at: first.at });
+    if (first && !unread()) acknowledge({ at: first.at });
+  };
+
+  // It stands where Acknowledge stood. The second press of a double click there
+  // would take the sentence away, and leave somebody sure that they have it.
+  const closeRead = () => {
+    if (!unread()) close();
   };
 
   return (
@@ -152,7 +160,7 @@ export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' |
                 Put mine on top
               </Button>
             )}
-            <Button variant="primary" onClick={close}>
+            <Button variant="primary" onClick={closeRead}>
               Close
             </Button>
           </>

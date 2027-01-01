@@ -10,7 +10,6 @@ import type { Alert, AlertAckParams, AlertAckStands } from '@/api/types/monitor'
 import { confirm } from '@/design/Dialog';
 import { formatDate, formatTime } from '@/lib/time';
 import { useNow } from '@/lib/useNow';
-import { storedAuthor } from '@/pages/ops/author';
 import { onThisClock, readFiringAgain } from './reach';
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
@@ -60,13 +59,13 @@ export function Stands({ first }: { first: AlertAckStands }) {
 export async function acknowledgeAsSeen(
   send: (params: AlertAckParams) => Promise<Alert>,
   alert: Pick<Alert, 'id' | 'acked_at'>,
-  note?: string,
+  { note, author }: { note?: string; author: string },
 ): Promise<Alert | null> {
-  const author = storedAuthor().trim();
+  const who = author.trim();
   let seen: NonNullable<AlertAckParams['seen']> | null = alert.acked_at === null ? null : { at: alert.acked_at };
   for (;;) {
     try {
-      return await send({ id: alert.id, ...(note ? { note } : {}), ...(author ? { author } : {}), seen });
+      return await send({ id: alert.id, ...(note ? { note } : {}), ...(who ? { author: who } : {}), seen });
     } catch (error) {
       const first = standsFirst(error);
       if (!first) throw error;
@@ -77,6 +76,8 @@ export async function acknowledgeAsSeen(
         description: <Stands first={first} />,
         confirmLabel: 'Put mine on top',
         cancelLabel: 'Close',
+        // The second press of a double click on Acknowledge comes down beside it.
+        closeOnPressOutside: false,
       });
       if (!onTop) return null;
       seen = { at: first.at };

@@ -216,6 +216,11 @@ it('two people take one alert: the second is told about the first before anythin
   const question = () => words(dialog('Already acknowledged'));
   expect(question()).toContain('Sara acknowledged this 3 seconds ago: “on my way”.');
   await change('a1', sara);
+  // The second press of a double click comes down beside the question, and does not answer it.
+  await act(async () => {
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) document.body.dispatchEvent(new PointerEvent(type, { bubbles: true }));
+  });
+  expect(question()).toContain('Sara acknowledged this');
   // The drawer behind it has a Close of its own.
   await press([...dialog('Already acknowledged')!.querySelectorAll('button')].find((found) => words(found) === 'Close'));
   expect(question()).toBe('');
@@ -223,7 +228,9 @@ it('two people take one alert: the second is told about the first before anythin
   const drawer = () => words(dialog('The cooling has stopped'));
   expect(drawer()).toContain('by Sara — on my way');
 
-  // The drawer has said whose it is: no second question.
+  // The drawer has said whose it is: no second question. And the name it
+  // shows is the one that goes, also where this browser remembers none.
+  localStorage.clear();
   await press(button('Put mine on top'));
   expect(engine.asked('alerts.ack')[1]).toEqual({ id: 'a1', note: 'in the closet now', author: 'Omar', seen: { at } });
   await emit('alerts.changed', {});

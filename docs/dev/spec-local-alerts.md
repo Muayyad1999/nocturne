@@ -641,13 +641,15 @@ Speech uses the platform's own synthesis, through the Web Speech API
   dialog says "Sara acknowledged this 3 seconds ago: “on my way”." — counting on
   while it is read, a time of day beyond an hour, "Somebody" without a name —
   keeps the note that was typed, and offers **Put mine on top** and **Close**.
-  A third who was quicker again is named the same way. **Close** stands where
-  Acknowledge stood, and **Put mine on top** does nothing in its first half
-  second: a double click must not answer a question nobody has read. An alert
-  that has resolved meanwhile leaves only Close. In Monitoring (a row's menu,
-  the drawer, a device's page) and on the Overview the same sentence comes as a
-  question with the same two answers; the drawer also names who has the alert
-  beside when, and offers **Put mine on top** there.
+  A third who was quicker again is named the same way. Neither button does
+  anything in the first half second after a name has appeared, a third one's
+  included: **Close** stands where Acknowledge stood, and a double click must
+  not answer a question nobody has read, nor take it away. An alert that has
+  resolved meanwhile leaves only Close. In Monitoring (a row's menu, the
+  drawer, a device's page) and on the Overview the same sentence comes as a
+  question with the same two answers, which a press beside it does not close;
+  the drawer also names who has the alert beside when, and offers **Put mine on
+  top** there.
   This screen stops ringing when the engine has answered, not only when its
   event arrives: the stream can be down while calls work. An acknowledgement
   that fails after its dialog was closed is told by a toast. A `conflict` says
@@ -1170,7 +1172,7 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   a page tells this screen what a person did with an alert there, as the
   strip's own dialog does: the event that says so does not come while the
   stream is down;
-* from `answered.tsx`: `acknowledgeAsSeen(send, alert, note)`, with which a
+* from `answered.tsx`: `acknowledgeAsSeen(send, alert, {note, author})`, with which a
   page acknowledges an alert it shows and the person is asked when somebody
   else was quicker, and `standsFirst(error)`; from `monitoringOff.ts`:
   `useMonitoringOff()` and `monitoringOffWords(off)`.

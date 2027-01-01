@@ -27,6 +27,8 @@ export interface ConfirmDialogProps {
   confirmText?: string;
   /** The action is running: the confirm button shows it and the dialog stays. */
   pending?: boolean;
+  /** As for `Dialog`: false for a question that comes by itself, a moment after a press. */
+  closeOnPressOutside?: boolean;
 }
 
 /**
@@ -45,6 +47,7 @@ export function ConfirmDialog({
   tone = 'default',
   confirmText,
   pending = false,
+  closeOnPressOutside,
 }: ConfirmDialogProps) {
   const [typed, setTyped] = useState('');
   const unlocked = confirmText === undefined || typed.trim() === confirmText;
@@ -64,6 +67,7 @@ export function ConfirmDialog({
       description={description}
       size="sm"
       dismissible={!pending}
+      closeOnPressOutside={closeOnPressOutside}
       footer={
         <>
           <Button onClick={onClose} disabled={pending} data-autofocus={confirmText === undefined || undefined}>

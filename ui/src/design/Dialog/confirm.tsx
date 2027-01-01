@@ -24,6 +24,8 @@ export interface ConfirmOptions {
   tone?: 'default' | 'danger';
   /** Text the user must type before confirming, for actions that cannot be undone. */
   confirmText?: string;
+  /** False for a question that comes by itself, a moment after a press: the second press of a double click must not answer it unread. */
+  closeOnPressOutside?: boolean;
 }
 
 interface Request extends ConfirmOptions {
@@ -60,6 +62,7 @@ export function ConfirmHost() {
       cancelLabel={request.cancelLabel}
       tone={request.tone}
       confirmText={request.confirmText}
+      closeOnPressOutside={request.closeOnPressOutside}
       onClose={() => settle(false)}
       onConfirm={() => settle(true)}
     />
