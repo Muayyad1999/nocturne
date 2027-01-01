@@ -20,7 +20,7 @@ import { useNavigate } from 'react-router';
 import { rpc, subscribe, type AppEvent } from '@/api/client';
 import type { RpcError } from '@/api/errors';
 import { invalidateMethods, useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
-import type { DeviceRow, Job } from '@/api/types/core';
+import type { DeviceRow, Job, ProfileList } from '@/api/types/core';
 import type { JobStarted } from '@/api/types/monitor';
 import type {
   LedgerGuard,
@@ -303,6 +303,21 @@ export function useLedger() {
 
 export function useRadioSettings() {
   return useRpc<RadioSettings>('settings.get', { section: 'radio' }, { invalidateOn: ['settings.changed'] });
+}
+
+/**
+ * Whether any device type can read a radio at all: not one that comes with
+ * Nocturne has to, and a person can write one that does. `undefined`: nobody
+ * has said yet.
+ */
+export function useTypesReadRadios(): { known: boolean; any: boolean | undefined } {
+  const enabled = useHasMethod('profiles.list');
+  const types = useRpc<ProfileList>('profiles.list', undefined, {
+    enabled: enabled === true,
+    invalidateOn: ['profiles.changed'],
+  });
+  const any = types.data?.profiles.some(({ collects }) => (collects as readonly string[]).includes('radio'));
+  return { known: enabled === false || !types.isPending, any };
 }
 
 /** Inventory names by device id. */

@@ -785,10 +785,14 @@ const OTHER_METHODS = [
   'metrics.series',
   'metrics.query_many',
   'settings.get',
+  'profiles.list',
   'changes.guards',
   'changes.get',
   'changes.list',
 ];
+
+/** What the radio pages read of a device type. */
+const deviceType = (id: string, collects: readonly string[]) => ({ id, name: id, collects });
 
 /** Busy in the evening: 0 at midday, 1 at about nine. */
 const evening = (hour: number) => Math.max(0, Math.sin((hour - 14) / 3));
@@ -855,6 +859,8 @@ export class RadioWorld {
     unverified: ['the reads of a wireless master', 'the reads of a wireless slave', 'the revert of a wireless radio'],
   };
   ledger: LedgerGuard[] = [];
+  /** Whether one of the device types can read a radio. */
+  typesRead = true;
   settings: RadioSettings = { enabled: true, evaluate_at: '12:00', pair_after_reads: 3 };
   methods: Set<string> = new Set([...OTHER_METHODS, ...RADIO_METHODS]);
   /** Hours of the week, counted back from now, in which this device was not read. */
@@ -957,6 +963,8 @@ export class RadioWorld {
         return this.ledger;
       case 'settings.get':
         return params['section'] === 'radio' ? this.settings : {};
+      case 'profiles.list':
+        return { profiles: this.typesRead ? [deviceType('cisco_ios', ['interfaces']), deviceType('my_radio', ['radio', 'radio_peers'])] : [deviceType('cisco_ios', ['interfaces'])], problems: [] };
       case 'metrics.series':
         return this.series(String(params['device_id']));
       case 'metrics.query_many':

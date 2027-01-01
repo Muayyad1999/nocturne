@@ -18,7 +18,7 @@ import styles from './Radio.module.css';
 import { ended, REACH_LABEL, sentence } from './words';
 
 const RUNGS: readonly { title: string; detail: string }[] = [
-  { title: 'Observe', detail: 'The link is read, charted and evaluated. This needs nothing.' },
+  { title: 'Observe', detail: 'Nocturne reads the link and keeps what it learns. This needs nothing.' },
   {
     title: 'Survey',
     detail: 'You approve a survey of an end that is reached directly. It informs the recommendation; no change waits for one.',

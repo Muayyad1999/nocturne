@@ -256,7 +256,7 @@ function LinkView({
         </div>
         {!plans && (
           <p className={styles.quiet}>
-            This build reads and charts radio links. It has no way to plan a change of one: no survey, no revert test and
+            This copy of Nocturne reads radio links. It has no way to plan a change of one: no survey, no revert test and
             no move can be asked for here.
           </p>
         )}

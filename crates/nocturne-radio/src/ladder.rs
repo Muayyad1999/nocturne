@@ -344,10 +344,10 @@ mod tests {
     #[test]
     fn without_the_change_engine_no_rung_beyond_the_first_is_claimed_or_denied() {
         let silent = Known {
-            silent: Some("`changes.proofs` is not in this build".into()),
+            silent: Some("this version of Nocturne keeps no record of that".into()),
             ..known(json!([]), json!([]))
         };
-        let untold = says("cannot be told: `changes.proofs` is not in this build");
+        let untold = says("cannot be told: this version of Nocturne keeps no record of that");
         assert_eq!(
             missing(&silent),
             [None, untold.clone(), untold.clone(), untold]
@@ -373,14 +373,14 @@ mod tests {
         );
         // That is so whatever the change engine has to say.
         let silent = Known {
-            silent: Some("`changes.proofs` is not in this build".into()),
+            silent: Some("this version of Nocturne keeps no record of that".into()),
             ..theirs
         };
         assert_eq!(
             missing(&silent),
             [
                 unread,
-                says("cannot be told: `changes.proofs` is not in this build"),
+                says("cannot be told: this version of Nocturne keeps no record of that"),
                 never.clone(),
                 never
             ]

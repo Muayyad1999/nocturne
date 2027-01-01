@@ -100,7 +100,7 @@ function Monitoring() {
   const current = TABS.some((entry) => entry.id === tab) ? (tab as string) : DEFAULT_TAB;
   const hasInsights = useHasMethod('insights.list');
   const hasLogs = useHasMethod('logs.query');
-  const hasRadio = useHasMethod('radio.status');
+  const hasRadio = useHasMethod('radio.links');
   const deviceId = search.get('device');
   const linkId = current === 'radio' && hasRadio ? search.get('link') : null;
   const linkName = useLinkName(linkId);

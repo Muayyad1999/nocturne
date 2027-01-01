@@ -210,7 +210,7 @@ export const CONTROL: Record<LinkControl, { label: string; short: string; detail
   none: {
     label: 'Neither end',
     short: 'Controls neither end',
-    detail: 'Neither end can be written: the link is read, charted and alerted on, and nothing else.',
+    detail: 'Neither end can be written: Nocturne reads this link and changes nothing on it.',
   },
 };
 

@@ -79,12 +79,33 @@ export interface WhyEmpty {
   next: 'add_devices' | 'read' | 'pair' | 'device_types' | null;
 }
 
+export interface Reading {
+  /** Whether a device type that can read a radio exists; `undefined`: not known. */
+  typesRead: boolean | undefined;
+  /** Whether radios are read without anybody asking. */
+  byItself: boolean;
+}
+
+/** What to do where nothing reads a radio unless somebody asks. */
+const ONLY_WHEN_ASKED =
+  'This version of Nocturne does not read radios by itself: read them here, or let a schedule collect from the devices.';
+
 /** Why no link is listed when no filter hides one. */
 export function whyNoLinks(
   devices: readonly RadioDeviceCoverage[],
   settings: Pick<RadioSettings, 'enabled' | 'pair_after_reads'> | undefined,
+  { typesRead, byItself }: Reading,
 ): WhyEmpty {
   const counts = countStates(devices);
+  // Ahead of an empty inventory: no device that is added would change it.
+  if (typesRead === false && counts.unsupported === devices.length) {
+    return {
+      title: 'No device type here can read a radio yet',
+      description:
+        'A radio link is found in what the radios at its two ends say, and none of the device types in this copy of Nocturne asks for that. A device type of your own can: docs/profiles.md says how to write one.',
+      next: 'device_types',
+    };
+  }
   if (devices.length === 0) {
     return {
       title: 'No device to read radios from',
@@ -100,8 +121,11 @@ export function whyNoLinks(
           ? `Radios were read on ${plural(counts.ok, 'device')}. Radio links are switched off in the settings, so none is listed by itself. Any two radios can be paired by hand.`
           : `Radios were read on ${plural(counts.ok, 'device')}. A link is listed by itself when a master has had the same single peer ${
               settings?.pair_after_reads == null ? 'on several reads' : `on ${plural(settings.pair_after_reads, 'read')}`
-            } running, and that peer is a radio Nocturne knows or the only one the master can serve. Any other two radios can be paired by hand.`,
-      next: 'pair',
+            } running, and that peer is a radio Nocturne knows or the only one the master can serve. Any other two radios can be paired by hand.${
+              byItself ? '' : ` ${ONLY_WHEN_ASKED}`
+            }`,
+      // Reading once more is what is missing where nobody else does it.
+      next: byItself || settings?.enabled === false ? 'pair' : 'read',
     };
   }
   if (counts.failed > 0) {
@@ -116,7 +140,9 @@ export function whyNoLinks(
       title: 'The radios have not been read yet',
       description:
         counts.never > 0
-          ? 'Nocturne reads them by itself at its next turn. Read them now to see the links at once.'
+          ? byItself
+            ? 'Nocturne reads them by itself at its next turn. Read them now to see the links at once.'
+            : ONLY_WHEN_ASKED
           : 'A radio change holds the devices. They are read again when it has ended.',
       next: counts.never > 0 ? 'read' : null,
     };

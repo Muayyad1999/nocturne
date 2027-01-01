@@ -7,6 +7,7 @@ function devices(...states: RadioReadState[]): RadioDeviceCoverage[] {
 }
 
 const after = (pair_after_reads: number) => ({ enabled: true, pair_after_reads });
+const ALL = { typesRead: true, byItself: true };
 
 describe('how far the radio reads got', () => {
   it('names every state that occurs, each in its own words', () => {
@@ -65,17 +66,17 @@ describe('an empty list of links', () => {
     [['held'], 'The radios have not been read yet', null],
     [['ok', 'failed'], 'No point-to-point link was found', 'pair'],
   ] as [RadioReadState[], string, string | null][])('of devices that are %j says “%s”', (states, title, next) => {
-    expect(whyNoLinks(devices(...states), after(3))).toMatchObject({ title, next });
+    expect(whyNoLinks(devices(...states), after(3), ALL)).toMatchObject({ title, next });
   });
 
   it('says how many reads a pair takes, as the settings have it, and does not guess when they were not read', () => {
-    expect(whyNoLinks(devices('ok'), after(5)).description).toContain('on 5 reads running');
-    expect(whyNoLinks(devices('ok'), after(1)).description).toContain('on 1 read running');
-    expect(whyNoLinks(devices('ok'), undefined).description).toContain('on several reads running');
+    expect(whyNoLinks(devices('ok'), after(5), ALL).description).toContain('on 5 reads running');
+    expect(whyNoLinks(devices('ok'), after(1), ALL).description).toContain('on 1 read running');
+    expect(whyNoLinks(devices('ok'), undefined, ALL).description).toContain('on several reads running');
   });
 
   it('promises no link by itself where the feature is switched off', () => {
-    const { description, next } = whyNoLinks(devices('ok'), { enabled: false, pair_after_reads: 3 });
+    const { description, next } = whyNoLinks(devices('ok'), { enabled: false, pair_after_reads: 3 }, ALL);
     expect(description).toBe(
       'Radios were read on 1 device. Radio links are switched off in the settings, so none is listed by itself. Any two radios can be paired by hand.',
     );
@@ -83,8 +84,38 @@ describe('an empty list of links', () => {
   });
 
   it('tells a person what the devices that were not asked are', () => {
-    expect(whyNoLinks(devices('no_radio', 'unsupported', 'unsupported'), after(3)).description).toBe(
+    expect(whyNoLinks(devices('no_radio', 'unsupported', 'unsupported'), after(3), ALL).description).toBe(
       'One device was read, and it has none. 2 are of a type whose radios Nocturne cannot read.',
     );
+  });
+
+  it.each([[[]], [['unsupported', 'unsupported']]] as [RadioReadState[]][])(
+    'is laid on the device types, and not on the devices %j, where no type can read a radio',
+    (states) => {
+      const { title, description, next } = whyNoLinks(devices(...states), after(3), { typesRead: false, byItself: false });
+      expect(title).toBe('No device type here can read a radio yet');
+      expect(description).toContain('A device type of your own can: docs/profiles.md');
+      expect(next).toBe('device_types');
+    },
+  );
+
+  it('blames no device type for what it does not know of them', () => {
+    const unknown = { typesRead: undefined, byItself: true };
+    expect(whyNoLinks(devices('unsupported'), after(3), unknown).title).toBe('Radios are not collected from your devices');
+    // What was read before the type that read it was taken away was read all the same.
+    expect(whyNoLinks(devices('ok'), after(3), { ...ALL, typesRead: false }).title).toBe('No point-to-point link was found');
+  });
+
+  it('promises no reading by itself where nothing reads radios unasked', () => {
+    const asked = { typesRead: true, byItself: false };
+    const never = whyNoLinks(devices('never'), after(3), asked);
+    expect(never.description).toBe(
+      'This version of Nocturne does not read radios by itself: read them here, or let a schedule collect from the devices.',
+    );
+    // A pair takes several reads, and here each of them is a person's.
+    const read = whyNoLinks(devices('ok'), after(3), asked);
+    expect(read.description).toContain('on 3 reads running');
+    expect(read.description).toContain('does not read radios by itself');
+    expect(read.next).toBe('read');
   });
 });

@@ -99,6 +99,18 @@ impl Method {
             Method::DevicesGet => "devices.get",
         }
     }
+
+    /// What a copy of Nocturne without this method does not do. Whoever
+    /// reads it looks at a link and has no use for the name of a method.
+    fn without(self) -> String {
+        let cannot = match self {
+            Method::MonitorRadio => "does not read radios by itself",
+            Method::ChangesReach => "does not work out how a device is reached",
+            Method::ChangesProofs => "keeps no record of that",
+            other => return format!("this version of Nocturne has no `{}`", other.name()),
+        };
+        format!("this version of Nocturne {cannot}")
+    }
 }
 
 /// How long another method gets to answer. These are calls inside the
@@ -146,7 +158,7 @@ impl Gap {
 
     pub fn sentence(&self) -> String {
         match self {
-            Gap::Absent(method) => format!("`{}` is not in this build", method.name()),
+            Gap::Absent(method) => method.without(),
             Gap::Failed {
                 method, message, ..
             } => format!("`{}` failed: {message}", method.name()),
@@ -405,7 +417,14 @@ mod tests {
     fn a_missing_method_and_a_failed_one_are_said_differently() {
         let absent = Gap::Absent(Method::ChangesReach);
         assert!(absent.is_absent() && !absent.is_not_found());
-        assert_eq!(absent.sentence(), "`changes.reach` is not in this build");
+        assert_eq!(
+            absent.sentence(),
+            "this version of Nocturne does not work out how a device is reached"
+        );
+        assert_eq!(
+            Gap::Absent(Method::CollectRun).sentence(),
+            "this version of Nocturne has no `collect.run`"
+        );
         let failed = Gap::failed(Method::MonitorRadio, "the database is locked");
         assert!(!failed.is_absent() && !failed.is_not_found());
         assert_eq!(

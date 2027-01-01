@@ -238,7 +238,7 @@ export interface RadioAlert {
   at: number;
 }
 
-/** `radio.status` (no params). The interface offers its tab where this answers. */
+/** `radio.status` (no params). */
 export interface RadioStatusSummary {
   links: number;
   proposals: number;

@@ -821,8 +821,8 @@ async fn a_method_another_feature_lacks_is_reported_not_assumed() {
     assert_eq!(
         sentences(&page["gaps"]),
         [
-            "why a radio was not read lately may be missing: `monitor.radio` is not in this build",
-            "how the devices are reached is not known: `changes.reach` is not in this build",
+            "why a radio was not read lately may be missing: this version of Nocturne does not read radios by itself",
+            "how the devices are reached is not known: this version of Nocturne does not work out how a device is reached",
         ]
     );
 
@@ -831,18 +831,18 @@ async fn a_method_another_feature_lacks_is_reported_not_assumed() {
     assert_eq!(
         sentences(&detail["gaps"]),
         [
-            "what the monitor knows of these radios is missing: `monitor.radio` is not in this build",
-            "what has been tested and moved on these radios is not known: `changes.proofs` is not in this build",
+            "what the monitor knows of these radios is missing: this version of Nocturne does not read radios by itself",
+            "what has been tested and moved on these radios is not known: this version of Nocturne keeps no record of that",
         ]
     );
     for end in 0..2 {
         assert_eq!(detail["reach"][end]["reach"], "unknown");
         assert_eq!(
             sentences(&detail["reach"][end]["not_seen"]),
-            ["`changes.reach` is not in this build"]
+            ["this version of Nocturne does not work out how a device is reached"]
         );
     }
-    let untold = "cannot be told: `changes.proofs` is not in this build";
+    let untold = "cannot be told: this version of Nocturne keeps no record of that";
     assert_eq!(
         detail["ladder"],
         json!([

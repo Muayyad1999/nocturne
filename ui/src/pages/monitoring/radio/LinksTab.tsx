@@ -56,6 +56,7 @@ import {
   useRadioSettings,
   useRadioStatus,
   useReadAgain,
+  useTypesReadRadios,
 } from './data';
 import type { PairFrom } from './linkForm';
 import { PairDrawer } from './PairDrawer';
@@ -111,6 +112,7 @@ export function LinksTab() {
   const status = useRadioStatus();
   const settings = useRadioSettings();
   const { devices, names } = useDeviceNames();
+  const types = useTypesReadRadios();
 
   // In the address, so that Back from a link returns to the list it left.
   const state = oneOf(search.get('state'), STATES);
@@ -239,7 +241,8 @@ export function LinksTab() {
             Pair by hand…
           </Button>
         )}
-        {canRead && (
+        {/* Without a type that can, there is nothing to ask of any device. */}
+        {canRead && types.any !== false && (
           <ReadButton label="Read the radios…" reading={readAgain} onRead={() => void readAgain.run('every device')} />
         )}
       </Toolbar>
@@ -252,13 +255,16 @@ export function LinksTab() {
       )}
       {unverified !== 'none' && <Unverified what={counts?.unverified} some={CONCERNS[unverified]} />}
 
-      {nothing ? (
+      {nothing && !types.known ? (
+        <Skeleton shape="block" height={200} />
+      ) : nothing ? (
         // No table: ten empty columns are wider than the page, and what is
         // said in the middle of them is not in the middle of anything.
         <Card>
           <NoLinks
             coverage={coverage}
             settings={settings.data}
+            typesRead={types.any}
             onRead={canRead && !readAgain.pending ? () => void readAgain.run('every device') : undefined}
             onPair={canPair ? () => setPairing({ from: null }) : undefined}
           />
@@ -707,15 +713,18 @@ function Missing({
 function NoLinks({
   coverage,
   settings,
+  typesRead,
   onRead,
   onPair,
 }: {
   coverage: readonly RadioDeviceCoverage[];
   settings: RadioSettings | undefined;
+  typesRead: boolean | undefined;
   onRead?: () => void;
   onPair?: () => void;
 }) {
-  const { title, description, next } = whyNoLinks(coverage, settings);
+  const byItself = useHasMethod('monitor.radio') === true;
+  const { title, description, next } = whyNoLinks(coverage, settings, { typesRead, byItself });
   return (
     <EmptyState
       size="compact"
@@ -729,7 +738,7 @@ function NoLinks({
           </Link>
         ) : next === 'device_types' ? (
           <Link className={shared.deviceLink} to="/settings/device-types">
-            See what each device type reads
+            Open the device types
           </Link>
         ) : next === 'read' && onRead ? (
           <Button size="sm" variant="primary" icon={RefreshCw} onClick={onRead}>

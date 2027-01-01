@@ -184,7 +184,7 @@ export function DeviceTypes() {
         profile.collects.length === 0 ? (
           <span className={styles.muted}>nothing yet</span>
         ) : (
-          <Tooltip content={profile.collects.map((kind) => KIND_SHORT[kind]).join(', ')}>
+          <Tooltip content={profile.collects.map((kind) => KIND_SHORT[kind] ?? kind).join(', ')}>
             <span className={styles.muted}>
               {formatCount(profile.collects.length)} of {KINDS.length} kinds
             </span>

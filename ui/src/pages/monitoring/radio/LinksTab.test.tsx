@@ -345,6 +345,24 @@ describe('a list with nothing in it', () => {
     expect(controls('Read the radios…')).toHaveLength(1);
   });
 
+  it('sends a person to the device types where none of them can read a radio, and offers no read that would be refused', async () => {
+    world.typesRead = false;
+    world.coverage = world.coverage.map((entry) => ({ ...entry, state: 'unsupported' as const, at: null }));
+    await open();
+    expect(text()).toContain('No device type here can read a radio yet');
+    expect(control('Open the device types').getAttribute('href')).toBe('/settings/device-types');
+    expect(controls('Read the radios…')).toEqual([]);
+    expect(text()).not.toContain('No point-to-point link was found');
+  });
+
+  it('says that nobody reads the radios unasked where nothing does', async () => {
+    world.methods.delete('monitor.radio');
+    world.coverage = world.coverage.map((entry) => ({ ...entry, state: 'never' as const, at: null }));
+    await open();
+    expect(text()).toContain('does not read radios by itself');
+    expect(text()).not.toContain('at its next turn');
+  });
+
   it('offers no read to a build that has none', async () => {
     world.methods.delete('radio.links.refresh');
     world.coverage = world.coverage.map((entry) => ({ ...entry, state: 'never' as const, at: null }));
@@ -432,7 +450,7 @@ describe('what can be done from the list', () => {
 
 describe('the tab', () => {
   it('says so in a build without radio links, and asks for none', async () => {
-    world.methods.delete('radio.status');
+    world.methods.delete('radio.links');
     await mount(
       <Routes>
         <Route path="*" element={<RadioTab />} />
@@ -440,6 +458,21 @@ describe('the tab', () => {
     );
     expect(text()).toContain('Radio links are not in this build');
     expect(world.asked('radio.links')).toEqual([]);
+  });
+
+  it('is there as soon as links can be listed, whatever else is still to come', async () => {
+    const first = ['radio.links', 'radio.link.get', 'radio.link.save', 'radio.link.delete', 'radio.links.refresh', 'radio.history'];
+    for (const method of world.methods) {
+      if (method.startsWith('radio.') && !first.includes(method)) world.methods.delete(method);
+    }
+    await mount(
+      <Routes>
+        <Route path="*" element={<RadioTab />} />
+      </Routes>,
+    );
+    expect(names()).toHaveLength(5);
+    expect(world.asked('radio.status')).toEqual([]);
+    expect([...world.unknown]).toEqual([]);
   });
 });
 

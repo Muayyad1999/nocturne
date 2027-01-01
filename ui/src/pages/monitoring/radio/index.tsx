@@ -14,7 +14,7 @@ export { useLinkName } from './data';
 export { RadioLinkPage } from './LinkPage';
 
 export function RadioTab() {
-  const installed = useHasMethod('radio.status');
+  const installed = useHasMethod('radio.links');
   if (installed === undefined) return <Skeleton shape="block" height={320} />;
   if (!installed) {
     return (
