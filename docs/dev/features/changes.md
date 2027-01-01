@@ -525,7 +525,11 @@ Per device (in `options.parallel` lanes, in target order):
    a guard nothing proves the way in open after the checks, and a check that
    only reads says `not_run` when the session has died under it: so where a
    check was not run and no guard is armed, the prompt is asked for once more,
-   and no answer is a session lost during verify. If not
+   and no answer is a session lost during verify. A check that got no answer
+   while the connection held is another matter: nothing can be typed into that
+   session any more, so Nocturne hangs up and goes on in a new one, which also
+   shows that the way in is open; the check is not run, and the change stays
+   if nothing else speaks against it. If not
    reachable, the result is `guard_fired` when a guard was armed (with when it
    fires and what it does; and, where the session died over the command that
    cancels it, that the device keeps the change unsaved if it did take that)

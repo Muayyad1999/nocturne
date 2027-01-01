@@ -206,10 +206,10 @@ async fn a_switch_armed_half_way_is_cancelled_because_nothing_was_sent() {
             .replace("id: test_ios", "id: test_ios_two_steps")
             .replace(
                 "arm: ['reload in {minutes}']",
-                "arm: ['reload in {minutes}', 'reload confirm']"
+                "arm: ['reload in {minutes}', 'reload after {minutes}']"
             )
     );
-    assert!(profile.contains("'reload confirm'"), "{profile}");
+    assert!(profile.contains("'reload after {minutes}'"), "{profile}");
     let lab = lab_with(&["SW1"], &[profile]).await;
     let app = &lab.app;
     app.rpc(
@@ -236,7 +236,7 @@ async fn a_switch_armed_half_way_is_cancelled_because_nothing_was_sent() {
     says(
         &error_of(&applied),
         &[
-            "nothing was sent: the reload timer could not be armed (`reload confirm`: % Invalid input detected at '^' marker.)",
+            "nothing was sent: the reload timer could not be armed (`reload after 10`: % Invalid input detected at '^' marker.)",
             "so it was cancelled there.",
         ],
     );

@@ -209,6 +209,8 @@ pub struct CliSession {
     login_screen: String,
     /// Why this session ended, if a command did not come back from the device.
     ended: Option<String>,
+    /// Whether it was hung up here, over a connection that still held.
+    hung_up: bool,
     /// What is left for the command that runs now.
     budget: Option<Budget>,
     doubt: Option<Doubt>,
@@ -235,6 +237,7 @@ impl CliSession {
             last_sent: String::new(),
             login_screen: String::new(),
             ended: None,
+            hung_up: false,
             budget: None,
             doubt: None,
         };
@@ -335,6 +338,12 @@ impl CliSession {
         self.ended.as_deref()
     }
 
+    /// Whether it was ended here, because a command did not come back. The
+    /// connection had not broken, which is no sign yet that the way in is open.
+    pub fn hung_up(&self) -> bool {
+        self.hung_up
+    }
+
     fn still_open(&self) -> Result<(), DriverError> {
         match &self.ended {
             Some(why) => Err(DriverError::Ended(why.clone())),
@@ -346,6 +355,7 @@ impl CliSession {
     /// question for instance, and would take the next command for them.
     /// Whoever wants to go on connects again.
     async fn end(&mut self, why: &str, interrupt: bool) {
+        self.hung_up = interrupt;
         if interrupt {
             // So that the device does not go on with it after we are gone: some
             // keep a command running whose terminal went away. Ctrl+C is what
@@ -1899,6 +1909,7 @@ mod tests {
             "{:?}",
             session.ended()
         );
+        assert!(session.hung_up());
         let so_far = typed.lock().unwrap().clone();
         assert!(so_far.ends_with('\u{3}'), "{so_far:?}");
         for result in [

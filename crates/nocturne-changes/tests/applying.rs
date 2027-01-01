@@ -750,3 +750,35 @@ async fn an_exact_configuration_nothing_can_predict_is_checked_against_itself() 
         "{check}"
     );
 }
+
+/// Nothing was wrong with the change, and a new session shows that the way in
+/// is still open: one slow read does not take a right change away again.
+#[tokio::test]
+async fn a_read_without_an_answer_does_not_undo_a_right_change() {
+    let lab = hasty_lab().await;
+    let app = &lab.app;
+    let fake = lab.fake("SW1").clone();
+    when_step(app, "backup", move || {
+        fake.with(|state| state.silent.push("show cdp neighbors detail".into()));
+    });
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        desk_change(),
+        json!({"guard_minutes": 0}),
+    )
+    .await;
+    let applied = apply(app, &change).await;
+
+    assert_eq!(target_state(&applied), "applied", "{applied:#}");
+    let steps = steps(&applied);
+    assert!(steps.contains(&"reconnect".to_string()), "{steps:?}");
+    assert!(steps.contains(&"save".to_string()), "{steps:?}");
+    let said = applied["targets"][0]["result"]["steps"].to_string();
+    assert!(said.contains("not run: neighbours"), "{said}");
+    assert!(
+        lab.fake("SW1")
+            .running_config()
+            .contains("description desk 14")
+    );
+}

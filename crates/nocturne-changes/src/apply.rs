@@ -843,8 +843,12 @@ async fn apply_device(
                 .await;
                 // A check that got no answer ended its session. The change
                 // itself went through, so what follows (undoing it, or
-                // disarming and saving) is done in another one.
-                if let Some(why) = cli.session().ended().map(str::to_string) {
+                // disarming and saving) is done in another one, and that it
+                // opens says that the change left the way in. A connection
+                // that broke is a loss like any other, further down.
+                if cli.session().hung_up()
+                    && let Some(why) = cli.session().ended().map(str::to_string)
+                {
                     cli = match reconnect(&mut run, cli, &undo).await {
                         Some(fresh) => fresh,
                         None => {
