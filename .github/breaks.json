@@ -1,0 +1,58 @@
+[
+ {
+  "name": "the newest goes although a pinned one stays",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "if !whole || kept.contains(&row.kind) {",
+  "new": "if !whole {",
+  "test": "cargo test -p nocturne-config --test versions"
+ },
+ {
+  "name": "unsaved lines are numbered in the cleaned text",
+  "file": "crates/nocturne-config/src/scope.rs",
+  "old": "            kept.push_str(platform.clean_config(line).trim_end_matches('\\n'));\n            kept.push('\\n');",
+  "new": "            let line = platform.clean_config(line);\n            if line.trim().is_empty() { continue; }\n            kept.push_str(line.trim_end_matches('\\n'));\n            kept.push('\\n');",
+  "test": "cargo test -p nocturne-config --lib scope::"
+ },
+ {
+  "name": "a deleted device leaves its count behind",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "        tx.execute(\n            \"DELETE FROM config_counters WHERE device_id NOT IN",
+  "new": "        tx.execute(\n            \"DELETE FROM config_counters WHERE 1 = 0 AND device_id NOT IN",
+  "test": "cargo test -p nocturne-config --lib db::"
+ },
+ {
+  "name": "the last line of a text cannot be opened",
+  "file": "ui/src/pages/config/find.ts",
+  "old": "(line > 1 && from >= text.length)",
+  "new": "(line > 1 && text.indexOf(\"\\n\", from) < 0)",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/find.test.ts"
+ },
+ {
+  "name": "the page of a router offers its startup configuration",
+  "file": "ui/src/pages/config/History.tsx",
+  "old": "{!(alone && kind === 'running') && (",
+  "new": "{kind !== undefined && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "an uncounted version is shown with its size as if that were what it changed",
+  "file": "ui/src/pages/config/VersionList.tsx",
+  "old": "if (version.previous_id !== undefined) return <span>not counted yet</span>;",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/VersionList.test.tsx"
+ },
+ {
+  "name": "the history does not hear that the rest is counted",
+  "file": "ui/src/pages/config/data.ts",
+  "old": "'changes.changed', 'config.counted'];",
+  "new": "'changes.changed'];",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/data.test.tsx"
+ },
+ {
+  "name": "the router's dialog offers to delete a history it cannot have",
+  "file": "ui/src/pages/config/DeleteVersions.tsx",
+  "old": "{!alone && (",
+  "new": "{deviceId && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx src/pages/config/DeleteVersions.test.tsx"
+ }
+]
