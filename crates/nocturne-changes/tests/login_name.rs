@@ -87,7 +87,7 @@ async fn a_change_signs_in_with_the_session_options_and_is_recorded_without_them
         app,
         device["id"].as_str().expect("id"),
         json!({"type": "lines", "lines": ["/ip dns static add name=printer.lab address=10.0.0.40"]}),
-        json!({"guard_minutes": 0, "verify": {"neighbors": false, "interfaces": false}}),
+        json!({"guard_minutes": 0, "verify": {"config": false, "neighbors": false, "interfaces": false}}),
     )
     .await;
     let read = names.lock().len();

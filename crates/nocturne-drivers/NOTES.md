@@ -110,7 +110,7 @@ Baseline: 61 unit tests green, clippy clean, fmt clean (before any change).
 - Neighbor.remote_interface is NOT canonicalised (another device's port; compare with ifname::same).
 - IOS speed_bps only from the negotiated speed (never the BW figure); `reload cancel` is a change.
 - RouterOS: no `guard` (Safe Mode is interactive only), `newline: "\r"`, pager key `d` (dump),
-  username suffix `+ct511w4098h` must be appended by the transport for SSH (app layer!).
+  username suffix `+ct511w4098h` is put on by `connect::cli` for SSH (app layer), not by `open`.
 - RouterOS listings are read with the `kv`/`colon` parsers, not ntc-templates: the bundled
   mikrotik templates match one release's `Flags:` legend and `^. -> Error` on anything else,
   while kv copes with v6 and v7 and keeps every property.

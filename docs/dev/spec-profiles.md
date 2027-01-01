@@ -227,6 +227,18 @@ Every non-abstract profile fills, as far as the platform allows:
   login prompts; `init` commands that disable paging and widen the terminal;
   a pager pattern as a fallback; exec error patterns; `enable` where it
   exists; interactive `answers` for known questions (e.g. `[confirm]`).
+  `login.username_suffix` holds the session options a platform takes behind
+  the user name. `Login::login_name` is the one rule for it: a name that
+  already holds the suffix's first character is left alone. The driver
+  (Telnet, console) and the terminal's automatic login type that name, and
+  `connect::cli` in the app hands it to the SSH server; `connect::open`, SFTP
+  and jump hosts use the plain name, and so does a device whose type is not
+  known yet. A refused SSH login is not tried again with the plain name (it
+  could lock the account); its error says which name was sent and why.
+* The echo of a command is taken off its output however the device drew it:
+  on one line, broken over several rows, or cut off around the cursor behind a
+  redrawn prompt. A prompt that appears before the echo is complete ends the
+  command only when the device then stays quiet.
 * `config`: syntax, enter/exit, commit/abort where the platform has a
   candidate config, save, running/startup commands, `ignore` patterns so two
   fetches of an unchanged device compare equal (timestamps, "Last configuration

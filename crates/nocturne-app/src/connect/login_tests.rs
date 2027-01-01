@@ -91,7 +91,9 @@ impl SessionHandler for Router {
                     _ => continue,
                 };
                 for byte in bytes.iter().copied() {
-                    if byte != b'\r' {
+                    // A line feed too: the `generic` profile, which asks an
+                    // unidentified device what it is, ends its lines with one.
+                    if !matches!(byte, b'\r' | b'\n') {
                         line.push(byte as char);
                         continue;
                     }
@@ -327,8 +329,8 @@ async fn a_jump_host_is_signed_in_to_with_the_plain_name() {
     let platform = profiles::platform(&app, "mikrotik_routeros").unwrap();
     let err = open_as(&app, &lost, &OpenOptions::default(), Some(&platform))
         .await
-        .err()
-        .expect("no such jump host");
+        .map(|_| ())
+        .expect_err("no such jump host");
     assert!(
         err.message.contains("`gone`") && err.message.contains("admin@127.0.0.1"),
         "{}",

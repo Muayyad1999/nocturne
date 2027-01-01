@@ -12,12 +12,24 @@
 #     `bad command name adress (line 1 column 5)`.
 #
 # Paging and colour: RouterOS decides from the terminal it detects, and there
-# is no command to turn them off afterwards. The transport appends
-# `cli.login.username_suffix` to the user name when it authenticates
-# (`admin+ct511w4098h`): `c` no colour, `t` no terminal detection (so no
-# paging), `511w` 511 columns, `4098h` 4098 rows. Without it — a console
-# cable, a transport that does not do this — the pager below is the fallback:
-# `d` dumps the rest of the output in one go.
+# is no command to turn them off afterwards. They are options of the login,
+# written behind the user name: MikroTik's manual gives the login name as
+# `user_name [ '+' parameters ]`, over SSH as on the console
+# (https://manual.mikrotik.com/docs/management-tools/console/). Every session
+# Nocturne reads or writes itself signs in with `cli.login.username_suffix`
+# behind the credential's name (`admin+ct511w4098h`): `c` no colour, `t` no
+# terminal detection (so no paging), `511w` 511 columns, `4098h` 4098 rows. An
+# SSH terminal a person types in, SFTP and a jump host get the plain name.
+#
+# `+` is not among the characters a RouterOS user name may hold (same manual,
+# "User"), so a credential whose name has one carries options already and is
+# sent as it stands. What the manual does not say: how large `w` and `h` may
+# be, and whether the options are off the name before a RADIUS server is
+# asked about it. Should a site's RADIUS server refuse the longer name, the
+# error says which name was sent.
+#
+# Without the options — the first session to a device nobody has identified
+# yet — the pager below is the fallback: `d` dumps the rest in one go.
 #
 # Listings are read with the `kv` parser rather than ntc-templates: RouterOS
 # `print detail` / `print terse` output is already `key=value`, and the kv
