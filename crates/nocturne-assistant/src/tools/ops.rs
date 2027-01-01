@@ -639,6 +639,8 @@ async fn handover_summary(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
                         shape::one_line(&shape::text_of(made_by, "title"), 160),
                         if made_by["undone"].as_bool() == Some(true) {
                             ", taken back since"
+                        } else if made_by["guard_armed"].as_bool() == Some(true) {
+                            ", its dead-man switch left armed to take it back"
                         } else {
                             ""
                         },

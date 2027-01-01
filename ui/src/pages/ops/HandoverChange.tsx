@@ -99,7 +99,10 @@ function Form({ opened, onDone }: { opened: SavedHandover; onDone: () => void })
   const moved = since !== opened.period.since || until !== opened.period.until;
   const backwards = until <= since;
   const somebodyElse =
-    opened.author !== '' && author.trim() !== '' && author.trim() !== opened.author;
+    opened.author !== '' &&
+    author.trim() !== '' &&
+    // As the engine compares them: a name is the same however it is typed.
+    author.trim().toLowerCase() !== opened.author.trim().toLowerCase();
 
   const send = () => {
     if (save.isPending || backwards) return;

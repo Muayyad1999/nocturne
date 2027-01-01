@@ -134,7 +134,7 @@ struct Handover {
   incidents: { opened: [..], resolved: [..], open: [..] },                  // IncidentHead + {cause?, known?}
   changes: { applied: [..], failed_or_rolled_back: [..], awaiting_approval: [..], truncated }?,
   config_changes: [ {device, lab?, device_id, version_id, previous_version_id?, at, lines_added?, lines_removed?, lines,
-                     source, note, first, made_by?: {id, title, undone?}, unplanned, checked, why?, who?} ]?,
+                     source, note, first, made_by?: {id, title, undone?, guard_armed?}, unplanned, checked, why?, who?} ]?,
   config_changes_cut?,                                     // there were more versions than one read holds
   devices: { added, removed, went_down: [..], unreachable_now, measured?,   // observed at all in the period; then those of which it is not known whether they went down:
              without_reachability_samples, not_recorded, not_measured }?,   // never watched; watched, and no sample in the period; past `availability_max_devices`
@@ -210,7 +210,8 @@ machine or a dispute.
   or ended up to a quarter of an hour late. An outage that reaches further out
   is cut where the window begins and ends: the part inside is told with the
   work ("was still down when it ended"), what lies outside as an outage that
-  names the work, and no minute of it twice. An outage that took more devices
+  names the work, and no minute of it twice. What lies between two windows
+  names the one that follows. An outage that took more devices
   along than the
   window covers stays an event, and the work says how many of its own were
   down while it ran (`also_down`), never that none was. How many of its
@@ -241,9 +242,13 @@ machine or a dispute.
   of the versions a change wrote down before and after it (`changes.get`,
   `targets[].result`), for that device: a version later than `before` and not
   later than `after` was made by that change, and `made_by` names it. When
-  the device has back what it had before (`rolled_back`, or its dead-man switch
-  fires), `made_by.undone` says so; a change that failed, or whose way back
-  failed, may still be in force and is not called taken back. A version no change
+  the device has back what it had before (`rolled_back`), `made_by.undone` says
+  so; a change that failed, or whose way back failed, may still be in force and
+  is not called taken back. One that is in but whose dead-man switch could not
+  be cancelled (`guard_fired`) has `made_by.guard_armed`: the switch takes it
+  away when it fires, and nobody has looked since whether it did. The first
+  version after such a change may be what that reload brought back, so whose
+  doing it was is not known, and no hand is blamed for it. A version no change
   wrote is `unplanned`: it was changed by hand after the capture before it.
   "By hand" and not "outside Nocturne": the terminal in here is a hand too.
   Every page of `changes.list` is read, up to 5,000 changes: one applied last

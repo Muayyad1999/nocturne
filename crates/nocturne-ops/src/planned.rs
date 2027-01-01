@@ -251,10 +251,14 @@ fn slot(window: &Window, from: i64, until: i64, history: &[Saved]) -> PlannedWor
 /// its part inside is the work's, and what lies outside stays an outage.
 /// `now` is the last moment that is known of what is still down.
 fn claim(slots: &[(PlannedWork, Vec<&str>)], events: &mut Vec<Event>, now: i64) {
+    // In the order of the night: what lies between two of them did not answer
+    // yet when the second began, and is named after that one.
+    let mut slots: Vec<&(PlannedWork, Vec<&str>)> = slots.iter().collect();
+    slots.sort_by_key(|(slot, _)| slot.agreed_from);
     // Of two windows over the same hours the one that has all of it, before
     // the other cuts it.
     for cutting in [false, true] {
-        for (slot, covered) in slots {
+        for (slot, covered) in &slots {
             let mut outside: Vec<Event> = Vec::new();
             for event in events.iter_mut() {
                 outside.extend(claim_one(slot, covered, event, now, cutting));
@@ -758,5 +762,45 @@ mod tests {
         claim(&slots, &mut found, 24 * 60 * MINUTE);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].planned.as_ref().unwrap().id, "long");
+    }
+
+    #[test]
+    fn what_lies_between_two_windows_is_named_after_the_one_that_follows() {
+        // Down from the first minute to the hundredth, through both of them.
+        // The list has them as they were made, the later one first.
+        let mut slots = [("second", 60, 70), ("first", 30, 36)].map(|(id, from, until)| {
+            let mut slot = slot(&window(json!({})), from * MINUTE, until * MINUTE, &[]);
+            slot.id = id.into();
+            (slot, vec!["agg"])
+        });
+        for _ in 0..2 {
+            let mut found = events(&[down("AGG", 1, 99)], &Map::default(), SAME_MINUTES_MS);
+            claim(&slots, &mut found, 24 * 60 * MINUTE);
+            let id = |of: &Option<PlannedRef>| of.as_ref().map(|slot| slot.id.clone());
+            let told: Vec<(i64, String)> = found
+                .iter()
+                .map(|event| {
+                    let whose = match (id(&event.planned), id(&event.beside)) {
+                        (Some(work), None) => work,
+                        (None, Some(work)) => format!("beside the {work}"),
+                        other => panic!("{other:?}"),
+                    };
+                    (event.from / MINUTE, whose)
+                })
+                .collect();
+            assert_eq!(
+                told,
+                [
+                    (1, "beside the first"),
+                    (30, "first"),
+                    // It "did not answer yet when the second began".
+                    (36, "beside the second"),
+                    (60, "second"),
+                    (70, "beside the second"),
+                ]
+                .map(|(from, whose)| (from, whose.to_string()))
+            );
+            slots.reverse();
+        }
     }
 }

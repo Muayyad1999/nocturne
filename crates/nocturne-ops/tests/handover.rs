@@ -232,6 +232,58 @@ async fn the_handover_is_the_shift_and_only_the_shift() {
 }
 
 #[tokio::test]
+async fn a_reload_that_takes_a_change_away_is_not_told_as_somebody_on_the_console() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let one = lab.id("SW1");
+    let now = now_ms();
+    let ago = |minutes: i64| now - minutes * MINUTE;
+    let before = backup_at(app, &one, "hostname SW1\n", "scheduled", ago(50));
+    let after = backup_at(app, &one, "hostname SW1\nvlan 20\n", "post-change", ago(20));
+    // It is in and passed its checks, and the device would not cancel its
+    // reload timer.
+    let mut left = wrote(
+        change("c1", "Add VLAN 20", "failed", &one, ago(22), ago(20)),
+        before,
+        Some(after),
+    );
+    left["targets"][0]["result"]["state"] = json!("guard_fired");
+    fixture(app).changes.lock().push(left);
+
+    let told = async || -> Vec<String> {
+        let handover = rpc(app, "handover.generate", json!({"since": now - HOUR})).await;
+        section(&handover, "changes")
+            .iter()
+            .map(|line| words(line, &utc()))
+            .collect()
+    };
+    let armed = "SW1 was changed (+1 −0 lines) by Add VLAN 20, whose dead-man switch was left \
+                 armed and takes it back"
+        .to_string();
+    let read = told().await;
+    assert!(
+        read.contains(&armed) && read.contains(&"Add VLAN 20 failed".to_string()),
+        "the change is listed, and that it will go away is said as well: {read:#?}"
+    );
+
+    // The timer fired, and the next backup finds what was there before.
+    backup_at(app, &one, "hostname SW1\n", "scheduled", ago(5));
+    let read = told().await;
+    assert!(read.contains(&armed), "{read:#?}");
+    assert!(
+        !read.iter().any(|line| line.contains("by hand")),
+        "nobody was on the console: {read:#?}"
+    );
+    assert!(
+        read.iter().any(|line| line.contains(
+            "is not known (the dead-man switch of the change “Add VLAN 20” was left armed and may \
+             have put it back)"
+        )),
+        "{read:#?}"
+    );
+}
+
+#[tokio::test]
 async fn a_configuration_change_belongs_to_the_change_that_wrote_it_and_to_no_other() {
     let lab = lab(&["SW1", "SW2", "SW3"], With::all()).await;
     let app = &lab.app;

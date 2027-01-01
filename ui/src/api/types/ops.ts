@@ -570,6 +570,8 @@ export interface MadeBy {
   title: string;
   /** It was taken back since. */
   undone?: boolean;
+  /** It is in, and its dead-man switch could not be cancelled: that takes it away again. */
+  guard_armed?: boolean;
 }
 
 export interface IncidentsSuggestResult {

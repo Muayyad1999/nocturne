@@ -22,7 +22,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::before::Last;
-use crate::coverage::MadeBy;
 use crate::evidence::Evidence;
 use crate::handover::{
     Alerts, Backups, ChangesMade, ConfigMoved, DevicesMoved, HandedIncident, Incidents, Kept, Told,
@@ -1533,7 +1532,7 @@ impl Composer {
         enum Hand {
             Outside,
             Unknown(String),
-            Change(String, String, bool),
+            Change(String, String, &'static str),
         }
         impl Hand {
             /// What somebody has to look into comes first.
@@ -1550,10 +1549,8 @@ impl Composer {
             let moved = &told.item;
             let hand = match (&moved.made_by, moved.unplanned) {
                 // The change's own line is the place to read about it.
-                (Some(MadeBy { id, undone, .. }), _) if listed.contains(id) && !undone => continue,
-                (Some(MadeBy { id, title, undone }), _) => {
-                    Hand::Change(id.clone(), title.clone(), *undone)
-                }
+                (Some(by), _) if listed.contains(&by.id) && by.fate().is_empty() => continue,
+                (Some(by), _) => Hand::Change(by.id.clone(), by.title.clone(), by.fate()),
                 (None, true) => Hand::Outside,
                 (None, false) => Hand::Unknown(moved.why.clone().unwrap_or_default()),
             };
@@ -1630,15 +1627,11 @@ impl Composer {
                             }
                         ))
                     }
-                    Hand::Change(id, title, undone) => {
+                    Hand::Change(id, title, fate) => {
                         tone = Tone::Good;
                         say.words(format!(" was changed{times}{size} by "))
                             .link(title, Target::new("change", id))
-                            .words(if *undone {
-                                ", which was taken back since"
-                            } else {
-                                ""
-                            })
+                            .words(fate)
                     }
                 };
                 Line {

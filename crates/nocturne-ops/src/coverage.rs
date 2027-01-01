@@ -38,7 +38,7 @@ const MAX_LOOKUPS: usize = 60;
 const SLACK_MS: i64 = 60_000;
 
 /// The change a version was made by.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MadeBy {
     /// The change's id.
     pub id: String,
@@ -47,6 +47,23 @@ pub struct MadeBy {
     /// lines as something that is in force.
     #[serde(default, skip_serializing_if = "is_false")]
     pub undone: bool,
+    /// The change is in, and the device would not let go of its dead-man
+    /// switch: it takes the change away when it fires. Nobody has looked since
+    /// whether it did, so this is not `undone`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub guard_armed: bool,
+}
+
+impl MadeBy {
+    /// What became of it on the device, to end a sentence that names it;
+    /// empty while it is simply in force.
+    pub fn fate(&self) -> &'static str {
+        match (self.undone, self.guard_armed) {
+            (true, _) => ", which was taken back since",
+            (false, true) => ", whose dead-man switch was left armed and takes it back",
+            (false, false) => "",
+        }
+    }
 }
 
 /// Who made a version, as far as the records say.
@@ -172,6 +189,7 @@ impl Judged {
                 // The state of the whole change: one that reached some of its
                 // devices only is still in force on those.
                 undone: by.state.as_deref() == Some("rolled_back"),
+                guard_armed: false,
                 id: by.id,
             }))
         } else if row.by_hand {
@@ -254,12 +272,10 @@ fn may_have_made(change: &ChangeSummary, version: &ConfigChange) -> bool {
             .is_none_or(|previous| change.updated_at >= previous.saturating_sub(SLACK_MS))
 }
 
-/// Whether a device has back what it had before a change. Only these two say
-/// so: one that failed, or whose way back failed too, has left its lines
-/// there, and "it was taken back" would send whoever reads it away from them.
-fn is_taken_back(state: &str) -> bool {
-    matches!(state, "rolled_back" | "guard_fired")
-}
+/// The state of a target whose dead-man switch was left armed. The change
+/// engine writes it when it gives up on the device, which is before the switch
+/// fires, and hears nothing of what came of it.
+const GUARD: &str = "guard_fired";
 
 /// The verdict on one version, from the changes that were read. `undecided`
 /// is what could not be read; it only matters when nothing else settles it.
@@ -288,8 +304,26 @@ fn decide(version: &ConfigChange, changes: &[&ChangeDetail], undecided: Option<S
                     return Verdict::Change(MadeBy {
                         id: change.id.clone(),
                         title: change.title.clone(),
-                        undone: is_taken_back(&result.state),
+                        // Only this says that the device has back what it
+                        // had. One that failed, or whose way back failed too,
+                        // has left its lines there, and "it was taken back"
+                        // would send whoever reads it away from them.
+                        undone: result.state == "rolled_back",
+                        guard_armed: result.state == GUARD,
                     });
+                }
+                // The device came back from its reload with what it had
+                // before, and the next backup stores that: nobody typed it.
+                if result.state == GUARD
+                    && version.version_id > after
+                    && version
+                        .previous_version_id
+                        .is_none_or(|previous| previous <= after)
+                {
+                    unsettled.insert(format!(
+                        "the dead-man switch of the change “{}” was left armed and may have put it back",
+                        change.title
+                    ));
                 }
             }
             (None, Some(after)) if version.version_id <= after => {
@@ -397,7 +431,7 @@ mod tests {
                 Verdict::Change(MadeBy {
                     id: "id of Shut Gi0/3".into(),
                     title: "Shut Gi0/3".into(),
-                    undone: false,
+                    ..MadeBy::default()
                 }),
                 "version {id}"
             );
@@ -458,6 +492,7 @@ mod tests {
                 id: "id of Shut Gi0/3".into(),
                 title: "Shut Gi0/3".into(),
                 undone: true,
+                ..MadeBy::default()
             })
         );
     }
@@ -466,7 +501,7 @@ mod tests {
     fn a_change_whose_way_back_failed_is_not_called_taken_back() {
         for (state, taken_back) in [
             ("rolled_back", true),
-            ("guard_fired", true),
+            ("guard_fired", false),
             ("rollback_failed", false),
             ("failed", false),
             ("applying", false),
@@ -480,6 +515,37 @@ mod tests {
             };
             assert_eq!(made_by.undone, taken_back, "{state}");
         }
+    }
+
+    #[test]
+    fn what_a_dead_man_switch_brings_back_is_not_called_a_hand_on_the_console() {
+        // The change passed its checks, its switch could not be cancelled, and
+        // the device reloads over it some minutes later.
+        let left = change(
+            "Shut Gi0/3",
+            json!({"state": "guard_fired", "before_version_id": 10, "after_version_id": 12,
+                   "started_at": 1_500_000, "finished_at": 1_600_000}),
+        );
+        let Verdict::Change(made_by) = verdict(&version(12, 10, 1_600_000), &left) else {
+            panic!("the version is that change's work");
+        };
+        assert!(made_by.guard_armed && !made_by.undone, "{made_by:?}");
+        assert_eq!(
+            made_by.fate(),
+            ", whose dead-man switch was left armed and takes it back"
+        );
+        assert_eq!(
+            verdict(&version(13, 12, 5_000_000), &left),
+            Verdict::Unknown(
+                "the dead-man switch of the change “Shut Gi0/3” was left armed and may have put it back"
+                    .into()
+            )
+        );
+        // The one after that has nothing to do with it any more.
+        assert_eq!(
+            verdict(&version(14, 13, 9_000_000), &left),
+            Verdict::Outside
+        );
     }
 
     #[test]
