@@ -858,6 +858,11 @@ fn a_refusal_names_what_is_in_the_way() {
     ] {
         says(id, line, &["quotation marks", "`\"…|…\"`"]);
     }
+    says(
+        "arista_eos",
+        "show log | egrep 'a|b'",
+        &["between `\"`, not between `'`"],
+    );
     says("mikrotik_routeros", "/ping 10.0.0.1", &["count="]);
     says("linux", "ping 10.0.0.1", &["-c"]);
     says("juniper_junos", "ping 10.0.0.1", &["count"]);

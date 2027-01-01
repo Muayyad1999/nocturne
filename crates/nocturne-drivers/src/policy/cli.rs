@@ -468,8 +468,14 @@ impl Cli {
             if let Some(takes) = &filter.takes
                 && !takes.is_match(view.trim())
             {
+                let instead = match self.protecting('|') {
+                    Some(quote) if written.contains('\'') && !self.quotes.contains_key(&'\'') => {
+                        format!("; put the pattern between `{quote}`, not between `'`")
+                    }
+                    _ => String::new(),
+                };
                 return Err(change(format!(
-                    "`| {}` gives `{name}` something it may not have in a read",
+                    "`| {}` gives `{name}` something it may not have in a read{instead}",
                     shown(written)
                 )));
             }

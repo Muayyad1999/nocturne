@@ -761,6 +761,9 @@ fn the_reads_of_an_ordinary_day_are_reads() {
                 "show run | i vlan",
                 "show interface brief | grep up",
                 "show interface brief | grep -i up",
+                // From the commands the parsers of Cisco send.
+                "show bgp l2vpn evpn 10.0.0.1 | grep -b 8 -a 3 Path",
+                "show log | grep -E \"fail|err\"",
                 "show interface brief | no-more",
                 "show interface brief | json",
                 "show interface brief | xml",
