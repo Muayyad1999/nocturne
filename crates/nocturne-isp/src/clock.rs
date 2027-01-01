@@ -9,7 +9,7 @@
 //! There is nothing here that knows the time better. What there is, is the
 //! books: whoever uses them writes something in them most days. So paper that
 //! is dated by the clock is compared with the last that was, and when the two
-//! are more than [`FAR_MS`] apart the person is asked, once, before anything is
+//! are more than [`FAR_DAYS`] apart the person is asked, once, before anything is
 //! written. Either answer can be the true one: a business that closed for the
 //! winter says yes and goes on.
 
@@ -17,12 +17,13 @@ use nocturne_app::{AppError, AppResult};
 use rusqlite::Connection;
 use serde_json::json;
 
-use crate::calendar::{Calendar, DAY_MS};
+use crate::calendar::Calendar;
 use crate::db;
 
 /// How far the clock may be from the last entry before somebody is asked:
-/// 31 days, either way.
-pub const FAR_MS: i64 = 31 * DAY_MS;
+/// more than 31 days, either way. Days of the calendar, which is what the
+/// question shows: the hour of either entry has no part in it.
+pub const FAR_DAYS: u64 = 31;
 
 /// Ask, or go on. `dated` is the date the paper was asked to carry: one that
 /// is not today was typed by a person who read it off something, and the
@@ -41,7 +42,7 @@ pub fn believed(
     }
     if !confirmed
         && let Some(last) = db::last_entry(conn)?
-        && now.saturating_sub(last).saturating_abs() > FAR_MS
+        && calendar.day(now).abs_diff(calendar.day(last)) > FAR_DAYS
     {
         return Err(AppError::conflict(format!(
             "this computer's clock says {}, and the last entry in these books was made on {}. \

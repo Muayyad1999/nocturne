@@ -622,7 +622,9 @@ async fn money_held_stands_beside_what_is_owed_and_is_not_taken_off_it() {
 /// The last entry these books know of, moved so many days from now: what a
 /// clock that jumped leaves behind, and the one thing no method can do.
 fn last_entry(isp: &Isp, days_from_now: i64) {
-    let at = now() + days_from_now * DAY_MS;
+    // A minute later, so that midnight between this and the question makes
+    // it one day less and never one more.
+    let at = now() + days_from_now * DAY_MS + 60_000;
     isp.app
         .store()
         .with(|conn| {
@@ -731,6 +733,8 @@ async fn paper_dated_by_a_clock_that_jumped_is_asked_about_first() {
     // A month without an entry is a holiday and no wrong clock.
     last_entry(&isp, -31);
     isp.ok(papers[0].0, papers[0].1.clone()).await;
+    last_entry(&isp, -33);
+    isp.err(papers[0].0, papers[0].1.clone()).await;
 }
 
 /// A new business has no entry to compare with, and is asked nothing.
