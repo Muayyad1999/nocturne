@@ -571,6 +571,15 @@ async fn which_end_a_radio_is_comes_from_the_table_of_modes() {
         "{:#?}",
         snapshot.problems
     );
+    // A later step may be the one that reads it.
+    let later = with(
+        &with(ROUTER, "        mode: mode\n", ""),
+        "        state: status\n",
+        "        state: status\n        mode: mode\n",
+    );
+    let snapshot = read(&later, SLAVE, "mode: station\n").await;
+    assert_eq!(only(&snapshot).role, Slave);
+    assert_eq!(only(&snapshot).auto_channel, Some(false));
     // A step after the listing may be told which end it is asking about.
     let masters = with(
         ROUTER,
@@ -971,7 +980,8 @@ fn what_a_pattern_admits_is_read_off_the_pattern_and_not_tried() {
 
 #[test]
 fn a_command_with_many_values_in_it_is_judged_without_trying_them_all() {
-    // Six samples each: 2 thousand million commands, from one line of a file.
+    // Six samples for each name: thousands of millions of commands, from one
+    // line of a file.
     let names = [
         "mac",
         "ssid",
@@ -988,7 +998,7 @@ fn a_command_with_many_values_in_it_is_judged_without_trying_them_all() {
     ];
     let values: String = names[..10]
         .iter()
-        .map(|name| format!("        {name}: '[a-z0-9]+'\n"))
+        .map(|name| format!("        {name}: '[A-Za-z0-9/]+'\n"))
         .collect();
     let taken: Vec<String> = names.iter().map(|name| format!("{{{name}}}")).collect();
     let many = with(
@@ -1119,6 +1129,17 @@ fn a_survey_that_measures_what_the_drivers_have_no_rows_for_is_refused_at_load()
         "say how long it may take",
     );
     // Its id is the name of an operation, which the labels go by.
+    let twice = with(
+        ROUTER,
+        "      survey:\n",
+        "      survey:\n        - {id: scan, command: '/interface wireless scan {interface}', measures: networks, max_s: 9, parser: kv, map: {address: address, control_mhz: freq}}\n",
+    );
+    let problems = refused(&twice);
+    assert!(
+        problems.len() == 1
+            && problems[0].contains("survey[1].id: another operation is called `scan`"),
+        "{problems:#?}"
+    );
     let problems = refused(&with(ROUTER, "- id: scan", "- id: set_channel"));
     assert!(
         problems[0].starts_with(&format!(
@@ -1264,6 +1285,9 @@ fn a_label_is_one_stacks_and_one_roles() {
     assert!(wireless.operation_unverified("set-channel", Slave));
     assert!(profile.radio_guard_unverified(Master));
     assert!(!load(BRIDGE).profile.radio_guard_unverified(Master));
+    // A revert nobody described is not one that was seen to work.
+    assert!(Profile::default().radio_guard_unverified(Master));
+    assert!(load(BRIDGE).profile.radio_guard_unverified(Other));
 }
 
 #[test]
