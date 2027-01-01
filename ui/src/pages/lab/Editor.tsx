@@ -10,18 +10,31 @@
  */
 
 import {
+  ArrowRightFromLine,
+  ArrowRightToLine,
+  Cable,
   FlaskConical,
+  Gauge,
+  Hammer,
+  Mail,
   Pause,
+  Pencil,
   Play,
+  Power,
   RotateCcw,
   Route,
+  Table2,
   Terminal as TerminalIcon,
   Trash,
+  TriangleExclamationPoint,
+  Unplug,
+  Wrench,
 } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useEvent, useRpc, useRpcMutation } from '@/api/hooks';
 import type {
+  FaultRow,
   LabView,
   LabsChangedEvent,
   LabsTickEvent,
@@ -41,6 +54,7 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { Skeleton } from '@/design/Skeleton';
 import { LabPill, StatusPill } from '@/design/StatusPill';
+import type { MenuEntry } from '@/design/Menu';
 import { ResizeHandle } from '@/design/Splitter';
 import type { ViewportApi } from '@/design/Viewport';
 import { toast } from '@/design/Toast';
@@ -52,13 +66,20 @@ import { Canvas, type Selection } from './Canvas';
 import { CableDialog } from './CableDialog';
 import { CompareDrawer } from './CompareDrawer';
 import { ConsoleDock, useLabConsoles } from './ConsoleDock';
+import { FaultsDrawer, useRepair } from './FaultsDrawer';
 import { Inspector } from './Inspector';
+import { PacketPanel } from './PacketPanel';
 import { Palette } from './Palette';
 import { Reachability } from './Reachability';
+import { useRecorder } from './recorder';
 import { notStarted, RunState, secondOfDoubleClick } from './RunState';
 import { TablesDrawer } from './TablesDrawer';
+import { NO_TEST_PACKET, TestPacket } from './TestPacket';
+import { TrafficDrawer } from './TrafficDrawer';
 import { CABLE_OFF, cableHint, cancelEnd, clickNode, type CableTool } from './cabling';
 import styles from './Editor.module.css';
+import { faultsAt, type FaultTarget } from './faults';
+import { EVERYTHING, filterFrom, withFilter, type PacketFilter } from './packets';
 import {
   NODE_W,
   clockNow,
@@ -85,6 +106,13 @@ export default function LabEditor({ id }: { id: string }) {
   const navigate = useNavigate();
   const lab = useRpc<LabView>('labs.get', { id }, { invalidateOn: ['labs.changed'] });
   const catalog = useRpc<ModelInfo[]>('labs.catalog');
+
+  // What of this screen a link can lead to, and the browser's Back can leave:
+  // whether packets are followed and which of them, and the drawer that is open.
+  const [query, setQuery] = useSearchParams();
+  const following = query.get('mode') === 'packets';
+  const drawer = query.get('panel');
+  const filter = filterFrom(query);
 
   const [selection, setSelection] = useState<Selection>(null);
   const [cable, setCable] = useState<CableTool>(CABLE_OFF);
@@ -118,6 +146,9 @@ export default function LabEditor({ id }: { id: string }) {
     if (payload.lab_id === id && (payload.reason === 'stopped' || payload.reason === 'started')) {
       setLights(new Map());
       setTick(null);
+      // The numbers of packets and traces begin again with the lab: a filter
+      // on one of them would be about another packet, or about none.
+      if (filter.pdu !== null || filter.trace !== null) setFilter({ ...filter, pdu: null, trace: null });
     }
   });
 
@@ -164,6 +195,40 @@ export default function LabEditor({ id }: { id: string }) {
 
   const data = lab.data;
   const running = data?.running ?? false;
+  const faults = useRpc<FaultRow[]>(
+    'labs.fault.list',
+    { lab_id: id },
+    { enabled: running, invalidateOn: ['labs.changed'] },
+  );
+  // The last answer about a lab that has stopped since is about nothing.
+  const broken = running ? (faults.data ?? []) : [];
+  const repair = useRepair(id);
+  const [breaking, setBreaking] = useState<FaultTarget | null>(null);
+  const [testPacket, setTestPacket] = useState(NO_TEST_PACKET);
+  const recorder = useRecorder(id, following && running);
+
+  const setFilter = (next: PacketFilter) => setQuery(withFilter(query, next), { replace: true });
+  const follow = (on: boolean) => {
+    const next = withFilter(query, EVERYTHING);
+    if (on) next.set('mode', 'packets');
+    else next.delete('mode');
+    setQuery(next);
+  };
+  const openDrawer = (name: 'traffic' | 'faults' | null) => {
+    const next = new URLSearchParams(query);
+    if (name) next.set('panel', name);
+    else next.delete('panel');
+    setQuery(next, { replace: name === null });
+  };
+  const breakSomething = (target: FaultTarget | null) => {
+    setBreaking(target);
+    openDrawer('faults');
+  };
+  /** Fills the form of the test packet in, and shows it. */
+  const sendPacket = (ends: { from?: string; to?: string }) => {
+    setTestPacket({ ...testPacket, ...ends });
+    if (!following) follow(true);
+  };
   const starting = data?.starting ?? false;
   const nodeCount = data?.snapshot.nodes.length ?? 0;
   const busy =
@@ -200,7 +265,6 @@ export default function LabEditor({ id }: { id: string }) {
   // A link into the lab can name what to look at: `?console=AS1` opens that
   // node's console, `?cable=4` selects that cable. It is done once, when the
   // lab has arrived, and then forgotten, or going back would do it again.
-  const [query, setQuery] = useSearchParams();
   const followed = useEffectEvent(() => {
     if (!data) return;
     const wanted = query.get('console');
@@ -213,7 +277,10 @@ export default function LabEditor({ id }: { id: string }) {
     } else if (link !== null && data.snapshot.links.some((item) => String(item.id) === link)) {
       setSelection({ kind: 'link', id: Number(link) });
     }
-    setQuery({}, { replace: true });
+    const rest = new URLSearchParams(query);
+    rest.delete('console');
+    rest.delete('cable');
+    setQuery(rest, { replace: true });
   });
   const arrived = data !== undefined && !consoles.reading;
   useEffect(() => {
@@ -232,8 +299,13 @@ export default function LabEditor({ id }: { id: string }) {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [cable.mode]);
 
-  useEffect(
-    () =>
+  const command = useEffectEvent((what: 'packets' | 'traffic' | 'faults') => {
+    if (what === 'packets') follow(!following);
+    else if (what === 'traffic') openDrawer('traffic');
+    else breakSomething(null);
+  });
+  useEffect(() => {
+    const away = [
       registerCommand({
         id: 'lab.reachability',
         title: 'Lab: check reachability',
@@ -241,8 +313,30 @@ export default function LabEditor({ id }: { id: string }) {
         keywords: ['ping', 'connectivity', 'matrix', 'probe'],
         run: () => setReachability(true),
       }),
-    [],
-  );
+      registerCommand({
+        id: 'lab.packets',
+        title: 'Lab: follow packets',
+        group: 'Lab',
+        keywords: ['simulation', 'capture', 'trace', 'sniffer', 'test packet'],
+        run: () => command('packets'),
+      }),
+      registerCommand({
+        id: 'lab.traffic',
+        title: 'Lab: traffic',
+        group: 'Lab',
+        keywords: ['flow', 'load', 'bandwidth', 'dscp'],
+        run: () => command('traffic'),
+      }),
+      registerCommand({
+        id: 'lab.faults',
+        title: 'Lab: break something, or repair it',
+        group: 'Lab',
+        keywords: ['fault', 'packet loss', 'flapping', 'duplex', 'power off', 'repair'],
+        run: () => command('faults'),
+      }),
+    ];
+    return () => away.forEach((unregister) => unregister());
+  }, []);
 
   if (lab.isPending) {
     return (
@@ -360,6 +454,89 @@ export default function LabEditor({ id }: { id: string }) {
 
   const hint = cableHint(cable);
 
+  const cableFrom = (node: NodeView) => {
+    setCableError(null);
+    setCabling(node);
+  };
+  const rename = (node: NodeView) => {
+    setRenaming(node);
+    setNewName(node.name);
+  };
+  const unplug = (link: number) => {
+    setSelection(null);
+    removeLink.mutate({ lab_id: id, link });
+  };
+
+  /** The right button's menu: nothing in it is only there. */
+  const menu = (of: NonNullable<Selection>): MenuEntry[] => {
+    if (of.kind === 'link') {
+      const here: FaultTarget = { kind: 'link', id: of.id };
+      return [
+        ...faultsAt(broken, here).map((row) => ({
+          label: `Repair: ${row.what}`,
+          icon: Wrench,
+          disabled: repair.busy !== null,
+          onSelect: () => repair.one(row),
+        })),
+        { label: 'Break something…', icon: Hammer, disabled: !running, onSelect: () => breakSomething(here) },
+        { type: 'separator' },
+        {
+          label: 'Remove cable',
+          icon: Unplug,
+          tone: 'danger',
+          disabled: busy,
+          onSelect: () => unplug(of.id),
+        },
+      ];
+    }
+    const node = data.snapshot.nodes.find((candidate) => candidate.name === of.name);
+    if (!node) return [];
+    const here: FaultTarget = { kind: 'node', id: node.id };
+    return [
+      {
+        label: 'Console',
+        icon: TerminalIcon,
+        disabled: node.cli === 'none' || busy,
+        onSelect: () => consoles.open(node),
+      },
+      { label: 'Tables', icon: Table2, disabled: !running || busy, onSelect: () => setTablesFor(node.name) },
+      { label: 'Cable…', icon: Cable, disabled: busy, onSelect: () => cableFrom(node) },
+      { label: 'Rename', icon: Pencil, disabled: busy, onSelect: () => rename(node) },
+      {
+        label: node.powered ? 'Power off' : 'Power on',
+        icon: Power,
+        disabled: busy,
+        onSelect: () => updateNode.mutate({ lab_id: id, node: node.name, powered: !node.powered }),
+      },
+      { type: 'separator' },
+      {
+        label: 'Send a packet from here',
+        icon: ArrowRightFromLine,
+        onSelect: () => sendPacket({ from: node.name }),
+      },
+      {
+        label: 'Send a packet to here',
+        icon: ArrowRightToLine,
+        onSelect: () => sendPacket({ to: node.name }),
+      },
+      ...faultsAt(broken, here).map((row) => ({
+        label: `Repair: ${row.what}`,
+        icon: Wrench,
+        disabled: repair.busy !== null,
+        onSelect: () => repair.one(row),
+      })),
+      { label: 'Break something…', icon: Hammer, disabled: !running, onSelect: () => breakSomething(here) },
+      { type: 'separator' },
+      {
+        label: 'Delete',
+        icon: Trash,
+        tone: 'danger',
+        disabled: busy,
+        onSelect: () => void deleteNode(node),
+      },
+    ];
+  };
+
   return (
     <Page flush>
       <div className={styles.main}>
@@ -381,6 +558,18 @@ export default function LabEditor({ id }: { id: string }) {
           </StatusPill>
         )}
 
+        {data.capture && !following && (
+          <Button
+            size="sm"
+            icon={Mail}
+            className={styles.recorded}
+            title="Somebody is following the packets of this lab"
+            onClick={() => follow(true)}
+          >
+            Packets are being recorded
+          </Button>
+        )}
+
         <ToolbarSpacer />
 
         {running && (
@@ -393,6 +582,29 @@ export default function LabEditor({ id }: { id: string }) {
             options={SPEEDS}
           />
         )}
+        <Button
+          size="sm"
+          icon={Mail}
+          variant={following ? 'primary' : 'secondary'}
+          aria-pressed={following}
+          onClick={() => follow(!following)}
+          title="See every packet as it moves, and why a device did what it did"
+        >
+          <span className={styles.label}>Follow packets</span>
+        </Button>
+        <Button size="sm" icon={Gauge} onClick={() => openDrawer('traffic')} title="What keeps the cables busy">
+          <span className={styles.label}>Traffic</span>
+        </Button>
+        <Button
+          size="sm"
+          icon={broken.length > 0 ? TriangleExclamationPoint : Hammer}
+          className={broken.length > 0 ? styles.broken : undefined}
+          onClick={() => breakSomething(null)}
+          title="Break something on purpose, and repair it"
+        >
+          <span className={styles.label}>Faults</span>
+          {broken.length > 0 && <span className={styles.number}>{broken.length}</span>}
+        </Button>
         <Button
           size="sm"
           icon={Route}
@@ -443,29 +655,42 @@ export default function LabEditor({ id }: { id: string }) {
       </Toolbar>
 
       <div className={styles.frame}>
-        <div className={styles.workbench}>
-          <Palette
-            models={catalog.data}
-            loading={catalog.isPending}
-            error={catalog.error}
-            onRetry={() => void catalog.refetch()}
-            adding={adding}
-            disabled={busy}
-            cable={cable}
-            onCable={() => setCable(cable.mode === 'off' ? { mode: 'armed' } : CABLE_OFF)}
-            onAdd={(model) => {
-              setAdding(model.id);
-              const where = dropArea(canvasRef.current, viewportRef.current);
-              const at = freeSpot(data.snapshot.nodes, where?.start, where?.columns);
-              addNode.mutate(
-                { lab_id: id, model: model.id, x: at.x, y: at.y },
-                {
-                  onSuccess: (node) => setSelection({ kind: 'node', name: node.name }),
-                  onSettled: () => setAdding(null),
-                },
-              );
-            }}
-          />
+        <div className={styles.workbench} data-mode={following ? 'packets' : undefined}>
+          {following ? (
+            <TestPacket
+              lab={data}
+              draft={testPacket}
+              onDraft={setTestPacket}
+              onSent={(trace) => {
+                setFilter({ ...EVERYTHING, trace });
+                // It is played as it goes, from where it is sent.
+                recorder.store.setState({ current: null, playing: true });
+              }}
+            />
+          ) : (
+            <Palette
+              models={catalog.data}
+              loading={catalog.isPending}
+              error={catalog.error}
+              onRetry={() => void catalog.refetch()}
+              adding={adding}
+              disabled={busy}
+              cable={cable}
+              onCable={() => setCable(cable.mode === 'off' ? { mode: 'armed' } : CABLE_OFF)}
+              onAdd={(model) => {
+                setAdding(model.id);
+                const where = dropArea(canvasRef.current, viewportRef.current);
+                const at = freeSpot(data.snapshot.nodes, where?.start, where?.columns);
+                addNode.mutate(
+                  { lab_id: id, model: model.id, x: at.x, y: at.y },
+                  {
+                    onSuccess: (node) => setSelection({ kind: 'node', name: node.name }),
+                    onSettled: () => setAdding(null),
+                  },
+                );
+              }}
+            />
+          )}
 
           <div className={styles.canvasArea} ref={canvasRef}>
             {data.snapshot.nodes.length === 0 ? (
@@ -489,6 +714,9 @@ export default function LabEditor({ id }: { id: string }) {
                 onCableClick={onCableClick}
                 onMove={onMove}
                 onConsole={(node) => consoles.open(node)}
+                faults={broken}
+                menu={menu}
+                packets={following ? recorder.store : null}
               />
             )}
             {hint && (
@@ -504,33 +732,48 @@ export default function LabEditor({ id }: { id: string }) {
           </div>
 
           <div className={styles.inspector}>
-            <Inspector
-              lab={data}
-              models={catalog.data}
-              lights={lights}
-              selection={selection}
-              busy={busy}
-              opening={consoles.opening}
-              onConsole={(node) => consoles.open(node)}
-              onPower={(node) =>
-                updateNode.mutate({ lab_id: id, node: node.name, powered: !node.powered })
-              }
-              onRename={(node) => {
-                setRenaming(node);
-                setNewName(node.name);
-              }}
-              onDelete={(node) => void deleteNode(node)}
-              onTables={(node) => setTablesFor(node.name)}
-              onCompare={(node) => setComparing(node.name)}
-              onCableFrom={(node) => {
-                setCableError(null);
-                setCabling(node);
-              }}
-              onRemoveLink={(link) => {
-                setSelection(null);
-                removeLink.mutate({ lab_id: id, link });
-              }}
-            />
+            {following ? (
+              <PacketPanel
+                lab={data}
+                store={recorder.store}
+                filter={filter}
+                onFilter={setFilter}
+                onAgain={recorder.again}
+                onStart={() => start.mutate({ id })}
+                starting={starting || start.isPending}
+                device={
+                  (selection?.kind === 'node' &&
+                    data.snapshot.nodes.find((node) => node.name === selection.name)) ||
+                  null
+                }
+                onSendFrom={(node) => sendPacket({ from: node.name })}
+                onSendTo={(node) => sendPacket({ to: node.name })}
+                onClose={() => follow(false)}
+              />
+            ) : (
+              <Inspector
+                lab={data}
+                models={catalog.data}
+                lights={lights}
+                selection={selection}
+                busy={busy}
+                opening={consoles.opening}
+                onConsole={(node) => consoles.open(node)}
+                onPower={(node) =>
+                  updateNode.mutate({ lab_id: id, node: node.name, powered: !node.powered })
+                }
+                onRename={rename}
+                onDelete={(node) => void deleteNode(node)}
+                onTables={(node) => setTablesFor(node.name)}
+                onCompare={(node) => setComparing(node.name)}
+                onCableFrom={cableFrom}
+                onRemoveLink={unplug}
+                faults={broken}
+                onBreak={breakSomething}
+                onRepair={repair.one}
+                repairing={repair.busy !== null}
+              />
+            )}
           </div>
         </div>
 
@@ -561,6 +804,23 @@ export default function LabEditor({ id }: { id: string }) {
         open={reachability}
         onClose={() => setReachability(false)}
         lab={data}
+        onStart={() => start.mutate({ id })}
+        starting={starting || start.isPending}
+      />
+      <TrafficDrawer
+        open={drawer === 'traffic'}
+        onClose={() => openDrawer(null)}
+        lab={data}
+        onStart={() => start.mutate({ id })}
+        starting={starting || start.isPending}
+      />
+      <FaultsDrawer
+        open={drawer === 'faults'}
+        onClose={() => openDrawer(null)}
+        lab={data}
+        faults={faults}
+        repair={repair}
+        target={breaking}
         onStart={() => start.mutate({ id })}
         starting={starting || start.isPending}
       />

@@ -10,14 +10,26 @@
  * again.
  */
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
-import type { LabView, LinkView, NodeView } from '@/api/types/lab';
+import { TriangleExclamationPoint } from 'lucide-react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type Ref,
+} from 'react';
+import type { FaultRow, LabView, LinkView, NodeView } from '@/api/types/lab';
 import { Icon } from '@/design/Icon';
+import { MenuPopup, type MenuEntry } from '@/design/Menu';
 import { Viewport, useViewport, type ViewportApi } from '@/design/Viewport';
 import { cx } from '@/lib/cx';
 import { formatRate } from '@/lib/format';
 import type { CableTool } from './cabling';
 import styles from './Canvas.module.css';
+import { faultsAt } from './faults';
+import { PacketMark, PacketWay } from './PacketOverlay';
+import type { RecorderStore } from './recorder';
 import {
   NODE_H,
   NODE_LABEL_H,
@@ -50,6 +62,15 @@ export interface CanvasProps {
   onMove: (node: string, position: Point) => void;
   /** Opens the console for a node (double click, or Enter on a focused node). */
   onConsole: (node: NodeView) => void;
+  /** What is broken on purpose: each fault is marked where it is. */
+  faults: readonly FaultRow[];
+  /**
+   * What the right button (or the menu key, or a long press) offers for a
+   * device or a cable. Every entry is somewhere else on the screen as well.
+   */
+  menu: (of: NonNullable<Selection>) => readonly MenuEntry[];
+  /** The recording whose chosen event is drawn, while packets are followed. */
+  packets: RecorderStore | null;
   viewportRef?: Ref<ViewportApi>;
 }
 
@@ -66,6 +87,9 @@ export function Canvas({
   cable,
   onMove,
   onConsole,
+  faults,
+  menu,
+  packets,
   viewportRef,
 }: CanvasProps) {
   const { nodes, notes } = lab.snapshot;
@@ -94,6 +118,9 @@ export function Canvas({
         cable={cable}
         onMove={onMove}
         onConsole={onConsole}
+        faults={faults}
+        menu={menu}
+        packets={packets}
       />
     </Viewport>
   );
@@ -111,6 +138,9 @@ function Scene({
   cable,
   onMove,
   onConsole,
+  faults,
+  menu,
+  packets,
 }: SceneProps) {
   const viewport = useViewport();
   const { nodes, links, notes } = lab.snapshot;
@@ -119,6 +149,28 @@ function Scene({
   /** Where a node is while the pointer holds it; cleared once the backend agrees. */
   const [dragged, setDragged] = useState<{ name: string; at: Point } | null>(null);
   const gesture = useRef<{ name: string; grab: Point; origin: Point; moved: boolean } | null>(null);
+  const [asked, setAsked] = useState<{ of: NonNullable<Selection>; title: string; at: Point } | null>(null);
+
+  const ask = (event: ReactMouseEvent<SVGGElement>, of: NonNullable<Selection>, title: string) => {
+    event.preventDefault();
+    // A long press on a touch screen is a menu and no longer a drag.
+    gesture.current = null;
+    if (cable.mode !== 'off') return;
+    // Chosen too: what the menu does is about this, and the inspector agrees.
+    onSelect(of);
+    const box = event.currentTarget.getBoundingClientRect();
+    setAsked({
+      of,
+      title,
+      at:
+        event.clientX !== 0 || event.clientY !== 0
+          ? { x: event.clientX, y: event.clientY }
+          : // The menu key has no place of its own: under the device it is for.
+            { x: box.left + box.width / 2, y: box.top + box.height / 2 },
+    });
+  };
+
+  const drawnAt = (id: number) => positionAt(index.get(id), dragged);
 
   // The backend has caught up with the drag: let its position take over again.
   useEffect(() => {
@@ -213,9 +265,19 @@ function Scene({
             bAt={positionAt(index.get(link.b), dragged)}
             selected={selection?.kind === 'link' && selection.id === link.id}
             onSelect={() => onSelect({ kind: 'link', id: link.id })}
+            faults={faultsAt(faults, { kind: 'link', id: link.id })}
+            onContextMenu={(event) =>
+              ask(
+                event,
+                { kind: 'link', id: link.id },
+                `${index.get(link.a)?.name ?? '?'} to ${index.get(link.b)?.name ?? '?'}`,
+              )
+            }
           />
         ))}
       </g>
+
+      {packets && <PacketWay store={packets} links={links} at={drawnAt} />}
 
       {nodes.map((node) => (
         <NodeGlyph
@@ -233,8 +295,21 @@ function Scene({
           }}
           onDoubleClick={() => onConsole(node)}
           onSelect={() => onSelect({ kind: 'node', name: node.name })}
+          faults={faultsAt(faults, { kind: 'node', id: node.id })}
+          onContextMenu={(event) => ask(event, { kind: 'node', name: node.name }, node.name)}
         />
       ))}
+
+      {packets && <PacketMark store={packets} links={links} at={drawnAt} />}
+
+      {asked && (
+        <MenuPopup
+          anchor={asked.at}
+          items={menu(asked.of)}
+          onClose={() => setAsked(null)}
+          aria-label={`Actions for ${asked.title}`}
+        />
+      )}
     </>
   );
 }
@@ -254,9 +329,34 @@ interface CableProps {
   bAt: Point | undefined;
   selected: boolean;
   onSelect: () => void;
+  faults: readonly FaultRow[];
+  onContextMenu: (event: ReactMouseEvent<SVGGElement>) => void;
 }
 
-function Cable({ link, running, a, b, aAt, bAt, selected, onSelect }: CableProps) {
+/** A small sign that something here is broken on purpose, and what. */
+function FaultMark({ at, faults }: { at: Point; faults: readonly FaultRow[] }) {
+  if (faults.length === 0) return null;
+  return (
+    <g className={styles.fault} data-fault={faults.length}>
+      <title>{`Broken on purpose: ${faults.map((row) => row.what).join('; ')}`}</title>
+      <circle cx={at.x} cy={at.y} r={10} />
+      <TriangleExclamationPoint x={at.x - 6.5} y={at.y - 7} width={13} height={13} />
+    </g>
+  );
+}
+
+function Cable({
+  link,
+  running,
+  a,
+  b,
+  aAt,
+  bAt,
+  selected,
+  onSelect,
+  faults,
+  onContextMenu,
+}: CableProps) {
   if (!aAt || !bAt) return null;
   const geometry = cableGeometry(aAt, bAt);
   const traffic = link.bps_ab + link.bps_ba;
@@ -267,7 +367,13 @@ function Cable({ link, running, a, b, aAt, bAt, selected, onSelect }: CableProps
   }${traffic > 0 ? `, ${formatRate(traffic)}` : ''}`;
 
   return (
-    <g className={styles.cable} data-selected={selected || undefined} data-up={link.up || undefined}>
+    <g
+      className={styles.cable}
+      data-cable-id={link.id}
+      data-selected={selected || undefined}
+      data-up={link.up || undefined}
+      onContextMenu={onContextMenu}
+    >
       <title>{title}</title>
       {/* A wide, invisible line: a 1px cable is impossible to hit. */}
       <line
@@ -277,6 +383,7 @@ function Cable({ link, running, a, b, aAt, bAt, selected, onSelect }: CableProps
         x2={geometry.b.x}
         y2={geometry.b.y}
         onPointerDown={(event) => {
+          if (event.button !== 0) return;
           event.stopPropagation();
           onSelect();
         }}
@@ -306,6 +413,10 @@ function Cable({ link, running, a, b, aAt, bAt, selected, onSelect }: CableProps
       <text className={styles.port} x={geometry.bLabel.x} y={geometry.bLabel.y}>
         {bName}
       </text>
+      <FaultMark
+        at={{ x: (geometry.a.x + geometry.b.x) / 2, y: (geometry.a.y + geometry.b.y) / 2 }}
+        faults={faults}
+      />
     </g>
   );
 }
@@ -322,6 +433,8 @@ interface NodeGlyphProps {
   onClick: () => void;
   onDoubleClick: () => void;
   onSelect: () => void;
+  faults: readonly FaultRow[];
+  onContextMenu: (event: ReactMouseEvent<SVGGElement>) => void;
 }
 
 function NodeGlyph({
@@ -336,10 +449,14 @@ function NodeGlyph({
   onClick,
   onDoubleClick,
   onSelect,
+  faults,
+  onContextMenu,
 }: NodeGlyphProps) {
   const left = at.x - NODE_W / 2;
   const top = at.y - NODE_H / 2;
-  const description = `${node.name}, ${kindLabel(node.kind)}${node.powered ? '' : ', powered off'}`;
+  const description = `${node.name}, ${kindLabel(node.kind)}${node.powered ? '' : ', powered off'}${
+    faults.length > 0 ? `, broken on purpose: ${faults.map((row) => row.what).join('; ')}` : ''
+  }`;
 
   return (
     <g
@@ -357,6 +474,7 @@ function NodeGlyph({
       onPointerUp={onPointerUp}
       onClick={onClick}
       onDoubleClick={onDoubleClick}
+      onContextMenu={onContextMenu}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
@@ -383,6 +501,7 @@ function NodeGlyph({
           powered off
         </text>
       )}
+      <FaultMark at={{ x: left + NODE_W, y: top }} faults={faults} />
     </g>
   );
 }
