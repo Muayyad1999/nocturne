@@ -147,6 +147,12 @@ async fn what_still_holds_when_monitoring_is_on_again_rings_once_more_at_the_fir
     let mut events = harness.app.subscribe();
 
     switch_and_note(&harness, false).await;
+    let wall = harness
+        .rpc(
+            "notify.channels.save",
+            json!({"name": "Wall", "kind": "screen"}),
+        )
+        .await;
     clock.advance(20 * MINUTES);
     // Somebody asks one device by hand. That is not monitoring.
     harness.poll_and_evaluate(still).await;
@@ -173,6 +179,20 @@ async fn what_still_holds_when_monitoring_is_on_again_rings_once_more_at_the_fir
             .any(|alert| alert.device_id.as_ref() == Some(back))
     );
     assert_eq!(open.len(), 2, "one of them in hand, and silent");
+    for alert in &open {
+        // Also where a screen was set up in the meantime, as a new one would.
+        let rings = alert.device_id.as_ref() == Some(still);
+        assert_eq!(
+            alert.screens.iter().any(|id| wall["id"] == json!(id)),
+            rings
+        );
+        assert!(
+            alert
+                .screens
+                .iter()
+                .any(|id| id == crate::notify::BUILTIN_SCREENS)
+        );
+    }
 
     // Once, and not at every look.
     clock.advance(MINUTES);
@@ -238,7 +258,7 @@ async fn a_reading_between_the_two_thresholds_still_holds_and_rings_too() {
         .rpc(
             "alerts.rules.save",
             json!({"name": "slow", "severity": "high",
-                   "condition": {"kind": "threshold", "metric": "icmp.rtt_ms",
+                   "condition": {"type": "threshold", "metric": "icmp.rtt_ms",
                                  "op": "gt", "value": 20.0, "clear_value": 5.0}}),
         )
         .await;

@@ -633,8 +633,8 @@ fn screens_to_choose_from(app: &App) -> Arc<[Channel]> {
 /// ([`Alert::screens`]): the screen channels of its audience — whoever
 /// `alerts.raise` named, else `rule_channels`, the channels of its rule as
 /// the rule stands now, else everybody — as they are switched on and set at
-/// this moment. Never again afterwards, so the resolved notice reaches the
-/// screens that heard this one.
+/// this moment. None of them is ever taken away again, so the resolved notice
+/// reaches the screens that heard this one.
 fn announce_if_due(alert: &mut Alert, look: &Look, rule_channels: &[String]) -> bool {
     let held = alert.notified_at.is_some()
         || alert.state != AlertState::Firing
@@ -660,23 +660,38 @@ fn announce_if_due(alert: &mut Alert, look: &Look, rule_channels: &[String]) -> 
 /// somebody has the alert in hand. What keeps a first notice back keeps this
 /// one back too, and it comes when that has ended.
 ///
-/// The repeats count from `notified_at`, so that is what starts again. The
-/// screens stay those that heard of it ([`Alert::screens`]), and nobody is
-/// written to a second time: an e-mail or a message that was sent still says
-/// what is so.
-fn ring_again_if_due(alert: &mut Alert, look: &Look, looked_at: i64) -> bool {
+/// The repeats count from `notified_at`, so that is what starts again. It
+/// reaches the screens a new alert would reach now — one set up in the
+/// meantime among them — and those that heard of it before, which are still
+/// to hear its end. Nobody is written to a second time: an e-mail or a
+/// message that was sent still says what is so.
+fn ring_again_if_due(
+    alert: &mut Alert,
+    look: &Look,
+    rule_channels: &[String],
+    looked_at: i64,
+) -> bool {
     let silent_since = look
         .on_again
         .is_some_and(|on| alert.notified_at.is_some_and(|told| told < on) && looked_at >= on);
     let held = alert.rule_id.is_none()
         || alert.state != AlertState::Firing
         || alert.muted(look.now)
-        || look.quiet_lab
-        || alert.screens.is_empty();
+        || look.quiet_lab;
     if !silent_since || held {
         return false;
     }
+    let mut screens = notify::screens_for(alert, &audience(alert, rule_channels), &look.screens);
+    for heard in &alert.screens {
+        if !screens.contains(heard) {
+            screens.push(heard.clone());
+        }
+    }
+    if screens.is_empty() {
+        return false;
+    }
     alert.notified_at = Some(look.sent_at);
+    alert.screens = screens;
     true
 }
 
@@ -688,18 +703,19 @@ pub(crate) fn still_open(app: &App, device: &Device, dedup_key: &str, now: i64) 
     let Some(on) = on_again(app)? else {
         return Ok(());
     };
-    if !open_by_key(app, dedup_key)?
-        .is_some_and(|alert| alert.notified_at.is_some_and(|told| told < on))
-    {
+    let Some(waiting) = open_by_key(app, dedup_key)?
+        .filter(|alert| alert.notified_at.is_some_and(|told| told < on))
+    else {
         return Ok(());
-    }
+    };
     let look = Look::at(app, Some(device), now)?;
+    let rule_channels = rule_channels(app, &waiting);
     let rung = app.store().transaction(|tx| {
         let Some(mut alert) = open_with_key(tx, dedup_key)? else {
             return Ok(None);
         };
         alert.muted_by_maintenance = look.in_maintenance;
-        if !ring_again_if_due(&mut alert, &look, now) {
+        if !ring_again_if_due(&mut alert, &look, &rule_channels, now) {
             return Ok(None);
         }
         write(tx, &alert)?;
@@ -802,7 +818,7 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
     let rings_again = |alert: &mut Alert| {
         spec.rule_id.is_some()
             && announces(alert)
-            && ring_again_if_due(alert, &look, alert.last_seen_at)
+            && ring_again_if_due(alert, &look, &rule_channels, alert.last_seen_at)
     };
 
     let told = app.store().transaction(|tx| {

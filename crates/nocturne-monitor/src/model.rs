@@ -158,8 +158,8 @@ pub struct Alert {
     /// (rule, device, instance); `alerts.raise` takes it from the caller.
     pub dedup_key: String,
     /// The screen channels the firing notice went to, most specific first
-    /// (`notify::screens_for`). Set once, in the transaction that sets
-    /// `notified_at`, and never changed afterwards: the screens that heard
+    /// (`notify::screens_for`). Set in the transaction that sets
+    /// `notified_at`, and none is ever taken away: the screens that heard
     /// the firing notice are the ones that hear the resolved one, as the
     /// people who got an e-mail get the second one. Empty while nobody has
     /// been told, and for every alert announced before screen channels
