@@ -3,6 +3,7 @@
 mod common;
 
 use common::{lab, results, state_of};
+use nocturne_drivers::policy::DISRUPTIVE_REFUSAL;
 use serde_json::{Value, json};
 
 /// A device type like the lab's, but with an ntc-templates platform, so the
@@ -29,6 +30,18 @@ config:
 policy:
   read_only: ['^show ', '^ping ', '^terminal (length|width) ']
   dangerous: ['^reload', '^erase ']
+"#;
+
+/// A radio: like the lab's switches, and what starts with `radio` displays
+/// something, except that a scan takes the radio off the air. The scan is on
+/// both lists on purpose, because that is how a survey is taken for a read.
+const RADIO: &str = r#"
+id: test_radio
+name: Test radio
+extends: test_ios
+policy:
+  read_only_extra: ['^radio ']
+  disruptive: ['^radio scan\b']
 "#;
 
 #[tokio::test]
@@ -181,6 +194,187 @@ async fn a_command_that_is_not_a_read_refuses_the_whole_run_before_anything_is_s
             .is_empty(),
         "a refused run leaves no record because it never started"
     );
+}
+
+/// To a device that lets its user edit the line, a control character is a
+/// key: Ctrl+U takes back the `show`, and what follows it is the command.
+#[tokio::test]
+async fn a_command_hidden_behind_a_key_press_is_not_sent() {
+    let lab = lab(&["SW1"]).await;
+    for hidden in ["show version\u{15}reload", "show version\u{15}show clock"] {
+        for (method, params) in [
+            (
+                "runner.run",
+                json!({"device_ids": [lab.id("SW1")], "commands": [hidden]}),
+            ),
+            (
+                "devices.exec",
+                json!({"id": lab.id("SW1"), "commands": [hidden]}),
+            ),
+        ] {
+            let refused = lab
+                .app
+                .rpc(method, params)
+                .await
+                .expect_err("not a read, whatever it begins with");
+            assert_eq!(
+                refused.code, "forbidden",
+                "{method} {hidden:?}: {refused:?}"
+            );
+        }
+    }
+    let seen = lab.fake("SW1").seen();
+    assert!(
+        !seen.iter().any(|line| line.contains("show version")),
+        "neither gate let it through: {seen:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_runner_refuses_a_survey_with_the_survey_words() {
+    let lab = lab(&["AP1"]).await;
+    nocturne_app::profiles::save(&lab.app, RADIO).expect("the radio's type loads");
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": lab.id("AP1"), "profile": "test_radio"}),
+        )
+        .await
+        .expect("AP1 is a radio");
+    // It would answer both commands: only its type's policy tells them apart.
+    lab.fake("AP1").with(|state| {
+        for command in ["radio print", "radio scan wlan1"] {
+            state.outputs.insert(command.into(), "wlan1 5180".into());
+        }
+    });
+    let run = async |commands: Value| {
+        lab.app
+            .rpc(
+                "runner.run",
+                json!({"device_ids": [lab.id("AP1")], "commands": commands}),
+            )
+            .await
+    };
+
+    let refused = run(json!(["radio print", "radio scan wlan1"]))
+        .await
+        .expect_err("a survey is not a read");
+    assert_eq!(refused.code, "forbidden");
+    let said = &refused.message;
+    let words = format!("`radio scan wlan1` {DISRUPTIVE_REFUSAL}");
+    assert!(said.contains(&words), "{said}");
+    assert!(
+        said.contains("AP1") && said.contains("Test radio") && said.contains("Nothing was sent"),
+        "it says where, and that nothing happened: {said}"
+    );
+    assert!(
+        !said.contains("change"),
+        "a survey configures nothing, so no change is suggested: {said}"
+    );
+    let details = refused.details.as_ref().expect("the verdict in parts");
+    assert_eq!(details["command"], "radio scan wlan1");
+    assert_eq!(details["class"], "disruptive");
+    assert_eq!(details["reason"], json!(words));
+
+    assert_eq!(
+        lab.fake("AP1").with(|state| state.sessions),
+        0,
+        "the radio was not even connected to: {:?}",
+        lab.fake("AP1").seen()
+    );
+    let runs = lab
+        .app
+        .rpc("runner.runs", json!({}))
+        .await
+        .expect("runs")
+        .as_array()
+        .expect("array")
+        .len();
+    assert_eq!(runs, 0, "a refused run leaves no record");
+
+    // However it is written: a radio takes two spaces for one, and Ctrl+U for
+    // the key that takes back what stands before it.
+    for written in ["radio  scan wlan1", "radio print\u{15}radio scan wlan1"] {
+        let refused = run(json!([written])).await.expect_err("still a survey");
+        assert!(
+            refused.message.contains(DISRUPTIVE_REFUSAL) && !refused.message.contains("change"),
+            "{written:?}: {}",
+            refused.message
+        );
+    }
+
+    // What is a change on that radio is still sent where changes are made…
+    let refused = run(json!(["configure terminal"]))
+        .await
+        .expect_err("not a read either");
+    assert!(
+        refused.message.contains("go through a change")
+            && !refused.message.contains(DISRUPTIVE_REFUSAL),
+        "{}",
+        refused.message
+    );
+    // …and what is a read is read.
+    let started = run(json!(["radio print"])).await.expect("a read");
+    let run_id = started["run_id"].as_str().expect("run id").to_string();
+    common::finished(&lab.app, &started).await;
+    let results = results(&lab.app, &run_id).await;
+    assert_eq!(state_of(&results, "AP1"), "ok", "{results:?}");
+}
+
+/// The switch does not know the survey, so to it the command is a change like
+/// any other. Its words would send a person to the change screen for a scan.
+#[tokio::test]
+async fn a_survey_for_a_switch_and_a_radio_is_called_one_whichever_comes_first() {
+    let lab = lab(&["AP1", "SW1"]).await;
+    nocturne_app::profiles::save(&lab.app, RADIO).expect("the radio's type loads");
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": lab.id("AP1"), "profile": "test_radio"}),
+        )
+        .await
+        .expect("AP1 is a radio");
+    let run = async |names: [&str; 2], commands: Value| {
+        lab.app
+            .rpc(
+                "runner.run",
+                json!({"device_ids": names.map(|name| lab.id(name)), "commands": commands}),
+            )
+            .await
+            .expect_err("not a read on either")
+    };
+
+    for names in [["AP1", "SW1"], ["SW1", "AP1"]] {
+        let refused = run(names, json!(["show version", "radio scan wlan1"])).await;
+        assert_eq!(refused.code, "forbidden");
+        let said = &refused.message;
+        assert!(
+            said.contains(&format!("`radio scan wlan1` {DISRUPTIVE_REFUSAL}"))
+                && said.contains("`AP1`"),
+            "{names:?}: {said}"
+        );
+        assert!(!said.contains("change"), "{names:?}: {said}");
+        let details = refused.details.as_ref().expect("the verdict in parts");
+        assert_eq!(details["device"], "AP1", "{names:?}");
+        assert_eq!(details["class"], "disruptive", "{names:?}");
+
+        // The survey speaks for itself only: what comes before it in the list
+        // and is a change on both keeps its own words.
+        let refused = run(names, json!(["configure terminal", "radio scan wlan1"])).await;
+        assert!(
+            refused.message.contains("`configure terminal`")
+                && refused.message.contains("go through a change"),
+            "{names:?}: {}",
+            refused.message
+        );
+    }
+    for name in ["AP1", "SW1"] {
+        assert_eq!(
+            lab.fake(name).with(|state| state.sessions),
+            0,
+            "{name} was not even connected to"
+        );
+    }
 }
 
 #[tokio::test]

@@ -18,7 +18,7 @@
 //! reported together, each with the place in the file it came from.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use indexmap::IndexMap;
 use regex::Regex;
@@ -1494,10 +1494,14 @@ pub struct ProfileSummary {
 }
 
 /// All known platforms.
+///
+/// A copy is cheap: the compiled platforms are shared, and what is added to a
+/// copy stays in it.
+#[derive(Clone)]
 pub struct Registry {
     platforms: IndexMap<String, Arc<Platform>>,
     /// Fully merged YAML per profile, the base for children.
-    merged: IndexMap<String, Yaml>,
+    merged: IndexMap<String, Arc<Yaml>>,
     expressions: Arc<Expressions>,
 }
 
@@ -1512,7 +1516,16 @@ impl Registry {
 
     /// The profiles shipped with Nocturne. Problems in a bundled profile are
     /// returned rather than hidden, and are a test failure in this crate.
+    ///
+    /// They are part of the program, so they are compiled once while it runs:
+    /// the core asks for them at every start, for every profile a feature
+    /// brings along and for every one a person saves.
     pub fn builtin() -> (Registry, Vec<ProfileError>) {
+        static COMPILED: OnceLock<(Registry, Vec<ProfileError>)> = OnceLock::new();
+        COMPILED.get_or_init(Registry::compile_builtin).clone()
+    }
+
+    fn compile_builtin() -> (Registry, Vec<ProfileError>) {
         let mut registry = Registry::empty();
         let mut pending: Vec<(String, String)> = BUILTIN
             .files()
@@ -1632,7 +1645,7 @@ impl Registry {
                 let base = self.merged.get(parent).ok_or_else(|| {
                     fail(&id, format!("extends: unknown parent profile `{parent}`"))
                 })?;
-                merge(base.clone(), document).map_err(|problem| fail(&id, problem))?
+                merge(Yaml::clone(base), document).map_err(|problem| fail(&id, problem))?
             }
             None => {
                 let mut found = Vec::new();
@@ -1663,7 +1676,7 @@ impl Registry {
             yaml.to_string(),
             &self.expressions,
         )?);
-        self.merged.insert(id.clone(), merged);
+        self.merged.insert(id.clone(), Arc::new(merged));
         self.platforms.insert(id, platform.clone());
         Ok(platform)
     }
@@ -2236,6 +2249,30 @@ collect:
         assert!(failures[0].0.ends_with("c_broken.yaml"));
         assert_eq!(registry.get("acme_os").unwrap().origin, Origin::User);
         assert!(registry.remove("acme_os") && registry.get("acme_os").is_none());
+    }
+
+    #[test]
+    fn the_bundled_device_types_are_compiled_once_for_the_whole_process() {
+        let (first, _) = Registry::builtin();
+        let (second, _) = Registry::builtin();
+        assert!(first.platforms.len() > 5);
+        for (id, platform) in &first.platforms {
+            assert!(
+                Arc::ptr_eq(platform, &second.platforms[id]),
+                "{id} was compiled a second time"
+            );
+        }
+    }
+
+    #[test]
+    fn a_device_type_added_to_one_registry_is_in_no_other() {
+        let (mut first, _) = Registry::builtin();
+        first.add(BASE, Origin::User).unwrap();
+        first.add(CHILD, Origin::User).unwrap();
+        first.remove("cisco_ios");
+        let (second, _) = Registry::builtin();
+        assert!(first.get("acme_os").is_some() && first.get("cisco_ios").is_none());
+        assert!(second.get("acme_os").is_none() && second.get("cisco_ios").is_some());
     }
 
     #[test]

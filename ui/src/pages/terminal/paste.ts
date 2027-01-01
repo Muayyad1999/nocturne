@@ -3,8 +3,8 @@
  *
  * Two things are worth a second look: text with more than one line (every
  * newline in it is an Enter on the device) and a line the device's own policy
- * calls a change or dangerous. Everything else goes straight through — the
- * belt must not become a lock.
+ * calls a change, disruptive or dangerous. Everything else goes straight
+ * through — the belt must not become a lock.
  *
  * This file is the arithmetic: what counts as a line, what is worth asking
  * about, and what bytes the device finally gets. `pasteFunnel.ts` is the one
@@ -60,29 +60,56 @@ export interface PasteRisk {
   lines: number;
   /** Lines that would change the configuration. */
   changes: number;
-  /** Lines the policy calls disruptive. */
+  /** Lines the policy calls disruptive: they change nothing and interrupt service while they run. */
+  disruptive: number;
+  /** Lines the policy calls dangerous. */
   dangerous: number;
-  /** The first reason worth repeating in the summary. */
+  /** The first reason worth repeating in the summary, short enough for one. */
   headline: string | null;
 }
 
-const RANK: Record<CommandClass, number> = { read_only: 0, change: 1, dangerous: 2 };
+const RANK: Record<CommandClass, number> = { read_only: 0, change: 1, disruptive: 2, dangerous: 3 };
+
+/**
+ * A reason as a sentence to read. It quotes the command first and says what
+ * the command does after that, and a command can be a script of thousands of
+ * characters on one line: in full it pushes what is said of it off the
+ * screen, and the buttons with it. So the middle goes; the sheet shows the
+ * whole line as it is.
+ */
+function readable(reason: string): string {
+  const characters = [...reason];
+  if (characters.length <= 220) return reason;
+  return `${characters.slice(0, 80).join('')} … ${characters.slice(-120).join('')}`;
+}
 
 export function pasteRisk(classes: readonly TerminalLineClass[]): PasteRisk {
   let changes = 0;
+  let disruptive = 0;
   let dangerous = 0;
   let worst: TerminalLineClass | null = null;
   for (const line of classes) {
     if (line.class === 'change') changes += 1;
+    if (line.class === 'disruptive') disruptive += 1;
     if (line.class === 'dangerous') dangerous += 1;
     if (!worst || RANK[line.class] > RANK[worst.class]) worst = line;
   }
   return {
     lines: classes.length,
     changes,
+    disruptive,
     dangerous,
-    headline: worst && worst.class !== 'read_only' ? worst.reason : null,
+    headline: worst && worst.class !== 'read_only' ? readable(worst.reason) : null,
   };
+}
+
+/**
+ * Whether a line in the paste takes something down: the radio it is typed at,
+ * or the whole device. The button that says yes is red then, as it is for
+ * everything else that does.
+ */
+export function takesSomethingDown(risk: PasteRisk | null): boolean {
+  return risk !== null && (risk.disruptive > 0 || risk.dangerous > 0);
 }
 
 /**
@@ -138,17 +165,26 @@ export function pasteTitle(question: { source: PasteSource; title: string; targe
   return `${VERB[question.source]} into ${where}?`;
 }
 
-/** What the sheet says under its title, in one sentence. */
+/** What the sheet says under its title, in one sentence: the lines worth a second look, the worst first. */
 export function pasteSummary(text: string, risk: PasteRisk | null): string {
   const lines = shownLines(text).length;
-  const count = lines === 1 ? 'one line' : `${lines} lines`;
-  if (!risk || (risk.changes === 0 && risk.dangerous === 0)) {
-    return `${count} will be sent to the device as if you had typed them.`;
+  const only = lines === 1;
+  const flagged: string[] = [];
+  const count = (number: number, one: string, several: string) => {
+    if (number > 0) flagged.push(only ? one : `${number} ${number === 1 ? one : several}`);
+  };
+  count(risk?.dangerous ?? 0, 'is dangerous', 'are dangerous');
+  count(risk?.disruptive ?? 0, 'is disruptive', 'are disruptive');
+  count(risk?.changes ?? 0, 'changes the configuration', 'change the configuration');
+
+  const last = flagged.pop();
+  if (last === undefined) {
+    return only
+      ? 'One line will be sent to the device as if you had typed it.'
+      : `${lines} lines will be sent to the device as if you had typed them.`;
   }
-  const parts: string[] = [];
-  if (risk.dangerous > 0) parts.push(`${risk.dangerous} disruptive`);
-  if (risk.changes > 0) parts.push(`${risk.changes} that change the configuration`);
-  return `${count}, ${parts.join(' and ')}.`;
+  if (only) return `One line, and it ${last}.`;
+  return `${lines} lines, of which ${flagged.length > 0 ? `${flagged.join(', ')} and ` : ''}${last}.`;
 }
 
 /** The modifiers of a key press that matter for a paste chord. */
