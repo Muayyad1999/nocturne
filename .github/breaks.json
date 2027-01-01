@@ -1,0 +1,79 @@
+[
+ {
+  "name": "a missing type is told as an answer of the device",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "let known = which_platform(app, &device).map_err(connecting)?;",
+  "new": "let known = which_platform(app, &device).map_err(logging_in)?;",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ },
+ {
+  "name": "a login refused over Telnet does not say the name",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "            if refused {\n",
+  "new": "            if refused && false {\n",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ },
+ {
+  "name": "identified over Telnet, the first session is read",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "matches!(device.transport, Transport::Ssh | Transport::Telnet)",
+  "new": "matches!(device.transport, Transport::Ssh)",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ },
+ {
+  "name": "a jump host's refusal is explained with the target's name",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "        if !tried.first().is_some_and(|first| first.starts_with('[')))",
+  "new": "        if tried.len() < 1000)",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ },
+ {
+  "name": "the login screen no longer says what Enter is",
+  "file": "crates/nocturne-drivers/src/detect.rs",
+  "old": "    session.set_enter(enter_of(&hinted));\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib -- session:: detect::"
+ },
+ {
+  "name": "output further down that holds the command is its echo",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "        if (index == 0 || after_prompt.is_some()) && line.contains(sent) {",
+  "new": "        if line.contains(sent) {",
+  "test": "cargo test -p nocturne-drivers --lib -- session:: detect::"
+ },
+ {
+  "name": "any short end of the command counts as the command",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "const ECHO_TAIL: usize = 16;",
+  "new": "const ECHO_TAIL: usize = 1;",
+  "test": "cargo test -p nocturne-drivers --lib -- session:: detect::"
+ },
+ {
+  "name": "a prompt before the echo is complete ends the command",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "                    Ok(true)\n                )\n            {\n                continue;",
+  "new": "                    Ok(false)\n                )\n            {\n                continue;",
+  "test": "cargo test -p nocturne-drivers --lib -- session:: detect::"
+ },
+ {
+  "name": "the first half of a broken echo is thrown away",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "        if after_prompt.is_some() {\n            drawn.clear();",
+  "new": "        if after_prompt.is_some() || index > 0 {\n            drawn.clear();",
+  "test": "cargo test -p nocturne-drivers --lib -- session:: detect::"
+ },
+ {
+  "name": "a user name with an @ is no prompt",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "  prompt: '^\\[[^\\[\\]\\s]{1,64}@",
+  "new": "  prompt: '^\\[[^\\[\\]@\\s]{1,64}@",
+  "test": "cargo test -p nocturne-drivers"
+ },
+ {
+  "name": "the session that identified a device is let go of without waiting for its end",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "session.close_and_wait(SIGN_OUT_WAIT).await;",
+  "new": "session.close().await;",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ }
+]
