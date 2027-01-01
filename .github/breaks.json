@@ -1,0 +1,72 @@
+[
+ {
+  "name": "names of ports are written out as Cisco writes them",
+  "file": "crates/nocturne-topology/src/data.rs",
+  "old": "            Some(interface) => interface.name.trim().to_string(),\n            None => unlisted(name),",
+  "new": "            Some(interface) => ifname::long(&interface.name),\n            None => ifname::long(name),",
+  "test": "cargo test -p nocturne-topology --lib -- over_snmp"
+ },
+ {
+  "name": "the chassis id of a neighbour is not looked at",
+  "file": "crates/nocturne-topology/src/physical.rs",
+  "old": "collected.index().with_chassis(&neighbor.chassis)",
+  "new": "collected.index().with_chassis(\"\")",
+  "test": "cargo test -p nocturne-topology --lib -- over_snmp"
+ },
+ {
+  "name": "a name the far switch does not know is its port",
+  "file": "crates/nocturne-topology/src/physical.rs",
+  "old": "                    (None, Some(unlisted(name)))",
+  "new": "                    (Some(unlisted(name)), None)",
+  "test": "cargo test -p nocturne-topology --lib -- over_snmp"
+ },
+ {
+  "name": "cameras of one name are one camera",
+  "file": "crates/nocturne-topology/src/physical.rs",
+  "old": "            chassises.len() > 1 && !at_one_address",
+  "new": "            false && chassises.len() > 1 && !at_one_address",
+  "test": "cargo test -p nocturne-topology --lib -- over_snmp"
+ },
+ {
+  "name": "two reports between two switches are one cable whatever they say",
+  "file": "crates/nocturne-topology/src/physical.rs",
+  "old": "one_cable && !used[other]",
+  "new": "(one_cable || true) && !used[other]",
+  "test": "cargo test -p nocturne-topology --lib -- over_snmp"
+ },
+ {
+  "name": "a camera on a port with others is alone there",
+  "file": "crates/nocturne-topology/src/locate.rs",
+  "old": "if let Some(others) = chosen.together_with() {",
+  "new": "if let Some(others) = chosen.together_with().filter(|_| false) {",
+  "test": "cargo test -p nocturne-topology --lib -- over_snmp"
+ },
+ {
+  "name": "the first of two ports that fit equally is the answer",
+  "file": "crates/nocturne-topology/src/locate.rs",
+  "old": "(sighting.kind, sighting.macs_on_port) == (chosen.kind, chosen.macs_on_port)",
+  "new": "false && (sighting.kind, sighting.macs_on_port) == (chosen.kind, chosen.macs_on_port)",
+  "test": "cargo test -p nocturne-topology --lib -- over_snmp"
+ },
+ {
+  "name": "a crowded port is a trunk that leads on",
+  "file": "crates/nocturne-topology/src/endpoints.rs",
+  "old": "            PortKind::Crowded,\n            format!",
+  "new": "            PortKind::Trunk,\n            format!",
+  "test": "cargo test -p nocturne-topology --lib -- over_snmp"
+ },
+ {
+  "name": "a link has the id of its spelling",
+  "file": "crates/nocturne-topology/src/model.rs",
+  "old": "end.interface.as_deref().map(ifname::long)",
+  "new": "end.interface.as_deref().map(str::to_string)",
+  "test": "cargo test -p nocturne-topology --lib -- over_snmp"
+ },
+ {
+  "name": "every name in small letters stays as it was said",
+  "file": "crates/nocturne-topology/src/data.rs",
+  "old": " && !name.contains('/') {",
+  "new": " {",
+  "test": "cargo test -p nocturne-topology --lib -- a_port_in_no_list short_and_long a_manual_link_fills"
+ }
+]
