@@ -123,7 +123,9 @@ function AlertRules() {
       sortValue: (rule) => rule.name,
       cell: (rule) => (
         <span className={styles.cell} title={rule.name}>
-          <span className={styles.cellText}>{rule.name}</span>
+          <span className={styles.cellText} dir="auto">
+            {rule.name}
+          </span>
           {rule.builtin && (
             <Badge variant="outline" title="Shipped with Nocturne: it can be changed or switched off, but not deleted">
               Built in
@@ -264,7 +266,9 @@ function MaintenanceWindows() {
       sortValue: (window) => window.name,
       cell: (window) => (
         <span className={styles.cell}>
-          <span className={styles.cellText}>{window.name}</span>
+          <span className={styles.cellText} dir="auto">
+            {window.name}
+          </span>
           {window.recurring === 'weekly' && <Badge variant="outline">Weekly</Badge>}
         </span>
       ),
@@ -380,7 +384,7 @@ function Channels() {
       sortValue: (channel) => channel.name,
       cell: (channel) => (
         <span className={styles.cell}>
-          <span className={styles.cellText} title={channel.name}>
+          <span className={styles.cellText} dir="auto" title={channel.name}>
             {channel.name}
           </span>
           <Badge variant="outline">{channelKindLabel(channel.kind)}</Badge>

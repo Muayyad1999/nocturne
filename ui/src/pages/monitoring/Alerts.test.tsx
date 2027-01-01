@@ -97,3 +97,10 @@ it('a row that is opened puts its alert in the address, for a link to somebody e
   expect(dialog('The cooling has stopped')).toBeDefined();
   expect(page.address()).toBe('/monitoring/alerts?alert=a1');
 });
+
+it('a name in Arabic keeps its own direction, so that a narrow column cuts its end', async () => {
+  alerts = [firing({ id: 'a1', device_id: 'd1', device: 'مفتاح المبنى الشمالي', title: 'انقطع الاتصال — SW1' })];
+  await open();
+  const cut = [...document.querySelectorAll('tbody [dir="auto"]')].map(words);
+  expect(cut).toEqual(['مفتاح المبنى الشمالي', 'انقطع الاتصال — SW1']);
+});

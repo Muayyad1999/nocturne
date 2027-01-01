@@ -1047,6 +1047,8 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   from somebody else open it, whatever the table shows. The drawer reads it
   with `alerts.get`, follows what others do with it, and says when it is not
   kept any more.
+  Names in this screen's tables keep their own direction
+  (`dir="auto"`): one in Arabic is cut at its end.
 * **Settings → This screen** (delivery 3; section id `screen`, shown when
   the build has `notify.channels.list`). It says in one sentence that these
   choices are kept by this browser on this computer — in the desktop, by this

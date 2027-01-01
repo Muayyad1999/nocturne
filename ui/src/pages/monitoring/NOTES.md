@@ -107,6 +107,9 @@ every chart draws more than one series, so `metrics.query_many` serves both.
 * **Words come from one place.** The example under "Speech and system
   notifications" is built by `spokenLine` and `notificationWords` of
   `app/LocalAlerts`, the functions that build the real ones.
+* **A name somebody gave keeps its own direction (`dir="auto"`),** on an element
+  that is cut by itself and not by its cell: one in Arabic is then cut at its
+  end and not at its beginning.
 * **One device page, reached by `?device=<id>`** rather than a route of its
   own: `monitoring/:tab?` has one parameter and the route table belongs to the
   shell. It keeps the link shareable.

@@ -169,7 +169,13 @@ export function AlertsTab() {
       cell: (alert) =>
         alert.device_id ? (
           <span className={styles.cell}>
-            <Link className={styles.cellText} to={`/monitoring/health?device=${encodeURIComponent(alert.device_id)}`}>
+            {/* A name keeps its own direction: one in Arabic is cut at its end, not at its beginning. */}
+            <Link
+              className={styles.cellText}
+              dir="auto"
+              title={alert.device ?? undefined}
+              to={`/monitoring/health?device=${encodeURIComponent(alert.device_id)}`}
+            >
               {alert.device}
             </Link>
             {alert.lab && <LabPill />}
@@ -185,7 +191,9 @@ export function AlertsTab() {
       sortValue: (alert) => alert.title,
       cell: (alert) => (
         <span className={styles.cell} title={`${alert.title}\n${alert.detail}`}>
-          <span className={styles.cellText}>{alert.title}</span>
+          <span className={styles.cellText} dir="auto">
+            {alert.title}
+          </span>
           {alert.instance && <Badge variant="outline">{alert.instance}</Badge>}
         </span>
       ),
@@ -198,7 +206,13 @@ export function AlertsTab() {
       // the drawer, and the room is better spent on the title at 1280.
       defaultHidden: true,
       sortValue: (alert) => alert.rule_name,
-      cell: (alert) => <span className={styles.cellText}>{alert.rule_name}</span>,
+      cell: (alert) => (
+        <span className={styles.cell}>
+          <span className={styles.cellText} dir="auto">
+            {alert.rule_name}
+          </span>
+        </span>
+      ),
     },
     {
       id: 'count',

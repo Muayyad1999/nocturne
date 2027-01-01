@@ -172,7 +172,9 @@ function Facts({ alert }: { alert: Alert }) {
       label: 'Device',
       value: alert.device_id ? (
         <span className={styles.cell}>
-          <Link to={`/monitoring/health?device=${encodeURIComponent(alert.device_id)}`}>{alert.device}</Link>
+          <Link dir="auto" to={`/monitoring/health?device=${encodeURIComponent(alert.device_id)}`}>
+            {alert.device}
+          </Link>
           {alert.lab && <LabPill />}
         </span>
       ) : (

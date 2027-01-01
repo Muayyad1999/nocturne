@@ -144,7 +144,11 @@ export function HealthTab() {
       sortValue: (device) => device.name,
       cell: (device) => (
         <span className={styles.cell}>
-          <Link className={styles.cellText} to={`/monitoring/health?device=${encodeURIComponent(device.id)}`}>
+          <Link
+            className={styles.cellText}
+            dir="auto"
+            to={`/monitoring/health?device=${encodeURIComponent(device.id)}`}
+          >
             {device.name}
           </Link>
           {device.lab && <LabPill />}
