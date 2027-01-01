@@ -13,7 +13,7 @@ import type { Closing, Day, PlanStanding, Standing, SubscriptionRow } from '@/ap
 import type { StatusTone } from '@/design/tone';
 import { isolated } from './bidi';
 import { stretchText } from './billing-rows';
-import { dayAfter } from './calendar';
+import { dayAfter, dayBefore } from './calendar';
 
 export interface RunningWords {
   label: string;
@@ -91,6 +91,40 @@ export function nameOn(
   }
   return plan.tariff_name;
 }
+
+/**
+ * Can the end of these terms be taken back although they are not the ones the
+ * plan is on, and up to which day would they count?
+ *
+ * An account that was closed from before an amendment leaves days between the
+ * old terms and the new: the old ones end on the day that was named, and the
+ * new ones never ran. When that was a mistake, both are still to be brought
+ * back: the new ones from the day they were to begin (`until` is then null),
+ * and the old ones up to it. Anything else that has ended stays ended, and is
+ * `null` here.
+ */
+export function comesBack(
+  row: GapRow,
+  rows: readonly GapRow[],
+): { until: Day | null } | null {
+  if (row.state !== 'ended') return null;
+  if (row.last_day === null) {
+    const before = rows.find((known) => known.id === row.amends);
+    return before && before.last_day !== null && dayAfter(before.last_day) < row.first_day
+      ? { until: null }
+      : null;
+  }
+  const open = dayAfter(row.last_day);
+  const next = rows.find(
+    (known) =>
+      known.amends === row.id &&
+      (known.state !== 'ended' || known.last_day !== null) &&
+      open < known.first_day,
+  );
+  return next ? { until: dayBefore(next.first_day) } : null;
+}
+
+type GapRow = Pick<SubscriptionRow, 'id' | 'first_day' | 'last_day' | 'state' | 'amends'>;
 
 /** How far a plan is billed, for the line under it. */
 export function billedText(plan: Pick<PlanStanding, 'billed_to'> | undefined): string | null {

@@ -48,7 +48,7 @@ import { formatCount, plural } from '@/lib/format';
 import { Arrears } from './Arrears';
 import { dueText, invoiceName, invoicePeriod, statusWords } from './billing-rows';
 import { dayText, dayTimeText } from './calendar';
-import { billedText, runningWords, sentence } from './closing';
+import { billedText, comesBack, runningWords, sentence } from './closing';
 import {
   basisText,
   coverageWords,
@@ -359,7 +359,8 @@ function Customer({ id }: { id: string }) {
                 )}
                 {subscriptions.map((row) => {
                   // Only the terms a plan is on now, or was on last, say how
-                  // far it is billed and can have their end taken back.
+                  // far it is billed. They can have their end taken back, and
+                  // so can terms with days on no terms beside them.
                   const plan = billing.plans.find((known) => known.subscription_id === row.id);
                   const running = runningWords(row, billing.today);
                   const billed = billedText(plan);
@@ -412,7 +413,9 @@ function Customer({ id }: { id: string }) {
                             </Button>
                           </span>
                         )}
-                        {row.state === 'ended' && plan && customer.state !== 'cancelled' && (
+                        {row.state === 'ended' &&
+                          customer.state !== 'cancelled' &&
+                          (plan || comesBack(row, subscriptions)) && (
                           <Button size="sm" onClick={() => setEnding(row)}>
                             Take its end back…
                           </Button>
@@ -660,6 +663,7 @@ function Customer({ id }: { id: string }) {
       />
       <EndPlanDialog
         plan={ending}
+        until={ending && (comesBack(ending, subscriptions)?.until ?? null)}
         customer={customer}
         billing={billing}
         onClose={() => setEnding(null)}

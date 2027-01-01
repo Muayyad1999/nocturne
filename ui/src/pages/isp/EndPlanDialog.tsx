@@ -25,6 +25,7 @@ import { useState } from 'react';
 import type {
   BetweenTerms,
   Customer,
+  Day,
   EndedSubscription,
   Standing,
   SubscriptionRow,
@@ -46,6 +47,8 @@ import styles from './isp.module.css';
 export interface EndPlanDialogProps {
   /** The plan to end, or one that has an end to take back. Null while closed. */
   plan: SubscriptionRow | null;
+  /** The last day these terms can get back: others begin after it. */
+  until?: Day | null;
   customer: Customer;
   billing: Standing;
   onClose: () => void;
@@ -63,6 +66,7 @@ export function EndPlanDialog({ plan, ...rest }: EndPlanDialogProps) {
 
 function EndPlan({
   plan,
+  until = null,
   customer,
   billing,
   onClose,
@@ -224,8 +228,16 @@ function EndPlan({
         open
         onClose={onClose}
         size="md"
-        title={`Let the ${plan.tariff_name} plan go on?`}
-        description="Its end is taken back, as if no last day had been named: the plan goes on at the terms agreed, and the days since are billed like any others."
+        title={
+          until === null
+            ? `Let the ${plan.tariff_name} plan go on?`
+            : `Give the ${plan.tariff_name} terms their days back?`
+        }
+        description={
+          until === null
+            ? 'Its end is taken back, as if no last day had been named: the plan goes on at the terms agreed, and the days since are billed like any others.'
+            : `They count until ${until} again, and the days since are billed like any others. The terms that begin after it go on as they are.`
+        }
         footer={
           <>
             <Button onClick={onClose}>Cancel</Button>
@@ -235,7 +247,7 @@ function EndPlan({
               loading={end.isPending}
               onClick={() => goOn(plan.id, plan.tariff_name)}
             >
-              Let it go on
+              {until === null ? 'Let it go on' : 'Give them back'}
             </Button>
           </>
         }
@@ -243,7 +255,9 @@ function EndPlan({
         <div className={styles.form}>
           <Refused error={end.error} />
           <p className={styles.note}>
-            It ended on {plan.last_day ?? 'its first day'}
+            {plan.last_day === null
+              ? `It was to begin on ${plan.first_day} and was taken back`
+              : `It ended on ${plan.last_day}`}
             {plan.end_reason === '' ? '.' : `: ${plan.end_reason}.`} A final bill that was made for
             it stays as it is.
           </p>

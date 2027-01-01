@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Closing, PlanStanding, Standing } from '@/api/types/isp';
 import {
   billedText,
+  comesBack,
   endingNote,
   finalBill,
   leftToSettle,
@@ -49,6 +50,38 @@ const billing = (plans: PlanStanding[]): Standing => ({
   today: '2026-12-25',
   plans,
   unbilled: null,
+});
+
+describe('terms whose end can be taken back beside the ones the plan is on', () => {
+  const terms = (
+    id: string,
+    amends: string | null,
+    first_day: string,
+    last_day: string | null,
+    state: 'active' | 'ended',
+  ) => ({ id, amends, first_day, last_day, state });
+  const old = terms('old', null, '2026-12-01', '2026-12-12', 'ended');
+  const dropped = terms('new', 'old', '2026-12-20', null, 'ended');
+
+  it('are the ones an account was closed before, from the day they were to begin', () => {
+    expect(comesBack(dropped, [dropped, old])).toEqual({ until: null });
+    // Nothing follows the old ones yet: the plan is on those.
+    expect(comesBack(old, [dropped, old])).toBeNull();
+  });
+
+  it('are the old ones up to the new, once the new ones go on', () => {
+    const back = { ...dropped, state: 'active' as const };
+    expect(comesBack(old, [back, old])).toEqual({ until: '2026-12-19' });
+    expect(comesBack(back, [back, old])).toBeNull();
+    // With no day between them there is nothing to give back.
+    expect(comesBack({ ...old, last_day: '2026-12-19' }, [back, old])).toBeNull();
+  });
+
+  it('are not a change that was taken back while the plan went on', () => {
+    const goesOn = { ...old, last_day: null, state: 'active' as const };
+    expect(comesBack(dropped, [dropped, goesOn])).toBeNull();
+    expect(comesBack(dropped, [dropped, { ...old, last_day: '2026-12-19' }])).toBeNull();
+  });
 });
 
 describe('what a plan is called on the day somebody leaves', () => {

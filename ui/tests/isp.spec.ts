@@ -1632,6 +1632,58 @@ test('an account is closed with the last day they had the service, and its plan 
   expect(console.messages).toEqual([]);
 });
 
+test('an account closed by mistake gets its new terms back, and the days before them', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const { last } = await businessMonths();
+  const day = (number: string) => `${last.first.slice(0, 8)}${number}`;
+  const customer = await rpc<{ customer: { id: string } }>('isp.customer.save', {
+    name: 'Closed by mistake',
+    code: 'Q-003',
+    currency: 'IQD',
+  });
+  const id = customer.customer.id;
+  const sold = await rpc<{ subscription: { id: string } }>('isp.subscription.create', {
+    customer_id: id,
+    tariff_id: seeded.homeTariff,
+    first_day: last.first,
+  });
+  await rpc('isp.subscription.amend', {
+    id: sold.subscription.id,
+    mbit: 20,
+    first_day: day('11'),
+  });
+  // Closed from the 5th, before the new terms began, and opened again.
+  await rpc('isp.customer.state', { id, state: 'cancelled', last_day: day('05') });
+  await rpc('isp.customer.state', { id, state: 'active' });
+
+  await openApp(page, `/isp/customer/${id}`, { backend });
+  const dropped = page.getByRole('row').filter({ hasText: 'never ran' });
+  await dropped.getByRole('button', { name: 'Take its end back…' }).click();
+  await page.getByRole('button', { name: 'Let it go on' }).click();
+  const between = page.getByRole('dialog', { name: '5 days are on no terms' });
+  await expect(between).toContainText(`Nothing is charged for ${day('06')} to ${day('10')}.`);
+  // Left for later, it is still offered in the row of the earlier terms.
+  await between.getByRole('button', { name: 'Leave them out' }).click();
+  await page
+    .getByRole('row')
+    .filter({ hasText: `ended ${day('05')}` })
+    .getByRole('button', { name: 'Take its end back…' })
+    .click();
+  const giving = page.getByRole('dialog', { name: /terms their days back\?$/ });
+  await expect(giving).toContainText(`They count until ${day('10')} again`);
+  await giving.getByRole('button', { name: 'Give them back' }).click();
+  await expect(giving).toBeHidden();
+
+  const rows = await rpc<SubscriptionRow[]>('isp.subscriptions', { customer_id: id });
+  expect(rows.map((row) => [row.first_day, row.last_day, row.state]).sort()).toEqual([
+    [last.first, day('10'), 'ended'],
+    [day('11'), null, 'active'],
+  ]);
+  expect(console.messages).toEqual([]);
+});
+
 test('a plan is moved to another tariff, which fills in the megabits and the price', async ({
   page,
 }) => {

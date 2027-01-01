@@ -635,7 +635,8 @@ test reads the schema back to keep it that way. TypeScript:
     ones, let go on again, begin where they always did. The answer names
     those days in `between`, with the terms that had them, and taking back
     the end of those as well gives them the days up to the new terms and no
-    further. The screen offers that in the same dialog.
+    further. The screen offers that in the same dialog, and afterwards in the
+    row of the earlier terms.
 20. **A page continues after a row, not after a count of rows.** The
     invoices, payments and credit notes are listed newest first, so whatever
     is written between two page requests — a billing run's drafts, a payment
