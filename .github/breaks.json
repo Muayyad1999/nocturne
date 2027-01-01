@@ -1,0 +1,107 @@
+[
+ {
+  "name": "another login is not asked for",
+  "file": "crates/nocturne-identify/src/next.rs",
+  "old": "let text = if seen.login.is_some() {",
+  "new": "let text = if seen.login.is_none() {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "who says it does not speak it is offered it",
+  "file": "crates/nocturne-identify/src/device_type.rs",
+  "old": ".filter(|(_, does, _)| *does)",
+  "new": ".filter(|(_, _, _)| true)",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "the number of a name is its beginning",
+  "file": "crates/nocturne-identify/src/name.rs",
+  "old": "letters[letters.len().saturating_sub(TAIL)..]",
+  "new": "letters[..letters.len().min(TAIL)]",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "one bad pack at the start takes the good ones with it",
+  "file": "crates/nocturne-identify/src/packs/shelf.rs",
+  "old": "                Err(why) => refused.push(why),\n            }\n        }\n        self.use_now(used);",
+  "new": "                Err(why) => refused.push(why),\n            }\n        }\n        if !refused.is_empty() {\n            used = Arc::clone(&self.bundled);\n        }\n        self.use_now(used);",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a refused login reads like a refused question",
+  "file": "crates/nocturne-identify/src/say.rs",
+  "old": "State::Refused if seen.login.is_some() => \"it refused this login\",",
+  "new": "State::Refused if seen.login.is_none() => \"it refused this login\",",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a cut datagram is no answer",
+  "file": "crates/nocturne-identify/src/finder/answer.rs",
+  "old": "let Some((piece, after)) = after.split_at_checked(usize::from(size)) else {\n            break;",
+  "new": "let Some((piece, after)) = after.split_at_checked(usize::from(size)) else {\n            return Err(\"cut\".to_owned());",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a field that was refused has its old value",
+  "file": "crates/nocturne-identify/src/observation.rs",
+  "old": "if self.state != State::Value {\n            return Vec::new();",
+  "new": "if self.state == State::Empty {\n            return Vec::new();",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a name a person gave grows old",
+  "file": "crates/nocturne-identify/src/certainty.rs",
+  "old": "let given = claim.by_person().then_some(Reverse(claim.seen.at));",
+  "new": "let given = (claim.by_person() && is_fresh(claim, now)).then_some(Reverse(claim.seen.at));",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a person's Camera is nobody's",
+  "file": "crates/nocturne-identify/src/claims.rs",
+  "old": "if !is_given && says_nothing(packs",
+  "new": "if says_nothing(packs",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a chassis that is an address is a box",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "&& low.parse::<IpAddr>().is_err()",
+  "new": "&& !low.is_empty()",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a file sharing number of zeros is a box",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "\"smb.guid\" if !is_one_letter(text)",
+  "new": "\"smb.guid\" if !text.is_empty()",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "the kernel is the firmware of a switch",
+  "file": "crates/nocturne-identify/data/rules/recog.yaml",
+  "old": "  - {id: recog_sysdescr_e8c77e3a, see: snmp.sys_descr, re: '^(?P<g1>EdgeSwitch [^,]+), (?P<g2>[0-9][.a-zA-Z0-9\\-]+), Linux (?:[0-9][.a-zA-Z0-9\\-]+)',\n     gives: {brand: ubiquiti, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Ubiquiti EdgeSwitch w/Version and Linux version',\n     match: [{v: 'EdgeSwitch 48-Port Lite, 1.8.1.5145168, Linux 3.6.5-1b505fb7, 1.1.0.5102011', model: 'EdgeSwitch 48-Port Lite', firmware: '1.8.1.5145168'}]}",
+  "new": "  - {id: recog_sysdescr_e8c77e3a, see: snmp.sys_descr, re: '^(?P<g1>EdgeSwitch [^,]+), (?P<g2>[0-9][.a-zA-Z0-9\\-]+), Linux (?P<g3>[0-9][.a-zA-Z0-9\\-]+)',\n     gives: {brand: ubiquiti, kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'Ubiquiti EdgeSwitch w/Version and Linux version',\n     match: [{v: 'EdgeSwitch 48-Port Lite, 1.8.1.5145168, Linux 3.6.5-1b505fb7, 1.1.0.5102011', model: 'EdgeSwitch 48-Port Lite', firmware: '1.8.1.5145168'}]}",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a managed switch says nothing",
+  "file": "crates/nocturne-identify/data/rules/things.yaml",
+  "old": "(?: [a-z0-9+/-]+)? switch\\b'",
+  "new": "(?: [a-z0-9+/-]+)? switches\\b'",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a radio link of 60 GHz is an access point",
+  "file": "crates/nocturne-identify/data/makers.yaml",
+  "old": "|wAPG-60ad|wAP 60G)",
+  "new": ")",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "the works' number is a serial number",
+  "file": "crates/nocturne-identify/data/fields.yaml",
+  "old": "'12345', '123456', '1234567', '12345678', ",
+  "new": "",
+  "test": "cargo test -p nocturne-identify"
+ }
+]
