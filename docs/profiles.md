@@ -1307,13 +1307,13 @@ anonymise and cite it.
       read-only; nothing that changes state does. Destructive commands are in
       `dangerous`; commands that take the device off the air while they run
       without changing anything (a radio survey) are in `disruptive`.
-- [ ] `config.ignore` makes two fetches of an untouched device compare equal.
-- [ ] `config.guard` is filled in, or its absence is explained in a comment.
 - [ ] `config.save` is filled in, or `saves_itself` says why it is empty.
 - [ ] `config.computed` is `false`, with a `computed_why`, unless what Nocturne
       works out for this platform was applied to a real device and the
       configuration read back afterwards.
 - [ ] `config.ordered` names every list the device works through in order.
+- [ ] `config.ignore` makes two fetches of an untouched device compare equal.
+- [ ] `config.guard` is filled in, or its absence is explained in a comment.
 - [ ] Each collector checked against real output of several devices — a
       stack, a chassis, a port that is down, a sub-interface, an interface
       with no address, a VRF.
