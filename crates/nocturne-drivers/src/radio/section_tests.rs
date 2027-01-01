@@ -637,6 +637,26 @@ async fn whether_a_master_serves_one_station_cannot_be_told_while_the_rule_is_un
     assert_eq!(only(&snapshot).single_peer, Some(false));
 }
 
+#[tokio::test]
+async fn a_cap_is_that_of_the_radio_it_was_printed_for() {
+    // A row that `when` leaves out takes its cap with it.
+    let some = with(
+        &checked(),
+        "      parser: kv\n      map:\n        interface: name\n",
+        "      parser: kv\n      when: \"name != 'wlan0'\"\n      map:\n        interface: name\n",
+    );
+    let many = MASTER
+        .replace("wlan1", "wlan0")
+        .replace("max-station-count=1", "max-station-count=2007");
+    let snapshot = read(
+        &some,
+        &format!("{many}\n{}", MASTER.replacen('0', "1", 1)),
+        "",
+    )
+    .await;
+    assert_eq!(only(&snapshot).single_peer, Some(true));
+}
+
 #[test]
 fn a_cap_on_the_stations_that_does_not_say_one_station_is_refused() {
     let problems = refused(&with(
@@ -1040,6 +1060,42 @@ fn a_radios_name_cannot_be_the_names_of_two() {
         assert!(
             problems.iter().any(|problem| problem.starts_with(&wanted)),
             "{problems:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_read_run_for_each_radio_takes_no_more_than_a_name_either() {
+    // `monitor wlan1,wlan2 once` is a read, and its answer would be filed under
+    // one radio. Nothing else in this stack has a name put into it.
+    let reads_only = |interface: &str, command: &str| {
+        let (_, collect) = ROUTER.split_once("collect:\n").unwrap();
+        let (before, _) = ROUTER.split_once("radio:\n  stacks:\n").unwrap();
+        let collect = with(
+            collect,
+            "/interface wireless monitor {interface} once",
+            command,
+        );
+        format!(
+            "{before}radio:\n  stacks:\n    wireless:\n      roles: {{master: [ap-bridge]}}\n      values: {{interface: '{interface}'}}\ncollect:\n{collect}"
+        )
+    };
+    let bare = "/interface wireless monitor {interface} once";
+    let quoted = "'/interface wireless monitor \"{interface}\" once'";
+    load(&reads_only(r"[\w.-]+", bare));
+    load(&reads_only(r"[\w. -]+", quoted));
+    for (pattern, command, found) in [
+        (r"[\w.,-]+", bare, "','"),
+        (r"[\w.,-]+", quoted, "','"),
+        (r"[\w. -]+", bare, "' '"),
+        (r"[\w.;-]+", bare, "';'"),
+        (r#"[\w."-]+"#, quoted, "'\"'"),
+    ] {
+        let problems = refused(&reads_only(pattern, command));
+        let wanted = format!("collect.radio[1].command: `{{interface}}` may hold {found} by");
+        assert!(
+            problems.len() == 1 && problems[0].starts_with(&wanted),
+            "{pattern}: {problems:#?}"
         );
     }
 }
@@ -1622,6 +1678,19 @@ fn a_guard_that_could_not_be_armed_or_read_back_is_refused() {
             "name: 'name=\"?([^\" ]+)'",
             "leftover.name",
             "somebody else's entry",
+        ),
+        // An entry is removed by the name that is picked here.
+        (
+            "name: 'name=\"?(nocturne-guard-[a-z2-7]{16}(-[12])?)'",
+            "name: 'name=\"?nocturne-guard-([a-z2-7]{16}(-[12])?)'",
+            "leftover.name",
+            "must take a guard's whole name",
+        ),
+        (
+            "name: 'name=\"?(nocturne-guard-[a-z2-7]{16}(-[12])?)'",
+            "name: 'name=\"?(nocturne-guard-[a-z2-7]{16})'",
+            "leftover.name",
+            "must take a guard's whole name",
         ),
         (
             "\\bname=nocturne-guard-[a-z2-7]{16}(-[12])?\\b'",

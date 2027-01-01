@@ -3069,10 +3069,10 @@ radio:
 collect:
   radio:
     - {command: show radio brief, stack: radio, parser: kv, map: {interface: name, role: "'master'"}}
-    - {command: "show radio {interface} status", stack: radio, per: row, merge_on: interface, parser: colon, map: {state: state}}
+    - {command: 'show radio "{interface}" status', stack: radio, per: row, merge_on: interface, parser: colon, map: {state: state}}
 "#;
         let platform = Registry::empty().add(RADIO_OS, Origin::Builtin).unwrap();
-        let status = "show radio {interface} status";
+        let status = "show radio \"{interface}\" status";
         // `0/1` and `0_1` can be two radios of one device.
         for (interface, name) in [
             ("wlan1", "show_radio_interface_status@wlan1"),
@@ -3083,7 +3083,7 @@ collect:
             assert_eq!(row_slug(status, interface), name);
             assert_eq!(
                 recorded_command(&platform, name),
-                Ok(format!("show radio {interface} status"))
+                Ok(format!("show radio \"{interface}\" status"))
             );
         }
         // A name that is asked for on no device is spelled out all the same.

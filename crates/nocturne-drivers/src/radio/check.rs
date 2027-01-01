@@ -50,6 +50,8 @@ const NEEDED_TO_WRITE: [&str; 9] = [
 /// writes it.
 const GUARD_PREFIX: &str = "nocturne-guard-";
 const GUARD_NAME: &str = "nocturne-guard-abcdefghijklmn27";
+/// The same, and one of a change that arms two.
+const GUARD_NAMES: [&str; 2] = [GUARD_NAME, "nocturne-guard-abcdefghijklmn27-1"];
 
 /// How many commands a template is judged as, at most. Each name in it has a
 /// handful of samples, and together they multiply.
@@ -604,41 +606,9 @@ impl Stack<'_> {
         }
     }
 
-    /// No value can be more than a value where it stands: a name with a space
-    /// in it would bring another property into the line, one with a `;`
-    /// another command, and one with a `"` would end the quotes around it.
     fn quoted(&mut self, key: &str, command: &str) {
-        for name in names_in(command).into_iter().collect::<BTreeSet<_>>() {
-            let Some(pattern) = self.stack.values.get(name) else {
-                continue;
-            };
-            // One that does not compile has been said of `values`.
-            let Ok(value) = regex_syntax::parse(pattern) else {
-                continue;
-            };
-            let place = format!("{{{name}}}");
-            let in_quotes = command
-                .match_indices(&place)
-                .all(|(at, _)| inside_quotes(&command[..at]));
-            let active = if in_quotes { IN_QUOTES } else { BARE };
-            // A comma is what a list is made of. In a radio's name it makes two
-            // of one, and the line would be about both, quoted or not.
-            if matches!(name, INTERFACE | "default_name") && may_hold(&value, ',') {
-                let text = format!(
-                    "`{place}` may hold ',' by its pattern `{pattern}`, and `a,b` names two radios; keep it out of the pattern"
-                );
-                self.problem(key, text);
-            }
-            if let Some(found) = active.chars().find(|ch| may_hold(&value, *ch)) {
-                let advice = if in_quotes {
-                    "which means something between double quotes"
-                } else {
-                    "which means something outside double quotes; keep it out of the pattern, or put the value between double quotes where it is only a space"
-                };
-                let text =
-                    format!("`{place}` may hold {found:?} by its pattern `{pattern}`, {advice}");
-                self.problem(key, text);
-            }
+        for text in more_than_a_value(command, &self.stack.values) {
+            self.problem(key, text);
         }
     }
 
@@ -929,6 +899,16 @@ impl Guard<'_> {
                     format!("write `{GUARD_PREFIX}` in it, which every guard's name begins with; without it somebody else's entry would be taken for one"),
                 );
             }
+        }
+        if Regex::new(&guard.leftover.name).is_ok_and(|regex| regex.captures_len() > 1)
+            && !GUARD_NAMES
+                .iter()
+                .all(|name| picks_whole(&guard.leftover.name, name))
+        {
+            self.problem(
+                "leftover.name",
+                format!("its first group must take a guard's whole name, such as `{}`: an entry is removed by what it picks, and by part of a name none is", GUARD_NAMES[1]),
+            );
         }
         if guard.tolerance_s == 0 {
             self.problem(
@@ -1241,6 +1221,46 @@ fn check_format(format: &str, dates: &[&[&str]]) -> Result<(), String> {
     }
 }
 
+/// What the values put into a command could bring along, by their patterns. No
+/// value can be more than a value where it stands: a name with a space in it
+/// would bring another property into the line, one with a `;` another command,
+/// and one with a `"` would end the quotes around it.
+pub(super) fn more_than_a_value(command: &str, values: &IndexMap<String, String>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for name in names_in(command).into_iter().collect::<BTreeSet<_>>() {
+        let Some(pattern) = values.get(name) else {
+            continue;
+        };
+        // One that does not compile has been said of `values`.
+        let Ok(value) = regex_syntax::parse(pattern) else {
+            continue;
+        };
+        let place = format!("{{{name}}}");
+        let in_quotes = command
+            .match_indices(&place)
+            .all(|(at, _)| inside_quotes(&command[..at]));
+        let active = if in_quotes { IN_QUOTES } else { BARE };
+        // A comma is what a list is made of. In a radio's name it makes two
+        // of one, and the line would be about both, quoted or not.
+        if matches!(name, INTERFACE | "default_name") && may_hold(&value, ',') {
+            problems.push(format!(
+                "`{place}` may hold ',' by its pattern `{pattern}`, and `a,b` names two radios; keep it out of the pattern"
+            ));
+        }
+        if let Some(found) = active.chars().find(|ch| may_hold(&value, *ch)) {
+            let advice = if in_quotes {
+                "which means something between double quotes"
+            } else {
+                "which means something outside double quotes; keep it out of the pattern, or put the value between double quotes where it is only a space"
+            };
+            problems.push(format!(
+                "`{place}` may hold {found:?} by its pattern `{pattern}`, {advice}"
+            ));
+        }
+    }
+    problems
+}
+
 /// What ends a value, or begins something else, outside double quotes on one
 /// command line or another.
 const BARE: &str = " \t;\"'\\$[](){}|&<>`#=?*!~";
@@ -1280,6 +1300,25 @@ fn may_hold(pattern: &Hir, ch: char) -> bool {
         HirKind::Concat(parts) | HirKind::Alternation(parts) => {
             parts.iter().any(|part| may_hold(part, ch))
         }
+    }
+}
+
+/// Whether the first group of a pattern can be the whole of `name`, whatever the
+/// pattern wants around it.
+fn picks_whole(pattern: &str, name: &str) -> bool {
+    regex_syntax::parse(pattern)
+        .ok()
+        .and_then(|pattern| first_group(&pattern).map(ToString::to_string))
+        .is_some_and(|group| whole(&group).is_ok_and(|group| group.is_match(name)))
+}
+
+fn first_group(pattern: &Hir) -> Option<&Hir> {
+    match pattern.kind() {
+        HirKind::Capture(group) if group.index == 1 => Some(&group.sub),
+        HirKind::Capture(group) => first_group(&group.sub),
+        HirKind::Repetition(repeated) => first_group(&repeated.sub),
+        HirKind::Concat(parts) | HirKind::Alternation(parts) => parts.iter().find_map(first_group),
+        _ => None,
     }
 }
 
