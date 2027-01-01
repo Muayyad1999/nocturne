@@ -31,7 +31,7 @@ import { Name, WayAbove } from '@/pages/places/shared/Way';
 import { PutDialog } from '@/pages/places/things/PutDialog';
 import { GoFrame } from '../frame/GoFrame';
 import parts from '../frame/parts.module.css';
-import { findThings, type Found, isAddress, thingsOf } from './find';
+import { findThings, type Found, isAddress, thingsOf } from './looking';
 import styles from './Find.module.css';
 
 /** More than this nobody reads on a phone: one more letter is quicker. */

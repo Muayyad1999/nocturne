@@ -3,7 +3,7 @@ import type { DeviceRow } from '@/api/types/core';
 import type { ThingRow } from '@/api/types/places/tree';
 import { placesOf } from '@/pages/places/shared/places';
 import { campus } from '@/pages/places/shared/testing';
-import { findThings, isAddress, thingsOf } from './find';
+import { findThings, isAddress, thingsOf } from './looking';
 
 const places = placesOf({ places: campus() });
 const closet = { id: 'b2a', ref: 'place:b2a', kind: 'closet', name: 'Closet 2A' } as const;
