@@ -1,0 +1,1 @@
+[{"name": "a property may occur twice in an entry", "file": "crates/nocturne-ai/src/redact/printed.rs", "old": "next == \".id=\"", "new": "!next.is_empty()", "test": "cargo test -p nocturne-ai --test secrets_corpus real_routeros"}]
