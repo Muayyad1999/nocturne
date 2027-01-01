@@ -99,10 +99,18 @@ fn read_all(
             reader.fill(line, *section, is_left)
         };
         if is_left {
+            if is_outline {
+                super::others::leave(&outline[i], &mut above);
+            }
             rows.insert(
                 line,
                 plain_row(n, RowStatus::Left, "You left it out", work.cells),
             );
+            continue;
+        }
+        if is_outline && super::others::is_left_with(&outline[i], &mut above) {
+            let say = "Left out with the line that it is in";
+            rows.insert(line, plain_row(n, RowStatus::Left, say, work.cells));
             continue;
         }
         if work.problems.is_empty() {
@@ -398,6 +406,7 @@ fn outlined(grid: &Grid, layout: &Layout) -> Vec<outline::Entry> {
             entry.depth = count(column);
         }
     }
+    outline::by_what_is_in_it(&mut entries);
     entries
 }
 

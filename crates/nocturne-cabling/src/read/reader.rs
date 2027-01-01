@@ -597,6 +597,7 @@ impl<'a> Reader<'a> {
                     kind: plain.place(),
                     heading,
                     column: Some(item.column),
+                    holds: None,
                 };
                 // A sentence is no name: "above the door of the library".
                 if plain == Plain::Place && said && self.is_a_spot(&item.text) {

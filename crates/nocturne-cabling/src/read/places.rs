@@ -51,6 +51,8 @@ impl<T> Got<T> {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Hint<'t> {
     pub kind: Option<PlaceKind>,
+    /// What it is by what is in it, which says more than a word in its name.
+    pub holds: Option<PlaceKind>,
     pub heading: Option<&'t str>,
     pub column: Option<u32>,
 }
@@ -258,6 +260,7 @@ impl<'a> Book<'a> {
         for (i, part) in parts.iter().enumerate().skip(first) {
             let hint = Hint {
                 kind: hint.kind.filter(|_| i == last),
+                holds: hint.holds.filter(|_| i == last),
                 ..hint
             };
             let (got, more) = self.step(asks, n, at.as_ref(), part, hint);
@@ -357,7 +360,20 @@ impl<'a> Book<'a> {
         }
         let apart = place_name(text);
         let bare = apart.is_none() && is_bare(text);
-        let kind_said = apart.as_ref().map(|apart| apart.kind).or(hint.kind);
+        // `Head office` with buildings in it is no room: none of these holds
+        // a floor, whatever the name says.
+        let by_name = apart.as_ref().map(|apart| apart.kind).filter(|kind| {
+            hint.holds.is_none()
+                || !matches!(
+                    kind,
+                    PlaceKind::Floor
+                        | PlaceKind::Room
+                        | PlaceKind::Closet
+                        | PlaceKind::Store
+                        | PlaceKind::Rack
+                )
+        });
+        let kind_said = by_name.or(hint.kind);
         let right_kind = |of: &Ref| {
             self.around.records.row(of).is_some_and(|row| {
                 row.place()
@@ -382,7 +398,7 @@ impl<'a> Book<'a> {
         if let [one] = found.as_slice() {
             return Got::Is(Spot::There(one.clone()));
         }
-        let kind = kind_said.unwrap_or_else(|| {
+        let kind = kind_said.or(hint.holds).unwrap_or_else(|| {
             let parent = parent.and_then(|parent| self.kind(parent));
             guess_kind(text, parent)
         });

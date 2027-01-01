@@ -131,8 +131,8 @@ impl Reader<'_> {
                 }
                 let hint = Hint {
                     kind,
-                    heading: None,
                     column: Some(item.column),
+                    ..Hint::default()
                 };
                 let (got, asked) =
                     self.book
@@ -244,21 +244,13 @@ impl Reader<'_> {
 
     /// Lines that stand further in the deeper they are. `above` are the lines
     /// that are still open.
-    pub fn outline_row(
-        &mut self,
-        work: &mut Work,
-        entry: &Entry,
-        above: &mut Vec<(u32, Option<Spot>)>,
-    ) {
-        while above.last().is_some_and(|(depth, _)| *depth >= entry.depth) {
-            above.pop();
-        }
-        let parent = match above.last() {
-            Some((_, Some(parent))) => Some(parent.clone()),
-            Some((_, None)) => {
+    pub fn outline_row(&mut self, work: &mut Work, entry: &Entry, above: &mut Vec<(u32, Above)>) {
+        let parent = match closest(entry, above) {
+            Some(Above::Is(parent)) => Some(parent.clone()),
+            Some(Above::Open | Above::Left) => {
                 // The line above it has a question or a mistake, and nothing
                 // can be made in nothing.
-                above.push((entry.depth, None));
+                above.push((entry.depth, Above::Open));
                 work.waits = true;
                 work.say.push("Waits for the line above it".into());
                 return;
@@ -266,7 +258,7 @@ impl Reader<'_> {
             None => self.within.clone(),
         };
         let Some(item) = work.items.first().cloned() else {
-            above.push((entry.depth, None));
+            above.push((entry.depth, Above::Open));
             work.stop(Code::NoName, "It names no place.");
             return;
         };
@@ -280,13 +272,16 @@ impl Reader<'_> {
             work.n,
             parent.as_ref(),
             &text,
-            Hint::default(),
+            Hint {
+                holds: entry.holds,
+                ..Hint::default()
+            },
         );
         for ask in &asked {
             work.asked(Some(item.cell), ask);
         }
         let spot = self.place_got(work, got);
-        above.push((entry.depth, spot.clone()));
+        above.push((entry.depth, spot.clone().map_or(Above::Open, Above::Is)));
         let Some(spot) = spot else { return };
         let of = match &spot {
             Spot::There(of) => Some(of.clone()),
@@ -451,6 +446,7 @@ impl Reader<'_> {
             kind: Some(PlaceKind::Rack),
             heading: self.columns.all[item.column as usize].heading.as_deref(),
             column: Some(item.column),
+            holds: None,
         };
         let (got, asked) = self.book.way(&mut self.asks, work.n, above, text, hint);
         for ask in &asked {
@@ -639,4 +635,33 @@ fn form_label(form: FrameForm) -> &'static str {
         .iter()
         .find(|(own, ..)| *own == form)
         .map_or("something else", |(_, _, label)| label)
+}
+/// What became of a line that others stand in.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Above {
+    Is(Spot),
+    /// It has a question or a mistake.
+    Open,
+    /// Somebody left it out, and what is in it with it: in the line before it
+    /// these would be in the wrong place.
+    Left,
+}
+
+/// The line that this one stands in, and those that end with it are closed.
+fn closest<'s>(entry: &Entry, above: &'s mut Vec<(u32, Above)>) -> Option<&'s Above> {
+    while above.pop_if(|(depth, _)| *depth >= entry.depth).is_some() {}
+    above.last().map(|(_, above)| above)
+}
+
+pub(super) fn leave(entry: &Entry, above: &mut Vec<(u32, Above)>) {
+    closest(entry, above);
+    above.push((entry.depth, Above::Left));
+}
+
+pub(super) fn is_left_with(entry: &Entry, above: &mut Vec<(u32, Above)>) -> bool {
+    let is_left = closest(entry, above) == Some(&Above::Left);
+    if is_left {
+        above.push((entry.depth, Above::Left));
+    }
+    is_left
 }

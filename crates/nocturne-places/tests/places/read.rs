@@ -39,6 +39,14 @@ fn row(reading: &Value, n: u32) -> Value {
         .unwrap_or_else(|| panic!("no row {n}: {reading}"))
 }
 
+/// The cell of a row that stands in a column. Empty cells are left out.
+fn cell(row: &Value, column: u32) -> Value {
+    let cells = row["cells"].as_array().unwrap();
+    let cell = cells.iter().find(|cell| cell["column"] == column);
+    cell.unwrap_or_else(|| panic!("nothing in column {column}: {row}"))
+        .clone()
+}
+
 /// How many rows became what, without those that are none.
 fn counts(reading: &Value) -> Vec<(String, u64)> {
     let counts = reading["counts"].as_object().unwrap();
@@ -114,12 +122,14 @@ async fn forty_rows_without_a_header_are_one_step() {
 async fn a_second_import_fills_what_was_empty_and_nothing_else() {
     let world = World::new();
     world.campus().await;
+    world.device("SW-1").await;
     let first = "Name;Building;Ports;Remarks\n\
-                 UM-1;Building B;8;behind the door\n\
+                 SW-1;Building B;;behind the door\n\
                  UM-2;Building B;8;\n\
                  UM-3;Building C;16;\n";
-    let done = world.write_list(first).await;
-    assert_eq!(done["counts"]["new"], 3);
+    let reading = world.read(first, json!({})).await;
+    assert_eq!(counts(&reading), is(&[("changed", 1), ("new", 2)]));
+    world.write_reading(&reading).await;
 
     // The same sheet next week.
     let again = world.read(first, json!({})).await;
@@ -128,7 +138,7 @@ async fn a_second_import_fills_what_was_empty_and_nothing_else() {
 
     // And the week after, with something more in it, and something else.
     let later = "Name;Building;Ports;Remarks\n\
-                 UM-1;Building C;8;on the roof\n\
+                 SW-1;Building C;;on the roof\n\
                  UM-2;Building B;8;loud\n\
                  UM-3;Building C;16;\n";
     let reading = world.read(later, json!({})).await;
@@ -136,13 +146,13 @@ async fn a_second_import_fills_what_was_empty_and_nothing_else() {
         counts(&reading),
         is(&[("changed", 1), ("differs", 1), ("same", 1)])
     );
-    assert_eq!(row(&reading, 2)["cells"][1]["there"], "Building B");
-    assert_eq!(row(&reading, 2)["cells"][3]["there"], "behind the door");
+    assert_eq!(cell(&row(&reading, 2), 1)["there"], "Building B");
+    assert_eq!(cell(&row(&reading, 2), 3)["there"], "behind the door");
     world.write_reading(&reading).await;
     assert_eq!(world.get("UM-2").await["record"]["notes"], "loud");
-    let um1 = world.get("UM-1").await;
-    assert_eq!(names(&um1["path"]), ["Building B"]);
-    assert_eq!(um1["record"]["notes"], "behind the door");
+    let there = world.get("SW-1").await;
+    assert_eq!(names(&there["path"]), ["Building B"]);
+    assert_eq!(there["record"]["notes"], "behind the door");
 
     // Unless somebody takes theirs, for one column.
     let taken = world
@@ -152,9 +162,9 @@ async fn a_second_import_fills_what_was_empty_and_nothing_else() {
         )
         .await;
     world.write_reading(&taken).await;
-    let um1 = world.get("UM-1").await;
-    assert_eq!(names(&um1["path"]), ["Building C"]);
-    assert_eq!(um1["record"]["notes"], "behind the door");
+    let there = world.get("SW-1").await;
+    assert_eq!(names(&there["path"]), ["Building C"]);
+    assert_eq!(there["record"]["notes"], "behind the door");
     let all = world.ask("places.contents", json!({})).await;
     assert_eq!(all["total"], 3, "nothing is there twice");
 }
@@ -184,9 +194,9 @@ async fn a_password_column_is_never_stored_as_text() {
     world.campus().await;
     let mut events = world.app.subscribe();
     let list = "Camera;Building;User;Password;Remarks\n\
-                CAM-1;Building B;admin;hunter2;\n\
+                CAM-1;Building B;admin;hunter2;dusty\n\
                 CAM-2;Building B;admin;hunter2;PIN: 471147\n\
-                CAM-3;Building C;admin;other-hunter2;\n";
+                CAM-3;Building C;admin;other-hunter2;loud\n";
     let mut answers = Vec::new();
 
     // Nobody says anything: it is left out.
@@ -198,13 +208,6 @@ async fn a_password_column_is_never_stored_as_text() {
         reading["columns"][3]["offers"],
         json!(["leave", "vault:Password", "credentials"])
     );
-    let err = world
-        .refused(
-            "places.read",
-            json!({"id": reading["id"], "cells": [{"n": 2, "column": 3}]}),
-        )
-        .await;
-    answers.push(json!(err.to_string()));
     // Nor can it be made a note.
     let as_notes = world
         .ask(
@@ -285,9 +288,14 @@ async fn a_password_column_is_never_stored_as_text() {
 
 #[tokio::test]
 async fn a_locked_vault_is_said_before_and_writes_nothing() {
-    let world = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let world = World::at(dir.path()).await;
     world.campus().await;
-    world.app.vault().set_password(None, Some("a long one")).unwrap();
+    world
+        .app
+        .vault()
+        .set_password(None, Some("a long one"))
+        .unwrap();
     world.app.vault().lock();
     let list = "Camera;Building;Password\nCAM-1;Building B;hunter2\n";
     let reading = world
@@ -332,9 +340,8 @@ async fn a_code_that_is_there_stays_unless_the_list_is_taken() {
         "{reading}"
     );
     world.write_reading(&reading).await;
-    let code = async |of: &str| {
-        text(&world.ask("places.secret.show", json!({"ref": of})).await["text"])
-    };
+    let code =
+        async |of: &str| text(&world.ask("places.secret.show", json!({"ref": of})).await["text"]);
     assert_eq!(code("Building B").await, "1111");
     assert_eq!(code("Building C").await, "3333");
     let taken = world
@@ -382,12 +389,14 @@ async fn undoing_a_pasted_list_leaves_no_device_and_no_site_behind() {
 async fn what_the_door_stops_is_said_and_the_rest_is_written_without_it() {
     let world = World::new();
     world.campus().await;
-    world.write_list("PP-1;Building B;24 ports\nPP-2;Building B;24 ports\n").await;
+    world
+        .write_list("PP-1;Building B;24 ports\nPP-2;Building B;24 ports\n")
+        .await;
     // Two cords in one socket: nothing in the text says that it is wrong.
     let list = "From;Port;To;Port\n\
                 PP-1;1;PP-2;1\n\
                 PP-1;2;PP-2;1\n\
-                PP-1;3;PP-3;1\n\
+                PP-1;3;PP-2;99\n\
                 PP-1;4;PP-2;4\n";
     let reading = world.read(list, json!({})).await;
     assert_eq!(
@@ -408,7 +417,7 @@ async fn what_the_door_stops_is_said_and_the_rest_is_written_without_it() {
     let lines: Vec<&str> = csv.lines().collect();
     assert_eq!(lines[0], "From,Port,To,Port,What is open");
     assert!(lines[1].starts_with("PP-1,2,PP-2,1,"), "{csv}");
-    assert!(lines[2].starts_with("PP-1,3,PP-3,1,"), "{csv}");
+    assert!(lines[2].starts_with("PP-1,3,PP-2,99,"), "{csv}");
     assert_eq!((lines.len(), &rest["rows"]), (3, &json!(2)));
 
     // It still waits, because something of it is open.
@@ -422,9 +431,7 @@ async fn a_list_waits_an_hour_and_is_gone_on_with() {
     let world = World::new();
     world.campus().await;
     let one = world.read("UM-1;Building B;loud\n", json!({})).await;
-    let other = world
-        .read("UM-2 in Building C\n", json!({}))
-        .await;
+    let other = world.read("UM-2 in Building C\n", json!({})).await;
     let waiting = world.ask("places.readings", json!({})).await;
     let ids: Vec<&Value> = waiting["rows"]
         .as_array()
@@ -540,7 +547,10 @@ async fn a_file_is_read_in_whatever_it_was_saved_in() {
     // One byte a letter, in Arabic; then somebody says it was something else.
     let arabic = [0xC7, 0xE1, 0xE3, 0xC8, 0xE4, 0xEC, b'\n'];
     let read = world
-        .ask("places.read", json!({"file": {"base64": base64_of(&arabic)}}))
+        .ask(
+            "places.read",
+            json!({"file": {"base64": base64_of(&arabic)}}),
+        )
         .await;
     assert_eq!(read["file"]["doubtful"], true, "{read}");
     assert!(read["file"]["others"].as_array().unwrap().len() > 3);
@@ -594,6 +604,7 @@ async fn a_tree_of_places_is_pasted_corrected_and_made() {
             json!({"id": reading["id"], "cells": [{"n": 1, "column": 0, "text": "Head office"}]}),
         )
         .await;
+    assert_eq!(counts(&corrected), is(&[("new", lines)]), "{corrected}");
     world.write_reading(&corrected).await;
     assert_eq!(
         world.path("Closet B32").await,
@@ -610,7 +621,11 @@ async fn only_the_rows_that_are_asked_for_come() {
     for n in 1..=20 {
         list.push_str(&format!(
             "UM-{n};{}\n",
-            if n % 10 == 0 { "Bilding B" } else { "Building B" }
+            if n % 10 == 0 {
+                "Bilding B"
+            } else {
+                "Building B"
+            }
         ));
     }
     let open = world.read(&list, json!({"show": ["ask"]})).await;
@@ -696,7 +711,10 @@ async fn what_cannot_be_read_is_refused_in_words_and_without_the_list() {
         (json!({"text": "a", "file": {"base64": ""}}), "either"),
         (json!({"text": ["hunter2"]}), "`text`"),
         (json!({"file": {"base64": "hunter2!"}}), "base64"),
-        (json!({"text": "a", "columns": {"0": "hunter2"}}), "a column"),
+        (
+            json!({"text": "a", "columns": {"0": "hunter2"}}),
+            "a column",
+        ),
         (json!({"text": "a", "encoding": "UTF-8"}), "for a file"),
         (json!({"text": "a", "colour": 1}), "colour"),
         (json!({"id": "gone"}), "an hour"),

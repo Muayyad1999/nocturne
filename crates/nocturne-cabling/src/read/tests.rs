@@ -349,6 +349,53 @@ fn a_column_and_a_new_place_are_what_somebody_says_they_are() {
 }
 
 #[test]
+fn what_stands_in_a_line_says_what_the_line_is() {
+    let list = "Head office\n  Main\n    Floor 1\n      Room 12\n  Annex\n    Closet 3\n";
+    let empty = Handful::new();
+    let reading = read_in(&empty, list, json!({})).unwrap();
+    let kinds: Vec<(&str, &str)> = reading
+        .will_make
+        .places
+        .iter()
+        .map(|new| (new.name.as_str(), new.kind.word()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("Head office", "site"),
+            ("Main", "building"),
+            ("Floor 1", "floor"),
+            ("Room 12", "room"),
+            ("Annex", "building"),
+            ("Closet 3", "closet"),
+        ],
+        "an office that holds buildings is no room"
+    );
+}
+
+#[test]
+fn a_line_left_out_takes_what_is_in_it_along() {
+    let list = "Building X\n  Floor 1\n  Floor 2\n    Closet 2A\n  Floor 3\n    Closet 3A\n";
+    let reading = read_in(&Handful::new(), list, json!({"leave": [3]})).unwrap();
+    assert_eq!(counts(&reading), is(&[("left", 2), ("new", 4)]));
+    let made: Vec<String> = reading
+        .will_make
+        .places
+        .iter()
+        .map(|new| format!("{} in {}", new.name, new.path))
+        .collect();
+    assert_eq!(
+        made,
+        [
+            "Building X in ",
+            "Floor 1 in Building X",
+            "Floor 3 in Building X",
+            "Closet 3A in Building X / Floor 3"
+        ]
+    );
+}
+
+#[test]
 fn a_taken_socket_is_shown_and_moved_only_when_that_is_wanted() {
     // Gi1/0/2 of the core goes to SW-A1 already.
     let text = "From;Port;To;Port\nSW-CORE;Gi1/0/2;SW-B2;3\n";

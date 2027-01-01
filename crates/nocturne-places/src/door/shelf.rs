@@ -149,7 +149,11 @@ impl Sheet {
                 .extend(row.held.iter().map(|held| (*n, held.clone())));
         }
         if all.items.len() > MAX_OPS {
-            return Err(super::too_many(all.items.len()));
+            return Err(AppError::invalid(format!(
+                "This list does {} things at once, and {MAX_OPS} is the most for one step. Cut \
+                 it in two.",
+                all.items.len()
+            )));
         }
         Ok(all)
     }

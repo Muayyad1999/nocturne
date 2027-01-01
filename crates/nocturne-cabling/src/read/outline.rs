@@ -1,6 +1,7 @@
 //! Lines that stand further from the edge the deeper they are.
 
 use crate::ident::{Names, RefKind, fold, split_path};
+use crate::model::PlaceKind;
 
 use super::grid::{Grid, Line, Separator, without_bullet};
 use super::layout::{Layout, is_a_place};
@@ -11,6 +12,28 @@ use super::lexicon::{kind_by_name, place_name, thing_kind};
 pub(super) struct Entry {
     pub depth: u32,
     pub text: String,
+    /// What it is by what stands in it: `Head office` with buildings in it is
+    /// a site, whatever its name sounds like.
+    pub holds: Option<PlaceKind>,
+}
+
+/// Says of every line what the lines right below it make of it.
+pub(super) fn by_what_is_in_it(entries: &mut [Entry]) {
+    // From the end, so that what is in a line is known before the line is.
+    let mut open: Vec<(u32, Option<PlaceKind>)> = Vec::new();
+    for entry in entries.iter_mut().rev() {
+        let mut holds = None;
+        while let Some((_, kind)) = open.pop_if(|(depth, _)| *depth > entry.depth) {
+            holds = match kind {
+                Some(PlaceKind::Building) => Some(PlaceKind::Site),
+                Some(PlaceKind::Floor) => holds.or(Some(PlaceKind::Building)),
+                _ => holds,
+            };
+        }
+        entry.holds = holds;
+        let kind = place_name(&entry.text).map(|name| name.kind).or(holds);
+        open.push((entry.depth, kind));
+    }
 }
 
 /// `2.1 Floor 1`: what its number says about where it belongs.
@@ -48,6 +71,7 @@ pub(super) fn entries<'g>(lines: impl Iterator<Item = &'g Line> + Clone) -> Vec<
             Entry {
                 depth,
                 text: text.trim_end_matches(':').trim_end().to_owned(),
+                holds: None,
             }
         })
         .collect()

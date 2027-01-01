@@ -339,7 +339,10 @@ fn find_header(grid: &Grid) -> Option<usize> {
             .filter(|(column, cell)| unlike_what_follows(lines, at, *column, cell))
             .count();
         let is_one = if filled.len() == 1 {
-            grid.columns == 1 && known == 1 && unlike == 1
+            // `Campus` with its buildings further in is the first of them, and
+            // no word over them.
+            let holds_the_next = lines[at + 1].indent > line.indent;
+            grid.columns == 1 && known == 1 && unlike == 1 && !holds_the_next
         } else {
             known >= 2 && known * 2 >= filled.len()
                 || known >= 1 && known + unlike >= 3
@@ -477,6 +480,10 @@ mod tests {
             "places are no headings"
         );
         assert_eq!(seen("Switch\nSW-1\nSW-2"), "header 1: Switch\n2 rows");
+        assert!(
+            !seen("Campus\n  Building 1\n  Building 2").contains("header"),
+            "what has others in it is no heading"
+        );
         assert_eq!(seen("SW-1\nSW-2"), "2 rows");
         assert_eq!(
             seen("Name;Xyzzy\nSW-1;4\nSW-2;5"),
