@@ -1,0 +1,100 @@
+[
+ {
+  "name": "P01 a master with a linked address is not refused",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "            && let Some(link) = self.rules.taken.address(self.world, own)\n",
+  "new": "            && let Some(link) = self.rules.taken.address(self.world, own).filter(|_| false)\n",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P02 a simulated device of no lab is real",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "World::from_lab_id(device.network().as_deref())",
+  "new": "World::from_lab_id(device.lab.as_ref().map(|lab| lab.lab_id.as_str()))",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P03 rows go by their time again",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "id: entry_id(step.number),",
+  "new": "id: entry_id(step.at as u64),",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P04 since stays on the old clock",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "since: before.since.min(seen.since),",
+  "new": "since: before.since,",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P05 the clock between two reads is not looked at",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "    if to.last < from.last {",
+  "new": "    if to.last < from.last && false {",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P06 rows are not counted",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "    link.moves += 1;",
+  "new": "    link.moves += 0;",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P07 a move is an edit of the link",
+  "file": "crates/nocturne-radio/src/links.rs",
+  "old": "            moves: 0,\n            state: LinkState::Observing,\n            held_by: Vec::new(),\n            updated_at: 0,",
+  "new": "            state: LinkState::Observing,\n            held_by: Vec::new(),\n            updated_at: 0,",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P08 a link is in a scope only with both ends",
+  "file": "crates/nocturne-radio/src/list.rs",
+  "old": "                .any(|device| self.holds(device))",
+  "new": "                .all(|device| self.holds(device))",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P09 a lab link goes when one of its devices does",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "link.ends.iter().all(|end| end.device(air).is_none())",
+  "new": "link.ends.iter().any(|end| end.device(air).is_none())",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P10 the monitor's undated word loses the time of the figures",
+  "file": "crates/nocturne-radio/src/coverage.rs",
+  "old": "at: theirs.at.or(own.at),",
+  "new": "at: theirs.at,",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P11 what the other end is told is dated by this end",
+  "file": "crates/nocturne-radio/src/ends.rs",
+  "old": "told().map(|signal| (signal, other.peers_at))",
+  "new": "told().map(|signal| (signal, self.peers_at))",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P12 a device that was asked and has none is not refused by name",
+  "file": "crates/nocturne-radio/src/edit.rs",
+  "old": "    if air.has_no_radio(&device.id) {",
+  "new": "    if air.has_no_radio(&device.id) && false {",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P13 a name given for a bare address is overwritten by the other end",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "if !theirs && let Some(name)",
+  "new": "if let Some(name)",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ },
+ {
+  "name": "P14 a skipped device of a change counts as worked on",
+  "file": "crates/nocturne-radio/src/calls.rs",
+  "old": "self.state != \"skipped\"\n            && self.started_at",
+  "new": "self.started_at",
+  "test": "cargo test -p nocturne-radio --no-fail-fast"
+ }
+]
