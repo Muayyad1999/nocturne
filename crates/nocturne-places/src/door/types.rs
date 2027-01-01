@@ -112,6 +112,12 @@ impl ApplyParams {
             (None, Some(reading)) => {
                 let sheet = shelf.get(who, &reading.id)?.sheet;
                 let all: Items = sheet.items(&reading)?;
+                if all.items.is_empty() && all.held.is_empty() {
+                    return Err(AppError::invalid(
+                        "Nothing of this list would be written: what it says is there already, \
+                         is left out, or waits for an answer",
+                    ));
+                }
                 held = all.held;
                 list = Some((sheet, reading));
                 (all.items, How::Import)

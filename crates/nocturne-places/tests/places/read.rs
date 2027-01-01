@@ -136,6 +136,10 @@ async fn a_second_import_fills_what_was_empty_and_nothing_else() {
     let again = world.read(first, json!({})).await;
     assert_eq!(counts(&again), is(&[("same", 3)]));
     assert!(again.get("hash").is_none(), "there is nothing to write");
+    let err = world
+        .refused("places.apply", json!({"reading": {"id": again["id"]}}))
+        .await;
+    assert!(err.message.contains("Nothing of this list"), "{err}");
 
     // And the week after, with something more in it, and something else.
     let later = "Name;Building;Ports;Remarks\n\
@@ -509,9 +513,12 @@ async fn the_same_list_written_at_the_same_moment_is_written_once() {
     let world = World::new();
     world.campus().await;
     let list = "UM-1;Building B\nUM-2;Annex\n";
-    let mut sent = Vec::new();
+    let mut readings = Vec::new();
     for _ in 0..6 {
-        let reading = world.read(list, json!({})).await;
+        readings.push(world.read(list, json!({})).await);
+    }
+    let mut sent = Vec::new();
+    for reading in readings {
         let app = world.app.clone();
         let write = json!({"reading": {"id": reading["id"]}, "hash": reading["hash"]});
         sent.push(tokio::spawn(
