@@ -41,6 +41,19 @@ places:
   config.guard.disarm:
     - '^(?:reload\s+cancel|no\s+reload(?:\s+after)?|undo\s+schedule\s+reboot|clear\s+system\s+reboot|commit)$'
 
+# What the writer of a type is told to do about a line that is none of them.
+instead:
+  cli.init: leave it out, or write what sets up only this session, such as `terminal length 0`
+  cli.exit: write what ends the session, such as `exit`, `quit` or `logout`
+  cli.enable.command: write what asks for more rights, such as `enable`, `super` or `sudo -i`
+  config.enter: write only what opens the configuration, such as `configure terminal` or `system-view`
+  config.exit: write only what leaves the configuration, such as `end` or `return`
+  config.commit: write only what puts the change in force, such as `commit` or `apply`
+  config.abort: write only what throws the change away, such as `rollback 0` or `abort`
+  config.save: write only what saves the running configuration, such as `write memory` or `save force`
+  config.guard.arm: 'write what undoes the change after `{minutes}` minutes, such as `reload in {minutes}` or `commit confirmed {minutes}`'
+  config.guard.disarm: write only what calls that off, such as `reload cancel` or `commit`
+
 # A pattern that calls one of these a read is a mistake, whatever it was meant
 # for: `^sh` is also the start of `shutdown`, and `^/.* print` of a command that
 # names the router "print". They are the lines of the built-in types' own

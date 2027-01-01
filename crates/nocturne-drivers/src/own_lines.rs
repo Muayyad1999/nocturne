@@ -18,12 +18,14 @@ use crate::profile::Profile;
 #[derive(Deserialize)]
 struct Written {
     places: IndexMap<String, Vec<String>>,
+    instead: IndexMap<String, String>,
     harmful: Vec<String>,
     compared: Vec<String>,
 }
 
 struct Lines {
     places: IndexMap<String, Vec<Regex>>,
+    instead: IndexMap<String, String>,
     harmful: Vec<String>,
     compared: Vec<String>,
 }
@@ -45,6 +47,7 @@ fn lines() -> &'static Lines {
                 .into_iter()
                 .map(|(place, patterns)| (place, patterns.iter().map(compile).collect()))
                 .collect(),
+            instead: written.instead,
             harmful: written.harmful,
             compared: written.compared,
         }
@@ -172,8 +175,9 @@ fn sent<'a>(
         };
         problems.push(format!(
             "{at}: `{command}` is sent {when} without anybody seeing it first. It is none of the \
-             commands this place is for, and {}",
-            verdict.reason
+             commands this place is for, and {}; {}",
+            verdict.reason,
+            lines().instead[place]
         ));
     }
 }
@@ -215,5 +219,34 @@ fn check_patterns(profile: &Profile, policy: &Policy, problems: &mut Vec<String>
             "policy.read_only: with these patterns {shown}{more} would be a read; write them so \
              that only commands which display something match"
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A person who writes what he is told to write must not be refused again.
+    #[test]
+    fn what_a_refused_line_is_told_to_be_instead_is_taken() {
+        let lines = lines();
+        assert!(lines.places.keys().eq(lines.instead.keys()));
+        for (place, instead) in &lines.instead {
+            let examples: Vec<&str> = instead
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .filter(|example| *example != "{minutes}")
+                .collect();
+            assert!(!examples.is_empty(), "{place}");
+            for example in examples {
+                assert!(
+                    lines.places[place]
+                        .iter()
+                        .any(|pattern| pattern.is_match(example)),
+                    "{place}: `{example}`"
+                );
+            }
+        }
     }
 }

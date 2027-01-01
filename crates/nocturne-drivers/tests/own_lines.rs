@@ -60,7 +60,7 @@ fn a_type_sends_nothing_by_itself_that_its_place_is_not_for() {
     refused(
         init,
         "['terminal length 0', 'write erase']",
-        &["cli.init[1]", "`write erase`"],
+        &["cli.init[1]", "`write erase`", "; leave it out"],
     );
     refused(init, "['no logging host 192.0.2.1']", &["cli.init[0]"]);
     refused(
