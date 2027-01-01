@@ -1093,7 +1093,8 @@ server, the own-network mark, `screen` on another kind and a kind change
 into or out of the screen family each refused naming its field, with
 nothing written; repeats and quiet hours outside their range refused, quiet
 days stored in order, and a `screen` that is given replacing what is
-stored whole; the screens an announced alert names, most specific first,
+stored whole, while an edit keeps everything it does not mention; the
+screens an announced alert names, most specific first,
 without a channel switched off or one whose floor is above the alert; none
 for a rule that names only a webhook, an alert raised for nobody, or a lab
 alert until `notify_for_lab` is on; only the screen channels on an alert's

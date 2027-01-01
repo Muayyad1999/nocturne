@@ -546,6 +546,35 @@ async fn a_screen_channel_needs_no_url_and_takes_no_address_password_or_kind_cha
 }
 
 #[tokio::test]
+async fn an_edit_of_a_screen_channel_keeps_what_it_does_not_mention() {
+    // Renaming the channel somebody switched off for the night must not have
+    // it ring again, nor ring for less or for more than it was set to.
+    let (harness, _clock) = harness().await;
+    let wall = screen_channel(
+        &harness,
+        "Wall",
+        json!({"enabled": false, "min_severity": "low",
+               "screen": {"repeat_every_s": 300, "speak": true}}),
+    )
+    .await;
+    let mut expected = channel(&harness, &wall).await;
+    assert_eq!(
+        (&expected["enabled"], &expected["min_severity"]),
+        (&json!(false), &json!("low"))
+    );
+    harness
+        .rpc(
+            "notify.channels.save",
+            json!({"id": wall, "name": "Wall, left", "kind": "screen"}),
+        )
+        .await;
+    let renamed = channel(&harness, &wall).await;
+    expected["name"] = json!("Wall, left");
+    expected["updated_at"] = renamed["updated_at"].clone();
+    assert_eq!(renamed, expected);
+}
+
+#[tokio::test]
 async fn repeats_and_quiet_hours_out_of_range_are_refused_naming_the_field() {
     let (harness, _clock) = harness().await;
     let save = |screen: Value| {
@@ -810,7 +839,9 @@ async fn an_alert_held_back_by_a_maintenance_window_gets_its_screens_when_the_wi
     harness.only_rule("builtin.device_down").await;
     window(&harness, Duration::ZERO, 60 * MINUTES).await;
     let by_the_pass = raise(&harness, "k-pass", "critical", json!({})).await;
-    let by_a_sighting = raise(&harness, "k-seen", "critical", json!({})).await;
+    // Below the built-in channel's floor for now. It gets worse meanwhile, and
+    // what counts is how bad it is when the notice goes out.
+    let by_a_sighting = raise(&harness, "k-seen", "medium", json!({})).await;
     let device = a_device_that_goes_down(&harness, &clock, "10.0.0.1").await;
     let the_rules = open_about(&harness, &device).await;
     for held in [&by_the_pass, &by_a_sighting, &the_rules] {
@@ -1393,15 +1424,25 @@ async fn deleting_a_device_ends_what_was_ringing_about_it_for_everybody_who_was_
     )
     .await;
     let elsewhere = raise(&harness, "k-elsewhere", "critical", json!({})).await;
+    // Another device, deleted in the same go.
+    let second = harness.device("SW2", "10.0.0.2", json!({})).await;
+    let the_seconds = raise(
+        &harness,
+        "k-second",
+        "critical",
+        json!({"device_id": second, "notify": [BUILTIN_SCREENS]}),
+    )
+    .await;
     assert_eq!(hears.events(3).await, ["firing"; 3]);
     start(&harness).await;
     let mut events = harness.app.subscribe();
 
     harness
-        .rpc("devices.delete", json!({"ids": [device]}))
+        .rpc("devices.delete", json!({"ids": [device, second]}))
         .await;
-    let ended = ends(&mut events, 3).await;
+    let ended = ends(&mut events, 4).await;
     for end in &ended {
+        assert_eq!(end["alert"]["resolved_at"], json!(harness.now()));
         assert_eq!(
             end["alert"]["detail"],
             "The device was deleted, so this is no longer being watched."
@@ -1417,6 +1458,7 @@ async fn deleting_a_device_ends_what_was_ringing_about_it_for_everybody_who_was_
     let told = (json!("resolved"), json!([BUILTIN_SCREENS]));
     assert_eq!(of(&the_rules), told);
     assert_eq!(of(&another_features), told);
+    assert_eq!(of(&the_seconds), told);
     assert_eq!(of(&nobodys), (Value::Null, json!([])));
     assert_eq!(
         hears.events(5).await,
@@ -1432,6 +1474,7 @@ async fn deleting_a_device_ends_what_was_ringing_about_it_for_everybody_who_was_
     // And then they are gone, with the device; what is about something else
     // rings on.
     nothing_on_record_about(&harness, &device).await;
+    nothing_on_record_about(&harness, &second).await;
     assert_eq!(get(&harness, &elsewhere).await["state"], "firing");
     assert_eq!(
         harness.rpc("alerts.summary", json!({})).await["on_screens"],
