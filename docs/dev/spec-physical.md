@@ -2303,7 +2303,12 @@ the trial that is said of a quarter of all things and was wrong once in 19,000
 with 5 % of the entries missing; without the last condition once in 1,400. It
 follows one written cable: a box written on that port gives `box` (or `one_of`)
 and the box's building. Until D2 it says neither `conflict` nor `recorder`, and
-of `seen` only when it was last seen: nobody keeps sightings yet.
+of `seen` only when it was last seen: nobody keeps sightings yet. A group of
+ports that does not name its members (`members` is not read from a Cisco
+switch's command line) is taken for the way to every switch that is heard on a
+port without addresses and without an IP address: it is never the one port that
+is left over, and alone it is "behind", with who may be there. Reading the
+members belongs to D2 (drivers) and makes that answer exact.
 
 **What can be shared out**, each piece merged by itself: D1: `read` with the
 paste page · D2: what is read (drivers, monitor), the rule with its memory

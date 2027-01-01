@@ -197,6 +197,12 @@ the way there step by step; the fields stand in
   way there, because that switch names itself on it, because an address of its
   own is learnt there, or because somebody wrote the cable. If one port is left it
   is that one. If several are, all are named and nothing is claimed.
+* **Several ports used as one** learn addresses under the name of the group, and
+  the neighbours are heard on its members. Where the device does not say which
+  ports these are (a Cisco switch by its command line, today), every switch that
+  is heard on a port without any address and without an IP of its own *may* be
+  behind the group: then the group is never taken for the socket of a camera,
+  its building is not claimed, and the answer names who may be there.
 * **Port and building only where everybody is accounted for**: alone on the
   port, or a reason for the others (`rules::explained`: a phone and its computer,
   an access point, one machine with virtual ones, a recorder, a use somebody
@@ -216,6 +222,9 @@ the way there step by step; the fields stand in
 
 Tables and the map's answers are kept in memory and dropped when something new
 is collected; what there is no time for within eight seconds is `not_looked`.
+
+An IP address is followed to its card and the card to its owner, so a camera's
+address answers with the camera, and one of a switch with the switch itself.
 
 `places.search {q, kinds?, in?, near?, limit?}` finds places, things, cables and
 people by every name they have or had, by address, MAC (a part of it is enough),
