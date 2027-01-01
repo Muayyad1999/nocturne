@@ -36,6 +36,8 @@ const stopped = (problems: Problem[], i = 0): RpcError =>
 
 /** What an Undo would lose for good, as it says when it is only looked at. */
 let losses: string[] = [];
+/** The codes of the record before and after the step, as the history has them. */
+let codes: [string[], string[]] = [[], ['Door code']];
 const isLook = (method: string, params: unknown) =>
   method === 'places.undo' && (params as { dry_run?: boolean }).dry_run === true;
 
@@ -43,6 +45,10 @@ const isLook = (method: string, params: unknown) =>
 function answers(...all: (unknown | RpcError)[]): void {
   backend.rpc.mockImplementation(async (method, params) => {
     if (isLook(method, params)) return { ...applied(undefined), title: 'x', kept: [], rest: [], for_good: losses };
+    if (method === 'places.history') {
+      const [before, after] = codes.map((names) => ({ secrets: names.map((name) => ({ name })) }));
+      return { rows: [], changes: [{ ref: 'place:b2a', name: 'Closet 2A', before, after, fields: ['secrets'] }] };
+    }
     const next = all.shift();
     if (next instanceof RpcError) throw next;
     return next;
@@ -50,7 +56,7 @@ function answers(...all: (unknown | RpcError)[]): void {
 }
 const sent = () =>
   backend.rpc.mock.calls
-    .filter(([method, params]) => !isLook(method, params))
+    .filter(([method, params]) => method !== 'places.history' && !isLook(method, params))
     .map(([method, params]) => [method, params as ApplyParams] as const);
 const toasts = () => useToasts.getState().toasts;
 const lastToast = () => toasts().at(-1);
@@ -61,6 +67,7 @@ const words = { title: 'SW-CORE to Building B' };
 
 beforeEach(() => {
   losses = [];
+  codes = [[], ['Door code']];
   backend.rpc.mockReset();
   useToasts.setState({ toasts: [], history: [], unread: 0 });
   steps.forget();
@@ -368,6 +375,15 @@ describe('taking back', () => {
     await settle();
     expect(sent()).toHaveLength(1);
     expect(dialog()).toBeNull();
+  });
+
+  it('does not ask about a code that the step itself had lost, and says that it stays gone', async () => {
+    losses = ['“Door code” of Closet 2A'];
+    codes = [['Door code'], []];
+    answers(applied(9, { title: 'x', kept: [], rest: [], for_good: losses } as object));
+    expect(await door.undo(7, 'Remove Closet 2A')).toBe(true);
+    expect(dialog()).toBeNull();
+    expect(lastToast()?.description).toBe('Remove Closet 2A. Gone for good: “Door code” of Closet 2A.');
   });
 
   it('asks the same of what is done again', async () => {

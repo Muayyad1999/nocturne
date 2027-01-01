@@ -146,9 +146,10 @@ something else is written), and either closes the form it came from unless more
 was typed in it; what somebody else changed meanwhile is shown with who and when;
 what removes something for good is asked about first, also when it goes only
 because of an answer that was given on the way. Undo asks one thing only: every
-Undo is looked at first (`dry_run`), and one that loses the text of a code or a
-password (`for_good`) is done when somebody says so (`door/takeBack.ts`), also in
-the middle of *Undo everything from here on*. Where only the answer of a write
+Undo is looked at first (`dry_run`), and one that takes along a code or a password
+which the step had written (`for_good`) is done when somebody says so
+(`door/takeBack.ts`), also in the middle of *Undo everything from here on*. What
+the step itself had lost is only said, in the message afterwards. Where only the answer of a write
 got lost the message says that nobody knows whether it was written, not "not
 saved".
 

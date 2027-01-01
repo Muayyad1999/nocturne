@@ -203,6 +203,35 @@ test.describe('the first evening', () => {
     expect(console.messages).toEqual([]);
   });
 
+  test('a row that had to stay goes into the building that was made with the others', async ({ page }) => {
+    await openApp(page, '/places/set', { backend });
+    await expect(page.getByRole('combobox', { name: /SW-01/ })).toBeFocused();
+    await page.keyboard.type('Building D');
+    await page.keyboard.press('Enter');
+    await page.getByRole('textbox', { name: 'Name of the switch' }).fill('ATTIC-B');
+    await page.getByRole('combobox', { name: 'Place of the switch' }).fill('Building D');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('SW-0X 5');
+    await page.keyboard.press('Enter');
+    const row = page.getByRole('row', { name: /ATTIC-B/ });
+    await expect(row).toContainText('No thing is called “SW-0X”');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(toast(page, /SW-01/)).toBeVisible();
+    await expect(row).not.toContainText('already');
+
+    await row.getByRole('button', { name: 'Edit ATTIC-B' }).click();
+    await page.getByRole('combobox', { name: 'Hangs on' }).fill('SW-02 5');
+    await page.keyboard.press('Enter');
+    await expect(row).toContainText('on SW-02 5');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(toast(page, /ATTIC-B/)).toBeVisible();
+    const inD = (await contents(rpc)).filter((thing) => thing.place?.name === 'Building D').map((thing) => thing.name);
+    expect(inD.sort()).toEqual(['ATTIC-B', 'SW-01']);
+    const { places } = await rpc<{ places: { name: string }[] }>('places.list');
+    expect(places.filter((place) => place.name === 'Building D')).toHaveLength(1);
+    expect(console.messages).toEqual([]);
+  });
+
   test('a switch nobody can read hangs on another one of the same page, and takes the cable of an old one', async ({ page }) => {
     await openApp(page, '/places/set', { backend });
     const line = page.getByRole('form', { name: 'A switch nobody can read' });
@@ -415,6 +444,24 @@ test.describe('a campus', () => {
     await page.getByRole('button', { name: 'Undo' }).first().click();
     await expect(toast(page, 'Taken back')).toBeVisible();
     expect((await contents(rpc)).find((row) => row.name === 'SW-01')?.place?.name).toBe('Closet 2A');
+    expect(console.messages).toEqual([]);
+  });
+
+  test('Undo of a step that wrote a code says that it goes for good, and does nothing until somebody agrees', async ({ page }) => {
+    await openApp(page, '/places/history', { backend });
+    const names = async () =>
+      (await rpc<{ rows: { name: string; of?: unknown }[] }>('places.secret.names', { ref: campus.places.b2a })).rows.filter((one) => !one.of);
+    const step = page.getByRole('listitem').filter({ hasText: 'Door code' }).first();
+    await step.getByRole('button', { name: 'Undo' }).click();
+    await expect(dialog(page)).toContainText('This goes for good');
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    expect(await names()).toHaveLength(1);
+
+    await step.getByRole('button', { name: 'Undo' }).click();
+    await dialog(page).getByRole('button', { name: 'Take it back' }).click();
+    await expect(toast(page, 'Taken back')).toBeVisible();
+    expect(await names()).toEqual([]);
     expect(console.messages).toEqual([]);
   });
 
