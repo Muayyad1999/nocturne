@@ -923,6 +923,101 @@ async fn a_first_reading_that_the_end_of_the_program_cut_off_is_done_at_the_next
     .await;
 }
 
+/// Every login of a stopped lab starts it: a reading that went on would bring
+/// the lab back under the person who stopped it.
+#[tokio::test]
+async fn a_lab_that_is_stopped_while_its_devices_are_first_read_stays_stopped() {
+    let app = builder_with_backups().build();
+    fast_ticks(&app).await;
+    let lab = app
+        .rpc(
+            "labs.create",
+            json!({"example": "demo", "first_read": true}),
+        )
+        .await
+        .unwrap();
+    let id = json!({"id": lab["id"]});
+    app.rpc("labs.start", id.clone()).await.unwrap();
+    until_rpc(
+        &app,
+        Duration::from_secs(60),
+        "the first device to be read",
+        "jobs.list",
+        json!({"kind": "labs.first_read"}),
+        |jobs| jobs[0]["done"].as_u64() >= Some(1),
+    )
+    .await;
+    app.rpc("labs.stop", id.clone()).await.unwrap();
+    stays_stopped(&app, &lab["id"], "labs.first_read").await;
+
+    // It was not finished, and somebody who starts the lab wants it read.
+    app.rpc("labs.start", id).await.unwrap();
+    until_rpc(
+        &app,
+        Duration::from_secs(90),
+        "the first reading",
+        "jobs.list",
+        json!({"kind": "labs.first_read"}),
+        |jobs| {
+            jobs.as_array()
+                .is_some_and(|jobs| jobs.len() == 2 && jobs[0]["state"] == "succeeded")
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_twin_that_is_stopped_while_its_copies_are_read_stays_stopped() {
+    let app = builder_with_backups().build();
+    fast_ticks(&app).await;
+    let (south, north) = real_switches(&app, PASSWORD).await;
+    app.rpc(
+        "labs.twin",
+        json!({"device_ids": [south, north], "name": "Rehearsal"}),
+    )
+    .await
+    .unwrap();
+    until_rpc(
+        &app,
+        Duration::from_secs(90),
+        "the job to log in to the copies",
+        "jobs.list",
+        json!({"kind": "labs.twin"}),
+        |jobs| jobs[0]["done"].as_u64() >= Some(4),
+    )
+    .await;
+    let labs = app.rpc("labs.list", Value::Null).await.unwrap();
+    let lab = labs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|lab| lab["name"] == "Rehearsal")
+        .expect("the lab is in the list");
+    app.rpc("labs.stop", json!({"id": lab["id"]}))
+        .await
+        .unwrap();
+    stays_stopped(&app, &lab["id"], "labs.twin").await;
+}
+
+/// The job of this kind ends without an answer, and the lab it was reading is
+/// not started again by it.
+async fn stays_stopped(app: &App, lab: &Value, kind: &str) {
+    let jobs = until_rpc(
+        app,
+        Duration::from_secs(60),
+        "the job to end",
+        "jobs.list",
+        json!({ "kind": kind }),
+        |jobs| jobs[0]["state"] != "running",
+    )
+    .await;
+    assert_eq!(jobs[0]["state"], "cancelled", "{}", jobs[0]);
+    // A login that was under way would have had its time by then.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let view = app.rpc("labs.get", json!({ "id": lab })).await.unwrap();
+    assert_eq!(view["running"], false);
+}
+
 /// What `labs.twin.preview` says of these devices: copy, whether it signs in.
 async fn foretold(app: &App, device_ids: &[&str]) -> Vec<(String, String, bool)> {
     let answer = app

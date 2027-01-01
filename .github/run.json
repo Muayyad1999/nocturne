@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-lab --test copies stays_stopped"], "tests": [], "keep": []}
