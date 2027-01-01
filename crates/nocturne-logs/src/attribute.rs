@@ -492,6 +492,22 @@ mod tests {
     }
 
     #[test]
+    fn of_two_names_a_router_would_write_alike_neither_is_taken() {
+        let mut index = Index::default();
+        let named = |names: &[&str]| DeviceInfo {
+            names: names.iter().map(|name| name.to_string()).collect(),
+            ..DeviceInfo::default()
+        };
+        index
+            .devices
+            .insert("r1".into(), named(&["مر 1", "خط 1", "مرحبا 1"]));
+        let written = |text: &str| index.interface_written("r1", text);
+        assert_eq!(written("???? 1"), None, "`مر 1` or `خط 1`");
+        assert_eq!(written("?????????? 1").as_deref(), Some("مرحبا 1"));
+        assert_eq!(written("D985D8B1 1").as_deref(), Some("مر 1"));
+    }
+
+    #[test]
     fn an_address_with_a_mask_is_still_an_address() {
         assert_eq!(
             host_of("10.0.0.1/24"),
