@@ -228,7 +228,7 @@ pub fn vlan(id: u64, name: &str) -> Vlan {
         id: Some(id),
         name: name.to_string(),
         status: "active".into(),
-        interfaces: Vec::new(),
+        ..Vlan::default()
     }
 }
 

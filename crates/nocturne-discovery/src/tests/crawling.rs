@@ -2369,6 +2369,46 @@ async fn a_next_hop_is_met_only_when_routes_are_asked_for_and_not_named_after_wh
 }
 
 #[tokio::test]
+async fn the_next_hop_of_a_route_that_is_switched_off_is_nobody_to_look_for() {
+    let (lab, _probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
+    neighbours(&fake, &[]);
+    fake.with(|state| {
+        state.outputs.insert(
+            "show ip route".to_string(),
+            " 0 X  dst-address=10.20.0.0/16 gateway=10.0.0.9 \n\n 1  S dst-address=10.30.0.0/16 gateway=10.0.0.8 \n"
+                .to_string(),
+        );
+    });
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+    // A device type whose listing says such a thing.
+    lab.app
+        .rpc(
+            "profiles.save",
+            json!({"yaml": "id: says_off\nname: Says what is off\nextends: cisco_ios\nmaturity: experimental\ncollect:\n  routes:\n    - command: show ip route\n      parser: kv\n      map: {prefix: dst_address, next_hop: gateway, disabled: \"'X' in flags\", active: \"'A' in flags\"}\n"}),
+        )
+        .await
+        .unwrap();
+    lab.app
+        .rpc("devices.update", json!({"id": sw1, "profile": "says_off"}))
+        .await
+        .unwrap();
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [sw1], "depth": 1, "use_arp": false, "use_routes": true}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let met: Vec<&str> = hosts
+        .iter()
+        .map(|host| host["address"].as_str().unwrap())
+        .collect();
+    assert_eq!(met, ["10.0.0.8"], "the one that stands by is there");
+}
+
+#[tokio::test]
 async fn a_switch_with_more_arp_entries_than_a_crawl_follows_is_reported_as_one() {
     let (lab, _probes) = support::lab(&[]).await;
     let fake = FakeDevice::new("SW1");

@@ -103,6 +103,18 @@ impl LinkKind {
         }
     }
 
+    /// The protocols a collected row names: a neighbour can be heard by several
+    /// at once (`cdp,lldp,mndp`, as RouterOS says it).
+    pub fn from_protocols(protocols: &str) -> Vec<LinkKind> {
+        let mut kinds: Vec<LinkKind> = protocols
+            .split(',')
+            .filter_map(LinkKind::from_protocol)
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds
+    }
+
     /// The neighbour protocol a collected row names, if it is one.
     pub fn from_protocol(protocol: &str) -> Option<LinkKind> {
         match protocol.trim().to_ascii_lowercase().as_str() {
@@ -570,5 +582,12 @@ mod tests {
         assert_eq!(LinkKind::from_protocol("cdp"), Some(LinkKind::Cdp));
         assert_eq!(LinkKind::from_protocol("mndp"), Some(LinkKind::Mndp));
         assert_eq!(LinkKind::from_protocol("foaf"), None);
+        // As RouterOS 7.16.2 prints `discovered-by` (CHR, 1 January 2027), and
+        // what is said of a neighbour where RouterOS 6 says nothing.
+        assert_eq!(
+            LinkKind::from_protocols("cdp,lldp,mndp"),
+            [LinkKind::Lldp, LinkKind::Cdp, LinkKind::Mndp]
+        );
+        assert_eq!(LinkKind::from_protocols(""), []);
     }
 }

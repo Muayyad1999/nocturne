@@ -92,7 +92,6 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
             continue;
         };
         for neighbor in &aged.rows {
-            let protocol = LinkKind::from_protocol(&neighbor.protocol).unwrap_or(LinkKind::Unknown);
             let from_if = canonical(&neighbor.local_interface);
             let to_if = canonical(&neighbor.remote_interface);
             let (to, remote_name) = match collected
@@ -163,11 +162,7 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
                     from_if,
                     to,
                     to_if,
-                    protocols: if protocol == LinkKind::Unknown {
-                        Vec::new()
-                    } else {
-                        vec![protocol]
-                    },
+                    protocols: LinkKind::from_protocols(&neighbor.protocol),
                     at: aged.at,
                 },
             );

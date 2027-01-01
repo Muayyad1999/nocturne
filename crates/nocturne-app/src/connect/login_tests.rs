@@ -26,11 +26,24 @@ const WITH_OPTIONS: &str = "admin+ct511w4098h";
 #[derive(Clone, Default)]
 struct Router {
     signed_in: Arc<Mutex<Vec<String>>>,
+    /// A router recorded whole: the directory of its captures, which answers
+    /// every command it has a file for, and its prompt.
+    whole: Option<(&'static str, &'static str)>,
 }
 
 impl Router {
-    fn answer(command: &str) -> &'static str {
-        match command {
+    /// What it prints for a command, as it came from the router.
+    fn answer(&self, command: &str) -> Vec<u8> {
+        if let Some((captures, _)) = self.whole {
+            let file = format!("{}.txt", nocturne_drivers::collect::command_slug(command));
+            let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../nocturne-drivers/tests/profiles/mikrotik_routeros/captures")
+                .join(captures);
+            if let Ok(recorded) = std::fs::read(directory.join(file)) {
+                return recorded;
+            }
+        }
+        let text = match command {
             "/system resource print" => include_str!(
                 "../../../nocturne-drivers/tests/profiles/mikrotik_routeros/captures/chr-x86-v7/system_resource_print.txt"
             ),
@@ -38,7 +51,13 @@ impl Router {
                 "../../../nocturne-drivers/tests/profiles/mikrotik_routeros/captures/chr-x86-v7/system_identity_print.txt"
             ),
             _ => "bad command name (line 1 column 1)",
-        }
+        };
+        text.into()
+    }
+
+    fn prompt(&self) -> &'static str {
+        self.whole
+            .map_or("[admin@core-rtr] > ", |(_, prompt)| prompt)
     }
 
     /// The names of everyone who got a shell, in order.
@@ -79,10 +98,12 @@ impl SessionHandler for Router {
             ..ConnectionInfo::default()
         };
         let (connection, mut backend) = Connection::pair(info, 64);
+        let router = self.clone();
         tokio::spawn(async move {
-            let say = |text: String| backend.output.send(Output::Data(text.into_bytes().into()));
-            let prompt = "[admin@core-rtr] > ";
-            let _ = say(format!("\r\n  MikroTik RouterOS 7.15.1\r\n\r\n{prompt}")).await;
+            let say = |text: Vec<u8>| backend.output.send(Output::Data(text.into()));
+            let prompt = router.prompt();
+            let _ =
+                say(format!("\r\n  MikroTik RouterOS 7.15.1\r\n\r\n{prompt}").into_bytes()).await;
             let mut line = String::new();
             while let Some(input) = backend.input.recv().await {
                 let bytes = match input {
@@ -102,11 +123,14 @@ impl SessionHandler for Router {
                         let _ = backend.output.send(Output::Closed { reason: None }).await;
                         return;
                     }
-                    let answer = Router::answer(command.trim())
-                        .lines()
-                        .collect::<Vec<_>>()
-                        .join("\r\n");
-                    let _ = say(format!("{command}\r\n{answer}\r\n\r\n{prompt}")).await;
+                    let answer = router.answer(command.trim());
+                    let mut text = format!("{command}\r\n").into_bytes();
+                    for line in answer.split(|byte| *byte == b'\n') {
+                        text.extend_from_slice(line.strip_suffix(b"\r").unwrap_or(line));
+                        text.extend_from_slice(b"\r\n");
+                    }
+                    text.extend_from_slice(format!("\r\n{prompt}").as_bytes());
+                    let _ = say(text).await;
                 }
             }
         });
@@ -386,4 +410,97 @@ async fn a_jump_host_is_signed_in_to_with_the_plain_name() {
         "{}",
         err.message
     );
+}
+
+/// Two routers recorded whole (CHR, 1 January 2027), read over SSH the way a
+/// person has it done: what they listed is what is stored, with the letters
+/// of its names, and a list one of them does not have is no failure.
+#[tokio::test]
+async fn a_real_router_is_read_whole_over_ssh() {
+    for (captures, prompt, leases) in [
+        (
+            "chr-7.16.2",
+            "[admin@Kuliyya-\\D9\\83\\D9\\84\\D9\\8A\\D8\\A9] > ",
+            14,
+        ),
+        (
+            "chr-6.49.17",
+            "[admin@Kuliyya-\\D9\\83\\D9\\84\\D9\\8A\\D8\\A9] > ",
+            13,
+        ),
+    ] {
+        let router = Router {
+            whole: Some((captures, prompt)),
+            ..Router::default()
+        };
+        let server = router.serve(&[WITH_OPTIONS]).await;
+        let (app, credential) = app_as("admin").await;
+        let id = device(&app, &credential, &server, json!({})).await;
+
+        let test = app.rpc("devices.test", json!({"id": id})).await.unwrap();
+        assert_eq!(
+            (&test["ok"], &test["hostname"]),
+            (&json!(true), &json!("Kuliyya-\u{643}\u{644}\u{64a}\u{629}")),
+            "{test}"
+        );
+
+        let kinds = [
+            "routes",
+            "leases",
+            "address_pools",
+            "interfaces",
+            "inventory",
+        ];
+        let started = app
+            .rpc("collect.run", json!({"id": id, "kinds": kinds}))
+            .await
+            .unwrap();
+        let job = jobs::wait(&app, started["job_id"].as_str().unwrap())
+            .await
+            .unwrap();
+        let outcome = job.result.unwrap()["devices"][0].clone();
+        // A virtual machine has no board to list. Everything else it has.
+        let problems = outcome["problems"].as_array().unwrap();
+        assert_eq!(problems.len(), 1, "{captures}: {outcome}");
+        assert_eq!(
+            (&problems[0]["kind"], &problems[0]["code"]),
+            (&json!("inventory"), &json!("unsupported"))
+        );
+
+        let rows = async |kind: &str| {
+            let found = app
+                .rpc("collect.get", json!({"id": id, "kind": kind}))
+                .await
+                .unwrap();
+            found["rows"].as_array().unwrap().clone()
+        };
+        let found = rows("leases").await;
+        assert_eq!(found.len(), leases, "{captures}");
+        assert!(
+            found
+                .iter()
+                .any(|lease| lease["name"] == "\u{637}\u{627}\u{644}\u{628}-2"
+                    && lease["state"] == "active"
+                    && lease["interface"] == "ether1"),
+            "{captures}: {found:?}"
+        );
+        assert_eq!(rows("address_pools").await.len(), 3, "{captures}");
+        // A name the console cut inside a letter reaches the store whole.
+        let found = rows("interfaces").await;
+        let letters = found
+            .iter()
+            .find(|interface| interface["name"] == "d-letters")
+            .unwrap_or_else(|| panic!("d-letters in {captures}"));
+        assert_eq!(letters["description"], "\u{637}".repeat(700), "{captures}");
+        let found = rows("routes").await;
+        let off = found
+            .iter()
+            .find(|route| route["prefix"] == "172.19.0.0/16")
+            .unwrap_or_else(|| panic!("the route that is off, in {captures}"));
+        assert_eq!(
+            (&off["disabled"], &off["active"], &off["next_hop"]),
+            (&json!(true), &json!(false), &json!("10.40.0.98")),
+            "{captures}"
+        );
+    }
 }

@@ -154,7 +154,8 @@ Layer 2
   other (list the VLANs).
 * `vlan_without_ports` / `vlan_not_on_trunk` — a VLAN with access ports on
   a switch whose uplink trunks do not carry it (hosts black-holed).
-* `unused_vlan` (info), `vlan_name_inconsistent` — the same VLAN id named
+* `unused_vlan` (info) — in no port, on no trunk, without an interface, and
+  with nothing listed in it; `vlan_name_inconsistent` — the same VLAN id named
   differently across switches.
 * `mac_flapping` — the same MAC learned on different ports between
   collections on the same switch (possible loop).
@@ -165,7 +166,8 @@ Layer 3
   MACs across ARP tables.
 * `subnet_mask_mismatch` — interfaces in the same L2 segment (link) with
   overlapping but different prefixes.
-* `no_default_route` — a routed device with no default route (info on core).
+* `no_default_route` — a routed device with no default route (info on core). A
+  default that is switched off or stands by is none, and is shown as evidence.
 * `overlapping_subnets` on one device.
 
 Configuration (from the latest stored running-config)

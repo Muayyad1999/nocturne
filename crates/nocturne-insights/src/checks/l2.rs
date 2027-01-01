@@ -465,7 +465,11 @@ pub fn unused_vlan(world: &World, _settings: &Settings, report: &mut CheckReport
                 .iter()
                 .any(|port| norm::access_vlan(data, port) == Some(id));
             let has_svi = data.interface(&format!("Vlan{id}")).is_some();
-            if used_by_port || has_svi {
+            // What the listing itself puts in it, on a platform whose VLANs are
+            // not known by the words of a switch (RouterOS: the ports of a
+            // bridge, tagged or not, and the interface that carries the tag).
+            let has_members = !vlan.interfaces.is_empty();
+            if used_by_port || has_svi || has_members {
                 continue;
             }
             report.found(

@@ -4596,6 +4596,60 @@ collect:
     /// Written by hand from the forms Cisco documents for IOS and IOS XE, and
     /// the one a lab router prints. No real device was asked.
     #[tokio::test]
+    async fn a_port_that_admits_only_tagged_frames_is_in_no_vlan_without_a_tag() {
+        // The listings of the whole router beside the profile (7.16.2), with
+        // the one word changed that the router prints for such a port.
+        let (registry, _) = Registry::builtin();
+        let platform = registry.get("mikrotik_routeros").unwrap();
+        let collector = Collector::new(registry.expressions());
+        macro_rules! listed {
+            ($file:literal) => {
+                include_str!(concat!(
+                    "../tests/profiles/mikrotik_routeros/captures/chr-7.16.2/",
+                    $file
+                ))
+            };
+        }
+        let ports = listed!("interface_bridge_port_print_detail.txt");
+        let tagged_only = ports.replace(
+            "pvid=30 frame-types=admit-all",
+            "pvid=30 frame-types=admit-only-vlan-tagged",
+        );
+        assert_ne!(ports, tagged_only);
+        for (ports, untagged) in [(ports, true), (tagged_only.as_str(), false)] {
+            let mut device = Recorded::new()
+                .with(
+                    "/interface vlan print detail",
+                    listed!("interface_vlan_print_detail.txt"),
+                )
+                .with(
+                    "/interface bridge print detail",
+                    "0 R name=\"br-campus\" vlan-filtering=yes \n",
+                )
+                .with(
+                    "/interface bridge vlan print detail",
+                    listed!("interface_bridge_vlan_print_detail.txt"),
+                )
+                .with("/interface bridge port print detail", ports);
+            let snapshot = collector
+                .collect(&mut device, &platform, &[Kind::Vlans])
+                .await;
+            assert_eq!(snapshot.problems, vec![]);
+            let vlans = snapshot.vlans.unwrap();
+            let students = vlans.iter().find(|vlan| vlan.id == Some(30)).unwrap();
+            let has = |ports: &[String]| ports.iter().any(|port| port == "access-b2");
+            assert_eq!(
+                (
+                    has(&students.interfaces),
+                    has(students.untagged.as_deref().unwrap_or_default())
+                ),
+                (untagged, untagged),
+                "{students:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn the_bindings_of_ios_are_read_in_each_of_their_forms() {
         let (registry, _) = Registry::builtin();
         let platform = registry.get("cisco_ios").unwrap();

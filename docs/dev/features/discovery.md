@@ -154,7 +154,8 @@ showed none of the tables asked for was not read, though a login worked.
   one was.
 * **Crawl**: for each seed device, `collect::run` neighbours, its ARP cache
   (`use_arp`, on unless switched off; the first 256 entries) and on request
-  its routes' next hops (`use_routes`; the first 128); the job log says when a
+  its routes' next hops (`use_routes`; the first 128, and not those of a route
+  that is switched off); the job log says when a
   table was longer. The addresses of the device's own interfaces are read with
   them when nothing has read them yet: its ARP cache lists them beside the
   hosts, and its neighbours name the one that faces them, and none of them is

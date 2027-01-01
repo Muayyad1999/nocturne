@@ -423,6 +423,22 @@ fn unused_vlan_table() {
         .is_empty()
     );
 
+    // Look-alike 3: RouterOS. No port is called a trunk or an access port, and
+    // the table of the bridge says what is in the VLAN.
+    let member = |id: u64, interfaces: &[&str]| nocturne_drivers::model::Vlan {
+        interfaces: interfaces.iter().map(|name| name.to_string()).collect(),
+        ..vlan(id, "")
+    };
+    let bridge = run(
+        "unused_vlan",
+        &world(vec![
+            device("a", "RT1")
+                .interfaces(vec![iface("ether2")])
+                .vlans(vec![member(30, &["ether2"]), member(40, &[])]),
+        ]),
+    );
+    assert_eq!(subjects(&bridge), ["a:VLAN 40"]);
+
     // Not enough data: a trunk that allows everything could be carrying it.
     let unrestricted = run(
         "unused_vlan",

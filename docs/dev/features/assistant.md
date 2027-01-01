@@ -223,7 +223,7 @@ offered.
 |---|---|---|
 | `list_devices`, `get_device` | inventory, status, facts, health | `devices.list/get`, `monitor.device` |
 | `run_commands` | read-only commands on one or several devices | `devices.exec` (the platform policy decides; a refused command comes back as a refusal the model can read, which points at `propose_change`; a radio survey configures nothing, so its refusal says only what it does and where it is run from) |
-| `collect_data` / `get_collected` | structured facts/interfaces/neighbours/vlans/mac/arp/routes | `collect.run`, `collect.get` |
+| `collect_data` / `get_collected` | structured facts/interfaces/neighbours/vlans/mac/arp/routes/leases/address_pools; a route says whether it is in use, and a lease how it stands | `collect.run`, `collect.get` |
 | `get_config`, `search_configs`, `diff_config`, `backup_config` | stored configurations (`section` filter to keep it small) | `config.latest/search/diff/backup` |
 | `compliance_results` | failing rules | `compliance.results` |
 | `list_alerts`, `get_metrics`, `interface_status` | monitoring (metrics as min/avg/max/last + ≤ 60 points) | `alerts.list`, `metrics.query`, `monitor.interfaces` |

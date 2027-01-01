@@ -314,7 +314,8 @@ collect:
       when: &port_of_a_filtering_bridge "'X' not in flags and bridges[bridge].vlan_filtering == 'yes'"
       map:
         name: interface
-        vlan: pvid
+        # A port that admits only tagged frames has no VLAN for the others.
+        vlan: pvid if frame_types != 'admit-only-vlan-tagged' else none
         mode: >-
           'access' if frame_types == 'admit-only-untagged-and-priority-tagged'
           else ('trunk' if frame_types == 'admit-only-vlan-tagged' else none)
@@ -377,11 +378,14 @@ collect:
         untagged: (untagged ~ ',' ~ current_untagged) | parts | unique
       merge_on: id, parent
       or_add: true
-    # A port is in the VLAN of its `pvid` without being listed above.
+    # A port is in the VLAN of its `pvid` without being listed above, unless it
+    # admits only frames with a tag.
     - command: /interface bridge port print detail
       parser: kv
       with: *bridges
-      when: *port_of_a_filtering_bridge
+      when: >-
+        'X' not in flags and bridges[bridge].vlan_filtering == 'yes'
+        and frame_types != 'admit-only-vlan-tagged'
       map:
         id: pvid
         parent: bridge

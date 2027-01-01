@@ -91,6 +91,8 @@ collect::latest(app, device_id, Kind) -> AppResult<Option<Stored{device_id, kind
 collect::unverified(app, device_id, Kind) -> AppResult<bool>       // the same, of the device's profile, for a device with nothing stored yet
 collect::previous(app, device_id, Kind)                            // the generation before `latest` — for "what changed since last time"
 collect::latest_all(app, Kind) -> AppResult<Vec<Stored>>;  stored.typed::<T>() -> Vec<T>            // T = nocturne_drivers::model::{Interface, Neighbor, …}
+// a route: ask `route.in_use()` before reasoning about where traffic goes, and `route.action` before following its next hop
+// an interface: `addresses_off` are configured and answer nothing; they are in neither `ipv4` nor `ipv6`, and not free either
 collect::store(app, device_id, Kind, rows, source) / store_many(..) // for feeders other than the CLI (SNMP, the lab); tests use it to hand-build data
 RPC: collect.get {id, kind, previous?} -> Stored | null / collect.status {id} -> [{kind, collected_at, source, rows, unverified?: true}] / collect.run {device_ids, kinds?} -> {job_id};  event collect.updated {device_id, kinds, at, source}
 
