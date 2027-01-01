@@ -323,6 +323,12 @@ test reads the schema back to keep it that way. TypeScript:
    quarter or year. A change of price or a gap ends the run and the next
    begins after it, so a plan repriced on the 11th and given more megabits
    on the 16th is one part at the old price and one run at the new.
+
+   A month that is billed on **several** bills is not rounded across them:
+   each is worked out from its own days, so that whoever holds one can check
+   it without the others. Together they can differ from the price by half a
+   minor unit for each bill — at most one dinar for a month in two parts —
+   and a month on one bill never does.
 4. **Voiding an invoice that has a recorded payment or an issued credit note
    against it is refused**, and so is reissuing it, which begins with the
    void. With a payment, the void would hide money that really came in. With
@@ -478,9 +484,12 @@ test reads the schema back to keep it that way. TypeScript:
     names the bill they are on; a period in which every day is on a bill is
     refused. So a bill for 1 to 25 December leaves 26 to 31 for the month's
     run, and nobody pays for a day twice whichever of the two was made
-    first. A bill for one plan alone (`for_subscription`) and one for no
-    period (`charge`) stand in the way of no period: only the days they
-    charge are taken.
+    first. A refusal because of a bill says what that bill does not cover: a
+    plan that was sold after it was made, with its days (`unbilled`), and one
+    that is sold by the quarter or the year, with the period of its own that
+    is on no bill (`skipped`). A bill for one plan alone
+    (`for_subscription`) and one for no period (`charge`) stand in the way
+    of no period: only the days they charge are taken.
 
     Both periods are compared **as days of the calendar each was written
     in** (decision 13): October billed under one offset is still October
@@ -531,10 +540,14 @@ test reads the schema back to keep it that way. TypeScript:
     `skipped` says why in a word as well (`code`: `suspended`, `open_plan`,
     `billed`, `own_period`, `currency`, `nothing`, or `refused` for anything
     else), so that a screen can put what somebody has to decide before what
-    needs nothing. Once the first draft is written nothing stops the run
-    before its audit entry: a draft that could not be issued stays in
-    `invoices` as a draft with `not_issued` saying why, and anything about
-    the run as a whole is in `warnings`.
+    needs nothing. `billed` needs nothing only when every day is: the row
+    carries `unbilled` and `skipped_subscriptions` as the refusal does
+    (decision 14), and the screen keeps a customer with either among those
+    somebody has to decide about, with the draft of those days beside it.
+    Once the first draft is written nothing stops the run before its audit
+    entry: a draft that could not be issued stays in `invoices` as a draft
+    with `not_issued` saying why, and anything about the run as a whole is
+    in `warnings`.
 
     **A run that writes is in the trail before its first draft.** Each
     customer is billed in a transaction of its own, so a run cut off part way
@@ -645,7 +658,9 @@ test reads the schema back to keep it that way. TypeScript:
     have to choose between charging somebody who left and forgetting the
     days they were here. So cancelling asks for the last day they had the
     service, ends every plan that still runs on it, takes back those that
-    had not begun, and says what each leaves to settle: the final bill is
+    had not begun — also the earlier terms of a plan that was amended after
+    that day, which have a last day already and a later one than the customer
+    had — and says what each leaves to settle: the final bill is
     offered at once. A last day still to come is refused; that is a plan
     ended with that day, and an account cancelled once they have gone.
     Setting the account active again leaves the plans ended, and says so: an

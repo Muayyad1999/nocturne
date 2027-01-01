@@ -384,17 +384,36 @@ fn end_with_the_account(
     last_day: i64,
     now: i64,
 ) -> AppResult<Vec<Closing>> {
-    let (subscriptions, _) = plans::books(conn, customer_id)?;
+    let (subscriptions, bills) = plans::books(conn, customer_id)?;
+    let all = plans::plans(&subscriptions, &bills, business);
+    let after = |subscription: &Subscription| {
+        let days = subscription.days(business);
+        !days.is_empty() && days.end > last_day + 1
+    };
     let mut changed: Vec<String> = Vec::new();
     for subscription in &subscriptions {
-        if subscription.state != SubscriptionState::Active {
+        // One that was to end by then anyway keeps the day it has.
+        if !after(subscription) {
+            continue;
+        }
+        // It is the plan that runs or does not, and not this set of its
+        // terms: terms that were amended on the 11th have ended, and when the
+        // customer left on the 5th they had a last day that is five days too
+        // late. A plan somebody ended before is not this account's doing.
+        let runs = all
+            .iter()
+            .find(|plan| plan.is_made_of(&subscription.id))
+            .is_some_and(|plan| {
+                subscriptions.iter().any(|terms| {
+                    terms.state == SubscriptionState::Active
+                        && plan.is_made_of(&terms.id)
+                        && after(terms)
+                })
+            });
+        if !runs {
             continue;
         }
         let days = subscription.days(business);
-        if days.end <= last_day + 1 {
-            // It was to end by then anyway.
-            continue;
-        }
         let ended_at = if days.first > last_day {
             subscription.started_at
         } else {
@@ -912,7 +931,12 @@ pub fn end_subscription(
             // nothing to be terms of. Left as they were, somebody who left
             // on the 20th would be billed again from the 1st.
             if *first > follow_until {
-                let later = taken_back(later, "the plan ended before these terms began", now);
+                let reason = if input.undo {
+                    "the plan went on as it was before these terms began"
+                } else {
+                    "the plan ended before these terms began"
+                };
+                let later = taken_back(later, reason, now);
                 db::put_subscription(conn, &later)?;
                 taken.push(later);
             }

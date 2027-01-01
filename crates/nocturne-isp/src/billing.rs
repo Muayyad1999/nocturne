@@ -657,14 +657,28 @@ fn left_over(plans: &[Plan<'_>], window: Window) -> Vec<(String, String, Days)> 
     left
 }
 
+/// The refusal of a period that is on a bill, and what it may not keep to
+/// itself: the days that are on none. They are a plan sold after the month
+/// was billed, and one sold by the quarter or the year, which no bill for a
+/// month ever charges.
 fn period_billed_already(
     customer: &Customer,
     plans: &[Plan<'_>],
     window: Window,
+    calendar: &Calendar,
     existing: &Invoice,
     identical: bool,
 ) -> AppError {
     let left = left_over(plans, window);
+    let own: Vec<Skipped> = plans
+        .iter()
+        .flat_map(|plan| share_of(plan, window, customer.currency, calendar).skipped)
+        .filter(|skip| skip.code == SkipCode::OwnPeriod)
+        .collect();
+    let apart: String = own
+        .iter()
+        .map(|skip| format!(" {} is billed for a period of its own.", skip.tariff_name))
+        .collect();
     let on_no_bill = if left.is_empty() {
         "void that invoice first if it is wrong".to_string()
     } else {
@@ -684,7 +698,7 @@ fn period_billed_already(
     };
     AppError::conflict(format!(
         "{} already has {} for {} ({}, {}). Billing a period twice is the mistake this refuses; \
-         {on_no_bill}.",
+         {on_no_bill}.{apart}",
         customer.name,
         existing.called(),
         if identical {
@@ -699,6 +713,7 @@ fn period_billed_already(
         "reason": SkipCode::Billed,
         "invoice_id": existing.id,
         "number": existing.number,
+        "skipped": own,
         "unbilled": left
             .iter()
             .map(|(id, tariff, days)| {
@@ -783,7 +798,7 @@ fn build_on(
             None => {
                 if let Some((existing, identical)) = billed_already(&invoices, window) {
                     return Err(period_billed_already(
-                        customer, &all, window, existing, identical,
+                        customer, &all, window, calendar, existing, identical,
                     ));
                 }
                 all.iter().collect()

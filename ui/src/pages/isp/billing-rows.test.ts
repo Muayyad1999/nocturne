@@ -189,6 +189,7 @@ function run(over: Partial<RunResult> = {}): RunResult {
         invoice_id: null,
         number: null,
         skipped_subscriptions: [],
+        unbilled: [],
       },
     ],
     totals: [
@@ -747,6 +748,33 @@ describe('a billing run', () => {
     const all = leftOutOfRun([...left, unknown]);
     expect(all.decide.length + all.settled.length).toBe(left.length + 1);
     expect(all.decide.map((row) => row.customer_name)).toContain('Late');
+  });
+
+  it('does not call a customer settled whose month is billed and a plan of it is not', () => {
+    const [skip] = run().skipped;
+    if (!skip) throw new Error('the sample has a customer left out');
+    const billed = { ...skip, code: 'billed' as const };
+    const days = {
+      subscription_id: 's2',
+      tariff_name: 'Television',
+      first_day: '2026-12-15',
+      last_day: '2026-12-31',
+    };
+    const plan = (code: 'billed' | 'own_period') => ({
+      subscription_id: 's3',
+      tariff_name: 'School',
+      code,
+      reason: '',
+      own_period: null,
+      on: null,
+    });
+    const { decide, settled } = leftOutOfRun([
+      { ...billed, customer_name: 'Sold later', unbilled: [days] },
+      { ...billed, customer_name: 'By the quarter', skipped_subscriptions: [plan('own_period')] },
+      { ...billed, customer_name: 'Every day', skipped_subscriptions: [plan('billed')] },
+    ]);
+    expect(decide.map((row) => row.customer_name)).toEqual(['By the quarter', 'Sold later']);
+    expect(settled.map((row) => row.customer_name)).toEqual(['Every day']);
   });
 
   it('names each plan it charges with its days, and how many of how many', () => {

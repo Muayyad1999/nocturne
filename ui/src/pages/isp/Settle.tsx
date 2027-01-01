@@ -34,13 +34,20 @@ export interface SettleProps {
 
 export function Settle({ customer, closings, othersGoOn, onOpenInvoice }: SettleProps) {
   const [drafting, setDrafting] = useState<DraftStart | null>(null);
-  const [crediting, setCrediting] = useState<CreditSuggestion | null>(null);
-  /** The notes written from here, by the invoice they are on: offered once. */
+  const [crediting, setCrediting] = useState<(CreditSuggestion & { days: string }) | null>(null);
+  /**
+   * The notes written from here, by the days they are for: each is offered
+   * once. Not by the invoice: the month that was paid ahead has two plans on
+   * it, and the note for the one is no money back for the other.
+   */
   const [credited, setCredited] = useState<Record<string, CreditNote>>({});
   const bill = finalBill(closings, othersGoOn);
 
+  const daysOf = (closing: Closing, beyond: Beyond) =>
+    `${closing.subscription_id} ${beyond.invoice.id} ${beyond.first_day}`;
   const suggest = (closing: Closing, beyond: Beyond) =>
     setCrediting({
+      days: daysOf(closing, beyond),
       invoiceId: beyond.invoice.id,
       amount: beyond.amount.text,
       reason: `${closing.tariff_name} ended on ${closing.last_day ?? 'its first day'}; ${stretchText(beyond)} had been charged already.`,
@@ -66,7 +73,7 @@ export function Settle({ customer, closings, othersGoOn, onOpenInvoice }: Settle
               </p>
             )}
             {closing.beyond.map((beyond) => {
-              const note = credited[beyond.invoice.id];
+              const note = credited[daysOf(closing, beyond)];
               const draft = beyond.invoice.state === 'draft';
               return (
                 <div key={`${beyond.invoice.id} ${beyond.first_day}`} className={styles.form}>
@@ -153,8 +160,10 @@ export function Settle({ customer, closings, othersGoOn, onOpenInvoice }: Settle
         currency={customer.currency}
         suggest={crediting}
         onIssued={(credit) => {
-          if (credit.invoice_id) {
-            setCredited((known) => ({ ...known, [credit.invoice_id ?? '']: credit }));
+          // Somebody may have picked another invoice in the dialog: that
+          // note is for something else.
+          if (crediting && credit.invoice_id === crediting.invoiceId) {
+            setCredited((known) => ({ ...known, [crediting.days]: credit }));
           }
         }}
       />

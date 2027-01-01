@@ -1096,12 +1096,15 @@ export interface DraftRefusal {
   number?: string | null;
   skipped?: Skipped[];
   /** Plans of theirs with days in the period that are on no bill. */
-  unbilled?: {
-    subscription_id: string;
-    tariff_name: string;
-    first_day: Day;
-    last_day: Day;
-  }[];
+  unbilled?: UnbilledDays[];
+}
+
+/** Days of one plan that are on no bill, to be drafted for that plan alone. */
+export interface UnbilledDays {
+  subscription_id: string;
+  tariff_name: string;
+  first_day: Day;
+  last_day: Day;
 }
 
 /**
@@ -1313,10 +1316,15 @@ export interface RunSkip {
   number: string | null;
   /**
    * The subscriptions that were in force and could not be charged, each with
-   * its own reason. Empty when nothing of theirs was in force, or when they
-   * were left out for another reason (already billed).
+   * its own reason. Empty when nothing of theirs was in force. With `billed`
+   * it can hold a quarterly or a yearly plan, which the month's bill left out.
    */
   skipped_subscriptions: Skipped[];
+  /**
+   * With `billed`: the days of their plans in the period that are on no bill
+   * all the same, because a plan was sold after that bill was made.
+   */
+  unbilled: UnbilledDays[];
 }
 
 export interface RunResult {
