@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo clippy -p nocturne-automation --all-targets -- -D warnings", "cargo fmt -p nocturne-automation -- --check", "cargo test -p nocturne-automation"], "tests": [], "keep": []}
