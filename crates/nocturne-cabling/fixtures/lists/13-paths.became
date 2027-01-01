@@ -1,0 +1,20 @@
+about places | cells parted by line | no headings
+column "-" is place
+rows: 3 new, 1 same
+makes floor "Floor 2" in "HQ / Building A" for 1 rows
+makes closet "Closet 2A" in "HQ / Building A / Floor 2" for 1 rows
+makes building "Building D" in "HQ" for 2 rows
+makes floor "Floor 1" in "HQ / Building D" for 2 rows
+makes room "Room 12" in "HQ / Building D / Floor 1" for 1 rows
+
+1 same: Nothing new
+    "HQ / Building A / Floor 1 / Closet 1A" means "Closet 1A", is place:c1a
+
+2 new: Makes a closet in Floor 2
+    "HQ / Building A / Floor 2 / Closet 2A" means "Closet 2A"
+
+3 new: Makes a floor in Building D
+    "HQ / Building D / Floor 1" means "Floor 1"
+
+4 new: Makes a room in Floor 1
+    "HQ / Building D / Floor 1 / Room 12" means "Room 12"

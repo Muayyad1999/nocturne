@@ -1,0 +1,22 @@
+about things | cells parted by semicolon | headings in row 1
+column "Name" is name
+column "Where" is place
+column "How many ports" is ports
+takes [kind:ports] The new things with a number of ports: what are they? (unmanaged switch | switch | camera | access point | recorder | phone | patch panel | It is not known) rows [2, 3, 4] taken: kind:unmanaged_switch
+rows: 3 new, 1 skipped
+makes 3 x unmanaged switch
+
+1 skipped: The headings
+
+2 new: New unmanaged switch in Floor 1
+    "Building A / Floor 1" means "Floor 1", is place:a1
+  > gear.save place="place:a1" tmp="g1" name="UM-81" kind="unmanaged_switch" ports="8"
+
+3 new: New unmanaged switch in Floor 1
+    "Building A / Floor 1" means "Floor 1", is place:a1
+  > gear.save place="place:a1" tmp="g2" name="UM-82" kind="unmanaged_switch" ports="16"
+
+4 new: New unmanaged switch in Floor 1
+    "Building A, 1st floor" means "Floor 1", is place:a1
+    "24 PoE + 2 SFP" means "24p+2s"
+  > gear.save place="place:a1" tmp="g3" name="UM-83" kind="unmanaged_switch" ports="24p+2s"

@@ -7,7 +7,8 @@ the RPC surface (`app.rpc("config.backup", …)`) and events, so they can be
 built, tested and replaced independently. `crates/nocturne-suite` wires them
 together; the desktop shell and the server only see the suite.
 
-Each feature has a spec in this directory. Sections a spec marks **contract**
+Each feature has a spec in this directory (`places.md` is the short one of
+`../spec-physical.md`). Sections a spec marks **contract**
 (RPC names, parameter and result shapes, events) are fixed — the UI and the
 assistant are written against them. Everything else is the author's call.
 
