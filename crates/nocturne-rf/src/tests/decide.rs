@@ -495,6 +495,12 @@ fn ties_keep_the_current_channel() {
     let by_history = evaluate(&two);
     let order: Vec<_> = by_history.candidates.iter().map(|c| c.channel).collect();
     assert_eq!(order, vec![ch(5815, 40), ch(5755, 40)]);
+    // What it once did at 80 MHz, over the same spectrum and more, says nothing
+    // of this channel.
+    two.achieved_need_on = vec![ch(5835, 80)];
+    let by_another = evaluate(&two);
+    let order: Vec<_> = by_another.candidates.iter().map(|c| c.channel).collect();
+    assert_eq!(order, vec![ch(5755, 40), ch(5815, 40)]);
 }
 
 #[test]
