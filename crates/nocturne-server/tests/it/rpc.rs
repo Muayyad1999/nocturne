@@ -581,6 +581,9 @@ async fn every_method_is_said_to_read_or_to_change() {
     for list in [&reads, &changes] {
         assert!(list.is_sorted_by(|a, b| a < b), "sorted, and each once");
     }
+    let all = crate::support::test_app().methods();
+    let stale: Vec<&String> = reads.iter().chain(&changes).filter(|n| !all.iter().any(|m| m == n)).collect();
+    assert!(stale.is_empty(), "STALE {stale:?}");
     let neither: Vec<String> = crate::support::test_app()
         .methods()
         .into_iter()
