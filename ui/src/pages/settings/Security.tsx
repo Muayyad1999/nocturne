@@ -1,7 +1,8 @@
 /**
- * Security — the credential vault, and the SSH host keys Nocturne trusts.
+ * Security — the credential vault, the SSH host keys Nocturne trusts, and the
+ * logins and certificates of devices with a web page (`certificates/`).
  *
- * Both are things a person has to be able to check, and to put right:
+ * All are things a person has to be able to check, and to put right:
  * whether the secrets on this machine are protected by a password, which keys
  * have been accepted for which hosts, and which are refused and wait for
  * somebody to judge them.
@@ -34,6 +35,7 @@ import { StatusPill } from '@/design/StatusPill';
 import { Table, type TableColumn } from '@/design/Table';
 import { TimeAgo } from '@/design/TimeAgo';
 import { toast } from '@/design/Toast';
+import { DeviceTrust } from './certificates';
 import { HOST_KEY_POLICIES } from './policies';
 import { Group, Setting, useSettingsSection } from './parts';
 import styles from './Settings.module.css';
@@ -372,6 +374,8 @@ export function Security() {
           }
         />
       </Group>
+
+      <DeviceTrust />
 
       <MasterPassword open={changing} onClose={() => setChanging(false)} state={state} />
     </div>

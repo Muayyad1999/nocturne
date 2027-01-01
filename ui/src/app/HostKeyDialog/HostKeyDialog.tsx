@@ -356,7 +356,7 @@ function Judge({ refused, others, onKeep, onSeeAll }: JudgeProps) {
   );
 }
 
-interface KeyShownProps {
+export interface KeyShownProps {
   label: string;
   when: ReactNode;
   algorithm: string;
@@ -365,7 +365,7 @@ interface KeyShownProps {
 }
 
 /** One key: what it is to the reader, its kind, and its fingerprint in blocks of four. */
-function KeyShown({ label, when, algorithm, fingerprint, copyable = false }: KeyShownProps) {
+export function KeyShown({ label, when, algorithm, fingerprint, copyable = false }: KeyShownProps) {
   const id = useId();
   const { kind, blocks } = blocksOf(fingerprint);
   return (

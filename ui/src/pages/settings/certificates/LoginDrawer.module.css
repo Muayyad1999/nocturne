@@ -1,0 +1,84 @@
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  padding-bottom: var(--sp-16);
+  border-bottom: 1px solid var(--line);
+}
+
+.part:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.heading {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+}
+
+.said {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin: 0;
+  padding-inline-start: var(--sp-16);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.more summary {
+  width: fit-content;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.more[open] summary {
+  margin-bottom: var(--sp-8);
+}
+
+.note {
+  display: flex;
+  gap: var(--sp-8);
+}
+
+.note > svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.noteBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.noteBody p {
+  margin: 0;
+}
+
+.ok {
+  color: var(--ok);
+}
+
+.warn {
+  color: var(--warn);
+}
+
+.crit {
+  color: var(--crit);
+}
+
+.fingerprint {
+  overflow-wrap: anywhere;
+}

@@ -470,6 +470,187 @@ export interface HostKeysChangedEvent {
   decided: boolean;
 }
 
+// ------------------------------------------- certificates of devices
+
+/** The certificate a device is recognised by at one port. The first it showed is remembered. */
+export interface TrustedCertificate {
+  device_id: string;
+  port: number;
+  /** Of the whole certificate, `AA:BB:…`, as a browser shows it. */
+  sha256: string;
+  /** Who it says it is for, in the device's own words. `null`: it could not be read. */
+  subject: string | null;
+  /** The last moment it is good for. */
+  until: number | null;
+  first_seen: number;
+}
+
+/** `certificates.list` {@link DeviceIdsParams} → {@link TrustedCertificate}[] (by device, then port) */
+
+/** Of these devices, or of all of them. */
+export interface DeviceIdsParams {
+  device_ids?: string[];
+}
+
+/** What a device showed when a connection was made. */
+export interface PresentedCertificate {
+  sha256: string;
+  subject: string | null;
+  issuer: string | null;
+  until: number | null;
+}
+
+/** Payload of the `connect.certificate_changed` event: nothing was sent there. */
+export interface CertificateEvent {
+  device_id: string;
+  port: number;
+  known: TrustedCertificate;
+  presented: PresentedCertificate;
+}
+
+/** A certificate that was refused, until somebody has decided about it. */
+export interface RefusedCertificate extends CertificateEvent {
+  /** When it was first refused here. */
+  since: number;
+  /** When it was refused last. */
+  at: number;
+}
+
+/** `certificates.refused` (no params) → {@link RefusedCertificate}[], the newest first. Not kept across a restart. */
+
+/** Exactly this certificate, whatever the device shows by now. */
+export interface CertificateTrustParams {
+  device_id: string;
+  port: number;
+  sha256: string;
+}
+
+/** `certificates.trust` {@link CertificateTrustParams} → {@link TrustedCertificate} */
+
+export interface CertificateForgetParams {
+  device_id: string;
+  /** All of the device when left out. */
+  port?: number;
+}
+
+/** `certificates.forget` {@link CertificateForgetParams} → `{forgotten}`, how many. Event: `certificates.changed {device_id, port}`. */
+
+// ------------------------------------------------- logins at devices
+
+/** Whose accounts a login is checked against: the device's own, or those the open standard has beside them. */
+export type LoginList = 'device' | 'onvif';
+
+/** `refused_or_locked`: it said no, and this make does not say which of the two it means. */
+export type LoginWord = 'worked' | 'refused' | 'locked' | 'refused_or_locked' | 'not_tried';
+
+/** The maker's own pages, the open standard, or a stream. */
+export type LoginWay = 'web' | 'onvif' | 'rtsp';
+
+/** Inside TLS or in clear, and at which port. */
+export interface Reach {
+  tls: boolean;
+  port: number;
+}
+
+/** When a device locks a login, read from the device itself. */
+export interface LoginLock {
+  enabled: boolean;
+  tries: number | null;
+  minutes: number | null;
+  /** How long it remembers a wrong try; `0` is for ever. */
+  forgets_s: number | null;
+  read_at: number;
+}
+
+/** One login at one device, as far as it is known here. */
+export interface LoginState {
+  device_id: string;
+  /** `null`: somebody typed it for one try. */
+  credential_id: string | null;
+  list: LoginList;
+  word: LoginWord;
+  /** When that was last heard. */
+  at: number | null;
+  worked_at: number | null;
+  /** Nothing signs in with it by itself until somebody says so. */
+  stopped: boolean;
+  /** Wrong and unanswered tries of ours that count at this device now, with whatever login. */
+  tries: number;
+  /** `null`: nobody knows. */
+  tries_left: number | null;
+  /** How many it takes; `null`: it locks nobody out. */
+  limit: number | null;
+  locked_until: number | null;
+  /** Whether the numbers were read from this device. */
+  lock_from: 'device' | 'assumed';
+  lock: LoginLock | null;
+  /** What the maker's manual says: shown, and not relied on. */
+  manual_tries: number | null;
+  manual_minutes: number | null;
+  /** Somebody can try it by hand now. */
+  may_try: boolean;
+  /** When that can be done again; `null` beside `may_try: false`: once it was unlocked at the device. */
+  again_at: number | null;
+  /** Somebody allowed the password itself to be sent to this device. */
+  basic: boolean;
+  reached: Partial<Record<LoginWay, Reach>>;
+  /** Who else signs in to it. `null`: its own list was not read. */
+  who_else: { from: string; device_id?: string; since: number }[] | null;
+}
+
+/** `logins.state` {@link DeviceIdsParams} → {@link LoginState}[] (by the name of the device) */
+
+export interface LoginForgetParams {
+  device_id: string;
+  /** Somebody unlocked it at the device itself: only then the count begins anew. */
+  unlocked?: boolean;
+}
+
+/** `logins.forget` {@link LoginForgetParams} → {@link LoginState}[] of the device: signed in to by itself again. The count stays. */
+
+/** `logins.allow` {@link LoginAllowParams} → {@link LoginState}[] of the device */
+export interface LoginAllowParams {
+  device_id: string;
+  /** This one device may be told the password itself. */
+  basic: boolean;
+}
+
+/** One try by hand: with a stored login (the device's own when left out), or with one that is typed and kept nowhere. */
+export interface LoginTryParams {
+  device_id: string;
+  credential_id?: string;
+  username?: string;
+  password?: string;
+  way?: LoginWay;
+  /** Over HTTP: Nocturne never does that by itself. */
+  http?: boolean;
+  port?: number;
+  /** Of a stream. */
+  path?: string;
+  /** Whatever is at this address now is this device. */
+  this_one?: boolean;
+}
+
+export interface LoginTried {
+  /** `not_asked`: it answered without asking who it is. `unclear`: the try counts until the login works. */
+  ended: 'worked' | 'refused' | 'not_allowed' | 'not_asked' | 'unclear';
+  why: string | null;
+  way: LoginWay;
+  reached: Reach;
+  /** The one that is trusted from now on, to be compared with the device's own page. */
+  certificate: TrustedCertificate | null;
+  state: LoginState[];
+}
+
+/** `logins.try` {@link LoginTryParams} → {@link LoginTried} */
+
+/** Payload of `logins.changed`. Of `logins.allow` it has the device only. */
+export interface LoginsChangedEvent {
+  device_id: string;
+  list?: LoginList;
+  word?: LoginWord;
+}
+
 // -------------------------------------------------------- collected data
 
 /** The kinds of structured data a profile can collect. */

@@ -5,6 +5,7 @@ import { Toaster } from '@/design/Toast';
 import styles from './AppShell.module.css';
 import { AssistantDock } from './AssistantDock/AssistantDock';
 import { useBuiltinCommands, useShellStatusItems } from './builtins';
+import { CertificateDialog } from './CertificateDialog';
 import { CommandPalette } from './CommandPalette';
 import { Header } from './Header';
 import { HostKeyDialog } from './HostKeyDialog';
@@ -45,6 +46,7 @@ export function AppShell() {
       <CommandPalette />
       <ConfirmHost />
       <HostKeyDialog />
+      <CertificateDialog />
       <VaultGate />
       <Toaster />
     </div>

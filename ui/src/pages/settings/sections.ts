@@ -51,7 +51,7 @@ export const SECTIONS: readonly SettingsSection[] = [
   {
     id: 'security',
     label: 'Security',
-    description: 'The credential vault and the SSH host keys Nocturne trusts.',
+    description: 'The credential vault, and the host keys, certificates and logins Nocturne goes by.',
     icon: ShieldCheck,
     requires: ['vault.state'],
   },
