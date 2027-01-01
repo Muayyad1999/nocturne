@@ -1,0 +1,1 @@
+[{"name": "a handover of an earlier version calls for somebody", "file": "crates/nocturne-ops/src/model.rs", "old": "self.taken_over.is_none() && self.data.get(\"happened\").is_some()", "new": "self.taken_over.is_none()", "test": "cargo test -p nocturne-ops "}]
