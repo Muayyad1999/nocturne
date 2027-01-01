@@ -1097,6 +1097,7 @@ for a rule that names only a webhook, an alert raised for nobody, or a lab
 alert until `notify_for_lab` is on; only the screen channels on an alert's
 own list; screens given when a window's end lets the notice out, at a
 sighting and at the scheduler's pass, from the channels as they are then;
+a notice dated when it goes out, minutes after a slow poll set out;
 `screens` unchanged by later edits of the rule and the channels and by a
 later severity, and the resolved notice marking the same channels; none for
 an alert announced before screen channels existed; the alerts about a
