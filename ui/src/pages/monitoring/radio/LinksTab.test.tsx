@@ -5,17 +5,19 @@
  */
 
 import { act } from 'react';
-import { Route, Routes } from 'react-router';
+import { Route, Routes, useSearchParams } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LinkSummary } from '@/api/types/radio';
 import { notifications, useToasts } from '@/design/Toast';
 import { evaluation, link, manyLinks, NOW, Refusal, type RadioWorld } from '../../../../tests/support/radio';
 import { emit, newWorld } from '../../../../tests/support/radioClient';
 import { control, controls, field, fill, later, mount, press, rowsOf, text, unmount, where } from '../../../../tests/support/radioScreen';
-import { RadioTab } from '.';
+import { RadioLinkPage, RadioTab } from '.';
 import { UNVERIFIED } from './words';
 
 vi.mock('@/api/client', async () => (await import('../../../../tests/support/radioClient')).client);
+// A link's own page is only passed through here, and its charts need a canvas.
+vi.mock('../MetricChart', () => ({ MetricChart: () => null }));
 
 let world: RadioWorld;
 
@@ -28,6 +30,12 @@ afterEach(() => {
 });
 
 const open = (search = '') => mount(<RadioTab />, `/monitoring/radio${search}`);
+/** The list and a link's own page in one place, as Monitoring has them. */
+function Monitoring() {
+  const [search, setSearch] = useSearchParams();
+  const id = search.get('link');
+  return id ? <RadioLinkPage id={id} onBack={() => setSearch({})} /> : <RadioTab />;
+}
 const names = () => rowsOf('Radio links').map((cells) => (cells[0] ?? '').split('Controls')[0]);
 
 function row(name: string): string[] {
@@ -449,6 +457,27 @@ describe('what can be done from the list', () => {
 });
 
 describe('the tab', () => {
+  it('does not show a link once more that was deleted while its own page was open', async () => {
+    await mount(<Monitoring />);
+    expect(names()).toHaveLength(5);
+    await press('TOWER-A – TOWER-B');
+    world.links = world.links.filter(({ detail }) => detail.link.id !== 'rl-tower');
+    emit('radio.link.changed', { id: 'rl-tower', change: 'deleted' });
+    await later(3_000);
+    await press('Show every link');
+    await later(100);
+    expect(names()).toHaveLength(4);
+    expect(names()).not.toContain('TOWER-A – TOWER-B');
+  });
+
+  it('follows the inventory: a device that is added is asked about at once', async () => {
+    await open();
+    const before = world.asked('radio.links').length;
+    emit('devices.changed', { id: 'd-new', change: 'created' });
+    await later(3_000);
+    expect(world.asked('radio.links').length).toBe(before + 1);
+  });
+
   it('says so in a build without radio links, and asks for none', async () => {
     world.methods.delete('radio.links');
     await mount(

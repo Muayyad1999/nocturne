@@ -118,7 +118,7 @@ test('a device type of one’s own fills the list: read by hand, paired, and its
   await expect(page.getByRole('table')).toContainText('5180/20');
 
   await link.click();
-  await expect(page.getByRole('heading', { name: 'TOWER-A – HOUSE-7' })).toBeVisible();
+  await expect(main(page).getByRole('heading', { name: 'TOWER-A – HOUSE-7' })).toBeVisible();
   await expect(main(page)).toContainText('It has no way to plan a change of one');
   // What nobody does here is not told as if it were merely still to do.
   await expect(main(page)).toContainText('keeps no record of the hours in which a radio was read');
@@ -149,7 +149,7 @@ test('a lab that is deleted takes its link with it, also from under an open page
   const link = page.getByRole('link', { name: 'Hill/R1 – Hill/R2' });
   await expect(link).toBeVisible();
   await link.click();
-  await expect(page.getByRole('heading', { name: 'Hill/R1 – Hill/R2' })).toBeVisible();
+  await expect(main(page).getByRole('heading', { name: 'Hill/R1 – Hill/R2' })).toBeVisible();
   await rpc('labs.delete', { id: lab });
   await expect(main(page)).toContainText('This link is no longer there');
   await page.getByRole('button', { name: 'Show every link' }).click();

@@ -86,7 +86,7 @@ for (const theme of ['dark', 'light'] as const) {
       await open();
       await shoot(page, theme, 'paired');
       await page.getByRole('link', { name: 'TOWER-A – HOUSE-7' }).click();
-      await page.getByText('What has been shown to work').waitFor();
+      await page.getByText('keeps no record of the hours').waitFor();
       await shoot(page, theme, 'link', 3000);
       await shoot(page, theme, 'link-760', 3800, 760);
 
@@ -100,7 +100,7 @@ for (const theme of ['dark', 'light'] as const) {
       await open();
       await shoot(page, theme, 'lab');
       await page.getByRole('link', { name: 'Hill/R1 – Hill/R2' }).click();
-      await page.getByText('What has been shown to work').waitFor();
+      await page.getByText('keeps no record of the hours').waitFor();
       await rpc('labs.delete', { id: lab });
       await page.getByText('This link is no longer there').waitFor();
       await shoot(page, theme, 'lab-deleted');

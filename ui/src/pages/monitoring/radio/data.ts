@@ -167,7 +167,14 @@ export function useRadioLinks(filters: RadioLinksParams): AllLinks {
       return { question, rows, cut: Boolean(next) };
     },
   });
-  useRefetchOn(LINK_EVENTS, anyEvent, first.refetch);
+  // Which devices there are and what their types read is half of what the list says.
+  useRefetchOn([...LINK_EVENTS, 'devices.changed', 'profiles.changed'], anyEvent, first.refetch);
+  // Nobody listened while the list was off the screen. Without this, whoever
+  // comes back from a link that was deleted finds it in the list once more.
+  const again = useEffectEvent(() => {
+    if (first.data !== undefined && !first.isFetching) void first.refetch();
+  });
+  useEffect(() => again(), []);
 
   const head = first.data?.rows;
   // What was kept may be the answer to another filter, and these rows would not pass this one.
