@@ -69,7 +69,12 @@ export type TargetState =
   | 'rolled_back'
   | 'rollback_failed'
   | 'skipped'
-  /** Unreachable after the session was lost; its dead-man switch will fire. */
+  /**
+   * Its dead-man switch will fire and take the change away: unreachable after
+   * the session was lost, it would not cancel the switch, or Nocturne was
+   * closed in the middle. Also where it may fire over nothing: the session died
+   * while the switch was being armed, and the device could not be asked again.
+   */
   | 'guard_fired';
 
 export type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
@@ -90,6 +95,8 @@ export interface IntendedIntent {
    * `false` (default): `config` must be present — removals are dropped.
    */
   exact?: boolean;
+  /** What the device kept apart from `config` when it printed it; an undo has it. */
+  apart?: string;
 }
 
 /** What a change is, before it is turned into commands. */
@@ -164,11 +171,17 @@ export interface Plan {
   /** The running-config backup the plan was computed against. */
   base_version_id: number;
   base_sha256: string;
+  /**
+   * What the device keeps apart from the configuration it prints (the VLANs of
+   * a switch), as configuration. Absent where the change is not about that, or
+   * the device prints it.
+   */
+  apart?: string;
   /** sha256 of the predicted configuration; empty when it could not be predicted. */
   predicted_sha256: string;
   /** The dead-man switch that will be armed, if any. */
   guard?: GuardPlan;
-  /** sha256 over device, commands, rollback, base_sha256 and options. */
+  /** sha256 over device, commands, rollback, base_sha256, `apart` and options. */
   plan_hash: string;
   planned_at: number;
   /** The device type the plan was computed for. */

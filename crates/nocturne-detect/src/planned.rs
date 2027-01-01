@@ -12,8 +12,9 @@
 //!   reached that state within `grace_minutes` either side of the event.
 //!
 //! A device the change skipped, or never reached, is not explained by it. A
-//! device the change left to its dead-man switch (`guard_fired`) is explained
-//! for an hour longer: what the switch does, it does after the change is over.
+//! device the change left to its dead-man switch (`guard_fired`, and
+//! `rollback_failed`, which leaves it armed too) is explained for an hour
+//! longer: what the switch does, it does after the change is over.
 
 use serde_json::{Value, json};
 
@@ -62,12 +63,14 @@ pub enum Verdict {
 
 /// How long after a change is over its dead-man switch can still be heard.
 ///
-/// A target in `guard_fired` is a device the pipeline lost and left to the
-/// switch it had armed: a timed reload, or a commit that undoes itself. That
-/// happens up to the switch's minutes after the change has been written up
-/// as failed, and a device that reloads takes minutes more to say so. The
-/// change's summary does not carry the minutes, so this is a bound on them
-/// rather than the number: the default is ten.
+/// A target in `guard_fired` is a device the pipeline left to the switch it
+/// had armed (a timed reload, or a commit that undoes itself) because it could
+/// not reach it, and one in `rollback_failed` a device it could not put back
+/// and left to it for that. The switch fires up to its minutes after the
+/// change has been written up as failed, and a device that reloads takes
+/// minutes more to say so. The change's summary does not carry the minutes,
+/// nor whether a failed rollback had a switch, so this is a bound: the
+/// default is ten.
 const GUARD_REACH_MS: i64 = 60 * 60_000;
 
 /// The pipeline has run this change, whatever came of it.
@@ -111,7 +114,7 @@ pub fn judge(changes: &[Change], device_id: &str, span: Span, grace_ms: i64) -> 
         }
         let distance = span.distance(change.updated_at);
         // The switch fires after the change is over, never before it.
-        let switch_pending = target_state == Some("guard_fired")
+        let switch_pending = matches!(target_state, Some("guard_fired" | "rollback_failed"))
             && span.from > change.updated_at
             && distance <= grace_ms + GUARD_REACH_MS;
         if distance <= grace_ms || switch_pending {
@@ -254,17 +257,23 @@ mod tests {
             (-GRACE, true),
             (-GRACE - 1, false),
         ] {
-            assert_eq!(
-                explained(&[lost("guard_fired")], Span::moment(NOON + offset)),
-                expected,
-                "{offset} ms from the end of the change"
+            // One it could not reach, and one its rollback could not put back.
+            for state in ["guard_fired", "rollback_failed"] {
+                assert_eq!(
+                    explained(&[lost(state)], Span::moment(NOON + offset)),
+                    expected,
+                    "{state}, {offset} ms from the end of the change"
+                );
+            }
+        }
+        // A device the change merely failed on, or was put back on, has no
+        // switch still to fire.
+        for state in ["failed", "rolled_back"] {
+            assert!(
+                !explained(&[lost(state)], Span::moment(NOON + 20 * MINUTE)),
+                "{state}"
             );
         }
-        // A device the change merely failed on has no switch still to fire.
-        assert!(!explained(
-            &[lost("failed")],
-            Span::moment(NOON + 20 * MINUTE)
-        ));
     }
 
     #[test]
