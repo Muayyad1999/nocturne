@@ -87,3 +87,57 @@ impl Unpacker {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::packet;
+
+    /// What comes out of packets, each with its text, whether it ends a
+    /// document, and how many were lost before it.
+    fn read(packets: &[(&str, bool, Option<u32>)]) -> (Vec<(String, Option<u32>)>, u64) {
+        let mut unpacker = Unpacker::default();
+        let mut out = Vec::new();
+        for (number, &(text, ends, missing)) in packets.iter().enumerate() {
+            let mut bytes = packet(107, number as u16, 9000, text.as_bytes());
+            if !ends {
+                bytes[1] &= 0x7f;
+            }
+            unpacker.packet(&Packet::read(&bytes).unwrap(), missing, &mut out);
+        }
+        let read = out
+            .iter()
+            .map(|frame| {
+                let text = String::from_utf8_lossy(&frame.body).into_owned();
+                (text, frame.gap_before)
+            })
+            .collect();
+        (read, unpacker.dropped)
+    }
+
+    #[test]
+    fn a_document_comes_whole_or_not_at_all() {
+        // Whoever comes in the middle of one sees its end first.
+        let (read, dropped) = read(&[
+            ("lass=\"1\"/></a>", true, None),
+            ("<a>", false, None),
+            ("one</a>", true, None),
+            ("<a>", false, None),
+            ("lost</a>", true, Some(2)),
+            (" <a>two</a>", true, None),
+        ]);
+        let expected = [("<a>one</a>", None), (" <a>two</a>", Some(2))];
+        assert_eq!(read, expected.map(|(text, gap)| (text.to_owned(), gap)));
+        assert_eq!(dropped, 2);
+    }
+
+    #[test]
+    fn a_document_without_end_is_not_kept() {
+        let part = "<".repeat(1000);
+        let mut packets = vec![(part.as_str(), false, None); 1200];
+        packets.extend([("</a>", true, None), ("<b/>", true, None)]);
+        let (read, dropped) = read(&packets);
+        assert_eq!(read, [("<b/>".to_owned(), None)]);
+        assert_eq!(dropped, 1);
+    }
+}

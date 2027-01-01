@@ -295,6 +295,70 @@ fn a_power_cut_while_it_is_finished_leaves_a_good_film() {
     }
 }
 
+/// A disk behind a cache: a power cut leaves what was brought to it before.
+struct Cached {
+    file: Cursor<Vec<u8>>,
+    kept: std::rc::Rc<std::cell::RefCell<Vec<u8>>>,
+}
+
+impl Read for Cached {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        self.file.read(into)
+    }
+}
+
+impl Seek for Cached {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+impl Write for Cached {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.file.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Storage for Cached {
+    fn sync(&mut self) -> io::Result<()> {
+        self.kept.replace(self.file.get_ref().clone());
+        Ok(())
+    }
+
+    fn cut(&mut self, length: u64) -> io::Result<()> {
+        self.file.cut(length)
+    }
+}
+
+#[test]
+fn a_power_cut_costs_seconds_and_not_what_was_filmed_before() {
+    let units = units(H264, false, 500);
+    let kept = std::rc::Rc::default();
+    let disk = Cached {
+        file: Cursor::default(),
+        kept: std::rc::Rc::clone(&kept),
+    };
+    let said = description(&units, Kind::Key).unwrap();
+    let mut clip = Clip::begin(disk, Start::new(noon()), &said, None).unwrap();
+    for (number, unit) in units.iter().enumerate() {
+        assert!(clip.push(unit).unwrap());
+        // 25 a second: after ten seconds five of them are safe at least, and
+        // one more waits for its piece.
+        if number % 50 == 49 && number >= 200 {
+            let made = finish(&mut Cursor::new(kept.borrow().clone())).unwrap();
+            let missing = number as u64 + 1 - made.pictures;
+            assert!(missing <= 25 * 7, "{missing} of {number} are gone");
+        }
+    }
+    let (disk, made) = clip.finish().unwrap();
+    assert_eq!(made.pictures, 500);
+    assert!(*kept.borrow() == *disk.file.get_ref(), "all of it is safe");
+}
+
 #[test]
 fn a_clip_is_a_file_that_others_can_read_while_it_grows() {
     let folder = tempfile::tempdir().unwrap();

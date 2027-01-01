@@ -557,3 +557,37 @@ const CHROMINANCE_AC: ([u8; 16], [u8; 162]) = (
         0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa,
     ],
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The segments with this marker in the file made of one packet.
+    fn with(marker: u8, kind: u8, more: &[u8]) -> Vec<Vec<u8>> {
+        let payload = [&[0, 0, 0, 0, kind, 50, 40, 24], more, b"scan"].concat();
+        let bytes = crate::testkit::packet(26, 0, 0, &payload);
+        let (mut unpacker, mut out) = (Unpacker::default(), Vec::new());
+        unpacker
+            .packet(&Packet::read(&bytes).unwrap(), None, &mut out)
+            .unwrap();
+        let file = &out[0].body;
+        assert!(file.ends_with(b"scan\xff\xd9"), "{file:?}");
+        assert_eq!(size(file), Some((320, 192)));
+        segments(&file[2..])
+            .filter(|(found, _)| *found == marker)
+            .map(|(_, segment)| segment.to_vec())
+            .collect()
+    }
+
+    /// RFC 2435, 3.1.7: the kinds from 64 on say after how many blocks the
+    /// decoder begins anew. It reads noise behind the first such mark if the
+    /// file does not say it too.
+    #[test]
+    fn where_a_picture_begins_anew_stands_in_its_file() {
+        let none: [Vec<u8>; 0] = [];
+        assert_eq!(with(DRI, 1, &[]), none);
+        assert_eq!(with(DRI, 65, &[0, 20, 0xff, 0xff]), [[0, 20]]);
+        // "Never" is what no such segment says.
+        assert_eq!(with(DRI, 65, &[0, 0, 0xff, 0xff]), none);
+    }
+}
