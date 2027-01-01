@@ -1,0 +1,16 @@
+[
+ {
+  "name": "unsaved with two versions named beside it is answered all the same",
+  "file": "crates/nocturne-config/src/diff.rs",
+  "old": "(Some(device), None, None, None) => compare_unsaved",
+  "new": "(Some(device), _, _, _) => compare_unsaved",
+  "test": "cargo test -p nocturne-config --test versions"
+ },
+ {
+  "name": "a hit opens the text and its line is not marked",
+  "file": "ui/src/pages/config/editor.ts",
+  "old": "Decoration.line({ class: 'ncfg-line' })",
+  "new": "Decoration.line({ class: 'ncfg-hit' })",
+  "test": "pnpm --dir ui exec playwright test tests/config-versions.spec.ts"
+ }
+]
