@@ -87,7 +87,7 @@ export function ThingsTable({ asked, places, placed, empty, children, file }: Th
   const searchRef = useRef<HTMLInputElement>(null);
   const partRef = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<ReadonlySet<Ref>>(new Set());
-  const [putting, setPutting] = useState<readonly ThingRow[] | null>(null);
+  const [putting, setPutting] = useState<readonly { ref: Ref; name: string }[] | null>(null);
   const [adding, setAdding] = useState(false);
 
   const q = params.get('q') ?? '';

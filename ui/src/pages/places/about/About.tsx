@@ -17,7 +17,7 @@ import { Panel } from '@/design/Panel';
 import { Skeleton } from '@/design/Skeleton';
 import { toast } from '@/design/Toast';
 import { useVerbs } from '../keys/verbs';
-import { ContactDialog, ROLES } from '../people/ContactDialog';
+import { ContactDialog } from '../people/ContactDialog';
 import { askPlace } from '../place/usePlaceActions';
 import type { PlaceTabProps } from '../place/tabs';
 import { SecretsCard } from '../secrets/SecretsCard';

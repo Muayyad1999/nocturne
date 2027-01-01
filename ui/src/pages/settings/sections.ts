@@ -15,6 +15,7 @@ import {
   Cpu,
   Info,
   KeyRound,
+  MapPinned,
   ScrollText,
   ShieldCheck,
   SlidersHorizontal,
@@ -67,6 +68,13 @@ export const SECTIONS: readonly SettingsSection[] = [
     description: 'Timeouts, keepalives and how unknown SSH host keys are treated.',
     icon: Cable,
     requires: ['settings.get', 'devices.test'],
+  },
+  {
+    id: 'places',
+    label: 'Places',
+    description: 'Fields of your own, what follows from a place, and how long steps can be taken back.',
+    icon: MapPinned,
+    requires: ['places.list', 'settings.get', 'settings.set'],
   },
   // Sections whose feature crates are not in every build. They appear by
   // themselves once the methods are there; nothing here has to change.

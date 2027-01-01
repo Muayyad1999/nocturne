@@ -18,7 +18,7 @@ import { Group, Setting, useSettingsSection } from './parts';
 import styles from './Settings.module.css';
 
 /** A number field that saves when it loses focus, and only if it changed. */
-function NumberSetting({
+export function NumberSetting({
   label,
   help,
   unit,

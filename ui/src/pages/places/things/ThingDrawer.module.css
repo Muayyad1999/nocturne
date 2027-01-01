@@ -1,0 +1,49 @@
+.thing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+}
+
+.off {
+  display: flex;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--radius-control);
+  background: var(--crit-soft);
+  overflow-wrap: anywhere;
+}
+
+.off svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--crit);
+}
+
+.place {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--sp-6);
+}
+
+.notes {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.device {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+
+.quiet {
+  color: var(--text-3);
+}
+
+.steps li {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-12);
+  padding: var(--sp-4) 0;
+  overflow-wrap: anywhere;
+}

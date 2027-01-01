@@ -1,0 +1,141 @@
+.now {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-20);
+}
+
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-16);
+  margin-bottom: var(--sp-8);
+}
+
+.counts a {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.counts a[data-tone='bad'] {
+  color: var(--crit);
+  font-weight: var(--fw-medium);
+}
+
+.fine {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.fine svg {
+  color: var(--ok);
+}
+
+.rows {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-2);
+}
+
+.rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-8);
+  min-height: 34px;
+  padding: var(--sp-4) var(--sp-12);
+}
+
+.rows li + li {
+  border-top: 1px solid var(--line);
+}
+
+.rows svg,
+.tiles svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.thing {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-1);
+  cursor: pointer;
+  font: inherit;
+  font-weight: var(--fw-medium);
+  text-align: start;
+  text-overflow: ellipsis;
+}
+
+.thing:hover {
+  text-decoration: underline;
+}
+
+.where,
+.more {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.more {
+  display: inline-block;
+  margin-top: var(--sp-6);
+  color: var(--accent-strong);
+}
+
+.title {
+  margin-bottom: var(--sp-8);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+  gap: var(--sp-8);
+}
+
+.tiles a {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: 36px;
+  padding: var(--sp-4) var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-2);
+  color: var(--text-1);
+  text-decoration: none;
+}
+
+.tiles a:hover {
+  border-color: var(--line-strong);
+}
+
+.child {
+  flex: 1;
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.steps li {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-12);
+  padding: var(--sp-4) 0;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .rows li,
+  .tiles a {
+    min-height: 44px;
+  }
+}

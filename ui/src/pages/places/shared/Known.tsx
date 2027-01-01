@@ -6,6 +6,7 @@
  */
 
 import { Eye, Link2, PenLine } from 'lucide-react';
+import { create } from 'zustand';
 import type { Basis, How } from '@/api/types/places/door';
 import { Icon } from '@/design/Icon';
 import { Tooltip } from '@/design/Tooltip';
@@ -47,12 +48,26 @@ export function knownText(basis: Basis): string {
   }
 }
 
+/** After how long without anybody looking the pen fades; the settings say it. */
+export const useFade = create<{ days: number }>(() => ({ days: 365 }));
+
+const DAY_MS = 86_400_000;
+
+/** What was read or looked at so long ago that it may be otherwise by now. */
+export function isOld(basis: Basis, days: number, now: number = Date.now()): boolean {
+  if (basis.mark === 'seen') return !basis.current;
+  if (basis.mark !== 'written') return false;
+  return now - Math.max(basis.at, basis.checked?.at ?? 0) > days * DAY_MS;
+}
+
 export function Known({ basis }: { basis: Basis }) {
-  const text = knownText(basis);
+  const { days } = useFade();
+  const old = isOld(basis, days);
+  const text = `${knownText(basis)}${old && basis.mark === 'written' ? '. Nobody has looked since' : ''}`;
   const icon = basis.mark === 'seen' ? Eye : basis.mark === 'written' ? PenLine : basis.mark === 'follows' ? Link2 : null;
   return (
     <Tooltip content={text} describe={false}>
-      <span role="img" aria-label={text} className={styles.mark} data-old={(basis.mark === 'seen' && !basis.current) || undefined}>
+      <span role="img" aria-label={text} className={styles.mark} data-old={old || undefined}>
         {icon ? <Icon icon={icon} size={12} /> : <span aria-hidden="true">~</span>}
       </span>
     </Tooltip>

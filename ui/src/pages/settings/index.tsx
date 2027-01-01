@@ -21,6 +21,7 @@ import { Connections } from './Connections';
 import { Credentials } from './Credentials';
 import { DeviceTypes } from './DeviceTypes';
 import { General } from './General';
+import { PlacesSettings } from '@/pages/places/settings/PlacesSettings';
 import { Security } from './Security';
 import { availableSections, type SettingsSection } from './sections';
 import styles from './Settings.module.css';
@@ -32,6 +33,7 @@ const BODIES: Record<string, () => React.ReactElement> = {
   credentials: Credentials,
   'device-types': DeviceTypes,
   connections: Connections,
+  places: PlacesSettings,
   about: About,
 };
 

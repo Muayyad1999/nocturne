@@ -1,0 +1,136 @@
+.detail {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-12);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--sp-16) var(--sp-20);
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-12);
+}
+
+.title {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-8);
+  min-width: 0;
+  min-height: 32px;
+}
+
+.title h2 {
+  min-width: 0;
+  font-size: var(--fs-16);
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+.title > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.field {
+  flex: 0 1 320px;
+}
+
+.kind,
+.of {
+  color: var(--text-3);
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  gap: var(--sp-4);
+}
+
+.new {
+  max-width: 420px;
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--radius-control);
+  background: var(--warn-soft);
+  overflow-wrap: anywhere;
+}
+
+.notice svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--warn);
+}
+
+.notice[data-tone='bad'] {
+  background: var(--crit-soft);
+}
+
+.notice[data-tone='bad'] svg {
+  color: var(--crit);
+}
+
+.door {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-20);
+}
+
+.door li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.door svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.door button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-1);
+  cursor: pointer;
+  font: inherit;
+}
+
+.door button:hover {
+  text-decoration: underline;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: var(--sp-12);
+}
+
+@media (max-width: 600px) {
+  .detail {
+    padding: 0 var(--sp-12) var(--sp-16);
+  }
+}
+
+@media (pointer: coarse) {
+  .door button,
+  .door a {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
