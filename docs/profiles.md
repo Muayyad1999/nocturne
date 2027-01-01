@@ -874,13 +874,19 @@ format is written with `%Y %m %d %e %b %a %H %M %S` and literal text, and
 gives a whole date and time; one of `armed.formats` may leave out the year or
 the whole date, and then means the next such moment from the device's clock on.
 
-Two things to try on a real device before anything else, because both look
-right and are not on RouterOS:
+Two things to try on a real device before anything else, because what looks
+right is not on RouterOS:
 
-* **When the first run is.** An entry with `start-time=startup` runs a whole
-  number of intervals after the *router* started, which can be a second after
-  it was armed. Without a start time it runs one interval after it was added
-  (seen on 7.16 and 6.49), and a reboot does not move it (seen on 6.49).
+* **What its timer goes by.** Set the device's clock back an hour while the
+  revert is armed, and cut its power: it must come all the same. On RouterOS an
+  entry without a start time is due one interval after it was added, by the
+  *calendar*. With the clock set back it came late by the whole step, and on a
+  router that started again with its clock lost (many boards have no battery
+  for it) it was due days later (seen on 7.16). An entry with
+  `start-time=startup` goes by the time since the router started, and neither
+  moves it. But it runs at whole numbers of its interval after that start, so
+  the first run can come a second after it was armed: the interval has to be
+  chosen so that it does not.
 * **Whether the mark is there before the revert ran.** RouterOS 7 logs a new
   scheduler entry with its whole script, so a body with
   `:log info "{name} ran"` in it leaves its mark by being armed. Write the mark
