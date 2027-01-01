@@ -1,0 +1,21 @@
+about things | cells parted by comma | no headings
+column "-" is name
+column "-" is building
+takes [top] In which site are the new buildings? (HQ | In none, they stand for themselves) rows [1, 2, 3, 4] taken: place:hq
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [1, 2, 3, 4] taken: kind:switch
+rows: 4 new
+makes building "مبنى ٣" in "HQ" for 2 rows
+makes building "مبنى ٤" in "HQ" for 2 rows
+makes 4 x switch
+
+1 new: New switch in مبنى ٣
+  > gear.save place="tmp:p1" tmp="g1" name="سويتش ١" kind="switch"
+
+2 new: New switch in مبنى ٣
+  > gear.save place="tmp:p1" tmp="g2" name="سويتش ٢" kind="switch"
+
+3 new: New switch in مبنى ٤
+  > gear.save place="tmp:p2" tmp="g3" name="سويتش ٣" kind="switch"
+
+4 new: New switch in مبنى ٤
+  > gear.save place="tmp:p2" tmp="g4" name="سويتش ٤" kind="switch"

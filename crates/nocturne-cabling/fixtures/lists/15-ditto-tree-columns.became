@@ -1,0 +1,36 @@
+about places | cells parted by semicolon | headings in row 1
+column "Site" is site
+column "Building" is building
+column "Floor" is floor
+column "Closet" is closet
+rows: 4 new, 1 skipped
+makes building "Building E" in "HQ" for 3 rows
+makes floor "Ground floor" in "HQ / Building E" for 1 rows
+makes closet "Closet E0" in "HQ / Building E / Ground floor" for 1 rows
+makes floor "1st floor" in "HQ / Building E" for 1 rows
+makes closet "Closet E1" in "HQ / Building E / 1st floor" for 1 rows
+makes floor "2nd floor" in "HQ / Building E" for 1 rows
+makes closet "Closet E2" in "HQ / Building E / 2nd floor" for 1 rows
+makes building "Building F" in "HQ" for 1 rows
+makes floor "Ground floor" in "HQ / Building F" for 1 rows
+makes closet "Closet F0" in "HQ / Building F / Ground floor" for 1 rows
+
+1 skipped: The headings
+
+2 new: Makes a closet in Ground floor
+    "HQ" is place:hq
+    "E0" means "Closet E0"
+
+3 new: Makes a closet in 1st floor
+    - means "HQ", is place:hq, from Above
+    - means "Building E", from Above
+    "E1" means "Closet E1"
+
+4 new: Makes a closet in 2nd floor
+    - means "HQ", is place:hq, from Above
+    - means "Building E", from Above
+    "E2" means "Closet E2"
+
+5 new: Makes a closet in Ground floor
+    - means "HQ", is place:hq, from Above
+    "F0" means "Closet F0"
