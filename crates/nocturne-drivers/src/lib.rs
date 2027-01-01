@@ -17,6 +17,9 @@
 //!   reads the answers into the common words of [`camera`]. It sends nothing.
 //! * [`term`] — cleans raw terminal bytes (escape sequences, backspaces,
 //!   pager redraws) into plain text.
+//! * [`typed`] — what of a text a console would not take as that text: keys,
+//!   letters it cuts to seven bits, lines it cuts short. Asked before
+//!   anything is typed.
 //! * [`hier`] — parses configuration into a tree and computes the exact
 //!   commands that turn one configuration into another.
 //! * [`policy`] — classifies a command as read-only, state-changing,
@@ -38,4 +41,5 @@ pub mod profile;
 pub mod radio;
 pub mod session;
 pub mod term;
+pub mod typed;
 pub mod web;

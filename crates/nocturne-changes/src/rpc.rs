@@ -17,7 +17,7 @@ use crate::model::{
 };
 use crate::redact::{self, ChangeView, Hider};
 use crate::settings::Settings;
-use crate::{apply, autonomy, db, plan, rollback};
+use crate::{apply, autonomy, db, plan, rollback, typed};
 
 // ------------------------------------------------------------------ helpers
 
@@ -70,9 +70,10 @@ fn resolve_targets(app: &App, inputs: Vec<TargetInput>) -> AppResult<Vec<Target>
         return Err(AppError::invalid("a change needs at least one device"));
     }
     let mut targets: Vec<Target> = Vec::with_capacity(inputs.len());
-    for input in inputs {
+    for mut input in inputs {
         let device = inventory::find(app, &input.device_id)?;
         check_intent(&input.intent, &device.name)?;
+        typed::accept(app, &mut input.intent, &device)?;
         if targets.iter().any(|target| target.device_id == device.id) {
             return Err(AppError::invalid(format!(
                 "`{}` appears twice in this change; put everything it should get in one entry",
@@ -258,7 +259,9 @@ fn start_planning(app: &App, change: &mut Change) -> AppResult<Planning> {
                             },
                         )
                         .await?;
-                        let planned = plan::plan_on(&app, &mut cli, &intent, &options).await;
+                        let planned =
+                            plan::plan_on(&app, &mut cli, &intent, &options, undoes.is_some())
+                                .await;
                         cli.close().await;
                         let mut planned = planned?;
                         if let Some(original) = &undoes {
@@ -622,6 +625,8 @@ pub fn register(builder: &mut AppBuilder) {
                 )));
             }
 
+            typed::check_stored(&app, &change)?;
+
             change.approval = Some(Approval {
                 by: params.by.unwrap_or_else(|| "user".into()),
                 at: now_ms(),
@@ -930,9 +935,10 @@ pub fn register(builder: &mut AppBuilder) {
 
     router.add(
         "changes.preview",
-        |app: App, params: PreviewParams| async move {
+        |app: App, mut params: PreviewParams| async move {
             let device = inventory::find(&app, &params.device_id)?;
             check_intent(&params.intent, &device.name)?;
+            typed::accept(&app, &mut params.intent, &device)?;
             let options = params.options.unwrap_or_default();
             let settings = Settings::read(&app);
             let mut cli = connect::cli(
@@ -947,7 +953,7 @@ pub fn register(builder: &mut AppBuilder) {
             // As in a planning job: a failed login can quote what the device
             // printed last.
             .map_err(|err| Hider::for_device(&app, &device.id).error(err))?;
-            let planned = plan::plan_on(&app, &mut cli, &params.intent, &options).await;
+            let planned = plan::plan_on(&app, &mut cli, &params.intent, &options, false).await;
             cli.close().await;
             Ok(redact::plan(
                 &app,
@@ -1027,6 +1033,7 @@ fn require_verified_or_allowed(app: &App, change: &Change) -> AppResult<()> {
 
 async fn start_apply(app: &App, mut change: Change, origin: &str) -> AppResult<Started> {
     require_verified_or_allowed(app, &change)?;
+    typed::check_stored(app, &change)?;
     let claim = db::claim(app, &change, "applied")?;
     let device_ids: Vec<String> = change
         .targets

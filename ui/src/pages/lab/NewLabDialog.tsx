@@ -14,17 +14,20 @@ import { ErrorState } from '@/design/ErrorState';
 import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
 import { Skeleton } from '@/design/Skeleton';
+import { nameHint, sizeWords } from './words';
 import styles from './NewLabDialog.module.css';
 
 export interface NewLabDialogProps {
   open: boolean;
   onClose: () => void;
-  onCreate: (params: { name: string; example?: string }) => void;
+  onCreate: (params: { name: string; example?: string; first_read?: boolean }) => void;
   busy: boolean;
 }
 
 /** The id the backend uses for "nothing on the canvas". */
 const EMPTY = '';
+/** The id `labs.examples` lists the campus with. */
+const DEMO = 'demo';
 
 export function NewLabDialog({ open, onClose, onCreate, busy }: NewLabDialogProps) {
   const examples = useRpc<ExampleInfo[]>('labs.examples', undefined, { enabled: open });
@@ -50,6 +53,9 @@ export function NewLabDialog({ open, onClose, onCreate, busy }: NewLabDialogProp
               onCreate({
                 name: name.trim() || chosen?.name || 'New lab',
                 ...(example === EMPTY ? {} : { example }),
+                // The demo is there to look around in, so its devices are
+                // read and backed up when it runs for the first time.
+                ...(example === DEMO ? { first_read: true } : {}),
               })
             }
           >
@@ -58,7 +64,7 @@ export function NewLabDialog({ open, onClose, onCreate, busy }: NewLabDialogProp
         </>
       }
     >
-      <Field label="Name" hint="Lab names are unique: every node becomes a device called “lab/node”.">
+      <Field label="Name" hint={nameHint(chosen)}>
         <Input
           data-autofocus
           value={name}
@@ -104,7 +110,7 @@ export function NewLabDialog({ open, onClose, onCreate, busy }: NewLabDialogProp
             >
               <span className={styles.choiceName}>
                 {item.name}
-                <span className={styles.nodes}>{item.nodes} devices</span>
+                <span className={styles.nodes}>{sizeWords(item)}</span>
               </span>
               <span className={styles.choiceWhat}>{item.description}</span>
               {item.teaches.length > 0 && (
