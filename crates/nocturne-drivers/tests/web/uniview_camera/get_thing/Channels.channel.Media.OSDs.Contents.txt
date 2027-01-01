@@ -1,0 +1,88 @@
+source: LAPI for cameras and recorders, OSDContent
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/Media/OSDs/Contents",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Num": 4,
+   "ContentList": [
+    {
+     "ID": 0,
+     "Enabled": 1,
+     "Num": 1,
+     "ContentInfo": [
+      {
+       "ContentType": 12,
+       "Value": "Gate 3"
+      }
+     ],
+     "Area": {
+      "TopLeft": {
+       "X": 0,
+       "Y": 9000
+      }
+     }
+    },
+    {
+     "ID": 1,
+     "Enabled": 1,
+     "Num": 1,
+     "ContentInfo": [
+      {
+       "ContentType": 2,
+       "Value": ""
+      }
+     ],
+     "Area": {
+      "TopLeft": {
+       "X": 7000,
+       "Y": 0
+      }
+     }
+    },
+    {
+     "ID": 2,
+     "Enabled": 1,
+     "Num": 1,
+     "ContentInfo": [
+      {
+       "ContentType": 1,
+       "Value": "Do not enter"
+      }
+     ],
+     "Area": {
+      "TopLeft": {
+       "X": 0,
+       "Y": 0
+      }
+     }
+    },
+    {
+     "ID": 3,
+     "Enabled": 0,
+     "Num": 1,
+     "ContentInfo": [
+      {
+       "ContentType": 1,
+       "Value": ""
+      }
+     ],
+     "Area": {
+      "TopLeft": {
+       "X": 0,
+       "Y": 500
+      }
+     }
+    }
+   ]
+  }
+ }
+}

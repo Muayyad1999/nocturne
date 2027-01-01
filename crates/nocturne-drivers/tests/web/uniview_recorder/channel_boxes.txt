@@ -1,0 +1,34 @@
+source: LAPI for cameras and recorders, DeviceInfoList
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/System/DeviceInfos",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Nums": 2,
+   "DeviceInfos": [
+    {
+     "ID": 1,
+     "DeviceName": "Gate 3",
+     "DeviceModel": "IPC3614SR3-DPF28M",
+     "SerialNumber": "210235C3TS3188000042",
+     "FirmwareVersion": "IPC_D1201-B5022P20D1702"
+    },
+    {
+     "ID": 2,
+     "DeviceName": "Yard",
+     "DeviceModel": "IPC3614SR3-DPF28M",
+     "SerialNumber": "210235C3TS3188000043",
+     "FirmwareVersion": "IPC_D1201-B5022P20D1702"
+    }
+   ]
+  }
+ }
+}

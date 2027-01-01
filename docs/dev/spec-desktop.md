@@ -19,6 +19,11 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
 * Every backend `Event` is emitted to all windows as `nocturne://event` with
   payload `{ topic, payload, at }`. If the forwarder falls behind the
   broadcast channel, emit `{topic: "events.lagged", payload: {missed}, at}`.
+  A panic while an event is emitted costs that event and not the forwarder:
+  it writes an error to the log, starts again a second later with the same
+  subscription, and sends `events.lagged` for what was lost. The page cannot
+  see for itself that nobody forwards any longer: the channel it listens on
+  stays open.
   The shell has one more topic of its own, `shell.ask_for_password` `{}`:
   somebody clicked on the notification that the vault is locked, and the
   interface asks for the master password, whatever was answered to it before.
@@ -101,10 +106,29 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   session bus ("an object is already exported") and the panel is left with
   an icon whose menu does not answer. Starting Nocturne again brings a
   hidden window back on every platform (single instance, below), and so
-  does a click on a
-  notification; that is the way back on a desktop that shows no tray icons
-  (GNOME without the AppIndicator extension): the window still hides there,
-  and the log says the icon could not be made only when it could not.
+  does a click on a notification, on Windows as long as it is on the screen
+  (Notifications, below); that is the way back on a desktop that shows no
+  tray icons (GNOME without the AppIndicator extension): the window still
+  hides there, and the log says the icon could not be made only when it
+  could not.
+  While alerts are firing on a screen channel that is switched on, the icon
+  carries a mark — a dot in the alert colour with a dark ring, in its
+  top-right quarter, drawn at run time from the application's own icon — and
+  says how many: "Nocturne — 2 alerts need attention" when it is pointed at,
+  and the same words in the menu, "Show Nocturne — 2 alerts need attention",
+  which is where Linux says them, since an indicator there has no tooltip.
+  It always appears with the product's name alone and takes the number once
+  it is there, because Windows keeps what an icon says as it appears for its
+  name, and a screen reader reads that out first for as long as it is there.
+  The number is the engine's (`alerts.summary`, `on_screens.firing`), read at
+  the start and after every `alerts.changed` and channel event, at most once
+  a second; when it cannot be read the sign stays as it is, because unknown
+  is not zero. It is on the Dock icon on macOS too, on a Linux dock that
+  reads counts through `libunity`, and on Windows, whose taskbar has no
+  number, as the dot over the taskbar button — with this setting on or off.
+  The two editions' icons have ids of their own: on Linux the icon is a file
+  named after its id, and side by side under one name they would take each
+  other's picture away.
   The shell reads the setting the way any client does — `settings.get` for
   the `general` section once the engine is up, then every
   `settings.changed` for it — and the core declares the section. On Linux
@@ -208,26 +232,56 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   process ends inside the event loop with `std::process::exit`, which runs
   no destructor, and the lines still queued are the ones about why.
 * **Notifications**: when an `alerts.changed` event carries
-  `notification: "firing"` for an alert of severity high or critical and the
-  window is not focused (its own focus events say so; a hidden window is
-  not), show a system notification (`tauri-plugin-notification`), at most
-  one per 10 s. The events are read from the engine's own stream
-  (`App::subscribe`, `notify::watch`), not from the window channel, which
-  a script in the page could write to. Clicking a notification brings the
+  `notification: "firing"`, the first of the alert's `screens` that is a
+  screen channel switched on now decides (`docs/dev/spec-local-alerts.md`,
+  "The desktop shell"): its `system_notification` says whether the system
+  shows a notification (`tauri-plugin-notification`) always, never, or only
+  while the window is not focused — its own focus events say so; a hidden
+  window is not. An alert with no such channel shows none. The words are
+  "Critical alert" and the rule's name; the device and the title, which can
+  hold what a device wrote, only where the channel includes them, because
+  the system keeps what it shows and may show it on a locked screen. At most
+  one per 10 s: what comes in between is counted, and one notification at
+  the end says "3 more alerts need attention". Only an alert worse than all
+  that were shown by themselves is shown at once in between, in its own
+  words. Testing a screen channel shows a notification that says it is a
+  test, with the window in front too. Each alert announced on a channel also
+  asks the window system for attention while the window is not focused
+  (`src/attention.rs`: the taskbar button flashes, the Dock icon bounces, a
+  Linux window manager gets the urgency hint), and takes it back when it is —
+  and before the shell itself brings the window forward, because on
+  Windows tao passes nothing on for the window that is active, and the button
+  would go on flashing in front of the person — and once no alert needs
+  attention any more, because somebody else has them or they are over. A window
+  hidden in the tray has no taskbar button and is asked for nothing. The
+  events are read from the engine's own stream
+  (`App::subscribe`, `notify::watch`), not from the window channel,
+  which a script in the page could write to, and the channels and the count
+  through `App::rpc`; the page has no permission to notify, to ask for
+  attention or to touch the tray. Clicking a notification brings the
   window forward — shown, restored, focused — on every platform: the shell
   registers the plugin's action handler (`on_action`, `tap`) before the
   first notification can be shown, since one shown while nothing listens
   reports no click (on Linux it then offers the server no default action,
   and KDE, XFCE, dunst and mako just dismiss it; GNOME and macOS bring the
   application forward by themselves, a hidden window included only through
-  the handler). The shell does not decide what is new: the monitor says on
-  which one event an alert's firing notice went to the channels
+  the handler). On Windows that is a click while the notification is on the
+  screen: six seconds, unless the person has given notifications longer in
+  Windows' own settings (Accessibility → Visual effects). One that has gone
+  by waits in the notification centre, and a click on it there does nothing:
+  Windows then calls a COM class named in the program's Start menu entry, or
+  opens an address whose scheme an installer registered, and the plugin and
+  the installers make neither, on purpose (`docs/dev/spec-local-alerts.md`,
+  Decision 24). The taskbar button, the tray icon and starting Nocturne again
+  are the ways back from there. The shell does not decide what is new: the
+  monitor says on which one event an alert's firing notice went to the channels
   (`docs/dev/features/monitor.md`), so maintenance windows, snoozes and a
   notice held back until a window closes are honoured here by reading that
-  field and nothing else. `state`, `count`, `muted_by_maintenance` and
-  `snoozed_until` are not looked at — guessing from them announced alerts
-  the channels had kept quiet about, and announced an alert again whenever
-  it was snoozed.
+  field. `count` and `muted_by_maintenance` are not looked at, and `state`
+  and `snoozed_until` only to leave out of the "more alerts" what has been
+  dealt with meanwhile: guessing from them what is new announced alerts the
+  channels had kept quiet about, and announced an alert again whenever it
+  was snoozed.
 * **A locked vault nobody can see** (`src/locked.rs`,
   `docs/dev/spec-way-back-in.md`): the question for the master password is in the
   window, so when no window is on the screen — hidden in the tray, or
@@ -493,6 +547,88 @@ the free edition's identifier and name.
    `default` action and its `ActionInvoked` brings the window back, the
    menu's Show and Quit do what they say, turning the setting off takes the
    icon down, and with it off closing quits.
+   What the shell shows of alerts was checked the same way on 25 December
+   2026, with a window manager (openbox), another program to be in front and
+   a stand-in for the dock that reads counts (`com.canonical.Unity`) beside
+   the other two, and the icons looked at as pictures, on light and on dark:
+   * a critical alert with the window in front: the tray icon takes its
+     mark, its menu says "Show Nocturne — 1 alert needs attention", the dock
+     hears 1 for `application://Nocturne.desktop`; no notification, no hint;
+   * one while the window is hidden: "High alert" / "Interface down", and a
+     click on it puts the window back in front. A hidden window is given no
+     urgency hint: the tray is its sign;
+   * one while another program is in front: the hint is on the window
+     (`WM_HINTS`, `_NET_WM_STATE_DEMANDS_ATTENTION`), and gone as soon as
+     the person is back;
+   * four at once: the first in its own words, and ten seconds after it
+     "Nocturne" / "3 more alerts need attention"; the numbers in the menu
+     and on the dock follow at most once a second;
+   * Test with the window in front: "Nocturne test notification";
+   * a channel that includes the title: a title with markup in it arrives as
+     plain words;
+   * everything resolved: the plain icon, "Show Nocturne", no number on the
+     dock; quit from the menu and started again with an alert firing, the
+     icon has its mark from the moment it is there, and turning the setting
+     off and on again keeps it.
+   On Windows it was looked at on the same day, on the desktop of a Windows
+   Server 2025 machine, whose taskbar is Windows 11's. The program stood in
+   a folder of its own with the Start menu entry the installer makes, and a
+   script minimised, closed and clicked, read the taskbar, the tray and the
+   notifications through UI Automation, and took pictures; in the copies
+   built for this, and only in them, it could leave calls for `App::rpc` in
+   a folder. Do Not Disturb was on there at first: Windows then shows
+   nothing on the screen and puts every notification into its notification
+   centre. With it off:
+   * a critical alert with the window in front: nothing flashes, no
+     notification; the tray icon takes its mark and says "Nocturne — 1 alert
+     needs attention" when it is pointed at, and the taskbar button has the
+     dot, which Windows 11 puts in its top-right corner. Both are plain to
+     see on a light taskbar and on a dark one;
+   * one while the window is minimised: the button flashes red until the
+     window is back (fourteen times in the first fifteen seconds), and
+     "Critical alert" / "Device down" comes up under Nocturne's name and
+     icon, silently. A lesser alert flashes four times, and the button stays
+     red until the window is back;
+   * a notification is on the screen for six seconds, whether somebody works
+     or nobody has touched the machine for half a minute, longer only while
+     the pointer rests on it. Windows does not show it again: three with
+     nobody there are three entries in the notification centre;
+   * four at once: the first in its own words, and ten seconds after it
+     "Nocturne" / "3 more alerts need attention";
+   * while the window is hidden there is no button; the tray icon counts on,
+     and its menu says "Show Nocturne — 4 alerts need attention";
+   * a click on the notification while it is on the screen, a click on the
+     tray icon, and starting Nocturne again each put the window in front,
+     whether it was hidden, minimised or behind something else, with the dot
+     on its button and no flashing. That last took a change: the four flashes
+     of a lesser alert went on for two or three seconds in front of the
+     person. They still do for somebody who clicks the button or the window
+     itself while they last; a critical alert's stop at once;
+   * a notification that has gone by, clicked in the notification centre:
+     nothing happens and it stays there, whether Nocturne runs or not;
+   * Test with the window in front: "Nocturne test notification";
+   * everything resolved: the plain icon, "Nocturne", and no dot. Ended and
+     started again with alerts firing, icon and button are marked from the
+     start; with the setting turned off the icon goes and the dot stays.
+   The tray was looked at once more there on 1 January 2027, with the code as
+   it is now:
+   * pointed at, the icon says "Nocturne — 2 alerts need attention", "1 alert
+     needs attention" as one is resolved, and "Nocturne" with no mark after
+     the last; and it is called "Nocturne" throughout, also after it was
+     hidden and came back with alerts firing. Before, it went on being called
+     "Nocturne — 3 alerts need attention" with none left;
+   * Windows' taskbar (`explorer.exe`) ended and started again with two
+     firing: the tray icon is back by itself with its mark and its words, and
+     the dot is on the button again as soon as the window has gained or lost
+     the focus. The toolkit puts that icon back with the words it has just
+     then, so it keeps them for its name until it is hidden or Nocturne is
+     started again.
+   * a critical alert while the window is minimised or behind another one: the
+     button flashes, and goes on while one of two alerts is left. As soon as
+     somebody has acknowledged the last of them, or it is resolved, the button
+     is as it was before, within about a second, and the next alert makes it
+     flash again. Until then it had gone on, for an alert a colleague had
+     long taken.
    The locked vault too, with a window manager on the display: with a master
    password set, the program is quit and started again. The window asks for
    it, and while it is on the screen the system says nothing. Closed to the
@@ -507,8 +643,23 @@ the free edition's identifier and name.
    which folder a second launch asked for and which arguments are refused
    (`src/data_dir.rs`), where the window may navigate (`src/navigation.rs`),
    and — with the real engine behind `App::rpc` — which alert events become
-   a notification (`src/notify.rs`), what the tray setting makes closing do
-   (`src/tray.rs`), and that quitting waits for a job to record that it was
-   stopped (`src/stopping.rs`).
-5. `cargo check -p nocturne-desktop --target x86_64-pc-windows-gnu` if the
-   toolchain allows it; otherwise report what blocked it.
+   a notification and in what words (`src/notify.rs`), when attention is
+   asked for and taken back (`src/attention.rs`), what the tray setting makes
+   closing do, how many alerts the tray and the badge count, when their signs
+   are painted again and what the marked icons look like (`src/tray.rs`), and
+   that quitting waits for a job to record that it was stopped
+   (`src/stopping.rs`). What the tests about alerts share is
+   `src/testing.rs`: the engine, and a window that writes down what is done
+   to it.
+5. What only Windows compiles is linted there in both editions, and the
+   crate's tests run there: `ci.yml` does it for every change, and `try.yml`
+   with its input `desktop` for a branch that is being worked on. Passing on
+   Linux says little about that: a unit test that makes, or can drop, a
+   window or a menu item draws the window toolkit into the test program, and
+   Windows does not start one that has it in it
+   (`STATUS_ENTRYPOINT_NOT_FOUND`: the toolkit wants version 6 of comctl32,
+   which only the application's own manifest asks for). So what decides is
+   kept apart from what the toolkit holds (`Said` in `src/tray.rs`).
+   `cargo check -p nocturne-desktop --target x86_64-pc-windows-gnu` is
+   quicker for one line, where the toolchain allows it; otherwise report
+   what blocked it.

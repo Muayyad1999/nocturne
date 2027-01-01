@@ -256,9 +256,14 @@ for a change to an attached policy that would go over, "the policy map is
 not modified", command reference, `service-policy`), and the template sets
 voice, video and critical data in that order without knowing the shares
 the device has. Run again to move share from a later class to an earlier
-one (critical data down, voice up), it is refused at the first line that
-would go over and the change is rolled back; the description says to lower
-the one share in a run of its own and raise the other in the next. The
+one (critical data down, voice up), it would go over on the way: the change
+pipeline sends the line that lowers critical data first and every other line
+as it was rendered, and the plan says so (`docs/dev/features/changes.md`,
+"Quality of service"). Shares that do not fit at the end either, beside a
+class somebody added to the policy by hand, are refused when the run is
+planned, before anything is sent, naming the class that keeps its share. A
+device held to less than 99 percent refuses the line itself, and the change is
+rolled back. The template's description says the same. The
 access-port template cannot know which input policy a port
 has: a port holds one ("Only one policy map per ingress port is
 supported"), and a policy on a port is applied before its trust state
@@ -567,8 +572,8 @@ classes, a port re-marked and then moved to `trust` — every marking ends in
 exactly one class and the port holds the one policy or none
 (`nocturne-changes`' `tests/qos_template_reruns.rs` rehearses the same runs
 through the change pipeline, dead-man switch included, and a WAN run that
-moves share to voice before critical data gives it up, which the device
-refuses half way and the pipeline rolls back to exactly what it was); **the configuration the
+moves share to voice before critical data gives it up, which the pipeline
+puts in order and applies); **the configuration the
 simulated router ends up with is exactly what `nocturne_drivers::hier`
 predicts from the lines**, compared as the change pipeline compares them
 (every line with the section it is in), for defaults and for values typed as

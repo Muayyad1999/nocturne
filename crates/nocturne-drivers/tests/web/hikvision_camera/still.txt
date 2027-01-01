@@ -1,0 +1,7 @@
+source: Intelligent Security API (General Application), Streaming/channels/<ID>/picture
+mark: doc
+status: 200
+type: image/jpeg
+body: hex
+
+ffd8 ffe0 0010 4a46 4946 0001 0100 0001 0001 0000 ffd9

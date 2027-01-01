@@ -1,0 +1,9 @@
+source: HTTP API 3.35, 4.8.12
+mark: doc
+status: 200
+type: text/plain
+
+table.RTSP.Enable=true
+table.RTSP.Port=554
+table.RTSP.RTP.EndPort=40000
+table.RTSP.RTP.StartPort=20000

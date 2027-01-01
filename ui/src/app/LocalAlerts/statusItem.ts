@@ -15,7 +15,7 @@ import { useConnection } from '@/api/connection';
 import { useStatusItem, type StatusItem } from '@/app/StatusBar/statusItems';
 import { formatTime } from '@/lib/time';
 import { listenedChannels } from './decide';
-import type { WaitReason } from './gate';
+import { noSound, type WaitReason } from './gate';
 import { quietUntil } from './quiet';
 import { useChannelRows, useGate, useIsDesktop, useSoundState, useThisScreen } from './thisScreen';
 import type { SoundState, ThisScreenPrefs } from './types';
@@ -30,6 +30,8 @@ const hhmm = (at: number) => formatTime(at).slice(0, 5);
 
 export interface SoundItemInput {
   state: SoundState;
+  /** The desktop application, where there is no browser to speak of. */
+  desktop: boolean;
   /** The event stream is open: alerts can arrive. */
   connected: boolean;
   reason: WaitReason | null;
@@ -39,7 +41,7 @@ export interface SoundItemInput {
 }
 
 /** The item's words, or null when it is hidden. */
-export function soundItem({ state, connected, reason, prefs, quiet }: SoundItemInput): Omit<StatusItem, 'id' | 'onSelect'> | null {
+export function soundItem({ state, desktop, connected, reason, prefs, quiet }: SoundItemInput): Omit<StatusItem, 'id' | 'onSelect'> | null {
   const quietNames = quiet.map((entry) => entry.name).join(', ');
   if (state === 'no_channel') return null;
   if (!connected) {
@@ -65,7 +67,7 @@ export function soundItem({ state, connected, reason, prefs, quiet }: SoundItemI
             : 'Sound waits for a click',
         tone: 'warn',
         icon: VolumeOff,
-        detail: 'This browser lets a page play sound only after you click or press a key on it. Alerts are shown either way.',
+        detail: `${desktop ? 'This window can play sound only after you click or press a key in it.' : 'This browser lets a page play sound only after you click or press a key on it.'} Alerts are shown either way.`,
       };
     case 'muted':
       return {
@@ -84,7 +86,11 @@ export function soundItem({ state, connected, reason, prefs, quiet }: SoundItemI
     case 'off_here':
       return { label: 'Sound off here', icon: VolumeX, detail: "This screen's settings turn its sound off, or its volume is 0. Alerts are still shown." };
     case 'unavailable':
-      return { label: 'No sound in this browser', icon: VolumeOff, detail: 'This browser cannot play sound from a page. Alerts are shown either way.' };
+      return {
+        label: noSound(desktop),
+        icon: VolumeOff,
+        detail: `${desktop ? 'This computer’s web view cannot play sound.' : 'This browser cannot play sound from a page.'} Alerts are shown either way.`,
+      };
   }
 }
 
@@ -135,7 +141,7 @@ export function useSoundStatusItem(): void {
     const until = quietUntil(channel.screen.quiet, at);
     return until ? [{ name: channel.name, until: until.getTime() }] : [];
   });
-  const item = soundItem({ state, connected, reason: gate.reason, prefs, quiet });
+  const item = soundItem({ state, desktop, connected, reason: gate.reason, prefs, quiet });
 
   useStatusItem(
     item

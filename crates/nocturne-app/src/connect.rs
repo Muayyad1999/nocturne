@@ -568,6 +568,16 @@ async fn cli_staged(
 ) -> Result<Cli, (&'static str, AppError)> {
     let connecting = |err: AppError| ("connect", err);
     let device = inventory::find(app, device_id).map_err(connecting)?;
+    // Before anything is opened: to a camera a login typed at a prompt is one
+    // of the few tries after which it locks the account for everybody.
+    if let Some(platform) = profiles::registry(app).get(&device.profile)
+        && platform.profile.web.is_some()
+    {
+        return Err(connecting(AppError::invalid(format!(
+            "`{}` is a {}, which has no command line: nothing was sent to it",
+            device.name, platform.profile.name
+        ))));
+    }
     let settings = connection_settings(app);
 
     let semaphore = gate(app, &device.id, settings.max_sessions_per_device);
@@ -955,6 +965,37 @@ mod tests {
         // A credential that is gone is a fault to be told about at once, not
         // something the master password could mend.
         assert!(!credentials::behind_the_lock(app, "gone"));
+    }
+
+    #[tokio::test]
+    async fn a_camera_is_never_asked_for_a_prompt_or_a_command() {
+        let (lab, id) = one_device().await;
+        lab.app
+            .rpc(
+                "devices.update",
+                json!({"id": id, "profile": "dahua_camera"}),
+            )
+            .await
+            .unwrap();
+        let tested = lab
+            .app
+            .rpc("devices.test", json!({"id": id}))
+            .await
+            .unwrap();
+        assert_eq!(tested["ok"], false, "{tested}");
+        assert_eq!(tested["failed_at"], "connect");
+        let why = tested["error"]["message"].as_str().unwrap();
+        assert!(why.contains("no command line"), "{why}");
+        let asked = exec(&lab.app, &id, &["show version".into()]).await;
+        assert!(asked.is_err());
+        assert!(
+            cli(&lab.app, &id, CliOptions::default()).await.is_err(),
+            "what backup, collection, monitoring and a change open"
+        );
+        lab.fake("R1").with(|device| {
+            assert_eq!(device.sessions, 0, "nobody knocked");
+            assert!(device.seen.is_empty());
+        });
     }
 
     /// A feature that plugs the simulator in holds on to what it needs to
