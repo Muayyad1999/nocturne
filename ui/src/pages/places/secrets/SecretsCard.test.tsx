@@ -1,0 +1,78 @@
+// @vitest-environment happy-dom
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createQueryClient } from '@/api/queryClient';
+import { byName, click, mount, settle, unmount } from '../shared/testingDom';
+import { SecretsCard } from './SecretsCard';
+
+const backend = vi.hoisted(() => ({ rpc: vi.fn<(method: string, params?: unknown) => Promise<unknown>>() }));
+vi.mock('@/api/client', () => ({ rpc: backend.rpc, subscribe: () => () => undefined }));
+
+const CODE = 'not-a-real-code';
+let isBehind = false;
+
+beforeEach(() => {
+  isBehind = false;
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => isBehind);
+  backend.rpc.mockReset();
+  backend.rpc.mockImplementation(async (method) => {
+    if (method === 'app.methods') return ['places.secret.names'];
+    if (method === 'places.secret.names') {
+      return { rows: [{ name: 'Door code', wifi: false, changed_at: 1, by: { id: 'local', name: 'This computer' } }] };
+    }
+    if (method === 'places.secret.show') return { text: CODE, hide_at: Date.now() + 30_000 };
+    throw new Error(`nobody asks for ${method} here`);
+  });
+});
+afterEach(() => {
+  unmount();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const shown = () => document.body.textContent ?? '';
+
+async function open() {
+  mount(
+    <QueryClientProvider client={createQueryClient()}>
+      <SecretsCard of="place:b2a" name="Closet 2A" />
+    </QueryClientProvider>,
+  );
+  for (let n = 0; n < 50 && !shown().includes('Door code'); n++) {
+    await settle();
+    await new Promise((done) => setTimeout(done, 5));
+  }
+}
+async function show() {
+  click(byName('button', 'Show Door code'));
+  // `settle` waits by the clock, which stands still in the first test.
+  await act(async () => void (await new Promise((done) => setImmediate(done))));
+}
+
+describe('a code on the screen', () => {
+  it('is asked for by a person only, and hides itself after half a minute', async () => {
+    await open();
+    expect(backend.rpc.mock.calls.some(([method]) => method === 'places.secret.show')).toBe(false);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    await show();
+    expect(shown()).toContain(CODE);
+    act(() => void vi.advanceTimersByTime(29_000));
+    expect(shown()).toContain(CODE);
+    act(() => void vi.advanceTimersByTime(1_100));
+    expect(shown()).not.toContain(CODE);
+  });
+
+  it('hides as soon as the window is behind another', async () => {
+    await open();
+    await show();
+    expect(shown()).toContain(CODE);
+    isBehind = true;
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(shown()).not.toContain(CODE);
+    // It is asked for again, and written down again, to be seen again.
+    isBehind = false;
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(shown()).not.toContain(CODE);
+  });
+});
