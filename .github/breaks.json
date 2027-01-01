@@ -1,0 +1,205 @@
+[
+ {
+  "name": "a damaged text nobody has measured takes the list along",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "                tracing::warn!(%err, version = row.id, \"the size of a stored version is not known\");\n                None",
+  "new": "                return Err(err);",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "a version that has gone is said to be pinned",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "\"SELECT EXISTS (SELECT 1 FROM config_pins WHERE version_id = ?1 AND reason = ?2)\"",
+  "new": "\"SELECT ?1 > 0 OR ?2 IS NULL\"",
+  "test": "cargo test -p nocturne-config --lib"
+ },
+ {
+  "name": "the second device of a comparison shown in clear is in no audit entry",
+  "file": "crates/nocturne-config/src/diff.rs",
+  "old": "            b.audit_unredacted(app);",
+  "new": "            let _ = &b;",
+  "test": "cargo test -p nocturne-config "
+ },
+ {
+  "name": "a comparison hides what the first device type calls secret only",
+  "file": "crates/nocturne-config/src/diff.rs",
+  "old": "[a.profile(), b.profile()]",
+  "new": "[a.profile(), a.profile()]",
+  "test": "cargo test -p nocturne-config "
+ },
+ {
+  "name": "the copy a change saved escapes retention",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "        prune(app, device_id, kind.as_str(), keep)?;",
+  "new": "        let _ = keep;",
+  "test": "cargo test -p nocturne-config "
+ },
+ {
+  "name": "taking off a pin that is not there is written down",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "if version.pin_reasons != version_now.pin_reasons {",
+  "new": "if version.id == version_now.id {",
+  "test": "cargo test -p nocturne-config "
+ },
+ {
+  "name": "a list asked for by id is refused only when it is far too long",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "(None, Some(ids)) if ids.len() <= MOST_VERSIONS => {",
+  "new": "(None, Some(ids)) if ids.len() <= 2 * MOST_VERSIONS => {",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "the network of an interface is taken for an address of it",
+  "file": "crates/nocturne-config/src/own.rs",
+  "old": "if !address.is_unspecified() && !is_network {",
+  "new": "if !address.is_unspecified() && (!is_network || is_network) {",
+  "test": "cargo test -p nocturne-config --lib own"
+ },
+ {
+  "name": "unsaved lines are judged by the newest versions and not by the last backup",
+  "file": "crates/nocturne-config/src/coverage.rs",
+  "old": "        (Some(running), Some(startup)) => (running, startup),",
+  "new": "        (Some(running), Some(startup)) => (running, startup.min(running)),",
+  "test": "cargo test -p nocturne-config "
+ },
+ {
+  "name": "a saved copy somebody else saved is said to be the change's",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "if recognised && by_change {",
+  "new": "if recognised && (by_change || !by_change) {",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "deleting reads secrets in view again",
+  "file": "ui/src/pages/config/data.ts",
+  "old": "    invalidates: DELETED,",
+  "new": "    invalidates: ['config.'],",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/data.test.tsx"
+ },
+ {
+  "name": "a deleted old version reads secrets in view again",
+  "file": "ui/src/pages/config/data.ts",
+  "old": "const REPLACED = READ.filter((topic) => topic !== 'config.deleted');",
+  "new": "const REPLACED = READ;",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/data.test.tsx"
+ },
+ {
+  "name": "another device is shown with its secrets because the last one was",
+  "file": "ui/src/pages/config/Compare.tsx",
+  "old": "const revealed = shownOf === what;",
+  "new": "const revealed = shownOf !== null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Compare.test.tsx"
+ },
+ {
+  "name": "the age of the second device is that of the first",
+  "file": "ui/src/pages/config/Compare.tsx",
+  "old": "and of {otherName} from {minute(data.b.last_seen)}",
+  "new": "and of {otherName} from {minute(data.a.last_seen)}",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Compare.test.tsx"
+ },
+ {
+  "name": "a refused deletion keeps the old plan",
+  "file": "ui/src/pages/config/DeleteVersions.tsx",
+  "old": "onError: () => void plan.refetch(),",
+  "new": "onError: () => undefined,",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/DeleteVersions.test.tsx"
+ },
+ {
+  "name": "marking text in a hit opens it",
+  "file": "ui/src/pages/config/NetworkSearch.tsx",
+  "old": "if (window.getSelection()?.isCollapsed === false) return;",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/NetworkSearch.test.tsx"
+ },
+ {
+  "name": "a text typed before Back is written over where Back led",
+  "file": "ui/src/pages/config/addressed.ts",
+  "old": "    window.addEventListener('popstate', cancel);",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/addressed.test.tsx"
+ },
+ {
+  "name": "a size is invented for a text that cannot be read",
+  "file": "ui/src/pages/config/VersionPane.tsx",
+  "old": "version.bytes === undefined ? '; the text cannot be read any more' : `, ${formatBytes(version.bytes)}`",
+  "new": "`, ${formatBytes(version.bytes ?? 0)}`",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "the same secret of two devices looks like a difference between them",
+  "file": "crates/nocturne-config/src/diff.rs",
+  "old": "(redaction.text(&a.text), redaction.text(&b.text))",
+  "new": "(Redaction::for_profiles(app, [b.profile()]).text(&a.text), redaction.text(&b.text))",
+  "test": "cargo test -p nocturne-config "
+ },
+ {
+  "name": "the newest version is the one with the latest date",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "WHERE c.device_id = ?1 AND c.kind = ?2 ORDER BY c.id DESC LIMIT ?3\"",
+  "new": "WHERE c.device_id = ?1 AND c.kind = ?2 ORDER BY c.taken_at DESC, c.id DESC LIMIT ?3\"",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "the one that is never deleted is the one with the latest date",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "ORDER BY k.id DESC LIMIT 1)",
+  "new": "ORDER BY k.taken_at DESC, k.id DESC LIMIT 1)",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "the same text is stored at every backup after the clock was ahead",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "        return Ok((newest.id, false));",
+  "new": "        let _ = newest.id;",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "going back to what a misdated version holds goes unseen",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "        && misdated.is_some_and(|newest| newest.id > stored.id)",
+  "new": "        && misdated.is_some_and(|newest| newest.id < stored.id)",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "a version replaced while the clock was behind is taken for old",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "if ended.max(*reached) <= before {",
+  "new": "if ended <= before {",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "a date yet to come keeps everything after it",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "            if ended <= now {",
+  "new": "            if ended <= now || ended > now {",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "last seen is the latest date instead of the last look",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "DO UPDATE SET last_seen = excluded.last_seen,",
+  "new": "DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen),",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "a deletion meanwhile fails the backup",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "Err(err) if err.code == \"not_found\" => store_once(app, device_id, kind, text, origin),",
+  "new": "Err(err) if err.code == \"not_found\" => Err(err),",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "a damaged version before it fails the backup",
+  "file": "crates/nocturne-config/src/backup.rs",
+  "old": "                .ok();\n            let detail",
+  "new": "                .map(Some)?;\n            let detail",
+  "test": "cargo test -p nocturne-config --test versions "
+ },
+ {
+  "name": "a change dated in the future makes going back look like its saved copy",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "        if index > 0 && !since {\n            break;",
+  "new": "        if index > 0 && !since {\n            since = true;\n            continue;",
+  "test": "cargo test -p nocturne-config --test versions "
+ }
+]
