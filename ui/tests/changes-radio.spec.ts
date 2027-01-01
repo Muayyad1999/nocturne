@@ -1178,8 +1178,9 @@ test.describe('the page around it', () => {
         title: 'Name the uplink',
         intent: { type: 'lines', lines: ['comment uplink'] } as never,
         plan,
-        over: { origin: 'user', options: {}, state },
+        state,
         result,
+        over: { origin: 'user', options: {} },
       });
     await open(page, { changes: [lines('approved')], slow: { 'changes.get': 400 } });
     await page.getByRole('button', { name: /^Apply/ }).first().click();
