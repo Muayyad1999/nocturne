@@ -30,6 +30,7 @@ import { rangeText } from './addresses';
 import { useAddressHistory } from './data';
 import styles from './Dialogs.module.css';
 import { deviceChoices, fromNetwork, namesText, refusedField, widestGap } from './record';
+import { ReservePreview } from './ReservePreview';
 
 const STATUSES: readonly { value: Status; label: string }[] = [
   { value: 'active', label: 'in use' },
@@ -210,7 +211,7 @@ export function AddressDialog({
             label={several ? 'First address' : 'Address'}
             hint={
               reserving
-                ? 'Leave it empty to take the first address the engine finds free.'
+                ? 'Leave it empty to take the first one that is free and that DHCP does not hand out.'
                 : undefined
             }
             error={wrong('ip')}
@@ -255,6 +256,11 @@ export function AddressDialog({
             </Button>
             <span>The widest gap of this block.</span>
           </p>
+        )}
+
+        {/* Only while it is open: the answer is read again with every change. */}
+        {open && reserving && prefixId && countValid && (
+          <ReservePreview prefixId={prefixId} count={count} ip={draft.ip.trim()} />
         )}
 
         {!reserving && (

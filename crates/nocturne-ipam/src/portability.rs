@@ -59,6 +59,14 @@ struct PrefixCsv {
     dhcp_start: String,
     #[serde(default)]
     dhcp_end: String,
+    /// Several are separated like tags are. An empty field of these three
+    /// keeps what is there, as one of a file from before they existed does.
+    #[serde(default)]
+    dns: String,
+    #[serde(default)]
+    served_by: String,
+    #[serde(default)]
+    dhcp_alert_pct: String,
     #[serde(default)]
     tags: String,
 }
@@ -235,6 +243,21 @@ fn import_prefixes(
                 end: end.to_string(),
             }),
         };
+        let dhcp_alert_pct = match row.dhcp_alert_pct.trim() {
+            "" => None,
+            text => match text.trim_end_matches('%').trim().parse::<u8>() {
+                Ok(limit) if limit <= 100 => Some(Some(limit)),
+                _ => {
+                    result.rows.push(ImportRow {
+                        line,
+                        status: "invalid".into(),
+                        problem: Some(format!("`{text}` is not a limit in percent (0 to 100)")),
+                        value: serde_json::json!({"cidr": parsed}),
+                    });
+                    continue;
+                }
+            },
+        };
         let input = prefixes::PrefixInput {
             id: existing.clone(),
             cidr: Some(parsed.clone()),
@@ -245,6 +268,9 @@ fn import_prefixes(
             role: role_of(&row.role),
             gateway: Some(row.gateway.clone()),
             dhcp,
+            dns: Some(tags_of(&row.dns)).filter(|dns| !dns.is_empty()),
+            served_by: Some(row.served_by.clone()).filter(|who| !who.trim().is_empty()),
+            dhcp_alert_pct,
             tags: Some(tags_of(&row.tags)),
         };
         let value = serde_json::json!({
@@ -318,6 +344,9 @@ fn validate_prefix(input: &prefixes::PrefixInput, entries: &[Entry]) -> AppResul
                 address.text
             )));
         }
+    }
+    for server in input.dns.iter().flatten() {
+        net::addr(server)?;
     }
     if let Some(dhcp) = &input.dhcp {
         let start = net::addr(&dhcp.start)?;
@@ -625,6 +654,9 @@ pub fn export(app: &App, kind: &str, include_observed: bool) -> AppResult<String
                     "gateway",
                     "dhcp_start",
                     "dhcp_end",
+                    "dns",
+                    "served_by",
+                    "dhcp_alert_pct",
                     "tags",
                     "source",
                 ])
@@ -660,6 +692,12 @@ pub fn export(app: &App, kind: &str, include_observed: bool) -> AppResult<String
                             .dhcp
                             .as_ref()
                             .map(|dhcp| dhcp.end.as_str())
+                            .unwrap_or_default(),
+                        &prefix.dns.join(";"),
+                        prefix.served_by.as_str(),
+                        &prefix
+                            .dhcp_alert_pct
+                            .map(|limit| limit.to_string())
                             .unwrap_or_default(),
                         &prefix.tags.join(";"),
                         if prefix.source == Source::Manual {

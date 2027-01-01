@@ -16,7 +16,13 @@
 
 import { CircleAlert, RotateCw, Search } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent } from 'react';
-import type { Address, DeviceCoverage, PrefixDetail } from '@/api/types/ipam';
+import type {
+  Address,
+  DeviceCoverage,
+  Filled,
+  PrefixDetail,
+  PrefixFacts,
+} from '@/api/types/ipam';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
@@ -38,6 +44,7 @@ import {
   type PlanMark,
 } from './addresses';
 import styles from './AddressGrid.module.css';
+import { rangesText } from './block-facts';
 
 /** The order the legend and the grid use. `conflict` is last: it is loudest. */
 const STATES: readonly AddressState[] = [
@@ -95,9 +102,9 @@ export function AddressGrid({
 }: AddressGridProps) {
   const addresses = detail.addresses;
   const counts = gridCounts(addresses);
-  // What the *plan* says about an address, which the grid marks differently
-  // from anything a device reported.
-  const mark = planMarks(detail.prefix);
+  // What is *meant* for an address, by the plan or by a configuration, which
+  // the grid marks differently from anything a device reported.
+  const mark = planMarks(detail.facts);
   const gridRef = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState<string | null>(null);
 
@@ -134,8 +141,7 @@ export function AddressGrid({
         note={detail.note}
         coverage={detail.coverage}
         gone={detail.prefix.lab?.gone ?? false}
-        gateway={detail.prefix.gateway ?? null}
-        dhcp={detail.prefix.dhcp ?? null}
+        facts={detail.facts}
         rereading={rereading}
         onReread={onReread}
       />
@@ -190,6 +196,14 @@ export function AddressGrid({
   );
 }
 
+/** The subject of "… names 10.1.1.1 as the gateway". */
+function whoSays(fact: Filled<unknown>): string {
+  const devices = [...new Set(fact.read_from.map((source) => source.device))];
+  return fact.from === 'plan' || devices.length === 0
+    ? 'The record of this block names'
+    : `The stored configuration of ${devices.join(' and ')} names`;
+}
+
 interface LegendProps {
   counts: ReturnType<typeof gridCounts>;
   grid: boolean;
@@ -197,9 +211,8 @@ interface LegendProps {
   coverage: readonly DeviceCoverage[];
   /** Its lab is deleted: there is nobody left who could be asked. */
   gone: boolean;
-  /** What the block documents, which the grid marks on top of the states. */
-  gateway: string | null;
-  dhcp: { start: string; end: string } | null;
+  /** The gateway and the range, which the grid marks on top of the states. */
+  facts: PrefixFacts;
   rereading: boolean;
   onReread: (deviceIds: readonly string[]) => void;
 }
@@ -210,8 +223,7 @@ function Legend({
   note,
   coverage,
   gone,
-  gateway,
-  dhcp,
+  facts,
   rereading,
   onReread,
 }: LegendProps) {
@@ -255,23 +267,27 @@ function Legend({
             </Badge>
           </li>
         )}
-        {gateway !== null && gateway !== '' && (
+        {facts.gateway && facts.gateway.value.length > 0 && (
           <li className={styles.key}>
-            <Tooltip content={`This block documents ${gateway} as its gateway. Whether anything has that address is a different question — see the conflicts.`}>
+            <Tooltip
+              content={`${whoSays(facts.gateway)} ${facts.gateway.value.join(', ')} as the gateway. Whether anything has that address is a different question — see the conflicts.`}
+            >
               <span className={styles.keyInner}>
                 <span className={styles.swatch} data-plan="gateway" aria-hidden="true" />
-                <span className={styles.keyLabel}>gateway {gateway}</span>
+                <span className={styles.keyLabel}>gateway {facts.gateway.value.join(', ')}</span>
               </span>
             </Tooltip>
           </li>
         )}
-        {dhcp && (
+        {facts.range && facts.range.value.length > 0 && (
           <li className={styles.key}>
-            <Tooltip content={`This block documents ${dhcp.start} – ${dhcp.end} as its DHCP range. The marks show the plan, not a lease.`}>
+            <Tooltip
+              content={`${whoSays(facts.range)} ${rangesText(facts.range.value)} as the DHCP range. The marks show what may be handed out, not a lease.`}
+            >
               <span className={styles.keyInner}>
                 <span className={styles.swatch} data-plan="dhcp" aria-hidden="true" />
                 <span className={styles.keyLabel}>
-                  DHCP range {dhcp.start} – {dhcp.end}
+                  DHCP range {rangesText(facts.range.value)}
                 </span>
               </span>
             </Tooltip>

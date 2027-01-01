@@ -49,7 +49,11 @@ pub struct Settings {
     /// Raise an alert when an address has two holders, unless Insights has
     /// said it already.
     pub alert_on_duplicates: bool,
-    /// How long such a conflict waits for Insights to say it first. Insights
+    /// Raise one alert when so many percent of a block's DHCP range are in use
+    /// or kept for somebody, and clear it when they are not any more. 0: never.
+    /// A block can have a limit of its own.
+    pub dhcp_full_pct: u32,
+    /// How long an address with two holders waits for Insights to say it first. Insights
     /// looks five seconds after a collection, unless it was told otherwise.
     pub alert_delay_ms: u32,
 }
@@ -66,6 +70,7 @@ impl Default for Settings {
             keep_holders_days: 400,
             keep_private_days: 2,
             alert_on_duplicates: true,
+            dhcp_full_pct: 90,
             alert_delay_ms: 20_000,
         }
     }
@@ -197,6 +202,16 @@ pub struct Prefix {
     pub gateway: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dhcp: Option<DhcpRange>,
+    /// The name servers of the block.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dns: Vec<String>,
+    /// Who hands out its addresses, in the words of whoever wrote it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub served_by: String,
+    /// The limit at which this block's range counts as full, in percent: in
+    /// place of the one of the settings. 0: no alert for this block.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dhcp_alert_pct: Option<u8>,
     pub tags: Vec<String>,
     pub source: Source,
     /// For a `discovered` prefix: the interfaces it was inferred from. This is
@@ -429,6 +444,8 @@ pub enum TakenBy {
     NatPool,
     /// What a DHCP pool hands out as the gateway.
     DhcpGateway,
+    /// Kept for one client by a DHCP server.
+    DhcpReserved,
     /// The gateway the plan names for the block.
     PlannedGateway,
 }
@@ -461,6 +478,52 @@ pub struct Taken {
     pub says: String,
 }
 
+/// Where the length of a lease is known from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeaseFrom {
+    /// The configuration says it.
+    Stated,
+    /// It says nothing, and then it is what such a server does by itself.
+    Usual,
+    /// It never ends: an address once given away does not come back.
+    Endless,
+    /// It is not known.
+    NotRead,
+}
+
+/// For how long an address is given away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lease {
+    pub seconds: Option<u64>,
+    pub from: LeaseFrom,
+}
+
+impl Lease {
+    pub const ENDLESS: Lease = Lease {
+        seconds: None,
+        from: LeaseFrom::Endless,
+    };
+    pub const NOT_READ: Lease = Lease {
+        seconds: None,
+        from: LeaseFrom::NotRead,
+    };
+
+    pub fn stated(seconds: u64) -> Lease {
+        Lease {
+            seconds: Some(seconds),
+            from: LeaseFrom::Stated,
+        }
+    }
+
+    pub fn usual(seconds: u64) -> Lease {
+        Lease {
+            seconds: Some(seconds),
+            from: LeaseFrom::Usual,
+        }
+    }
+}
+
 /// A network a router hands out addresses in, by its stored configuration.
 /// Which of them are leased stands in no table that is read here.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -470,8 +533,174 @@ pub struct DhcpServed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool: Option<String>,
     pub cidr: String,
+    /// From where to where it hands out, without what it leaves out. Empty:
+    /// only to the clients it knows. `None`: that is not known, because the
+    /// form of this configuration is not read that far.
+    #[serde(default)]
+    pub ranges: Option<Vec<DhcpRange>>,
+    /// The gateways and the name servers its clients are told.
+    #[serde(default)]
+    pub gateways: Vec<String>,
+    #[serde(default)]
+    pub dns: Vec<String>,
+    pub lease: Lease,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interface: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vrf: Option<String>,
+    /// The first words of the lines about it that were not understood.
+    #[serde(default)]
+    pub not_understood: Vec<String>,
     /// When the configuration that says so was read from the device.
     pub read_at: i64,
+}
+
+/// A network an interface is in, by the stored configuration of its device.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ConfiguredNetwork {
+    pub device_id: String,
+    pub device: String,
+    pub interface: String,
+    /// The address the interface has in it.
+    pub address: String,
+    pub cidr: String,
+    #[serde(default)]
+    pub vlan: Option<u16>,
+    #[serde(default)]
+    pub vlan_name: Option<String>,
+    #[serde(default)]
+    pub shut: bool,
+    #[serde(default)]
+    pub vrf: Option<String>,
+    /// To whom the DHCP questions that arrive here are sent on.
+    #[serde(default)]
+    pub relays: Vec<String>,
+    pub read_at: i64,
+}
+
+// --------------------------------------------------------- facts of a block
+
+/// Who says a value shown for a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilledFrom {
+    /// A person wrote it down. That wins.
+    Plan,
+    /// It was read out of stored configurations.
+    Configuration,
+}
+
+/// The configuration a value was read from.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ReadFrom {
+    pub device_id: String,
+    pub device: String,
+    /// The pool, the interface or whatever else of it says so.
+    pub place: String,
+    /// When that configuration was read from the device.
+    pub read_at: i64,
+}
+
+/// What somebody else says instead.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Otherwise<T> {
+    pub value: T,
+    pub read_from: Vec<ReadFrom>,
+}
+
+/// A fact of a block, with whoever says it. A fact nobody says is not there
+/// at all, which reads "not known" and never "none".
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Filled<T> {
+    pub value: T,
+    pub from: FilledFrom,
+    /// The configurations that say this; of a value somebody wrote down,
+    /// those that agree.
+    pub read_from: Vec<ReadFrom>,
+    /// Those that say something else.
+    pub differs: Vec<Otherwise<T>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VlanFact {
+    pub vid: u16,
+    /// What the VLAN is called, where anybody gives it a name.
+    pub name: Option<String>,
+}
+
+/// An interface that sends DHCP questions on to somebody else.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Relay {
+    pub device_id: String,
+    pub device: String,
+    pub interface: String,
+    pub to: String,
+    /// The device that has that address, where it is one of the inventory's.
+    pub to_device: Option<String>,
+    pub read_at: i64,
+}
+
+/// What a count of a DHCP range is made from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FillBasis {
+    /// ARP tables: who was there within the time of a lease. An estimate. A
+    /// count of real leases will be a second word here.
+    Arp,
+}
+
+/// How full a block's DHCP range is.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Fill {
+    /// The addresses of the range: without those its server leaves out.
+    pub size: u64,
+    /// Of those, the ones seen now or within `window_s`. `None`: nobody has
+    /// looked, and `unknown` says why.
+    pub seen: Option<u32>,
+    /// Kept for one client each and not seen.
+    pub kept: u32,
+    /// `seen` and `kept` of `size`, in percent.
+    pub pct: Option<f32>,
+    pub basis: FillBasis,
+    /// How far back a sighting still counts: the time of a lease, which is a
+    /// guess of one day where `lease` is `not_read`. `None` where a lease
+    /// never ends: then whoever was seen has theirs still.
+    pub window_s: Option<u64>,
+    pub lease: LeaseFrom,
+    /// When the newest of the tables behind it was read, and whose they are.
+    pub as_of: Option<i64>,
+    pub tables_of: Vec<String>,
+    pub unknown: Option<String>,
+    /// "2 of 2 seen in use: nobody new will get an address".
+    pub says: String,
+    /// What that rests on, in one sentence.
+    pub estimate: String,
+    /// At how many percent there is an alert; `None`: never.
+    pub limit_pct: Option<u8>,
+}
+
+/// As little of a [`Fill`] as a row of the tree needs.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FillMark {
+    pub pct: f32,
+    /// At or over the limit of the block.
+    pub over: bool,
+    pub says: String,
+}
+
+/// What is known about a block besides its addresses: what somebody wrote
+/// down, and where nobody did, what the stored configurations say.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Facts {
+    /// Empty: only to clients the server knows.
+    pub range: Option<Filled<Vec<DhcpRange>>>,
+    pub gateway: Option<Filled<Vec<String>>>,
+    pub vlan: Option<Filled<VlanFact>>,
+    pub dns: Option<Filled<Vec<String>>>,
+    pub served_by: Option<Filled<String>>,
+    pub servers: Vec<DhcpServed>,
+    pub relays: Vec<Relay>,
+    pub fill: Option<Fill>,
 }
 
 /// One MAC that answers for so many addresses that it is no holder of them.
@@ -574,6 +803,10 @@ pub struct PrefixRow {
     pub child_coverage_pct: f32,
     /// Interfaces configured inside this block, newest collection first.
     pub devices: Vec<PrefixDevice>,
+    /// How full the block's DHCP range is, where it has one and somebody has
+    /// looked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<FillMark>,
     /// The lab whose block this is; `None` for production.
     pub lab: Option<LabName>,
 }
@@ -723,6 +956,15 @@ pub enum ConflictKind {
     /// Entries of the inventory that are one device. Its addresses are no
     /// conflict, and this says so where somebody would look for one.
     EnteredTwice,
+    /// A DHCP server hands out the address its clients get as their gateway.
+    DhcpGivesGateway,
+    /// Two DHCP servers hand out the same addresses.
+    DhcpOverlap,
+    /// DHCP questions are sent on to an address nobody has, or to a device
+    /// that hands out nothing for their network.
+    HelperNowhere,
+    /// A DHCP pool for a network no known interface is in.
+    PoolNowhere,
 }
 
 /// Something that cannot be true at the same time. A conflict is a finding:
@@ -769,11 +1011,16 @@ pub struct Dismissed {
     pub note: String,
 }
 
-/// One side of a conflict, and whether it is a record or a sighting.
+/// One side of a conflict, and whether it is a record, a sighting, or a line
+/// of a stored configuration.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Involved {
-    /// `record` or `observation`.
+    /// `record`, `observation` or `configuration`. For a configuration
+    /// `collected_at` is when it was read.
     pub kind: String,
+    /// The DHCP pool, for a configuration that says it in one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pool: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

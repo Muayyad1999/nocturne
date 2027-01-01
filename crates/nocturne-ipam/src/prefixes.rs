@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::labs::{self, Labs};
 use crate::model::{
-    DhcpRange, FreeRange, LabName, Prefix, PrefixDevice, PrefixRow, Settings, Source,
+    DhcpRange, FillMark, FreeRange, LabName, Prefix, PrefixDevice, PrefixRow, Settings, Source,
 };
 use crate::net::{self, Addr, Net};
 use crate::taken::{self, Claims};
-use crate::{clock, db};
+use crate::{clock, db, dhcp};
 
 /// How many interfaces a prefix row lists. The count is not capped; the list
 /// is, because nobody reads ten thousand of them.
@@ -165,6 +165,8 @@ struct Scope {
     interfaces: Vec<crate::model::Observation>,
     /// The runs that are spoken for, of each family.
     taken: [Vec<(u128, u128)>; 2],
+    /// What the stored configurations hand out.
+    book: dhcp::Book,
 }
 
 /// The half-open index range of `block` in a slice sorted by `(family, key)`.
@@ -198,12 +200,14 @@ impl Bulk {
             }
             let claims = Claims::in_scope(app.store(), &entry.scope)?
                 .planned(all.iter().filter(|other| other.scope == entry.scope));
+            let interfaces = db::interface_observations(app.store(), &entry.scope)?;
             scopes.insert(
                 entry.scope.clone(),
                 Scope {
+                    book: dhcp::Book::with(app, &entry.scope, all, interfaces.clone())?,
                     records: db::record_points(app.store(), &entry.scope)?,
                     observed: db::observed_points(app.store(), &entry.scope, floor)?,
-                    interfaces: db::interface_observations(app.store(), &entry.scope)?,
+                    interfaces,
                     taken: [claims.joined(4), claims.joined(6)],
                 },
             );
@@ -269,6 +273,13 @@ impl Bulk {
             Ok(count(records.len() + seen))
         })
         .unwrap_or_default()
+    }
+
+    fn fill(&self, app: &App, settings: &Settings, entry: &Entry) -> AppResult<Option<FillMark>> {
+        match self.scopes.get(&entry.scope) {
+            Some(scope) => scope.book.mark(app.store(), settings, entry),
+            None => Ok(None),
+        }
     }
 
     fn interfaces(&self, entry: &Entry, limit: usize) -> Vec<crate::model::Observation> {
@@ -342,7 +353,11 @@ pub fn row(
         db::known_between(app.store(), &entry.scope, entry.net.family, from, to, floor)
     })?;
     let lab = Labs::load(app)?.of(&entry.scope);
-    Ok(assemble(entry, entries, counts, taken, interfaces, lab))
+    let fill = dhcp::Book::load(app, &entry.scope, entries)?.mark(app.store(), settings, entry)?;
+    Ok(PrefixRow {
+        fill,
+        ..assemble(entry, entries, counts, taken, interfaces, lab)
+    })
 }
 
 /// The rows of a whole tree, with one bulk read behind them.
@@ -355,22 +370,19 @@ pub fn rows(
     let wanted: Vec<&Entry> = chosen.iter().map(|index| &entries[*index]).collect();
     let bulk = Bulk::load(app, settings, &wanted, entries)?;
     let labs = Labs::load(app)?;
-    Ok(wanted
+    wanted
         .into_iter()
         .map(|entry| {
             let counts = bulk.counts(entry);
             let taken = bulk.taken(entry);
             let interfaces = bulk.interfaces(entry, DEVICES_PER_ROW);
-            assemble(
-                entry,
-                entries,
-                counts,
-                taken,
-                interfaces,
-                labs.of(&entry.scope),
-            )
+            let lab = labs.of(&entry.scope);
+            Ok(PrefixRow {
+                fill: bulk.fill(app, settings, entry)?,
+                ..assemble(entry, entries, counts, taken, interfaces, lab)
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Put one row together from its parts.
@@ -440,6 +452,7 @@ fn assemble(
         observed: counts.observed,
         child_coverage_pct,
         devices,
+        fill: None,
         lab,
     }
 }
@@ -556,11 +569,28 @@ pub struct PrefixInput {
     pub name: Option<String>,
     pub description: Option<String>,
     pub site: Option<String>,
+    /// 0 clears it, as an empty text clears the gateway.
     pub vlan_id: Option<u16>,
     pub role: Option<crate::model::Role>,
     pub gateway: Option<String>,
     pub dhcp: Option<DhcpRange>,
+    /// The name servers; an empty list clears them.
+    pub dns: Option<Vec<String>>,
+    /// Who hands out its addresses, in free words.
+    pub served_by: Option<String>,
+    /// From how many percent on its range counts as full; 0: never.
+    #[serde(default, deserialize_with = "given")]
+    pub dhcp_alert_pct: Option<Option<u8>>,
     pub tags: Option<Vec<String>>,
+}
+
+/// Tell a `null`, which takes the value away, from a field that is not there.
+fn given<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 /// A saved prefix and what was odd about it. An overlap that is not
@@ -627,18 +657,43 @@ pub fn save(app: &App, input: PrefixInput, settings: &Settings) -> AppResult<Sav
     }
     prefix.site = site;
     if let Some(vlan_id) = input.vlan_id {
-        if !(1..=4094).contains(&vlan_id) {
+        if vlan_id > 4094 {
             return Err(AppError::invalid(format!(
                 "{vlan_id} is not a VLAN id (1 to 4094)"
             )));
         }
-        prefix.vlan_id = Some(vlan_id);
+        prefix.vlan_id = Some(vlan_id).filter(|vlan_id| *vlan_id > 0);
     }
     if let Some(role) = input.role {
         prefix.role = Some(role);
     }
     if let Some(tags) = input.tags {
         prefix.tags = tags;
+    }
+    if let Some(dns) = input.dns {
+        let mut servers: Vec<String> = Vec::new();
+        for server in dns.iter().filter(|server| !server.trim().is_empty()) {
+            let server = net::addr(server)
+                .map_err(|err| err.with_details(serde_json::json!({"field": "dns"})))?
+                .text;
+            if !servers.contains(&server) {
+                servers.push(server);
+            }
+        }
+        prefix.dns = servers;
+    }
+    if let Some(served_by) = input.served_by {
+        prefix.served_by = served_by.trim().to_string();
+    }
+    if let Some(limit) = input.dhcp_alert_pct {
+        if limit.is_some_and(|limit| limit > 100) {
+            return Err(AppError::invalid(
+                "a range is full at 100 percent at the latest: the limit is 1 to 100, or 0 for no \
+                 alert",
+            )
+            .with_details(serde_json::json!({"field": "dhcp_alert_pct"})));
+        }
+        prefix.dhcp_alert_pct = limit;
     }
     let mut warnings = Vec::new();
     if let Some(gateway) = input.gateway {

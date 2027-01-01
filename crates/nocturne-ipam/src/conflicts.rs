@@ -22,7 +22,7 @@ use crate::model::{
 };
 use crate::net::{self, Addr};
 use crate::prefixes::{self, Entry};
-use crate::{clock, db, taken};
+use crate::{clock, db, dhcp, taken};
 
 /// The redundancy protocol a well-known virtual MAC belongs to, or
 /// [`CLUSTER`], if any.
@@ -192,9 +192,19 @@ impl Same {
     }
 
     /// The entry that stands for all of them.
-    fn one<'s>(&'s self, device_id: &'s str) -> &'s str {
+    pub fn one<'s>(&'s self, device_id: &'s str) -> &'s str {
         self.0.get(device_id).map_or(device_id, String::as_str)
     }
+}
+
+/// Which of these entries of the inventory are one device.
+pub fn same_devices<'d>(
+    app: &App,
+    device_ids: impl IntoIterator<Item = &'d String>,
+) -> AppResult<Same> {
+    Ok(Same::of(
+        &identity::Nameplates::new(app).of(device_ids.into_iter())?,
+    ))
 }
 
 /// Who a MAC stands for: several MACs may be one device, or one group.
@@ -789,7 +799,7 @@ fn conflict_of(store: &Store, entries: &[Entry], dispute: &Dispute) -> AppResult
 }
 
 /// "AS1, AS2 and Block A".
-fn listed(names: &[&str]) -> String {
+pub fn listed(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [only] => (*only).to_string(),
@@ -827,7 +837,7 @@ fn entered_twice(entries: &[Entry], disputes: &Disputes) -> Vec<Conflict> {
                     .iter()
                     .map(|sighting| Involved::observation(sighting))
                     .collect(),
-                ..between_records(
+                ..plain(
                     format!("ipam:entered_twice:{scope}:{sign}"),
                     ConflictKind::EnteredTwice,
                     scope,
@@ -857,8 +867,8 @@ impl Report {
     }
 }
 
-/// What the conflicts between records have in common.
-fn between_records(id: String, kind: ConflictKind, scope: &str, subject: &str) -> Conflict {
+/// What the conflicts between records and configurations have in common.
+pub fn plain(id: String, kind: ConflictKind, scope: &str, subject: &str) -> Conflict {
     Conflict {
         id,
         kind,
@@ -915,7 +925,7 @@ pub fn detect(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Re
                             ..Involved::record()
                         },
                     ],
-                    ..between_records(
+                    ..plain(
                         format!("ipam:overlap:{}:{}", entry.prefix.id, other.prefix.id),
                         ConflictKind::Overlap,
                         &entry.scope,
@@ -940,6 +950,9 @@ pub fn detect(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Re
             report.conflicts.push(conflict);
         }
     }
+
+    // ---------------------------------------- what the configurations hand out
+    report.conflicts.extend(dhcp::contradictions(app, entries)?);
 
     // -------------------------------------------------- the documented gateway
     for entry in entries {
@@ -986,7 +999,7 @@ pub fn detect(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Re
             })
             .chain(inside.iter().map(Involved::observation))
             .collect(),
-            ..between_records(
+            ..plain(
                 format!("ipam:gateway:{}", entry.prefix.id),
                 ConflictKind::GatewayMismatch,
                 &entry.scope,
@@ -1093,7 +1106,7 @@ fn misfiled(entries: &[Entry], record: &AddressRecord) -> Option<Conflict> {
             cidr: claimed.map(|entry| entry.prefix.cidr.clone()),
             ..Involved::record()
         }],
-        ..between_records(
+        ..plain(
             format!("ipam:outside:{}:{}", record.scope, record.ip),
             ConflictKind::OutsideAnyPrefix,
             &record.scope,
@@ -1139,6 +1152,13 @@ fn parties(conflict: &Conflict) -> BTreeSet<String> {
             // gateway are only what was found instead, and one more of them is
             // no new conflict.
             (None, "record") => side.ip.clone().or_else(|| side.cidr.clone()),
+            // Another router, another network or another address of it: that
+            // is a new one. The same one read again an hour later is not.
+            (None, "configuration") => Some(format!(
+                "{} {}",
+                side.device_id.as_deref().unwrap_or_default(),
+                side.ip.as_ref().or(side.cidr.as_ref())?
+            )),
             _ => None,
         })
         .collect()
@@ -1208,13 +1228,22 @@ pub fn dismiss(
     Ok(conflict)
 }
 
+/// What was put aside on a day that is not here yet: what
+/// [`settle_put_aside`] is about to change.
+pub fn put_aside_after(store: &Store, now: i64) -> AppResult<Vec<Value>> {
+    store
+        .list::<PutAside>(DISMISSED)?
+        .iter()
+        .filter(|aside| aside.dismissed.at > now)
+        .map(|aside| Ok(serde_json::to_value(aside)?))
+        .collect()
+}
+
 /// What was put aside on a day that is not here yet is put aside today, for as
-/// long as it was. Answers with what it was before.
-pub fn settle_put_aside(store: &Store, now: i64) -> AppResult<Vec<Value>> {
-    let mut before = Vec::new();
+/// long as it was.
+pub fn settle_put_aside(store: &Store, now: i64) -> AppResult<()> {
     for mut aside in store.list::<PutAside>(DISMISSED)? {
         if aside.dismissed.at > now {
-            before.push(serde_json::to_value(&aside)?);
             let days = aside
                 .dismissed
                 .until
@@ -1224,7 +1253,7 @@ pub fn settle_put_aside(store: &Store, now: i64) -> AppResult<Vec<Value>> {
             store.put(DISMISSED, &aside.id, &aside)?;
         }
     }
-    Ok(before)
+    Ok(())
 }
 
 /// Undo [`settle_put_aside`], for what is still put aside.
@@ -1716,7 +1745,7 @@ mod tests {
         };
         let between = |macs: &[&str]| Conflict {
             involved: macs.iter().map(|mac| side(mac)).collect(),
-            ..between_records(
+            ..plain(
                 duplicate_key("", "10.10.10.102"),
                 ConflictKind::DuplicateIp,
                 "",

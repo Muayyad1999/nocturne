@@ -219,6 +219,19 @@ function Body({
         </section>
       )}
 
+      {detail !== null && detail.handed_out_by.length > 0 && (
+        <section className={styles.section} aria-label="Handed out by DHCP">
+          <h3 className={styles.heading}>Handed out by DHCP</h3>
+          <ul className={styles.reasons}>
+            {detail.handed_out_by.map((who) => (
+              <li key={who}>
+                <span>It is in the range of {who}, which may give it to whoever asks.</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {disagreements.length > 0 && (
         <section className={styles.section} aria-label="Disagreements">
           <h3 className={styles.heading} data-tone="crit">

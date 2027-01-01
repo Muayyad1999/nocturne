@@ -629,6 +629,8 @@ pub fn keep_a_way_back(store: &Store, now: i64) -> AppResult<i64> {
 }
 
 /// Put back what [`keep_a_way_back`] kept, and drop what was written since.
+/// What was kept stays kept until [`forget_the_way_back`], so that this can be
+/// done twice.
 pub fn go_back(store: &Store, newest_holder: i64) -> AppResult<()> {
     store.transaction(|tx| {
         tx.execute(
@@ -649,7 +651,7 @@ pub fn go_back(store: &Store, newest_holder: i64) -> AppResult<()> {
         for sighting in &sightings {
             db::write_observation(tx, sighting)?;
         }
-        forget_way_back(tx)
+        Ok(())
     })
 }
 
@@ -992,6 +994,21 @@ pub fn newest_reading_of(
     store.with(|conn| {
         conn.prepare_cached("SELECT MAX(to_at) FROM ipam_look WHERE device_id = ?1 AND kind = ?2")?
             .query_row(params![device_id, kind.as_str()], |row| row.get(0))
+    })
+}
+
+/// The newest reading of one kind of table of every device.
+pub fn newest_readings(
+    store: &Store,
+    kind: ObservationKind,
+) -> AppResult<std::collections::BTreeMap<String, i64>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare_cached(
+            "SELECT device_id, MAX(to_at) FROM ipam_look WHERE kind = ?1 GROUP BY device_id",
+        )?;
+        let rows =
+            statement.query_map(params![kind.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
     })
 }
 

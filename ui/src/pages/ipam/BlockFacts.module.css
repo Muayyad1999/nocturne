@@ -1,0 +1,136 @@
+/* A fact of a block: the value first, and under it, quieter, who says it. */
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.source {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.when {
+  font-variant-numeric: tabular-nums;
+}
+
+.differs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-6);
+  color: var(--text-1);
+}
+
+.unknown {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+  color: var(--text-3);
+}
+
+/* --------------------------------------------------------- how full it is */
+
+.fill {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-4) var(--sp-8);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.head > :first-child {
+  align-self: center;
+}
+
+.what {
+  color: var(--text-1);
+  font-weight: var(--fw-semibold);
+}
+
+.pct {
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-semibold);
+}
+
+.pct[data-tone='warn'] {
+  color: var(--warn);
+}
+
+.pct[data-tone='crit'] {
+  color: var(--crit);
+}
+
+.says[data-tone='warn'],
+.says[data-tone='crit'] {
+  color: var(--text-1);
+}
+
+.bar {
+  display: block;
+  overflow: hidden;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-4);
+}
+
+.used {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--ok);
+}
+
+.bar[data-tone='warn'] .used {
+  background: var(--warn);
+}
+
+.bar[data-tone='crit'] .used {
+  background: var(--crit);
+}
+
+.estimate {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  line-height: 1.5;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+}
+
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin: 0;
+  padding: 0;
+  color: var(--text-2);
+  font-size: var(--fs-11);
+  line-height: 1.5;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.unread {
+  color: var(--text-1);
+}

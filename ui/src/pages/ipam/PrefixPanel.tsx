@@ -27,14 +27,16 @@ import type { NotRead as Unread, PrefixDetail, Taken } from '@/api/types/ipam';
 import { Badge } from '@/design/Badge';
 import { Button, IconButton } from '@/design/Button';
 import { Icon } from '@/design/Icon';
-import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
+import type { KeyValueItem } from '@/design/KeyValue';
 import { Panel } from '@/design/Panel';
 import { LabPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Tooltip } from '@/design/Tooltip';
 import { formatCount, formatPercent, plural } from '@/lib/format';
-import { dhcpText, rangeText } from './addresses';
+import { rangeText } from './addresses';
 import { AddressGrid } from './AddressGrid';
+import type { FactField } from './block-facts';
+import { DhcpFill, DhcpNotes, FactList } from './BlockFacts';
 import { devicePath } from './HolderCard';
 import { DhcpNotRead, NotRead } from './NotRead';
 import { OneForMany } from './OneForMany';
@@ -57,7 +59,8 @@ export interface PrefixPanelProps {
   onSelectAddress: (ip: string) => void;
   rereading: boolean;
   onReread: (deviceIds: readonly string[]) => void;
-  onEdit: () => void;
+  /** Opens the form, at the field that is asked for when there is one. */
+  onEdit: (field?: FactField) => void;
   onSplit: () => void;
   onFreeSpace: () => void;
   onReserve: () => void;
@@ -89,12 +92,11 @@ export function PrefixPanel({
   const isLab = row.site?.startsWith('lab:') ?? false;
   const gone = goneText(row);
 
-  const facts: KeyValueItem[] = [
+  const whose: KeyValueItem[] = [
     { label: 'Site', value: site },
     { label: 'Role', value: row.role ?? null },
-    { label: 'VLAN', value: row.vlan_id ?? null },
-    { label: 'Gateway', value: row.gateway ?? null, mono: true },
-    { label: 'DHCP range', value: dhcpText(row.dhcp), mono: true },
+  ];
+  const written: KeyValueItem[] = [
     {
       label: 'Child blocks',
       value:
@@ -127,7 +129,7 @@ export function PrefixPanel({
         </div>
 
         <div className={styles.actions}>
-          <Button size="sm" variant="secondary" icon={Pencil} onClick={onEdit}>
+          <Button size="sm" variant="secondary" icon={Pencil} onClick={() => onEdit()}>
             Edit
           </Button>
           <Button size="sm" variant="ghost" icon={Wand2} onClick={onFreeSpace}>
@@ -177,7 +179,7 @@ export function PrefixPanel({
             )}
             {/* The one call to action for a discovered block, next to the
                 evidence that explains why it is offered. */}
-            <Button size="sm" variant="secondary" icon={Pencil} onClick={onEdit}>
+            <Button size="sm" variant="secondary" icon={Pencil} onClick={() => onEdit()}>
               Document this block
             </Button>
           </div>
@@ -220,7 +222,19 @@ export function PrefixPanel({
         )}
       </div>
 
-      <KeyValue items={facts} layout="rows" className={styles.facts} />
+      {detail.facts.fill && (
+        <DhcpFill fill={detail.facts.fill} onLimit={() => onEdit('dhcp_alert_pct')} />
+      )}
+
+      <FactList
+        before={whose}
+        facts={detail.facts}
+        after={written}
+        holdsBlocks={row.children > 0}
+        onType={onEdit}
+        className={styles.facts}
+      />
+      <DhcpNotes facts={detail.facts} />
 
       <Panel title="Addresses" padding="md" actions={<AddRecord onAddRecord={onAddRecord} />}>
         <DhcpNotRead rows={detail.dhcp_not_read} />
@@ -247,7 +261,8 @@ export function PrefixPanel({
       >
         {detail.free_ranges.length === 0 ? (
           <p className={styles.quiet}>
-            Every address in this block has a record, has been seen, or is spoken for.
+            Every address in this block has a record, has been seen, is spoken for, or is handed
+            out by DHCP.
           </p>
         ) : (
           <ul className={styles.ranges}>

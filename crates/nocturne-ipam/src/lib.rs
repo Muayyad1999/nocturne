@@ -30,6 +30,8 @@ pub mod clock;
 pub mod collected;
 pub mod conflicts;
 pub mod db;
+pub mod dhcp;
+pub mod handed;
 pub mod history;
 pub mod holders;
 pub mod identity;

@@ -243,6 +243,8 @@ async fn an_interface_that_is_shut_down_keeps_its_address_for_itself() {
 
 const BRANCH: &str = "\
 hostname BR1
+ip dhcp excluded-address 10.20.0.1 10.20.0.200
+ip dhcp excluded-address 10.20.0.254
 ip dhcp pool OFFICE
  network 10.20.0.0 255.255.255.0
  default-router 10.20.0.254
@@ -365,7 +367,14 @@ async fn a_routers_own_address_is_not_offered_when_its_table_lost_it() {
 
 /// A lease of a machine that is switched off is in no table that is read here.
 #[tokio::test]
-async fn a_block_a_router_serves_by_dhcp_says_that_its_leases_were_not_read() {
+async fn a_block_a_router_serves_by_dhcp_in_words_nobody_knows_says_so() {
+    // The pool is narrowed by a class, which is not read: which of the
+    // addresses it hands out is not known.
+    let branch = BRANCH.replace(
+        " default-router 10.20.0.254\n",
+        " default-router 10.20.0.254\n class PHONES\n",
+    );
+    assert_ne!(branch, BRANCH);
     let network = Network::with(&["BR1"]).await;
     let block_of = async |cidr: &str| documented(&network.app, json!({"cidr": cidr})).await;
     let office = block_of("10.20.0.0/24").await;
@@ -380,7 +389,7 @@ async fn a_block_a_router_serves_by_dhcp_says_that_its_leases_were_not_read() {
             .is_empty()
     );
 
-    network.keep_configuration("BR1", BRANCH);
+    network.keep_configuration("BR1", &branch);
     network.ok("ipam.sync", json!({})).await;
     for id in [&office, &half] {
         for (method, params) in [

@@ -25,7 +25,13 @@
  *    "never".
  */
 
-import type { Address, Disagreement, NextAddresses, Observation } from '@/api/types/ipam';
+import type {
+  Address,
+  Disagreement,
+  NextAddresses,
+  Observation,
+  PrefixFacts,
+} from '@/api/types/ipam';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
 import { compareIp } from '@/lib/net';
@@ -108,7 +114,7 @@ export function stateMeaning(address: Address): string {
 export const STATUS_LABEL: Record<Address['status'], string> = {
   active: 'In use',
   reserved: 'Reserved',
-  dhcp: 'DHCP pool',
+  dhcp: 'Handed out by DHCP',
   taken: 'Spoken for',
   free: 'No record',
   conflict: 'Conflict',
@@ -318,33 +324,35 @@ export function addressHits(addresses: readonly Address[]): AddressHit[] {
 
 // ----------------------------------------------------- what the plan marks
 
-/** What the *plan* says about one address, which is not what anything saw. */
+/** What is meant for one address, which is not what anything saw. */
 export type PlanMark = 'gateway' | 'dhcp';
 
 /**
- * The gateway and the DHCP range a block documents, as a lookup for the grid.
+ * The gateway and the DHCP range of a block, as a lookup for the grid.
  *
- * These are records, not sightings: a cell is marked because somebody wrote
- * the block down that way, and the mark says so. Returns `null` for every
- * address when the block documents neither, so a grid with no plan behind it
- * shows no marks rather than guessing where a gateway "should" be.
+ * These are what somebody wrote down or configured, not sightings, and the
+ * mark says so. Returns `null` for every address when neither is known, so a
+ * grid with nothing behind it shows no marks rather than guessing where a
+ * gateway "should" be.
  */
-export function planMarks(prefix: {
-  gateway?: string | null;
-  dhcp?: { start: string; end: string } | null;
-}): (ip: string) => PlanMark | null {
-  const gateway = prefix.gateway ?? '';
-  const dhcp = prefix.dhcp ?? null;
+export function planMarks(
+  facts: Pick<PrefixFacts, 'gateway' | 'range'>,
+): (ip: string) => PlanMark | null {
+  const gateways = new Set(facts.gateway?.value);
+  const ranges = facts.range?.value ?? [];
   return (ip: string) => {
-    if (gateway !== '' && ip === gateway) return 'gateway';
-    if (dhcp && compareIp(ip, dhcp.start) >= 0 && compareIp(ip, dhcp.end) <= 0) return 'dhcp';
-    return null;
+    if (gateways.has(ip)) return 'gateway';
+    return ranges.some(
+      (range) => compareIp(ip, range.start) >= 0 && compareIp(ip, range.end) <= 0,
+    )
+      ? 'dhcp'
+      : null;
   };
 }
 
 export const PLAN_MARK_WORDS: Record<PlanMark, string> = {
-  gateway: 'the gateway this block documents',
-  dhcp: 'inside the DHCP range this block documents',
+  gateway: 'the gateway of this block',
+  dhcp: 'handed out by DHCP',
 };
 
 // ------------------------------------------------------- next free addresses
@@ -372,7 +380,7 @@ export function skippedLines(answer: NextAddresses): SkippedLine[] {
     { label: 'broadcast address', count: skipped.broadcast },
     { label: 'subnet-router anycast address', count: skipped.anycast },
     { label: 'the documented gateway', count: skipped.gateway },
-    { label: 'inside the DHCP range', count: skipped.dhcp_range },
+    { label: 'handed out by DHCP', count: skipped.dhcp_range },
     { label: 'already documented', count: skipped.documented },
     { label: 'configured on an interface', count: skipped.seen_on_an_interface },
     { label: 'answered in ARP recently', count: skipped.seen_in_arp },
@@ -394,13 +402,7 @@ export function nextAddressSummary(answer: NextAddresses): string {
     const width = plural(widest.count, 'address', 'addresses');
     return `There are not that many side by side. The widest gap is ${rangeText(widest.start, widest.end)}: ${width}`;
   }
-  return 'None. Every address of this block has a record, has been seen, or is spoken for';
-}
-
-/** The DHCP range of a block as a phrase, or null when it has none. */
-export function dhcpText(range: { start: string; end: string } | null | undefined): string | null {
-  if (!range) return null;
-  return rangeText(range.start, range.end);
+  return 'None. Every address of this block has a record, has been seen, is spoken for, or is handed out by DHCP';
 }
 
 /** How many of a block's addresses the answer actually carries. */
