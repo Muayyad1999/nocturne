@@ -669,6 +669,24 @@ test.describe('Terminal', () => {
     await expectOnScreen(page, 'FakeOS 1.0 console');
     await expect(page.getByRole('tab', { name: /SW1-LAB/ })).toHaveCount(1);
     expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(1);
+
+    // An address typed by hand, and then its row among the recent ones, which
+    // belongs to no device that could be known to be dialled already.
+    const address = `127.0.0.1:${engine.device.port}`;
+    await page.getByLabel('Transport').selectOption('telnet');
+    await page.getByLabel('Host to connect to').fill(address);
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect.poll(async () => (await engine.rpc<unknown[]>('terminal.list')).length).toBe(2);
+    await page
+      .locator('section')
+      .filter({ has: page.getByRole('heading', { name: 'Recent', exact: true }) })
+      .last()
+      .getByRole('button', { name: address })
+      .dblclick();
+    await expect(page.getByRole('tab')).toHaveCount(3);
+    // A second one would have been asked for at the same time as the first.
+    await page.waitForTimeout(500);
+    expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(3);
     expect(console.messages, engine.backend.log()).toEqual([]);
   });
 

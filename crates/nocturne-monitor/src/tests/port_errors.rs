@@ -606,6 +606,26 @@ async fn a_direction_that_was_clean_when_it_was_last_read_holds_nothing_open() {
     assert!(alerts(&console.lab.app, "open").is_empty());
 }
 
+/// Few errors are not none: between the two limits of the rule the alert is
+/// kept, and a minute without a reading is no reason to end it either.
+#[tokio::test(start_paused = true)]
+async fn a_direction_that_still_held_the_alert_holds_it_while_it_is_not_read() {
+    let mut console = Console::new().await;
+    at_once(&console.lab.app).await;
+    console.minute(36, 0).await;
+    console.minute(5, 0).await;
+    assert_eq!(alerts(&console.lab.app, "open").len(), 1);
+    console.clear_counters();
+    let cleared = console.minute(5, 0).await;
+    assert_eq!(
+        (cleared.measure(IN, PORT), cleared.measure(OUT, PORT)),
+        (None, Some(0.0))
+    );
+    assert_eq!(alerts(&console.lab.app, "open").len(), 1);
+    console.minute(0, 0).await;
+    assert!(alerts(&console.lab.app, "open").is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_port_with_no_reading_at_all_is_not_a_port_that_is_gone() {
     let mut console = Console::new().await;

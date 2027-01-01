@@ -439,6 +439,14 @@ test.describe('templates', () => {
     await page.getByRole('textbox', { name: 'Template body' }).fill('snmp-server location Hall');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByText('This drafts a change and touches nothing')).toBeVisible();
+
+    // What has just been saved is not lost by leaving it: no question.
+    await create.click();
+    await expect(name).toHaveValue('');
+    await expect(question).toHaveCount(0);
+    await page.getByRole('button', { name: 'All templates' }).click();
+    await page.getByRole('cell', { name: 'Half written' }).dblclick();
+    await expect(name).toHaveValue('Half written');
     await name.fill('Half written, and more');
 
     await create.click();

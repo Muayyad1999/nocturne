@@ -381,11 +381,15 @@ test.describe('rules, windows and channels', () => {
     // An <input list> is a combobox, not a textbox.
     await drawer.getByRole('combobox', { name: 'Metric' }).fill('if.in_bps');
     await drawer.getByRole('spinbutton', { name: 'Value' }).fill('1000');
-    // The built-in scope leaves the lab out; this rule opts in, as the backend wants.
+    // The built-in scope leaves the lab out, which is every device there is
+    // here: a zero without that reason reads as a rule that found nothing.
+    const result = drawer.getByRole('status');
+    await drawer.getByRole('button', { name: 'Test against what is stored' }).click();
+    await expect(result).toContainText('0 devices in scope, devices in labs left out.');
+
+    // This rule opts in, as the backend wants.
     await drawer.getByText('Include simulated lab devices').click();
     await drawer.getByRole('button', { name: 'Test against what is stored' }).click();
-
-    const result = drawer.getByRole('status');
     await expect(result).toContainText(/Would fire on \d+ of \d+ devices in scope/);
     await expect(result).toContainText('GigabitEthernet');
 
