@@ -234,7 +234,7 @@ export function Conversation({ bootstrap, onAddProvider, variant }: Conversation
                   ? provider.name
                   : `${provider.name} · Enter sends, Shift+Enter for a new line${
                       status.data?.redaction
-                        ? ' · secrets are removed before the model sees anything'
+                        ? ' · secrets in what it reads are hidden from the model, what you type is not'
                         : ''
                     }`}
               </span>
