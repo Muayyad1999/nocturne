@@ -90,7 +90,7 @@ for (const theme of ['dark', 'light'] as const) {
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Stop' }).click();
     // Nothing was typed into it, so nothing is asked.
-    await expect(page.getByText('Stopped')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('Stopped', { exact: true })).toBeVisible({ timeout: 30_000 });
     await shoot(page, theme, 'stopped');
 
     await realSwitches(rpc);

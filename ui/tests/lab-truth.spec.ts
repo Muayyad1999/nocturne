@@ -49,7 +49,7 @@ const node = (page: Page, name: string) =>
 /** The colour of every link light on the canvas, each once. */
 const lights = (page: Page) =>
   page
-    .locator('svg circle')
+    .locator('svg circle[style*="fill"]')
     .evaluateAll((all) => [...new Set(all.map((one) => (one as SVGElement).style.fill))].sort());
 
 const clock = (page: Page) => page.getByTitle('Simulated time since this lab was started');

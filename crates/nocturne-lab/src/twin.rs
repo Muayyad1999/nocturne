@@ -712,7 +712,11 @@ async fn prepare(ctx: &JobCtx, devices: &[Device]) -> AppResult<Vec<Attempt>> {
         .filter(|(at, _)| attempts[*at].unreachable.is_none())
         .map(|(at, _)| at)
         .collect();
-    ctx.progress(BACK_UP, "Backing up the devices");
+    let any =
+        |(device, attempt): (&Device, &Attempt)| real(device) && attempt.unreachable.is_none();
+    if devices.iter().zip(&attempts).any(any) {
+        ctx.progress(BACK_UP, "Backing up the devices");
+    }
     let ids: Vec<String> = without.iter().map(|at| devices[*at].id.clone()).collect();
     let failed = ready::back_up(ctx, &ids).await?;
     for &at in &without {
@@ -799,7 +803,6 @@ async fn twin(ctx: JobCtx, devices: Vec<Device>, wanted_name: Option<String>) ->
     let app = ctx.app().clone();
     let attempts = prepare(&ctx, &devices).await?;
 
-    ctx.progress(BUILD, "Building the lab");
     let mut sources = Vec::new();
     let mut refused = Vec::new();
     for (device, attempt) in devices.into_iter().zip(&attempts) {
@@ -834,6 +837,8 @@ async fn twin(ctx: JobCtx, devices: Vec<Device>, wanted_name: Option<String>) ->
         return Err(AppError::invalid(message).with_details(json!({"refused": refused})));
     }
 
+    // Only now: a job with nothing to build ends at the step that found nothing.
+    ctx.progress(BUILD, "Building the lab");
     let name = model::unique_name(&app, wanted_name.as_deref().unwrap_or("Twin"))?;
     // One redaction for the whole result, so that a placeholder is the same
     // value on every node it appears on.

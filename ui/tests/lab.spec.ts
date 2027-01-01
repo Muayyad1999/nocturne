@@ -108,7 +108,11 @@ async function cable(page: Page, a: string, b: string): Promise<void> {
 /** Opens a lab and leaves the screen on its canvas. */
 async function openLab(page: Page, id: string): Promise<void> {
   await openApp(page, `/lab/${id}`, { backend });
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  // Every screen has a heading, the one that is being left too; only a lab's
+  // has the way back to the labs in front of it.
+  await expect(
+    page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Lab' }),
+  ).toBeVisible();
 }
 
 // -------------------------------------------------------------------- tests
