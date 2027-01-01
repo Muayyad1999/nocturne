@@ -242,7 +242,9 @@ Every non-abstract profile fills, as far as the platform allows:
   unknown type what it is; over SSH and Telnet `connect::cli` then ends that
   session and hands out a second one, signed in with the suffix, because what
   the first would list is wrapped at 80 columns (seen on RouterOS 6.49.17 and
-  7.16.2). A refused SSH login is not tried again with the plain name (it
+  7.16.2). On a serial line the first session stays: the port may still be held
+  by it. A device whose type does not exist is not connected to at all, and the
+  test of its connection says so. A refused login is not tried again with the plain name (it
   could lock the account); its error says which name was sent and why.
 * `config`: syntax, enter/exit, commit/abort where the platform has a
   candidate config, save, running/startup commands, `ignore` patterns so two

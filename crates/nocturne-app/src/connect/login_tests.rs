@@ -6,7 +6,9 @@
 use std::net::SocketAddr;
 
 use nocturne_drivers::model::Kind;
-use nocturne_transport::serve::{ServerHandle, SessionHandler, SshServerConfig, serve_ssh};
+use nocturne_transport::serve::{
+    ServerHandle, SessionHandler, SshServerConfig, serve_ssh, serve_telnet,
+};
 use nocturne_transport::{Input, TransportKind};
 use serde_json::{Value, json};
 
@@ -321,6 +323,87 @@ async fn a_refused_login_says_which_name_was_sent_and_is_not_tried_again() {
         [""; 0],
         "a second try with the plain name"
     );
+}
+
+/// A Telnet login that refuses everybody and keeps what was typed. Written by
+/// hand.
+#[derive(Clone, Default)]
+struct ClosedDoor {
+    typed: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl SessionHandler for ClosedDoor {
+    async fn open(
+        &self,
+        _peer: SocketAddr,
+        _user: Option<&str>,
+        _cols: u16,
+        _rows: u16,
+    ) -> Option<Connection> {
+        let (connection, mut backend) = Connection::pair(ConnectionInfo::default(), 64);
+        let typed = self.typed.clone();
+        tokio::spawn(async move {
+            let mut say = "\r\nLogin: ".to_string();
+            let mut line = String::new();
+            loop {
+                let data = Output::Data(std::mem::take(&mut say).into_bytes().into());
+                let _ = backend.output.send(data).await;
+                let Some(Input::Data(bytes)) = backend.input.recv().await else {
+                    return;
+                };
+                for byte in bytes.iter().copied() {
+                    if byte != b'\r' {
+                        line.push(byte as char);
+                        continue;
+                    }
+                    typed.lock().push(std::mem::take(&mut line));
+                    say.push_str(if typed.lock().len() % 2 == 1 {
+                        "\r\nPassword: "
+                    } else {
+                        "\r\nLogin failed, incorrect username or password\r\n\r\nLogin: "
+                    });
+                }
+            }
+        });
+        Some(connection)
+    }
+}
+
+#[tokio::test]
+async fn a_login_refused_over_telnet_says_which_name_was_typed() {
+    let door = ClosedDoor::default();
+    let server = serve_telnet("127.0.0.1:0".parse().unwrap(), Arc::new(door.clone()))
+        .await
+        .unwrap();
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({"transport": "telnet"})).await;
+
+    let err = cli(&app, &id, CliOptions::default()).await.err().unwrap();
+    assert_eq!(*door.typed.lock(), [WITH_OPTIONS, PASSWORD], "typed once");
+    for part in [
+        "incorrect username or password",
+        "The name Nocturne gave was `admin+ct511w4098h`",
+        "user name `admin` ",
+    ] {
+        assert!(err.message.contains(part), "{part}: {}", err.message);
+    }
+    assert!(!err.message.contains(".."), "{}", err.message);
+    assert!(!err.message.contains(PASSWORD), "{}", err.message);
+}
+
+#[tokio::test]
+async fn a_device_whose_type_does_not_exist_is_not_said_to_have_answered() {
+    let router = Router::default();
+    let server = router.serve(&["admin", WITH_OPTIONS]).await;
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({"profile": "mikrotic"})).await;
+    // The screen turns the stage `login` into "The device answered". Nobody
+    // asked it: without its type there is no name to sign in with.
+    let (code, message) = refused(&app, &id).await;
+    assert_eq!(code, "not_found");
+    assert!(message.contains("`mikrotic`"), "{message}");
+    assert_eq!(router.signed_in(), [""; 0]);
 }
 
 #[tokio::test]

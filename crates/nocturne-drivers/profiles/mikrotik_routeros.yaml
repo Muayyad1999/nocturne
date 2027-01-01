@@ -30,10 +30,10 @@
 #
 # Without the options a real router (6.49.17 and 7.16.2) asks the terminal for
 # its size, waits ten seconds for the answer, and then breaks every row at 80
-# columns in the middle of a word. Nothing read that way is used: a device
-# nobody has identified yet is asked what it is in such a session, and then
-# signed in to again with the options. The pager below is the fallback there:
-# `d` dumps the rest in one go.
+# columns in the middle of a word. So a device nobody has identified yet is
+# only asked what it is in such a session, and then signed in to again with the
+# options (over SSH and Telnet; a serial line keeps the first session). The
+# pager below is the fallback there: `d` dumps the rest in one go.
 #
 # Listings are read with the `kv` parser rather than ntc-templates: RouterOS
 # `print detail` / `print terse` output is already `key=value`, and the kv
