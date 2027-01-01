@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type {
   Address,
   Disagreement,
+  Filled,
   NextAddresses,
   NextAddressSkipped,
   Observation,
@@ -344,11 +345,15 @@ describe('the address hits of a search', () => {
   });
 });
 
-describe('what the plan marks on the grid', () => {
+describe('what is marked on the grid', () => {
+  function typed<T>(value: T): Filled<T> {
+    return { value, from: 'plan', read_from: [], differs: [] };
+  }
+
   it('marks the documented gateway and the documented DHCP range, and nothing else', () => {
     const mark = planMarks({
-      gateway: '10.20.1.1',
-      dhcp: { start: '10.20.1.100', end: '10.20.1.200' },
+      gateway: typed(['10.20.1.1']),
+      range: typed([{ start: '10.20.1.100', end: '10.20.1.200' }]),
     });
     expect(mark('10.20.1.1')).toBe('gateway');
     expect(mark('10.20.1.100')).toBe('dhcp');
@@ -359,16 +364,27 @@ describe('what the plan marks on the grid', () => {
     expect(mark('10.20.1.2')).toBeNull();
   });
 
-  it('marks nothing at all for a block that documents neither', () => {
-    const mark = planMarks({});
-    expect(mark('10.20.1.1')).toBeNull();
-    expect(planMarks({ gateway: '', dhcp: null })('10.20.1.1')).toBeNull();
+  it('marks what a server hands out in several runs, and not what it leaves out', () => {
+    const mark = planMarks({
+      gateway: null,
+      range: typed([
+        { start: '10.20.1.10', end: '10.20.1.19' },
+        { start: '10.20.1.30', end: '10.20.1.39' },
+      ]),
+    });
+    expect(mark('10.20.1.15')).toBe('dhcp');
+    expect(mark('10.20.1.25')).toBeNull();
+    expect(mark('10.20.1.30')).toBe('dhcp');
+  });
+
+  it('marks nothing at all for a block of which neither is known', () => {
+    expect(planMarks({ gateway: null, range: null })('10.20.1.1')).toBeNull();
   });
 
   it('works on IPv6, where a range is not a string comparison', () => {
     const mark = planMarks({
-      gateway: '2001:db8::1',
-      dhcp: { start: '2001:db8::10', end: '2001:db8::100' },
+      gateway: typed(['2001:db8::1']),
+      range: typed([{ start: '2001:db8::10', end: '2001:db8::100' }]),
     });
     expect(mark('2001:db8::1')).toBe('gateway');
     // ::20 is above ::100 as text and below it as an address.
@@ -402,6 +418,7 @@ describe('a next-free answer', () => {
       taken: [],
       widest: null,
       not_read: [],
+      handed_out: [],
       dhcp_not_read: [],
       basis: '16 sightings in this prefix',
       seen_until: null,

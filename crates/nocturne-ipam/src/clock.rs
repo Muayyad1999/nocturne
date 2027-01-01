@@ -147,9 +147,10 @@ impl Clock {
         if self.doubt.is_some() {
             return Ok(());
         }
-        if self.next.held.is_none() && app.store().kv_get::<Moved>(MOVED)?.is_some() {
-            holders::forget_the_way_back(app.store())?;
+        let settled = |moved: Moved| moved.way_back.finished;
+        if self.next.held.is_none() && app.store().kv_get(MOVED)?.is_some_and(settled) {
             app.store().kv_delete(MOVED)?;
+            holders::forget_the_way_back(app.store())?;
         }
         let step = self.next.last.unwrap_or(0) - self.kept.last.unwrap_or(0);
         if self.next.held != self.kept.held || !(0..HOUR_MS).contains(&step) {
@@ -247,6 +248,13 @@ struct WayBack {
     marks: sync::Marks,
     newest_holder: i64,
     put_aside: Vec<serde_json::Value>,
+    /// Every time was moved. What an older version kept was.
+    #[serde(default = "yes")]
+    finished: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// What a person gets to see of it.
@@ -295,22 +303,18 @@ pub fn confirm(app: &App) -> AppResult<MovedRow> {
             )));
         };
         let store = app.store();
-        let newest_holder = holders::keep_a_way_back(store, clock.now)?;
-        let (stays, looks) = holders::later_than(store, clock.now)?;
-        // A table read since the clock was put right says more exactly until
-        // when the wrong times lasted.
-        for device in &collected::harvest(app, &[])?.coverage {
-            for (kind, at) in device.tables() {
-                if let Some(at) = at.filter(|at| *at <= clock.now) {
-                    let of = Some((device.device_id.as_str(), kind));
-                    holders::settle_the_clock(store, of, at - 1, clock.now)?;
-                }
-            }
+        // A power cut in the middle of the last one left times that are half
+        // moved. They go back first, or there would be no way back at all.
+        if let Some(half) = store
+            .kv_get::<Moved>(MOVED)?
+            .filter(|moved| !moved.way_back.finished)
+        {
+            take_back(app, &half)?;
         }
-        holders::settle_the_clock(store, None, clock.now, clock.now)?;
-        // Those tables were read by a clock that is right, as is known now.
-        holders::forget_untimed(store, clock.now)?;
-        let moved = Moved {
+        let (stays, looks) = holders::later_than(store, clock.now)?;
+        // The note first and the times after it: whatever stops this, what was
+        // moved can be taken back.
+        let mut moved = Moved {
             at: clock.now,
             by_ms: newest - clock.now,
             holders: stays,
@@ -322,10 +326,11 @@ pub fn confirm(app: &App) -> AppResult<MovedRow> {
                 day(clock.now)
             ),
             way_back: WayBack {
+                newest_holder: holders::keep_a_way_back(store, clock.now)?,
                 clock: clock.kept,
                 marks: sync::Marks::of(app)?,
-                put_aside: conflicts::settle_put_aside(store, clock.now)?,
-                newest_holder,
+                put_aside: conflicts::put_aside_after(store, clock.now)?,
+                finished: false,
             },
         };
         store.kv_set(MOVED, &moved)?;
@@ -339,6 +344,22 @@ pub fn confirm(app: &App) -> AppResult<MovedRow> {
                 }),
             },
         )?;
+        // A table read since the clock was put right says more exactly until
+        // when the wrong times lasted.
+        for device in &collected::harvest(app, &[])?.coverage {
+            for (kind, at) in device.tables() {
+                if let Some(at) = at.filter(|at| *at <= clock.now) {
+                    let of = Some((device.device_id.as_str(), kind));
+                    holders::settle_the_clock(store, of, at - 1, clock.now)?;
+                }
+            }
+        }
+        holders::settle_the_clock(store, None, clock.now, clock.now)?;
+        // Those tables were read by a clock that is right, as is known now.
+        holders::forget_untimed(store, clock.now)?;
+        conflicts::settle_put_aside(store, clock.now)?;
+        moved.way_back.finished = true;
+        store.kv_set(MOVED, &moved)?;
         Ok(moved.into())
     })
 }
@@ -354,32 +375,40 @@ pub fn undo(app: &App) -> AppResult<MovedRow> {
                 "no times were moved lately: there is nothing to take back",
             ));
         };
-        holders::go_back(store, moved.way_back.newest_holder)?;
-        // Who left the inventory meanwhile is not read again.
-        let there = collected::devices(app)?;
-        for device_id in holders::read_from(store)? {
-            if !there.iter().any(|device| device.id == device_id) {
-                db::forget_device(store, &device_id)?;
-                holders::nobody_looks(store, &device_id)?;
-            }
+        take_back(app, &moved)?;
+        Ok(moved.into())
+    })
+}
+
+/// Put everything back. Each step can be done again, and the note goes last:
+/// what a power cut stops halfway is finished by asking once more.
+fn take_back(app: &App, moved: &Moved) -> AppResult<()> {
+    let store = app.store();
+    holders::go_back(store, moved.way_back.newest_holder)?;
+    // Who left the inventory meanwhile is not read again.
+    let there = collected::devices(app)?;
+    for device_id in holders::read_from(store)? {
+        if !there.iter().any(|device| device.id == device_id) {
+            db::forget_device(store, &device_id)?;
+            holders::nobody_looks(store, &device_id)?;
         }
-        // A router that was read for the first time in between was not there
-        // at the time that clock gave.
-        if let Some(newest) = holders::newest_reading(store)? {
-            for device in &collected::harvest(app, &[])?.coverage {
-                for (kind, at) in device.tables() {
-                    if let Some(at) = at.filter(|at| (moved.at..newest).contains(at)) {
-                        holders::note_untimed(store, &device.device_id, kind, at, newest)?;
-                    }
+    }
+    // A router that was read for the first time in between was not there
+    // at the time that clock gave.
+    if let Some(newest) = holders::newest_reading(store)? {
+        for device in &collected::harvest(app, &[])?.coverage {
+            for (kind, at) in device.tables() {
+                if let Some(at) = at.filter(|at| (moved.at..newest).contains(at)) {
+                    holders::note_untimed(store, &device.device_id, kind, at, newest)?;
                 }
             }
         }
-        moved.way_back.marks.put_back(app)?;
-        conflicts::unsettle_put_aside(store, &moved.way_back.put_aside)?;
-        store.kv_set(KEPT, &moved.way_back.clock)?;
-        store.kv_delete(MOVED)?;
-        Ok(moved.into())
-    })
+    }
+    moved.way_back.marks.put_back(app)?;
+    conflicts::unsettle_put_aside(store, &moved.way_back.put_aside)?;
+    store.kv_set(KEPT, &moved.way_back.clock)?;
+    store.kv_delete(MOVED)?;
+    holders::forget_the_way_back(store)
 }
 
 #[cfg(test)]

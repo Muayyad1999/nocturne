@@ -202,6 +202,15 @@ function Row({ entry, selected, tabStop, collapsed, onToggle, onSelect }: RowPro
         {row.vlan_id !== undefined && (
           <span className={styles.vlan}>VLAN {row.vlan_id}</span>
         )}
+        {/* Only what somebody has to do something about: how full every other
+            range is stands in its block. */}
+        {row.fill?.over === true && (
+          <Tooltip content={`DHCP range: ${row.fill.says}`}>
+            <Badge tone={row.fill.pct >= 100 ? 'crit' : 'warn'} variant="soft">
+              DHCP {formatPercent(row.fill.pct)}
+            </Badge>
+          </Tooltip>
+        )}
       </div>
 
       <div className={styles.cellRecord}>

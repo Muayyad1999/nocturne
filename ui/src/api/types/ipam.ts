@@ -71,7 +71,15 @@ export type ConflictKind =
   | 'outside_any_prefix'
   | 'gateway_mismatch'
   /** Entries of the inventory that are one device; its addresses are no conflict. */
-  | 'entered_twice';
+  | 'entered_twice'
+  /** A DHCP server hands out the address its clients get as their gateway. */
+  | 'dhcp_gives_gateway'
+  /** Two DHCP servers hand out the same addresses. */
+  | 'dhcp_overlap'
+  /** DHCP questions are sent on to somebody who cannot answer them. */
+  | 'helper_nowhere'
+  /** A DHCP pool for a network no known interface is in. */
+  | 'pool_nowhere';
 
 /** Settings section `ipam` (`settings.get {section: "ipam"}`). */
 export interface IpamSettings {
@@ -96,6 +104,8 @@ export interface IpamSettings {
   keep_private_days: number;
   /** Raise an alert for an address with two holders, unless Insights has. */
   alert_on_duplicates: boolean;
+  /** One alert when so many percent of a DHCP range are in use; 0 = never. */
+  dhcp_full_pct: number;
   /** How long such a conflict waits for Insights to say it first. */
   alert_delay_ms: number;
 }
@@ -139,6 +149,12 @@ export interface Prefix {
   role?: Role;
   gateway?: string;
   dhcp?: DhcpRange;
+  /** The name servers of the block. */
+  dns?: string[];
+  /** Who hands out its addresses, in the words of whoever wrote it. */
+  served_by?: string;
+  /** This block's own limit for the alert about a full range; 0 = none. */
+  dhcp_alert_pct?: number;
   tags: string[];
   source: Source;
   /** For a `discovered` prefix: the interfaces it was inferred from. */
@@ -187,6 +203,8 @@ export interface PrefixRow extends Prefix {
   /** Share of the block covered by child prefixes. */
   child_coverage_pct: number;
   devices: PrefixDevice[];
+  /** How full its DHCP range is. Absent: it has none, or nobody has looked. */
+  fill?: FillMark;
   /** The lab whose block this is; null for the real network. */
   lab: LabName | null;
 }
@@ -286,6 +304,8 @@ export type TakenBy =
   | 'glbp'
   | 'anycast'
   | 'dhcp_gateway'
+  /** Kept for one client by a DHCP server. */
+  | 'dhcp_reserved'
   /** On an interface by the configuration alone: the table does not show it. */
   | 'configured'
   | 'shut_interface'
@@ -321,6 +341,13 @@ export interface NotRead {
   can_be_stored: boolean;
 }
 
+/**
+ * Where the length of a lease is known from: the configuration says it, or says
+ * nothing and it is what such a server does by itself, or it never ends, or
+ * nobody knows.
+ */
+export type LeaseFrom = 'stated' | 'usual' | 'endless' | 'not_read';
+
 /** A network a router hands out addresses in, by its stored configuration. */
 export interface DhcpServed {
   device_id: string;
@@ -328,8 +355,110 @@ export interface DhcpServed {
   /** The name of the pool, where it has one. */
   pool?: string;
   cidr: string;
+  /** Empty: only to clients it knows. null: not known from where to where. */
+  ranges: DhcpRange[] | null;
+  gateways: string[];
+  dns: string[];
+  lease: { seconds: number | null; from: LeaseFrom };
+  interface?: string;
+  vrf?: string;
+  /** The first words of the lines about it that were not understood. */
+  not_understood: string[];
   /** When the configuration that says so was read. */
   read_at: number;
+}
+
+/** The stored configuration a value was read from. */
+export interface ReadFrom {
+  device_id: string;
+  device: string;
+  /** The pool or the interface that says so; `""` when it has no name. */
+  place: string;
+  /** When that configuration was read from the device. */
+  read_at: number;
+}
+
+/** What somebody else says instead. */
+export interface Otherwise<T> {
+  value: T;
+  read_from: ReadFrom[];
+}
+
+/** A fact of a block with whoever says it. One that nobody says is null. */
+export interface Filled<T> {
+  value: T;
+  /** `plan`: a person wrote it down, and that wins. */
+  from: 'plan' | 'configuration';
+  /** The configurations that say this; of a typed value, those that agree. */
+  read_from: ReadFrom[];
+  /** Those that say something else. */
+  differs: Otherwise<T>[];
+}
+
+export interface VlanFact {
+  vid: number;
+  name: string | null;
+}
+
+/** An interface that sends DHCP questions on to somebody else. */
+export interface Relay {
+  device_id: string;
+  device: string;
+  interface: string;
+  to: string;
+  to_device: string | null;
+  read_at: number;
+}
+
+/** How full a DHCP range is. */
+export interface Fill {
+  /** The addresses of the range, without those its server leaves out. */
+  size: number;
+  /** Of those, the ones seen within `window_s`. null: nobody has looked. */
+  seen: number | null;
+  /** Kept for one client each and not seen. */
+  kept: number;
+  pct: number | null;
+  /** `arp`: an estimate from ARP tables. Real leases will be a second word. */
+  basis: 'arp';
+  /** The time of a lease; null where a lease never ends. */
+  window_s: number | null;
+  lease: LeaseFrom;
+  /** When the newest table behind it was read, and whose tables they are. */
+  as_of: number | null;
+  tables_of: string[];
+  /** Why `seen` is null. */
+  unknown: string | null;
+  /** "2 of 2 seen in use: nobody new will get an address". */
+  says: string;
+  /** What that rests on, in a sentence. */
+  estimate: string;
+  /** At how many percent there is an alert; null = never. */
+  limit_pct: number | null;
+}
+
+/** As little of a {@link Fill} as a row of the tree needs. */
+export interface FillMark {
+  pct: number;
+  /** At or over the limit of the block. */
+  over: boolean;
+  says: string;
+}
+
+/**
+ * What is known about a block besides its addresses: what somebody wrote down,
+ * and where nobody did, what the stored configurations say. null = not known.
+ */
+export interface PrefixFacts {
+  /** Empty: only to clients the server knows. */
+  range: Filled<DhcpRange[]> | null;
+  gateway: Filled<string[]> | null;
+  vlan: Filled<VlanFact> | null;
+  dns: Filled<string[]> | null;
+  served_by: Filled<string> | null;
+  servers: DhcpServed[];
+  relays: Relay[];
+  fill: Fill | null;
 }
 
 /** One MAC that answers for so many addresses that it is no holder of them. */
@@ -442,8 +571,10 @@ export interface VlanRow extends VlanRecord {
 
 /** One side of a conflict, and whether it is a record or a sighting. */
 export interface Involved {
-  /** `record` or `observation`. */
+  /** `record`, `observation` or `configuration`. */
   kind: string;
+  /** The DHCP pool, for a configuration that says it in one. */
+  pool?: string;
   device_id?: string;
   device?: string;
   interface?: string;
@@ -534,7 +665,8 @@ export interface PrefixDetail {
   taken: Taken[];
   /** The devices of this block whose configuration could not be asked for more. */
   not_read: NotRead[];
-  /** The networks in here with DHCP: their leases are in no table that is read. */
+  facts: PrefixFacts;
+  /** The networks in here with DHCP where nobody knows from where to where. */
   dhcp_not_read: DhcpServed[];
   one_for_many: OneForMany[];
   /** The devices that could have seen anything in this block. */
@@ -552,11 +684,19 @@ export interface PrefixInput {
   name?: string;
   description?: string;
   site?: string;
+  /** 0 clears it. */
   vlan_id?: number;
   role?: Role;
   /** `""` clears it. */
   gateway?: string;
+  /** Both `""` clears it. */
   dhcp?: DhcpRange;
+  /** `[]` clears it. */
+  dns?: string[];
+  /** `""` clears it. */
+  served_by?: string;
+  /** 0 to 100; 0 = no alert for this block, null = as the settings say. */
+  dhcp_alert_pct?: number | null;
   tags?: string[];
 }
 
@@ -674,7 +814,9 @@ export interface NextAddresses {
   widest: FreeRange | null;
   /** Devices whose configuration could not be asked: one may share a free address. */
   not_read: NotRead[];
-  /** The networks in here with DHCP: a free address may be leased. */
+  /** The ranges that are handed out, by the plan or by a server: none of them was offered. */
+  handed_out: DhcpRange[];
+  /** Networks with DHCP whose range nobody knows: a free address may be handed out. */
   dhcp_not_read: DhcpServed[];
   /** What the answer rests on. Show it: "not seen" is not "free". */
   basis: string;
@@ -727,6 +869,8 @@ export interface AddressDetail {
   prefix: PrefixRow | null;
   /** The conflicts this address is in, those that were put aside among them. */
   conflicts: Conflict[];
+  /** The DHCP pools that hand it out: "the DHCP pool STAFF on DS1". */
+  handed_out_by: string[];
 }
 
 /** `ipam.address.history` params. Result: {@link AddressHistory}. */

@@ -21,7 +21,9 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { TagInput } from '@/design/TagInput';
 import { Textarea } from '@/design/Textarea';
+import type { FactField } from './block-facts';
 import styles from './Dialogs.module.css';
+import { refusedField } from './record';
 import { SiteField } from './SiteField';
 import type { LabNames } from './tree';
 
@@ -45,6 +47,8 @@ export interface PrefixDialogProps {
   suggestedCidr?: string;
   /** The site or the lab a new block goes to: that of the filter, or of its parent. */
   defaultSite?: string;
+  /** The field the form opens at, when it was opened to answer one question. */
+  startAt?: FactField | undefined;
   labNames: LabNames;
   saving: boolean;
   error: RpcError | null;
@@ -63,6 +67,9 @@ interface Draft {
   gateway: string;
   dhcpStart: string;
   dhcpEnd: string;
+  servedBy: string;
+  dns: string;
+  limit: string;
   tags: string[];
 }
 
@@ -77,6 +84,9 @@ function draftOf(prefix: PrefixRow | null, suggestedCidr = '', defaultSite = '')
     gateway: prefix?.gateway ?? '',
     dhcpStart: prefix?.dhcp?.start ?? '',
     dhcpEnd: prefix?.dhcp?.end ?? '',
+    servedBy: prefix?.served_by ?? '',
+    dns: (prefix?.dns ?? []).join(', '),
+    limit: prefix?.dhcp_alert_pct === undefined ? '' : String(prefix.dhcp_alert_pct),
     tags: prefix?.tags ?? [],
   };
 }
@@ -95,6 +105,7 @@ export function PrefixDialog({
   prefix,
   suggestedCidr,
   defaultSite,
+  startAt,
   labNames,
   saving,
   error,
@@ -112,7 +123,15 @@ export function PrefixDialog({
 
   const editing = prefix !== null;
   const correction = correctedCidr(error);
-  const vlanInvalid = draft.vlan !== '' && !/^\d{1,4}$/.test(draft.vlan.trim());
+  const vlanInvalid = draft.vlan.trim() !== '' && !/^\d{1,4}$/.test(draft.vlan.trim());
+  const limitInvalid = draft.limit.trim() !== '' && !/^(\d{1,2}|100)$/.test(draft.limit.trim());
+  const halfRange = (draft.dhcpStart.trim() === '') !== (draft.dhcpEnd.trim() === '');
+  // The engine names the field it refuses, and the sentence stands there.
+  const refused = refusedField(error);
+  const wrong = (field: string) => (refused === field ? error?.message : undefined);
+  const placed = ['vlan_id', 'gateway', 'dhcp', 'dns', 'dhcp_alert_pct'].some(
+    (field) => refused === field,
+  );
 
   const submit = () => {
     const input: PrefixInput = {
@@ -124,10 +143,13 @@ export function PrefixDialog({
       gateway: draft.gateway.trim(),
       tags: draft.tags,
       ...(draft.role === '' ? {} : { role: draft.role as Role }),
-      ...(draft.vlan.trim() === '' ? {} : { vlan_id: Number(draft.vlan.trim()) }),
-      ...(draft.dhcpStart.trim() !== '' && draft.dhcpEnd.trim() !== ''
-        ? { dhcp: { start: draft.dhcpStart.trim(), end: draft.dhcpEnd.trim() } }
-        : {}),
+      // An empty field takes back what was written, so that a configuration
+      // can speak for itself again.
+      vlan_id: Number(draft.vlan.trim() || 0),
+      dhcp: { start: draft.dhcpStart.trim(), end: draft.dhcpEnd.trim() },
+      served_by: draft.servedBy.trim(),
+      dns: draft.dns.split(/[\s,;]+/).filter((server) => server !== ''),
+      dhcp_alert_pct: draft.limit.trim() === '' ? null : Number(draft.limit.trim()),
     };
     onSave(input);
   };
@@ -154,7 +176,7 @@ export function PrefixDialog({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" loading={saving} onClick={submit} disabled={vlanInvalid}>
+          <Button variant="primary" loading={saving} onClick={submit} disabled={vlanInvalid || limitInvalid || halfRange}>
             {editing ? 'Save' : 'Add the block'}
           </Button>
         </>
@@ -165,7 +187,11 @@ export function PrefixDialog({
           label="Block"
           hint="A network and a length, such as 10.20.1.0/24 or 2001:db8:10::/64."
           required
-          error={error?.code === 'invalid' || error?.code === 'conflict' ? error.message : undefined}
+          error={
+            !placed && (error?.code === 'invalid' || error?.code === 'conflict')
+              ? error.message
+              : undefined
+          }
         >
           <Input
             mono
@@ -217,10 +243,11 @@ export function PrefixDialog({
           </Field>
           <Field
             label="VLAN id"
-            error={vlanInvalid ? 'A VLAN id is a number from 1 to 4094.' : undefined}
+            error={vlanInvalid ? 'A VLAN id is a number from 1 to 4094.' : wrong('vlan_id')}
           >
             <Input
               mono
+              data-autofocus={startAt === 'vlan_id' || undefined}
               value={draft.vlan}
               onChange={(event) => setDraft({ ...draft, vlan: event.target.value })}
               placeholder="10"
@@ -232,18 +259,25 @@ export function PrefixDialog({
           <Field
             label="Gateway"
             hint="Checked against what the devices in the block really have."
+            error={wrong('gateway')}
           >
             <Input
               mono
+              data-autofocus={startAt === 'gateway' || undefined}
               value={draft.gateway}
               onChange={(event) => setDraft({ ...draft, gateway: event.target.value })}
               placeholder="10.20.1.1"
             />
           </Field>
-          <Field label="DHCP range" hint="Left out of “next free address”.">
+          <Field
+            label="DHCP range"
+            hint="Left empty, it is read from the stored configurations."
+            error={halfRange ? 'A range has a first and a last address.' : wrong('dhcp')}
+          >
             <div className={styles.range}>
               <Input
                 mono
+                data-autofocus={startAt === 'dhcp' || undefined}
                 aria-label="DHCP range start"
                 value={draft.dhcpStart}
                 onChange={(event) => setDraft({ ...draft, dhcpStart: event.target.value })}
@@ -259,6 +293,41 @@ export function PrefixDialog({
             </div>
           </Field>
         </div>
+
+        <div className={styles.pair}>
+          <Field label="Handed out by" hint="The server or the router, in your own words.">
+            <Input
+              data-autofocus={startAt === 'served_by' || undefined}
+              value={draft.servedBy}
+              onChange={(event) => setDraft({ ...draft, servedBy: event.target.value })}
+              placeholder="the firewall"
+            />
+          </Field>
+          <Field label="DNS servers" hint="Several with a comma between them." error={wrong('dns')}>
+            <Input
+              mono
+              data-autofocus={startAt === 'dns' || undefined}
+              value={draft.dns}
+              onChange={(event) => setDraft({ ...draft, dns: event.target.value })}
+              placeholder="10.20.0.53, 1.1.1.1"
+            />
+          </Field>
+        </div>
+
+        <Field
+          label="Alert when the DHCP range is so full, in percent"
+          hint="Empty: the limit of every block, which is 90 unless the settings say otherwise. 0: no alert for this block."
+          error={limitInvalid ? 'A number from 0 to 100.' : wrong('dhcp_alert_pct')}
+        >
+          <Input
+            mono
+            inputMode="numeric"
+            data-autofocus={startAt === 'dhcp_alert_pct' || undefined}
+            value={draft.limit}
+            onChange={(event) => setDraft({ ...draft, limit: event.target.value })}
+            placeholder="90"
+          />
+        </Field>
 
         <Field label="Description">
           <Textarea

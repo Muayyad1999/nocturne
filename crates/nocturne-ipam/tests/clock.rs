@@ -574,3 +574,62 @@ async fn it_can_be_taken_back_for_a_week_and_a_lab_that_went_stays_gone() {
     let err = refused(&network, "ipam.clock.undo").await;
     assert_eq!(err.code, "not_found");
 }
+
+/// Have every statement of one kind fail, as if the power went at that moment.
+fn power_cut(network: &Network, on: &str) -> impl Fn() {
+    let store = network.app.store().clone();
+    store
+        .with(|conn| {
+            conn.execute_batch(&format!(
+                "CREATE TRIGGER power_cut BEFORE {on} BEGIN SELECT RAISE(ABORT, 'power'); END"
+            ))
+        })
+        .expect("a trigger");
+    move || {
+        store
+            .with(|conn| conn.execute_batch("DROP TRIGGER power_cut"))
+            .expect("the power is back");
+    }
+}
+
+/// The times are moved in several steps. Whatever step the power goes at,
+/// there is a way back, and it can be walked twice.
+#[tokio::test]
+async fn a_power_cut_while_the_times_are_moved_leaves_a_way_back() {
+    let today = minutes_ago(0) + 400 * DAY;
+    let network = Network::with(&["DS1", "DS2"]).await;
+    clock::be_wrong_by(&network.app, 400 * DAY);
+    a_year_of_it(&network, today).await;
+    let before = on_record(&network);
+    clock::be_wrong_by(&network.app, 370 * DAY);
+    network.ok("ipam.sync", json!({})).await;
+
+    // The times are moved, and nobody has noted yet that all of them are.
+    let last_step = "UPDATE ON kv WHEN NEW.key = 'ipam.clock.moved'";
+    let back = power_cut(&network, last_step);
+    refused(&network, "ipam.clock.confirm").await;
+    back();
+    assert_ne!(on_record(&network), before, "they were moved");
+    let summary = network.ok("ipam.summary", json!({})).await;
+    assert!(summary["clock_moved"].is_object(), "{summary}");
+    network.ok("ipam.clock.undo", json!({})).await;
+    assert_eq!(on_record(&network), before, "to the letter");
+
+    // Confirmed again after the cut instead: the way back is the whole one.
+    let back = power_cut(&network, last_step);
+    refused(&network, "ipam.clock.confirm").await;
+    back();
+    network.ok("ipam.clock.confirm", json!({})).await;
+    assert_ne!(on_record(&network), before);
+
+    // And the way back is cut as well, at its last step.
+    let back = power_cut(&network, "DELETE ON kv WHEN OLD.key = 'ipam.clock.moved'");
+    refused(&network, "ipam.clock.undo").await;
+    back();
+    network.ok("ipam.clock.undo", json!({})).await;
+    assert_eq!(
+        on_record(&network),
+        before,
+        "walked twice, and nothing lost"
+    );
+}

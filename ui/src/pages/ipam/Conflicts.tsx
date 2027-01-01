@@ -62,6 +62,28 @@ const KIND_WORDS: Record<ConflictKind, { label: string; tone: StatusTone; about:
     about:
       'Open both, keep the one whose address, login and history you want, and delete the other on its page.',
   },
+  dhcp_gives_gateway: {
+    label: 'DHCP gives the gateway away',
+    tone: 'crit',
+    about:
+      'A DHCP server may give a client the address everybody else sends their traffic to. Leave it out of the pool, or correct the gateway.',
+  },
+  dhcp_overlap: {
+    label: 'Two DHCP servers, one range',
+    tone: 'crit',
+    about:
+      'Two servers that do not know of each other’s leases hand out the same addresses. Servers that share their leases on purpose are put aside with that as the reason.',
+  },
+  helper_nowhere: {
+    label: 'DHCP relay without a server',
+    tone: 'warn',
+    about: 'The questions of the clients in this network go to somebody who does not answer them.',
+  },
+  pool_nowhere: {
+    label: 'DHCP pool without a network',
+    tone: 'warn',
+    about: 'A server hands out addresses of a network no router that is known has an interface in.',
+  },
 };
 
 export interface ConflictsProps {
@@ -79,7 +101,7 @@ export function Conflicts({ conflicts, onOpenSubject, onFindMac, onPutAside }: C
         icon={CircleCheck}
         size="compact"
         title="Nothing contradicts itself"
-        description="No address with two holders, no overlapping block, no record outside the block it claims and no documented gateway that is missing from the network — in what has been collected so far."
+        description="No address with two holders, no overlapping block, no record outside the block it claims, no documented gateway that is missing from the network, and no DHCP server that hands out what it must not — in what has been collected so far."
       />
     );
   }
@@ -174,12 +196,18 @@ function Card({
   );
 }
 
+const SEEN = { label: 'seen on the network', tone: 'warn' } as const;
+const SIDE_WORDS: Readonly<Record<string, { label: string; tone: StatusTone }>> = {
+  record: { label: 'written down', tone: 'info' },
+  configuration: { label: 'configured', tone: 'maint' },
+};
+
 function Side({ side }: { side: Involved }) {
-  const isRecord = side.kind === 'record';
+  const said = SIDE_WORDS[side.kind] ?? SEEN;
   return (
     <>
-      <Badge tone={isRecord ? 'info' : 'warn'} variant="outline">
-        {isRecord ? 'written down' : 'seen on the network'}
+      <Badge tone={said.tone} variant="outline">
+        {said.label}
       </Badge>
       {/* 10.10.10.2 is said by 10.10.10.2/24, and not by the block it is in. */}
       {side.ip && !side.cidr?.startsWith(`${side.ip}/`) && (
@@ -203,6 +231,7 @@ function Side({ side }: { side: Involved }) {
             side.device
           )}
           {side.interface ? ` (${side.interface})` : ''}
+          {side.pool ? `, pool ${side.pool}` : ''}
         </span>
       )}
       {side.mac && <span className={styles.mono}>{side.mac}</span>}

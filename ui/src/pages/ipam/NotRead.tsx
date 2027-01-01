@@ -51,15 +51,19 @@ export function NotRead({ rows, title }: NotReadProps) {
 }
 
 /**
- * That a router hands out addresses here, and nobody has read to whom. The
- * lease of a laptop that is switched off is in no table, and its address looks
- * free. There is no button, because nothing in this application reads leases.
+ * That a router hands out addresses here, and nobody knows which: its
+ * configuration is in words that are not read that far. What answers on none
+ * of them may be given to the next laptop. There is no button: the range of
+ * the block is what somebody can type in.
  */
 export function DhcpNotRead({ rows }: { rows: readonly DhcpServed[] }) {
   if (rows.length === 0) return null;
   return (
     <div className={styles.waiting} role="note">
-      <p>DHCP was not read. An address that looks free here may be leased or reserved on</p>
+      <p>
+        DHCP range not known. An address that looks free here may be given to somebody at any time
+        by
+      </p>
       <ul>
         {rows.slice(0, NAMED).map((row) => (
           <li key={`${row.device_id} ${row.cidr} ${row.pool ?? ''}`}>

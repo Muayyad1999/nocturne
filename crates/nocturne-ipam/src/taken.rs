@@ -25,14 +25,14 @@ use nocturne_app::{App, AppResult, profiles};
 use nocturne_drivers::hier::{ConfigTree, Node, Syntax};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::model::{DhcpServed, Observation, Taken, TakenBy};
+use crate::model::{ConfiguredNetwork, DhcpServed, Observation, Taken, TakenBy};
 use crate::net::{self, Addr, Net};
 use crate::prefixes::Entry;
-use crate::{collected, db};
+use crate::{collected, db, handed};
 
 /// Raised when the reading below learns something, so that configurations
 /// that have not changed are read again after an update.
-const GRAMMAR: i64 = 2;
+const GRAMMAR: i64 = 3;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS ipam_claim (
@@ -59,6 +59,19 @@ CREATE TABLE IF NOT EXISTS ipam_served (
 );
 CREATE INDEX IF NOT EXISTS ipam_served_range ON ipam_served (scope, family, first_key);
 CREATE INDEX IF NOT EXISTS ipam_served_device ON ipam_served (device_id);
+-- The networks the interfaces of a device are in, with their VLANs and the
+-- servers their DHCP questions are sent on to.
+CREATE TABLE IF NOT EXISTS ipam_network (
+    id        INTEGER PRIMARY KEY,
+    scope     TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    family    INTEGER NOT NULL,
+    first_key TEXT NOT NULL,
+    last_key  TEXT NOT NULL,
+    body      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ipam_network_range ON ipam_network (scope, family, first_key);
+CREATE INDEX IF NOT EXISTS ipam_network_device ON ipam_network (device_id);
 -- Which configuration of each device was read, so that it is read once.
 CREATE TABLE IF NOT EXISTS ipam_config_read (
     device_id  TEXT PRIMARY KEY,
@@ -89,7 +102,7 @@ pub struct Claim {
 }
 
 impl Claim {
-    fn one(why: TakenBy, address: Addr) -> Claim {
+    pub(crate) fn one(why: TakenBy, address: Addr) -> Claim {
         Claim {
             why,
             last: address.clone(),
@@ -110,8 +123,8 @@ impl Claim {
         self
     }
 
-    fn pool(mut self, pool: &str) -> Claim {
-        self.pool = Some(pool.trim_matches('"').to_string());
+    pub(crate) fn pool(mut self, pool: &str) -> Claim {
+        self.pool = Some(bare(pool));
         self
     }
 }
@@ -137,12 +150,12 @@ pub fn read(tree: &ConfigTree, syntax: Syntax) -> Option<Vec<Claim>> {
     Some(claims)
 }
 
-fn words(text: &str) -> Vec<&str> {
+pub(crate) fn words(text: &str) -> Vec<&str> {
     text.split_whitespace().collect()
 }
 
 /// An address, alone or with a length behind it. Everything else is a word.
-fn address(word: &str) -> Option<Addr> {
+pub(crate) fn address(word: &str) -> Option<Addr> {
     let word = word.trim_matches(|c| c == '"' || c == ',' || c == ';');
     let bare = word.split('/').next().unwrap_or(word);
     let looks_right = bare.contains(':') || bare.split('.').count() == 4;
@@ -155,7 +168,7 @@ fn address(word: &str) -> Option<Addr> {
 }
 
 /// The addresses at the start of `rest`, up to the first word that is none.
-fn addresses<'a>(rest: &'a [&'a str]) -> impl Iterator<Item = Addr> + 'a {
+pub(crate) fn addresses<'a>(rest: &'a [&'a str]) -> impl Iterator<Item = Addr> + 'a {
     rest.iter().map_while(|word| address(word))
 }
 
@@ -390,7 +403,7 @@ fn fixed_translation(rest: &[&str], claims: &mut Vec<Claim>) {
 // ------------------------------------------------------------- `set …` lines
 
 /// The word behind `key`, wherever it stands in the line.
-fn after<'a>(words: &[&'a str], key: &str) -> Option<&'a str> {
+pub(crate) fn after<'a>(words: &[&'a str], key: &str) -> Option<&'a str> {
     words
         .iter()
         .position(|word| *word == key)
@@ -498,7 +511,7 @@ fn quoted_address(word: &str) -> Option<Addr> {
 
 /// `set interfaces NAME …`, `set interfaces NAME unit 10 …`, `set interfaces
 /// ethernet eth0 vif 10 …`: the name a person calls it, and the rest.
-fn set_interface<'a, 'b>(words: &'b [&'a str]) -> Option<(String, &'b [&'a str])> {
+pub(crate) fn set_interface<'a, 'b>(words: &'b [&'a str]) -> Option<(String, &'b [&'a str])> {
     let ["set", "interfaces", name, rest @ ..] = words else {
         return None;
     };
@@ -547,10 +560,21 @@ fn set_pool(words: &[&str], pool: &str, claims: &mut Vec<Claim>) {
 // --------------------------------------------------- `/path/to add key=value`
 
 /// One line of a terse export: the menu, the verb, and the values.
-struct Command<'a> {
-    menu: String,
-    verb: &'a str,
+pub(crate) struct Command<'a> {
+    pub menu: String,
+    pub verb: &'a str,
     values: HashMap<&'a str, String>,
+}
+
+impl Command<'_> {
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.values.get(key).map(String::as_str)
+    }
+}
+
+/// A name without the quotes some grammars put around it.
+pub(crate) fn bare(name: &str) -> String {
+    name.trim_matches(['"', '\'']).to_string()
 }
 
 /// Split on spaces that are not inside quotes.
@@ -584,7 +608,7 @@ fn tokens(line: &str) -> Vec<&str> {
     out
 }
 
-fn command(line: &str) -> Option<Command<'_>> {
+pub(crate) fn command(line: &str) -> Option<Command<'_>> {
     let tokens = tokens(line);
     let verb = tokens
         .iter()
@@ -724,85 +748,6 @@ fn routeros_nat<'a>(value: &dyn Fn(&str) -> Option<&'a str>, claims: &mut Vec<Cl
     }
 }
 
-// ------------------------------------------------------------ who serves DHCP
-
-/// The networks a configuration hands out addresses in, each with the name of
-/// its pool.
-pub fn served(tree: &ConfigTree, syntax: Syntax) -> Vec<(String, Net)> {
-    let mut found: Vec<(String, Net)> = Vec::new();
-    let mut told: HashSet<(String, String)> = HashSet::new();
-    let mut add = |pool: &str, network: &str| {
-        // Without a length behind it, it is anybody's guess how much is meant.
-        let whole = network.contains('/') || network.contains(' ');
-        if whole && let Ok(block) = net::net(network) {
-            // `set` grammars name one network on many lines.
-            let pool = pool.trim_matches(['"', '\'']).to_string();
-            if told.insert((pool.clone(), block.net.cidr())) {
-                found.push((pool, block.net));
-            }
-        }
-    };
-    for root in &tree.roots {
-        let line = words(&root.text);
-        match (syntax, line.as_slice()) {
-            (
-                Syntax::Ios | Syntax::Vrp,
-                ["ip", "dhcp", "pool", name @ ..] | ["ip", "pool", name @ ..],
-            ) => {
-                for child in &root.children {
-                    match words(&child.text).as_slice() {
-                        ["network", base, "mask", mask, ..] => {
-                            add(&name.join(" "), &format!("{base} {mask}"));
-                        }
-                        ["network", network] => add(&name.join(" "), network),
-                        ["network", base, mask, ..] if mask.starts_with('/') => {
-                            add(&name.join(" "), &format!("{base}{mask}"));
-                        }
-                        ["network", base, mask, ..] => {
-                            add(&name.join(" "), &format!("{base} {mask}"));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            (Syntax::Ios | Syntax::Vrp, ["dhcp", "server", ..]) => {
-                for child in &root.children {
-                    if let ["subnet", network, ..] = words(&child.text).as_slice() {
-                        add(network, network);
-                    }
-                }
-            }
-            (Syntax::Set, ["set", rest @ ..]) => {
-                let pool = after(rest, "shared-network-name").or_else(|| after(rest, "pool"));
-                let network = if rest.contains(&"dhcp-server") {
-                    after(rest, "subnet")
-                } else if rest.contains(&"address-assignment") {
-                    after(rest, "network")
-                } else if rest.contains(&"dhcp") {
-                    pool
-                } else {
-                    None
-                };
-                if let Some(network) = network {
-                    let network = network.trim_matches('\'');
-                    add(pool.unwrap_or_default(), network);
-                }
-            }
-            (Syntax::Routeros, _) => {
-                if let Some(command) = command(&root.text)
-                    && command.menu == "/ip dhcp-server network"
-                    && command.verb == "add"
-                    && let Some(network) = command.values.get("address")
-                {
-                    add(command.values.get("comment").unwrap_or(network), network);
-                }
-            }
-            _ => {}
-        }
-    }
-    found
-}
-
 // ----------------------------------------------------------- the words for it
 
 /// One sentence a person can act on, without a method, an id or a time in it.
@@ -831,6 +776,10 @@ fn says(taken: &Taken) -> String {
                 named("the DHCP pool")
             )
         }
+        TakenBy::DhcpReserved => format!(
+            "kept for one client by {} on {device}",
+            named("the DHCP server")
+        ),
         TakenBy::Configured => format!("configured on {place}"),
         TakenBy::ShutInterface => format!("configured on {place}, which is shut down"),
         TakenBy::NatPool => format!("in {} of {device}", named("the NAT pool")),
@@ -939,8 +888,14 @@ pub fn refresh(app: &App, device_ids: &[String]) -> AppResult<bool> {
         }
         let (_, text) = store.config_get(version.id)?;
         let tree = ConfigTree::parse(&text, syntax);
-        let claims = read(&tree, syntax).unwrap_or_default();
-        let serves = served(&tree, syntax);
+        let os_version = row
+            .state
+            .facts
+            .as_ref()
+            .map_or("", |facts| &facts.os_version);
+        let handed = handed::read(&tree, syntax, os_version);
+        let mut claims = read(&tree, syntax).unwrap_or_default();
+        claims.extend(handed.fixed);
         let scope = collected::scope_of(device);
         store.transaction(|tx| {
             forget_claims(tx, "device_id", &device.id)?;
@@ -962,8 +917,7 @@ pub fn refresh(app: &App, device_ids: &[String]) -> AppResult<bool> {
                     says: String::new(),
                 };
                 taken.says = says(&taken);
-                let body = serde_json::to_string(&taken)
-                    .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+                let body = body_of(&taken)?;
                 insert.execute(params![
                     scope,
                     device.id,
@@ -977,24 +931,46 @@ pub fn refresh(app: &App, device_ids: &[String]) -> AppResult<bool> {
                 "INSERT INTO ipam_served (scope, device_id, family, first_key, last_key, body)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
-            for (pool, block) in &serves {
-                let served = DhcpServed {
+            for pool in handed.pools {
+                let (first, last) = (pool.net.key(), pool.net.last_key());
+                let family = pool.net.family;
+                let body = body_of(&DhcpServed {
                     device_id: device.id.clone(),
                     device: device.name.clone(),
-                    pool: Some(pool.clone()).filter(|pool| !pool.is_empty()),
-                    cidr: block.cidr(),
+                    pool: Some(pool.name).filter(|pool| !pool.is_empty()),
+                    cidr: pool.net.cidr(),
+                    ranges: pool.ranges,
+                    gateways: pool.gateways,
+                    dns: pool.dns,
+                    lease: pool.lease,
+                    interface: pool.interface,
+                    vrf: pool.vrf,
+                    not_understood: pool.not_understood,
                     read_at: version.taken_at,
-                };
-                let body = serde_json::to_string(&served)
-                    .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-                insert.execute(params![
-                    scope,
-                    device.id,
-                    block.family,
-                    block.key(),
-                    block.last_key(),
-                    body
-                ])?;
+                })?;
+                insert.execute(params![scope, device.id, family, first, last, body])?;
+            }
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO ipam_network (scope, device_id, family, first_key, last_key, body)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for lan in handed.lans {
+                let (first, last) = (lan.net.key(), lan.net.last_key());
+                let family = lan.net.family;
+                let body = body_of(&ConfiguredNetwork {
+                    device_id: device.id.clone(),
+                    device: device.name.clone(),
+                    interface: lan.interface,
+                    address: lan.address.text,
+                    cidr: lan.net.cidr(),
+                    vlan: lan.vlan,
+                    vlan_name: lan.vlan_name,
+                    shut: lan.shut,
+                    vrf: lan.vrf,
+                    relays: lan.relays,
+                    read_at: version.taken_at,
+                })?;
+                insert.execute(params![scope, device.id, family, first, last, body])?;
             }
             tx.execute(
                 "INSERT OR REPLACE INTO ipam_config_read
@@ -1024,7 +1000,7 @@ pub fn refresh(app: &App, device_ids: &[String]) -> AppResult<bool> {
 
 /// What was read out of configurations, where this column has this value.
 fn forget_claims(conn: &Connection, column: &'static str, value: &str) -> rusqlite::Result<()> {
-    for table in ["ipam_claim", "ipam_served"] {
+    for table in ["ipam_claim", "ipam_served", "ipam_network"] {
         conn.execute(
             &format!("DELETE FROM {table} WHERE {column} = ?1"),
             params![value],
@@ -1033,21 +1009,77 @@ fn forget_claims(conn: &Connection, column: &'static str, value: &str) -> rusqli
     Ok(())
 }
 
-/// The networks inside this block, or around it, that a router hands out
-/// addresses in. Until somebody reads the leases, an address that looks free
-/// there may be leased to a machine that is switched off.
-pub fn dhcp_served(store: &Store, scope: &str, block: &Net) -> AppResult<Vec<DhcpServed>> {
+fn body_of<T: serde::Serialize>(value: &T) -> rusqlite::Result<String> {
+    serde_json::to_string(value)
+        .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))
+}
+
+/// What one of the tables above holds of a namespace: of a block and of what
+/// reaches into it, or of all of it, in address order.
+fn bodies<T: serde::de::DeserializeOwned>(
+    store: &Store,
+    table: &'static str,
+    scope: &str,
+    block: Option<&Net>,
+) -> AppResult<Vec<T>> {
+    let within = match block {
+        Some(_) => "AND family = ?2 AND first_key <= ?4 AND last_key >= ?3",
+        None => "AND ?2 NOT NULL AND ?3 NOT NULL AND ?4 NOT NULL",
+    };
+    let (family, first, last) = match block {
+        Some(block) => (block.family, block.key(), block.last_key()),
+        None => (0, String::new(), String::new()),
+    };
     store.with(|conn| {
-        let mut statement = conn.prepare_cached(
-            "SELECT body FROM ipam_served
-              WHERE scope = ?1 AND family = ?2 AND first_key <= ?4 AND last_key >= ?3
-              ORDER BY first_key, last_key, id",
-        )?;
-        let rows = statement.query_map(
-            params![scope, block.family, block.key(), block.last_key()],
-            read_body,
-        )?;
+        let mut statement = conn.prepare_cached(&format!(
+            "SELECT body FROM {table} WHERE scope = ?1 {within}
+              ORDER BY family, first_key, last_key, id"
+        ))?;
+        let rows = statement.query_map(params![scope, family, first, last], read_body)?;
         rows.collect()
+    })
+}
+
+/// The networks inside this block, or around it, that a router hands out
+/// addresses in; without a block, those of the whole namespace.
+pub fn dhcp_served(store: &Store, scope: &str, block: Option<&Net>) -> AppResult<Vec<DhcpServed>> {
+    bodies(store, "ipam_served", scope, block)
+}
+
+/// The networks inside this block, or around it, that an interface is in by
+/// the word of a stored configuration.
+pub fn networks(
+    store: &Store,
+    scope: &str,
+    block: Option<&Net>,
+) -> AppResult<Vec<ConfiguredNetwork>> {
+    bodies(store, "ipam_network", scope, block)
+}
+
+/// The namespaces a configuration was read in.
+pub fn scopes(store: &Store) -> AppResult<Vec<String>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare_cached("SELECT DISTINCT scope FROM ipam_config_read")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        rows.collect()
+    })
+}
+
+/// Is there a configuration of this device that would show its DHCP pools,
+/// had it any? Only then does "it has none" mean something.
+pub fn pools_are_read(store: &Store, device_id: &str) -> AppResult<bool> {
+    let syntax: Option<String> = syntax_read(store, device_id)?;
+    Ok(syntax.is_some_and(|syntax| {
+        [name_of(Syntax::Ios), name_of(Syntax::Routeros)].contains(&syntax.as_str())
+    }))
+}
+
+/// The grammar the stored configuration of a device was read in.
+fn syntax_read(store: &Store, device_id: &str) -> AppResult<Option<String>> {
+    store.with(|conn| {
+        conn.prepare_cached("SELECT syntax FROM ipam_config_read WHERE device_id = ?1")?
+            .query_row(params![device_id], |row| row.get(0))
+            .optional()
     })
 }
 
@@ -1075,42 +1107,10 @@ pub fn forget_scope(store: &Store, scope: &str) -> AppResult<()> {
     })
 }
 
-fn taken_of(row: &Row<'_>) -> rusqlite::Result<Taken> {
-    read_body(row)
-}
-
 fn read_body<T: serde::de::DeserializeOwned>(row: &Row<'_>) -> rusqlite::Result<T> {
     let body: String = row.get(0)?;
     serde_json::from_str(&body).map_err(|err| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(err))
-    })
-}
-
-/// Everything the configurations speak for inside a block, in address order.
-fn in_block(store: &Store, scope: &str, block: &Net) -> AppResult<Vec<Taken>> {
-    store.with(|conn| {
-        let mut statement = conn.prepare_cached(
-            "SELECT body FROM ipam_claim
-              WHERE scope = ?1 AND family = ?2 AND first_key <= ?4 AND last_key >= ?3
-              ORDER BY first_key, last_key, id",
-        )?;
-        let rows = statement.query_map(
-            params![scope, block.family, block.key(), block.last_key()],
-            taken_of,
-        )?;
-        rows.collect()
-    })
-}
-
-/// Everything a namespace speaks for, in address order: for the rows of a whole
-/// tree, which would otherwise be one query each.
-fn in_scope(store: &Store, scope: &str) -> AppResult<Vec<Taken>> {
-    store.with(|conn| {
-        let mut statement = conn.prepare_cached(
-            "SELECT body FROM ipam_claim WHERE scope = ?1 ORDER BY family, first_key, last_key, id",
-        )?;
-        let rows = statement.query_map(params![scope], taken_of)?;
-        rows.collect()
     })
 }
 
@@ -1160,7 +1160,10 @@ impl Claims {
     /// speak for inside a block.
     pub fn in_block(store: &Store, scope: &str, block: &Net) -> AppResult<Claims> {
         let mut claims = Claims::default();
-        claims.extend(not_shown(store, in_block(store, scope, block)?)?);
+        claims.extend(not_shown(
+            store,
+            bodies(store, "ipam_claim", scope, Some(block))?,
+        )?);
         claims.shut(&db::shut_in(store, scope, Some(block))?);
         Ok(claims)
     }
@@ -1168,23 +1171,14 @@ impl Claims {
     /// The same for a whole namespace.
     pub fn in_scope(store: &Store, scope: &str) -> AppResult<Claims> {
         let mut claims = Claims::default();
-        claims.extend(not_shown(store, in_scope(store, scope)?)?);
+        claims.extend(not_shown(store, bodies(store, "ipam_claim", scope, None)?)?);
         claims.shut(&db::shut_in(store, scope, None)?);
         Ok(claims)
     }
 
     /// The same for one address.
     pub fn on(store: &Store, scope: &str, address: &Addr) -> AppResult<Claims> {
-        let bits = if address.family == 4 { 32 } else { 128 };
-        Claims::in_block(
-            store,
-            scope,
-            &Net {
-                family: address.family,
-                base: address.value,
-                len: bits,
-            },
-        )
+        Claims::in_block(store, scope, &address.alone())
     }
 
     fn extend(&mut self, taken: Vec<Taken>) {
@@ -1249,21 +1243,17 @@ impl Claims {
 
     /// The runs of numbers that are spoken for, joined where they touch.
     pub fn joined(&self, family: u8) -> Vec<(u128, u128)> {
-        let mut runs: Vec<(u128, u128)> = self
-            .0
-            .iter()
-            .filter(|claim| claim.family == family)
-            .map(|claim| (claim.from, claim.to))
-            .collect();
-        runs.sort_unstable();
-        let mut joined: Vec<(u128, u128)> = Vec::new();
-        for (from, to) in runs {
-            match joined.last_mut() {
-                Some((_, end)) if from <= end.saturating_add(1) => *end = (*end).max(to),
-                _ => joined.push((from, to)),
-            }
-        }
-        joined
+        joined(
+            self.0
+                .iter()
+                .filter(|claim| claim.family == family)
+                .map(|claim| (claim.from, claim.to))
+                .collect(),
+        )
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// Everything that is spoken for, each once, in address order.
@@ -1278,6 +1268,19 @@ impl Claims {
             .map(|claim| claim.taken.clone())
             .collect()
     }
+}
+
+/// Runs of numbers in order, joined where they touch or overlap.
+pub fn joined(mut runs: Vec<(u128, u128)>) -> Vec<(u128, u128)> {
+    runs.sort_unstable();
+    let mut joined: Vec<(u128, u128)> = Vec::new();
+    for (from, to) in runs {
+        match joined.last_mut() {
+            Some((_, end)) if from <= end.saturating_add(1) => *end = (*end).max(to),
+            _ => joined.push((from, to)),
+        }
+    }
+    joined
 }
 
 /// The part of some joined runs a host of this block could have had.
@@ -1323,11 +1326,7 @@ pub fn missing(app: &App, devices: &[(String, String)]) -> AppResult<Vec<Missing
     let store = app.store();
     let mut missing = Vec::new();
     for (device_id, device) in devices {
-        let syntax: Option<String> = store.with(|conn| {
-            conn.prepare_cached("SELECT syntax FROM ipam_config_read WHERE device_id = ?1")?
-                .query_row(params![device_id], |row| row.get(0))
-                .optional()
-        })?;
+        let syntax = syntax_read(store, device_id)?;
         let (reason, can_be_stored) = match syntax.as_deref() {
             None => not_stored(app, device_id),
             Some("flat") => (
@@ -1604,12 +1603,6 @@ mod tests {
                 "dhcp_gateway 10.20.10.1 10.20.10.0/24",
             ]
         );
-        let served: Vec<String> =
-            served(&ConfigTree::parse(text, Syntax::Routeros), Syntax::Routeros)
-                .into_iter()
-                .map(|(_, block)| block.cidr())
-                .collect();
-        assert_eq!(served, ["10.20.10.0/24"]);
     }
 
     #[test]
@@ -1639,61 +1632,6 @@ mod tests {
                 Syntax::Routeros
             ),
             ["configured 10.4.10.2 vlan10"]
-        );
-    }
-
-    #[test]
-    fn the_networks_a_router_hands_out_addresses_in_are_read_in_every_grammar() {
-        let networks = |text: &str, syntax: Syntax| -> Vec<String> {
-            served(&ConfigTree::parse(text, syntax), syntax)
-                .into_iter()
-                .map(|(pool, block)| format!("{pool} {}", block.cidr()))
-                .collect()
-        };
-        assert_eq!(
-            networks(
-                "ip dhcp pool STAFF\n network 10.10.10.0 255.255.255.0\n default-router 10.10.10.1\n!\n\
-                 ip dhcp pool PRINTER\n host 10.10.10.9 255.255.255.0\n!\n\
-                 ip dhcp pool GUESTS\n network 10.10.20.0 /23\n!\n\
-                 dhcp server\n   subnet 10.10.30.0/24\n      range 10.10.30.100 10.10.30.200\n",
-                Syntax::Ios
-            ),
-            [
-                "STAFF 10.10.10.0/24",
-                "GUESTS 10.10.20.0/23",
-                "10.10.30.0/24 10.10.30.0/24",
-            ],
-            "a pool of one host is a fixed address and hands out nothing"
-        );
-        assert_eq!(
-            networks(
-                "ip pool staff\n gateway-list 10.9.10.1\n network 10.9.10.0 mask 255.255.255.0\n",
-                Syntax::Vrp
-            ),
-            ["staff 10.9.10.0/24"]
-        );
-        assert_eq!(
-            networks(
-                "set access address-assignment pool STAFF family inet network 10.2.10.0/24\n\
-                 set access address-assignment pool STAFF family inet dhcp-attributes router 10.2.10.1\n\
-                 set service dhcp-server shared-network-name LAN subnet 10.3.0.0/24 default-router '10.3.0.1'\n\
-                 set service dhcp-server shared-network-name LAN subnet 10.3.0.0/24 range 0 start '10.3.0.100'\n\
-                 set system services dhcp pool 10.2.40.0/24 router 10.2.40.1\n",
-                Syntax::Set
-            ),
-            [
-                "STAFF 10.2.10.0/24",
-                "LAN 10.3.0.0/24",
-                "10.2.40.0/24 10.2.40.0/24",
-            ]
-        );
-        assert_eq!(
-            networks(
-                "/ip dhcp-server network add address=10.4.10.0/24 comment=staff gateway=10.4.10.1\n\
-                 /ip dhcp-server network add address=10.4.20.0/24 gateway=10.4.20.1\n",
-                Syntax::Routeros
-            ),
-            ["staff 10.4.10.0/24", "10.4.20.0/24 10.4.20.0/24"]
         );
     }
 
@@ -1743,6 +1681,7 @@ mod tests {
             TakenBy::Glbp,
             TakenBy::Anycast,
             TakenBy::DhcpGateway,
+            TakenBy::DhcpReserved,
             TakenBy::Configured,
             TakenBy::ShutInterface,
             TakenBy::NatPool,

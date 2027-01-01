@@ -13,31 +13,19 @@ use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult, inventory};
 use serde_json::json;
 
+use crate::dhcp::Servers;
 use crate::holders::Span;
 use crate::model::{
     Address, AddressRecord, AddressSource, DhcpServed, Disagreement, FreeRange, Holder,
-    Observation, ObservationKind, Prefix, Settings, Status, Taken,
+    Observation, ObservationKind, Settings, Status, Taken,
 };
 use crate::net::{self, Addr, Net};
 use crate::prefixes::{self, Entry};
 use crate::taken::{self, Claims, Missing};
-use crate::{clock, conflicts, db};
+use crate::{clock, conflicts, db, dhcp};
 
 /// The most we will hand out in one `ipam.next_address` call.
 const MAX_NEXT: usize = 1024;
-
-/// Does this address fall in the prefix's DHCP range?
-fn in_dhcp_range(prefix: &Prefix, value: u128, family: u8) -> bool {
-    let Some(dhcp) = &prefix.dhcp else {
-        return false;
-    };
-    match (net::addr(&dhcp.start), net::addr(&dhcp.end)) {
-        (Ok(start), Ok(end)) => {
-            start.family == family && value >= start.value && value <= end.value
-        }
-        _ => false,
-    }
-}
 
 /// The sighting that gets to fill in the identity fields when there is no
 /// record: an address configured on an interface beats one that merely
@@ -66,6 +54,9 @@ pub struct Besides {
     pub misfiled: bool,
     /// Why it is spoken for although nothing may answer ([`crate::taken`]).
     pub taken: Vec<Taken>,
+    /// It is in a range that is handed out, by the plan of its block or by a
+    /// server's configuration ([`crate::dhcp`]).
+    pub handed_out: bool,
 }
 
 /// One row for one address.
@@ -101,11 +92,10 @@ pub fn compose(
     } else if let Some(record) = record {
         record.status
     } else if in_use {
-        match prefix {
-            Some(entry) if in_dhcp_range(&entry.prefix, address.value, address.family) => {
-                Status::Dhcp
-            }
-            _ => Status::Active,
+        if besides.handed_out {
+            Status::Dhcp
+        } else {
+            Status::Active
         }
     } else if observed || !besides.taken.is_empty() {
         Status::Taken
@@ -264,6 +254,8 @@ pub fn rows_of(
             .filter(|entry| entry.scope == *scope && entry.net.contains_addr(&address));
         let claims = Claims::on(store, scope, &address)?.planned(around);
         let disputes = conflicts::disputes(app, settings, Span::One(scope, &address))?;
+        let home = prefixes::containing(entries, scope, &address);
+        let servers = Servers::load(store, scope, Some(&address.alone()))?;
         let besides = Besides {
             holders: match disputes.get(scope, ip) {
                 Some(dispute) => conflicts::holders_of(store, dispute)?,
@@ -271,15 +263,9 @@ pub fn rows_of(
             },
             misfiled: record.is_some_and(|record| conflicts::is_misfiled(entries, record)),
             taken: claims.of(&address),
+            handed_out: dhcp::is_handed_out(home, &servers, &address),
         };
-        rows.push(compose(
-            &address,
-            scope,
-            record,
-            &evidence,
-            prefixes::containing(entries, scope, &address),
-            besides,
-        ));
+        rows.push(compose(&address, scope, record, &evidence, home, besides));
     }
     name_devices(app, &mut rows);
     Ok(rows)
@@ -334,6 +320,7 @@ pub fn in_prefix(
             .or(Some(entry))
     };
 
+    let servers = Servers::load(store, scope, Some(&entry.net))?;
     let mut by_ip: BTreeMap<u128, (Option<AddressRecord>, Vec<Observation>)> = BTreeMap::new();
     for record in records {
         let value = net::addr(&record.ip)?.value;
@@ -371,6 +358,7 @@ pub fn in_prefix(
     let mut rows: Vec<Address> = Vec::with_capacity(by_ip.len());
     for (value, (record, observations)) in by_ip {
         let address = Addr::new(entry.net.family, value);
+        let home = most_specific(&address);
         let besides = Besides {
             holders: match disputes.get(scope, &address.text) {
                 Some(dispute) => conflicts::holders_of(store, dispute)?,
@@ -382,13 +370,14 @@ pub fn in_prefix(
                 .and_then(|record| by_id.get(record.prefix_id.as_deref()?))
                 .is_some_and(|claimed| !claimed.net.contains_addr(&address)),
             taken: claims.of(&address),
+            handed_out: dhcp::is_handed_out(home, &servers, &address),
         };
         rows.push(compose(
             &address,
             scope,
             record.as_ref(),
             &observations,
-            most_specific(&address),
+            home,
             besides,
         ));
     }
@@ -473,8 +462,12 @@ pub struct NextAddresses {
     /// account. What they share or hand out is not known, and a free address
     /// may be one of those.
     pub not_read: Vec<Missing>,
-    /// The networks in this block a router hands out addresses in. Its leases
-    /// are in no table that is read, so a free address may be one of them.
+    /// What is handed out in this block by DHCP, by the plan and by the stored
+    /// configurations. None of it is offered: a fixed address in there would
+    /// be given to somebody else one day.
+    pub handed_out: Vec<FreeRange>,
+    /// The networks in this block a router hands out addresses in without it
+    /// being known which. A free address may be one of them.
     pub dhcp_not_read: Vec<DhcpServed>,
     /// What the answer rests on: an address nothing has answered on is not
     /// known to be free, it is known not to have been seen.
@@ -564,12 +557,10 @@ pub fn next_free(
         if let Some(gateway) = &inner.prefix.gateway {
             claimed.insert(net::addr(gateway)?.value, "gateway");
         }
-        if let Some(dhcp) = &inner.prefix.dhcp
-            && let (Ok(start), Ok(end)) = (net::addr(&dhcp.start), net::addr(&dhcp.end))
-        {
-            runs.push((start.value, end.value, "dhcp"));
-        }
     }
+    let servers = Servers::load(store, scope, Some(block))?;
+    let handed = dhcp::handed_out(entries, entry, &servers);
+    runs.extend(handed.iter().map(|(from, to)| (*from, *to, "dhcp")));
     let claims = Claims::in_block(store, scope, block)?;
     for (from, to) in taken::inside(&claims.joined(block.family), block) {
         runs.push((from, to, "taken"));
@@ -664,7 +655,11 @@ pub fn next_free(
         skipped,
         taken: claims.list(),
         not_read: taken::missing(app, &devices_in(app, entry)?)?,
-        dhcp_not_read: taken::dhcp_served(store, scope, block)?,
+        handed_out: handed
+            .into_iter()
+            .map(|(from, to)| prefixes::range_of(block.family, from, to))
+            .collect(),
+        dhcp_not_read: servers.unknown(),
         basis: basis_text(&observations, floor),
         seen_until: observations
             .iter()
@@ -914,6 +909,15 @@ pub fn reserve(app: &App, settings: &Settings, wish: &Reservation) -> AppResult<
                         gap.start,
                         gap.end
                     ),
+                    _ if next.skipped.dhcp_range > 0 => format!(
+                        "{} has no address left outside of what is handed out by DHCP ({}). Make that range smaller where it is configured, or name an address yourself",
+                        entry.net.cidr(),
+                        next.handed_out
+                            .iter()
+                            .map(|run| format!("{} to {}", run.start, run.end))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
                     _ => format!(
                         "{} has no address left that is neither documented nor seen nor taken",
                         entry.net.cidr()
@@ -941,10 +945,35 @@ pub fn reserve(app: &App, settings: &Settings, wish: &Reservation) -> AppResult<
             ));
         }
     }
-    if let Some(dhcp) = &entry.prefix.dhcp
+    let servers = Servers::load(app.store(), &entry.scope, Some(&entry.net))?;
+    // A server that gives the address to somebody else tomorrow has to be told
+    // to leave it out; the record alone stops nobody.
+    let mut giving: Vec<(String, Vec<&str>)> = Vec::new();
+    for address in &addresses {
+        for server in servers.of(address) {
+            let called = server.called();
+            match giving.iter_mut().find(|(known, _)| *known == called) {
+                Some((_, list)) => list.push(&address.text),
+                None => giving.push((called, vec![&address.text])),
+            }
+        }
+    }
+    for (called, list) in &giving {
+        let (first, last) = (list[0], list[list.len() - 1]);
+        let which = if first == last {
+            first.to_string()
+        } else {
+            format!("{first} to {last}")
+        };
+        warnings.push(format!(
+            "{called} hands out {which} as well, to whoever asks: leave it out there"
+        ));
+    }
+    if giving.is_empty()
+        && let Some(dhcp) = &entry.prefix.dhcp
         && addresses
             .iter()
-            .any(|address| in_dhcp_range(&entry.prefix, address.value, address.family))
+            .any(|address| dhcp::is_handed_out(Some(entry), &Servers::default(), address))
     {
         warnings.push(format!(
             "a DHCP server may give out what is between {} and {}: leave it out there as well",
@@ -952,7 +981,7 @@ pub fn reserve(app: &App, settings: &Settings, wish: &Reservation) -> AppResult<
         ));
     }
     let mut serving: Vec<String> = Vec::new();
-    for served in taken::dhcp_served(app.store(), &entry.scope, &entry.net)? {
+    for served in servers.unknown() {
         let block = net::net(&served.cidr)?.net;
         if addresses.iter().any(|address| block.contains_addr(address))
             && !serving.contains(&served.device)
@@ -962,7 +991,7 @@ pub fn reserve(app: &App, settings: &Settings, wish: &Reservation) -> AppResult<
     }
     if !serving.is_empty() {
         warnings.push(format!(
-            "DHCP was not read: {} hands out addresses in this network, so look there whether one of these is leased",
+            "{} hands out addresses in this network, and which is not known: look there whether one of these is leased",
             serving.join(" and ")
         ));
     }

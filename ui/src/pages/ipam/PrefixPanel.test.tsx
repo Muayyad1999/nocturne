@@ -70,8 +70,29 @@ const detail: PrefixDetail = {
   taken: [],
   not_read: [],
   dhcp_not_read: [
-    { device_id: 'r1', device: 'EDGE', pool: 'CAMERAS', cidr: '10.1.10.0/24', read_at: 1 },
+    {
+      device_id: 'r1',
+      device: 'EDGE',
+      pool: 'CAMERAS',
+      cidr: '10.1.10.0/24',
+      ranges: null,
+      gateways: [],
+      dns: [],
+      lease: { seconds: null, from: 'not_read' },
+      not_understood: ['class'],
+      read_at: 1,
+    },
   ],
+  facts: {
+    range: null,
+    gateway: null,
+    vlan: null,
+    dns: null,
+    served_by: null,
+    servers: [],
+    relays: [],
+    fill: null,
+  },
   one_for_many: [{ who: firewall, addresses: 20, here: 20 }],
   coverage: [],
 };
@@ -103,6 +124,6 @@ it('a block says beside its addresses what its tables cannot tell', () => {
   );
   const notes = [...host.querySelectorAll('[role="note"]')].map((note) => note.textContent);
   expect(notes).toHaveLength(2);
-  expect(notes[0]).toContain('DHCP was not read');
+  expect(notes[0]).toContain('DHCP range not known');
   expect(notes[1]).toContain('One MAC answers for 20 addresses: 00:1b:21:00:0f:01 (Intel Corporate)');
 });

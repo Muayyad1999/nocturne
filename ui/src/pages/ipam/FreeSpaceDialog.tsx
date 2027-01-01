@@ -25,6 +25,7 @@ import { toast } from '@/design/Toast';
 import { copyText } from '@/lib/clipboard';
 import { formatCount } from '@/lib/format';
 import { nextAddressSummary, rangeText, skippedLines } from './addresses';
+import { rangesText } from './block-facts';
 import { useNextAddress, useNextPrefix } from './data';
 import styles from './Dialogs.module.css';
 import { DhcpNotRead, NotRead } from './NotRead';
@@ -320,6 +321,11 @@ function Basis({ answer }: { answer: NextAddresses }) {
           </>
         )}
       </p>
+      {answer.handed_out.length > 0 && (
+        <p className={styles.quiet}>
+          Handed out by DHCP, and so not suggested: {rangesText(answer.handed_out)}
+        </p>
+      )}
       <DhcpNotRead rows={answer.dhcp_not_read} />
       <NotRead rows={answer.not_read} title="One of these may still be spoken for:" />
       {skipped.length === 0 ? (

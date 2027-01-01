@@ -265,18 +265,12 @@ fn sync_alone(app: &App, settings: &Settings, device_ids: &[String]) -> AppResul
                 let prefix = Prefix {
                     id: db::new_id(),
                     cidr: candidate.cidr,
-                    name: String::new(),
-                    description: String::new(),
                     site: candidate.site,
-                    vlan_id: None,
-                    role: None,
-                    gateway: None,
-                    dhcp: None,
-                    tags: Vec::new(),
                     source: Source::Discovered,
                     discovered_from: candidate.from,
                     created_at: now,
                     updated_at: now,
+                    ..Prefix::default()
                 };
                 app.store().put(db::PREFIXES, &prefix.id, &prefix)?;
                 result.prefixes_added += 1;

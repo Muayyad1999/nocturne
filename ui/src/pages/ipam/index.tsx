@@ -107,6 +107,7 @@ import {
   useVlans,
   type AddressKey,
 } from './data';
+import type { FactField } from './block-facts';
 import { FreeSpaceDialog } from './FreeSpaceDialog';
 import styles from './ipam.module.css';
 import { LearnDialog } from './LearnDialog';
@@ -289,6 +290,8 @@ function Ipam() {
     prefix: PrefixRow | null;
     cidr: string;
     site: string;
+    /** The field the form opens at, when it was opened to answer one question. */
+    field?: FactField;
   }>({ open: false, prefix: null, cidr: '', site: '' });
   const [addressForm, setAddressForm] = useState<AddressForm | null>(null);
   const [splitting, setSplitting] = useState(false);
@@ -908,12 +911,13 @@ function Ipam() {
                   rereading={reread.running}
                   onReread={reread.start}
                   onBack={() => setNarrow('list')}
-                  onEdit={() =>
+                  onEdit={(field) =>
                     setPrefixDialog({
                       open: true,
                       prefix: detail.data.prefix,
                       cidr: '',
                       site: '',
+                      ...(field === undefined ? {} : { field }),
                     })
                   }
                   onSplit={() => {
@@ -1034,6 +1038,7 @@ function Ipam() {
         prefix={prefixDialog.prefix}
         suggestedCidr={prefixDialog.cidr}
         defaultSite={prefixDialog.site}
+        startAt={prefixDialog.field}
         labNames={labNames}
         saving={savePrefix.isPending}
         error={savePrefix.error}
