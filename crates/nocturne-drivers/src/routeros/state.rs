@@ -7,7 +7,7 @@
 
 use super::menus::{Menu, Untold, known};
 use super::read::{self, Condition, Find, Handle, Line, Said};
-use super::value::{self, Value, same_form};
+use super::value::{self, Reader, Value, same_form};
 
 /// One item, or the one set of properties of a menu that has no items.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -152,6 +152,41 @@ impl Item {
 fn form_is_name(key: &[String]) -> bool {
     key.last()
         .is_some_and(|last| last.starts_with("default-name=name "))
+}
+
+/// A property and what it has to be, ready to be held against many items.
+pub struct Sought<'a> {
+    menu: &'a Menu,
+    name: &'a str,
+    text: String,
+    form: Value,
+    reader: Reader<'a>,
+}
+
+impl<'a> Sought<'a> {
+    pub fn new(menu: &'a Menu, name: &'a str, value: &Value) -> Sought<'a> {
+        let reader = Reader::of(menu, name);
+        Sought {
+            menu,
+            name,
+            text: value.text().to_string(),
+            form: settle(reader.form(value)),
+            reader,
+        }
+    }
+
+    pub fn is_in(&self, item: &Item) -> bool {
+        match item.get(self.name) {
+            // Most items are told from the one that is looked for by their
+            // text, and a configuration may have thousands.
+            Some(Value::Is(text)) if !text.is_empty() && !self.text.is_empty() => {
+                *text == self.text
+                    || !(self.reader.one_way(text) && self.reader.one_way(&self.text))
+                        && settle(self.reader.form(&Value::Is(text.clone()))) == self.form
+            }
+            _ => item.form(self.menu, self.name).as_ref() == Some(&self.form),
+        }
+    }
 }
 
 /// Nothing and an empty value are the same to anybody who reads an export.
@@ -326,16 +361,23 @@ impl Config {
     }
 
     /// Whether an item is among those a `find` with these conditions answers.
-    pub fn meets(menu: &Menu, item: &Item, conditions: &[Condition]) -> bool {
-        conditions.iter().all(|condition| match condition {
-            Condition::Is(name, value) => {
-                item.form(menu, name) == Some(settle(same_form(menu, name, value)))
-            }
-            // Every item of a configuration is the router's own, not one it
-            // made for a while.
-            Condition::Without(name) if name == "dynamic" => true,
-            Condition::Without(name) => matches!(item.form(menu, name), None | Some(Value::Unset)),
-        })
+    fn meets<'a>(menu: &'a Menu, conditions: &'a [Condition]) -> impl Fn(&Item) -> bool + 'a {
+        let sought: Vec<Result<Sought<'a>, &'a str>> = conditions
+            .iter()
+            .filter_map(|condition| match condition {
+                Condition::Is(name, value) => Some(Ok(Sought::new(menu, name, value))),
+                // Every item of a configuration is the router's own, not one
+                // it made for a while.
+                Condition::Without(name) if name == "dynamic" => None,
+                Condition::Without(name) => Some(Err(name.as_str())),
+            })
+            .collect();
+        move |item| {
+            sought.iter().all(|sought| match sought {
+                Ok(sought) => sought.is_in(item),
+                Err(name) => matches!(item.form(menu, name), None | Some(Value::Unset)),
+            })
+        }
     }
 
     /// The items that are always there and that this configuration, rightly,
@@ -358,15 +400,13 @@ impl Config {
     /// Everything a `find` answers, in the order it does: the places, and
     /// `None` for an item that is there but not mentioned.
     pub fn answer(&self, menu: &Menu, conditions: &[Condition]) -> Vec<Option<usize>> {
+        let meets = Self::meets(menu, conditions);
         let silent = self.silent(menu);
-        let silent = silent
-            .iter()
-            .filter(|item| Self::meets(menu, item, conditions))
-            .map(|_| None);
-        let said = self.of(&menu.menu).into_iter().filter(|at| {
-            self.item(*at)
-                .is_some_and(|item| Self::meets(menu, item, conditions))
-        });
+        let silent = silent.iter().filter(|item| meets(item)).map(|_| None);
+        let said = self
+            .of(&menu.menu)
+            .into_iter()
+            .filter(|at| self.item(*at).is_some_and(&meets));
         silent.chain(said.map(Some)).collect()
     }
 
@@ -418,11 +458,9 @@ impl Config {
                 if !fixed.is_empty() {
                     return fixed;
                 }
+                let meets = Self::meets(menu, &find.conditions);
                 let found: Vec<usize> = all()
-                    .filter(|at| {
-                        self.item(*at)
-                            .is_some_and(|item| Self::meets(menu, item, &find.conditions))
-                    })
+                    .filter(|at| self.item(*at).is_some_and(&meets))
                     .collect();
                 match find.index {
                     Some(index) => found.get(index).copied().into_iter().collect(),

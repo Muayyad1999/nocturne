@@ -10,6 +10,9 @@ use nocturne_drivers::routeros::state::What;
 use nocturne_drivers::routeros::{Config, Mode, differences, read, work_out};
 use pretty_assertions::assert_eq;
 
+#[path = "routeros/generator.rs"]
+mod generator;
+
 const PLAIN_7: &str = include_str!("routeros/exports/7.16.2-plain.txt");
 const TERSE_7: &str = include_str!("routeros/exports/7.16.2-terse.txt");
 const SHOWN_7: &str = include_str!("routeros/exports/7.16.2-terse-show-sensitive.txt");
@@ -601,6 +604,76 @@ fn what_the_router_does_not_take_off_is_left_and_named() {
     assert!(
         !removed.is_empty() && !removed.join(" ").contains("!table"),
         "{removed:?}"
+    );
+}
+
+/// What the real routers are asked in `routeros_real.rs`, without one: more
+/// pairs in less time, and only as good as what is known of the menus.
+#[test]
+fn from_any_configuration_to_any_other_the_commands_arrive_or_say_what_is_left() {
+    for seed in 1..=60 {
+        for version in [6, 7] {
+            let mut dice = generator::Dice::new(seed);
+            let one = generator::make(&mut dice, version);
+            let other = generator::make(&mut dice, version);
+            let two = if seed % 3 == 0 {
+                other
+            } else {
+                one.changed(&other, &mut dice)
+            };
+            let (one, two) = (one.text(), two.text());
+            for (from, to) in [(&one, &two), (&two, &one)] {
+                let way = work_out(from, to, Mode::Exact);
+                if way.left.is_empty() {
+                    let arrived = played(from, &way.commands);
+                    assert_eq!(differ(to, &arrived), "", "seed {seed}, version {version}");
+                }
+            }
+        }
+    }
+}
+
+/// A router with some thousand leases or addresses is an ordinary one, and
+/// somebody waits for the plan. Comparing everything with everything once for
+/// each thing to do took hours for these.
+#[test]
+fn a_router_with_thousands_of_entries_is_worked_out_while_somebody_waits() {
+    let leases = |many: std::ops::Range<usize>| -> String {
+        many.map(|at| {
+            let (high, low) = (at / 256, at % 256);
+            format!(
+                "/ip dhcp-server lease add address=10.9.{high}.{low} mac-address=02:00:00:00:{high:02X}:{low:02X} server=s1\n"
+            )
+        })
+        .collect()
+    };
+    let rules = |port: usize| -> String {
+        (0..600)
+            .map(|at| {
+                let port = port + at;
+                format!("/ip firewall filter add action=accept chain=forward dst-port={port} protocol=tcp\n")
+            })
+            .collect()
+    };
+    let from = format!("{}{}", leases(0..1000), rules(1));
+    let to = format!("{}{}", leases(500..2500), rules(201));
+    let begun = std::time::Instant::now();
+    let way = work_out(&from, &to, Mode::Exact);
+    let took = begun.elapsed();
+    assert_eq!(way.gone.len(), 500, "{:?}", way.left);
+    assert_eq!(way.left, Vec::<String>::new());
+    assert!(took < std::time::Duration::from_secs(120), "{took:?}");
+    println!("{} commands in {took:?}", way.commands.len());
+}
+
+#[test]
+fn a_time_no_clock_has_is_only_text() {
+    let odd =
+        "/ip dhcp-server add interface=ether2 lease-time=99999999999999999d00:00:00 name=s1\n";
+    assert_eq!(differ(odd, odd), "");
+    assert_eq!(
+        way(odd, &odd.replace("99999999999999999d00:00:00", "10m")).len(),
+        1
     );
 }
 

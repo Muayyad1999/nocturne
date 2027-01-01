@@ -1,5 +1,6 @@
 //! What is known of each menu: `menus.yaml`, and what stands at its top.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 
@@ -133,15 +134,15 @@ pub fn known() -> &'static Known {
 
 impl Known {
     /// What is known of a menu. Of one nobody wrote down: that.
-    pub fn menu(&self, name: &str) -> Menu {
+    pub fn menu(&'static self, name: &str) -> Cow<'static, Menu> {
         match self.places.get(name) {
-            Some(place) => self.menus[*place].clone(),
-            None => Menu {
+            Some(place) => Cow::Borrowed(&self.menus[*place]),
+            None => Cow::Owned(Menu {
                 menu: name.to_string(),
                 ordered: true,
                 unknown: true,
                 ..Menu::default()
-            },
+            }),
         }
     }
 

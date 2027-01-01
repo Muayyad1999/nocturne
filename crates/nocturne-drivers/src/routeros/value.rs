@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use super::menus::Menu;
 
 /// What a property is set to.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Value {
     /// A byte string, without the quotes and escapes it was written with.
     Is(String),
@@ -180,9 +180,15 @@ pub fn millis(value: &str) -> Option<u64> {
         if parts.next().is_some() {
             return None;
         }
-        let seconds = h.parse::<u64>().ok()? * 3600 + m.parse::<u64>().ok()? * 60;
+        let (h, m) = (h.parse::<u64>().ok()?, m.parse::<u64>().ok()?);
         let s: f64 = s.parse().ok()?;
-        return Some((days * 86400 + seconds) * 1000 + (s * 1000.0).round() as u64);
+        // Nothing keeps a person from typing a number no clock has.
+        let whole = [(days, 86_400_000), (h, 3_600_000), (m, 60_000)]
+            .iter()
+            .try_fold(0u64, |sum, (many, each)| {
+                sum.checked_add(many.checked_mul(*each)?)
+            })?;
+        return whole.checked_add((s * 1000.0).round() as u64);
     }
     let mut total = 0f64;
     let mut rest = value;
@@ -297,48 +303,89 @@ fn mac(value: &str) -> bool {
             .all(|part| part.len() == 2 && part.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// The one form every way of writing a value has in common. Two values of a
-/// property are the same exactly when this is.
+/// How the values of one property are told apart. The data is asked once, and
+/// then thousands of items can be gone through.
+pub struct Reader<'a> {
+    menu: &'a Menu,
+    property: &'a str,
+    free: bool,
+    cut: bool,
+    time: bool,
+    rate: bool,
+    set: bool,
+    /// A prefix length is left out of it when it is printed.
+    short: bool,
+}
+
+impl<'a> Reader<'a> {
+    pub fn of(menu: &'a Menu, property: &'a str) -> Reader<'a> {
+        let known = super::menus::known();
+        Reader {
+            menu,
+            property,
+            // The data speaks of the property, not of where it sits in a dotted
+            // name: `output.redistribute` has an entry of its own.
+            free: known.free.contains(property),
+            cut: known.networks.contains(property),
+            time: known.times.contains(property),
+            rate: known.rates.contains(property),
+            set: menu.is_set(property),
+            short: menu.find_as.contains_key(property),
+        }
+    }
+
+    /// Whether there is one way only to write this text, so that another text
+    /// is another value.
+    pub fn one_way(&self, text: &str) -> bool {
+        self.free
+            || !(self.time || self.rate || self.short || self.property == "policy")
+                && !text.contains(['/', ':', ',', '*'])
+    }
+
+    /// The one form every way of writing a value has in common. Two values of
+    /// a property are the same exactly when this is.
+    pub fn form(&self, value: &Value) -> Value {
+        let text = match value {
+            Value::Is(text) => text,
+            other => return other.clone(),
+        };
+        if self.one_way(text) {
+            return value.clone();
+        }
+        if dangling(text) {
+            return Value::Is("*".into());
+        }
+        let one = |part: &str| -> String {
+            if mac(part) {
+                return part.to_ascii_uppercase();
+            }
+            if self.time
+                && let Some(ms) = millis(part)
+            {
+                return format!("{ms}ms");
+            }
+            if self.rate {
+                return rate(part);
+            }
+            network(&whole(self.menu, self.property, part), self.cut)
+        };
+        let mut parts: Vec<String> = text.split(',').map(one).collect();
+        if self.set {
+            // A list of rights that says what it has not (`!write`) says
+            // nothing more than the one that leaves it out.
+            if self.property == "policy" {
+                parts.retain(|part| !part.starts_with('!'));
+            }
+            let unique: BTreeSet<String> = parts.into_iter().collect();
+            parts = unique.into_iter().collect();
+        }
+        Value::Is(parts.join(","))
+    }
+}
+
+/// [`Reader::form`], for one value alone.
 pub fn same_form(menu: &Menu, property: &str, value: &Value) -> Value {
-    let known = super::menus::known();
-    let text = match value {
-        Value::Is(text) => text,
-        other => return other.clone(),
-    };
-    // The data speaks of the property, not of where it sits in a dotted name:
-    // `output.redistribute` has an entry of its own.
-    if known.free.contains(property) {
-        return value.clone();
-    }
-    if dangling(text) {
-        return Value::Is("*".into());
-    }
-    let cut = known.networks.contains(property);
-    let one = |part: &str| -> String {
-        if mac(part) {
-            return part.to_ascii_uppercase();
-        }
-        if known.times.contains(property)
-            && let Some(ms) = millis(part)
-        {
-            return format!("{ms}ms");
-        }
-        if known.rates.contains(property) {
-            return rate(part);
-        }
-        network(&whole(menu, property, part), cut)
-    };
-    let mut parts: Vec<String> = text.split(',').map(one).collect();
-    if menu.is_set(property) {
-        // A list of rights that says what it has not (`!write`) says nothing
-        // more than the one that leaves it out.
-        if property == "policy" {
-            parts.retain(|part| !part.starts_with('!'));
-        }
-        let unique: BTreeSet<String> = parts.into_iter().collect();
-        parts = unique.into_iter().collect();
-    }
-    Value::Is(parts.join(","))
+    Reader::of(menu, property).form(value)
 }
 
 /// One condition of a `find`, or nothing when `find` does not find this

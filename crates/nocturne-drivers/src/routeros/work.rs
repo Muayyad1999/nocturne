@@ -1,11 +1,12 @@
 //! From one configuration to another, item by item: which commands, in which
 //! order, and what could not be worked out.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::menus::{Menu, Untold, known};
 use super::read::{Condition, Find, Handle, Line, Said};
-use super::state::{Config, Entry, Item, What, names_a};
+use super::state::{Config, Entry, Item, Sought, What, names_a};
 use super::value::{self, Value, same_form};
 
 /// The longest line RouterOS 6 takes; version 7 takes more.
@@ -174,26 +175,132 @@ fn longest_rising(places: &[usize]) -> BTreeSet<usize> {
     kept
 }
 
+/// A property an item mentions, as it is compared.
+struct Mentioned<'a> {
+    name: &'a str,
+    form: Option<Value>,
+    /// It says what would be so without a word.
+    idle: bool,
+    /// That only one of two mentions it tells nothing ([`Compared::Unseen`]).
+    unseen: bool,
+}
+
+/// An item that was added, made ready to be held against many others. What
+/// such items do not mention is the same for all of them, which those that
+/// are always there cannot say.
+struct Ready<'a> {
+    /// By name.
+    mentioned: Vec<Mentioned<'a>>,
+    within: Vec<Option<Value>>,
+    comment: Option<Value>,
+}
+
+impl<'a> Ready<'a> {
+    fn of(menu: &Menu, item: &'a Item) -> Option<Ready<'a>> {
+        if item.handle.is_some() {
+            return None;
+        }
+        let blank = Item::default();
+        let mut mentioned: Vec<Mentioned<'a>> = item
+            .properties
+            .iter()
+            .map(|(name, _)| {
+                let form = item.form(menu, name);
+                Mentioned {
+                    idle: form == blank.form(menu, name),
+                    unseen: menu.filled.contains(name) || menu.secrets.contains_key(name),
+                    name,
+                    form,
+                }
+            })
+            .collect();
+        mentioned.sort_by_key(|mentioned| mentioned.name);
+        Some(Ready {
+            mentioned,
+            within: menu
+                .within
+                .iter()
+                .map(|name| item.form(menu, name))
+                .collect(),
+            comment: item
+                .form(menu, "comment")
+                .filter(|comment| *comment != Value::Unset),
+        })
+    }
+
+    /// How many properties the two mention, and how many of those do not
+    /// differ.
+    fn held_against(&self, other: &Ready) -> (usize, usize) {
+        let (mut a, mut b) = (
+            self.mentioned.iter().peekable(),
+            other.mentioned.iter().peekable(),
+        );
+        let (mut all, mut same) = (0, 0);
+        loop {
+            let alone = match (a.peek(), b.peek()) {
+                (None, None) => return (all, same),
+                (Some(_), None) => a.next(),
+                (None, Some(_)) => b.next(),
+                (Some(x), Some(y)) => match x.name.cmp(y.name) {
+                    std::cmp::Ordering::Less => a.next(),
+                    std::cmp::Ordering::Greater => b.next(),
+                    std::cmp::Ordering::Equal => {
+                        same += usize::from(x.form == y.form);
+                        (a.next(), b.next());
+                        None
+                    }
+                },
+            };
+            all += 1;
+            same += usize::from(alone.is_some_and(|alone| alone.idle || alone.unseen));
+        }
+    }
+
+    fn alike(&self, other: &Ready) -> bool {
+        let (all, same) = self.held_against(other);
+        all == same
+    }
+
+    /// Two that are alike have the same one.
+    fn summary(&self) -> Vec<(&'a str, Option<Value>)> {
+        self.mentioned
+            .iter()
+            .filter(|mentioned| !mentioned.idle && !mentioned.unseen)
+            .map(|mentioned| (mentioned.name, mentioned.form.clone()))
+            .collect()
+    }
+}
+
+/// The largest table for the longest common run; beyond it rules that are
+/// written twice may be taken for each other, which moves more than it must.
+const TABLE: usize = 25_000_000;
+
 /// Match the items of a menu. Both lists are in the order of their
 /// configuration.
 fn matched(menu: &Menu, have: &[&Item], want: &[&Item], mode: Mode) -> Matched {
     let mut out = Matched::default();
     let mut free: BTreeSet<usize> = (0..have.len()).collect();
-    let mut open: Vec<usize> = (0..want.len()).collect();
+    let mut open: BTreeSet<usize> = (0..want.len()).collect();
 
     // What makes an item itself. Two that share even that are told apart by
     // the rest, and in the end by their order.
-    let keys: Vec<Option<String>> = have.iter().map(|item| item.key(menu)).collect();
+    let mut keyed: HashMap<String, Vec<usize>> = HashMap::new();
+    for (h, item) in have.iter().enumerate() {
+        if let Some(key) = item.key(menu) {
+            keyed.entry(key).or_default().push(h);
+        }
+    }
     for exactly in [true, false] {
         open.retain(|w| {
-            let Some(key) = want[*w].key(menu) else {
+            let Some(places) = want[*w].key(menu).and_then(|key| keyed.get_mut(&key)) else {
                 return true;
             };
-            let found = free.iter().copied().find(|h| {
-                keys[*h].as_deref() == Some(&key) && (!exactly || alike(menu, have[*h], want[*w]))
-            });
+            let found = places
+                .iter()
+                .position(|h| !exactly || alike(menu, have[*h], want[*w]));
             match found {
-                Some(h) => {
+                Some(at) => {
+                    let h = places.remove(at);
                     free.remove(&h);
                     out.pairs.push((h, *w));
                     false
@@ -204,69 +311,121 @@ fn matched(menu: &Menu, have: &[&Item], want: &[&Item], mode: Mode) -> Matched {
     }
 
     if menu.key.is_empty() && !menu.only {
+        let a: Vec<Option<Ready>> = have.iter().map(|item| Ready::of(menu, item)).collect();
+        let b: Vec<Option<Ready>> = want.iter().map(|item| Ready::of(menu, item)).collect();
+        // A number for each summary, so that most pairs are told apart by it.
+        let mut numbers = HashMap::new();
+        let number_a = summed_up(&a, &mut numbers);
+        let number_b = summed_up(&b, &mut numbers);
+        let same = |h: usize, w: usize| match (&a[h], &b[w]) {
+            (Some(one), Some(other)) => number_a[h] == number_b[w] && one.alike(other),
+            _ => false,
+        };
+
         // The same rule in the same order first, so that what was moved is
         // what has to move and not everything around it.
-        let same: Vec<Vec<bool>> = open
+        let mut left: Vec<usize> = free.iter().copied().filter(|h| a[*h].is_some()).collect();
+        let mut right: Vec<usize> = open.iter().copied().filter(|w| b[*w].is_some()).collect();
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        let begin = left
             .iter()
-            .map(|w| {
-                (0..have.len())
-                    .map(|h| {
-                        free.contains(&h)
-                            && have[h].handle.is_none()
-                            && want[*w].handle.is_none()
-                            && alike(menu, have[h], want[*w])
-                    })
-                    .collect()
-            })
-            .collect();
-        let mut longest = vec![vec![0usize; have.len() + 1]; open.len() + 1];
-        for w in (0..open.len()).rev() {
-            for h in (0..have.len()).rev() {
-                longest[w][h] = if same[w][h] {
-                    longest[w + 1][h + 1] + 1
-                } else {
-                    longest[w + 1][h].max(longest[w][h + 1])
-                };
-            }
+            .zip(&right)
+            .take_while(|(h, w)| same(**h, **w))
+            .count();
+        pairs.extend(left.drain(..begin).zip(right.drain(..begin)));
+        while let (Some(h), Some(w)) = (left.last(), right.last())
+            && same(*h, *w)
+        {
+            pairs.extend(left.pop().zip(right.pop()));
         }
-        let (mut w, mut h) = (0, 0);
-        let mut taken = BTreeSet::new();
-        while w < open.len() && h < have.len() {
-            if same[w][h] {
-                out.pairs.push((h, open[w]));
-                free.remove(&h);
-                taken.insert(open[w]);
-                w += 1;
-                h += 1;
-            } else if longest[w + 1][h] >= longest[w][h + 1] {
-                w += 1;
-            } else {
-                h += 1;
-            }
-        }
-        open.retain(|w| !taken.contains(w));
-        // Then the same rule anywhere.
-        open.retain(|w| {
-            let found = free.iter().copied().find(|h| {
-                have[*h].handle.is_none()
-                    && want[*w].handle.is_none()
-                    && alike(menu, have[*h], want[*w])
-            });
-            match found {
-                Some(h) => {
-                    free.remove(&h);
-                    out.pairs.push((h, *w));
-                    false
+        if left.len() * right.len() <= TABLE {
+            let wide = left.len() + 1;
+            let mut longest = vec![0u32; wide * (right.len() + 1)];
+            for w in (0..right.len()).rev() {
+                for h in (0..left.len()).rev() {
+                    longest[w * wide + h] = if same(left[h], right[w]) {
+                        longest[(w + 1) * wide + h + 1] + 1
+                    } else {
+                        longest[(w + 1) * wide + h].max(longest[w * wide + h + 1])
+                    };
                 }
-                None => true,
             }
-        });
+            let (mut w, mut h) = (0, 0);
+            while w < right.len() && h < left.len() {
+                if same(left[h], right[w]) {
+                    pairs.push((left[h], right[w]));
+                    w += 1;
+                    h += 1;
+                } else if longest[(w + 1) * wide + h] >= longest[w * wide + h + 1] {
+                    w += 1;
+                } else {
+                    h += 1;
+                }
+            }
+        }
+        // Then the same rule anywhere.
+        let mut places: HashMap<usize, Vec<usize>> = HashMap::new();
+        let taken: BTreeSet<usize> = pairs.iter().map(|(h, _)| *h).collect();
+        for h in free.iter().filter(|h| !taken.contains(h)) {
+            if let Some(number) = number_a[*h] {
+                places.entry(number).or_default().push(*h);
+            }
+        }
+        for (_, w) in &pairs {
+            open.remove(w);
+        }
+        for w in &open {
+            let Some(places) = number_b[*w].and_then(|number| places.get_mut(&number)) else {
+                continue;
+            };
+            if let Some(at) = places.iter().position(|h| same(*h, *w)) {
+                pairs.push((places.remove(at), *w));
+            }
+        }
+        for (h, w) in &pairs {
+            free.remove(h);
+            open.remove(w);
+        }
+        out.pairs.append(&mut pairs);
+
         // And what is left may be a rule that was changed.
         if !menu.unknown {
+            let often = |items: &[Option<Ready>]| -> HashMap<Value, usize> {
+                let mut often = HashMap::new();
+                for comment in items
+                    .iter()
+                    .flatten()
+                    .filter_map(|item| item.comment.clone())
+                {
+                    *often.entry(comment).or_default() += 1;
+                }
+                often
+            };
+            let often = [often(&a), often(&b)];
             let mut candidates: Vec<(usize, usize, usize)> = Vec::new();
             for w in &open {
                 for h in &free {
-                    if let Some(score) = likeness(menu, have, want, *h, *w, mode) {
+                    let (Some(one), Some(other)) = (&a[*h], &b[*w]) else {
+                        continue;
+                    };
+                    let named = one.comment.as_ref().is_some_and(|comment| {
+                        Some(comment) == other.comment.as_ref()
+                            && often.iter().all(|often| often.get(comment) == Some(&1))
+                    });
+                    let score = match mode {
+                        // What a person asks for is a rule of its own, unless
+                        // they call it by the name of one that is there and
+                        // take nothing from it.
+                        Mode::Present => {
+                            let keeps = have[*h]
+                                .properties
+                                .iter()
+                                .all(|(name, _)| want[*w].get(name).is_some());
+                            (one.within == other.within && named && keeps).then_some(1000)
+                        }
+                        Mode::Exact => likeness(one, other, named),
+                    };
+                    if let Some(score) = score {
                         candidates.push((score, *w, *h));
                     }
                 }
@@ -274,62 +433,41 @@ fn matched(menu: &Menu, have: &[&Item], want: &[&Item], mode: Mode) -> Matched {
             candidates.sort_by_key(|(score, w, h)| (std::cmp::Reverse(*score), *w, *h));
             for (_, w, h) in candidates {
                 if open.contains(&w) && free.contains(&h) {
-                    open.retain(|other| *other != w);
+                    open.remove(&w);
                     free.remove(&h);
                     out.pairs.push((h, w));
                 }
             }
         }
     }
-    out.new = open;
+    out.new = open.into_iter().collect();
     out.gone = free.into_iter().collect();
     out.pairs.sort_by_key(|(_, w)| *w);
     out
 }
 
+/// The number of each summary; the same one has the same number.
+fn summed_up<'a>(
+    items: &[Option<Ready<'a>>],
+    numbers: &mut HashMap<Vec<(&'a str, Option<Value>)>, usize>,
+) -> Vec<Option<usize>> {
+    items
+        .iter()
+        .map(|item| {
+            let next = numbers.len();
+            Some(*numbers.entry(item.as_ref()?.summary()).or_insert(next))
+        })
+        .collect()
+}
+
 /// How much two rules look like two versions of one. `None`: they are not.
-fn likeness(
-    menu: &Menu,
-    have: &[&Item],
-    want: &[&Item],
-    h: usize,
-    w: usize,
-    mode: Mode,
-) -> Option<usize> {
-    let (a, b) = (have[h], want[w]);
-    if a.handle.is_some() || b.handle.is_some() {
+/// `named`: both carry a comment that no other has.
+fn likeness(one: &Ready, other: &Ready, named: bool) -> Option<usize> {
+    if one.within != other.within {
         return None;
     }
-    if menu
-        .within
-        .iter()
-        .any(|name| a.form(menu, name) != b.form(menu, name))
-    {
-        return None;
-    }
-    let comment = a
-        .form(menu, "comment")
-        .filter(|comment| *comment != Value::Unset);
-    let named = comment.is_some()
-        && comment == b.form(menu, "comment")
-        && [have, want].iter().all(|list| {
-            list.iter()
-                .filter(|item| item.form(menu, "comment") == comment)
-                .count()
-                == 1
-        });
-    if mode == Mode::Present {
-        // What a person asks for is a rule of its own, unless they call it by
-        // the name of one that is there and take nothing from it.
-        let keeps = a.properties.iter().all(|(name, _)| b.get(name).is_some());
-        return (named && keeps).then_some(1000);
-    }
-    let names = either(a, b);
-    let same = names
-        .iter()
-        .filter(|name| !matches!(compared(menu, name, a, b), Compared::Other))
-        .count();
-    let score = same * 100 / names.len().max(1);
+    let (all, same) = one.held_against(other);
+    let score = same * 100 / all.max(1);
     if named {
         Some(1000 + score)
     } else {
@@ -343,6 +481,9 @@ fn disordered(menu: &Menu, pairs: &[(usize, usize)]) -> BTreeSet<usize> {
         return BTreeSet::new();
     }
     let places: Vec<usize> = pairs.iter().map(|(h, _)| *h).collect();
+    if places.is_sorted() {
+        return BTreeSet::new();
+    }
     let kept = longest_rising(&places);
     places.into_iter().filter(|h| !kept.contains(h)).collect()
 }
@@ -370,8 +511,9 @@ fn unread<'a>(config: &'a Config, menu: &str) -> Vec<(&'a Line, &'a str)> {
 /// Every menu either configuration has something in, in the order of an export.
 fn menus_of(one: &Config, other: &Config) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
+    let mut seen = BTreeSet::new();
     for entry in one.entries.iter().chain(&other.entries) {
-        if !names.contains(&entry.menu) {
+        if seen.insert(&entry.menu) {
             names.push(entry.menu.clone());
         }
     }
@@ -549,10 +691,49 @@ enum Place {
 }
 
 struct Doing {
-    menu: Menu,
+    menu: Cow<'static, Menu>,
     step: Step,
     /// What the item made or moved is called from then on.
     becomes: Option<usize>,
+}
+
+/// One thing to do, and what it has to wait for.
+struct Waiting {
+    doing: Doing,
+    /// The thing it makes, by kind and name.
+    makes: Option<(String, String)>,
+    /// The things it names.
+    needs: BTreeSet<(String, String)>,
+    /// What was in its way when it was looked at last, if that is still so.
+    behind: Option<usize>,
+}
+
+impl Waiting {
+    fn new(doing: Doing) -> Waiting {
+        let makes = match (&doing.step, &doing.menu.kind) {
+            (Step::Add { item, .. }, Some(kind)) => match item.is(&doing.menu, "name") {
+                Untold::Is(Value::Is(name)) => Some((kind.clone(), name)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut needs = BTreeSet::new();
+        for (property, value) in properties_of(&doing.step) {
+            for kind in known().names.get(property).into_iter().flatten() {
+                for thing in things_in(value) {
+                    needs.insert((kind.clone(), thing.to_string()));
+                }
+            }
+        }
+        // It may name itself, and does not wait for that.
+        needs.retain(|thing| Some(thing) != makes.as_ref());
+        Waiting {
+            doing,
+            makes,
+            needs,
+            behind: None,
+        }
+    }
 }
 
 struct Work<'a> {
@@ -626,10 +807,13 @@ impl Work<'_> {
                 })
                 .collect()
         };
-        let wanted = silent(self.wanted);
+        let wanted: BTreeSet<String> = silent(self.wanted)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
         let both: Vec<String> = silent(&self.state)
             .into_iter()
-            .filter(|(key, _)| wanted.iter().any(|(other, _)| other == key))
+            .filter(|(key, _)| wanted.contains(key))
             .map(|(_, what)| what)
             .collect();
         let Some(first) = both.first() else {
@@ -699,7 +883,7 @@ impl Work<'_> {
                 let mut free = matching.gone.clone();
                 for w in &matching.new {
                     let Some(at) = free.iter().position(|h| {
-                        have[*h].handle.is_none() && rivals(&menu, have[*h], want[*w])
+                        have[*h].handle.is_none() && rivals(&menu, want[*w])(have[*h])
                     }) else {
                         continue;
                     };
@@ -824,11 +1008,18 @@ impl Work<'_> {
                 }
             }
 
+            let pairs: BTreeMap<usize, usize> =
+                matching.pairs.iter().map(|(h, w)| (*w, *h)).collect();
             for w in 0..want.len() {
                 let item = want[w];
-                let following: Vec<usize> = ids[w + 1..].iter().flatten().copied().collect();
-                let pair = matching.pairs.iter().find(|(_, other)| *other == w);
-                if let Some((h, _)) = pair {
+                let following = || -> Vec<usize> {
+                    if menu.ordered {
+                        ids[w + 1..].iter().flatten().copied().collect()
+                    } else {
+                        Vec::new()
+                    }
+                };
+                if let Some(h) = pairs.get(&w) {
                     let id = id_of(*h);
                     let properties = self.changes(&menu, have[*h], item);
                     if !properties.is_empty() {
@@ -843,7 +1034,7 @@ impl Work<'_> {
                             menu: menu.clone(),
                             step: Step::Move {
                                 id,
-                                place: Place::Before(following),
+                                place: Place::Before(following()),
                             },
                             becomes: Some(id),
                         });
@@ -861,7 +1052,7 @@ impl Work<'_> {
                     &menu,
                     &before,
                     asked.get(&w).copied(),
-                    following,
+                    following(),
                     || {
                         // In front of what follows the last one that is there.
                         let last = matching.pairs.iter().rfind(|(_, other)| *other < w)?;
@@ -1023,7 +1214,7 @@ impl Work<'_> {
     /// A line that is no item: something a person wants taken away or moved.
     fn asked(
         &mut self,
-        menu: &Menu,
+        menu: &Cow<'static, Menu>,
         line: &Line,
         doing: &mut Vec<Doing>,
         removing: &mut Vec<Doing>,
@@ -1176,7 +1367,13 @@ impl Work<'_> {
 
     /// Set something on an item no configuration mentions, because nothing was
     /// set on it so far.
-    fn touch(&mut self, menu: &Menu, handle: &Handle, item: &Item, doing: &mut Vec<Doing>) {
+    fn touch(
+        &mut self,
+        menu: &Cow<'static, Menu>,
+        handle: &Handle,
+        item: &Item,
+        doing: &mut Vec<Doing>,
+    ) {
         let blank = untouched(handle);
         let always = match handle {
             Handle::Only => true,
@@ -1265,49 +1462,49 @@ impl Work<'_> {
 
     /// Do everything, each thing when what it needs is there and nothing is in
     /// its way.
-    fn schedule(&mut self, mut doing: Vec<Doing>, mut removing: Vec<Doing>) {
+    fn schedule(&mut self, doing: Vec<Doing>, mut removing: Vec<Doing>) {
+        let mut doing: Vec<Waiting> = doing.into_iter().map(Waiting::new).collect();
+        // How many are still to come that make a thing of this kind and name.
+        let mut coming: BTreeMap<(String, String), usize> = BTreeMap::new();
+        for thing in doing.iter().filter_map(|waiting| waiting.makes.clone()) {
+            *coming.entry(thing).or_default() += 1;
+        }
         while !doing.is_empty() {
-            let names = |doing: &Doing| -> Vec<(String, String)> {
-                let (Step::Add { item, .. }, Some(kind)) = (&doing.step, &doing.menu.kind) else {
-                    return Vec::new();
-                };
-                match item.is(&doing.menu, "name") {
-                    Untold::Is(Value::Is(name)) => vec![(kind.clone(), name)],
-                    _ => Vec::new(),
+            let waits =
+                |waiting: &Waiting| waiting.needs.iter().any(|thing| coming.contains_key(thing));
+            let mut free = None;
+            for (at, waiting) in doing.iter_mut().enumerate() {
+                if waiting.behind.is_none() {
+                    waiting.behind = self.in_the_way(&waiting.doing);
                 }
-            };
-            let coming: Vec<Vec<(String, String)>> = doing.iter().map(names).collect();
-            let waits = |at: usize| {
-                properties_of(&doing[at].step).iter().any(|(name, value)| {
-                    coming.iter().enumerate().any(|(other, made)| {
-                        other != at
-                            && made
-                                .iter()
-                                .any(|(kind, thing)| names_a(name, kind) && mentions(value, thing))
-                    })
-                })
-            };
-            let blocked: Vec<Option<usize>> = (0..doing.len())
-                .map(|at| self.in_the_way(&doing[at]))
-                .collect();
-            if let Some(at) = (0..doing.len()).find(|at| blocked[*at].is_none() && !waits(*at)) {
-                let next = doing.remove(at);
-                self.send(&next.menu, next.step, next.becomes);
+                if waiting.behind.is_none() && !waits(waiting) {
+                    free = Some(at);
+                    break;
+                }
+            }
+            if let Some(at) = free {
+                self.go_on(&mut doing, &mut coming, at);
                 continue;
             }
             // Something that goes anyway is in the way: it goes now.
+            let blocking: BTreeSet<usize> =
+                doing.iter().filter_map(|waiting| waiting.behind).collect();
             if let Some(at) = removing.iter().position(
-                |going| matches!(going.step, Step::Remove { id } if blocked.contains(&Some(id))),
+                |going| matches!(going.step, Step::Remove { id } if blocking.contains(&id)),
             ) {
                 let next = removing.remove(self.first_to_go(&removing, at));
                 self.send(&next.menu, next.step, None);
+                look_again(&mut doing);
                 continue;
             }
             // Two that wait for each other, or for something that will not
             // move.
-            let at = (0..doing.len()).find(|at| blocked[*at].is_none());
-            let next = doing.remove(at.unwrap_or(0));
-            if at.is_none() {
+            if let Some(at) = doing.iter().position(|waiting| waiting.behind.is_none()) {
+                self.go_on(&mut doing, &mut coming, at);
+                continue;
+            }
+            let next = taken(&mut doing, &mut coming, 0);
+            {
                 let id = match &next.step {
                     Step::Set { id, .. } | Step::Move { id, .. } | Step::Remove { id } => Some(*id),
                     _ => None,
@@ -1332,14 +1529,28 @@ impl Work<'_> {
                 self.leave(format!(
                     "`{what}` cannot become what is wanted while `{other}` is what it is: the router takes only one of the two, and they would have to change places. Do it in two changes."
                 ));
-                continue;
             }
-            self.send(&next.menu, next.step, next.becomes);
         }
         while !removing.is_empty() {
             let at = self.first_to_go(&removing, 0);
             let next = removing.remove(at);
             self.send(&next.menu, next.step, None);
+        }
+    }
+
+    /// Do one of the things that wait, and see what it was in the way of.
+    fn go_on(
+        &mut self,
+        doing: &mut Vec<Waiting>,
+        coming: &mut BTreeMap<(String, String), usize>,
+        at: usize,
+    ) {
+        let next = taken(doing, coming, at);
+        // What is made or moved takes nothing out of the way.
+        let clears = matches!(next.step, Step::Set { .. } | Step::Touch { .. });
+        self.send(&next.menu, next.step, next.becomes);
+        if clears {
+            look_again(doing);
         }
     }
 
@@ -1391,15 +1602,17 @@ impl Work<'_> {
             _ => return None,
         };
         let menu = &doing.menu;
+        let rivals = rivals(menu, &item);
+        let one_name = own.is_none() && menu.kind.as_deref() == Some("interface");
         for entry in &self.state.entries {
             let (Some(other), true) = (entry.item(), Some(entry.id) != own) else {
                 continue;
             };
-            if entry.menu == menu.menu && rivals(menu, &item, other) {
+            if entry.menu == menu.menu && rivals(other) {
                 return Some(entry.id);
             }
             // One name for all interfaces, whatever they are.
-            if own.is_none() && menu.kind.as_deref() == Some("interface") {
+            if one_name {
                 let theirs = known().menu(&entry.menu);
                 if theirs.kind == menu.kind
                     && let (Untold::Is(Value::Is(a)), Untold::Is(Value::Is(b))) =
@@ -1665,16 +1878,51 @@ fn counted(menu: &Menu, handle: &Handle) -> Handle {
     }
 }
 
-/// Whether the router takes only one of these two.
-fn rivals(menu: &Menu, one: &Item, other: &Item) -> bool {
-    menu.unique.iter().any(|together| {
-        together.iter().all(|name| {
-            matches!(
-                (one.form(menu, name), other.form(menu, name)),
-                (Some(Value::Is(a)), Some(Value::Is(b))) if a == b
-            )
+/// Take one of the things that wait from the list.
+fn taken(
+    doing: &mut Vec<Waiting>,
+    coming: &mut BTreeMap<(String, String), usize>,
+    at: usize,
+) -> Doing {
+    let next = doing.remove(at);
+    if let Some(thing) = next.makes
+        && let Some(many) = coming.get_mut(&thing)
+    {
+        *many -= 1;
+        if *many == 0 {
+            coming.remove(&thing);
+        }
+    }
+    next.doing
+}
+
+/// What was in the way of something may be gone, or something else by now.
+fn look_again(doing: &mut [Waiting]) {
+    for waiting in doing {
+        waiting.behind = None;
+    }
+}
+
+/// Whether the router takes only one of this item and another.
+fn rivals<'a>(menu: &'a Menu, item: &Item) -> impl Fn(&Item) -> bool + use<'a> {
+    let groups: Vec<Vec<Sought<'a>>> = menu
+        .unique
+        .iter()
+        .filter_map(|together| {
+            together
+                .iter()
+                .map(|name| match item.form(menu, name) {
+                    Some(value @ Value::Is(_)) => Some(Sought::new(menu, name, &value)),
+                    _ => None,
+                })
+                .collect()
         })
-    })
+        .collect();
+    move |other| {
+        groups
+            .iter()
+            .any(|together| together.iter().all(|sought| sought.is_in(other)))
+    }
 }
 
 fn properties_of(step: &Step) -> &[(String, Value)] {
@@ -1685,13 +1933,18 @@ fn properties_of(step: &Step) -> &[(String, Value)] {
     }
 }
 
-/// Whether a value names a thing: alone, in a list, negated, or as the
-/// interface of a gateway (`10.0.0.1%ether1`).
-fn mentions(value: &Value, thing: &str) -> bool {
-    value.text().split(',').any(|part| {
+/// What a value may name: a thing alone, in a list, negated, or as the interface
+/// of a gateway (`10.0.0.1%ether1`).
+fn things_in(value: &Value) -> impl Iterator<Item = &str> {
+    value.text().split(',').flat_map(|part| {
         let part = part.trim_start_matches('!');
-        part == thing || part.split_once('%').is_some_and(|(_, name)| name == thing)
+        let behind = part.split_once('%').map(|(_, name)| name);
+        std::iter::once(part).chain(behind)
     })
+}
+
+fn mentions(value: &Value, thing: &str) -> bool {
+    things_in(value).any(|other| other == thing)
 }
 
 /// A condition of the data: `when auth-method is pre-shared-key`,
