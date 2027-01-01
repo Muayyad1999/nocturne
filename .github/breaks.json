@@ -1,0 +1,142 @@
+[
+ {
+  "name": "1 skipped ones count as worked",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "failed > 0 && failed + skipped == asked.len()",
+  "new": "failed > 0 && failed + skipped * 0 == asked.len()",
+  "test": "cargo test -p nocturne-app --lib -- jobs::"
+ },
+ {
+  "name": "1 a job that only skipped has failed",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "failed > 0 && failed + skipped == asked.len()",
+  "new": "failed + skipped > 0 && failed + skipped == asked.len()",
+  "test": "cargo test -p nocturne-app --lib -- jobs::"
+ },
+ {
+  "name": "1 a cancelled job loses its result",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "            job.state = JobState::Cancelled;\n            job.result = (!result.is_null()).then_some(result);",
+  "new": "            job.state = JobState::Cancelled;\n            job.result = None::<Value>.or((result == Value::Null).then_some(result));",
+  "test": "cargo test -p nocturne-app --lib -- collect::"
+ },
+ {
+  "name": "1 backup: a skipped device is only a line",
+  "file": "crates/nocturne-config/src/backup.rs",
+  "old": "ctx.skipped(id, format!(\"skipped: {reason}\"));",
+  "new": "ctx.device(id, \"warn\", format!(\"skipped: {reason}\"));",
+  "test": "cargo test -p nocturne-config --test backups"
+ },
+ {
+  "name": "1 collect: nothing to read counts as read",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "} else if collected.is_empty() {",
+  "new": "} else if collected.is_empty() && name.is_empty() {",
+  "test": "cargo test -p nocturne-app --lib -- collect::"
+ },
+ {
+  "name": "1 run: a busy device counts as worked",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "ctx.skipped(&device.id, reason.clone());",
+  "new": "ctx.device(&device.id, \"warn\", reason.clone());",
+  "test": "cargo test -p nocturne-automation --test runner"
+ },
+ {
+  "name": "1 ansible that died left every host out",
+  "file": "crates/nocturne-automation/src/ansible.rs",
+  "old": "died.filter(|_| recap.is_empty())",
+  "new": "died.filter(|_| recap.is_empty() && cancelled)",
+  "test": "cargo test -p nocturne-automation --test ansible"
+ },
+ {
+  "name": "1 ansible: one out of its reach counts as worked",
+  "file": "crates/nocturne-automation/src/ansible.rs",
+  "old": "ctx.skipped(&device.id, format!(\"{}: {reason}\", device.name));\n            results.push",
+  "new": "ctx.device(&device.id, \"warn\", format!(\"{}: {reason}\", device.name));\n            results.push",
+  "test": "cargo test -p nocturne-automation --test ansible"
+ },
+ {
+  "name": "v1 apply: a device left alone is one it failed on",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "Some(TargetState::Applied | TargetState::Skipped)",
+  "new": "Some(TargetState::Applied)",
+  "test": "cargo test -p nocturne-changes --test orchestration"
+ },
+ {
+  "name": "8 a single metric of a port waits for ever",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "only(\"if.\") && is_pattern(metric) && poll.interfaces_read",
+  "new": "only(\"if.\") && poll.interfaces_read",
+  "test": "cargo test -p nocturne-monitor --lib"
+ },
+ {
+  "name": "8 no_data: the freshest series speaks",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "one.at < other.at",
+  "new": "one.at > other.at",
+  "test": "cargo test -p nocturne-monitor --lib"
+ },
+ {
+  "name": "2 Enter opens what is only like it",
+  "file": "ui/src/pages/terminal/search.ts",
+  "old": "entered: named[0] ?? (at",
+  "new": "entered: named[0] ?? like[0] ?? (at",
+  "test": "pnpm --dir ui exec vitest run src/pages/terminal/search.test.ts"
+ },
+ {
+  "name": "2 dashes count",
+  "file": "ui/src/pages/terminal/search.ts",
+  "old": "/[\\s\\p{Pd}]/gu",
+  "new": "/[\\s]/gu",
+  "test": "pnpm --dir ui exec vitest run src/pages/terminal/search.test.ts"
+ },
+ {
+  "name": "2 inside goes before the beginning",
+  "file": "ui/src/pages/terminal/search.ts",
+  "old": "a.rank - b.rank ||",
+  "new": "b.rank - a.rank ||",
+  "test": "pnpm --dir ui exec vitest run src/pages/terminal/search.test.ts"
+ },
+ {
+  "name": "2 the list does not say why Enter did nothing",
+  "file": "ui/src/pages/terminal/SessionList.tsx",
+  "old": "query.trim() !== '' && !entered &&",
+  "new": "query.trim() === '' && !entered &&",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --trace off --retries=0 -g \"a name and Enter\""
+ },
+ {
+  "name": "2 Enter takes the first of the list",
+  "file": "ui/src/pages/terminal/SessionList.tsx",
+  "old": "go(entered);",
+  "new": "go(matches[1] ?? entered);",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --trace off --retries=0 -g \"a name and Enter\""
+ },
+ {
+  "name": "6 the count of finished changes is an old one",
+  "file": "ui/src/pages/changes/ChangeList.tsx",
+  "old": "    enabled: nothingOpen,\n    invalidateOn: ['changes.changed'],",
+  "new": "    enabled: nothingOpen,",
+  "test": "pnpm --dir ui exec playwright test tests/changes.spec.ts --project=e2e --trace off --retries=0 -g \"finds a finished change\""
+ },
+ {
+  "name": "5 the message opens the list and not the change",
+  "file": "ui/src/pages/changes/useChangeJob.ts",
+  "old": "navigate(`/changes/${id}`)",
+  "new": "navigate('/changes')",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ },
+ {
+  "name": "1 page: nothing saved reads as not finished",
+  "file": "ui/src/pages/devices/useCollect.ts",
+  "old": "?.backed_up === 0;",
+  "new": "?.backed_up === -1;",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices"
+ },
+ {
+  "name": "1 page: one with nothing to read counts as read",
+  "file": "ui/src/pages/devices/useCollect.ts",
+  "old": "device.error || device.collected.length === 0",
+  "new": "device.error",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices"
+ }
+]
