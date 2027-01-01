@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::escape::csv_row;
 use crate::ident::Names;
 use crate::op::Op;
 use crate::rules::{Code, Problem, looks_like_a_secret};
@@ -21,6 +22,14 @@ use super::types::{Choices, Named, ReadCell, ReadRow, Reading, RowStatus, Shared
 ///
 /// The error is a sentence for the person who sent it.
 pub fn read(text: &str, choices: &Choices, around: &Around<'_>) -> Result<Reading, String> {
+    read_all(text, choices, around).map(|(reading, ..)| reading)
+}
+
+fn read_all(
+    text: &str,
+    choices: &Choices,
+    around: &Around<'_>,
+) -> Result<(Reading, Grid, Layout), String> {
     let near = Near::of(around.records);
     if let Some(within) = &choices.within
         && near.canonical(within).is_none()
@@ -57,7 +66,7 @@ pub fn read(text: &str, choices: &Choices, around: &Around<'_>) -> Result<Readin
             about: Some(About::Connect),
             ..choices.clone()
         };
-        return read(text, &choices, around);
+        return read_all(text, &choices, around);
     }
 
     let mut reader = Reader::new(around, &near, choices, &grid, &layout, &columns, corrected);
@@ -178,7 +187,102 @@ pub fn read(text: &str, choices: &Choices, around: &Around<'_>) -> Result<Readin
         places,
     };
     reading.count();
-    Ok(reading)
+    Ok((reading, grid, layout))
+}
+
+/// The rows of a list that are not written, as a table to go on with in a
+/// spreadsheet: as they came, with what is open beside each. Nothing that
+/// reads like a secret is in it; that stands in the list it came from.
+///
+/// `open`: the rows that were not written, where that is known better than by
+/// reading it again.
+pub fn rest_as_csv(
+    text: &str,
+    choices: &Choices,
+    around: &Around<'_>,
+    open: Option<&HashSet<u32>>,
+) -> Result<String, String> {
+    let (reading, grid, layout) = read_all(text, choices, around)?;
+    let sections: HashMap<usize, &str> = layout
+        .rows
+        .iter()
+        .filter_map(|(line, section)| {
+            Some((*line, layout.sections[(*section)?].text.as_str()))
+        })
+        .collect();
+    let questions: HashMap<&str, &str> = reading
+        .questions
+        .iter()
+        .filter(|question| question.is_open())
+        .map(|question| (question.ask.as_str(), question.text.as_str()))
+        .collect();
+    let at: HashMap<u32, usize> = grid
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| (line.n, at))
+        .collect();
+    let mut headings: Vec<String> = (0..grid.columns)
+        .map(|column| {
+            reading
+                .columns
+                .get(column)
+                .and_then(|column| column.heading.clone())
+                .unwrap_or_else(|| format!("Column {}", column + 1))
+        })
+        .collect();
+    if !sections.is_empty() {
+        headings.push("Place".into());
+    }
+    headings.push("What is open".into());
+    let mut out = csv_row(&headings);
+    for row in &reading.rows {
+        let is_open = match open {
+            Some(open) => open.contains(&row.n),
+            None => matches!(
+                row.status,
+                RowStatus::Ask | RowStatus::Stopped | RowStatus::Left
+            ),
+        };
+        let Some(line) = at.get(&row.n).copied().filter(|_| is_open) else {
+            continue;
+        };
+        let mut cells: Vec<String> = (0..grid.columns)
+            .map(|column| {
+                let of_column = || {
+                    row.cells
+                        .iter()
+                        .filter(|cell| cell.column as usize == column)
+                };
+                if of_column().any(|cell| cell.held) {
+                    return String::new();
+                }
+                // "As above" says nothing once the row above is gone.
+                let above = of_column()
+                    .find(|cell| cell.from == Some(super::types::FromElsewhere::Above))
+                    .and_then(|cell| cell.means.clone());
+                above.unwrap_or_else(|| {
+                    grid.lines[line].cell(column).unwrap_or_default().to_owned()
+                })
+            })
+            .collect();
+        if !sections.is_empty() {
+            cells.push(sections.get(&line).copied().unwrap_or_default().to_owned());
+        }
+        let mut why: Vec<String> = row
+            .asks
+            .iter()
+            .filter_map(|ask| questions.get(ask.as_str()))
+            .map(|text| (*text).to_owned())
+            .collect();
+        if why.is_empty() {
+            why.push(row.say.clone());
+        }
+        why.extend(row.cells.iter().filter_map(|cell| cell.problem.clone()));
+        cells.push(why.join(" "));
+        out.push_str(&csv_row(&cells));
+    }
+    Ok(out)
 }
 
 /// What a column was taken as, for the next list with the same headings. Only

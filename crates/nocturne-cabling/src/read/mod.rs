@@ -27,6 +27,8 @@ mod profile;
 mod reader;
 mod role;
 mod tally;
+#[cfg(test)]
+mod tests;
 mod things;
 mod types;
 mod whole;
@@ -34,4 +36,4 @@ mod whole;
 pub use around::{Around, Device, Records};
 pub use role::{About, Plain, Role, SECRET_NAME};
 pub use types::*;
-pub use whole::{Signature, read, signature};
+pub use whole::{Signature, read, rest_as_csv, signature};

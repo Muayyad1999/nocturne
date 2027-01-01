@@ -207,8 +207,18 @@ fn since_1900(days: u32) -> Option<Day> {
     None
 }
 
-/// `1/1` that a spreadsheet took for the first of January, as a port's name.
-pub(super) fn was_a_port(text: &str) -> Option<String> {
+/// What a port was called before a spreadsheet took its name for a day: `1/5`
+/// is the fifth of January to one and the first of May to another.
+pub(super) fn was_a_port(text: &str) -> Vec<String> {
+    let Some((month, day)) = day_and_month(text) else {
+        return Vec::new();
+    };
+    let mut names = vec![format!("{month}/{day}"), format!("{day}/{month}")];
+    names.dedup();
+    names
+}
+
+fn day_and_month(text: &str) -> Option<(u32, u32)> {
     let (one, other) = text
         .trim()
         .trim_end_matches('.')
@@ -220,7 +230,7 @@ pub(super) fn was_a_port(text: &str) -> Option<String> {
         _ => return None,
     };
     let (day, rest) = day;
-    (rest.is_empty() && (1.0..=31.0).contains(&day)).then(|| format!("{month}/{day}"))
+    (rest.is_empty() && (1.0..=31.0).contains(&day)).then_some((month, day as u32))
 }
 
 #[cfg(test)]
@@ -286,14 +296,15 @@ mod tests {
     #[test]
     fn a_port_that_became_a_date_is_known_for_one() {
         for (text, port) in [
-            ("01-Jan", Some("1/1")),
-            ("Jan 01", Some("1/1")),
-            ("02. Mrz", Some("3/2")),
-            ("Gi1/0/1", None),
-            ("Mar", None),
-            ("24", None),
+            ("01-Jan", vec!["1/1"]),
+            ("Jan 01", vec!["1/1"]),
+            ("02. Mrz", vec!["3/2", "2/3"]),
+            ("01. Mai", vec!["5/1", "1/5"]),
+            ("Gi1/0/1", vec![]),
+            ("Mar", vec![]),
+            ("24", vec![]),
         ] {
-            assert_eq!(was_a_port(text).as_deref(), port, "{text}");
+            assert_eq!(was_a_port(text), port, "{text}");
         }
     }
 }

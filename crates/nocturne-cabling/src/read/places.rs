@@ -531,7 +531,8 @@ impl<'a> Book<'a> {
             return Got::Nothing;
         }
         let records = self.around.records;
-        if kind.stands_alone() {
+        // A store or a car park belongs to a site as a building does.
+        if kind.stands_alone() || matches!(kind, PlaceKind::Store | PlaceKind::Area) {
             if self.sites.is_empty() {
                 return Got::Nothing;
             }

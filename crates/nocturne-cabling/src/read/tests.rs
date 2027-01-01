@@ -1,0 +1,369 @@
+//! What a person can rely on, whatever list it is. What becomes of whole
+//! lists is in [`super::lists`].
+
+use std::collections::BTreeMap;
+
+use pretty_assertions::assert_eq;
+use serde_json::{Value, json};
+
+use crate::op::{CableOp, GearOp, Op};
+use crate::testing::Handful;
+
+use super::lists::{campus, counts, list, read_in};
+use super::*;
+
+fn read_list(text: &str, choices: Value) -> Reading {
+    read_in(&campus(), text, choices).unwrap()
+}
+
+fn row(reading: &Reading, n: u32) -> &ReadRow {
+    reading.rows.iter().find(|row| row.n == n).unwrap()
+}
+
+fn is(pairs: &[(&str, u32)]) -> BTreeMap<String, u32> {
+    pairs
+        .iter()
+        .map(|(status, count)| ((*status).to_owned(), *count))
+        .collect()
+}
+
+/// Everything that leaves the engine but for what is held back on purpose.
+fn everything(reading: &Reading) -> String {
+    let mut all = serde_json::to_string(reading).unwrap();
+    for row in &reading.rows {
+        all.push_str(row.quote.as_deref().unwrap_or_default());
+        for op in row.ops.iter().chain(&row.after) {
+            all.push_str(&serde_json::to_string(op).unwrap());
+        }
+    }
+    for shared in reading.shared.values() {
+        all.push_str(&serde_json::to_string(&shared.op).unwrap());
+        all.push_str(shared.quote.as_deref().unwrap_or_default());
+    }
+    all.push_str(&format!("{reading:?}"));
+    all
+}
+
+#[test]
+fn forty_switches_get_their_buildings_without_a_question() {
+    let reading = read_list(&list("01"), json!({}));
+    assert_eq!(reading.rows.len(), 40);
+    assert!(reading.questions.iter().all(|question| !question.is_open()));
+    assert_eq!(
+        counts(&reading),
+        is(&[("new", 38), ("changed", 1), ("same", 1)])
+    );
+    let [d] = reading.will_make.places.as_slice() else {
+        panic!("{:?}", reading.will_make.places)
+    };
+    assert_eq!((d.name.as_str(), d.rows), ("Building D", 10));
+}
+
+#[test]
+fn a_slip_is_asked_once_and_answered_for_all_its_rows() {
+    let text = "Name;Hangs on;Port\nCAM-1;SW-COER;5\nCAM-2;SW-COER;6\nCAM-3;SW-CORE;7\n";
+    let reading = read_list(text, json!({}));
+    let open: Vec<&Question> = reading.questions.iter().filter(|q| q.is_open()).collect();
+    let [question] = open.as_slice() else {
+        panic!("{open:?}")
+    };
+    assert_eq!(question.rows, [2, 3]);
+    assert!(question.text.contains("SW-CORE"), "{}", question.text);
+    assert_eq!(counts(&reading)["ask"], 2);
+    assert!(row(&reading, 2).ops.is_empty(), "a row that waits does nothing");
+
+    let answered = read_list(text, json!({ "answers": { &question.ask: "gear:core" } }));
+    assert_eq!(counts(&answered), is(&[("new", 3), ("skipped", 1)]));
+    assert_eq!(answered.will_make.cables, 3);
+
+    let left = read_list(text, json!({ "answers": { &question.ask: "none" } }));
+    assert_eq!(left.will_make.cables, 1, "the cameras come without their cable");
+    assert_eq!(counts(&left)["new"], 3);
+}
+
+#[test]
+fn what_differs_stays_until_somebody_takes_the_list() {
+    let text = "Name;Building;Notes\nSW-A1;Library;loud\nPP-A;Building A;\n";
+    let reading = read_list(text, json!({}));
+    let moved = row(&reading, 2);
+    assert_eq!(moved.status, RowStatus::Changed, "the empty note is filled");
+    assert_eq!(
+        moved.cells[1].there.as_deref(),
+        Some("HQ / Building A / Floor 1")
+    );
+    assert!(!format!("{:?}", moved.ops).contains("lib"));
+    assert_eq!(
+        row(&reading, 3).status,
+        RowStatus::Same,
+        "Rack 1 is in Building A"
+    );
+    for take in [
+        json!({ "all": true }),
+        json!({ "columns": [1] }),
+        json!({ "rows": [2] }),
+    ] {
+        let taken = read_list(text, json!({ "take": take }));
+        let [Op::Gear(GearOp::Save(save))] = row(&taken, 2).ops.as_slice() else {
+            panic!("{:?}", row(&taken, 2).ops)
+        };
+        assert_eq!(save.set.text("place"), Some("place:lib"));
+        assert_eq!(
+            row(&taken, 3).status,
+            RowStatus::Same,
+            "a building is no news for what is known to the floor"
+        );
+    }
+}
+
+#[test]
+fn two_boxes_of_one_name_in_two_buildings_are_told_apart_by_a_person() {
+    let text = "Name;Building\nATTIC-A;Library\nATTIC-A;Building A\n";
+    let reading = read_list(text, json!({}));
+    assert_eq!(row(&reading, 2).status, RowStatus::Ask);
+    assert_eq!(row(&reading, 3).status, RowStatus::Same);
+    let ask = reading.questions[0].ask.clone();
+    let another = read_list(text, json!({ "answers": { &ask: "new" } }));
+    assert_eq!(row(&another, 2).status, RowStatus::New);
+    let same = read_list(text, json!({ "answers": { ask: "gear:attic" } }));
+    assert_eq!(row(&same, 2).status, RowStatus::Differs);
+}
+
+#[test]
+fn what_the_inventory_knows_is_shown_and_never_written() {
+    let text = "Name;Serial;Model\nSW-CORE;OTHER1;C9500\n";
+    let reading = read_list(text, json!({ "take": { "all": true } }));
+    let core = row(&reading, 2);
+    assert_eq!(core.status, RowStatus::Differs);
+    assert!(core.ops.is_empty());
+    assert_eq!(core.cells[1].there.as_deref(), Some("FCW2140L0GH"));
+}
+
+#[test]
+fn a_text_that_reads_like_a_secret_goes_nowhere_by_itself() {
+    let cases = [
+        ("Camera;IP;User;Password\nCAM-9;10.0.0.9;admin;hunter2secret\n", json!({})),
+        ("CAM-9\tXk3!hunter2\nCAM-8\tYp4#hunter2\n", json!({})),
+        ("Name;Notes\nCAM-9;the password: hunter2\n", json!({})),
+        ("Name;Password: hunter2\nCAM-9;Building A\n", json!({})),
+        ("Password: hunter2;;\nName;Building;Notes\nCAM-9;Building A;x\n", json!({})),
+        ("SW-CORE 1 to SW-B2 1 password hunter2", json!({ "as": "connect" })),
+        ("Name;Code\nCAM-9;PIN hunter2\n", json!({ "columns": { "1": "code" } })),
+        ("Name;Password\nCAM-9;hunter2\n", json!({ "columns": { "1": "notes" } })),
+        ("Name;Password\nCAM-9;hunter2\n", json!({ "columns": { "1": "vault:Login" } })),
+        ("Name;Password\nCAM-9;hunter2\n", json!({ "columns": { "1": "credentials" } })),
+        (
+            "Name;Notes\nCAM-9;password hunter2\n",
+            json!({ "answers": { "held:1": "vault" } }),
+        ),
+    ];
+    for (text, choices) in cases {
+        let reading = read_list(text, choices.clone());
+        assert!(
+            !everything(&reading).contains("hunter2"),
+            "{text}{}",
+            everything(&reading)
+        );
+        let few = campus();
+        let choices: Choices = serde_json::from_value(choices).unwrap();
+        let around = Around {
+            records: &few,
+            fields: &[],
+            uses: &[],
+            remembered: &|_, _| None,
+            begins: &super::lists::begins,
+        };
+        let all = (1..=3).collect();
+        let csv = rest_as_csv(text, &choices, &around, Some(&all)).unwrap();
+        assert!(!csv.contains("hunter2"), "{csv}");
+    }
+}
+
+#[test]
+fn a_secret_goes_to_the_vault_or_to_the_logins_when_somebody_says_so() {
+    let text = "Camera;User;Password\nCAM-9;admin;hunter2\nCAM-8;admin;\n";
+    let held = |role: &str| {
+        let reading = read_list(text, json!({ "columns": { "2": role } }));
+        assert_eq!(reading.will_make.secrets.len(), 1, "{role}");
+        assert!(row(&reading, 3).held.is_empty(), "an empty one is none");
+        row(&reading, 2).held.clone()
+    };
+    let [one] = &held("vault:Web page")[..] else {
+        panic!()
+    };
+    assert_eq!(one.to, Keep::Vault("Web page".into()));
+    assert_eq!(one.text, "hunter2");
+    assert_eq!(one.of, Holder::New("g1".into()));
+    let [one] = &held("credentials")[..] else {
+        panic!()
+    };
+    assert_eq!(
+        one.to,
+        Keep::Credentials {
+            login: Some("admin".into())
+        }
+    );
+}
+
+#[test]
+fn a_row_goes_with_the_row_that_makes_what_it_names() {
+    let text = "Name;Building;Hangs on;Port\n\
+                UM-1;Bilding B;;\n\
+                CAM-1;Building B;UM-1;2\n\
+                CAM-2;Building B;UM-3;2\n\
+                UM-3;Building B;;\n";
+    let reading = read_list(text, json!({}));
+    assert_eq!(row(&reading, 2).status, RowStatus::Ask);
+    assert_eq!(row(&reading, 3).status, RowStatus::Ask, "it waits with it");
+    assert_eq!(row(&reading, 3).say, "Waits for row 2");
+    assert_eq!(row(&reading, 4).status, RowStatus::New);
+    assert_eq!(row(&reading, 4).rows, [5], "what stands further down counts");
+
+    // Left out, the camera still comes, without the cable to nowhere.
+    let left = read_list(text, json!({ "leave": [5] }));
+    let camera = row(&left, 4);
+    assert_eq!(camera.status, RowStatus::Ask, "{}", camera.say);
+    let question = left
+        .questions
+        .iter()
+        .find(|question| question.said.as_deref() == Some("UM-3"))
+        .expect("nothing is called UM-3 now");
+    assert!(question.is_open());
+}
+
+#[test]
+fn what_a_person_corrects_is_read_as_if_it_had_stood_there() {
+    let text = "Name;Building\nUM-1;Bilding B\n;Building B\n";
+    let reading = read_list(
+        text,
+        json!({ "cells": [
+            { "n": 2, "column": 1, "text": "Building B" },
+            { "n": 3, "column": 0, "text": "UM-2" },
+        ] }),
+    );
+    assert_eq!(counts(&reading), is(&[("new", 2), ("skipped", 1)]));
+    assert_eq!(row(&reading, 2).cells[1].from, Some(FromElsewhere::You));
+    assert_eq!(row(&reading, 3).cells[0].text.as_deref(), Some("UM-2"));
+}
+
+#[test]
+fn a_column_and_a_new_place_are_what_somebody_says_they_are() {
+    let text = "UM-1;Annex;Gate 7\n";
+    let reading = read_list(
+        text,
+        json!({
+            "as": "things",
+            "separator": "semicolon",
+            "header": 0,
+            "columns": { "0": "name", "1": "building", "2": "spot" },
+        }),
+    );
+    let [place] = reading.will_make.places.as_slice() else {
+        panic!("{:?}", reading.will_make.places)
+    };
+    let key = place.key.clone();
+    let as_store = read_list(
+        text,
+        json!({
+            "as": "things",
+            "separator": "semicolon",
+            "header": 0,
+            "columns": { "0": "name", "1": "building", "2": "spot" },
+            "kinds": { key: "store" },
+        }),
+    );
+    assert_eq!(
+        as_store.will_make.places[0].kind,
+        crate::model::PlaceKind::Store
+    );
+}
+
+#[test]
+fn a_taken_socket_is_shown_and_moved_only_when_that_is_wanted() {
+    // Gi1/0/2 of the core goes to SW-A1 already.
+    let text = "From;Port;To;Port\nSW-CORE;Gi1/0/2;SW-B2;3\n";
+    let reading = read_list(text, json!({}));
+    let first = row(&reading, 2);
+    assert_eq!(first.status, RowStatus::Differs);
+    assert!(first.after.is_empty());
+    assert_eq!(first.cells[0].there.as_deref(), Some("SW-A1 Gi1/0/24"));
+    let taken = read_list(text, json!({ "take": { "rows": [2] } }));
+    let [Op::Cable(CableOp::Connect(connect))] = row(&taken, 2).after.as_slice() else {
+        panic!("{:?}", row(&taken, 2).after)
+    };
+    assert_eq!(connect.on_taken, crate::op::OnTaken::Move);
+}
+
+#[test]
+fn what_is_not_written_leaves_as_a_table_that_reads_back() {
+    let text = "Building B\nSwitch;Building;Remarks\nUM-1;Bilding B;=1+1\nUM-2;\"\"\"\";\n\
+                UM-3;Building B;ok\n";
+    let few = campus();
+    let choices = Choices::default();
+    let around = Around {
+        records: &few,
+        fields: &[],
+        uses: &[],
+        remembered: &|_, _| None,
+        begins: &super::lists::begins,
+    };
+    let csv = rest_as_csv(text, &choices, &around, None).unwrap();
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines[0], "Switch,Building,Remarks,What is open");
+    assert_eq!(lines.len(), 3, "{csv}");
+    assert!(lines[1].starts_with("UM-1,Bilding B,'=1+1,"), "{csv}");
+    assert!(
+        lines[2].starts_with("UM-2,Bilding B,,"),
+        "the mark for the row above means nothing once that is gone: {csv}"
+    );
+    let again = read_list(&csv, json!({}));
+    assert_eq!(counts(&again), is(&[("ask", 2), ("skipped", 1)]));
+    assert_eq!(row(&again, 2).cells[2].text.as_deref(), Some("=1+1"));
+}
+
+#[test]
+fn the_same_text_and_the_same_answers_give_the_same_reading() {
+    for name in ["01", "03", "17", "22", "36"] {
+        let one = format!("{:?}", read_list(&list(name), json!({})));
+        let other = format!("{:?}", read_list(&list(name), json!({})));
+        assert_eq!(one, other, "{name}");
+    }
+}
+
+#[test]
+fn ten_thousand_rows_are_read_while_one_waits() {
+    let mut text = String::from("Name;Building;Floor;Room;Hangs on;Port;Remarks\n");
+    for n in 0..10_000 {
+        text.push_str(&format!(
+            "CAM-{n};Building {};{};{};UM-{};{};none\n",
+            n % 40,
+            n % 5,
+            n % 20,
+            n / 8,
+            n % 8 + 1
+        ));
+    }
+    let few = {
+        let mut few = Handful::new();
+        few.place("hq", "HQ", None);
+        few
+    };
+    let started = std::time::Instant::now();
+    let reading = read_in(&few, &text, json!({})).unwrap();
+    let took = started.elapsed();
+    assert_eq!(reading.rows.len(), 10_001);
+    // Built without optimisation and beside other tests; the feature's own
+    // test holds the promise of two seconds.
+    assert!(took.as_secs() < 20, "{took:?}");
+}
+
+#[test]
+fn a_text_that_cannot_be_read_says_why() {
+    for (text, choices, why) in [
+        ("", json!({}), "nothing in this text"),
+        ("  \n\n", json!({}), "nothing in this text"),
+        ("SW-1", json!({ "in": "place:gone" }), "no such place"),
+    ] {
+        let said = read_in(&campus(), text, choices).unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
+}

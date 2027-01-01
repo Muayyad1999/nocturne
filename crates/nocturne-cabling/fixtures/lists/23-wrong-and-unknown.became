@@ -5,7 +5,7 @@ column "Serial" is serial
 column "Bought" is bought
 ASKS [place:building:bilding-b] No place is called “Bilding B”. Is it Building B? (Building B | A new place, “Bilding B”) rows [4]
 takes [kind] Nothing says what the new things are. What are they? (unmanaged switch | switch | camera | access point | recorder | phone | patch panel | It is not known) rows [3, 4] taken: kind:unknown
-rows: 1 ask, 1 new, 1 changed, 2 skipped
+rows: 1 ask, 1 stopped, 1 new, 1 changed, 1 skipped
 makes 1 x thing
 
 1 skipped: The headings
@@ -21,4 +21,5 @@ makes 1 x thing
 4 ask: Waits for an answer
     "1,23457E+11" WRONG The spreadsheet rounded this number; its last digits are lost.
 
-5 skipped: Says where the rows below are
+5 stopped: It has no name, and nothing else says which thing it is.
+    "Building A" is place:a

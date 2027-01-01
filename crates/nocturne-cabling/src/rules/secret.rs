@@ -18,6 +18,10 @@ const HEADINGS: &[&str] = &[
     "motdepasse",
     "contrasena",
     "senha",
+    "كلمةالسر",
+    "كلمةالمرور",
+    "الرقمالسري",
+    "باسورد",
     "pin",
     "secret",
     "geheimnis",
@@ -97,6 +101,11 @@ pub fn looks_like_a_secret(text: &str) -> Option<&'static str> {
         ("passwd", "a password"),
         ("pwd", "a password"),
         ("pw", "a password"),
+        ("mot de passe", "a password"),
+        ("contraseña", "a password"),
+        ("كلمة السر", "a password"),
+        ("كلمة المرور", "a password"),
+        ("باسورد", "a password"),
         ("pin", "a PIN"),
         ("door code", "a door code"),
         ("entry code", "a door code"),
@@ -137,6 +146,8 @@ pub fn looks_like_a_secret(text: &str) -> Option<&'static str> {
             // of a code: "code 4711#", and not "pin the cable to the wall".
             if (sign && word.chars().count() >= 3)
                 || (digits >= 3 && digits * 2 >= word.chars().count())
+                // "password hunter2": nothing else is written so behind it.
+                || (*what == "a password" && digits > 0 && word.chars().count() >= 5)
             {
                 return Some(what);
             }
@@ -164,6 +175,9 @@ mod tests {
             "WiFi key",
             "Login",
             "Entry code (night)",
+            "Mot de passe",
+            "كلمة السر",
+            "كلمة المرور",
         ] {
             assert!(heading_is_secret(heading), "{heading}");
         }
@@ -190,6 +204,8 @@ mod tests {
             ("the door code is 12#34", "a door code"),
             ("Password: hunter2", "a password"),
             ("pw=letmein", "a password"),
+            ("the password hunter2, ask Bob", "a password"),
+            ("كلمة السر: 4711", "a password"),
             ("alarm code 998877, ask Bob", "an alarm code"),
             ("community: public1", "an SNMP community"),
         ] {
@@ -200,6 +216,7 @@ mod tests {
             "key hangs behind the door",
             "area code of the phone is odd",
             "coded blue",
+            "password reset in 2024",
             "Ask Bob for the door code",
             "Spinning fan, 4711 rpm",
             "",

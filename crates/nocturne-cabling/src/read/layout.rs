@@ -2,6 +2,7 @@
 //! follows, or something to be written.
 
 use crate::ident::{Names, RefKind, fold};
+use crate::rules::looks_like_a_secret;
 
 use super::cell::{Mac, Says, macs, says};
 use super::grid::{Grid, Line, Separator};
@@ -91,6 +92,7 @@ impl Layout {
                     }
                 }
             }
+            header.whole.iter_mut().for_each(without_a_value);
             for (i, line) in lines[..at].iter().enumerate() {
                 if groups.is_some() && i + 1 == at {
                     layout.skipped.push((i, Skip::Headings));
@@ -184,7 +186,49 @@ impl Layout {
             }
             self.rows.push((i, section));
         }
+        self.rows_after_all(grid);
     }
+
+    /// A building that stands where buildings stand, with no row below it, is
+    /// no heading: somebody forgot the rest of that row.
+    fn rows_after_all(&mut self, grid: &Grid) {
+        let Self {
+            rows,
+            sections,
+            skipped,
+            ..
+        } = self;
+        skipped.retain(|(at, skip)| {
+            let line = &grid.lines[*at];
+            let is_first = line.cell(0).is_some();
+            let has_rows = || {
+                sections
+                    .iter()
+                    .position(|section| section.n == line.n)
+                    .is_some_and(|own| rows.iter().any(|(_, section)| *section == Some(own)))
+            };
+            if *skip != Skip::Section || is_first || has_rows() {
+                return true;
+            }
+            let after = rows.partition_point(|(row, _)| row < at);
+            rows.insert(after, (*at, None));
+            false
+        });
+    }
+}
+
+/// `Password: 4711` over a column: the heading is shown and remembered, and
+/// what follows it must be neither.
+fn without_a_value(heading: &mut String) {
+    if looks_like_a_secret(heading).is_none() {
+        return;
+    }
+    let word = heading.split([':', '=']).next().unwrap_or_default().trim();
+    *heading = if looks_like_a_secret(word).is_none() {
+        word.to_owned()
+    } else {
+        String::new()
+    };
 }
 
 fn joined(line: &Line) -> String {

@@ -465,12 +465,12 @@ impl Reader<'_> {
         };
         let mut found = look(&port);
         // `1/5` comes out of a spreadsheet as the fifth of January.
-        if found.is_err()
-            && let Some(was) = was_a_port(&port)
-        {
-            let again = look(&was);
-            if again.is_ok() {
-                found = again;
+        let mut could_be = Vec::new();
+        if found.is_err() {
+            could_be = was_a_port(&port);
+            could_be.retain(|was| look(was).is_ok());
+            if let [was] = could_be.as_slice() {
+                found = look(was);
             }
         }
         let (what, miss) = match found {
@@ -505,6 +505,9 @@ impl Reader<'_> {
                 format!("{name} has several ports that “{what}” can be. Which is meant?")
             })
             .about(&what, Some(column));
+            let question = could_be.iter().fold(question, |question, was| {
+                question.or(format!("={was}"), format!("{was}, and the spreadsheet took it for a day"))
+            });
             among
                 .iter()
                 .take(8)

@@ -17,8 +17,8 @@ pub use measure::{length_mm, number, unit, vlan};
 
 use crate::ident::fold;
 
-/// `1/1` that a spreadsheet took for the first of January.
-pub fn was_a_port(text: &str) -> Option<String> {
+/// What a port can have been called before a spreadsheet took it for a day.
+pub fn was_a_port(text: &str) -> Vec<String> {
     day::was_a_port(text)
 }
 

@@ -876,7 +876,7 @@ impl<'a> Reader<'a> {
             RowStatus::Skipped => "Nothing in it is taken".into(),
             RowStatus::Same if work.say.is_empty() => "Nothing new".into(),
             RowStatus::Differs if work.say.is_empty() => "Something else is written".into(),
-            _ => capital(&work.say.join(", ")),
+            _ => capital(&joined(&work.say)),
         };
         let mut row = ReadRow {
             n: work.n,
@@ -908,9 +908,8 @@ impl<'a> Reader<'a> {
         let cells = self.grid.lines[line]
             .filled()
             .map(|(column, text)| {
-                let is_held = skip != Skip::Headings
-                    && (held.clone().nth(column).unwrap_or(false)
-                        || looks_like_a_secret(text).is_some());
+                let is_held = looks_like_a_secret(text).is_some()
+                    || skip != Skip::Headings && held.clone().nth(column).unwrap_or(false);
                 ReadCell {
                     column: count(column),
                     text: (!is_held).then(|| shown(text)),
@@ -965,6 +964,25 @@ fn part_of(work: &mut Work, at: usize, column: u32, part: Part) {
         role: plain.into(),
         text,
     });
+}
+
+/// What a row does, one after the other, and what it does four times once.
+fn joined(all: &[String]) -> String {
+    let mut parts: Vec<(&str, u32)> = Vec::new();
+    for say in all {
+        match parts.iter_mut().find(|(other, _)| other == say) {
+            Some((_, times)) => *times += 1,
+            None => parts.push((say, 1)),
+        }
+    }
+    let parts: Vec<String> = parts
+        .into_iter()
+        .map(|(say, times)| match times {
+            1 => say.to_owned(),
+            times => format!("{times} × {say}"),
+        })
+        .collect();
+    parts.join(", ")
 }
 
 /// A sentence begins with a capital; a name that it begins with stays.
