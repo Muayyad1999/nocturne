@@ -603,6 +603,10 @@ Per device (in `options.parallel` lanes, in target order):
 Change state afterwards: all applied → `applied`; all rolled back →
 `rolled_back`; a mix → `partially_applied`; nothing changed and something
 failed → `failed`. `stop_on_failure` marks the remaining targets `skipped`.
+`failed` alone does not say that nothing was left on a device: one that is
+`rollback_failed` or `guard_fired`, or `failed` with a step `apply`, may hold
+the change. The screen says "nothing was left changed" only where there is none
+of these, and "what was sent" only over lines the device answered.
 
 Nothing is ever applied "blind": no bulk paste, no partial plan, no retry
 that re-sends lines without re-reading the device.
