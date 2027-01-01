@@ -220,6 +220,11 @@ VRRP, GLBP) and addresses a configuration shares on purpose are no conflict
 either. An entry that no longer answers counts for as long as the router keeps
 it, by its age where the table prints one.
 
+The MAC of a group of machines (multicast) on a host's address is a cluster
+whose machines all listen to it, as load balancers and firewalls do. The
+address is in use, the holder is `shared_by: "cluster"`, and it is treated like
+a virtual MAC.
+
 A MAC that answers for sixteen addresses or more in one router's table is a
 router or a firewall that answers for the hosts behind it (proxy ARP), whether
 it is in the inventory or not, and no holder of any of them. The same holds for
@@ -228,7 +233,9 @@ Somebody who pretends to be a whole network looks the same in every table, so
 it is not passed over in silence: `ipam.prefix.get` names each such MAC in
 `one_for_many`, with its maker or name, its port, for how many addresses it
 answers in that router's table and for how many of the block. Addresses it has
-itself do not count, so a router is not listed for its own.
+itself do not count, so a router is not listed for its own. Nor is a virtual
+MAC: routers that use one group number in every VLAN answer with it for all
+their gateways.
 
 **A device entered twice** is one holder. Two entries of one network that share
 an address are one device when they report the same serial number **and** the
@@ -310,8 +317,9 @@ is marked (`left_over`), shown, and counted as nobody: a table keeps an entry
 for hours, and this feature a sighting for `arp_stale_days`.
 
 An ARP entry nobody answered on — a word such as `Incomplete` where the MAC
-would be, a MAC of zeros, or one that stands for many (broadcast, multicast) —
-is no sighting and no holder. One an older version kept is dropped when its
+would be, a MAC of zeros, or the one that means everybody (broadcast) — is no
+sighting and no holder, and neither is an entry for the address of a group
+(`224.0.0.5`, `ff02::1`). One an older version kept is dropped when its
 database is taken over.
 
 ## Labs

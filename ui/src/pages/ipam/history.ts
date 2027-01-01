@@ -20,6 +20,9 @@ import { formatDate, formatDateTime, formatRelative, formatTime } from '@/lib/ti
 
 // ---------------------------------------------------------------- the holder
 
+/** What `shared_by` says where no redundancy protocol shares it. */
+const CLUSTER = 'cluster';
+
 /** Nothing has a name for it: then its maker is its title. */
 export function titledByMaker(holder: Holder): boolean {
   return !holder.name && !holder.shared_by && holder.vendor !== null;
@@ -28,6 +31,7 @@ export function titledByMaker(holder: Holder): boolean {
 /** Who it is, as far as anything knows. */
 export function holderTitle(holder: Holder): string {
   if (holder.name) return holder.name;
+  if (holder.shared_by === CLUSTER) return 'Shared by the machines of a cluster';
   if (holder.shared_by) return `Shared by ${holder.shared_by} routers`;
   if (holder.vendor) return `A device by ${holder.vendor}`;
   return 'A device nobody has named';
@@ -38,6 +42,7 @@ export function holderTitle(holder: Holder): string {
  * a lab every MAC is made up: "maker unknown" would send somebody looking.
  */
 export function makerText(holder: Holder, inLab: boolean): string {
+  if (holder.shared_by === CLUSTER) return 'the MAC of a group';
   if (holder.shared_by) return `the virtual MAC of ${holder.shared_by}`;
   if (holder.vendor) return holder.vendor;
   if (holder.private_mac) return inLab ? 'made up by the lab' : 'made up by the device, as phones do';

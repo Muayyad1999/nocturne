@@ -25,13 +25,14 @@ use crate::net::{self, Addr};
 use crate::prefixes::{self, Entry};
 use crate::{db, taken};
 
-/// The redundancy protocol a well-known virtual MAC belongs to, if any.
+/// The redundancy protocol a well-known virtual MAC belongs to, or
+/// [`CLUSTER`], if any.
 ///
 /// A virtual address is shared on purpose: two routers answering for it is
 /// the feature working, not a duplicate.
 pub fn virtual_protocol(mac: &str) -> Option<&'static str> {
     let bare = db::bare_mac(mac).to_ascii_lowercase();
-    if bare.len() != 12 {
+    if bare.len() != 12 || !bare.is_ascii() {
         return None;
     }
     // Ranges from the protocol specifications: the last byte (or nibbles) is
@@ -54,8 +55,15 @@ pub fn virtual_protocol(mac: &str) -> Option<&'static str> {
     if bare.starts_with("0007b400") {
         return Some("GLBP");
     }
-    None
+    // The MAC of a group of machines on the address of one host. Load
+    // balancers and firewalls in a cluster do that, so that each of them hears
+    // everything that is sent to it.
+    let first = u8::from_str_radix(&bare[..2], 16).ok()?;
+    (first & 1 == 1 && bare != "ffffffffffff").then_some(CLUSTER)
 }
+
+/// What [`virtual_protocol`] says of a cluster, which has no protocol to name.
+pub const CLUSTER: &str = "cluster";
 
 /// How many unfiled records one report names. A plan where thousands of
 /// addresses sit in no prefix has one problem, not thousands of them.
@@ -1228,6 +1236,9 @@ mod tests {
         assert_eq!(virtual_protocol("00-00-5E-00-01-2A"), Some("VRRP"));
         assert_eq!(virtual_protocol("0000.5e00.0201"), Some("VRRPv3 (IPv6)"));
         assert_eq!(virtual_protocol("0007.b400.0a01"), Some("GLBP"));
+        assert_eq!(virtual_protocol("03bf.0a0a.0a05"), Some(CLUSTER));
+        assert_eq!(virtual_protocol("0100.5e7f.0a05"), Some(CLUSTER));
+        assert_eq!(virtual_protocol("ffff.ffff.ffff"), None);
         // A real card is not a virtual address.
         assert_eq!(virtual_protocol("0000.0c12.3456"), None);
         assert_eq!(virtual_protocol("aa:bb:cc:dd:ee:ff"), None);

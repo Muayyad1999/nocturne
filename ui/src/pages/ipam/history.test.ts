@@ -167,6 +167,7 @@ describe('who it is', () => {
     expect(holderTitle(holder({ vendor: 'Zebra' }))).toBe('A device by Zebra');
     expect(holderTitle(holder())).toBe('A device nobody has named');
     expect(holderTitle(holder({ shared_by: 'HSRP' }))).toBe('Shared by HSRP routers');
+    expect(holderTitle(holder({ shared_by: 'cluster' }))).toBe('Shared by the machines of a cluster');
   });
 
   it('names the maker once: in the title, or beside the MAC', () => {
@@ -182,6 +183,7 @@ describe('who it is', () => {
     expect(makerText(holder({ private_mac: true }), true)).toBe('made up by the lab');
     expect(makerText(holder(), false)).toBe('maker unknown');
     expect(makerText(holder({ shared_by: 'VRRP', private_mac: true }), false)).toContain('VRRP');
+    expect(makerText(holder({ shared_by: 'cluster' }), false)).toBe('the MAC of a group');
   });
 
   it('tells a table that shows it from an interface that has it', () => {

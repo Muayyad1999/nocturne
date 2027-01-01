@@ -14,6 +14,7 @@ use nocturne_drivers::model::{ArpEntry, Interface, Kind, Vlan as CollectedVlan};
 
 use crate::holders::{DAY_MS, HOUR_MS, MINUTE_MS};
 use crate::model::{Observation, ObservationKind};
+use crate::net::Addr;
 use crate::{labs, net};
 
 /// The device an observation came from, with the namespace its addresses live
@@ -74,7 +75,8 @@ pub struct Harvest {
     pub interfaces: Vec<Observation>,
     pub arp: Vec<Observation>,
     pub coverage: Vec<DeviceCoverage>,
-    /// Addresses deliberately left out: link-local, loopback, unspecified.
+    /// Addresses deliberately left out: link-local, loopback, unspecified,
+    /// and those of groups.
     pub skipped_addresses: u32,
 }
 
@@ -99,12 +101,17 @@ pub fn devices(app: &App) -> AppResult<Vec<DeviceInfo>> {
 fn is_uninteresting(family: u8, value: u128) -> bool {
     if family == 4 {
         let octets = (value >> 24) as u8;
-        // 127/8 (loopback), 0.0.0.0 (unspecified), 169.254/16 (link-local).
-        octets == 127 || value == 0 || (value >> 16) == 0xa9fe
+        // 127/8 (loopback), 0.0.0.0 (unspecified), 169.254/16 (link-local),
+        // 224/4 (groups) and 255.255.255.255 (everybody).
+        octets == 127
+            || value == 0
+            || (value >> 16) == 0xa9fe
+            || octets >> 4 == 0xe
+            || value == u128::from(u32::MAX)
     } else {
-        // fe80::/10 (link-local), ::1 and :: .
+        // fe80::/10 (link-local), ff00::/8 (groups), ::1 and :: .
         let top = value >> 118;
-        top == 0x3fa || value == 0 || value == 1
+        top == 0x3fa || value >> 120 == 0xff || value == 0 || value == 1
     }
 }
 
@@ -210,13 +217,17 @@ fn age_of(text: &str) -> Age {
 /// The MAC of an ARP entry, when somebody answered.
 ///
 /// An entry nobody answered on is not a sighting, however a table says so: with
-/// nothing, with a word (`Incomplete`) or with zeros. Nor is the MAC of a group
-/// of machines (broadcast, multicast) anybody's. Each of them would be the
-/// second holder of an address that has one.
-pub fn mac_that_answered(text: &str) -> Option<String> {
+/// nothing, with a word (`Incomplete`), with zeros, or with the MAC that means
+/// everybody. Nor is one of a group (`224.0.0.5`), which no machine has. Each
+/// of them would be the second holder of an address that has one.
+///
+/// A host's address with the MAC of a group is something else: a cluster whose
+/// machines all listen to it. That address is in use, and free to nobody.
+pub fn mac_that_answered(address: &Addr, text: &str) -> Option<String> {
     nocturne_tools::mac::info(text)
         .ok()
-        .filter(|mac| !mac.is_multicast && mac.bare != "000000000000")
+        .filter(|mac| !mac.is_broadcast && mac.bare != "000000000000")
+        .filter(|_| !is_uninteresting(address.family, address.value))
         .map(|mac| mac.colon)
 }
 
@@ -227,10 +238,7 @@ fn from_arp(
     collector: &str,
 ) -> Option<Observation> {
     let address = net::addr(&entry.ip).ok()?;
-    if is_uninteresting(address.family, address.value) {
-        return None;
-    }
-    let mac = mac_that_answered(&entry.mac)?;
+    let mac = mac_that_answered(&address, &entry.mac)?;
     let age = age_of(&entry.age);
     Some(Observation {
         ip: address.text,
@@ -520,7 +528,6 @@ mod tests {
             "(incomplete)",
             "0000.0000.0000",
             "ff:ff:ff:ff:ff:ff",
-            "0100.5e00.0001",
         ] {
             let entry = ArpEntry {
                 mac: no_answer.into(),
@@ -530,6 +537,18 @@ mod tests {
                 from_arp(&device(), &entry, 1, "cli").is_none(),
                 "{no_answer:?}"
             );
+        }
+        for (group, mac) in [
+            ("224.0.0.5", "0100.5e00.0005"),
+            ("255.255.255.255", "0000.0c12.3456"),
+            ("ff02::1", "33:33:00:00:00:01"),
+        ] {
+            let entry = ArpEntry {
+                ip: group.into(),
+                mac: mac.into(),
+                ..incomplete.clone()
+            };
+            assert!(from_arp(&device(), &entry, 1, "cli").is_none(), "{group}");
         }
         let answered = ArpEntry {
             mac: "0000.0c12.3456".into(),

@@ -152,7 +152,8 @@ fn carry_over(tx: &Connection) -> rusqlite::Result<()> {
         // That version took an entry nobody had answered on for a holder, and
         // showed its address as one in use.
         if sighting.kind == ObservationKind::Arp
-            && collected::mac_that_answered(sighting.mac.as_deref().unwrap_or_default()).is_none()
+            && collected::mac_that_answered(&address, sighting.mac.as_deref().unwrap_or_default())
+                .is_none()
         {
             tx.execute(
                 "DELETE FROM ipam_observation WHERE device_id = ?1 AND kind = ?2 AND ip_key = ?3",
@@ -527,7 +528,8 @@ fn still_there(
 /// and be passed over as an old one, and nobody would be seen to come or go
 /// until that year is here. How far the clock was ahead stands nowhere; known
 /// is that those readings were before the true one that followed, after the
-/// true one before, and as far apart as they say.
+/// true one before, and as far apart as they say. What an older version kept
+/// without a name ([`BEFORE`]) came from the ARP table and moves with it.
 pub fn settle_the_clock(
     store: &Store,
     of: Option<(&str, ObservationKind)>,
@@ -568,7 +570,8 @@ pub fn settle_the_clock(
                   WHERE MAX(first_seen, COALESCE(last_seen, 0), COALESCE(until, 0),
                             COALESCE(absent_at, 0)) > ?1
                     AND watch IN (SELECT id FROM ipam_watch
-                                   WHERE ?2 IS NULL OR device_id = ?2 AND kind = ?3)",
+                                   WHERE ?2 IS NULL OR device_id = ?2
+                                     AND (kind = ?3 OR kind = 'before' AND ?3 = 'arp'))",
                 settled("first_seen"),
                 settled("last_seen"),
                 settled("until"),
@@ -1353,6 +1356,29 @@ mod tests {
         let before = count_stays(&store).unwrap();
         db::init(&store).unwrap();
         assert_eq!(count_stays(&store).unwrap(), before);
+    }
+
+    #[test]
+    fn a_time_an_older_version_kept_without_a_name_is_moved_out_of_the_future_as_well() {
+        let ahead = T + 365 * DAY_MS;
+        let mut seen = entry(&DS1, "10.10.10.102", READER, ahead + 2 * HOUR_MS);
+        seen.first_seen = ahead;
+        let store = older_version(&[seen]);
+        db::init(&store).unwrap();
+        let of = Some(("ds1", ObservationKind::Arp));
+        settle_the_clock(&store, of, T - 1, T).unwrap();
+        let kept = stays_of(&store, "", &net::addr("10.10.10.102").unwrap()).unwrap();
+        let times: Vec<(Option<ObservationKind>, i64, i64)> = kept
+            .iter()
+            .map(|stay| (stay.kind, stay.first_seen - T, stay.last_seen - T))
+            .collect();
+        assert_eq!(
+            times,
+            [
+                (None, -1 - 2 * HOUR_MS, -1),
+                (Some(ObservationKind::Arp), -1, -1)
+            ]
+        );
     }
 
     #[test]

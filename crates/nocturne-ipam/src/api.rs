@@ -388,8 +388,15 @@ pub fn tell_sync(app: &App, result: &SyncResult) {
 const MOST_FOR_MANY: usize = 8;
 
 /// The MACs that answer for many addresses of a block, and where they are.
-async fn one_for_many(app: &App, entry: &Entry) -> AppResult<Vec<OneForMany>> {
-    let crowds = holders::crowds_in(app.store(), &entry.scope, &entry.net, conflicts::A_CROWD)?;
+///
+/// Not the virtual MAC of a redundancy protocol: routers that use one group
+/// number in every VLAN answer with it for all their gateways, and nobody has
+/// to go and look who that is.
+async fn one_for_many(app: &App, settings: &Settings, entry: &Entry) -> AppResult<Vec<OneForMany>> {
+    let mut crowds = holders::crowds_in(app.store(), &entry.scope, &entry.net, conflicts::A_CROWD)?;
+    crowds.retain(|crowd| {
+        !settings.recognise_virtual_macs || conflicts::virtual_protocol(&crowd.stay.mac).is_none()
+    });
     let deadline = Instant::now() + PORTS_AT_MOST;
     let mut found = Vec::new();
     for crowd in crowds.iter().take(MOST_FOR_MANY) {
@@ -594,7 +601,7 @@ pub fn init(builder: &mut AppBuilder) {
                 taken: claims.list(),
                 not_read: taken::missing(&app, &addresses::devices_in(&app, entry)?)?,
                 dhcp_not_read: taken::dhcp_served(app.store(), &entry.scope, &entry.net)?,
-                one_for_many: one_for_many(&app, entry).await?,
+                one_for_many: one_for_many(&app, &settings, entry).await?,
                 coverage,
             })
         },

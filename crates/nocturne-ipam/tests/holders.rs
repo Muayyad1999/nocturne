@@ -1429,4 +1429,62 @@ async fn a_block_names_the_mac_that_answers_for_many_of_its_addresses() {
         found.iter().all(|one| one["who"]["mac"] != THIRD),
         "{found:#?}"
     );
+
+    // Two routers with one HSRP group number in every VLAN answer with one MAC
+    // for all their gateways. Nobody has to go and look who that is.
+    const GROUP: &str = "00:00:0c:07:ac:01";
+    network.arp("DS1", minutes_ago(5), &table(GROUP, 17)).await;
+    assert_eq!(named(&block).await, Vec::<Value>::new());
+}
+
+/// The machines of a cluster all listen to one MAC, which is that of a group.
+/// A router has it by hand beside the address, and nobody else may have that.
+#[tokio::test]
+async fn the_address_of_a_cluster_is_in_use_and_no_conflict() {
+    let network = Network::with(&["DS1", "DS2"]).await;
+    let save = json!({"cidr": "10.10.10.0/29", "name": "Mail"});
+    let block = network.ok("ipam.prefix.save", save).await["prefix"]["id"].clone();
+    let table = [
+        ("10.10.10.1", "03:bf:0a:0a:0a:01", "-"),
+        ("10.10.10.2", LAPTOP, "0"),
+        // A group of machines is no address of this block, nor of any.
+        ("224.0.0.5", "01:00:5e:00:00:05", "-"),
+    ];
+    network.arp("DS1", minutes_ago(20), &table).await;
+    network.arp("DS2", minutes_ago(10), &table).await;
+
+    let next = json!({"prefix_id": block, "count": 1});
+    let next = network.ok("ipam.next_address", next).await;
+    assert_eq!(next["addresses"], json!(["10.10.10.3"]), "{next:#}");
+    let wish = json!({"prefix_id": block, "ip": "10.10.10.1"});
+    let refused = network.app.rpc("ipam.address.reserve", wish).await;
+    assert_eq!(refused.expect_err("it is in use").code, "conflict");
+
+    assert_eq!(network.conflict_count().await, 0);
+    let history = json!({"address": "10.10.10.1"});
+    let history = network.ok("ipam.address.history", history).await;
+    assert_eq!(history["total"], 1, "{history:#}");
+    assert_eq!(history["holders"][0]["shared_by"], "cluster");
+    let group = network
+        .ok("ipam.address.history", json!({"address": "224.0.0.5"}))
+        .await;
+    assert_eq!(group["total"], 0, "{group:#}");
+
+    // Another machine on it is a conflict all the same.
+    network
+        .arp("DS1", minutes_ago(5), &[("10.10.10.1", READER, "0")])
+        .await;
+    network
+        .arp(
+            "DS2",
+            minutes_ago(4),
+            &[("10.10.10.1", "03:bf:0a:0a:0a:01", "0")],
+        )
+        .await;
+    let conflicts = network.ok("ipam.conflicts", json!({})).await;
+    let detail = conflicts[0]["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("the shared address of a cluster"),
+        "{conflicts:#}"
+    );
 }

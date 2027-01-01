@@ -17,7 +17,7 @@ use nocturne_drivers::model::{Facts, Kind};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::conflicts::virtual_protocol;
+use crate::conflicts::{CLUSTER, virtual_protocol};
 use crate::holders::{self, Stay};
 use crate::model::{Holder, NameFrom, ObservationKind, Port, SeenBy};
 use crate::{collected, db};
@@ -106,6 +106,9 @@ pub fn label(holder: &Holder) -> String {
         (Some(name), Some(mac)) => format!("{name} ({mac})"),
         (Some(name), None) => name.clone(),
         (None, Some(mac)) => match (&holder.shared_by, &holder.vendor) {
+            (Some(shared), _) if shared == CLUSTER => {
+                format!("the shared address of a cluster ({mac})")
+            }
             (Some(protocol), _) => format!("the shared {protocol} address ({mac})"),
             (None, Some(vendor)) => format!("{mac} ({vendor})"),
             (None, None) => mac.clone(),
@@ -270,7 +273,7 @@ pub async fn find_ports(app: &App, scope: &str, holders: &mut [Holder], deadline
         };
         if holder.shared_by.is_some() {
             holder.port_unknown = Some(
-                "a shared address moves between its routers and has no port of its own".into(),
+                "a shared address belongs to several machines and has no port of its own".into(),
             );
             continue;
         }

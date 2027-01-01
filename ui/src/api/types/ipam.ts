@@ -258,7 +258,7 @@ export interface Holder {
   vendor: string | null;
   /** Made up by the machine itself, as phones do: it has no maker to name. */
   private_mac: boolean;
-  /** The redundancy protocol a shared, virtual MAC belongs to. */
+  /** The redundancy protocol a shared, virtual MAC belongs to, or `cluster` for the MAC of a group. */
   shared_by: string | null;
   name: string | null;
   /** The inventory, or an address record somebody wrote. */
@@ -866,7 +866,7 @@ export interface SyncResult {
   addresses_withdrawn: number;
   /** Distinct VLANs seen. A sync writes no VLAN records. */
   vlans_updated: number;
-  /** Addresses left out on purpose: link-local, loopback, unspecified. */
+  /** Addresses left out on purpose: link-local, loopback, unspecified, and those of groups. */
   skipped_addresses: number;
   devices: DeviceCoverage[];
   conflicts: Conflict[];

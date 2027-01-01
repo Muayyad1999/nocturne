@@ -64,7 +64,8 @@ pub struct SyncResult {
     pub addresses_withdrawn: u32,
     /// Distinct VLANs seen. A sync writes no VLAN records.
     pub vlans_updated: u32,
-    /// Addresses left out on purpose: link-local, loopback, unspecified.
+    /// Addresses left out on purpose: link-local, loopback, unspecified, and
+    /// those of groups.
     pub skipped_addresses: u32,
     pub devices: Vec<DeviceCoverage>,
     pub conflicts: Vec<Conflict>,

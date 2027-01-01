@@ -356,7 +356,8 @@ pub struct Holder {
     /// A locally administered MAC, as phones and virtual machines make up:
     /// it has no maker to name.
     pub private_mac: bool,
-    /// The redundancy protocol a shared, virtual MAC belongs to.
+    /// The redundancy protocol a shared, virtual MAC belongs to, or `cluster`
+    /// for the MAC of a group of machines.
     pub shared_by: Option<String>,
     pub name: Option<String>,
     pub name_from: Option<NameFrom>,
