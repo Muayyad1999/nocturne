@@ -1,0 +1,192 @@
+name: Try
+
+# The tests somebody at work asks for, on as few machines as they need: twenty
+# jobs run at once for the whole account. This file stands in for try.yml on a
+# branch that only a tool writes (try/<track>); it is never on main.
+run-name: try ${{ inputs.label || github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      crates:
+        description: Crates to format and lint, separated by spaces
+        type: string
+        default: ""
+      groups:
+        description: Crates to test on Windows, a JSON list, one machine an entry
+        type: string
+        default: "[]"
+      ui:
+        description: Typecheck, unit tests and build of the interface
+        type: boolean
+        default: false
+      desktop:
+        description: Lint and tests of the desktop shell, on Windows
+        type: boolean
+        default: false
+      specs:
+        description: Browser tests, names from ui/tests without .spec.ts, or "all"
+        type: string
+        default: ""
+      shards:
+        description: A JSON list of the parts of the browser tests
+        type: string
+        default: "[]"
+      label:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+# The names of the jobs are part of the names of the build caches that ci.yml
+# writes on main: lint, e2e, desktop.
+jobs:
+  lint:
+    name: ${{ inputs.crates == '' && 'Interface' || inputs.ui && 'Format, lint, interface' || 'Format, lint' }}
+    continue-on-error: true
+    if: inputs.crates != '' || inputs.ui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+        if: inputs.crates != ''
+      - uses: Swatinem/rust-cache@v2
+        if: inputs.crates != ''
+        with:
+          save-if: false
+      - name: Format and lint
+        if: inputs.crates != ''
+        env:
+          WANTED: ${{ inputs.crates }}
+        run: |
+          packages=()
+          for crate in $WANTED; do packages+=(-p "$crate"); done
+          failed=0
+          cargo fmt "${packages[@]}" -- --check || failed=1
+          cargo clippy "${packages[@]}" --all-targets -- -D warnings || failed=1
+          exit $failed
+      - run: ./scripts/check-case-collisions.sh
+        if: ${{ inputs.ui && !cancelled() }}
+      - uses: pnpm/action-setup@v4
+        if: ${{ inputs.ui && !cancelled() }}
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v4
+        if: ${{ inputs.ui && !cancelled() }}
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm --dir ui install --frozen-lockfile
+        if: ${{ inputs.ui && !cancelled() }}
+      - run: pnpm --dir ui test
+        if: ${{ inputs.ui && !cancelled() }}
+      - run: pnpm --dir ui build
+        if: ${{ inputs.ui && !cancelled() }}
+
+  rust:
+    name: ${{ matrix.crates }} (windows-latest)
+    continue-on-error: true
+    if: inputs.groups != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        crates: ${{ fromJSON(inputs.groups) }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests-rest
+          save-if: false
+      - name: Test
+        shell: bash
+        env:
+          WANTED: ${{ matrix.crates }}
+        run: |
+          packages=()
+          for crate in $WANTED; do packages+=(-p "$crate"); done
+          cargo test "${packages[@]}" --no-fail-fast
+
+  desktop:
+    name: Desktop shell (windows-latest)
+    continue-on-error: true
+    if: inputs.desktop
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: cargo clippy -p nocturne-desktop --all-targets -- -D warnings
+      - run: cargo test -p nocturne-desktop
+        if: ${{ !cancelled() }}
+      - run: cargo clippy -p nocturne-desktop --features isp --all-targets -- -D warnings
+        if: ${{ !cancelled() }}
+
+  e2e:
+    name: Browser tests ${{ matrix.shard }}
+    continue-on-error: true
+    if: inputs.shards != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm --dir ui install --frozen-lockfile
+      - run: pnpm --dir ui exec playwright install --with-deps chromium
+      - run: pnpm --dir ui build
+      - name: Build the server
+        env:
+          SPECS: ${{ inputs.specs }}
+        run: |
+          # Without this the tests that start it with `cargo run` compile all of
+          # it a second time, in a folder of their own.
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+          case " $SPECS " in
+            *" all "*|*" isp "*|*" assistant "*)
+              cargo build -p nocturne-server --features isp
+              cp target/debug/nocturne-server target/debug/nocturne-server-isp ;;
+          esac
+          cargo build -p nocturne-server
+          # A checkout whose tests know a name for each edition gets both, and
+          # no test waits for a build.
+          if grep -q NOCTURNE_ISP_SERVER_BIN ui/tests/support/backend.ts; then
+            echo "NOCTURNE_SERVER_BIN=$GITHUB_WORKSPACE/target/debug/nocturne-server" >> "$GITHUB_ENV"
+            [ ! -e target/debug/nocturne-server-isp ] || echo "NOCTURNE_ISP_SERVER_BIN=$GITHUB_WORKSPACE/target/debug/nocturne-server-isp" >> "$GITHUB_ENV"
+          fi
+      - name: Browser tests
+        env:
+          SPECS: ${{ inputs.specs }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          files=()
+          if [ "$SPECS" != all ]; then
+            for spec in $SPECS; do files+=("tests/${spec%.spec.ts}.spec.ts"); done
+          fi
+          pnpm --dir ui exec playwright test "${files[@]}" --project=e2e --trace off --shard="$SHARD"
