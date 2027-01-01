@@ -558,14 +558,7 @@ pub async fn usage(
     let mut tables: BTreeMap<String, Option<Vec<InterfaceRow>>> = BTreeMap::new();
     let mut device_states: BTreeMap<String, Coverage> = BTreeMap::new();
     for customer in customers {
-        let subscriptions = db::subscriptions(
-            store,
-            &db::SubscriptionQuery {
-                customer_id: Some(customer.id.clone()),
-                state: Some("active".to_string()),
-                ..db::SubscriptionQuery::default()
-            },
-        )?;
+        let subscriptions = db::sold(store, Some(&customer.id))?;
         let sold_mbit = if subscriptions.is_empty() {
             None
         } else {

@@ -613,6 +613,13 @@ test reads the schema back to keep it that way. TypeScript:
     billed again from the 1st. An end named before an amendment stands for
     the new terms too.
 
+    **New terms for a day still to come count from that day.** Until then the
+    old terms and the new ones are both listed as active, and it is one plan:
+    `isp.usage`, `isp.capacity`, `isp.margin` and the number of plans in
+    `isp.summary` and `isp.customer.get` are made from the old terms alone. A
+    plan that is sold and has yet to begin replaces nothing, and counts from
+    the day it is sold, as a tower's capacity has to.
+
     **`undo: true` takes an end back**, and the plan goes on as if none had
     been named. It is refused (`conflict`) when the plan has no end, when
     other terms have taken its place already — two plans would then charge

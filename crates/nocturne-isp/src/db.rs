@@ -33,6 +33,8 @@
 
 use nocturne_app::store::Store;
 use nocturne_app::{AppError, AppResult, util};
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Deserialize;
 use serde_json::json;
@@ -694,6 +696,55 @@ pub fn subscriptions(db: &impl Sql, query: &SubscriptionQuery) -> AppResult<Vec<
     })
 }
 
+/// The terms agreed for a day still to come, in place of terms that are in
+/// force until then. Both are active, and are listed as such; but it is one
+/// plan, and a sum of what is sold that took both would count its megabits
+/// and its price twice from the day the change was agreed to the day it
+/// begins.
+///
+/// The whole chain is followed, because what stands between the two may be
+/// terms that were taken back. A plan that is sold and has yet to begin
+/// replaces nothing, and is not among these.
+fn amendments_to_come(db: &impl Sql, now: i64) -> AppResult<HashSet<String>> {
+    let active = still_active("s");
+    db.with(|conn| {
+        // UNION and not UNION ALL: terms that point at each other end the
+        // walk instead of keeping it going.
+        let mut statement = conn.prepare(&format!(
+            "WITH RECURSIVE before(id, amends) AS (
+                 SELECT s.id, json_extract(s.body, '$.amends')
+                 FROM isp_subscription s WHERE s.started_at > ?
+                 UNION
+                 SELECT b.id, json_extract(s.body, '$.amends')
+                 FROM before b JOIN isp_subscription s ON s.id = b.amends
+             )
+             SELECT DISTINCT b.id
+             FROM before b JOIN isp_subscription s ON s.id = b.amends
+             WHERE b.id <> s.id AND {active}"
+        ))?;
+        statement
+            .query_map(params![now, now], |row| row.get(0))?
+            .collect()
+    })
+}
+
+/// The plans that are sold now, each once: what `subscriptions` lists as
+/// active, without the terms that have yet to take the place of others
+/// ([`amendments_to_come`]). Every figure of what is sold is made from these.
+pub fn sold(db: &impl Sql, customer_id: Option<&str>) -> AppResult<Vec<Subscription>> {
+    let to_come = amendments_to_come(db, util::now_ms())?;
+    let mut rows = subscriptions(
+        db,
+        &SubscriptionQuery {
+            customer_id: customer_id.map(str::to_string),
+            state: Some("active".to_string()),
+            ..SubscriptionQuery::default()
+        },
+    )?;
+    rows.retain(|row| !to_come.contains(&row.id));
+    Ok(rows)
+}
+
 /// How many subscriptions a customer has ever agreed to, running or ended.
 pub fn count_subscriptions(db: &impl Sql, customer_id: &str) -> AppResult<u64> {
     let count: i64 = db.with(|conn| {
@@ -707,7 +758,7 @@ pub fn count_subscriptions(db: &impl Sql, customer_id: &str) -> AppResult<u64> {
 }
 
 /// A subscription together with the customer it belongs to — the one query
-/// that the capacity, margin and usage reports are all built from.
+/// that the capacity and margin reports are built from.
 #[derive(Clone, Debug)]
 pub struct Served {
     pub subscription: Subscription,
@@ -720,7 +771,8 @@ pub struct Served {
     pub interface: String,
 }
 
-/// Every active subscription, optionally only those behind one tower.
+/// Every plan that is sold now, each once ([`sold`]), optionally only those
+/// behind one tower.
 pub fn served(db: &impl Sql, tower: Option<&str>) -> AppResult<Vec<Served>> {
     let now = util::now_ms();
     let mut values: Vec<rusqlite::types::Value> = vec![now.into()];
@@ -731,8 +783,9 @@ pub fn served(db: &impl Sql, tower: Option<&str>) -> AppResult<Vec<Served>> {
         }
         None => "",
     };
+    let to_come = amendments_to_come(db, now)?;
     let active = still_active("s");
-    db.with(|conn| {
+    let mut rows: Vec<Served> = db.with(|conn| {
         let mut statement = conn.prepare(&format!(
             "SELECT s.body, c.id, c.name, c.state, c.currency, c.tower, c.device_id, c.interface
              FROM isp_subscription s JOIN isp_customer c ON c.id = s.customer_id
@@ -760,7 +813,9 @@ pub fn served(db: &impl Sql, tower: Option<&str>) -> AppResult<Vec<Served>> {
             })
         })?;
         rows.collect()
-    })
+    })?;
+    rows.retain(|row| !to_come.contains(&row.subscription.id));
+    Ok(rows)
 }
 
 // ------------------------------------------------------------------ invoices
