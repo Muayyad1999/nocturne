@@ -1,0 +1,23 @@
+[
+ {
+  "name": "the signal-to-noise is the difference of two rounded figures",
+  "file": "crates/nocturne-netsim/src/device/ios/show/radio.rs",
+  "old": "whole_db(signal - noise),",
+  "new": "whole_db(signal) - whole_db(noise),",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a busy share is cut down to whole percents",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "Ok((value * f64::from(WHOLE)).round() as u32)",
+  "new": "Ok((value * 100.0) as u32 * 100)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a wrong air in a lab file is left out without a word",
+  "file": "crates/nocturne-netsim/src/lab.rs",
+  "old": "lab.world.set_rf_sources(spec.rf.clone())?;",
+  "new": "let _ = lab.world.set_rf_sources(spec.rf.clone());",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ }
+]
