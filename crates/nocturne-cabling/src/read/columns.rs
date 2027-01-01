@@ -628,8 +628,7 @@ impl Columns {
             let profile = &self.all[index].profile;
             let counts = profile.mostly(profile.usual_ports, 80) && !profile.is_unique()
                 || profile.mostly(profile.sockets, 50);
-            let behind_uplink =
-                index > 0 && Some(index - 1) != name && hangs(&guesses[index - 1]);
+            let behind_uplink = index > 0 && Some(index - 1) != name && hangs(&guesses[index - 1]);
             let plain = match guess {
                 Guess::Is(Plain::Login) if !has_secret => Plain::Leave,
                 // *User* beside a password is who logs in.

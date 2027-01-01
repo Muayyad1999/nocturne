@@ -397,7 +397,12 @@ impl Shelf {
     /// It is written. It stays for its hour: what was left of it can still be
     /// taken along, or answered.
     pub(crate) fn written(&self, who: &Who, id: &str, step: i64) {
-        if let Some(kept) = self.lists.lock().get_mut(id).filter(|kept| kept.of == who.id) {
+        if let Some(kept) = self
+            .lists
+            .lock()
+            .get_mut(id)
+            .filter(|kept| kept.of == who.id)
+        {
             kept.step = Some(step);
         }
     }
@@ -454,6 +459,31 @@ mod tests {
             id: id.into(),
             name: id.to_uppercase(),
         }
+    }
+
+    #[test]
+    fn a_list_with_a_forgotten_text_is_gone_and_only_its_owner_hears_why() {
+        let shelf = Shelf::default();
+        let (ana, ben) = (who("ana"), who("ben"));
+        let with = |quote: &str| Sheet {
+            rows: BTreeMap::from([(
+                1,
+                SheetRow {
+                    quote: Some(quote.into()),
+                    ..SheetRow::default()
+                },
+            )]),
+            ..Sheet::default()
+        };
+        let (gone_one, _) = shelf.keep(&ana, with("PC of Eve;Building B"));
+        let (stays, _) = shelf.keep(&ben, with("SW-1;Building B"));
+        assert_eq!(shelf.forget(|text| text.contains("Eve")), 1);
+        assert_eq!(shelf.forget(|text| text.contains("Eve")), 0);
+        let why = |of: &Who| shelf.get(of, &gone_one).unwrap_err().message;
+        assert!(why(&ana).contains("Paste it again"), "{}", why(&ana));
+        assert_eq!(why(&ben), gone().message);
+        assert!(shelf.get(&ben, &stays).is_ok());
+        assert!(shelf.replace(&ana, &gone_one, with("SW-2")).is_err());
     }
 
     #[test]

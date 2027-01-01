@@ -2,6 +2,7 @@
 //! follows, or something to be written.
 
 use crate::ident::{Names, RefKind, fold};
+use crate::model::PlaceKind;
 use crate::rules::looks_like_a_secret;
 
 use super::cell::{Mac, Says, macs, says};
@@ -263,6 +264,38 @@ impl Layout {
         (!says_where && (is_known || says_which)).then(|| Section::of(line.n, text))
     }
 
+    /// The first lines of a list that says behind each name in which building
+    /// it is: what it is about, and neither a switch called *Switches* nor a
+    /// place all those buildings are in. A site there is stays one.
+    pub fn are_titles(&mut self, grid: &Grid, names: &dyn Names, count: usize) {
+        let is_a_site = |text: &str| {
+            let text = fold(text.trim_end_matches(':'));
+            text.keys().flat_map(|key| names.called(key)).any(|known| {
+                let row = names.row(&known.of);
+                row.and_then(|row| row.place().map(|place| place.kind)) == Some(PlaceKind::Site)
+            })
+        };
+        for (at, line) in grid.lines.iter().enumerate().take(count) {
+            let mut filled = line.filled();
+            let (Some((_, text)), None) = (filled.next(), filled.next()) else {
+                continue;
+            };
+            let is_settled = |(row, skip): &(usize, Skip)| {
+                *row == at && matches!(skip, Skip::Title | Skip::Headings)
+            };
+            if is_a_site(text) || self.skipped.iter().any(is_settled) {
+                continue;
+            }
+            self.rows.retain(|(row, _)| *row != at);
+            self.skipped.retain(|(row, _)| *row != at);
+            self.skipped.push((at, Skip::Title));
+            self.titles.push(joined(line));
+            for (_, section) in &mut self.rows {
+                section.take_if(|section| self.sections[*section].n == line.n);
+            }
+        }
+    }
+
     /// A building that stands where buildings stand, with no row below it, is
     /// no heading: somebody forgot the rest of that row.
     fn rows_after_all(&mut self, grid: &Grid) {
@@ -369,7 +402,8 @@ fn is_total(line: &Line) -> bool {
     };
     // `SUM-1` and `Total2` are names: nobody writes a total without a gap.
     let is_called_so = first.split_whitespace().next().is_some_and(|word| {
-        word.trim_end_matches([':', '=']).contains(|ch: char| ch.is_numeric())
+        word.trim_end_matches([':', '='])
+            .contains(|ch: char| ch.is_numeric())
             && !word.contains([':', '='])
     });
     starts
