@@ -1,0 +1,44 @@
+[
+ {
+  "name": "a screen that waited for a click says a repeat as news",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "items.push(slotItem(alert, channel, slot, !heard[id]?.rang, true));",
+  "new": "items.push(slotItem(alert, channel, slot, true, true));",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "a count pings after the mute",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "      if (silent) more = { ...more, loud: false };\n",
+  "new": "      void silent;\n",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "a count comes after notifications were switched off",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "    settings(prefs, silent) {\n      asked = prefs;",
+  "new": "    settings(prefs, silent) {\n      void prefs;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "a count comes from a screen that is gone",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "    dispose: () => clearTimeout(gap),",
+  "new": "    dispose: () => {},",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "the notifier is not told of a mute",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "      apis.notifier?.settings(next, screenSilent() !== null);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "the notifier is not closed with the runtime",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "      apis.notifier?.dispose();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ }
+]
