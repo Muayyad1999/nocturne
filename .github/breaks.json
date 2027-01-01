@@ -1,0 +1,16 @@
+[
+ {
+  "name": "a year of readings answers for holders that are gone",
+  "file": "crates/nocturne-ipam/src/history.rs",
+  "old": "everybody: forgotten.is_some_and(|floor| at < floor)",
+  "new": "everybody: false",
+  "test": "cargo test -p nocturne-ipam --test holders before_anybody_is_kept"
+ },
+ {
+  "name": "asked for none, one is held back",
+  "file": "crates/nocturne-ipam/src/addresses.rs",
+  "old": "    let count = wish.count;\n    if count == 0 {",
+  "new": "    let count = wish.count.max(1);\n    if count == 0 {",
+  "test": "cargo test -p nocturne-ipam --test taken several_addresses_are_held_back"
+ }
+]
