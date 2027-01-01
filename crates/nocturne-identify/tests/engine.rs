@@ -254,6 +254,13 @@ fn unknown_not_told_and_not_asked_are_three_answers() {
     assert_eq!(not_asked.next.unwrap().what, Do::Ask);
     assert_eq!(login.next.unwrap().what, Do::SignIn);
     assert_eq!(nothing.next.unwrap().what, Do::SayWhatItIs);
+
+    // Asking costs nobody anything; a login has to be looked for.
+    let both = identify(&[
+        Observation::nothing("onvif.model", State::NeedsLogin, NOW, "192.0.2.31:80"),
+        Observation::nothing("snmp.sys_descr", State::NotAsked, NOW, "192.0.2.31:161"),
+    ]);
+    assert_eq!(both.next.unwrap().what, Do::Ask);
 }
 
 #[test]
@@ -542,6 +549,10 @@ fn routeros_is_what_its_board_is() {
     let any = identify(&greets);
     assert!(any.kind.value.is_none(), "{:?}", any.kind);
     assert_eq!(answer(&any.brand).0, Some("mikrotik"));
+    // A page is a trace of the brand, and too little to say who built it.
+    let page = identify(&greets[2..]);
+    assert_eq!(answer(&page.brand).0, Some("mikrotik"));
+    assert_eq!(page.builder.word, Word::Unknown, "{:?}", page.builder);
     for (board, kind) in [
         ("RBSXTsq5nD", "radio_bridge"),
         ("CRS326-24G-2S+", "switch"),
@@ -702,6 +713,12 @@ fn a_controller_is_left_alone_and_the_next_step_says_so() {
         "{text}"
     );
     assert!(!identify(&[seen("ports.any", serde_json::json!([80]))]).careful);
+    // Until somebody who knows it says what it is.
+    let ports = seen("ports.any", serde_json::json!([502]));
+    for (kind, careful) in [("printer", false), ("industrial_controller", true)] {
+        let said = identify(&[ports.clone(), seen("person.kind", kind)]);
+        assert_eq!(said.careful, careful, "{kind}");
+    }
 }
 
 /// Every sentence a person reads is one: it names who says it, and it carries
@@ -759,6 +776,14 @@ fn a_name_is_proposed_and_never_invented() {
     )];
     assert_eq!(name(&open, mac).as_deref(), Some("Dahua device …0A01"));
     assert_eq!(name(&[], mac).as_deref(), Some("Device …0A01"));
+    // Two habits make a server possible, and a name would say it is one.
+    let habits = [
+        seen("port.behind", "virtual"),
+        seen("ports.tcp", serde_json::json!([445])),
+    ];
+    let kind = identify(&habits).kind;
+    assert_eq!(answer(&kind), (Some("server"), Word::Possible));
+    assert_eq!(name(&habits, mac).as_deref(), Some("Device …0A01"));
 }
 
 /// The collection Recog has one word where a maker uses one firmware for

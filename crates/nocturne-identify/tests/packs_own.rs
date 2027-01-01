@@ -70,6 +70,13 @@ fn one_wrong_example_refuses_the_pack_and_the_old_one_stays() {
     assert_eq!(shelf.used().version(), good.version());
     let title = [seen("http.title", "Gatewell GW-20")];
     assert_eq!(shelf.used().identify(&title, NOW).model.word, Word::Sure);
+    // Nor does the refused one wait behind it and spoil the next.
+    let next = Own {
+        name: "next.yaml".to_owned(),
+        ..own("off: [hikvision_web_server]")
+    };
+    shelf.put(next).unwrap_or_else(|no| panic!("{no}"));
+    shelf.remove("next.yaml").unwrap();
     // And when it is taken out, the bundled ones are left.
     shelf.remove("ours.yaml").unwrap();
     assert_eq!(shelf.used().version(), Packs::built_in().version());
