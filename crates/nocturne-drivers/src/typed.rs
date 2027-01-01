@@ -929,10 +929,7 @@ mod tests {
         // and the commands after it would be text.
         for (banner, what) in [
             ("banner motd #a\nb#\nreload\n#", "run the lines after it"),
-            (
-                "banner motd ^C\n ^_^ \nreload\n^C",
-                "run the lines after it",
-            ),
+            ("banner motd ^C\n ^_^ \nreload\n^C", "without its `C`"),
             ("banner motd #a#\nreload", "run the lines after it"),
             ("banner motd ^C\na^", "may or may not end it"),
             ("banner motd #a", "for a part of the text"),
