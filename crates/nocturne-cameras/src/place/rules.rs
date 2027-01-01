@@ -147,19 +147,21 @@ impl Boxes {
     }
 }
 
-/// Everything known about the place of every camera.
-pub fn places(world: &World, tables: &Tables) -> Places {
+/// Everything known about the place of every camera. `asking`: the tables are
+/// being read at this moment, and these are those from before.
+pub fn places(world: &World, tables: &Tables, asking: bool) -> Places {
     let looked = Looked::at(world, tables);
     let boxes = Boxes::build(world, tables, &looked);
     let mut readings: HashMap<Network, Reading> = HashMap::new();
     for row in world.cameras() {
         readings
             .entry(row.device.network())
-            .or_insert_with_key(|network| reading(world, tables, Some(network)));
+            .or_insert_with_key(|network| reading(world, tables, asking, Some(network)));
     }
     let rules = Rules {
         world,
         tables,
+        asking,
         readings,
         boxes: &boxes,
         looked: &looked,
@@ -170,13 +172,14 @@ pub fn places(world: &World, tables: &Tables) -> Places {
             .cameras()
             .map(|row| (row.device.id.clone(), rules.place(&row.device, 0)))
             .collect(),
-        reading: reading(world, tables, None),
+        reading: reading(world, tables, asking, None),
     }
 }
 
 struct Rules<'a> {
     world: &'a World,
     tables: &'a Tables,
+    asking: bool,
     /// What was looked at, for each lab and for the real network.
     readings: HashMap<Network, Reading>,
     boxes: &'a Boxes,
@@ -186,7 +189,7 @@ struct Rules<'a> {
 
 /// How much was looked at: everywhere, or on one side only. A lab's switches
 /// say nothing about the real network.
-fn reading(world: &World, tables: &Tables, side: Option<&Network>) -> Reading {
+fn reading(world: &World, tables: &Tables, asking: bool, side: Option<&Network>) -> Reading {
     let switches: Vec<&Switch> = tables
         .switches
         .iter()
@@ -194,7 +197,7 @@ fn reading(world: &World, tables: &Tables, side: Option<&Network>) -> Reading {
         .collect();
     let mut reading = Reading {
         of: switches.len(),
-        asking: tables.asking,
+        asking,
         missing: tables.missing.clone(),
         ..Reading::default()
     };
@@ -870,7 +873,7 @@ impl Rules<'_> {
             ));
             return said;
         }
-        if self.tables.asking {
+        if self.asking {
             return Said::new(Word::Asking);
         }
         if !device.site.is_empty() && matches!(nearest, Nearest::Nothing) {

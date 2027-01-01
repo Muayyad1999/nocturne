@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test --release -p nocturne-suite --test cameras measure_me -- --nocapture", "cargo test -p nocturne-app -p nocturne-topology -p nocturne-cameras"], "tests": [], "keep": []}
