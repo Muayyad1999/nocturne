@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-isp --test plans", "cargo test -p nocturne-isp --test histories -- --nocapture"], "tests": ["-p nocturne-isp --test histories"], "keep": []}

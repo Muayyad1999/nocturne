@@ -588,6 +588,11 @@ async fn a_change_that_has_not_begun_is_taken_back_and_the_old_terms_go_on() {
         .ok("isp.subscription.end", json!({"id": plan, "undo": true}))
         .await;
     assert_eq!(back["taken_back"][0]["id"], pending);
+    // The row of the change says why it never came: the plan did not end.
+    assert_eq!(
+        back["taken_back"][0]["end_reason"],
+        json!("the plan went on as it was before these terms began")
+    );
     assert_eq!(
         plans(&isp, &customer).await,
         [ended(&in_days(8), None), active(&first, None)]
@@ -933,6 +938,60 @@ async fn cancelling_an_account_ends_its_plans_on_the_day_they_left() {
     isp.ok("isp.customer.state", state("suspended")).await;
     let back = isp.ok("isp.customer.state", state("active")).await;
     assert!(!reminded(&back), "their plan runs: {back:#}");
+}
+
+/// The plan had been amended before anybody heard that the customer was gone:
+/// its old terms had a last day by then, and it was later than the real one.
+#[tokio::test]
+async fn an_account_closed_from_before_an_amendment_ends_the_old_terms_too() {
+    let isp = Isp::start(false, &[]).await;
+    let customer = isp.customer("Long Gone", "IQD", json!({})).await;
+    let tariff = isp
+        .tariff("Home 50", 50, "flat", 31_000, "IQD", "monthly")
+        .await;
+    let plan = sold(&isp, &customer, &tariff, "2025-12-01").await;
+    isp.ok(
+        "isp.subscription.amend",
+        json!({"id": plan, "mbit": 100, "first_day": "2025-12-11"}),
+    )
+    .await;
+    // Another plan that somebody ended themselves keeps the day it was given.
+    let other = sold(&isp, &customer, &tariff, "2025-12-01").await;
+    isp.ok(
+        "isp.subscription.end",
+        json!({"id": other, "last_day": "2025-12-20"}),
+    )
+    .await;
+    let closed = isp
+        .ok(
+            "isp.customer.state",
+            json!({"id": customer, "state": "cancelled", "last_day": "2025-12-05"}),
+        )
+        .await;
+    let ended_plans = list(&closed["ended"]);
+    assert_eq!(ended_plans.len(), 1, "one plan, once: {closed:#}");
+    assert_eq!(ended_plans[0]["last_day"], json!("2025-12-05"));
+    let mut rows = plans(&isp, &customer).await;
+    rows.sort();
+    assert_eq!(
+        rows,
+        [
+            ended("2025-12-01", Some("2025-12-05")),
+            ended("2025-12-01", Some("2025-12-20")),
+            ended("2025-12-11", None),
+        ]
+    );
+    let bill = isp
+        .ok(
+            "isp.invoice.draft",
+            json!({"customer_id": customer, "month": "2025-12"}),
+        )
+        .await;
+    assert_eq!(
+        bill["invoice"]["total"]["minor"],
+        json!(25_000),
+        "five days of the one and twenty of the other: {bill:#}"
+    );
 }
 
 /// The offset a plan was agreed under goes with it: a business that corrects
