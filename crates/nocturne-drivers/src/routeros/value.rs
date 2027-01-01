@@ -326,7 +326,7 @@ pub fn same_form(menu: &Menu, property: &str, value: &Value) -> Value {
         if known.rates.contains(property) {
             return rate(part);
         }
-        network(part, cut)
+        network(&whole(menu, property, part), cut)
     };
     let mut parts: Vec<String> = text.split(',').map(one).collect();
     if menu.is_set(property) {
@@ -384,17 +384,23 @@ pub fn condition(menu: &Menu, property: &str, value: &Value) -> Option<String> {
             return None;
         }
     }
-    if menu
-        .find_as
-        .get(property)
-        .is_some_and(|how| how == "prefix")
-        && !text.contains('/')
-    {
-        let length = if text.contains(':') { 128 } else { 32 };
-        return Some(format!(
-            "{property}={}",
-            string(&format!("{text}/{length}"))
-        ));
+    Some(format!(
+        "{property}={}",
+        string(&whole(menu, property, text))
+    ))
+}
+
+/// An address with its prefix length, where the router leaves the usual one out
+/// when it prints and wants it when it looks: a `/32` of version 4, and the
+/// `/64` of an address of version 6.
+fn whole(menu: &Menu, property: &str, text: &str) -> String {
+    let usual = match menu.find_as.get(property).map(String::as_str) {
+        Some("prefix") => 32,
+        Some("prefix64") => 64,
+        _ => return text.to_string(),
+    };
+    if text.contains('/') || text.parse::<std::net::IpAddr>().is_err() {
+        return text.to_string();
     }
-    Some(format!("{property}={}", string(text)))
+    format!("{text}/{usual}")
 }

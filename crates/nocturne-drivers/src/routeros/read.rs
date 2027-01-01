@@ -226,6 +226,8 @@ fn closed(text: &str) -> bool {
     !quoted && open.is_empty()
 }
 
+const OPEN: &str = "a quotation mark or a bracket in it is not closed";
+
 /// Read a configuration, or the lines of a change.
 pub fn read(text: &str) -> Vec<Line> {
     let mut lines = Vec::new();
@@ -261,14 +263,6 @@ pub fn read(text: &str) -> Vec<Line> {
             ));
             continue;
         }
-        if !closed(&statement) {
-            lines.push(unread(
-                &menu,
-                &statement,
-                "a quotation mark or a bracket in it is not closed",
-            ));
-            continue;
-        }
         let words = words(&statement);
         let mut path = if statement.starts_with('/') {
             Vec::new()
@@ -292,11 +286,14 @@ pub fn read(text: &str) -> Vec<Line> {
             }
             at += 1;
         }
+        let closed = closed(&statement);
         let Some(at) = rest else {
-            if path.iter().all(|word| {
-                word.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-            }) {
+            if closed
+                && path.iter().all(|word| {
+                    word.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+                })
+            {
                 lines.extend(entered.take());
                 menu = path;
                 if !super::menus::known().has(&menu_name(&menu)) {
@@ -306,11 +303,17 @@ pub fn read(text: &str) -> Vec<Line> {
                         "it is no menu that is known here, and nothing stands in it",
                     ));
                 }
-            } else {
+            } else if closed {
                 lines.push(unread(&menu, &statement, "no command is known in it"));
+            } else {
+                lines.push(unread(&menu, &statement, OPEN));
             }
             continue;
         };
+        if !closed {
+            lines.push(unread(&path, &statement, OPEN));
+            continue;
+        }
         if path == menu || path.starts_with(&menu) {
             entered = None;
         }

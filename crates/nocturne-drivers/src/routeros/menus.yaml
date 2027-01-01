@@ -45,10 +45,10 @@ sets: [allow, authentication, authentication-types, auth-algorithms, enc-algorit
 # A list `find` knows only as an array: ("one","two").
 lists: [allow, authentication, dh-group, dhcp-options, enc-algorithm, enc-algorithms, login-by, policy,
   topics, ranges, packet-marks, target, addresses, allowed-address, ntp-server, dns-server, service,
-  networks, output.redistribute]
+  networks, output.redistribute, vlan-ids, tagged, untagged, slaves, interfaces]
 # Lists `find` knows as they are printed.
 printed_lists: [dst-port, src-port, tcp-flags, connection-state, limit, time, dst-limit, connection-limit,
-  vlan-ids, icmp-options, nth, psd, ipsec-policy, tagged, untagged, address-lists, slaves, interfaces]
+  icmp-options, nth, psd, ipsec-policy, address-lists]
 # Names of other things, and what kind of thing each is the name of.
 refs:
   interface: [interface, in-interface, out-interface, in-bridge-port, out-bridge-port, bridge, slaves, tagged,
@@ -85,6 +85,9 @@ refs:
   datapath: [datapath]
   wifi-configuration: [configuration, master-configuration, slave-configurations]
   routing-id: [router-id]
+# Of these only the word is kept: it stays when the thing gets another name or
+# goes, where everything else follows or is left with an internal number.
+by_word: [script]
 # Values that are a time, however they are written (`300s`, `5m`, `00:05:00`).
 times: [ageing-time, arp-interval, bsd-time, burst-time, connection-idle-timeout, dead-interval, down-delay,
   dpd-interval, forward-delay, generic-timeout, group-key-update, hello-interval, hold-time,
@@ -121,7 +124,7 @@ menus:
 - menu: /interface ethernet
   kind: interface
   key: [default-name]
-  filled: [mac-address, orig-mac-address]
+  filled: [mac-address, orig-mac-address, advertise, speed, full-duplex]
   defaults: {arp: enabled, arp-timeout: auto, auto-negotiation: 'yes', cable-settings: default,
     disable-running-check: 'yes', disabled: 'no', loop-protect: default, loop-protect-disable-time: 5m,
     loop-protect-send-interval: 5s, mtu: '1500', rx-flow-control: 'off', tx-flow-control: 'off'}
@@ -171,9 +174,10 @@ menus:
   key: [name]
   unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
   defaults: {clamp-tcp-mss: 'yes', disabled: 'no', dont-fragment: 'no', dscp: inherit,
-    local-address: '0.0.0.0', mtu: auto}
+    local-address: '0.0.0.0', mtu: auto, keepalive: '10s,10', ipsec-secret: ~}
 - menu: /queue interface
   key: [interface]
+  filled: [queue]
 - menu: /caps-man security
   kind: security
   seen_on: '6'
@@ -795,7 +799,8 @@ menus:
   ordered: true
   defaults: {allow-signal-out-of-range: 10s, ap-tx-limit: '0', authentication: 'yes', client-tx-limit: '0',
     disabled: 'no', forwarding: 'yes', interface: any, management-protection-key: '', private-algo: none,
-    private-pre-shared-key: '', signal-range: '-120..120', time: ~, vlan-id: '1', vlan-mode: default}
+    private-pre-shared-key: '', signal-range: '-120..120', time: ~, vlan-id: '1', vlan-mode: default,
+    private-key: ''}
 - menu: /interface wireless align
   seen_on: '6'
   only: true
@@ -1148,7 +1153,7 @@ menus:
 - menu: /ipv6 address
   seen_on: '7'
   key: [address, interface]
-  find_as: {address: prefix}
+  find_as: {address: prefix64}
   defaults: {disabled: 'no', eui-64: 'no', from-pool: '', no-dad: 'no'}
 - menu: /ipv6 dhcp-client
   seen_on: '7'
@@ -1366,7 +1371,7 @@ menus:
   only: true
   defaults: {contact: '', location: '', src-address: '::', trap-community: public,
     trap-generators: temp-exception, trap-target: '', trap-version: '1', vrf: main, engine-id: '',
-    enabled: 'no'}
+    enabled: 'no', engine-id-suffix: ''}
 - menu: /system clock
   only: true
   defaults: {time-zone-autodetect: 'yes', time-zone-name: manual}
@@ -1430,6 +1435,7 @@ menus:
   defaults: {note: '', show-at-cli-login: 'no', show-at-login: 'yes'}
 - menu: /system ntp client
   only: true
+  filled: [servers]
   defaults: {enabled: 'no', mode: unicast, vrf: main, primary-ntp: '0.0.0.0', secondary-ntp: '0.0.0.0',
     server-dns-names: ''}
 - menu: /system ntp server
@@ -1443,6 +1449,7 @@ menus:
   defaults: {auth-key: none, disabled: 'no', iburst: 'yes', max-poll: '10', min-poll: '6'}
 - menu: /system resource irq
   key: [irq]
+  defaults: {cpu: auto}
 - menu: /system resource usb settings
   seen_on: '7'
   only: true
@@ -1501,7 +1508,7 @@ menus:
   defaults: {disabled: 'no', down-script: '', interval: 1m, timeout: 1s, up-script: '', type: simple}
 - menu: /tool romon
   only: true
-  defaults: {enabled: 'no', secrets: ''}
+  defaults: {enabled: 'no', secrets: '', id: '00:00:00:00:00:00'}
 - menu: /tool romon port
   key: [interface]
   fixed:

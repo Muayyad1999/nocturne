@@ -4,7 +4,8 @@
 //! `NOCTURNE_ROUTEROS_LOGIN` is `user:password`. They must be there for nothing
 //! else: what stands on them is thrown away. Without these the test says that
 //! it was skipped. `NOCTURNE_ROUTEROS_PAIRS` is how many pairs each router gets,
-//! `NOCTURNE_ROUTEROS_SEED` where the dice starts.
+//! `NOCTURNE_ROUTEROS_SEED` where the dice starts, and with
+//! `NOCTURNE_ROUTEROS_SHOW` a way that went wrong is printed line by line.
 //!
 //! Each pair is two made-up configurations. The router is taken from one to the
 //! other with what was worked out, through the same session the program uses;
@@ -115,11 +116,6 @@ impl Router {
         for left in &way.left {
             said.push(format!("left: {left}"));
         }
-        if std::env::var("NOCTURNE_ROUTEROS_SHOW").is_ok() {
-            for command in &way.commands {
-                println!("    {command}");
-            }
-        }
         let result = self
             .session
             .configure(&way.commands)
@@ -174,6 +170,9 @@ impl Router {
                 .iter()
                 .map(|line| format!("not predicted: {line}")),
         );
+        if !said.is_empty() && std::env::var("NOCTURNE_ROUTEROS_SHOW").is_ok() {
+            said.extend(way.commands.iter().map(|line| format!("sent: {line}")));
+        }
     }
 
     fn whole(&self, made: &Made) -> String {

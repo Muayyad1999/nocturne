@@ -1449,13 +1449,21 @@ impl Work<'_> {
             Step::Add {
                 item,
                 place: where_to,
-            } => place(self, &where_to).map(|before| Said::Add {
-                properties: item
-                    .properties
-                    .into_iter()
-                    .filter(|(_, value)| *value != Value::Unset)
-                    .collect(),
-                before,
+            } => place(self, &where_to).map(|before| {
+                // `!property` has to be said where a new item has one by itself.
+                let blank = Item::default();
+                let idle = |name: &str, value: &Value| {
+                    *value == Value::Unset
+                        && !matches!(blank.is(menu, name), Untold::Is(own) if own != Value::Unset)
+                };
+                Said::Add {
+                    properties: item
+                        .properties
+                        .into_iter()
+                        .filter(|(name, value)| !idle(name, value))
+                        .collect(),
+                    before,
+                }
             }),
             Step::Set { id, properties } => self
                 .selector(menu, id)

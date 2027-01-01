@@ -10,7 +10,7 @@ use super::read::{self, Condition, Find, Handle, Line, Said};
 use super::value::{self, Value, same_form};
 
 /// One item, or the one set of properties of a menu that has no items.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Item {
     /// How a configuration speaks of an item that is always there; `None` for
     /// one that was added.
@@ -628,6 +628,9 @@ impl Config {
         let Some(kind) = menu.kind.as_deref() else {
             return;
         };
+        if known().by_word.contains(kind) {
+            return;
+        }
         for entry in &mut self.entries {
             let What::Item(item) = &mut entry.what else {
                 continue;
@@ -676,7 +679,7 @@ fn standing(menu: &Menu, handle: &Handle) -> Handle {
     };
     for condition in &find.conditions {
         if let Condition::Is(name, value) = condition {
-            if name == "default-name" {
+            if name == "default-name" || name == "default" {
                 return Handle::Find(Find {
                     conditions: vec![condition.clone()],
                     ..Find::default()
