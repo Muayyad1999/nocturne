@@ -12,7 +12,7 @@ import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
 import { Kbd } from '@/design/Kbd';
 import styles from './PasteSheet.module.css';
-import { pasteConfirmLabel, pasteRisk, pasteSummary, pasteTitle, shownLines } from './paste';
+import { pasteConfirmLabel, pasteRisk, pasteSummary, pasteTitle, shownLines, takesSomethingDown } from './paste';
 import type { PasteQuestion } from './pasteFunnel';
 
 /** Lines shown in full; a paste longer than this is summarised at the end. */
@@ -28,7 +28,8 @@ export interface PasteSheetProps {
 const CLASS_LABEL: Record<TerminalLineClass['class'], string> = {
   read_only: 'reads',
   change: 'changes',
-  dangerous: 'disruptive',
+  disruptive: 'disruptive',
+  dangerous: 'dangerous',
 };
 
 export function PasteSheet({ request, onCancel, onConfirm }: PasteSheetProps) {
@@ -57,7 +58,7 @@ export function PasteSheet({ request, onCancel, onConfirm }: PasteSheetProps) {
           <Button onClick={onCancel}>Cancel</Button>
           <Button
             data-autofocus
-            variant={risk && risk.dangerous > 0 ? 'danger' : 'primary'}
+            variant={takesSomethingDown(risk) ? 'danger' : 'primary'}
             icon={ClipboardPaste}
             onClick={() => onConfirm(request)}
           >

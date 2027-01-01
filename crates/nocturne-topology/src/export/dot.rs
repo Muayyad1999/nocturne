@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use nocturne_drivers::ifname;
 
-use super::{clip, node_ids};
+use super::{clip, labs_apart, node_ids};
 use crate::model::{Confidence, Graph, NodeKind, Status};
 
 /// A DOT double-quoted string. Backslash and quote are the only characters
@@ -80,6 +80,15 @@ pub fn render(graph: &Graph) -> String {
             label,
             shape(node.kind)
         );
+    }
+    for (index, (lab, nodes)) in labs_apart(graph).iter().enumerate() {
+        // Graphviz draws a box around a subgraph whose name says cluster.
+        let _ = writeln!(out, "  subgraph cluster_lab{index} {{");
+        let _ = writeln!(out, "    label={};", quoted(&format!("Lab {lab}")));
+        for node in nodes {
+            let _ = writeln!(out, "    {};", ids[&node.id]);
+        }
+        out.push_str("  }\n");
     }
     for link in &graph.links {
         let (Some(a), Some(b)) = (ids.get(&link.a.node), ids.get(&link.b.node)) else {

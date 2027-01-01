@@ -57,7 +57,9 @@ bytes = "1"
 
 # --- data ------------------------------------------------------------------
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+# `float_roundtrip`: a number read back is the number that was written. Without
+# it one in ten to fifteen comes back as its neighbour (store.rs tests it).
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 serde_yaml_ng = "0.10"
 indexmap = { version = "2", features = ["serde"] }
 chrono = { version = "0.4", features = ["serde"] }

@@ -1553,6 +1553,33 @@ mod tests {
         assert!(store.series_of("dev1").unwrap().is_empty());
     }
 
+    /// serde_json reads numbers the quick way unless it is told otherwise, and
+    /// then some come back as the number next to them. A result stored beside
+    /// what it was worked out from would no longer follow from it: worked out
+    /// again after a restart, it would be another one.
+    #[test]
+    fn a_number_read_back_from_a_document_is_the_same_to_the_last_bit() {
+        let store = Store::in_memory().unwrap();
+        // Levels, rates and shares as they are measured: quotients, not round
+        // numbers.
+        let measured: Vec<f64> = (1..=4000)
+            .map(|n| f64::from(n) * 0.1 / 3.0 - 90.0)
+            .collect();
+        store.put("figures", "a", &measured).unwrap();
+        let typed: Vec<f64> = store.get("figures", "a").unwrap().unwrap();
+        // The other way a document is read: as a value first.
+        let value: serde_json::Value = store.get("figures", "a").unwrap().unwrap();
+        let through_a_value: Vec<f64> = serde_json::from_value(value).unwrap();
+        for back in [typed, through_a_value] {
+            let changed = measured
+                .iter()
+                .zip(&back)
+                .filter(|(before, after)| before.to_bits() != after.to_bits())
+                .count();
+            assert_eq!(changed, 0, "of {} figures", measured.len());
+        }
+    }
+
     #[test]
     fn config_snapshots_deduplicate_and_decompress() {
         let store = Store::in_memory().unwrap();

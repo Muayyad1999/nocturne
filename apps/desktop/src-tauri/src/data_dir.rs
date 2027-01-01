@@ -324,14 +324,19 @@ mod tests {
             None
         );
 
-        // Another one — existing or not.
+        // Another one — existing or not. The whole path is one of this
+        // system's own: on Windows `/srv/other` is a folder of the drive the
+        // launch was made from, and not a whole path.
         assert_eq!(
             asked_for_another(&handed_over("nocturne --data-dir lab"), cwd, &open),
             Some(here.path().join("lab"))
         );
+        let away = tempfile::tempdir().unwrap();
+        let other = away.path().join("other");
+        let line = format!("nocturne --data-dir={}", other.display());
         assert_eq!(
-            asked_for_another(&handed_over("nocturne --data-dir=/srv/other"), cwd, &open),
-            Some(PathBuf::from("/srv/other"))
+            asked_for_another(&handed_over(&line), cwd, &open),
+            Some(other)
         );
         // The same name under another folder is another folder.
         assert_eq!(
