@@ -1,0 +1,16 @@
+[
+ {
+  "name": "another login is not asked for",
+  "file": "crates/nocturne-identify/src/next.rs",
+  "old": "let text = if seen.login.is_some() {",
+  "new": "let text = if seen.login.is_none() {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a refused login reads like a refused question",
+  "file": "crates/nocturne-identify/src/say.rs",
+  "old": "State::Refused if seen.login.is_some() => \"it refused this login\",",
+  "new": "State::Refused if seen.login.is_none() => \"it refused this login\",",
+  "test": "cargo test -p nocturne-identify"
+ }
+]
