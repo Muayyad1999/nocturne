@@ -65,7 +65,7 @@ rules:
      gives: {brand: threecom, kind: router, model: 'HiPer Access Router Card'}, strength: B, from: recog, note: '3COM HiPer Access Router Card',
      match: [{v: '3Com Corporation HiPer Access Router Card Built on Apr 19 2000 at 12:33:01.', model: 'HiPer Access Router Card'}]}
   - {id: recog_sysdescr_37987d30, see: snmp.sys_descr, re: '^3Com (?:11 Mbps|11a/b/g) (?P<g1>Wireless .*)$',
-     gives: {brand: threecom, kind: access_point, model: '${g1}'}, strength: B, from: recog, note: '3COM WAP',
+     gives: {brand: threecom, kind: [access_point, radio_bridge], model: '${g1}'}, strength: B, from: recog, note: '3COM WAP',
      match: [{v: '3Com 11 Mbps Wireless Building to Building Bridge', model: 'Wireless Building to Building Bridge'}, {v: '3Com 11 Mbps Wireless LAN Access Point 2000', model: 'Wireless LAN Access Point 2000'}, {v: '3Com 11 Mbps Wireless LAN Access Point 8000', model: 'Wireless LAN Access Point 8000'}]}
   - {id: recog_sysdescr_bc16091f, see: snmp.sys_descr, re: '^3Com (?P<g1>Wireless.*Firewall Router)$',
      gives: {brand: threecom, kind: router, model: '${g1}'}, strength: B, from: recog, note: '3COM WAP - firewall variant',
@@ -149,7 +149,7 @@ rules:
      gives: {kind: phone, model: '${g1}'}, strength: B, from: recog, note: 'Allworx 9XXX IP Phones',
      match: [{v: 'ALLWORX 9308', model: '9308'}]}
   - {id: recog_sysdescr_c19bd239, see: snmp.sys_descr, re: '^APC - (?P<g1>\d+-port IP KVM) - version: V_(?P<g2>\S+)',
-     gives: {brand: apc, kind: access_point, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'APC KVM over IP',
+     gives: {brand: apc, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'APC KVM over IP',
      match: [{v: 'APC - 16-port IP KVM - version: V_2.0.0-2 (Oct/17/06)', model: '16-port IP KVM', firmware: '2.0.0-2'}]}
   - {id: recog_sysdescr_fbc4d401, see: snmp.sys_descr, re: '^APC Embedded PowerNet SNMP Agent \(.*SW v(?P<g1>[^,]+),.*M[oO][dD]:\s*(?P<g2>[^,]+),',
      gives: {brand: apc, kind: ups, model: '${g2}', firmware: '${g1}'}, strength: B, from: recog, note: 'APC Embedded PowerNet',
@@ -170,10 +170,10 @@ rules:
      gives: {brand: hpe, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'HP Aruba Network Switch',
      match: [{v: 'Aruba JL256A 2930F-48G-PoE+-4SFP+ Switch, revision WC.16.11.0004, ROM WC.16.01.0010', model: WC, firmware: '16.11.0004'}, {v: 'Aruba JL074A 3810M-48G-PoE+-1-slot Switch, revision KB.16.10.0002, ROM KB.16.01.0009', model: KB, firmware: '16.10.0002'}, {v: 'Aruba JL258A 2930F-8G-PoE+-2SFP+ Switch, revision WC.16.02.0014, ROM WC.16.01.0003', model: WC, firmware: '16.02.0014'}]}
   - {id: recog_sysdescr_300c3e02, see: snmp.sys_descr, re: 'ArubaOS \(MODEL: (?P<g1>[^\)]+)\), Version (?P<g2>8\.[^\s]+)',
-     gives: {brand: hpe, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Aruba OS 8',
+     gives: {brand: hpe, kind: [wireless_controller, access_point], model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Aruba OS 8',
      match: [{v: 'ArubaOS (MODEL: ArubaMM-VA), Version 8.12.0.2 SSR (90468)', model: 'ArubaMM-VA', firmware: '8.12.0.2'}]}
   - {id: recog_sysdescr_d1488a1f, see: snmp.sys_descr, re: 'ArubaOS \(MODEL: (?P<g1>[^\)]+)\), Version (?P<g2>10\.[^\s]+)',
-     gives: {brand: hpe, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Aruba OS 10',
+     gives: {brand: hpe, kind: [wireless_controller, access_point], model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Aruba OS 10',
      match: [{v: 'ArubaOS (MODEL: Aruba7005), Version 10.7.0.1 SSR (91033)', model: Aruba7005, firmware: '10.7.0.1'}]}
   - {id: recog_sysdescr_84a20f22, see: snmp.sys_descr, re: '^Aruba\s+(?P<g1>[\w -]+)\s+(?:\D+\.)?(?P<g2>\d[\d\.]+)$',
      gives: {brand: hpe, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Aruba OS CX',
@@ -383,13 +383,13 @@ rules:
      gives: {brand: cisco, kind: voice_gateway, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Cisco VG200 series analog voice gateway',
      match: [{v: 'Cisco VG248 version 1.3(1)', model: VG248, firmware: '1.3(1)'}]}
   - {id: recog_sysdescr_a5b6aa52, see: snmp.sys_descr, re: '^(?P<g1>WLSE(?: \d+)?) Release (?P<g2>\S+) .* \(C\) Copyright .*Cisco Systems Inc.$',
-     gives: {brand: cisco, kind: access_point, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Cisco Wireless LAN Solution Engine',
+     gives: {brand: cisco, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Cisco Wireless LAN Solution Engine',
      match: [{v: 'WLSE Release 2.5FCS Wed Oct 22 21:31:11 UTC 2003 (C) Copyright 2003 by Cisco Systems Inc.', model: WLSE, firmware: '2.5FCS'}, {v: 'WLSE 1030 Release 2.13FCS Wed Feb 22 02:00:55 UTC 2006 (C) Copyright 2006 by Cisco Systems Inc.', model: 'WLSE 1030', firmware: '2.13FCS'}, {v: 'WLSE 1133 Release 2.15.4 Mon Dec 6 15:19:46 UTC 2010 (C) Copyright 2010 by Cisco Systems Inc.', model: 'WLSE 1133', firmware: '2.15.4'}]}
   - {id: recog_sysdescr_69c0b221, see: snmp.sys_descr, re: '^Cisco (?:NX-OS|SAN-OS)\(tm\) (?:[^,]+), Software \([^\)]+\), Version (?:[^\,]+), .* Cisco Systems',
      gives: {brand: cisco, kind: switch}, strength: C, from: recog, note: 'Cisco NX-OS/SAN-OS',
      match: ['Cisco NX-OS(tm) cgr1000, Software (cgr1000-uk9), Version 5.2(1)CG2(1), Interim version 5.2(1)CG2(0.167, RELEASE SOFTWARE Copyright (c) 2002-2011 by Cisco Systems, Inc. Compiled 1/1/2012 1:00:00', 'Cisco NX-OS(tm) m9100, Software (m9100-s2ek9-mz), Version 5.0(4), RELEASE SOFTWARE Copyright (c) 2002-2010 by Cisco Systems, Inc. Compiled 7/26/2010 15:00:00', 'Cisco NX-OS(tm) ucs, Software (ucs-6100-k9-system), Version 5.0(3)N2(2.1s), RELEASE SOFTWARE Copyright (c) 2002-2011 by Cisco Systems, Inc. Compiled 11/1/2011 13:00:00']}
   - {id: recog_sysdescr_a3a301ab, see: snmp.sys_descr, re: '^Cisco Controller$',
-     gives: {brand: cisco, kind: access_point}, strength: C, from: recog, note: 'Cisco Controller',
+     gives: {brand: cisco, kind: wireless_controller}, strength: C, from: recog, note: 'Cisco Controller',
      match: ['Cisco Controller']}
   - {id: recog_sysdescr_d0680105, see: snmp.sys_descr, re: '^Meraki (?P<g1>MX[A-Z0-9]{2,10})',
      gives: {brand: cisco, kind: firewall, model: '${g1}'}, strength: B, from: recog, note: 'Meraki MX Cloud-Managed Security and SD-WAN',
@@ -512,7 +512,7 @@ rules:
      gives: {brand: epson, kind: printer, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Epson Printer - ess variant',
      match: [{v: 'Epson AL-CX17NF; ESS 01.00.07', model: 'AL-CX17NF', firmware: '01.00.07'}, {v: 'Epson AL-CX17NF; ESS 01.00.08', model: 'AL-CX17NF', firmware: '01.00.08'}, {v: 'Epson AL-CX17NF; ESS 01.00.13', model: 'AL-CX17NF', firmware: '01.00.13'}]}
   - {id: recog_sysdescr_2a20665a, see: snmp.sys_descr, re: '^Epson Network Projector$',
-     gives: {brand: epson, kind: printer}, strength: C, from: recog, note: 'Epson Network Projector',
+     gives: {brand: epson, kind: projector}, strength: C, from: recog, note: 'Epson Network Projector',
      match: ['Epson Network Projector']}
   - {id: recog_sysdescr_955e362e, see: snmp.sys_descr, re: 'Extreme(?:X[0O]S|Ware X[0O]S) (?:\S+ )?version (?:\S+) \S+ by \S+ on',
      gives: {brand: extreme, kind: switch}, strength: C, from: recog, note: 'Extreme Networks Switches',
@@ -662,7 +662,7 @@ rules:
      gives: {brand: hp, kind: switch, model: '${g1}'}, strength: B, from: recog, note: 'HP StorageWorks FC Switch',
      match: [{v: 'HP StorageWorks 8/20q Fibre Channel Switch', model: '8/20q'}]}
   - {id: recog_sysdescr_2b4e0272, see: snmp.sys_descr, re: '^HP StorageWorks VLS$',
-     gives: {brand: hp, kind: switch}, strength: C, from: recog, note: 'HP StorageWorks Virtual Library',
+     gives: {brand: hp, kind: storage}, strength: C, from: recog, note: 'HP StorageWorks Virtual Library',
      match: ['HP StorageWorks VLS']}
   - {id: recog_sysdescr_d5f5ea22, see: snmp.sys_descr, re: '^HP StorageWorks mpx100$',
      gives: {brand: hp, kind: storage}, strength: C, from: recog, note: 'HP StorageWorks MPX100 iSCSI Bridge',
@@ -704,7 +704,7 @@ rules:
      gives: {brand: hp, kind: management_processor}, strength: C, from: recog, note: 'HP Integrated Lights-Out (iLO) without firmware version',
      match: ['Integrated Lights-Out 2 (iLO 2) for Integrity']}
   - {id: recog_sysdescr_7ccaf544, see: snmp.sys_descr, re: '^HUAWEI-3COM WBR-204g$',
-     gives: {brand: h3c, kind: access_point}, strength: C, from: recog, note: 'HUAWEI-3COM WBR-204g WAP',
+     gives: {brand: h3c, kind: [router, access_point]}, strength: C, from: recog, note: 'HUAWEI-3COM WBR-204g WAP',
      match: ['HUAWEI-3COM WBR-204g']}
   - {id: recog_sysdescr_e948683c, see: snmp.sys_descr, re: 'VRP[^V]*Version (?P<g1>[\d.]+) \((?P<g2>[^\s]+) (?:V\d{3,3}R\d{3,3}(?:C\d{2,2})?(?:SPC\d+|SPH\d+|CP\d+|HP\d+)?)\)',
      gives: {brand: huawei, model: '${g2}', firmware: '${g1}'}, strength: B, from: recog, note: 'HUAWEI VRP',
@@ -722,7 +722,7 @@ rules:
      gives: {brand: intermec, kind: label_printer, model: 'Thermal Label Printer ${g1}'}, strength: B, from: recog, note: 'Intermec Thermal Label Printer',
      match: [{v: 'Thermal Label Printer Intermec PM43', model: 'Thermal Label Printer PM43'}]}
   - {id: recog_sysdescr_1195095f, see: snmp.sys_descr, re: '^Honeywell (?P<g1>PM\d+);P(?:[\d\.]+)$',
-     gives: {brand: honeywell, kind: printer, model: 'Thermal Label Printer ${g1}'}, strength: B, from: recog, note: 'Honeywell Thermal Label Printer (Previously Intermec)',
+     gives: {brand: honeywell, kind: label_printer, model: 'Thermal Label Printer ${g1}'}, strength: B, from: recog, note: 'Honeywell Thermal Label Printer (Previously Intermec)',
      match: [{v: 'Honeywell PM43;P10.14.014620', model: 'Thermal Label Printer PM43'}]}
   - {id: recog_sysdescr_feb298c5, see: snmp.sys_descr, re: '^NetScreen-(?P<g1>[\w]+) version (?P<g2>[\w.]+) \(SN: [\d]+, Firewall\+VPN\)$',
      gives: {brand: juniper, kind: firewall, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper NetScreen ScreenOS Firewall',
@@ -758,7 +758,7 @@ rules:
      gives: {brand: juniper, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper Edge Routing Switch - variant 1',
      match: [{v: 'Juniper Networks, Inc. RX1400 Edge Switch Router SW Version : (10.3.2 patch-0.2 [BuildId 12841]) Build Date : February 3, 2011 16:26 Copyright (c) 1999, 2001 Juniper Networks, Inc.', model: RX1400, firmware: '10.3.2'}]}
   - {id: recog_sysdescr_a823b189, see: snmp.sys_descr, re: '^Juniper Networks, Inc (?P<g1>MX-\d+) (?P<g2>\S+) REL$',
-     gives: {brand: juniper, kind: access_point, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper WLC',
+     gives: {brand: juniper, kind: wireless_controller, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper WLC',
      match: [{v: 'Juniper Networks, Inc MX-8 7.6.2.3 REL', model: 'MX-8', firmware: '7.6.2.3'}]}
   - {id: recog_sysdescr_d3426ef6, see: snmp.sys_descr, re: '^Juniper Networks, Inc. SRC-PE (?P<g1>C\d+)$',
      gives: {brand: juniper, kind: switch, model: '${g1}'}, strength: B, from: recog, note: 'Juniper Edge Routing Switch - SRC-PE',
@@ -884,7 +884,7 @@ rules:
      gives: {brand: netbotz, kind: sensor, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'NetBotz RackBotz monitoring device',
      match: [{v: 'NetBotz RackBotz 400C Appliance; FV: A1_3_71_136-20021216P, HR: REV A13, MD: 11/04/2003; MC: TEX', model: '400C', firmware: 'A1_3_71_136-20021216P'}, {v: 'NetBotz RackBotz 400C Appliance; FV: A1_3_90_168-20040908P, HR: REV A13, MD: 11/03/2003; MC: TEX', model: '400C', firmware: 'A1_3_90_168-20040908P'}]}
   - {id: recog_sysdescr_2e562d49, see: snmp.sys_descr, re: '^Netopia (?P<g1>\d{4}(?:W|NWG|NWG-ENT)) v(?P<g2>\S+)$',
-     gives: {kind: access_point, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Netopia Wireless ADSL Router',
+     gives: {kind: [router, access_point], model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Netopia Wireless ADSL Router',
      match: [{v: 'Netopia 3347NWG v7.5.1r8', model: '3347NWG', firmware: '7.5.1r8'}, {v: 'Netopia 3347NWG v7.7.4r0', model: '3347NWG', firmware: '7.7.4r0'}, {v: 'Netopia 3347NWG-ENT v8.5', model: '3347NWG-ENT', firmware: '8.5'}]}
   - {id: recog_sysdescr_aded46f4, see: snmp.sys_descr, re: '^Netopia (?P<g1>\S+) v(?P<g2>\S+)$',
      gives: {kind: router, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Netopia Router',
@@ -1007,7 +1007,7 @@ rules:
      gives: {brand: paloalto, kind: firewall}, strength: C, from: recog, note: 'Palo Alto Panorama',
      match: ['Palo Alto Networks Panorama server']}
   - {id: recog_sysdescr_f718b801, see: snmp.sys_descr, re: '^(?P<g1>WJ-HD\d+) SWVer(?P<g2>\S+)$',
-     gives: {brand: panasonic, kind: storage, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Panasonic digital disk recorder',
+     gives: {brand: panasonic, kind: recorder, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Panasonic digital disk recorder',
      match: [{v: 'WJ-HD300 SWVer1.53', model: 'WJ-HD300', firmware: '1.53'}]}
   - {id: recog_sysdescr_7e7972d2, see: snmp.sys_descr, re: '^Panasonic (?P<g1>[A-Z][A-Z]-\S+)$',
      gives: {brand: panasonic, kind: printer, model: '${g1}'}, strength: B, from: recog, note: 'Panasonic Printer',
@@ -1136,7 +1136,7 @@ rules:
      gives: {brand: siemens, kind: access_point, model: '${g1}'}, strength: B, from: recog, note: 'Siemens Scalance Industrial Wireless Access Point',
      match: [{v: 'SCALANCE W747-1RR', model: 'W747-1RR'}, {v: 'SCALANCE W788-1RR', model: 'W788-1RR'}]}
   - {id: recog_sysdescr_d7cb4a2e, see: snmp.sys_descr, re: '^HiPath Wireless Access Controller - (?P<g1>[^,]+)\s*, System Version (?P<g2>(?:V\d+ )?\S+)$',
-     gives: {brand: siemens, kind: access_point, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Siemens HiPath Wireless Access Point',
+     gives: {brand: siemens, kind: wireless_controller, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Siemens HiPath Wireless Access Point',
      match: [{v: 'HiPath Wireless Access Controller - C20 Office, System Version V6R1.10507.0', model: 'C20 Office', firmware: 'V6R1.10507.0'}, {v: 'HiPath Wireless Access Controller - C2400 Enterprise, System Version 07.41.01.0192', model: 'C2400 Enterprise', firmware: '07.41.01.0192'}, {v: 'HiPath Wireless Access Controller - C2400 Enterprise, System Version 07.41.03.0006', model: 'C2400 Enterprise', firmware: '07.41.03.0006'}]}
   - {id: recog_sysdescr_2a60cb77, see: snmp.sys_descr, re: '^HiPath (?P<g1>optiPoint \S+ \S+) HFA$',
      gives: {brand: siemens, kind: phone, model: '${g1}'}, strength: B, from: recog, note: 'Siemens HiPath optiPoint',
@@ -1334,13 +1334,13 @@ rules:
      gives: {brand: zyxel, kind: router}, strength: C, from: recog, note: 'ZxXEL Prestige 645 ADSL router',
      match: ['Prestige 645']}
   - {id: recog_sysdescr_b5dd8861, see: snmp.sys_descr, re: '^Prestige 660HW-61$',
-     gives: {brand: zyxel, kind: access_point}, strength: C, from: recog, note: 'ZxXEL Prestige 660HW-61 WAP/ADSL router',
+     gives: {brand: zyxel, kind: [router, access_point]}, strength: C, from: recog, note: 'ZxXEL Prestige 660HW-61 WAP/ADSL router',
      match: ['Prestige 660HW-61']}
   - {id: recog_sysdescr_8d3ab7bb, see: snmp.sys_descr, re: '^Prestige 660HW-T3$',
-     gives: {brand: zyxel, kind: access_point}, strength: C, from: recog, note: 'ZxXEL Prestige 660HW-T3 WAP/ADSL router',
+     gives: {brand: zyxel, kind: [router, access_point]}, strength: C, from: recog, note: 'ZxXEL Prestige 660HW-T3 WAP/ADSL router',
      match: ['Prestige 660HW-T3']}
   - {id: recog_sysdescr_cf405041, see: snmp.sys_descr, re: '^P-660HW-D1$',
-     gives: {brand: zyxel, kind: access_point}, strength: C, from: recog, note: 'ZxXEL Prestige 660HW-D1 WAP/ADSL router',
+     gives: {brand: zyxel, kind: [router, access_point]}, strength: C, from: recog, note: 'ZxXEL Prestige 660HW-D1 WAP/ADSL router',
      match: ['P-660HW-D1']}
   - {id: recog_sysdescr_17a18aee, see: snmp.sys_descr, re: '^Prestige 642R-13$',
      gives: {brand: zyxel, kind: router}, strength: C, from: recog, note: 'ZxXEL Prestige 642R-13 ADSL router',
@@ -1479,7 +1479,7 @@ rules:
      gives: {brand: grandstream, kind: phone, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Grandstream GXP SIP Phone',
      match: [{v: 'Grandstream GXP2135 1.0.9.108', model: GXP2135, firmware: '1.0.9.108'}]}
   - {id: recog_sip_agent_ab1ec4f7, see: sip.user_agent, re: '^FortiVoice/(?:[\w.-]+)$',
-     gives: {brand: fortinet, kind: voice_gateway}, strength: C, from: recog, note: 'Fortinet FortiVoice',
+     gives: {brand: fortinet, kind: phone_exchange}, strength: C, from: recog, note: 'Fortinet FortiVoice',
      match: ['FortiVoice/7.31b00', 'FortiVoice/5.2.95-5']}
   - {id: recog_sip_agent_e4e45a8f, see: sip.user_agent, re: '^Valcom (?P<g1>VIP-\w+) sw(?P<g2>[\d.]+)',
      gives: {brand: valcom, kind: [phone, speaker, intercom], model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Valcom SIP device with version',
@@ -1543,28 +1543,28 @@ rules:
      gives: {brand: cisco, kind: conference, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'Cisco/Tandberg TelePresence',
      match: [{v: 'TANDBERG/519 (TC7.0.2.aecf2d9)', model: 'TANDBERG/519', firmware: 'TC7.0.2.aecf2d9'}, {v: 'TANDBERG/516 (TC5.1.4.295090)', model: 'TANDBERG/516', firmware: 'TC5.1.4.295090'}, {v: 'TANDBERG/517 (TCNC5.1.4.295090)', model: 'TANDBERG/517', firmware: 'TCNC5.1.4.295090'}]}
   - {id: recog_sip_server_f0d855bc, see: sip.server, re: '^NEC SL2100/(?P<g1>[\d.]+)$',
-     gives: {brand: nec, kind: voice_gateway, model: SL2100, firmware: '${g1}'}, strength: B, from: recog, note: 'NEC SL2100 Communications Server',
+     gives: {brand: nec, kind: phone_exchange, model: SL2100, firmware: '${g1}'}, strength: B, from: recog, note: 'NEC SL2100 Communications Server',
      match: [{v: 'NEC SL2100/2.1', model: SL2100, firmware: '2.1'}]}
   - {id: recog_sip_server_21c760ac, see: sip.server, re: '^NEC (?P<g1>Aspire [WU]X) (?P<g2>[\d.]+)(?:/\d\.\d)?$',
-     gives: {brand: nec, kind: voice_gateway, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'NEC UNIVERGE Aspire WX or UX SIP Gateway',
+     gives: {brand: nec, kind: phone_exchange, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'NEC UNIVERGE Aspire WX or UX SIP Gateway',
      match: [{v: 'NEC Aspire WX 02.00.00', model: 'Aspire WX', firmware: '02.00.00'}, {v: 'NEC Aspire UX 08.00.00/2.1', model: 'Aspire UX', firmware: '08.00.00'}]}
   - {id: recog_sip_server_b73e178f, see: sip.server, re: '^NEC(?:-i)? SV9100-(?:NA|GE) (?P<g1>[\d.]+)(?:/\d\.\d)?$',
-     gives: {brand: nec, kind: voice_gateway, model: SV9100, firmware: '${g1}'}, strength: B, from: recog, note: 'NEC UNIVERGE 9100 SIP Gateway',
+     gives: {brand: nec, kind: phone_exchange, model: SV9100, firmware: '${g1}'}, strength: B, from: recog, note: 'NEC UNIVERGE 9100 SIP Gateway',
      match: [{v: 'NEC SV9100-NA 08.00.65/2.1', model: SV9100, firmware: '08.00.65'}, {v: 'NEC SV9100-GE 09.00.60/2.1', model: SV9100, firmware: '09.00.60'}]}
   - {id: recog_sip_server_3f2eba14, see: sip.server, re: '^NEC(?:-i)? SV8100-(?:NA|GE) (?P<g1>[\d.]+)(?:/\d\.\d)?$',
-     gives: {brand: nec, kind: voice_gateway, model: SV8100, firmware: '${g1}'}, strength: B, from: recog, note: 'NEC UNIVERGE 8100 SIP Gateway',
+     gives: {brand: nec, kind: phone_exchange, model: SV8100, firmware: '${g1}'}, strength: B, from: recog, note: 'NEC UNIVERGE 8100 SIP Gateway',
      match: [{v: 'NEC SV8100-GE 08.00.65/2.1', model: SV8100, firmware: '08.00.65'}, {v: 'NEC-i SV8100-NA 09.50/2.1', model: SV8100, firmware: '09.50'}, {v: 'NEC SV8100-NA 10.12/2.1', model: SV8100, firmware: '10.12'}]}
   - {id: recog_sip_server_13a807f8, see: sip.server, re: '^Grandstream UCM6208V(?:\d\.\d\w) (?P<g2>[\d.]+)$',
-     gives: {brand: grandstream, kind: voice_gateway, model: UCM6208, firmware: '${g2}'}, strength: B, from: recog, note: 'Grandstream UCM 6208',
+     gives: {brand: grandstream, kind: phone_exchange, model: UCM6208, firmware: '${g2}'}, strength: B, from: recog, note: 'Grandstream UCM 6208',
      match: [{v: 'Grandstream UCM6208V1.4A 1.0.16.20', model: UCM6208, firmware: '1.0.16.20'}]}
   - {id: recog_sip_server_c27f9f73, see: sip.server, re: '^Grandstream UCM6204V(?:\d\.\d\w) (?P<g2>[\d.]+)$',
-     gives: {brand: grandstream, kind: voice_gateway, model: UCM6204, firmware: '${g2}'}, strength: B, from: recog, note: 'Grandstream UCM 6204',
+     gives: {brand: grandstream, kind: phone_exchange, model: UCM6204, firmware: '${g2}'}, strength: B, from: recog, note: 'Grandstream UCM 6204',
      match: [{v: 'Grandstream UCM6204V1.4A 1.0.15.16', model: UCM6204, firmware: '1.0.15.16'}]}
   - {id: recog_sip_server_8356398c, see: sip.server, re: '^Grandstream UCM6202V(?:\d\.\d\w) (?P<g2>[\d.]+)$',
-     gives: {brand: grandstream, kind: voice_gateway, model: UCM6202, firmware: '${g2}'}, strength: B, from: recog, note: 'Grandstream UCM 6202',
+     gives: {brand: grandstream, kind: phone_exchange, model: UCM6202, firmware: '${g2}'}, strength: B, from: recog, note: 'Grandstream UCM 6202',
      match: [{v: 'Grandstream UCM6202V1.4A 1.0.15.16', model: UCM6202, firmware: '1.0.15.16'}]}
   - {id: recog_sip_server_de16a986, see: sip.server, re: '^Grandstream (?P<g1>UCM6\d\d\d)V(?:\d\.\d\w) (?P<g3>[\d.]+)$',
-     gives: {brand: grandstream, kind: voice_gateway, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'Grandstream UCM 6xxx series generic',
+     gives: {brand: grandstream, kind: phone_exchange, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'Grandstream UCM 6xxx series generic',
      match: [{v: 'Grandstream UCM6102V1.5A 1.0.6.10', model: UCM6102, firmware: '1.0.6.10'}, {v: 'Grandstream UCM6302V1.2B 1.0.3.10', model: UCM6302, firmware: '1.0.3.10'}, {v: 'Grandstream UCM6510V1.4B 1.0.14.23', model: UCM6510, firmware: '1.0.14.23'}]}
   - {id: recog_sip_server_18e8fd3f, see: sip.server, re: 'EnGenius_Router$',
      gives: {brand: engenius, kind: phone, model: DuraFon}, strength: B, from: recog, note: 'EnGenius DuraFon IP Phone',
@@ -1615,7 +1615,7 @@ rules:
      gives: {kind: voice_gateway, model: 'SIParator Firewall', firmware: '${g1}'}, strength: B, from: recog, note: 'Ingate SIParator Firewall',
      match: [{v: 'Ingate-Firewall/5.0.10', model: 'SIParator Firewall', firmware: '5.0.10'}, {v: 'SIParator/6.0.4', model: 'SIParator Firewall', firmware: '6.0.4'}]}
   - {id: recog_sip_server_d8e19b75, see: sip.server, re: '^FortiVoice-(?P<g1>[\w-]+)$',
-     gives: {brand: fortinet, kind: voice_gateway, model: '${g1}'}, strength: B, from: recog, note: 'Fortinet FortiVoice',
+     gives: {brand: fortinet, kind: phone_exchange, model: '${g1}'}, strength: B, from: recog, note: 'Fortinet FortiVoice',
      match: [{v: 'FortiVoice-200D', model: '200D'}, {v: 'FortiVoice-VM-Azure', model: 'VM-Azure'}, {v: 'FortiVoice-1000E', model: '1000E'}]}
   - {id: recog_sip_server_c9392c3d, see: sip.server, re: '^(?P<g1>OpenStage|OpenScape)_(?P<g2>\d+)_(?P<g3>V\d \S+) ',
      gives: {brand: unify, kind: phone, model: '${g1} ${g2}', firmware: '${g3}'}, strength: B, from: recog, note: 'Unify OpenStage VoIP Phone 1',
@@ -2386,13 +2386,13 @@ rules:
      match: ['JNPR.IVE']}
   # ---- html_title: 211 rules
   - {id: recog_title_92a65216, see: http.title, re: '^AiCloud',
-     gives: {brand: asus, kind: access_point}, strength: C, from: recog, note: 'ASUS AiCloud',
+     gives: {brand: asus, kind: [router, access_point]}, strength: C, from: recog, note: 'ASUS AiCloud',
      match: [AiCloud]}
   - {id: recog_title_3425fde5, see: http.title, re: '^DVR Components Download$',
-     gives: {kind: recorder}, strength: C, from: recog, note: 'Web server found on DVR and webcam servers sourced from HiSilicon',
+     gives: {kind: [camera, recorder]}, strength: C, from: recog, note: 'Web server found on DVR and webcam servers sourced from HiSilicon',
      match: ['DVR Components Download']}
   - {id: recog_title_14f30b2f, see: http.title, re: '^FRITZ!Box$',
-     gives: {brand: avm, kind: access_point}, strength: C, from: recog, note: 'AVM FRITZ!Box',
+     gives: {brand: avm, kind: [router, access_point]}, strength: C, from: recog, note: 'AVM FRITZ!Box',
      match: ['FRITZ!Box']}
   - {id: recog_title_03e8560f, see: http.title, re: '^FRITZ!Powerline$',
      gives: {brand: avm}, strength: C, from: recog, note: 'AVM FRITZ!Powerline',
@@ -2401,7 +2401,7 @@ rules:
      gives: {brand: avm, kind: access_point}, strength: C, from: recog, note: 'FRITZ!WLAN Repeater',
      match: ['FRITZ!WLAN Repeater', 'FRITZ!Repeater']}
   - {id: recog_title_ff2e35a7, see: http.title, re: '^(?:NETIASPOT Management Console|Konsola zarzdzania NETIASPOT)$',
-     gives: {kind: access_point}, strength: C, from: recog, note: 'Netia Spot wireless router',
+     gives: {kind: [router, access_point]}, strength: C, from: recog, note: 'Netia Spot wireless router',
      match: ['Konsola zarzdzania NETIASPOT', 'NETIASPOT Management Console']}
   - {id: recog_title_18473531, see: http.title, re: '^hue personal wireless lighting$',
      gives: {brand: philips, kind: light}, strength: C, from: recog, note: 'Philips Hue Personal Wireless Lighting',
@@ -2446,7 +2446,7 @@ rules:
      gives: {brand: ubiquiti}, strength: C, from: recog, note: 'Ubiquiti UniFi Cloud Key',
      match: [CloudKey, 'Cloud Key']}
   - {id: recog_title_1bcb06ce, see: http.title, re: '^airCube$',
-     gives: {brand: ubiquiti, kind: access_point}, strength: C, from: recog, note: 'Ubiquiti airCube WAP',
+     gives: {brand: ubiquiti, kind: [router, access_point]}, strength: C, from: recog, note: 'Ubiquiti airCube WAP',
      match: [airCube]}
   - {id: recog_title_aba9a2c0, see: http.title, re: '^(?:UniFi NVR: Software Portal|airVision: \[NVR\] - Software Portal)$',
      gives: {brand: ubiquiti, kind: recorder}, strength: C, from: recog, note: 'UniFi NVR for recording from UniFi video cameras',
@@ -2665,7 +2665,7 @@ rules:
      gives: {brand: cisco}, strength: C, from: recog, note: 'Stealthwatch Management Console',
      match: ['Stealthwatch Management Console']}
   - {id: recog_title_2a62b239, see: http.title, re: '^Cisco vManage$',
-     gives: {brand: cisco, kind: router}, strength: C, from: recog, note: 'Cisco vManage SD-WAN',
+     gives: {brand: cisco}, strength: C, from: recog, note: 'Cisco vManage SD-WAN',
      match: ['Cisco vManage']}
   - {id: recog_title_724e85a6, see: http.title, re: '^Login - Cisco DNA Center$',
      gives: {brand: cisco}, strength: C, from: recog, note: 'Cisco DNA Center Appliance',
@@ -2683,7 +2683,7 @@ rules:
      gives: {brand: axis, kind: camera}, strength: C, from: recog, note: 'Axis Communications Web Cam',
      match: [AXIS]}
   - {id: recog_title_8fad8a02, see: http.title, re: '^Hanwha Techwin$',
-     gives: {brand: hanwha, kind: camera}, strength: C, from: recog, note: 'Hanwha Techwin IP Camera',
+     gives: {brand: hanwha, kind: [camera, recorder]}, strength: C, from: recog, note: 'Hanwha Techwin IP Camera',
      match: ['Hanwha Techwin']}
   - {id: recog_title_e16e41ad, see: http.title, re: '^(?:WV-NS\S+) Network Camera$',
      gives: {brand: panasonic, kind: camera}, strength: C, from: recog, note: 'WV-NS202A Network Camera',
@@ -2839,7 +2839,7 @@ rules:
      gives: {brand: brightsign, kind: signage}, strength: C, from: recog, note: 'BrightSign Controller',
      match: ['BrightSign&reg;', 'BrightSign Applications', 'Diagnostics Web Server']}
   - {id: recog_title_ab6c7a0a, see: http.title, re: '^Linksys Smart Wi-Fi$',
-     gives: {brand: linksys, kind: access_point}, strength: C, from: recog, note: 'Linksys Smart Wi-Fi',
+     gives: {brand: linksys, kind: [router, access_point]}, strength: C, from: recog, note: 'Linksys Smart Wi-Fi',
      match: ['Linksys Smart Wi-Fi']}
   - {id: recog_title_6cb5ed23, see: http.title, re: '^(?:DD System Manager|System Manager)$',
      gives: {brand: emc, kind: storage}, strength: C, from: recog, note: 'Data Domain System Manager',
@@ -2905,7 +2905,7 @@ rules:
      gives: {brand: hpe}, strength: C, from: recog, note: 'ClearPass Policy Manager Appliance',
      match: ['ClearPass - Aruba Networks']}
   - {id: recog_title_ece9adb8, see: http.title, re: '^:: PBX in a Flash',
-     gives: {kind: voice_gateway}, strength: C, from: recog, note: 'PBX in a Flash',
+     gives: {kind: phone_exchange}, strength: C, from: recog, note: 'PBX in a Flash',
      match: [':: PBX in a Flash, Welcome!']}
   - {id: recog_title_e86f4695, see: http.title, re: '(?i)switchvox',
      gives: {brand: sangoma, kind: phone_exchange}, strength: E, from: recog, note: 'Sangoma Switchvox web administration/user portal',
@@ -2965,7 +2965,7 @@ rules:
      gives: {brand: hp, kind: printer}, strength: C, from: recog, note: 'HP Printer',
      match: ['HP Designjet T1200 PostScript - Supplies']}
   - {id: recog_title_f2805325, see: http.title, re: '^Radio Configuration/Diagnostic Utility$',
-     gives: {kind: access_point}, strength: E, from: recog, note: 'ProSoft RadioLinx',
+     gives: {kind: [access_point, radio_bridge]}, strength: E, from: recog, note: 'ProSoft RadioLinx',
      match: ['Radio Configuration/Diagnostic Utility']}
   - {id: recog_title_b53eb9ec, see: http.title, re: '^Xerox (?:.{1,1000}) - \d+\.\d+\.\d+\.\d+$',
      gives: {brand: xerox, kind: printer}, strength: C, from: recog, note: 'Xerox Color Printer',
@@ -3053,13 +3053,13 @@ rules:
      gives: {brand: zyxel, kind: router}, strength: C, from: recog, note: 'ZyXEL Router - simple',
      match: ["ZyXEL VDSL Router\r\nLogin:\n"]}
   - {id: recog_telnet_5d8cd9fd, see: telnet.banner, re: '^(?:\r|\n)*(?:RT-AC\d\d\w) login:\s*$',
-     gives: {brand: asus, kind: access_point}, strength: C, from: recog, note: 'Asus Wireless Access Point/Router - RT-AC prefix',
+     gives: {brand: asus, kind: [router, access_point]}, strength: C, from: recog, note: 'Asus Wireless Access Point/Router - RT-AC prefix',
      match: ['RT-AC54U login:', 'RT-AC68R login:']}
   - {id: recog_telnet_84dbd7e1, see: telnet.banner, re: '^(?:\r|\n)*(?:AC\d\d00) login:\s*$',
-     gives: {brand: asus, kind: access_point}, strength: C, from: recog, note: 'Asus Wireless Access Point/Router - AC prefix',
+     gives: {brand: asus, kind: [router, access_point]}, strength: C, from: recog, note: 'Asus Wireless Access Point/Router - AC prefix',
      match: ['AC1000 login:', 'AC3000 login:']}
   - {id: recog_telnet_e26b5223, see: telnet.banner, re: '^(?:\r|\n)*(?:Air5\d+\w{0,2}) login:\s*$',
-     gives: {kind: access_point}, strength: C, from: recog, note: Airties,
+     gives: {kind: [router, access_point]}, strength: C, from: recog, note: Airties,
      match: ['Air5650 login:', 'Air5650TT login:']}
   - {id: recog_telnet_c784e66c, see: telnet.banner, re: '(?s)(?m)^TiMOS-[CB]-(?:[\S]+) (?:both|cpm)/(?:[\w]+) ALCATEL (?:SR [\S]+) Copyright.*Login:\s*$',
      gives: {kind: router}, strength: C, from: recog, note: 'ALCATEL Service Router running TiMOS',
@@ -3179,7 +3179,7 @@ rules:
      gives: {brand: brother, kind: printer}, strength: C, from: recog, note: 'Brother Printer',
      match: ["Welcome. Type return, enter password at # prompt\n"]}
   - {id: recog_telnet_9c1d9a0c, see: telnet.banner, re: '^\s{0,256}(?:\S{1,64}) Copyright by ARESCOM',
-     gives: {kind: access_point}, strength: C, from: recog, note: 'Arescom System',
+     gives: {kind: [router, access_point]}, strength: C, from: recog, note: 'Arescom System',
      match: ["NDS1260HE-TLI Copyright by ARESCOM 2002\n\n\n\nPassword:\n"]}
   - {id: recog_telnet_0555ce34, see: telnet.banner, re: '^Welcome to ViewStation',
      gives: {brand: polycom, kind: conference}, strength: C, from: recog, note: 'Polycom ViewStation Video Conference System',
@@ -3278,7 +3278,7 @@ rules:
      gives: {brand: bosch, kind: camera}, strength: C, from: recog, note: 'Bosch Dome IP Cameras',
      match: ['Welcome to AutoDome 800 HD 1.2.3.4 from 5.6.7.8', 'Welcome to FLEXIDOME NDC-455-P 1.2.3.4 from 5.6.7.8']}
   - {id: recog_telnet_4bfaf732, see: telnet.banner, re: '(?:RDL-\d+ Ellipse\s+|Connect-OWS?) .{0,1000} Copyright .{0,1000} Redline Communications Inc',
-     gives: {kind: access_point}, strength: E, from: recog, note: 'Redline Communication Radios',
+     gives: {kind: [access_point, radio_bridge]}, strength: E, from: recog, note: 'Redline Communication Radios',
      match: ['RDL-3000 Ellipse     (c) Copyright 2010-2016  Redline Communications Inc.', 'Connect-OW     (c) Copyright 2010-2016  Redline Communications Inc.', 'Connect-OWS     (c) Copyright 2010-2016  Redline Communications Inc.']}
   - {id: recog_telnet_58343d37, see: telnet.banner, re: 'Vaddio VNG (?:\S+) vaddio-doccam-(?:[a-fA-F0-9-]{17})',
      gives: {brand: vaddio, kind: camera}, strength: C, from: recog, note: 'Vadio VNG DocCom',
@@ -3312,7 +3312,7 @@ rules:
      match: ["Welcome to the SIGMA Spectrum Diagnostic Terminal\r\n\r\nWireless Battery Module (802.11a/b/g/n)\r\nMAC Address: 00-40-9d-12-34-56 SW: 20 D29\r\nSigma Spectrum SN: 1234567 SW: v8.00.01\r\nRadio up since: Fri Mar  1 03:14:24 2019\r\n\r\nlogin: "]}
   # ---- ftp_banners: 76 rules
   - {id: recog_ftp_63936d11, see: ftp.banner, re: '^ProFTPD (?:\d+\.[^\s]+) Server \(Linksys(?:W.+)\) \[(?:.+)\]$',
-     gives: {brand: linksys, kind: access_point}, strength: C, from: recog, note: 'ProFTPD on a Linksys Wireless Access Point/Router',
+     gives: {brand: linksys, kind: [router, access_point]}, strength: C, from: recog, note: 'ProFTPD on a Linksys Wireless Access Point/Router',
      match: ['ProFTPD 1.3.0rc2 Server (LinksysWRT350N) [host]']}
   - {id: recog_ftp_9e2dd776, see: ftp.banner, re: '^ProFTPD (?:\d+\.[^\s]+) Server \(NETGEAR ReadyNAS\) \[(?:.+)\]$',
      gives: {brand: netgear, kind: storage}, strength: C, from: recog, note: 'ProFTPD on a Netgear ReadyNAS with a version and IP',
@@ -3486,22 +3486,22 @@ rules:
      gives: {brand: cisco, kind: conference}, strength: C, from: recog, note: 'Cisco TelePresence',
      match: ['Welcome to the Cisco TelePresence AM GW 3610, version 1.1(1.34) ', 'Welcome to the Cisco TelePresence IP GW 3510, version 2.0(3.32) ', 'Welcome to the Cisco TelePresence MCU 4210, version 4.3(2.18) ']}
   - {id: recog_ftp_7e329d7f, see: ftp.banner, re: '^Welcome to ASUS (?:B?RT-[\w.-]+) FTP service\.$',
-     gives: {brand: asus, kind: access_point}, strength: C, from: recog, note: 'FTPD on an Asus Wireless Access Point/Router',
+     gives: {brand: asus, kind: [router, access_point]}, strength: C, from: recog, note: 'FTPD on an Asus Wireless Access Point/Router',
      match: ['Welcome to ASUS RT-AC68U FTP service.', 'Welcome to ASUS RT-N13U.B1 FTP service.', 'Welcome to ASUS BRT-AC828 FTP service.']}
   - {id: recog_ftp_ec41b5ef, see: ftp.banner, re: '^Welcome to ASUS (?:DSL-[\w.-]+) FTP service\.$',
      gives: {brand: asus, kind: router}, strength: C, from: recog, note: 'FTPD on a ADSL/VDSL Modem/Wireless Access Point/Router',
      match: ['Welcome to ASUS DSL-AC68U FTP service.', 'Welcome to ASUS DSL-N55U-D1 FTP service.']}
   - {id: recog_ftp_df1cd050, see: ftp.banner, re: '^Welcome to ASUS (?:TM-\w+) FTP service\.$',
-     gives: {brand: asus, kind: access_point}, strength: C, from: recog, note: 'FTPD on a T-Mobile branded Asus Wireless Access Point/Router',
+     gives: {brand: asus, kind: [router, access_point]}, strength: C, from: recog, note: 'FTPD on a T-Mobile branded Asus Wireless Access Point/Router',
      match: ['Welcome to ASUS TM-AC1900 FTP service.']}
   - {id: recog_ftp_33101c59, see: ftp.banner, re: '^(?:FRITZ!Box[\w()]+) FTP server ready\.$',
-     gives: {brand: avm, kind: access_point}, strength: C, from: recog, note: 'FTPD on an AWM multifunction Modem/Wireless Access Point/Router/VoIP device',
+     gives: {brand: avm, kind: [router, access_point]}, strength: C, from: recog, note: 'FTPD on an AWM multifunction Modem/Wireless Access Point/Router/VoIP device',
      match: ['FRITZ!Box7490 FTP server ready.', 'FRITZ!BoxFonWLAN7390 FTP server ready.', 'FRITZ!Box7490(UI) FTP server ready.']}
   - {id: recog_ftp_6b67cddf, see: ftp.banner, re: '^HES_CPE FTP server \(GNU inetutils (?:[\w.]+)\) ready\.$',
-     gives: {brand: zyxel, kind: access_point}, strength: C, from: recog, note: 'FTPD on a ZyXEL (Huawei rebrand) WiMax WAP',
+     gives: {brand: zyxel, kind: [router, access_point]}, strength: C, from: recog, note: 'FTPD on a ZyXEL (Huawei rebrand) WiMax WAP',
      match: ['HES_CPE FTP server (GNU inetutils 1.4.1) ready.']}
   - {id: recog_ftp_933d986c, see: ftp.banner, re: '^Speedport W ?(?:\S+) (?:Typ [A|B] )?FTP Server v(?:[\d.]+) ready$$',
-     gives: {kind: access_point}, strength: C, from: recog, note: 'FTPD on Speedport WLAN/ADSL routers (Deutsche Telekom mfg by misc)',
+     gives: {kind: [router, access_point]}, strength: C, from: recog, note: 'FTPD on Speedport WLAN/ADSL routers (Deutsche Telekom mfg by misc)',
      match: ['Speedport W 723V Typ B FTP Server v1.40.000 ready', 'Speedport W 921V FTP Server v1.39.000 ready', 'Speedport W722V FTP Server v1.18.000 ready']}
   - {id: recog_ftp_8e13a63a, see: ftp.banner, re: '^DiskStation FTP server ready\.$',
      gives: {brand: synology, kind: storage}, strength: C, from: recog, note: 'FTPD on a Synology DiskStation NAS',
@@ -3528,7 +3528,7 @@ rules:
      gives: {kind: building_controller}, strength: C, from: recog, note: 'ELAN Smart Home Controller',
      match: ['HomeLogic FTP Server Please Give User Name']}
   - {id: recog_ftp_dfd56bea, see: ftp.banner, re: '^Welcome to Honeywell Printer (?:PM\d+)\S+?$',
-     gives: {brand: honeywell, kind: printer}, strength: C, from: recog, note: 'Honeywell Thermal Label Printer (Previously Intermec)',
+     gives: {brand: honeywell, kind: label_printer}, strength: C, from: recog, note: 'Honeywell Thermal Label Printer (Previously Intermec)',
      match: ['Welcome to Honeywell Printer PM43c']}
   - {id: recog_ftp_a82f7eaf, see: ftp.banner, re: '^CyberPower Systems FTP Server Ready',
      gives: {brand: cyberpower, kind: ups}, strength: C, from: recog, note: 'CyberPower UPS Device',
@@ -3707,10 +3707,10 @@ rules:
      gives: {builder: paloalto, kind: firewall}, strength: C, from: recog, note: 'HTTP and HTTPS server found on Palo Alto Networks devices',
      match: ['PanWeb Server/ -']}
   - {id: recog_server_4de7e2e8, see: http.server, re: '^Cross Web Server$',
-     gives: {kind: recorder}, strength: C, from: recog, note: 'Web server found on DVR and webcam servers sourced from HiSilicon',
+     gives: {kind: [camera, recorder]}, strength: C, from: recog, note: 'Web server found on DVR and webcam servers sourced from HiSilicon',
      match: ['Cross Web Server']}
   - {id: recog_server_c325a35f, see: http.server, re: '^(?:Hikvision|DNVRS|DVRDVS)-Webs$',
-     gives: {builder: hikvision, kind: recorder}, strength: C, from: recog, note: 'Web server found on DVR and webcam servers sourced from Hikvision',
+     gives: {builder: hikvision, kind: [camera, recorder]}, strength: C, from: recog, note: 'Web server found on DVR and webcam servers sourced from Hikvision',
      match: ['Hikvision-Webs', 'DVRDVS-Webs', 'DNVRS-Webs']}
   - {id: recog_server_917c324f, see: http.server, re: '^NET-DK[/ ](?:\d+\.\d+)$',
      gives: {builder: commscope, kind: router}, strength: C, from: recog, note: 'Web server found on ARRIS cable modems',
@@ -3731,7 +3731,7 @@ rules:
      gives: {kind: industrial_controller}, strength: C, from: recog, note: 'Fidelix Industrial Control Web Server',
      match: ['Microsoft WinCE Fidelix v11.50.29']}
   - {id: recog_server_1bcb06ce, see: http.server, re: '^airCube$',
-     gives: {builder: ubiquiti, kind: access_point}, strength: C, from: recog, note: 'Ubiquiti airMAX airCube accessory',
+     gives: {builder: ubiquiti, kind: [router, access_point]}, strength: C, from: recog, note: 'Ubiquiti airMAX airCube accessory',
      match: [airCube]}
   - {id: recog_server_2bc7d2b4, see: http.server, re: '^Tomato UPnP/\S+ MiniUPnPd/(?:\S+)$',
      gives: {kind: router}, strength: C, from: recog, note: 'Tomato UPnP Server',
@@ -3740,7 +3740,7 @@ rules:
      gives: {kind: router}, strength: C, from: recog, note: 'TomatoUSB UPnP Server',
      match: ['UPnP/Tomato 1.28.9014 MIPSR2-RAF-v1.3g K26 UPnP/1.1 MiniUPnPd/1.8', 'UPnP/Tomato 1.28.0000 MIPSR2-132 K26 USB VPN UPnP/1.1 MiniUPnPd/1.9', 'UPnP/Tomato MIPSR2-140 K26 UPnP/1.1 MiniUPnPd/2.0']}
   - {id: recog_server_f382b95d, see: http.server, re: '(?i)^(?:RT-\w+) UPnP/\S+ MiniUPnPd/(?:[\d.]+)$',
-     gives: {builder: asus, kind: access_point}, strength: C, from: recog, note: 'Asus WAP UPnP Server',
+     gives: {builder: asus, kind: [router, access_point]}, strength: C, from: recog, note: 'Asus WAP UPnP Server',
      match: ['RT-G32 UPnP/1.0 MiniUPnPd/1.2']}
   - {id: recog_server_5f465e17, see: http.server, re: '(?i)^(?:AsusWRT)\/(?:\S+) UPnP/\S+ MiniUPnPd/(?:[\d.]+)$',
      gives: {builder: asus, kind: router}, strength: C, from: recog, note: 'AsusWRT Firmware',
@@ -3752,10 +3752,10 @@ rules:
      gives: {builder: huawei, kind: router}, strength: C, from: recog, note: 'Huawei Echolife / Home Gateway (and possibly other) devices with UPnP',
      match: ['Linux UPnP/1.0 Huawei-ATP-IGD']}
   - {id: recog_server_6d8f8f82, see: http.server, re: '(?i)^OpenWRT/kamikaze UPnP/\S+ MiniUPnPd/(?:[\d.]+)$',
-     gives: {kind: access_point}, strength: C, from: recog, note: 'OpenWRT Kamikaze WAP UPnP Server',
+     gives: {kind: [router, access_point]}, strength: C, from: recog, note: 'OpenWRT Kamikaze WAP UPnP Server',
      match: ['OpenWRT/kamikaze UPnP/1.0 MiniUPnPd/1.5']}
   - {id: recog_server_94b6d1e4, see: http.server, re: '(?i)^Netgear/\S+ UPnP/\S+ miniupnpd/(?:[\d.]+)$',
-     gives: {builder: netgear, kind: access_point}, strength: C, from: recog, note: 'Netgear DG834G or WNDR3300 WAP UPnP Server',
+     gives: {builder: netgear, kind: [router, access_point]}, strength: C, from: recog, note: 'Netgear DG834G or WNDR3300 WAP UPnP Server',
      match: ['Netgear/1.0 UPnP/1.0 miniupnpd/1.0']}
   - {id: recog_server_086dde0d, see: http.server, re: '^LINUX/(?:[\d\.]+) UPnP/[\d\.]+ BRCM400/(?:[\d\.]+)$',
      gives: {builder: linksys, kind: router}, strength: C, from: recog, note: 'Belkin/Linksys BRCM400 Wireless Router UPnP Server',
@@ -3779,7 +3779,7 @@ rules:
      gives: {builder: d_link}, strength: C, from: recog, note: 'D-Link alphapd - likely DCS series cameras',
      match: ['alphapd/2.1.8']}
   - {id: recog_server_493e7ef9, see: http.server, re: '^ipos/(?:[\d\.]+) UPnP/[\d\.]+ (?:TL-\w+)/(?:\S+)$',
-     gives: {builder: tp_link, kind: access_point}, strength: C, from: recog, note: 'TP-Link WAP UPnP Server',
+     gives: {builder: tp_link, kind: [router, access_point]}, strength: C, from: recog, note: 'TP-Link WAP UPnP Server',
      match: ['ipos/7.0 UPnP/1.0 TL-WR841N/6.0/7.0', 'ipos/7.0 UPnP/1.0 TL-WR841N/8.0', 'ipos/7.0 UPnP/1.0 TL-WR740N/4.0']}
   - {id: recog_server_0a047cb2, see: http.server, re: '^Router Webserver$',
      gives: {builder: tp_link, kind: router}, strength: C, from: recog, note: 'TP-Link Router httpd - seen on Wireless N and portable 3G routers',
@@ -3918,7 +3918,7 @@ rules:
      gives: {kind: recorder}, strength: C, from: recog, note: 'Generic DVR',
      match: [DVR]}
   - {id: recog_realm_39f5d711, see: http.realm, re: '(?i)^(?:hikvision)$',
-     gives: {builder: hikvision, kind: recorder}, strength: C, from: recog, note: 'Web server found on DVR and webcam servers sourced from Hikvision',
+     gives: {builder: hikvision, kind: [camera, recorder]}, strength: C, from: recog, note: 'Web server found on DVR and webcam servers sourced from Hikvision',
      match: [hikvision]}
   - {id: recog_realm_bbf68764, see: http.realm, re: '^(?:Merit LILIN Ent\. Co\., Ltd.)$',
      gives: {builder: lilin}, strength: C, from: recog, note: 'Merit LILIN generic device',
@@ -3954,7 +3954,7 @@ rules:
      gives: {builder: huawei, kind: router}, strength: C, from: recog, note: 'Huawei EchoLife Home Gateways',
      match: ['EchoLife Portal de Inicio', 'EchoLife Home Gateway']}
   - {id: recog_realm_d1aed0db, see: http.realm, re: '^(?:(?:WRT54G\w*))$',
-     gives: {builder: linksys, kind: access_point}, strength: C, from: recog, note: 'Linksys WRT54G wireless access point (dozen of variants of the product)',
+     gives: {builder: linksys, kind: [router, access_point]}, strength: C, from: recog, note: 'Linksys WRT54G wireless access point (dozen of variants of the product)',
      match: [WRT54G, WRT54GL, WRT54GSV4]}
   - {id: recog_realm_aa139005, see: http.realm, re: '^(?:(?:TD-[VW8][A-Z0-9]+)(?:| \d+\.\d+))$',
      gives: {builder: tp_link, kind: router}, strength: C, from: recog, note: 'TP-LINK SoHo Router - dash variant',
@@ -3963,7 +3963,7 @@ rules:
      gives: {builder: tp_link, kind: router}, strength: C, from: recog, note: 'TP-LINK SoHo Router',
      match: [TD854W, TD811, TD821]}
   - {id: recog_realm_aac7071c, see: http.realm, re: '^(?:TP-LINK.*(?:Access Point|Extender|AP) (?:[A-Z0-9\-\+]+))$',
-     gives: {builder: tp_link, kind: access_point}, strength: C, from: recog, note: 'TP-LINK SoHo Router - verbose variant',
+     gives: {builder: tp_link, kind: [router, access_point]}, strength: C, from: recog, note: 'TP-LINK SoHo Router - verbose variant',
      match: ['TP-LINK Wireless N Access Point WA801N', 'TP-LINK Wireless Range Extender WA830RE', 'TP-LINK Wireless Range Extender WA850RE']}
   - {id: recog_realm_80ae092f, see: http.realm, re: '(?i)^(?:TP-LINK (?:.*Router.*))$',
      gives: {builder: tp_link, kind: router}, strength: C, from: recog, note: 'TP-LINK Routers',
@@ -3999,7 +3999,7 @@ rules:
      gives: {kind: camera}, strength: C, from: recog, note: 'Steinsvik Orbit 351 IP Camera (Truen TCAM Rebrand)',
      match: ['Orbit-351']}
   - {id: recog_realm_37507906, see: http.realm, re: '^(?:NETGEAR (?:Orbi(?:-(?:micro|mini))?))$',
-     gives: {builder: netgear, kind: access_point}, strength: C, from: recog, note: 'Netgear Orbi',
+     gives: {builder: netgear, kind: [router, access_point]}, strength: C, from: recog, note: 'Netgear Orbi',
      match: ['NETGEAR Orbi', 'NETGEAR Orbi-micro', 'NETGEAR Orbi-mini']}
   - {id: recog_realm_54a08dc9, see: http.realm, re: '^(?:NETGEAR (?:[a-zA-Z0-9\-\+]+)\s*)$',
      gives: {builder: netgear, kind: router}, strength: C, from: recog, note: 'Netgear Routers',
@@ -4076,7 +4076,7 @@ rules:
      gives: {builder: silicondust, kind: media_player}, strength: E, from: recog, note: HDHomeRun,
      match: ['2fd26da3d6b790a86038f440d5b37eea']}
   - {id: recog_icon_b9a9c28e, see: http.icon.md5, in: [f5a68db40594839cfc2696197608e2a3],
-     gives: {builder: cisco, kind: router}, strength: E, from: recog, note: 'Cisco vManage SD-WAN',
+     gives: {builder: cisco}, strength: E, from: recog, note: 'Cisco vManage SD-WAN',
      match: [f5a68db40594839cfc2696197608e2a3]}
   - {id: recog_icon_d8b5e89c, see: http.icon.md5, in: [3661adb788ed643f5e575b2ed8536b6f],
      gives: {kind: storage}, strength: E, from: recog, note: 'Internet Archive Warrior Appliance',
@@ -4130,7 +4130,7 @@ rules:
      gives: {builder: barco, kind: conference}, strength: E, from: recog, note: 'Barco Wireless Presenter',
      match: ['2e6c696c61cb0c999ddad960d6adf02d']}
   - {id: recog_icon_9bfb012c, see: http.icon.md5, in: [45210ace96ce9c893f8c27c5decab10d],
-     gives: {builder: avm, kind: access_point}, strength: E, from: recog, note: 'AVM FRITZ!Box',
+     gives: {builder: avm, kind: [router, access_point]}, strength: E, from: recog, note: 'AVM FRITZ!Box',
      match: ['45210ace96ce9c893f8c27c5decab10d']}
   - {id: recog_icon_8f35e39a, see: http.icon.md5, in: [7b0d4bc0ca1659d54469e5013a08d240],
      gives: {builder: netgear, kind: storage}, strength: E, from: recog, note: ReadyNAS,
@@ -4196,7 +4196,7 @@ rules:
      gives: {builder: crestron, kind: conference}, strength: E, from: recog, note: 'Crestron Video Conferencing',
      match: ['35c390dade9419b4d6e9b83a8fc361c7', '3a7de0a4ee1ee78de3f06bfce823dc44']}
   - {id: recog_icon_45c9a4b3, see: http.icon.md5, in: [89b932fcc47cf4ca3faadb0cfdef89cf, efca7d9aeaad122133c65cdf628ac574],
-     gives: {builder: hikvision, kind: recorder}, strength: E, from: recog, note: 'Hikvision DVR',
+     gives: {builder: hikvision, kind: [camera, recorder]}, strength: E, from: recog, note: 'Hikvision DVR',
      match: ['89b932fcc47cf4ca3faadb0cfdef89cf', efca7d9aeaad122133c65cdf628ac574]}
   - {id: recog_icon_015351f8, see: http.icon.md5, in: [9d35c5f8a9584ac36a716ae9b68fe566],
      gives: {builder: ubiquiti}, strength: E, from: recog, note: 'Ubiquiti Cloud Key',
@@ -4226,7 +4226,7 @@ rules:
      gives: {builder: mersive, kind: conference}, strength: E, from: recog, note: 'Mersive SolsticePod',
      match: ['9c845f917bb1720d80df603f26878d42', '9baf402c0fccb225c134eb9bdf9678c7', '5e760a3842c5c2a0278545c2ad5d88b0']}
   - {id: recog_icon_f2cde4da, see: http.icon.md5, in: [6dcab71e60f0242907940f0fcda69ea5, 255b6fcbcb463e11ed763b2b892a2965, 09a1e50dc3369e031b97f38abddd10c8],
-     gives: {builder: ubiquiti, kind: access_point}, strength: E, from: recog, note: 'Ubiquiti WAP (Vague)',
+     gives: {builder: ubiquiti, kind: [access_point, radio_bridge]}, strength: E, from: recog, note: 'Ubiquiti WAP (Vague)',
      match: ['6dcab71e60f0242907940f0fcda69ea5', '09a1e50dc3369e031b97f38abddd10c8', '255b6fcbcb463e11ed763b2b892a2965']}
   - {id: recog_icon_a7d6538f, see: http.icon.md5, in: [f98bced327f13a45ad681829905db891],
      gives: {builder: ubiquiti, kind: router}, strength: E, from: recog, note: 'Ubiquiti EdgeOS Router/Switch',
@@ -4271,7 +4271,7 @@ rules:
      gives: {builder: cisco}, strength: C, from: recog, note: 'Cisco Crosswork SON',
      match: ['4fb229e05e309fffc561c787f7c26e14']}
   - {id: recog_icon_04843fd1, see: http.icon.md5, in: [aa4962b88d588ac5ea3b5d9b2fed5ef7],
-     gives: {builder: linksys, kind: access_point}, strength: E, from: recog, note: 'Linksys Smart Wi-Fi',
+     gives: {builder: linksys, kind: [router, access_point]}, strength: E, from: recog, note: 'Linksys Smart Wi-Fi',
      match: [aa4962b88d588ac5ea3b5d9b2fed5ef7]}
   - {id: recog_icon_3702a4eb, see: http.icon.md5, in: [7e3c77e27bf772e8f25c8a66580957d3],
      gives: {builder: emc, kind: storage}, strength: E, from: recog, note: 'Data Domain Storage Device',
@@ -4292,7 +4292,7 @@ rules:
      gives: {builder: cisco}, strength: E, from: recog, note: 'Cisco Meraki Appliance',
      match: ['425515e283192a3a686c04e1c50620aa']}
   - {id: recog_icon_aa5c7ecd, see: http.icon.md5, in: [f5c62ea4c4e9f9a8606400becc01375e],
-     gives: {kind: voice_gateway}, strength: C, from: recog, note: 'PBX in a Flash',
+     gives: {kind: phone_exchange}, strength: C, from: recog, note: 'PBX in a Flash',
      match: [f5c62ea4c4e9f9a8606400becc01375e]}
   - {id: recog_icon_4f35d54d, see: http.icon.md5, in: [7b73744799150c888a172daf3d7093bf],
      gives: {builder: pure_storage, kind: storage}, strength: E, from: recog, note: 'Pure Storage Appliance',
@@ -4313,7 +4313,7 @@ rules:
      gives: {builder: alpha, kind: ups}, strength: C, from: recog, note: 'Alpha Technologies Novus UPS',
      match: ['6211ad748f77d07a0bccc40cf227ec4e']}
   - {id: recog_icon_7c2c2977, see: http.icon.md5, in: [34a1514e6ab88611178ef9bda6e1c752],
-     gives: {kind: access_point}, strength: E, from: recog, note: 'ProSoft RadioLinx',
+     gives: {kind: [access_point, radio_bridge]}, strength: E, from: recog, note: 'ProSoft RadioLinx',
      match: ['34a1514e6ab88611178ef9bda6e1c752']}
   - {id: recog_icon_1436702f, see: http.icon.md5, in: [bd1b5fef10a0846b2db322b90a57b746],
      gives: {builder: flir, kind: camera}, strength: E, from: recog, note: 'Teledyne FLIR IP Camera',
@@ -4515,7 +4515,7 @@ rules:
      gives: {builder: samsung, kind: phone_exchange}, strength: C, from: recog, note: 'Samsung Communication Manager',
      match: ['CN=iPX3010,OU=I Project,O=Samsung Electronics,L=Suwon,ST=Gyeonggi-do,C=KR']}
   - {id: recog_subject_e0269489, see: tls.subject, re: '^CN=www.hikvision.com,OU=DVRNVR,O=HIKVISION,L=HangZhou,ST=ZheJiang,C=CN$',
-     gives: {builder: hikvision, kind: recorder}, strength: C, from: recog, note: 'HIKVISION DVR',
+     gives: {builder: hikvision, kind: [camera, recorder]}, strength: C, from: recog, note: 'HIKVISION DVR',
      match: ['CN=www.hikvision.com,OU=DVRNVR,O=HIKVISION,L=HangZhou,ST=ZheJiang,C=CN']}
   - {id: recog_subject_93439754, see: tls.subject, re: '^CN=(?:[a-zA-Z0-9\.\-\_]+),OU=Polatis Switch (?:[a-zA-Z0-9]+),O=Polatis Inc\.,ST=N/A,C=UK$',
      gives: {kind: switch}, strength: C, from: recog, note: 'Polatis Switch',
@@ -4542,7 +4542,7 @@ rules:
      gives: {kind: [firewall, router]}, strength: C, from: recog, note: 'Cyberoam SSL VPN',
      match: ['CN=CyberoamApplianceCertificate_C35316263111,OU=Cyberoam Appliance,O=Cyberoam,L=Ahmedabad,ST=Gujarat,C=IN', 'CN=CyberoamApplianceCertificate,OU=Cyberoam Appliance,O=Cyberoam,L=Ahmedabad,ST=Gujarat,C=IN']}
   - {id: recog_subject_ae42beb3, see: tls.subject, re: '^CN=UBNT\-(?:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}),OU=Technical Support,O=Ubiquiti Networks Inc.,L=San Jose,ST=CA,C=US$',
-     gives: {builder: ubiquiti, kind: access_point}, strength: C, from: recog, note: 'Ubiquiti Wireless AP',
+     gives: {builder: ubiquiti, kind: [access_point, radio_bridge]}, strength: C, from: recog, note: 'Ubiquiti Wireless AP',
      match: ['CN=UBNT-68:72:51:4B:90:16,OU=Technical Support,O=Ubiquiti Networks Inc.,L=San Jose,ST=CA,C=US']}
   - {id: recog_subject_097ce654, see: tls.subject, re: '^CN=unifi$',
      gives: {builder: ubiquiti, kind: wireless_controller}, strength: C, from: recog, note: 'Ubiquiti Controller - unifi bare',
@@ -4656,7 +4656,7 @@ rules:
      gives: {builder: paloalto, kind: firewall}, strength: C, from: recog, note: 'Palo Alto Firewall',
      match: ['CN=d9fc2294968367a3a8ad1acd4c816c78444e6ea4d69869b40cc9751951fd3693,O=Palo Alto Networks,L=Santa Clara,ST=CA,C=US']}
   - {id: recog_subject_acdab768, see: tls.subject, re: '^CN=OpenWrt,L=Leipzig,ST=Saxony,C=DE$',
-     gives: {kind: access_point}, strength: C, from: recog, note: 'OpenWRT WAP',
+     gives: {kind: [router, access_point]}, strength: C, from: recog, note: 'OpenWRT WAP',
      match: ['CN=OpenWrt,L=Leipzig,ST=Saxony,C=DE']}
   - {id: recog_subject_9b40bce6, see: tls.subject, re: '^CN=axis-(?:[a-fA-F0-9]{12}),O=Axis Communications AB$',
      gives: {builder: axis, kind: camera}, strength: C, from: recog, note: 'Axis Communications Web Cam',
@@ -4740,7 +4740,7 @@ rules:
      gives: {builder: bosch, kind: camera}, strength: E, from: recog, note: 'Bosch AutoDome IP Camera',
      match: ['CN=local.myboschcam.net,O=Bosch Sicherheitssysteme GmbH,L=Grasbrunn,ST=Bayern,C=DE']}
   - {id: recog_subject_d0b21bb1, see: tls.subject, re: '(?i)CN=(?:\w+),OU=BWI,O=Redline Communications Inc',
-     gives: {kind: access_point}, strength: C, from: recog, note: 'Redline Communication Radios',
+     gives: {kind: [access_point, radio_bridge]}, strength: C, from: recog, note: 'Redline Communication Radios',
      match: ['CN=an80i,OU=BWI,O=Redline Communications Inc.,C=CA']}
   - {id: recog_subject_9d3b8321, see: tls.subject, re: '(?i)CN=Vaddio Device,O=Vaddio,L=Minnetonka,ST=MN,C=US',
      gives: {builder: vaddio, kind: camera}, strength: E, from: recog, note: 'Vadio DocCom',
@@ -4768,10 +4768,10 @@ rules:
      gives: {builder: vizio, kind: tv}, strength: C, from: recog, note: 'Vizio SmartTV (Android) with Google Cast',
      match: ['CN=Cast TV ICA (Vizio),OU=Cast,O=Google Inc,L=Mountain View,ST=California,C=US']}
   - {id: recog_issuer_eb57cdaf, see: tls.issuer, re: '^CN=NVidia Shield Cast ICA,OU=Widevine,O=Google Inc,L=Kirkland,ST=Washington,C=US$',
-     gives: {builder: nvidia, kind: mobile}, strength: C, from: recog, note: 'NVIDIA SHIELD (Android) with Google Cast',
+     gives: {builder: nvidia, kind: [media_player, mobile]}, strength: C, from: recog, note: 'NVIDIA SHIELD (Android) with Google Cast',
      match: ['CN=NVidia Shield Cast ICA,OU=Widevine,O=Google Inc,L=Kirkland,ST=Washington,C=US']}
   - {id: recog_issuer_4f01f548, see: tls.issuer, re: '^CN=NVidia Darcy NVidia Tegra K1-Denver Cast ICA,OU=Widevine,O=Google Inc,L=Kirkland,ST=Washington,C=US$',
-     gives: {builder: nvidia, kind: mobile}, strength: C, from: recog, note: 'NVIDIA SHIELD (Android) with Google Cast (Darcy)',
+     gives: {builder: nvidia, kind: [media_player, mobile]}, strength: C, from: recog, note: 'NVIDIA SHIELD (Android) with Google Cast (Darcy)',
      match: ['CN=NVidia Darcy NVidia Tegra K1-Denver Cast ICA,OU=Widevine,O=Google Inc,L=Kirkland,ST=Washington,C=US']}
   - {id: recog_issuer_c5464684, see: tls.issuer, re: '^CN=Yealink Equipment Issuing CA,OU=yealink\.com,O=Yealink Network Technology Co\.\\,Ltd.,L=Xiamen,ST=Fujian,C=CN$',
      gives: {builder: yealink, kind: phone}, strength: C, from: recog, note: 'Yealink VoIP Phone',
@@ -4820,7 +4820,7 @@ rules:
      gives: {kind: camera}, strength: C, from: recog, note: 'Hipcam IP camera running the RealServer RTSP server.',
      match: ['Hipcam RealServer/V1.0']}
   - {id: recog_rtsp_eec8a244, see: rtsp.server, re: '^Dahua Rtsp Server$',
-     gives: {builder: dahua, kind: camera}, strength: C, from: recog, note: 'Dahua IP Camera',
+     gives: {builder: dahua, kind: [camera, recorder]}, strength: C, from: recog, note: 'Dahua IP Camera',
      match: ['Dahua Rtsp Server']}
   - {id: recog_rtsp_8d75605c, see: rtsp.server, re: '^HiIpcam\/V\d+R\d+ VodServer\/[\d\.]+$',
      gives: {builder: foscam, kind: camera}, strength: C, from: recog, note: 'Foscam IP Camera',

@@ -35,7 +35,7 @@ specification in `docs/dev/` and tested against something real.
 | `nocturne-netsim` | **done** | 94 | The demo campus converges, survives the loss of a distribution switch, and all five teaching labs behave as documented. |
 | `nocturne-ai` | **done** | 71 | Provider wire formats against local HTTP fixtures; the agent loop and the secret redactor against fixed scripts, including a configuration with one line per rule that must redact identically twice over, and a proof that a careless pattern from any one device type changes nothing. |
 | `nocturne-design` | **done** | 70 | Every design in the suite is booted in the simulator and every check it declares is probed. A 240-case matrix of sites × redundancy × WAN × routing, head-counts from 5 to 2,000. Redundancy proved by removing a core. |
-| `nocturne-identify` | **done** | 130 | What a thing on the network is, how sure, and why: 323 makers, some 1,670 rules with their examples, 79 whole devices, among them 37 from answers others published and a RouterOS asked here, and evidence thrown together by chance. Nothing of it has been checked against a real camera yet. |
+| `nocturne-identify` | **done** | 134 | What a thing on the network is, how sure, and why: 323 makers, some 1,670 rules with their examples, 79 whole devices, among them 37 from answers others published and a RouterOS asked here, and evidence thrown together by chance. Nothing of it has been checked against a real camera yet. |
 
 ## Core
 

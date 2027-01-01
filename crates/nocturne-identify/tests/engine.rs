@@ -757,3 +757,61 @@ fn a_name_is_proposed_and_never_invented() {
     assert_eq!(name(&open, mac).as_deref(), Some("Dahua device …0A01"));
     assert_eq!(name(&[], mac).as_deref(), Some("Device …0A01"));
 }
+
+/// The collection Recog has one word where a maker uses one firmware for
+/// several things. Nobody may be told that his camera is a recorder, or the
+/// router of his house an access point, because of a name both show.
+#[test]
+fn a_name_that_two_kinds_of_things_show_tells_neither() {
+    let packs = Packs::built_in();
+    for (field, value, kinds) in [
+        ("http.server", "Hikvision-Webs", &["camera", "recorder"][..]),
+        ("http.realm", "hikvision", &["camera", "recorder"]),
+        ("rtsp.server", "Dahua Rtsp Server", &["camera", "recorder"]),
+        ("http.server", "Cross Web Server", &["camera", "recorder"]),
+        ("http.title", "FRITZ!Box", &["access_point", "router"]),
+        ("http.realm", "WRT54G", &["access_point", "router"]),
+        (
+            "ftp.banner",
+            "Welcome to ASUS RT-AC68U FTP service.",
+            &["access_point", "router"],
+        ),
+        (
+            "tls.subject",
+            "CN=UBNT-68:72:51:4B:90:16,OU=Technical Support,O=Ubiquiti Networks Inc.,L=San Jose,ST=CA,C=US",
+            &["access_point", "radio_bridge"],
+        ),
+        (
+            "snmp.sys_descr",
+            "ArubaOS (MODEL: Aruba7005), Version 10.7.0.1 SSR (91033)",
+            &["access_point", "wireless_controller"],
+        ),
+        // And the ones it has a wrong word for.
+        (
+            "snmp.sys_descr",
+            "APC - 16-port IP KVM - version: V_2.0.0-2 (Oct/17/06)",
+            &[],
+        ),
+        ("snmp.sys_descr", "WJ-HD300 SWVer1.53", &["recorder"]),
+        ("snmp.sys_descr", "Epson Network Projector", &["projector"]),
+        (
+            "snmp.sys_descr",
+            "Juniper Networks, Inc MX-8 7.6.2.3 REL",
+            &["wireless_controller"],
+        ),
+        (
+            "sip.server",
+            "Grandstream UCM6202V1.4A 1.0.15.16",
+            &["phone_exchange"],
+        ),
+        ("sip.server", "NEC SL2100/2.1", &["phone_exchange"]),
+    ] {
+        let mut said = packs
+            .identify(&[seen(field, value)], NOW)
+            .kind
+            .values()
+            .to_vec();
+        said.sort();
+        assert_eq!(said, kinds, "{field}: {value}");
+    }
+}

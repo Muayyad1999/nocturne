@@ -81,8 +81,12 @@ Step { do: 'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_
   * MAC addresses are compared first, although they are not the strongest: only
     they tell whether another key stands on two boxes. A MAC that a list tells
     (`told.mac`) counts while the newest answer of that list calls it connected.
+  * What a switch, a router or a lease has of a thing in its tables (`asked:
+    told`: chassis, names) joins like its own word; the entries of a list
+    (`told.*`) give no key but the MAC.
   * A private MAC (second digit `2`, `6`, `A` or `E`) joins only within its own
-    network, for a week.
+    network, for a week. The address routers share for a gateway (VRRP, HSRP in
+    its three forms, GLBP) joins nothing.
   * Whole product lines leave the works with one SSH key, one certificate or one
     ONVIF number. A key seen on more than one MAC, or beside two serial
     numbers, stops joining and becomes a trace of the builder; the engine gives
@@ -482,7 +486,10 @@ mDNS or DHCP text, else C, E below its certainty of 0.7. Only the first of its
 rules that matches counts (`first_only: true`). Its weak points are answered by
 the rules above, which stand before it. It calls IOS and Junos routers; they run
 switches, access points and firewalls too, and RouterOS runs in MikroTik's
-switches and radios, so those kinds are a set and the board decides. A program
+switches and radios, so those kinds are a set and the board decides. What it
+calls a WAP is mostly the router of a house, and its recorder a web server that
+Hikvision's cameras have too: sets again (`kinds` in `examples/import_recog.rs`
+has the whole list). A program
 anybody puts on any box (pfSense, TrueNAS) is no model: its maker is the brand,
 and its name is the label until the box gives a better one.
 

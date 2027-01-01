@@ -836,6 +836,11 @@ fn kinds(word: &str, about: &str, maker: Option<&str>, packs: &Packs) -> Vec<Kin
     let about = about.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| about.contains(word));
     match word {
+        // The maker makes printers too, and a projector shows pictures.
+        "Printer" | "Multifunction Device" if has(&["projector"]) => vec![Projector],
+        "Printer" | "Multifunction Device" if has(&["label printer", "barcode"]) => {
+            vec![LabelPrinter]
+        }
         "Printer" | "Multifunction Device" | "Copier" | "Print Server" => {
             // Who makes label printers alone is known by the maker.
             let labels = maker
@@ -856,18 +861,25 @@ fn kinds(word: &str, about: &str, maker: Option<&str>, packs: &Packs) -> Vec<Kin
         "Router" if maker == Some("mikrotik") => {
             vec![Router, Switch, AccessPoint, RadioBridge]
         }
+        // Programs that look after routers and run on a server.
+        "SD-WAN Appliance" | "Router" if has(&["vmanage"]) => Vec::new(),
         "Router" | "Broadband Router" | "ADSL Router" | "ADSL Modem" | "DSL Modem"
         | "Cable Modem" | "DOCSIS Cable Modem" | "SD-WAN Appliance" | "WAN Accelerator" => {
             vec![Router]
         }
         "Networking" if has(&["udm", "udr", "ucg"]) => vec![Router],
+        // ArubaOS runs in controllers and in the access points behind them;
+        // what runs in the switches is ArubaOS-CX.
+        "Switch" if has(&["aruba os 8", "aruba os 10"]) => vec![WirelessController, AccessPoint],
+        "Switch" if has(&["virtual library"]) => vec![Storage],
         "Switch" | "Hub" => vec![Switch],
-        "WAP" | "WLAN Repeater" => vec![AccessPoint],
+        "WAP" | "WLAN Repeater" => wireless(&about),
         "Wireless Controller" => vec![WirelessController],
         "Firewall" | "IPS" => vec![Firewall],
         "Security Appliance" if has(&["meraki mx"]) => vec![Firewall],
         "VPN" => vec![Firewall, Router],
         "Laptop" | "Desktop" => vec![Computer],
+        "Tablet" if has(&["nvidia shield"]) => vec![MediaPlayer, Mobile],
         "Tablet" | "Mobile Phone" => vec![Mobile],
         "Thin Client" => vec![ThinClient],
         "Mainframe" => vec![Server],
@@ -875,7 +887,15 @@ fn kinds(word: &str, about: &str, maker: Option<&str>, packs: &Packs) -> Vec<Kin
         "Lights Out Management" | "Management Processor" | "Onboard Administrator" => {
             vec![ManagementProcessor]
         }
+        "NAS" | "Storage" | "Storage Appliance" | "Tape Library"
+            if has(&["digital disk recorder"]) =>
+        {
+            vec![Recorder]
+        }
         "NAS" | "Storage" | "Storage Appliance" | "Tape Library" => vec![Storage],
+        // One firmware with one video server, and one page, for cameras and
+        // the recorders they hang on.
+        "IP Camera" | "Web Cam" if has(&["dahua", "hanwha"]) => vec![Camera, Recorder],
         "IP Camera" | "Web Cam" if has(&["door station"]) => vec![Intercom],
         "IP Camera" | "Web Cam" => vec![Camera],
         "Video Encoder" => vec![Encoder],
@@ -883,10 +903,23 @@ fn kinds(word: &str, about: &str, maker: Option<&str>, packs: &Packs) -> Vec<Kin
         "DVR" if matches!(maker, Some("tivo")) || has(&["tivo", "nagra", "opentv"]) => {
             vec![MediaPlayer]
         }
+        "DVR" if has(&["webcam", "hikvision"]) => vec![Camera, Recorder],
         "DVR" | "Cloud Network Video Recorder" => vec![Recorder],
         "Access Control" if has(&["netvr"]) => vec![Recorder],
         "Access Control" => vec![AccessControl],
         "Alarm Panel" => vec![AlarmPanel],
+        // The box in the cellar, which has lines going out as well.
+        "VoIP" | "SIP Device" | "SIP Gateway" | "VoIP Gateway" | "Media Gateway"
+            if has(&[
+                "grandstream ucm",
+                "nec sl",
+                "nec univerge",
+                "fortivoice",
+                "pbx in a",
+            ]) =>
+        {
+            vec![PhoneExchange]
+        }
         "VoIP" | "SIP Device" => {
             if has(&["adapter", "gateway", "ata", "spa112", "spa122", "rt31p2"]) {
                 vec![VoiceGateway]
@@ -964,6 +997,44 @@ fn kinds(word: &str, about: &str, maker: Option<&str>, packs: &Packs) -> Vec<Kin
         "Device" if has(&["nanoleaf"]) => vec![Light],
         "Device" if has(&["bird home"]) => vec![Intercom],
         _ => Vec::new(),
+    }
+}
+
+/// What Recog calls "WAP" has an aerial: most are the router of a house, some
+/// one end of a radio link or the box that looks after access points, and the
+/// rest are access points.
+fn wireless(about: &str) -> Vec<Kind> {
+    use Kind::*;
+    let has = |words: &[&str]| words.iter().any(|word| about.contains(word));
+    if has(&["kvm", "solution engine"]) {
+        return Vec::new();
+    }
+    if has(&["juniper wlc", "cisco controller", "hipath"]) {
+        return vec![WirelessController];
+    }
+    if has(&["radio", "ubiquiti wap", "ubiquiti wireless ap"]) || about == "3com wap" {
+        return vec![AccessPoint, RadioBridge];
+    }
+    // Only a router says where the way out is, and it does so over UPnP.
+    let routes = has(&[
+        "router",
+        "upnp",
+        "modem",
+        "fritz!box",
+        "wrt",
+        "smart wi-fi",
+        "orbi",
+        "aicloud",
+        "aircube",
+        "airties",
+        "arescom",
+        "wbr-",
+        "wimax",
+    ]);
+    if routes {
+        vec![Router, AccessPoint]
+    } else {
+        vec![AccessPoint]
     }
 }
 

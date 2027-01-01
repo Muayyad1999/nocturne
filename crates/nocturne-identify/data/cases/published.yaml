@@ -36,9 +36,10 @@ cases:
      expect: {builder: [sure, reolink], brand: [possible, reolink]}}
   - {name: a nameless camera on Wi-Fi, from: recog, note: 'added: the register, of a maker of radio modules', sees: {mac.registry: Hui Zhou Gaoshengda Technology, rtsp.server: Hipcam RealServer/V1.0},
      expect: {kind: [likely, camera], brand: unknown}}
-  - {name: a recorder by the certificate the works gave it, from: recog,
+  - {name: a camera or a recorder by the certificate the works gave it, from: recog,
+     note: 'it says DVRNVR; that no camera carries it nobody has shown',
      sees: {tls.subject: 'CN=www.hikvision.com,OU=DVRNVR,O=HIKVISION,L=HangZhou,ST=ZheJiang,C=CN'},
-     expect: {builder: [likely, hikvision], kind: [likely, recorder]}}
+     expect: {builder: [likely, hikvision], kind: [likely, [camera, recorder]]}}
 
   # ---- the network
   - {name: an access point of UniFi, from: recog, note: 'added: the register', sees: {snmp.sys_descr: UAP-AC-Mesh-Pro 4.3.21.11325, mac.registry: Ubiquiti},

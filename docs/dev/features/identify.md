@@ -30,7 +30,12 @@ Shelf::default().put(Own { name, text, asks_on })         // a person's own pack
 * `brand` and `builder` are ids of makers; `packs.name_of(question, id)`
   turns an id or a kind into what a person reads.
 * A `Reason` without a `strength` counts for nothing: it says who was asked
-  and did not say. What nobody asked stands in `not_asked`, with why.
+  and did not say, and its `value` is cut: the observation holds it whole.
+  What nobody asked stands in `not_asked`, with why.
+* `Sighting.lab` is what `Device::network()` of the core says of the device
+  that saw it: nothing for the real network, else the lab. There is one rule
+  for which lab something belongs to, and it is that one. `Sighting.network`
+  is the piece of network in which an address and a name hold.
 * `Identity.careful` means: leave it alone until a person allows more. It is
   set by the kinds that a building, a machine or a patient hangs on, and by
   the ports they listen on.
