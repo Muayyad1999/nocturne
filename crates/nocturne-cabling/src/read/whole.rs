@@ -80,10 +80,7 @@ fn read_all(
     let mut works: BTreeMap<usize, Work> = BTreeMap::new();
     let mut rows: BTreeMap<usize, ReadRow> = BTreeMap::new();
     let mut ready = Vec::new();
-    let is_outline = columns.about == About::Places
-        && outline::is_single(&grid, &layout)
-        && (layout.header.is_none()
-            || layout.rows.iter().any(|(at, _)| grid.lines[*at].indent > 0));
+    let is_outline = is_outline(columns.about, &grid, &layout);
     let outline = if is_outline {
         outlined(&grid, &layout)
     } else {
@@ -205,6 +202,13 @@ fn read_all(
     Ok((reading, grid, layout))
 }
 
+/// Whether its lines are places that stand in one another.
+fn is_outline(about: About, grid: &Grid, layout: &Layout) -> bool {
+    about == About::Places
+        && outline::is_single(grid, layout)
+        && (layout.header.is_none() || layout.rows.iter().any(|(at, _)| grid.lines[*at].indent > 0))
+}
+
 /// The rows of a list that are not written, as a table to go on with in a
 /// spreadsheet: as they came, with what is open beside each. Nothing that
 /// reads like a secret is in it; that stands in the list it came from.
@@ -228,6 +232,12 @@ pub fn rest_as_csv(
         .enumerate()
         .map(|(at, line)| (line.n, at))
         .collect();
+    // A few lines of a tree say nothing without those they stand in.
+    let ways = if is_outline(reading.about, &grid, &layout) {
+        ways_down(&grid, &layout)
+    } else {
+        HashMap::new()
+    };
     let mut headings: Vec<String> = (0..grid.columns)
         .map(|column| {
             reading
@@ -239,6 +249,9 @@ pub fn rest_as_csv(
         .collect();
     if !sections.is_empty() {
         headings.push("Place".into());
+    }
+    if !ways.is_empty() {
+        headings = vec!["Place".into()];
     }
     headings.push("What is open".into());
     let mut out = csv_row(&headings);
@@ -267,10 +280,35 @@ pub fn rest_as_csv(
         if !sections.is_empty() {
             cells.push(sections.get(&line).copied().unwrap_or_default().to_owned());
         }
+        if let Some(way) = ways.get(&line) {
+            let is_held = row.cells.iter().any(|cell| cell.held);
+            cells = vec![if is_held { String::new() } else { way.clone() }];
+        }
         cells.push(why.clone());
         out.push_str(&csv_row(&cells));
     }
     Ok(out)
+}
+
+/// The lines of a tree, each with what it stands in: `Building A / Floor 1`.
+fn ways_down(grid: &Grid, layout: &Layout) -> HashMap<usize, String> {
+    let mut open: Vec<(u32, String)> = Vec::new();
+    layout
+        .rows
+        .iter()
+        .zip(outlined(grid, layout))
+        .map(|((line, _), entry)| {
+            open.retain(|(depth, _)| *depth < entry.depth);
+            let text = if looks_like_a_secret(&entry.text).is_some() {
+                String::new()
+            } else {
+                entry.text
+            };
+            open.push((entry.depth, text));
+            let way: Vec<&str> = open.iter().map(|(_, text)| text.as_str()).collect();
+            (*line, way.join(" / "))
+        })
+        .collect()
 }
 
 /// What a column was taken as, for the next list with the same headings. Only

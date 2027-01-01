@@ -295,7 +295,7 @@ pub(super) fn list(name: &str) -> String {
         .text
 }
 
-fn lists() -> Vec<PathBuf> {
+pub(super) fn lists() -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = std::fs::read_dir(folder())
         .unwrap()
         .map(|entry| entry.unwrap().path())

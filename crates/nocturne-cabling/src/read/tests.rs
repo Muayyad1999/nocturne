@@ -1,7 +1,7 @@
 //! What a person can rely on, whatever list it is. What becomes of whole
 //! lists is in [`super::lists`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -396,6 +396,39 @@ fn a_line_left_out_takes_what_is_in_it_along() {
 }
 
 #[test]
+fn what_is_left_of_a_tree_says_where_it_is() {
+    let list = "Building X\n  Floor 1\n  Floor 2\n    Closet 2A\n  Floor 3\n";
+    let choices: Choices = serde_json::from_value(json!({"leave": [3]})).unwrap();
+    let empty = Handful::new();
+    let reading = read_in(&empty, list, json!({"leave": [3]})).unwrap();
+    let around = Around {
+        records: &empty,
+        fields: &[],
+        uses: &[],
+        remembered: &|_, _| None,
+        begins: &super::lists::begins,
+    };
+    let csv = rest_as_csv(list, &choices, &around, &reading.open()).unwrap();
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines[0], "Place,What is open");
+    assert!(lines[1].starts_with("Building X / Floor 2,"), "{csv}");
+    assert!(
+        lines[2].starts_with("Building X / Floor 2 / Closet 2A,"),
+        "{csv}"
+    );
+    // And it is a list of places again.
+    let again = read_in(&empty, &csv, json!({})).unwrap();
+    assert_eq!(again.about, About::Places);
+    let made: Vec<&str> = again
+        .will_make
+        .places
+        .iter()
+        .map(|new| new.name.as_str())
+        .collect();
+    assert_eq!(made, ["Building X", "Floor 2", "Closet 2A"]);
+}
+
+#[test]
 fn a_taken_socket_is_shown_and_moved_only_when_that_is_wanted() {
     // Gi1/0/2 of the core goes to SW-A1 already.
     let text = "From;Port;To;Port\nSW-CORE;Gi1/0/2;SW-B2;3\n";
@@ -490,6 +523,75 @@ fn ten_thousand_rows_are_read_while_one_waits() {
     // Built without optimisation and beside other tests; the feature's own
     // test holds the promise of two seconds.
     assert!(took.as_secs() < 20, "{took:?}");
+}
+
+/// A list with letters taken out, doubled and put elsewhere. Always the same
+/// for the same number.
+fn mangled(text: &str, seed: u64) -> String {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut next = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below.max(1) as u64) as usize
+    };
+    const ODD: [char; 16] = [
+        '"', ';', '\t', ',', '\n', '/', '-', '[', ']', '0', '9', ':', '=', '\u{202E}', 'ß', '٣',
+    ];
+    let mut letters: Vec<char> = text.chars().collect();
+    for _ in 0..=next(12) {
+        let at = next(letters.len());
+        match next(4) {
+            0 if !letters.is_empty() => {
+                letters.remove(at);
+            }
+            1 => letters.insert(at.min(letters.len()), ODD[next(ODD.len())]),
+            2 => {
+                let to = (at + next(40)).min(letters.len());
+                let piece: Vec<char> = letters.drain(at.min(to)..to).collect();
+                let at = next(letters.len() + 1);
+                letters.splice(at..at, piece);
+            }
+            _ if !letters.is_empty() => letters[at] = ODD[next(ODD.len())],
+            _ => {}
+        }
+    }
+    letters.into_iter().collect()
+}
+
+#[test]
+fn a_list_broken_in_any_way_is_still_read() {
+    let few = campus();
+    let abouts = [
+        "places", "things", "ports", "cables", "jacks", "racks", "contacts", "connect", "units",
+        "rack",
+    ];
+    let mut read = 0;
+    for (at, path) in super::lists::lists().into_iter().enumerate() {
+        let name = path.display().to_string();
+        let text = decode(&std::fs::read(&path).unwrap(), None).unwrap().text;
+        for seed in 0..24 {
+            let text = mangled(&text, seed + 1_000 * at as u64);
+            let choices = match seed % 4 {
+                0 => json!({}),
+                n => json!({"as": abouts[(seed as usize + at) % abouts.len()], "header": n - 1}),
+            };
+            // An error is a sentence; what may not be is a crash.
+            let Ok(reading) = read_in(&few, &text, choices) else {
+                continue;
+            };
+            read += 1;
+            let counted: u32 = reading.counts.values().sum();
+            assert_eq!(counted as usize, reading.rows.len(), "{name} {seed}");
+            let numbers: HashSet<u32> = reading.rows.iter().map(|row| row.n).collect();
+            assert_eq!(numbers.len(), reading.rows.len(), "{name} {seed}");
+            for row in &reading.rows {
+                let writes = !(row.ops.is_empty() && row.after.is_empty());
+                assert!(!writes || row.status.writes(), "{name} {seed}: {row:?}");
+            }
+        }
+    }
+    assert!(read > 600, "{read}");
 }
 
 #[test]

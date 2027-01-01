@@ -1,19 +1,19 @@
 //! What is sent to the door, and what it answers.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use nocturne_app::{AppError, AppResult};
 use nocturne_cabling::ident::Ref;
 use nocturne_cabling::model::{How, Who};
 use nocturne_cabling::op::{MAX_OPS, Op};
+use nocturne_cabling::read::Held;
 use nocturne_cabling::rules::{Level, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::shelf::{FromReading, Items, Sheet, Shelf};
 use super::too_many;
-use nocturne_cabling::read::Held;
-use std::sync::Arc;
 
 /// The parameters of `places.apply`.
 #[derive(Clone, Debug, Default, Deserialize)]
