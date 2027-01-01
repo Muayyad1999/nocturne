@@ -45,7 +45,8 @@ export function VaultGate() {
   useEffect(() => {
     if (!sought || state === undefined) return;
     useVaultGate.setState({ sought: false });
-    if (state !== 'locked') toast.info('The vault is unlocked already', { description: 'What did not work without it can be tried again.' });
+    if (state === 'locked') return;
+    toast.info('The vault is unlocked already', { description: 'What did not work without it can be tried again.' });
   }, [sought, state]);
 
   const passed = gate?.state === 'passed';

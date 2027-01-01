@@ -201,6 +201,13 @@ describe('a host key that changed', () => {
     expect(toasts()).toEqual(['The key of EDGE-1 is trusted. Nocturne connects to it again.']);
   });
 
+  it('is not answered by a press beside it', async () => {
+    await open();
+    await meet(key('EDGE-1', '11'));
+    act(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    expect(title()).toBe('EDGE-1 shows another key than before');
+  });
+
   it('asks again from the start when the device shows yet another key meanwhile', async () => {
     await open();
     await meet(key('EDGE-1', '11'));
@@ -322,6 +329,7 @@ describe('a host key that changed', () => {
     await open();
     await meet(key('EDGE-1', '11'));
     expect(title()).toBe('Unlock Nocturne');
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
     vault = { state: 'unlocked', since: 6_000 };
     await publish('vault.changed', vault);
     await settle();

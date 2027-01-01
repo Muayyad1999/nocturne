@@ -182,6 +182,13 @@ describe('a locked vault', () => {
     expect(band()).toBeUndefined();
   });
 
+  it('stays, with what was typed, when somebody presses beside it', async () => {
+    await open();
+    type('correct horse');
+    act(() => document.querySelector('article')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    expect(field().value).toBe('correct horse');
+  });
+
   it('opens with the right password, and says that what waited goes on', async () => {
     await open();
     type(MASTER);
