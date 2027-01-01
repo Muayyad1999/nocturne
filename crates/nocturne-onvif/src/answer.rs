@@ -46,6 +46,11 @@ impl Answer {
         }
     }
 
+    /// Any text that was made of it, with stars where one of our secrets stood.
+    pub(crate) fn without_secrets(&self, text: &str) -> String {
+        self.secrets.out_of(text)
+    }
+
     /// An address in it, which knows whether one of our secrets is part of it.
     pub(crate) fn address(&self, path: &str) -> Option<Address> {
         Address::read(self.said(path)?).map(|address| address.knowing(&self.secrets))

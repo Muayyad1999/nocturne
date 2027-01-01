@@ -178,8 +178,14 @@ fn turned(result: &Element) -> Option<Turned> {
 /// where one of them has film, there is film.
 ///
 /// A track whose first change is an end had film before it, for as long as we
-/// look.
-fn stretches(mut turns: Vec<Turned>, from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<Stretch> {
+/// look. One without an end goes on until `now` and no further: what is still
+/// being filmed was not filmed yet for the rest of the day.
+fn stretches(
+    mut turns: Vec<Turned>,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Vec<Stretch> {
     turns.sort_by_key(|turn| turn.at);
     let mut open: BTreeMap<String, Option<DateTime<Utc>>> = BTreeMap::new();
     let mut all: Vec<Stretch> = Vec::new();
@@ -203,7 +209,7 @@ fn stretches(mut turns: Vec<Turned>, from: DateTime<Utc>, to: DateTime<Utc>) -> 
         }
     }
     for start in open.into_values().flatten() {
-        add(start, to);
+        add(start, now);
     }
     all.sort_by_key(|stretch| stretch.from);
     let mut joined: Vec<Stretch> = Vec::new();
@@ -240,7 +246,8 @@ impl Device {
 
     /// Where between two moments a recording has pictures. `None` when this
     /// device does not tell: then only its first and its last moment are
-    /// known, and that is no solid bar.
+    /// known, and that is no solid bar. What is being filmed right now ends at
+    /// the time the device's own clock shows.
     pub async fn film_of(
         &self,
         recording: &Recording,
@@ -269,7 +276,7 @@ impl Device {
             return Ok(None);
         }
         Ok(Some(Search {
-            found: stretches(turns, from, to),
+            found: stretches(turns, from, to, self.its_time()),
             whole: found.whole,
         }))
     }

@@ -317,7 +317,11 @@ async fn every_property_is_written_and_read_back() {
             );
         }
         if name != "time.now" {
-            after.change(name, &one(), &fields(wanted)).await.unwrap();
+            let said = after.change(name, &one(), &fields(wanted)).await.unwrap();
+            assert!(
+                said.iter().all(|note| !note.contains("breaks off")),
+                "{name}: {said:?}"
+            );
             assert_eq!(after.steps().unwrap(), [], "{name}: it is so already");
         }
         camera.forget();
@@ -498,6 +502,173 @@ async fn gateway_and_address_go_out_in_the_order_that_keeps_the_way_open() {
     assert_eq!(plan[1].at.as_deref(), Some("198.51.100.15"));
 }
 
+/// Where there is no way back to it the plan says so, or is not made.
+#[tokio::test]
+async fn without_a_gateway_only_its_own_network_reaches_it() {
+    let (camera, shelf, device) = camera().await;
+    camera.from("192.0.2.200");
+    let away = json!({"address": "198.51.100.15", "gateway": null});
+    let why = refusal(&device, "network.ipv4", &one(), away).await;
+    assert!(why.contains("in the network of 198.51.100.15/24"), "{why}");
+    // One that had none is set up as it is, and it is said what that means.
+    *shelf.lock().unwrap().only(Op::GetNetworkDefaultGateway) = element("<tt:NetworkGateway/>");
+    for (address, notes) in [("198.51.100.15", 1), ("192.0.2.15", 0)] {
+        let wanted = fields(json!({"address": address}));
+        let mut sheet = device.sheet();
+        let said = sheet.change("network.ipv4", &one(), &wanted).await;
+        let said = said.unwrap();
+        assert_eq!(said.len(), notes, "{said:?}");
+        assert!(said.iter().all(|note| note.contains("It has no gateway")));
+    }
+}
+
+/// Every one of them was there before, and every one is there again: what came
+/// from a DHCP server is not typed in by us when it is put back.
+#[tokio::test]
+async fn what_a_dhcp_server_gave_can_be_put_back() {
+    let by_dhcp = |name: &str, entry: &str, what: &str| {
+        element(&format!(
+            "<tt:{name}><tt:FromDHCP>true</tt:FromDHCP><tt:{entry}><tt:Type>IPv4</tt:Type>\
+             <tt:IPv4Address>{what}</tt:IPv4Address></tt:{entry}></tt:{name}>"
+        ))
+    };
+    let (camera, shelf, device) = camera().await;
+    {
+        let mut shelf = shelf.lock().unwrap();
+        let interface = shelf.only(Op::GetNetworkInterfaces);
+        interface
+            .at_mut("IPv4/Config/DHCP")
+            .unwrap()
+            .set_text("true");
+        *shelf.only(Op::GetDNS) = by_dhcp("DNSInformation", "DNSFromDHCP", "192.0.2.53");
+        *shelf.only(Op::GetNTP) = by_dhcp("NTPInformation", "NTPFromDHCP", "192.0.2.123");
+        shelf
+            .only(Op::GetSystemDateAndTime)
+            .at_mut("DateTimeType")
+            .unwrap()
+            .set_text("NTP");
+    }
+    for (name, wanted, op) in [
+        ("network.ipv4", json!({"dns1": "192.0.2.99"}), Op::SetDNS),
+        ("time.source", json!({"server": "192.0.2.99"}), Op::SetNTP),
+    ] {
+        let was = device.sheet().read(name, &one()).await.unwrap();
+        let field = wanted.as_object().unwrap().keys().next().unwrap().clone();
+        assert_eq!(was.values[&field], Value::Null, "{name}");
+        assert!(
+            was.notes
+                .iter()
+                .any(|note| note.contains("by DHCP: 192.0.2."))
+        );
+        for (values, manual) in [(wanted, 1), (json!({&field: null}), 0)] {
+            let mut sheet = device.sheet();
+            sheet.change(name, &one(), &fields(values)).await.unwrap();
+            let plan = sheet.steps().unwrap();
+            assert_eq!(plan.len(), 1, "{name}");
+            device.send(&plan[0].request).await.unwrap();
+            let sent = camera.got(op).pop().unwrap().body();
+            let by_dhcp = if manual == 0 { "true" } else { "false" };
+            assert_eq!(sent.said("FromDHCP"), Some(by_dhcp), "{name}");
+            let typed = sent.elements().filter(|e| e.name().ends_with("Manual"));
+            assert_eq!(typed.count(), manual, "{name}");
+            assert_eq!(sheet.off(&device).await.unwrap(), [], "{name}");
+        }
+    }
+}
+
+/// A list of name servers goes back whole, like everything else.
+#[tokio::test]
+async fn a_third_name_server_and_one_of_ipv6_stay() {
+    let (camera, shelf, device) = camera().await;
+    let server = |kind: &str, address: &str| {
+        format!(
+            "<tt:DNSManual><tt:Type>{kind}</tt:Type><tt:{kind}Address>{address}</tt:{kind}Address>\
+             </tt:DNSManual>"
+        )
+    };
+    *shelf.lock().unwrap().only(Op::GetDNS) = element(&format!(
+        "<tt:DNSInformation><tt:FromDHCP>false</tt:FromDHCP>{}{}{}</tt:DNSInformation>",
+        server("IPv4", "192.0.2.53"),
+        server("IPv6", "2001:db8::53"),
+        server("IPv4", "192.0.2.55"),
+    ));
+    let told = |asked: Asked| -> Vec<String> {
+        let all = asked.body();
+        all.each("DNSManual")
+            .map(|e| {
+                let kind = e.said("Type").unwrap();
+                e.said(&format!("{kind}Address")).unwrap().to_owned()
+            })
+            .collect()
+    };
+    for (wanted, expected) in [
+        (
+            json!({"dns1": "192.0.2.54"}),
+            vec!["192.0.2.54", "2001:db8::53", "192.0.2.55"],
+        ),
+        (
+            json!({"dns2": "2001:db8::54"}),
+            vec!["192.0.2.54", "2001:db8::54", "192.0.2.55"],
+        ),
+    ] {
+        let mut sheet = device.sheet();
+        let wanted = fields(wanted);
+        sheet.change("network.ipv4", &one(), &wanted).await.unwrap();
+        device
+            .send(&sheet.steps().unwrap()[0].request)
+            .await
+            .unwrap();
+        assert_eq!(told(camera.got(Op::SetDNS).pop().unwrap()), expected);
+        assert_eq!(sheet.off(&device).await.unwrap(), []);
+    }
+    *shelf.lock().unwrap().only(Op::GetDNS) =
+        element("<tt:DNSInformation><tt:FromDHCP>false</tt:FromDHCP></tt:DNSInformation>");
+    let second = json!({"dns2": "192.0.2.54"});
+    let why = refusal(&device, "network.ipv4", &one(), second).await;
+    assert!(why.contains("dns1: is needed"), "{why}");
+}
+
+/// Reached by its name, one of its addresses may be known all the same. The
+/// wrong interface is another address on another wire.
+#[tokio::test]
+async fn of_several_interfaces_the_one_we_came_by_is_meant() {
+    let (_, shelf, _) = camera().await;
+    let first = shelf.lock().unwrap().lists[&Op::GetNetworkInterfaces][0].clone();
+    let mut second = first.clone();
+    second.set_attribute("token", "eth1");
+    second.at_mut("Info/Name").unwrap().set_text("eth1");
+    second
+        .at_mut("IPv4/Config/Manual/Address")
+        .unwrap()
+        .set_text("10.9.9.9");
+    for (also, address, notes) in [
+        (vec!["192.0.2.14"], "192.0.2.14", 0),
+        (vec![], "10.9.9.9", 1),
+    ] {
+        let mut reached = nocturne_onvif::Reached::new(false, "gate.example", 80);
+        reached.also = also.into_iter().map(str::to_owned).collect();
+        let camera = Camera::at(Login::Open, reached);
+        let services = String::from_utf8(recorded("services")).unwrap();
+        let services = services.replace("192.0.2.14", "gate.example");
+        camera.says(Op::GetServices, services.into_bytes());
+        let mut shelf = Shelf::new();
+        shelf.lists.insert(
+            Op::GetNetworkInterfaces,
+            vec![first.clone(), second.clone()],
+        );
+        camera.script(move |asked| shelf.answer(asked));
+        let device = Device::meet(camera.clone()).await;
+        let mut sheet = device.sheet();
+        let found = sheet.read("network.ipv4", &one()).await.unwrap();
+        assert_eq!(found.values["address"], address);
+        assert_eq!(found.notes.len(), notes, "{:?}", found.notes);
+        let wanted = fields(json!({"dhcp": true}));
+        let said = sheet.change("network.ipv4", &one(), &wanted).await.unwrap();
+        let guessed = said.iter().filter(|note| note.contains("gate.example"));
+        assert_eq!(guessed.count(), notes, "{said:?}");
+    }
+}
+
 /// What was one change for a person is three requests, and after the first of
 /// them the camera may be somewhere else.
 #[tokio::test]
@@ -674,6 +845,14 @@ async fn a_list_of_who_may_talk_to_it_never_shuts_this_computer_out() {
     let wanted = json!({"enabled": true, "kind": "only", "only": ["192.0.2.0/24"]});
     let plan = steps(&device, "network.allow", &one(), wanted).await;
     device.send(&plan[0].request).await.unwrap();
+    // While it is off there is no list to keep, and no word for what it does.
+    for wanted in [
+        json!({"enabled": false, "kind": "only"}),
+        json!({"enabled": false, "never": ["192.0.2.9"]}),
+    ] {
+        let why = refusal(&device, "network.allow", &one(), wanted).await;
+        assert!(why.contains("means nothing while it is off"), "{why}");
+    }
     // Off is a list that holds nobody back.
     let plan = steps(&device, "network.allow", &one(), json!({"enabled": false})).await;
     device.send(&plan[0].request).await.unwrap();
@@ -681,6 +860,146 @@ async fn a_list_of_who_may_talk_to_it_never_shuts_this_computer_out() {
     let filter = sent.child("IPAddressFilter").unwrap();
     assert_eq!(filter.said("Type"), Some("Deny"));
     assert!(filter.child("IPv4Address").is_none());
+}
+
+/// An empty list under the word for "only these": it was off, and after a
+/// change and back it is off again, whichever word the device has there then.
+#[tokio::test]
+async fn a_list_that_was_off_can_be_put_back() {
+    let (camera, shelf, device) = camera().await;
+    camera.from("192.0.2.200");
+    *shelf.lock().unwrap().only(Op::GetIPAddressFilter) =
+        element("<tt:IPAddressFilter><tt:Type>Allow</tt:Type></tt:IPAddressFilter>");
+    let was = device.sheet().read("network.allow", &one()).await.unwrap();
+    let off = json!({"enabled": false, "kind": null, "only": [], "never": []});
+    assert_eq!(was.values, fields(off));
+    let why = refusal(&device, "network.allow", &one(), json!({"enabled": true})).await;
+    assert!(why.contains("kind: is needed"), "{why}");
+    let on = json!({"enabled": true, "kind": "only", "only": ["192.0.2.0/24"]});
+    for wanted in [fields(on), was.values] {
+        let mut sheet = device.sheet();
+        sheet
+            .change("network.allow", &one(), &wanted)
+            .await
+            .unwrap();
+        device
+            .send(&sheet.steps().unwrap()[0].request)
+            .await
+            .unwrap();
+        assert_eq!(sheet.off(&device).await.unwrap(), []);
+    }
+}
+
+/// On without a rule, as a camera of a few years ago has it: switched off for
+/// a try, it can be as it was.
+#[tokio::test]
+async fn summer_time_without_a_rule_can_be_put_back() {
+    let (_, shelf, device) = camera().await;
+    shelf
+        .lock()
+        .unwrap()
+        .only(Op::GetSystemDateAndTime)
+        .at_mut("DaylightSavings")
+        .unwrap()
+        .set_text("true");
+    let was = device.sheet().read("time.summer", &one()).await.unwrap();
+    assert_eq!(
+        (&was.values["enabled"], &was.values["from_month"]),
+        (&json!(true), &Value::Null)
+    );
+    for wanted in [fields(json!({"enabled": false})), was.values] {
+        let mut sheet = device.sheet();
+        sheet.change("time.summer", &one(), &wanted).await.unwrap();
+        device
+            .send(&sheet.steps().unwrap()[0].request)
+            .await
+            .unwrap();
+        assert_eq!(sheet.off(&device).await.unwrap(), []);
+    }
+    // Whoever switches it on without a word about the rule forgot it.
+    let (_, _, device) = self::camera().await;
+    let why = refusal(&device, "time.summer", &one(), json!({"enabled": true})).await;
+    assert!(why.contains("from_month: is needed"), "{why}");
+}
+
+/// A name in a code of the maker's own comes out with a mark for every sign
+/// that could not be read. Sent back with the rest it would be those marks.
+#[tokio::test]
+async fn a_name_nobody_can_read_is_not_written_over() {
+    let camera = Camera::new(Login::Open);
+    let mut shelf = Shelf::new();
+    shelf
+        .only(Op::GetVideoEncoderConfigurations2)
+        .at_mut("Name")
+        .unwrap()
+        .set_text("CODE");
+    let texts = shelf.lists.get_mut(&Op::GetOSDs2).unwrap();
+    texts[1]
+        .at_mut("TextString/PlainText")
+        .unwrap()
+        .set_text("CODE");
+    camera.script(move |asked| {
+        let (status, body) = shelf.answer(asked)?.unwrap();
+        // Two signs of GBK, which are no letters in the code everybody uses.
+        let text = String::from_utf8(body).unwrap();
+        let pieces: Vec<&[u8]> = text.split("CODE").map(str::as_bytes).collect();
+        Some(Ok((status, pieces.join(&b"\xb4\xf3\xc3\xc5"[..]))))
+    });
+    let device = Device::meet(camera.clone()).await;
+    for (name, wanted) in [
+        ("video.main", json!({"kbps": 2048})),
+        ("text.name", json!({"left": 0.5})),
+    ] {
+        let mut sheet = device.sheet();
+        assert!(!sheet.read(name, &one()).await.unwrap().values.is_empty());
+        let why = refusal(&device, name, &one(), wanted).await;
+        assert!(why.contains("would not go back as it was"), "{name}: {why}");
+    }
+    // The other stream has a name of its own, and a new text is what is wanted.
+    for (name, wanted) in [
+        ("video.light", json!({"kbps": 256})),
+        ("name.channel", json!({"text": "Gate"})),
+    ] {
+        assert_eq!(steps(&device, name, &one(), wanted).await.len(), 1);
+    }
+}
+
+/// Only what was asked for: another strength is no reason to turn the switch
+/// beside it, and two times that were odd before are in nobody's way.
+#[tokio::test]
+async fn one_number_of_the_picture_leaves_its_neighbours_alone() {
+    let (camera, shelf, device) = camera().await;
+    {
+        let mut shelf = shelf.lock().unwrap();
+        let is = shelf.only(Op::GetImagingSettings);
+        for (at, text) in [
+            ("WideDynamicRange/Mode", "ON"),
+            ("BacklightCompensation/Mode", "ON"),
+            ("Exposure/MinExposureTime", "50000"),
+        ] {
+            is.at_mut(at).unwrap().set_text(text);
+        }
+    }
+    for (name, wanted, changed) in [
+        (
+            "picture.backlight",
+            json!({"level": 60}),
+            "WideDynamicRange/Level",
+        ),
+        (
+            "picture.exposure",
+            json!({"gain_max": 30}),
+            "Exposure/MaxGain",
+        ),
+    ] {
+        let was = shelf.lock().unwrap().only(Op::GetImagingSettings).clone();
+        let plan = steps(&device, name, &one(), wanted).await;
+        device.send(&plan[0].request).await.unwrap();
+        let sent = camera.got(Op::SetImagingSettings).pop().unwrap().body();
+        let mut found = Vec::new();
+        differences(&was, sent.child("ImagingSettings").unwrap(), "", &mut found);
+        assert_eq!(found, [changed], "{name}");
+    }
 }
 
 /// Zone and clock are one object. Whoever changes the zone did not ask for the
@@ -976,6 +1295,25 @@ async fn what_the_older_service_told_is_written_by_the_older_service() {
         Some("001")
     );
     assert_eq!(sent.said("ForcePersistence"), Some("true"));
+
+    // It has whole numbers where the newer one may have others.
+    let why = refusal(&device, "video.light", &one(), json!({"fps": 12.5})).await;
+    assert!(why.contains("must be a whole number"), "{why}");
+
+    // One that puts the newer codec into the older service has its own part
+    // for it there, and is written where it was read.
+    let of_h265 = all
+        .replace(">H264</", ">H265</")
+        .replace("tt:H264>", "tt:H265>");
+    assert_ne!(of_h265, all);
+    camera.says(Op::GetVideoEncoderConfigurations, message(&format!(
+        "<trt:GetVideoEncoderConfigurationsResponse>{of_h265}</trt:GetVideoEncoderConfigurationsResponse>"
+    )));
+    camera.forget();
+    let plan = steps(&device, "video.light", &one(), json!({"key_every": 40})).await;
+    device.send(&plan[0].request).await.unwrap();
+    let sent = camera.got(Op::SetVideoEncoderConfiguration).remove(0);
+    assert_eq!(sent.body().said("Configuration/H265/GovLength"), Some("40"));
 }
 
 /// A question that got no answer is not "there is nothing to set".

@@ -379,6 +379,7 @@ impl Marks {
 pub struct Listening {
     to: Address,
     reference: Reference,
+    kept: String,
     /// By the stopwatch.
     ends: Duration,
     /// `false` once the device said that it cannot: then asking keeps it alive.
@@ -400,14 +401,23 @@ impl Listening {
     }
 
     /// Where it is, to be kept: a program that broke off without ending it can
-    /// do so after its next start, before the device runs out of room.
+    /// do so after its next start, before the device runs out of room. It holds
+    /// no login, also where the device wrote one into the address.
     pub fn kept(&self) -> String {
-        let mut kept = Element::new("", "PullPoint").with_attribute("at", &*self.reference.address);
-        for parameter in &self.reference.parameters {
-            kept.push(parameter.clone());
-        }
-        xml::write(&kept)
+        self.kept.clone()
     }
+}
+
+fn kept(reference: &Reference, answer: &Answer) -> String {
+    let address = match Address::read(&reference.address) {
+        Some(address) if address.had_login() => address.open(),
+        _ => reference.address.clone(),
+    };
+    let mut kept = Element::new("", "PullPoint").with_attribute("at", address);
+    for parameter in &reference.parameters {
+        kept.push(parameter.clone());
+    }
+    answer.without_secrets(&xml::write(&kept))
 }
 
 /// How long something still lives: the difference of two moments of the
@@ -445,6 +455,7 @@ impl Device {
         };
         Ok(Listening {
             to: self.pull_point(&reference.address)?,
+            kept: kept(&reference, &answer),
             reference,
             ends: now.steady + lives(&answer).unwrap_or(LASTS),
             renews: true,

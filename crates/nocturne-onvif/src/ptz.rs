@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ask::{Args, Request, Unasked, question};
 use crate::clock::read_lasting;
-use crate::failure::{Failure, Word};
+use crate::failure::Failure;
+use crate::fault::Kind;
 use crate::media::{Span, lens, span};
 use crate::op::{Op, Purpose, Service};
 use crate::session::Device;
@@ -568,12 +569,11 @@ impl Device {
         match options {
             Ok(options) => Ok(dome(&profile, Some(&config), Some(&options))),
             // It answered, only not this; it can be moved all the same.
-            Err(failure)
-                if matches!(
-                    failure.word(),
-                    Word::NotSupported | Word::Broken | Word::Refused
-                ) && !matches!(failure, Failure::Login { .. }) =>
-            {
+            // A line that broke, or a login, has told nothing about the motor.
+            Err(Failure::Absent(_) | Failure::NotAllowed { .. }) => {
+                Ok(dome(&profile, Some(&config), None))
+            }
+            Err(Failure::Fault(fault)) if fault.kind != Kind::NeedsLogin => {
                 Ok(dome(&profile, Some(&config), None))
             }
             Err(failure) => Err(failure),

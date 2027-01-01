@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use crate::address::Address;
@@ -25,6 +26,11 @@ use crate::xml::Element;
 /// power comes back in the year 2000 and refuses the right password; a look
 /// costs one question without a login, a refusal may cost the account.
 const CLOCK_GOOD_FOR: Duration = Duration::from_secs(300);
+
+/// How many pull points are remembered as ones a login was taken or refused
+/// for. Each has an address of its own, and a program that listens for a year
+/// has had thousands.
+const PULL_POINTS: usize = 64;
 
 /// A device that speaks the standard, over whatever [`Call`] reaches it.
 ///
@@ -55,6 +61,12 @@ fn about(to: &Address, request: &Request) -> About {
     (request.op(), to.path().to_owned(), request.about().to_vec())
 }
 
+/// Of pull points only the last ones are of any use. To forget one costs a
+/// question more at the next refusal.
+fn is_full<'a>(all: impl Iterator<Item = &'a About>) -> bool {
+    all.filter(|(op, ..)| op.is_at_pull_point()).count() >= PULL_POINTS
+}
+
 struct State {
     clock: Running,
     /// By the stopwatch.
@@ -78,6 +90,9 @@ struct State {
     doubt: bool,
     /// The question that was to clear such a doubt got no answer.
     unproven: bool,
+    /// A refusal was put down to the camera's clock, and nothing was accepted
+    /// since.
+    excused: bool,
     stopped: Option<Fault>,
 }
 
@@ -116,6 +131,7 @@ impl Device {
             barred: BTreeMap::new(),
             doubt: false,
             unproven: false,
+            excused: false,
             stopped: None,
         };
         Device {
@@ -148,6 +164,7 @@ impl Device {
         state.proof = None;
         state.doubt = false;
         state.unproven = false;
+        state.excused = false;
         state.clock_read = None;
     }
 
@@ -205,6 +222,11 @@ impl Device {
             Some(elsewhere) => Failure::Elsewhere(elsewhere),
             None => Failure::NoService(service),
         }
+    }
+
+    /// What the device's own clock shows now, as far as it told; ours else.
+    pub(crate) fn its_time(&self) -> DateTime<Utc> {
+        self.state().clock.time(self.call.now())
     }
 
     fn place(&self, service: Service) -> Result<Address, Failure> {
@@ -389,9 +411,13 @@ impl Device {
 
     fn worked(&self, about: About, request: &Request) {
         let mut state = self.state();
+        if about.0.is_at_pull_point() && is_full(state.accepted.iter()) {
+            state.accepted.retain(|(op, ..)| !op.is_at_pull_point());
+        }
         state.accepted.insert(about);
         state.doubt = false;
         state.unproven = false;
+        state.excused = false;
         if state.proof.is_none() && request.class() == Class::Read {
             state.proof = Some(request.clone());
         }
@@ -412,7 +438,15 @@ impl Device {
                 state.clock.told,
             )
         };
-        if by_token && let Some(moved_ms) = self.read_clock().await {
+        let moved = match by_token {
+            true => self.read_clock().await,
+            false => None,
+        };
+        // Once. A clock that is somewhere else at every look would excuse one
+        // wrong password after the other, until the account is locked.
+        if let Some(moved_ms) = moved
+            && !std::mem::replace(&mut self.state().excused, true)
+        {
             return Failure::ClockMoved { moved_ms };
         }
         let login = match proof {
@@ -424,6 +458,10 @@ impl Device {
             Login::Good => {
                 state.doubt = false;
                 state.unproven = false;
+                state.excused = false;
+                if about.0.is_at_pull_point() && is_full(state.barred.keys()) {
+                    state.barred.retain(|(op, ..), _| !op.is_at_pull_point());
+                }
                 // Not asked again: some devices count a "not allowed" as a
                 // wrong password.
                 state.barred.insert(about, said.clone());
@@ -442,7 +480,7 @@ impl Device {
         Failure::Login {
             said,
             // The time that went into it, not the one that was read since.
-            sure: !by_token || told,
+            sure: !by_token || (told && moved.is_none()),
             worked_before,
         }
     }

@@ -237,6 +237,11 @@ impl Property for Stream {
         };
         if let Some(fps) = want.number("fps", 0.01, 1000.0)? {
             fits("fps", fps, limits.fps.as_ref())?;
+            if fps.fract() != 0.0 && told.told_by.service() != Service::Media2 {
+                return Err(want
+                    .refuse("fps", "must be a whole number for the older media service")
+                    .into());
+            }
             if is.fps != Some(fps) {
                 set(config, "RateControl/FrameRateLimit", &decimal(fps));
             }
@@ -310,6 +315,9 @@ impl Property for Stream {
             }
         }
 
+        if *config == told.config {
+            return Ok(Done::default());
+        }
         done.notes.push(
             "The picture breaks off for some seconds, for everybody who watches and for the \
              recorder."
@@ -336,7 +344,7 @@ fn set_key_every(config: &mut Element, every: &str) {
         config.set_attribute("GovLength", every);
         return;
     }
-    for codec in ["H264", "MPEG4"] {
+    for codec in ["H264", "H265", "MPEG4"] {
         set(config, &format!("{codec}/GovLength"), every);
     }
 }
@@ -373,9 +381,11 @@ fn set_codec(
         // use may stand there.
         let every = config
             .said("H264/GovLength")
+            .or_else(|| config.said("H265/GovLength"))
             .or_else(|| config.said("MPEG4/GovLength"))
             .map(str::to_owned);
         config.remove("H264");
+        config.remove("H265");
         config.remove("MPEG4");
         if matches!(theirs, "H264" | "MPEG4") {
             let least = limits

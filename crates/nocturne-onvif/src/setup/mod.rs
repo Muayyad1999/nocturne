@@ -444,7 +444,9 @@ impl Sheet<'_> {
         let done = property.change(self, to, &want).await;
         match done.and_then(|done| {
             self.one_way_out(&want)
-                .map(|()| done)
+                // What could not be sent is said now and not when it is approved.
+                .and_then(|()| self.steps())
+                .map(|_| done)
                 .map_err(Failure::from)
         }) {
             Ok(done) => {
@@ -793,7 +795,17 @@ fn new_place(to: &Target, more: u32) -> u32 {
 
 /// Writes one of the standard's requests for a change.
 fn change(op: Op, args: Args) -> Result<Request, Unasked> {
-    question(op, &args, Purpose::Change, None)
+    let request = question(op, &args, Purpose::Change, None)?;
+    // The mark for a sign that could not be read. An object goes back whole, and
+    // this one would go back with a name in it that somebody has to type anew.
+    if request.shown().contains('\u{fffd}') {
+        return Err(Unasked::refused(
+            op.name(),
+            "would write over a text that the device sent in a code nobody can read here: it \
+             would not go back as it was",
+        ));
+    }
+    Ok(request)
 }
 
 /// The operation of the media service that told a thing.

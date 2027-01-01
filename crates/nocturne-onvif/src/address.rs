@@ -250,8 +250,9 @@ pub(crate) fn bracketed(host: &str) -> String {
 /// `password=…` under the many names makers have for it, whether `&` joins
 /// them or `_` inside the path, and `/admin:password/` as a step of the path.
 pub(crate) fn hide(path: &str) -> String {
-    const NAMES: [&str; 11] = [
+    const NAMES: [&str; 12] = [
         "password",
+        "pw",
         "passwd",
         "pass",
         "pwd",

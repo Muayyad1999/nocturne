@@ -85,6 +85,18 @@ fn a_stream_without_a_size_is_not_guessed_to_be_small() {
     assert_eq!(names, ["big", "wall", "again"]);
     let found = streams(&[size("big", 1920), size("list", 176)], "a");
     assert_eq!(found.light.unwrap().token, "list");
+    // One that carries the metadata alone is no stream, and no reason to doubt
+    // the sizes of the others.
+    let no_picture = Profile {
+        lens: None,
+        encoder: None,
+        ..size("metadata", 1)
+    };
+    let found = streams(&[no_picture, size("list", 640), size("big", 1920)], "a");
+    assert!(!found.unsure);
+    assert_eq!(found.main.unwrap().token, "big");
+    assert_eq!(found.light.unwrap().token, "list");
+    assert_eq!(found.third, None);
     // One encoder in two profiles is one stream.
     let twice = [
         size("one", 1920),
@@ -139,8 +151,15 @@ async fn a_stream_is_fetched_from_the_device_as_it_was_reached() {
 
 /// A recorder or a card with film: three tracks, and a search that gives its
 /// answers in pieces.
+///
+/// Everything asked for lies behind it, by two hours of its own clock.
 async fn recorder(pieces: Vec<Said>) -> (Arc<Camera>, Device) {
+    recorder_at(pieces, TimeDelta::hours(2)).await
+}
+
+async fn recorder_at(pieces: Vec<Said>, off: TimeDelta) -> (Arc<Camera>, Device) {
     let camera = Camera::new(Login::Digest);
+    camera.with(|state| state.off = off);
     let mut pieces = pieces.into_iter();
     camera.says(Op::FindRecordings, recorded("recordings_begun"));
     camera.says(Op::FindEvents, recorded("events_begun"));
@@ -273,6 +292,32 @@ async fn a_track_whose_first_word_is_an_end_had_film_before_it() {
         .unwrap()
         .unwrap();
     assert_eq!(found.found, stretches(&[(10, 20), (50, 60)]));
+}
+
+/// Somebody who looks at today asks until midnight. What is being filmed has
+/// no end yet, and film of this evening does not exist at noon. Its own clock
+/// says what noon is.
+#[tokio::test]
+async fn what_is_being_filmed_ends_now_and_not_at_midnight() {
+    let pieces = vec![
+        Ok((200, recorded("recordings"))),
+        piece("Completed", &[film(0, "videotracktoken_1", true)]),
+        piece("Completed", &[film(0, "videotracktoken_1", true)]),
+    ];
+    let (camera, device) = recorder_at(pieces, TimeDelta::minutes(30)).await;
+    camera.wait(std::time::Duration::from_secs(600));
+    let recording = the_recording(&device).await;
+    for (until, ends) in [(900, 40), (20, 20)] {
+        let found = device.film_of(&recording, at(0), at(until)).await;
+        let found = found.unwrap().unwrap().found;
+        // A camera tells its time in whole seconds.
+        let off = (found[0].to - at(ends)).abs();
+        assert!(
+            off <= TimeDelta::seconds(1),
+            "asked until {until}: {found:?}"
+        );
+        assert_eq!((found.len(), found[0].from), (1, at(0)));
+    }
 }
 
 /// A track of sound that stops says nothing about the picture, and "no film"

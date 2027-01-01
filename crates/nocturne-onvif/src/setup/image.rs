@@ -324,12 +324,16 @@ impl Property for Backlight {
             .word("mode", &backlight_modes(&told))?
             .unwrap_or(before);
         let is = sheet.is(&told.key)?;
-        for (ours, at) in AGAINST {
-            set_word(
-                is,
-                &format!("{at}/Mode"),
-                if ours == mode { "ON" } else { "OFF" },
-            );
+        // Whoever asks for another strength did not ask for the other switch to
+        // be turned, which may be on beside it.
+        if mode != before {
+            for (ours, at) in AGAINST {
+                set_word(
+                    is,
+                    &format!("{at}/Mode"),
+                    if ours == mode { "ON" } else { "OFF" },
+                );
+            }
         }
         if want.has("level") && !want.is_null("level") {
             let at = AGAINST
@@ -458,7 +462,9 @@ impl Property for Exposure {
             }
         }
         let time = |at: &str| is.said(at).and_then(|t| t.parse::<f64>().ok());
-        if let (Some(shortest), Some(longest)) = (time(TIMES[0].1), time(TIMES[1].1))
+        // Two times that were odd before are in nobody's way.
+        if TIMES.iter().any(|(field, _)| want.has(field))
+            && let (Some(shortest), Some(longest)) = (time(TIMES[0].1), time(TIMES[1].1))
             && longest >= 0.0
             && shortest > longest
         {

@@ -252,6 +252,11 @@ pub fn streams(profiles: &[Profile], lens: &str) -> Streams {
         .iter()
         // Without a word about the lens it can only be the one there is.
         .filter(|profile| profile.lens.as_deref().is_none_or(|known| known == lens))
+        // One for the metadata or the sound alone has no picture to be large
+        // or small.
+        .filter(|profile| {
+            profile.encoder.is_some() || profile.lens.is_some() || profile.picture.is_some()
+        })
         .filter(|profile| match &profile.encoder {
             Some(encoder) => encoders.insert(&encoder.token),
             None => true,

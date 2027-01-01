@@ -444,6 +444,10 @@ fn a_move_always_carries_its_end() {
             "{bad}"
         );
     }
+    // A number far out stays one, and never becomes the word for no number.
+    let far = args.clone().with("for_s", 1.5).with("tilt", 1e305);
+    let far = question(Op::ContinuousMove, &far, Purpose::Use, None).unwrap();
+    assert!(!far.shown().contains("inf"), "{far:?}");
     let request = question(
         Op::ContinuousMove,
         &args.with("for_s", 1.5),

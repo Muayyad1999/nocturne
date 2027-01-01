@@ -842,6 +842,9 @@ fn spaced<'a>(service: &'a str, level: usize, name: &'a str) -> (&'a str, &'a st
 /// computer's arithmetic adds.
 pub(crate) fn decimal(number: f64) -> String {
     let rounded = (number * 1e6).round() / 1e6;
+    // Far out there is nothing behind the point to be rounded, only an end to
+    // what a number can hold.
+    let rounded = if rounded.is_finite() { rounded } else { number };
     // Never "-0", which is a number to a computer and a riddle to a reader.
     format!("{}", if rounded == 0.0 { 0.0 } else { rounded })
 }

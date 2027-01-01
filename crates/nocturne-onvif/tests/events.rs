@@ -285,6 +285,31 @@ async fn one_that_was_left_behind_is_ended_later() {
     assert!(device.hang_up_old("nonsense").await.is_err());
 }
 
+/// What is kept lies in the store, and some devices write the login of whoever
+/// asks into every address they name.
+#[tokio::test]
+async fn what_is_kept_of_a_pull_point_holds_no_login() {
+    let camera = Camera::new(Login::Digest);
+    camera.with(|state| {
+        state.password = "Gate-4711".to_owned();
+        state.ours = Some("Gate-4711".to_owned());
+    });
+    camera.says(Op::PullPoint, message(
+        "<tev:CreatePullPointSubscriptionResponse><tev:SubscriptionReference>\
+         <wsa:Address>http://admin:other@192.0.2.14:8999/sub?n=5</wsa:Address><wsa:ReferenceParameters>\
+         <m:Who xmlns:m=\"urn:maker\">operator:Gate-4711</m:Who></wsa:ReferenceParameters>\
+         </tev:SubscriptionReference></tev:CreatePullPointSubscriptionResponse>",
+    ));
+    camera.says(Op::Unsubscribe, message("<wsnt:UnsubscribeResponse/>"));
+    let device = Device::meet(camera.clone()).await;
+    let kept = device.listen().await.unwrap().kept();
+    assert!(!kept.contains("other") && !kept.contains("admin"), "{kept}");
+    assert!(!kept.contains("Gate-4711"), "{kept}");
+    device.hang_up_old(&kept).await.unwrap();
+    let asked = camera.got(Op::Unsubscribe).pop().unwrap();
+    assert_eq!((asked.port, asked.path.as_str()), (8999, "/sub?n=5"));
+}
+
 /// A device that marked its own parameter as one: marked twice it would be no
 /// XML any more, and every question to the pull point would fail.
 #[tokio::test]

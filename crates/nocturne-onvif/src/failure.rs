@@ -97,8 +97,9 @@ pub enum Failure {
     #[error("{}", refused_login(.said, *.sure))]
     Login {
         said: Fault,
-        /// `false` when it may not have been the login: the device never told
-        /// its clock, and the login was inside the message.
+        /// `false` when it may not have been the login, which was inside the
+        /// message with the time: the device never told its clock, or that is
+        /// somewhere else at every look.
         sure: bool,
         /// `true` when this same login was taken for something else before.
         /// The password was changed meanwhile, or the account may not do this.
@@ -137,7 +138,7 @@ fn refused_login(said: &Fault, sure: bool) -> String {
     let doubt = if sure {
         ""
     } else {
-        ". It may be the camera's clock instead, which it did not tell"
+        ". It may be the camera's clock instead, which cannot be relied on"
     };
     format!("the device refused the login: \"{}\"{doubt}", said.said)
 }

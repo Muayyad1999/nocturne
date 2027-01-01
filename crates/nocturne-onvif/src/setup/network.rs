@@ -175,9 +175,12 @@ pub(crate) fn filter(told: &Element) -> Found {
     };
     // The standard has no switch for it. A list without an entry holds nobody
     // back, and that is what "off" is written as.
+    // Which word stands over an empty list says nothing, and a device may well
+    // have the other one there.
     let of_ipv6 = told.child("IPv6Address").is_some();
-    found.tell("enabled", !addresses.is_empty() || of_ipv6);
-    found.tell("kind", kind);
+    let enabled = !addresses.is_empty() || of_ipv6;
+    found.tell("enabled", enabled);
+    found.tell("kind", enabled.then_some(kind));
     found.tell("only", Vec::<String>::new());
     found.tell("never", Vec::<String>::new());
     found.tell(kind, addresses);
@@ -242,9 +245,37 @@ impl Property for Allow {
         let before = filter(&load_filter(sheet).await?);
         want.only_told(&before)?;
         let enabled = want.flag("enabled")?;
-        let kind = match want.word("kind", &["only", "never"])? {
-            Some(kind) => kind.to_owned(),
-            None => before.values["kind"].as_str().unwrap_or("").to_owned(),
+        let wanted = match want.is_null("kind") {
+            true => None,
+            false => want.word("kind", &["only", "never"])?,
+        };
+        if enabled == Some(false) {
+            let given = |field: &str| {
+                let list = want.get(field).and_then(Value::as_array);
+                list.is_some_and(|list| !list.is_empty())
+            };
+            let kept = [
+                ("kind", wanted.is_some()),
+                ("only", given("only")),
+                ("never", given("never")),
+            ];
+            if let Some((field, _)) = kept.iter().find(|(_, given)| *given) {
+                return Err(want
+                    .refuse(
+                        field,
+                        "means nothing while it is off: the device keeps no list then",
+                    )
+                    .into());
+            }
+        }
+        let kind = match wanted.or(before.values["kind"].as_str()) {
+            Some(kind) => kind,
+            None if enabled == Some(false) => "never",
+            None => {
+                return Err(want
+                    .refuse("kind", "is needed: \"only\" these, or \"never\" these")
+                    .into());
+            }
         };
         // The list of the other word says nothing any more.
         let given = list(want, "only")?.filter(|_| kind == "only");
@@ -252,25 +283,25 @@ impl Property for Allow {
             Some(never) => Some(never),
             None => given,
         };
-        let same_kind = before.values["kind"] == kind.as_str();
+        let same_kind = before.values["kind"] == kind;
         let entries = match (enabled, given) {
             (Some(false), _) => Vec::new(),
             (_, Some(entries)) => entries,
             (_, None) if same_kind => {
-                let addresses = before.values[&kind].clone();
+                let addresses = before.values[kind].clone();
                 let mut fields = Fields::new();
-                fields.insert(kind.clone(), addresses);
-                list(&Want::new(want.way, &fields)?, &kind)?.unwrap_or_default()
+                fields.insert(kind.to_owned(), addresses);
+                list(&Want::new(want.way, &fields)?, kind)?.unwrap_or_default()
             }
             (_, None) => {
                 return Err(want
-                    .refuse(&kind, "is needed: the addresses it is about")
+                    .refuse(kind, "is needed: the addresses it is about")
                     .into());
             }
         };
         if entries.is_empty() && enabled != Some(false) {
             return Err(want
-                .refuse(&kind, "cannot be empty: switch it off instead")
+                .refuse(kind, "cannot be empty: switch it off instead")
                 .into());
         }
         let mut done = Done::default();
@@ -281,7 +312,7 @@ impl Property for Allow {
                 Some(from) if shut_out(from) => {
                     return Err(want
                         .refuse(
-                            &kind,
+                            kind,
                             format!("would shut out this computer, which it sees as {from}"),
                         )
                         .into());

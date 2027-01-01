@@ -199,6 +199,48 @@ async fn a_wrong_camera_clock_is_not_taken_for_a_wrong_password() {
     );
 }
 
+/// A clock that is somewhere else at every look would excuse every refusal, and
+/// a wrong password would be sent again and again until the account is locked.
+#[tokio::test]
+async fn a_clock_that_never_stands_excuses_one_refusal_and_no_more() {
+    let camera = Camera::new(Login::Token);
+    camera.with(|state| state.password = "another".to_owned());
+    let mut year = 2000;
+    camera.script(move |asked| {
+        (asked.op == Op::GetSystemDateAndTime).then(|| {
+            year += 1;
+            Ok((200, message(&format!(
+                "<tds:GetSystemDateAndTimeResponse><tds:SystemDateAndTime><tt:UTCDateTime>\
+                 <tt:Time><tt:Hour>1</tt:Hour><tt:Minute>1</tt:Minute><tt:Second>1</tt:Second></tt:Time>\
+                 <tt:Date><tt:Year>{year}</tt:Year><tt:Month>1</tt:Month><tt:Day>1</tt:Day></tt:Date>\
+                 </tt:UTCDateTime></tds:SystemDateAndTime></tds:GetSystemDateAndTimeResponse>"
+            ))))
+        })
+    });
+    let device = Device::meet(camera.clone()).await;
+    let mut said = Vec::new();
+    for _ in 0..5 {
+        said.push(read(&device, Op::GetUsers).await.unwrap_err());
+    }
+    assert!(matches!(said[0], Failure::ClockMoved { .. }), "{}", said[0]);
+    assert!(
+        matches!(said[1], Failure::Login { sure: false, .. }),
+        "{}",
+        said[1]
+    );
+    assert!(
+        said[2..]
+            .iter()
+            .all(|why| matches!(why, Failure::Stopped { .. }))
+    );
+    let signed = camera
+        .asked()
+        .iter()
+        .filter(|a| !a.signed.is_empty())
+        .count();
+    assert_eq!(signed, 2);
+}
+
 /// It tells its time only after it has refused: the login it refused was made
 /// with ours, and nobody can say that the password is wrong.
 #[tokio::test]
@@ -550,6 +592,102 @@ async fn a_refusal_at_one_pull_point_is_not_held_against_the_next() {
     assert!(matches!(why, Failure::NotAllowed { .. }), "{why}");
     let mut second = device.listen().await.unwrap();
     device.hear(&mut second, &names).await.unwrap();
+}
+
+/// A program that listens for a year has had thousands of pull points, and what
+/// it remembers of them does not grow with them.
+#[tokio::test]
+async fn pull_points_of_long_ago_are_forgotten() {
+    let camera = Camera::new(Login::Digest);
+    let mut made = 0;
+    let bad = Arc::new(std::sync::Mutex::new(vec![1]));
+    let refuses = bad.clone();
+    camera.script(move |asked| match asked.op {
+        Op::PullPoint => {
+            made += 1;
+            Some(Ok((
+                200,
+                message(&format!(
+                    "<tev:CreatePullPointSubscriptionResponse><tev:SubscriptionReference>\
+                     <wsa:Address>http://192.0.2.14/Sub?Idx={made}</wsa:Address>\
+                     </tev:SubscriptionReference></tev:CreatePullPointSubscriptionResponse>"
+                )),
+            )))
+        }
+        Op::PullMessages => {
+            let bad = refuses.lock().unwrap();
+            let no = bad.iter().any(|n| asked.path == format!("/Sub?Idx={n}"));
+            Some(Ok(match no {
+                true => (400, fault("NotAuthorized", "not yours")),
+                false => (200, message("<tev:PullMessagesResponse/>")),
+            }))
+        }
+        _ => None,
+    });
+    camera.says(Op::GetNTP, recorded("ntp"));
+    let device = Device::meet(camera.clone()).await;
+    read(&device, Op::GetNTP).await.unwrap();
+    let names = nocturne_onvif::Names::standard();
+    let mut all = Vec::new();
+    for _ in 0..70 {
+        let mut one = device.listen().await.unwrap();
+        let heard = device.hear(&mut one, &names).await;
+        assert_eq!(heard.is_ok(), !all.is_empty());
+        all.push(one);
+    }
+    // The second one worked so long ago that it is as good as new: one question
+    // more tells that the login is fine. The last one is remembered, and a no to
+    // what it was let in for is a changed password.
+    bad.lock().unwrap().extend([2, 70]);
+    let why = device
+        .hear(&mut all[1], &names)
+        .await
+        .map(drop)
+        .unwrap_err();
+    assert!(matches!(why, Failure::NotAllowed { .. }), "{why}");
+    let why = device
+        .hear(&mut all[69], &names)
+        .await
+        .map(drop)
+        .unwrap_err();
+    assert!(matches!(why, Failure::Login { .. }), "{why}");
+
+    // So are those that were refused.
+    let camera = Camera::new(Login::Digest);
+    camera.says(Op::GetNTP, recorded("ntp"));
+    let mut made = 0;
+    camera.script(move |asked| match asked.op {
+        Op::PullPoint => {
+            made += 1;
+            Some(Ok((
+                200,
+                message(&format!(
+                    "<tev:CreatePullPointSubscriptionResponse><tev:SubscriptionReference>\
+                     <wsa:Address>http://192.0.2.14/Sub?Idx={made}</wsa:Address>\
+                     </tev:SubscriptionReference></tev:CreatePullPointSubscriptionResponse>"
+                )),
+            )))
+        }
+        Op::Unsubscribe => Some(Ok((400, fault("NotAuthorized", "not yours")))),
+        _ => None,
+    });
+    let device = Device::meet(camera.clone()).await;
+    read(&device, Op::GetNTP).await.unwrap();
+    let mut all = Vec::new();
+    for _ in 0..70 {
+        let one = device.listen().await.unwrap();
+        device.hang_up(&one).await.unwrap_err();
+        all.push(one);
+    }
+    camera.forget();
+    device.hang_up(&all[69]).await.unwrap_err();
+    assert_eq!(
+        camera.got(Op::Unsubscribe).len(),
+        0,
+        "it is not asked again"
+    );
+    device.hang_up(&all[0]).await.unwrap_err();
+    assert_eq!(camera.got(Op::Unsubscribe).len(), 1);
 }
 
 #[tokio::test]

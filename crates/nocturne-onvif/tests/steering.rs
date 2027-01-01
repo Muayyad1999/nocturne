@@ -152,8 +152,23 @@ async fn a_dome_that_does_not_say_what_it_can_is_steered_as_the_standard_has_it(
         .push(to_the(1.0, -1.0, 0.0), Duration::from_secs(1))
         .unwrap();
     assert_eq!(of(&push), says("1", "-1", "0", "PT1S"));
-    camera.says_nothing(Op::GetPtzOptions, NoAnswer::Timeout);
-    assert_eq!(device.dome(1).await.unwrap_err().word(), Word::Timeout);
+    // An account that may not ask may still be let to steer.
+    camera.script(|asked| {
+        let refused = || Ok((400, fault("NotAuthorized", "no")));
+        (asked.op == Op::GetPtzOptions).then(refused)
+    });
+    assert!(device.dome(1).await.unwrap().unsure);
+    // A line that broke in the middle has told as little as one that is dead,
+    // and what is taken from it here may be kept for months.
+    let (camera, device) = bosch().await;
+    for (why, word) in [
+        (NoAnswer::Timeout, Word::Timeout),
+        (NoAnswer::BrokenOff, Word::Broken),
+        (NoAnswer::Garbled("half a line".to_owned()), Word::Broken),
+    ] {
+        camera.says_nothing(Op::GetPtzOptions, why);
+        assert_eq!(device.dome(1).await.unwrap_err().word(), word);
+    }
 }
 
 /// Steered for a look, it goes back to where it watched.

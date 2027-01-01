@@ -31,18 +31,35 @@ pub(super) struct Ipv4;
 struct Told {
     token: String,
     interface: Element,
+    /// Said where the device has several and none has the address it was
+    /// reached at.
+    guess: Option<String>,
     gateway: Result<Element, Failure>,
     names: Result<Element, Failure>,
 }
 
 async fn load(sheet: &mut Sheet<'_>) -> Result<Told, Failure> {
     let answer = sheet.ask(Op::GetNetworkInterfaces, Args::none()).await?;
-    let reached = sheet.device.call().reached().host;
+    let reached = sheet.device.call().reached();
     let all = interfaces(&answer.1);
-    let Some(main) = main_interface(&all, Some(&reached)) else {
+    // Reached by a name or through a forwarded port, one of its other addresses
+    // may still be known.
+    let known = std::iter::once(&reached.host)
+        .chain(&reached.also)
+        .find(|known| all.iter().any(|one| one.address.as_ref() == Some(*known)));
+    let Some(main) = main_interface(&all, known.map(String::as_str)) else {
         return Err(Unasked::refused("network.ipv4", "the device lists no interface").into());
     };
     let token = main.token.clone();
+    let several = all.iter().filter(|one| one.enabled).count() > 1;
+    let guess = (several && known.is_none()).then(|| {
+        format!(
+            "It has several interfaces, and none has the address {} it was reached at. This is \
+             \"{}\".",
+            reached.host,
+            main.name.as_deref().unwrap_or(&token)
+        )
+    });
     let entry = answer
         .1
         .each("NetworkInterfaces")
@@ -67,6 +84,7 @@ async fn load(sheet: &mut Sheet<'_>) -> Result<Told, Failure> {
     Ok(Told {
         token,
         interface,
+        guess,
         gateway,
         names,
     })
@@ -92,6 +110,7 @@ fn kept(sheet: &mut Sheet<'_>, key: Key, op: Op, was: Option<Element>) -> Elemen
 fn found(told: &Told) -> Found {
     let mut found = Found::default();
     let main = interface(&told.interface);
+    found.notes.extend(told.guess.clone());
     found.tell_if("dhcp", main.dhcp);
     found.tell("address", main.address.map_or(Value::Null, Value::from));
     found.tell("prefix", main.prefix.map_or(Value::Null, Value::from));
@@ -111,11 +130,21 @@ fn found(told: &Told) -> Found {
     match &told.names {
         Ok(names) => {
             let (servers, by_dhcp) = name_servers(names);
+            // Nobody typed them in, and they cannot be put back by typing: none
+            // of its own is what makes it ask the DHCP server.
+            let typed: &[String] = if by_dhcp { &[] } else { &servers };
             if by_dhcp {
-                found.note("Its name servers come from the DHCP server.");
+                found.note(if servers.is_empty() {
+                    "It takes the name servers a DHCP server names.".to_owned()
+                } else {
+                    format!("Its name servers come by DHCP: {}.", servers.join(", "))
+                });
             }
-            found.tell("dns1", servers.first().cloned());
-            found.tell("dns2", servers.get(1).cloned());
+            found.tell("dns1", typed.first().cloned());
+            found.tell("dns2", typed.get(1).cloned());
+            if typed.len() > 2 {
+                found.note(format!("It knows more: {}.", typed[2..].join(", ")));
+            }
         }
         Err(why) => found.note(format!("Its name servers: {why}.")),
     }
@@ -130,12 +159,17 @@ pub(crate) fn gateways(told: &Element) -> Vec<String> {
         .collect()
 }
 
+/// The address in an entry for a name server, when there is one.
+fn name_server(entry: &Element) -> Option<&str> {
+    let address = entry.said("IPv4Address").or(entry.said("IPv6Address"))?;
+    (address != "0.0.0.0").then_some(address)
+}
+
 /// The name servers in use, and whether they came from a DHCP server.
 pub(crate) fn name_servers(told: &Element) -> (Vec<String>, bool) {
     let list = |name: &str| -> Vec<String> {
         told.each(name)
-            .filter_map(|entry| entry.said("IPv4Address").or(entry.said("IPv6Address")))
-            .filter(|address| *address != "0.0.0.0")
+            .filter_map(name_server)
             .map(str::to_owned)
             .collect()
     };
@@ -206,6 +240,12 @@ impl Property for Ipv4 {
         let before = found(&told);
         let main = interface(&told.interface);
         let mut notes = Vec::new();
+        if ["dhcp", "address", "prefix", "gateway"]
+            .iter()
+            .any(|field| want.has(field))
+        {
+            notes.extend(told.guess.clone());
+        }
 
         let dhcp = want.flag("dhcp")?.unwrap_or(main.dhcp == Some(true));
         let new_address = address(want, "address")?;
@@ -310,27 +350,44 @@ impl Property for Ipv4 {
                 sheet.thing(&Key::Gateway)?.again = true;
             }
             if gateway.is_none() && want.get("gateway").is_some() {
+                // Where it is now, and where it will be.
                 let from = sheet.device.call().reached().from;
-                match (from, now, main.prefix) {
-                    (Some(IpAddr::V4(from)), Some(now), Some(prefix))
-                        if !same_network(from, now, prefix) =>
-                    {
-                        return Err(want
-                            .refuse(
-                                "gateway",
-                                format!(
-                                    "is the way to this computer, which is not in the network \
-                                     of {now}/{prefix}: without it the device answers nobody \
-                                     here any more"
-                                ),
-                            )
-                            .into());
+                let places = [now.zip(main.prefix), address.zip(prefix)];
+                match from {
+                    Some(IpAddr::V4(from)) => {
+                        let out = places
+                            .iter()
+                            .flatten()
+                            .find(|(at, prefix)| !same_network(from, *at, *prefix));
+                        if let Some((at, prefix)) = out {
+                            return Err(want
+                                .refuse(
+                                    "gateway",
+                                    format!(
+                                        "is the way to this computer, which is not in the network \
+                                         of {at}/{prefix}: without it the device answers nobody \
+                                         here any more"
+                                    ),
+                                )
+                                .into());
+                        }
                     }
-                    (Some(_), ..) => {}
-                    (None, ..) => notes.push(
+                    _ => notes.push(
                         "Without a gateway it is reached only from its own network.".to_owned(),
                     ),
                 }
+            } else if touches_address
+                && gateway.is_none()
+                && let (Some(address), Some(prefix)) = (address, prefix)
+                && !matches!(
+                    sheet.device.call().reached().from,
+                    Some(IpAddr::V4(from)) if same_network(from, address, prefix)
+                )
+            {
+                notes.push(format!(
+                    "It has no gateway: from then on it is reached only from the network of \
+                     {address}/{prefix}."
+                ));
             }
         }
         if touches_address
@@ -350,18 +407,35 @@ impl Property for Ipv4 {
             if let Err(why) = &told.names {
                 return Err(want.refuse("dns1", format!("{why}")).into());
             }
-            let mut servers = Vec::new();
+            let names = sheet.is(&Key::NameServers)?;
+            // What nobody asked about goes back as the device wrote it: one of
+            // IPv6, and the third and fourth.
+            let typed: Vec<Element> = match name_servers(names) {
+                (_, true) => Vec::new(),
+                _ => names
+                    .each("DNSManual")
+                    .filter(|entry| name_server(entry).is_some())
+                    .cloned()
+                    .collect(),
+            };
+            let mut typed = typed.into_iter();
+            let mut first_two = Vec::new();
             for field in ["dns1", "dns2"] {
-                let given = if want.is_null(field) {
-                    None
-                } else if want.get(field).is_some() {
-                    self::address(want, field)?.map(|address| address.to_string())
-                } else {
-                    before.values[field].as_str().map(str::to_owned)
-                };
-                servers.extend(given);
+                let was = typed.next();
+                first_two.push(match want.get(field) {
+                    None => was,
+                    Some(_) if want.is_null(field) => None,
+                    Some(_) => Some(name_server_entry(want, field)?),
+                });
             }
-            set_name_servers(sheet.is(&Key::NameServers)?, &servers);
+            if first_two[0].is_none() && first_two[1].is_some() {
+                return Err(want
+                    .refuse("dns1", "is needed: a second one does not stand alone")
+                    .into());
+            }
+            let servers: Vec<Element> = first_two.into_iter().flatten().chain(typed).collect();
+            let by_dhcp = servers.is_empty() && dhcp;
+            set_name_servers(names, by_dhcp, servers);
         }
 
         // Asked for while the person is still there: the plan would be the
@@ -437,19 +511,38 @@ fn config(entry: &mut Element) -> &mut Element {
         .expect("it was put there two lines above")
 }
 
-fn set_name_servers(told: &mut Element, servers: &[String]) {
+fn name_server_entry(want: &Want<'_>, field: &str) -> Result<Element, Unasked> {
+    let text = want.text(field)?.unwrap_or("");
+    let (kind, place, address) = match text.parse::<IpAddr>() {
+        Ok(IpAddr::V6(address)) if !address.is_unspecified() && !address.is_multicast() => {
+            ("IPv6", "IPv6Address", address.to_string())
+        }
+        // One of IPv4, or nothing at all, which is refused there.
+        _ => match address(want, field)? {
+            Some(address) => ("IPv4", "IPv4Address", address.to_string()),
+            None => return Err(want.refuse(field, "is needed")),
+        },
+    };
+    Ok(Element::new(ns::TT, "DNSManual")
+        .with(Element::new(ns::TT, "Type").with_text(kind))
+        .with(Element::new(ns::TT, place).with_text(address)))
+}
+
+fn set_name_servers(told: &mut Element, by_dhcp: bool, servers: Vec<Element>) {
+    if by_dhcp && name_servers(told).1 {
+        // It is so already, and its list says what the DHCP server gave.
+        return;
+    }
     told.remove("FromDHCP");
     told.remove("DNSFromDHCP");
     told.remove("DNSManual");
     let after = ["SearchDomain", "DNSManual", "Extension"];
-    told.insert_before(&after, Element::new(ns::TT, "FromDHCP").with_text("false"));
+    told.insert_before(
+        &after,
+        Element::new(ns::TT, "FromDHCP").with_text(by_dhcp.to_string()),
+    );
     for server in servers {
-        told.insert_before(
-            &["Extension"],
-            Element::new(ns::TT, "DNSManual")
-                .with(Element::new(ns::TT, "Type").with_text("IPv4"))
-                .with(Element::new(ns::TT, "IPv4Address").with_text(server.as_str())),
-        );
+        told.insert_before(&["Extension"], server);
     }
 }
 

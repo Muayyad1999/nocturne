@@ -207,6 +207,7 @@ impl Property for Source {
         want.only_told(&self.read(sheet, to).await?)?;
         let clock = load(sheet).await?;
         let kind = want.word("kind", &["ntp", "manual"])?;
+        let mut notes = Vec::new();
         let to_server = kind.map_or(by_server(&clock) == Some(true), |kind| kind == "ntp");
 
         if want.get("server").is_some() {
@@ -220,14 +221,24 @@ impl Property for Source {
             let is = sheet.is(&Key::TimeServers)?;
             let more: Vec<Element> = is.each("NTPManual").skip(1).cloned().collect();
             is.remove("NTPManual");
-            // One of our own and the DHCP server's word do not go together.
-            if entry.is_some() {
+            // One of our own and the DHCP server's word do not go together. None
+            // of our own while it follows a server means the DHCP server's: that
+            // is how such a device is read, and how it is put back.
+            let by_dhcp = entry.is_none() && more.is_empty() && to_server;
+            if entry.is_some() || (by_dhcp && !servers_by_dhcp(is)) {
                 is.remove("FromDHCP");
                 is.insert_before(
                     &["NTPFromDHCP", "NTPManual", "Extension"],
-                    Element::new(ns::TT, "FromDHCP").with_text("false"),
+                    Element::new(ns::TT, "FromDHCP").with_text(by_dhcp.to_string()),
                 );
                 is.remove("NTPFromDHCP");
+                if by_dhcp {
+                    notes.push(
+                        "It then takes the time server a DHCP server names. With a fixed address \
+                         of its own there is none, and its clock drifts."
+                            .to_owned(),
+                    );
+                }
             }
             for entry in entry.into_iter().chain(more) {
                 is.insert_before(&["Extension"], entry);
@@ -248,16 +259,18 @@ impl Property for Source {
             }
             needs_its_own_time(sheet.is(&Key::Clock)?, want, "kind")?;
         }
-        Ok(match (kind, by_server(&clock)) {
-            (Some("ntp"), Some(false)) => Done::note(
+        notes.extend(match (kind, by_server(&clock)) {
+            (Some("ntp"), Some(false)) => Some(
                 "Many cameras ask the server minutes later: the clock may still be off when this \
-                 is done.",
+                 is done."
+                    .to_owned(),
             ),
             (Some("manual"), Some(true)) => {
-                Done::note("From here on its clock runs by itself and drifts.")
+                Some("From here on its clock runs by itself and drifts.".to_owned())
             }
-            _ => Done::default(),
-        })
+            _ => None,
+        });
+        Ok(Done { notes, entry: None })
     }
 }
 
@@ -471,7 +484,8 @@ impl Property for SummerTime {
         // A rule taken away is wanted as nothing in every one of its fields:
         // that is how a device without one is read, and how it is put back.
         let given = rule_fields().any(|field| want.get(&field).is_some_and(|v| !v.is_null()));
-        let after = if given || (enabled && before.summer.is_none()) {
+        let none = rule_fields().any(|field| want.is_null(&field));
+        let after = if given || (enabled && before.summer.is_none() && !none) {
             let shift_min = match want.is_null("shift_min") {
                 true => 60,
                 false => want
@@ -485,7 +499,7 @@ impl Property for SummerTime {
                 from: turn_wanted(want, "from", before.summer.map(|rule| rule.from))?,
                 to: turn_wanted(want, "to", before.summer.map(|rule| rule.to))?,
             })
-        } else if rule_fields().any(|field| want.is_null(&field)) {
+        } else if none {
             None
         } else {
             before.summer
