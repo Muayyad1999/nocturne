@@ -1239,6 +1239,7 @@ fn acknowledge(app: &App, params: AckParams) -> AppResult<Alert> {
         .map(str::trim)
         .filter(|author| !author.is_empty());
     let mut first = None;
+    let mut refused = false;
     let answer = amend(app, &params.id, |alert| {
         if alert.state == AlertState::Resolved {
             return Err(AppError::conflict(
@@ -1250,6 +1251,7 @@ fn acknowledge(app: &App, params: AckParams) -> AppResult<Alert> {
             if let Some(seen) = params.seen
                 && seen.map(|seen| seen.at) != alert.acked_at
             {
+                refused = true;
                 return Err(AppError::conflict(format!(
                     "{} has already acknowledged that alert",
                     alert.acked_by.as_deref().unwrap_or("somebody")
@@ -1284,7 +1286,7 @@ fn acknowledge(app: &App, params: AckParams) -> AppResult<Alert> {
         }
         // Somebody said they had it and was told that another does: the
         // trail of who knew what, and when, has both.
-        (Err(_), Some(first)) => app.audit(
+        (Err(_), Some(first)) if refused => app.audit(
             "alert.ack_refused",
             first.device_id.as_deref(),
             format!(
@@ -1296,7 +1298,7 @@ fn acknowledge(app: &App, params: AckParams) -> AppResult<Alert> {
                 "stands": standing(first),
             }),
         ),
-        (Err(_), None) => {}
+        (Err(_), _) => {}
     }
     answer
 }
