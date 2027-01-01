@@ -1,0 +1,9 @@
+[
+ {
+  "name": "W18 the type of a camera shows the commands of a switch",
+  "file": "ui/src/pages/settings/DeviceTypes.tsx",
+  "old": "{!resolved.kind && (",
+  "new": "{(",
+  "test": "pnpm --dir ui exec playwright test tests/settings.spec.ts --project=e2e --trace off"
+ }
+]
