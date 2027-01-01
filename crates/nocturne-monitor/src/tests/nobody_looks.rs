@@ -208,9 +208,13 @@ async fn what_still_holds_when_monitoring_is_on_again_rings_once_more_at_the_fir
     written.sort();
     assert_eq!(written, ["firing", "firing", "firing", "resolved"]);
 
-    // And the next time it is switched off and on.
+    // And the next time it is switched off and on. A device asked by hand
+    // before the scheduler has seen the switch does not ring it twice.
     switch_and_note(&harness, false).await;
     clock.advance(MINUTES);
+    switch(&harness, true).await;
+    harness.poll_and_evaluate(still).await;
+    assert_eq!(rung(&mut events), []);
     switch_and_note(&harness, true).await;
     harness.poll_and_evaluate(still).await;
     assert_eq!(rung(&mut events).len(), 1);
@@ -331,4 +335,15 @@ async fn the_scheduler_sees_the_switch_and_rings_what_its_own_first_poll_still_f
         "{}",
         notified - on_at
     );
+}
+
+#[tokio::test]
+async fn a_switch_on_written_by_a_clock_that_was_hours_ahead_holds_nothing_back() {
+    let (harness, _clock, _mailbox) = harness_with_a_channel().await;
+    let ahead = harness.now() + 5 * 3_600_000;
+    for (enabled, at) in [(false, harness.now()), (true, ahead)] {
+        switch(&harness, enabled).await;
+        crate::alerts::monitoring_is(&harness.app, enabled, at).unwrap();
+    }
+    assert_eq!(on_again(&harness).await, Value::Null);
 }

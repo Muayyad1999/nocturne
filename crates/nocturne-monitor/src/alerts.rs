@@ -422,7 +422,7 @@ pub struct OnScreens {
 pub fn summary(app: &App) -> AppResult<Summary> {
     // Before the visit to the store below, which cannot ask it again.
     let monitoring_off = monitoring_off(app)?;
-    let monitoring_on_again_at = on_again(app)?;
+    let monitoring_on_again_at = on_again_for_screens(app)?;
     app.store().with(|conn| {
         let mut open = 0;
         let mut by_severity = std::collections::BTreeMap::new();
@@ -597,17 +597,27 @@ pub(crate) fn monitoring_is(app: &App, on: bool, now: i64) -> AppResult<()> {
 
 /// When monitoring was last switched on again, or `None` where it never was
 /// and while it is off: `monitor.poll_now` asks a device also then, and that
-/// is an answer for whoever asked.
+/// is an answer for whoever asked. `None` too until the scheduler has seen
+/// the switch, which is when the first look can come.
 fn on_again(app: &App) -> AppResult<Option<i64>> {
     if !MonitorSettings::load(app).enabled {
         return Ok(None);
     }
     let switch: Switch = app.store().get(SWITCH, INSTALLATION)?.unwrap_or_default();
-    if switch.off {
-        // Pressed a moment ago, and the scheduler has yet to see it.
+    // A time still to come was written while this machine's clock was wrong.
+    // Every alert would have been announced before it, and repeat nowhere.
+    let now = app.state::<MonitorState>().now();
+    Ok(switch.on_again_at.filter(|at| !switch.off && *at <= now))
+}
+
+/// The same for the screens, which hold repeats back by it from the moment
+/// of the switch on, and not from a second later.
+fn on_again_for_screens(app: &App) -> AppResult<Option<i64>> {
+    let switch: Option<Switch> = app.store().get(SWITCH, INSTALLATION)?;
+    if switch.is_some_and(|switch| switch.off) && MonitorSettings::load(app).enabled {
         return Ok(Some(app.state::<MonitorState>().now()));
     }
-    Ok(switch.on_again_at)
+    on_again(app)
 }
 
 /// The screen channels an announcement chooses from: none, said in the log,
