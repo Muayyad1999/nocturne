@@ -558,12 +558,13 @@ impl Cli {
         };
         let instead = match self.protecting(ch) {
             // Between quotes some CLIs search for the quotes as well.
-            Some(quote) if !search => {
-                format!("put the text between two `{quote}` if the character is a part of it")
+            _ if search => "; to search for the character itself, write `.` in its place".into(),
+            Some(quote) => {
+                format!("; put the text between two `{quote}` if the character is a part of it")
             }
-            _ => "to search for the character itself, write `.` in its place".to_string(),
+            None => String::new(),
         };
-        change(format!("`{}`: {what}; {instead}", shown(text)))
+        change(format!("`{}`: {what}{instead}", shown(text)))
     }
 
     /// The other ways to write the same command: with one blank where there
@@ -626,9 +627,20 @@ impl Cli {
         }
         for reading in &readings {
             let scan = self.scan(reading);
-            let outer = |cell: &Cell| match self.separators.is_empty() {
-                true => !cell.quoted && (cell.is_live(';') || cell.is_live('&')),
-                false => !cell.quoted && self.separates(cell),
+            // Nobody writes `&&` for an "and", so where `&` is no plain text
+            // two of them count even beside separators that were declared.
+            let doubled: Vec<usize> = scan
+                .cells
+                .windows(2)
+                .filter(|pair| pair.iter().all(|cell| cell.is_live('&')))
+                .flat_map(|pair| [pair[0].at, pair[1].at])
+                .collect();
+            let outer = |cell: &Cell| {
+                !cell.quoted
+                    && match self.separators.is_empty() {
+                        true => cell.is_live(';') || cell.is_live('&'),
+                        false => self.separates(cell) || doubled.contains(&cell.at),
+                    }
             };
             for command in scan.cells.split(outer) {
                 parts.extend(self.from_the_root(&scan, command));

@@ -327,18 +327,14 @@ fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
         let mut operator = None;
         match ch {
             ' ' => {
+                empty_word(&mut view, in_word);
                 view.push(' ');
                 in_word = false;
                 continue;
             }
             '\'' | '"' => {
-                let from = view.len();
                 index = quotation(&chars, index, ch, &mut view)
                     .map_err(|what| format!("`{}`: {what}", shown(line)))?;
-                if view.len() == from {
-                    // An empty word is one all the same.
-                    view.push(QUOTED_BLANK);
-                }
             }
             '\\' => match next {
                 None => {
@@ -428,6 +424,7 @@ fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
             in_word = true;
             continue;
         };
+        empty_word(&mut view, in_word);
         if view.trim().is_empty() {
             return refuse(&format!(
                 "nothing stands before `{}`",
@@ -451,6 +448,7 @@ fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
             ));
         }
     }
+    empty_word(&mut view, in_word);
     if !view.trim().is_empty() {
         commands.push(Simple {
             written: line[start..].trim(),
@@ -459,6 +457,14 @@ fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
         });
     }
     Ok(commands)
+}
+
+/// Marks the word that just ended when nothing is in it: `''` is a word all
+/// the same. In front of something it is nothing (`''-K` is `-K`).
+fn empty_word(view: &mut String, in_word: bool) {
+    if in_word && (view.is_empty() || view.ends_with(' ')) {
+        view.push(QUOTED_BLANK);
+    }
 }
 
 /// Reads a quotation up to its end, adds the text in it to the view and says

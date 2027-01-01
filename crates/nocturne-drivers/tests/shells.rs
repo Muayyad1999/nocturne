@@ -14,7 +14,6 @@
 
 #![cfg(unix)]
 
-use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
@@ -404,12 +403,12 @@ fn shells() -> Vec<Shell> {
 
 /// The call as the plainest line there is for it: every word between quotes.
 fn plainly(words: &[String]) -> String {
-    let mut line = String::new();
-    for word in words {
-        let quote = if word.contains('\'') { '"' } else { '\'' };
-        let _ = write!(line, "{quote}{word}{quote} ");
-    }
-    line
+    let quoted = |word: &String| {
+        // These two cannot stand between two `'` in every shell.
+        let marked = word.replace('\\', "\u{1}").replace('\'', "'\"'\"'");
+        format!("'{}'", marked.replace('\u{1}', "'\"\\\\\"'"))
+    };
+    words.iter().map(quoted).collect::<Vec<_>>().join(" ")
 }
 
 fn is_a_read(policy: &Policy, call: &Call) -> bool {

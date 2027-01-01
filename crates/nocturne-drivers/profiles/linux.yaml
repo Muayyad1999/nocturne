@@ -168,9 +168,9 @@ policy:
     - '^sensors(?:\s+-[Afju]+)*(?:\s+[\w.\-]+)*$'
     # A bare `e` among the options without a dash shows the environment of every
     # process, and passwords stand in those.
-    - '^ps(?:\s+(?:-[AadefFHjlLTw]+|-aux[wf]*|[aflrSTuvwxXjL]+|-[AadefFHjlLTw]*[oO]\s*[\w,=%:\-]+|o\s+[\w,=%:]+|-[pqCgGtuU]\s*[\w,.\-]+|--(?:forest|no-headers?|headers?)|--(?:sort|pid|ppid|user|format)[= ][\w,=%:+\-]+))*$'
+    - '^ps(?:\s+(?:-[AadefFHjlLTw]+|-aux[wf]*|[aflrSTuvwxXjL]+|-[AadefFHjlLTw]*[oO]\s*[\w,=%:\-]+|[aflrSTuvwxXjL]*o\s+[\w,=%:]+|-[pqCgGtuU]\s*[\w,.\-]+|--(?:forest|no-headers?|headers?)|--(?:sort|pid|ppid|user|format)[= ][\w,=%:+\-]+))*$'
     - '^systemctl(?:\s+(?:--no-pager|--no-legend|--plain|--failed|--all|--full|--user|-a|-l|--(?:type|state)=[\w,\-]+|-t\s*[\w,]+))*$'
-    - '^systemctl(?:\s+(?:--no-pager|--no-legend|--plain|--failed|--all|--full|--user|-a|-l|--(?:type|state)=[\w,\-]+|-t\s*[\w,]+))*\s+(?:status|is-active|is-enabled|is-failed|is-system-running|get-default|list-units|list-unit-files|list-timers|list-sockets|list-jobs|list-dependencies|show)(?:\s+(?:\w[\w.@:\-]*|--no-pager|--no-legend|--plain|--failed|--all|--full|--user|-a|-l|--(?:type|state|property|lines)=[\w,\-]+|-[tp]\s*[\w,]+|-n\s*\d+))*$'
+    - '^systemctl(?:\s+(?:--no-pager|--no-legend|--plain|--failed|--all|--full|--user|-a|-l|--(?:type|state)=[\w,\-]+|-t\s*[\w,]+))*\s+(?:status|is-active|is-enabled|is-failed|is-system-running|get-default|list-units|list-unit-files|list-timers|list-sockets|list-jobs|list-dependencies|show\s+(?:-p\s*|--property=)[\w,]+)(?:\s+(?:\w[\w.@:\-]*|--no-pager|--no-legend|--plain|--failed|--all|--full|--user|-a|-l|--(?:type|state|property|lines)=[\w,\-]+|-[tp]\s*[\w,]+|-n\s*\d+))*$'
     # `-f` goes on for ever; `--vacuum-*`, `--rotate`, `--flush`, `--sync`,
     # `--setup-keys` and `--cursor-file` write.
     - '^journalctl(?:\s+(?:-[abemqrx]+|-k|-b\s*-?\d+|-n\s*\d+|-u\s*[\w.@:\-]+|-t\s*[\w.@:\-]+|-p\s*[\w.]+|-o\s*[\w\-]+|-g\s*[^\s\-]\S*|-[SU]\s*\S+|--(?:since|until)(?:=|\s+)\S+|--(?:unit|identifier|priority|output|lines|grep|boot)=\S+|--(?:no-pager|no-hostname|utc|reverse|quiet|all|dmesg|boot|list-boots|disk-usage)))+$'
@@ -276,6 +276,9 @@ policy:
       says: 'is a screen that waits for keys; `top -b -n 1` is a read'
     - match: '^(?:awk|gawk|mawk|sed|perl|python3?|xargs|sh|bash|dash|find)\b'
       says: 'can run commands and write files'
+    # Passwords are handed to a service in its environment.
+    - match: '^systemctl\s(?:.*\s)?show(?:\s+(?:[^\s\-]|-[^p\-]|--[^p])\S*)*$|^systemctl\s.*[Ee]nviron'
+      says: 'shows the environment of a service, where passwords stand; `systemctl show -p ActiveState ssh` is a read'
     - match: '^tee\b'
       says: 'writes a file'
     - match: '^(?:cat|tac|head|tail|grep|egrep|fgrep|wc)\s.*(?:/proc/(?:\d+|self|thread-self)/|shadow|/\.ssh|_key\b|\.pem\b|\.key\b|/\.\.)'
