@@ -570,8 +570,8 @@ fn moment(
 fn forgotten_text(settings: &Settings) -> String {
     format!(
         "A device that makes up its own MAC, as phones do, and was there for less than a day is \
-         not kept for long: it may have been one of those. For how long is the setting \
-         keep_private_days of the address plan, {} now",
+         not kept for long ({} now, the setting keep_private_days of the address plan): it may \
+         have been one of those",
         match settings.keep_private_days {
             1 => "1 day".to_string(),
             days => format!("{days} days"),

@@ -110,13 +110,25 @@ never run at once: the second waits, and then finds the work done.
   the table is read rarely.
 - **What the neighbours remember of a shut interface is nobody.** An ARP entry with the MAC of an
   interface that has been shut down since is marked `left_over`: the table is right about the past.
-- **One serial number is one device.** `conflicts::Same` maps the entries of a device to one of
-  them, and everything that asks "who" goes through it. Only the devices of an address that looks
-  disputed are looked up (`identity::Serials`).
+- **Entered twice takes more than a serial number.** The same base MAC as well or, where one of the
+  two told none, the same model and host name (`identity::Nameplate::is_same`): boxes with one
+  made-up serial number exist, and calling two of them one hides an outage. `conflicts::Same` maps
+  the entries of a device to one of them, and everything that asks "who" goes through it. Only the
+  devices of an address that looks disputed are looked up.
+- **A MAC that answers for a crowd is nobody's.** From sixteen addresses on in one router's table it
+  is a router or a firewall answering for others (proxy ARP), managed or not, and no second holder.
+- **"Nobody" is said only when it is known.** Who came since a reading that did not have them
+  (`absent_at`) may have come at any time in between, a phone with a made-up MAC may have been
+  struck off, and further back nothing is kept: those answers are `changing` and `not_kept`.
 - **Taken is read from the grammar.** `taken.rs` knows line forms (`standby N ip`, `vrrp N ip`,
   `glbp N ip`, `default-router`, `ip nat pool`, `/interface vrrp` with its address, …) of the two
   configuration grammars a profile can name, and never a make of device. A device without a stored
   configuration is named in the answer (`not_read`), because one of its addresses may be offered.
+  The addresses a device has itself are claimed too (`configured`): an interface table read over
+  SNMP may lack them. The claim goes with the next configuration, and is left out while the table
+  shows the address.
+- **DHCP leases are not read, and that is said.** A network a stored configuration hands out
+  addresses in (`ipam_served`) stands beside the free addresses as `dhcp_not_read`.
 - **What a deleted lab leaves behind goes with it,** at the event and at the next start, and only
   when `labs.list` says the lab is not there: no answer is no permission to delete. A lab's name is
   noted while there is somebody to ask.

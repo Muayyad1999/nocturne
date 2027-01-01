@@ -730,12 +730,14 @@ fn routeros_nat<'a>(value: &dyn Fn(&str) -> Option<&'a str>, claims: &mut Vec<Cl
 /// its pool.
 pub fn served(tree: &ConfigTree, syntax: Syntax) -> Vec<(String, Net)> {
     let mut found: Vec<(String, Net)> = Vec::new();
+    let mut told: HashSet<(String, String)> = HashSet::new();
     let mut add = |pool: &str, network: &str| {
         // Without a length behind it, it is anybody's guess how much is meant.
         let whole = network.contains('/') || network.contains(' ');
         if whole && let Ok(block) = net::net(network) {
+            // `set` grammars name one network on many lines.
             let pool = pool.trim_matches(['"', '\'']).to_string();
-            if !found.contains(&(pool.clone(), block.net)) {
+            if told.insert((pool.clone(), block.net.cidr())) {
                 found.push((pool, block.net));
             }
         }

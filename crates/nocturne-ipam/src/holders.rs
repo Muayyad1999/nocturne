@@ -1353,7 +1353,6 @@ mod tests {
         let stays = count_stays(&store).unwrap() as i64;
         assert_eq!(stays, 20_000);
         let each = (size() - before) / stays;
-        println!("{each} bytes a stay");
         assert!(
             (60..=200).contains(&each),
             "a stay takes {each} bytes with its indexes"

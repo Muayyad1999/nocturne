@@ -993,7 +993,7 @@ async fn a_firewall_that_answers_for_a_whole_network_is_no_second_holder() {
             &[(ADDRESS, READER, "0"), ("10.10.10.119", READER, "0")],
         )
         .await;
-    network.arp("DS1", minutes_ago(4), &themselves).await;
+    network.arp("DS1", minutes_ago(2), &themselves).await;
     assert!(network.conflict_count().await > 0);
 }
 

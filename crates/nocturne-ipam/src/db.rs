@@ -732,14 +732,21 @@ pub fn interface_observations(store: &Store, scope: &str) -> AppResult<Vec<Obser
 }
 
 pub fn observations_of_ip(store: &Store, scope: &str, ip: &str) -> AppResult<Vec<Observation>> {
+    let address = net::addr(ip)?;
     store.with(|conn| {
         let mut statement = conn.prepare_cached(
-            // The strongest evidence first: an address configured on an
-            // interface says more than one that merely answered.
-            "SELECT body FROM ipam_observation WHERE scope = ?1 AND ip = ?2
+            // By the key, which has an index: a sync asks this of every
+            // address that changed hands, and by its text each question reads
+            // the whole network. The strongest evidence first: an address
+            // configured on an interface says more than one that merely
+            // answered.
+            "SELECT body FROM ipam_observation WHERE scope = ?1 AND family = ?2 AND ip_key = ?3
               ORDER BY CASE kind WHEN 'interface' THEN 0 ELSE 1 END, device_id, interface",
         )?;
-        let rows = statement.query_map(params![scope, ip], observation_of)?;
+        let rows = statement.query_map(
+            params![scope, address.family, address.key()],
+            observation_of,
+        )?;
         rows.collect()
     })
 }

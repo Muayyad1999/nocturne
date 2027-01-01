@@ -250,7 +250,11 @@ async fn the_holders_of_a_year_do_not_make_the_application_slow() {
         .map(|(ip, mac)| (ip.as_str(), mac.as_str(), "0"))
         .collect();
     network.arp("R1", now - 1_800_000, &entries).await;
+    let store = network.app.store().clone();
     let size = || -> u64 {
+        store
+            .with(|conn| conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())))
+            .expect("a checkpoint");
         std::fs::read_dir(dir.path())
             .expect("the directory")
             .filter_map(|file| file.ok()?.metadata().ok())
@@ -260,7 +264,6 @@ async fn the_holders_of_a_year_do_not_make_the_application_slow() {
     let before = size();
 
     // The year, written as the syncs of it would have left it.
-    let store = network.app.store().clone();
     store
         .transaction(|tx| {
             tx.execute(
@@ -282,9 +285,6 @@ async fn the_holders_of_a_year_do_not_make_the_application_slow() {
             )
         })
         .expect("the year is written");
-    store
-        .with(|conn| conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())))
-        .expect("a checkpoint");
     let grown = size().saturating_sub(before);
 
     let (answer, history) = ok(
@@ -320,7 +320,11 @@ async fn the_holders_of_a_year_do_not_make_the_application_slow() {
     let (_, quiet) = ok(&network.app, "ipam.sync", json!({})).await;
     let (_, conflicts) = ok(&network.app, "ipam.conflicts", json!({})).await;
 
+    // The background tasks hold the data directory until they had their turn.
+    network.app.shutdown();
     drop(network);
+    drop(store);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let started = Instant::now();
     let app = open();
     let start = started.elapsed();
