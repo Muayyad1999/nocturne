@@ -1,0 +1,11 @@
+source: HTTP API 3.35, 4.6.18
+mark: doc
+status: 200
+type: text/plain
+
+table.AutoMaintain.AutoRebootDay=3
+table.AutoMaintain.AutoRebootHour=2
+table.AutoMaintain.AutoRebootMinute=0
+table.AutoMaintain.AutoShutdownDay=-1
+table.AutoMaintain.AutoShutdownHour=0
+table.AutoMaintain.AutoShutdownMinute=0

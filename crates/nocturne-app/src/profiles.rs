@@ -446,6 +446,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_type_of_a_camera_says_that_it_is_one_wherever_it_is_shown() {
+        let app = app();
+        let listed = app.rpc("profiles.list", Value::Null).await.unwrap();
+        let kind_of = |id: &str| {
+            listed["profiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|profile| profile["id"] == id)
+                .unwrap()
+                .get("kind")
+                .cloned()
+        };
+        assert_eq!(kind_of("dahua_recorder"), Some(json!("recorder")));
+        assert_eq!(kind_of("cisco_ios"), None);
+
+        let camera = app
+            .rpc("profiles.get", json!({"id": "dahua_camera"}))
+            .await
+            .unwrap();
+        assert_eq!(camera["resolved"]["kind"], "camera");
+        let checked = app
+            .rpc("profiles.validate", json!({"yaml": camera["yaml"]}))
+            .await
+            .unwrap();
+        assert_eq!(checked["resolved"]["kind"], "camera", "{checked}");
+        let switch = app
+            .rpc("profiles.get", json!({"id": "cisco_ios"}))
+            .await
+            .unwrap();
+        assert!(switch["resolved"].get("kind").is_none());
+    }
+
+    #[tokio::test]
     async fn user_profiles_are_validated_saved_listed_and_deleted() {
         let app = app();
         let mut events = app.subscribe();

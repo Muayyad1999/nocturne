@@ -1,0 +1,6 @@
+source: HTTP API 3.35, 4.5.10
+mark: doc
+status: 200
+type: text/plain
+
+table.VideoStandard=PAL

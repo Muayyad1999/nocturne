@@ -1,0 +1,20 @@
+source: LAPI for cameras and recorders, MotionDetectionGridAreaInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/Alarm/MotionDetection/Areas/Grid",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Enabled": 1,
+   "Sensitivity": 50,
+   "Grid": "9gAA/wADAMAA/wAAAPAAPwAAAPwADwAAAP8AAwDAAP/pAA=="
+  }
+ }
+}
