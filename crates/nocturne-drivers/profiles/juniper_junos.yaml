@@ -175,11 +175,12 @@ config:
     - '\bmd5 \d+ key "?(?P<secret>[^"\s;]+)'
     - '(?:radius|tacplus)-?\S* .*?\bsecret (?P<secret>[^"\s;]+)'
     - '^\s*secret (?P<secret>[^"\s;]+);'
-    - '\bsnmp community "(?P<secret>[^"]*)"'
+    - '\bsnmp community "(?P<secret>(?:[^"\\]|\\.)*)"'
     - '\bsnmp community (?P<secret>[^"\s;]+)'
     - '^\s*community "?(?P<secret>[^"\s;]+)"? \{'
     - '\btrap-group "?(?P<secret>[^"\s;]+)'
-    - 'pre-shared-key (?:ascii-text|hexadecimal) "?(?P<secret>[^"\s;]+)'
+    - 'pre-shared-key (?:ascii-text|hexadecimal) "(?P<secret>(?:[^"\\]|\\.)*)"'
+    - 'pre-shared-key (?:ascii-text|hexadecimal) (?P<secret>[^"\s;]+)'
 
 policy:
   # Written from nothing and deliberately short: Junos's operational mode has

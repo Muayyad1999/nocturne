@@ -620,6 +620,24 @@ mod idempotence {
     use super::*;
 
     #[test]
+    fn a_known_value_that_is_a_word_of_a_placeholder_leaves_placeholders_whole() {
+        let redactor = Redactor::new();
+        let shown = redactor.redact("enable secret Tr0ub4dor");
+        assert_eq!(shown, "enable secret <secret:1>");
+        // Somebody's password is `secret`.
+        let text = format!("{shown}, and the login is secret");
+        let shown = redactor.redact_value(&text, "secret");
+        assert_eq!(
+            shown,
+            "enable <secret:2:weak> <secret:1>, and the login is <secret:2:weak>"
+        );
+        assert_eq!(
+            redactor.restore(&shown).text,
+            "enable secret Tr0ub4dor, and the login is secret"
+        );
+    }
+
+    #[test]
     fn a_secret_quoted_inside_a_log_line_does_not_escape() {
         // Every one of these is a real shape: a device telling you what
         // somebody typed. The rules used to require the command to start the

@@ -138,9 +138,10 @@ mod tests {
                     if value.contains(' ') && !entry.text.contains('"') {
                         continue;
                     }
+                    let start = text.find(value.as_str()).expect("the value is there");
                     let touched = found.iter().any(|secret| {
-                        secret.value.len() > 3
-                            && (value.contains(secret.value) || secret.value.contains(value))
+                        let at = secret.value.as_ptr() as usize - text.as_ptr() as usize;
+                        at < start + value.len() && start < at + secret.value.len()
                     });
                     if touched {
                         found_whole += 1;
