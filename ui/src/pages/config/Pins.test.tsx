@@ -189,7 +189,9 @@ describe('a pinned version', () => {
     show(version({ pin_reasons: ['before the core swap', FOR_CHANGE], changes: [CHANGE] }));
     await press('Unpin');
     expect(unpinned).toHaveBeenCalledExactlyOnceWith({ version_id: 300, reason: 'before the core swap' });
-    expect(useToasts.getState().toasts[0]?.description).toContain('a change needs it');
+    const [told] = useToasts.getState().toasts;
+    expect(told?.title).toBe('Your pin of version 3 is off');
+    expect(told?.description).toContain('a change needs it');
   });
 
   it('can be given a reason of one’s own while a change keeps it', async () => {

@@ -41,7 +41,9 @@ describe('redactionSentence', () => {
 
   it('distinguishes "nothing was hidden" from "nothing is here"', () => {
     const none = redactionSentence(true, summarise('hostname SW1'));
-    expect(none).toContain('nothing here is held back');
+    expect(none).toContain('so it hides nothing here');
+    // RouterOS 7 prints no password at all: what is missing there, nobody here took out.
+    expect(none).toContain('leave theirs out by themselves');
     expect(none).not.toContain('taken out in');
   });
 

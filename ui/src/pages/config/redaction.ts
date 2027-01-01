@@ -83,7 +83,7 @@ export function redactionSentence(
   }
   if (summary.count === 0) {
     return shown === 'whole'
-      ? 'Secrets are hidden by default. This configuration has none that Nocturne recognises, so nothing here is held back.'
+      ? 'Secrets are hidden by default. Nocturne recognises none in this configuration, so it hides nothing here. Some devices leave theirs out by themselves when they print it.'
       : 'Secrets are hidden by default. There are none in the lines shown here.';
   }
   const secrets = summary.distinct === 1 ? '1 secret' : `${summary.distinct} secrets`;

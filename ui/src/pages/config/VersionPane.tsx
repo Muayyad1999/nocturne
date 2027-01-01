@@ -252,10 +252,12 @@ function VersionActions({
     } catch {
       return; // The hook has said what went wrong, and the button still says what is so.
     }
-    toast.success(`Version ${version.number} is no longer pinned`, {
+    // The pin of a change is another one, and still there.
+    const stays = held.length > 0;
+    toast.success(stays ? `Your pin of version ${version.number} is off` : `Version ${version.number} is no longer pinned`, {
       description:
-        held.length > 0
-          ? 'It stays all the same: a change needs it for its way back.'
+        stays
+          ? 'The version stays all the same: a change needs it for its way back.'
           : 'It can be deleted, and goes by itself once it is old enough.',
       action: {
         label: 'Pin it again',
