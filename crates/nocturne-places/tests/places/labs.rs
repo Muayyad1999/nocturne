@@ -93,13 +93,13 @@ async fn a_lab_device_never_goes_into_a_real_place() {
 #[tokio::test]
 async fn a_deleted_lab_takes_its_records_along_and_nothing_else() {
     let (world, there, asked) = with_a_lab();
-    lab_and_campus(&world).await;
     // It is asked once at the start, for labs that went while nobody was here.
     // Only what it does after that is done because of the event.
     until("the first look round", async || {
         asked.load(Ordering::SeqCst) > 0
     })
     .await;
+    lab_and_campus(&world).await;
     there.store(false, Ordering::SeqCst);
     world.app.publish(
         "labs.changed",
