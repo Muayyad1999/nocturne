@@ -1,0 +1,9 @@
+[
+ {
+  "name": "the shift log's key is on no page",
+  "file": "ui/src/app/AppShell.tsx",
+  "old": "        <ShiftLogKey />\n",
+  "new": "        {void ShiftLogKey}\n",
+  "test": "pnpm --dir ui build && NOCTURNE_SERVER_BIN=$PWD/target/debug/nocturne-server NOCTURNE_UI_DIST=$PWD/ui/dist pnpm --dir ui exec playwright test tests/ops-handover.spec.ts --project=e2e --retries 0 --trace off"
+ }
+]
