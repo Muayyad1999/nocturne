@@ -2,10 +2,13 @@
 
 use std::net::IpAddr;
 
+use crate::ProbeError;
+
 /// Length of the ICMP echo header (type, code, checksum, identifier, sequence).
 pub(crate) const ECHO_HEADER: usize = 8;
-/// Largest echo payload that still fits in one IPv4 datagram (65535 - 20 IP - 8 ICMP).
-pub(crate) const MAX_PAYLOAD: usize = 65_507;
+/// Largest echo payload: what fits in one IPv4 datagram (65535 - 20 IP - 8 ICMP). On Windows it
+/// is the most its `ping` program takes, so that no way of sending refuses what another accepts.
+pub(crate) const MAX_PAYLOAD: usize = if cfg!(windows) { 65_500 } else { 65_507 };
 
 const V4_ECHO_REPLY: u8 = 0;
 const V4_UNREACHABLE: u8 = 3;
@@ -22,6 +25,7 @@ const V6_ECHO_REPLY: u8 = 129;
 
 const PROTOCOL_ICMP: u8 = 1;
 const PROTOCOL_ICMPV6: u8 = 58;
+const IPV4_HEADER: usize = 20;
 const IPV6_HEADER: usize = 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -111,11 +115,7 @@ pub(crate) enum Incoming<'a> {
         payload: &'a [u8],
     },
     /// An error about an echo request, which the message quotes.
-    Error {
-        id: u16,
-        seq: u16,
-        reason: &'static str,
-    },
+    Error { id: u16, seq: u16, reason: String },
     /// Not about an echo: other ICMP traffic, our own outgoing request, or garbage.
     Other,
 }
@@ -160,7 +160,8 @@ pub(crate) fn parse_v4(datagram: &[u8], header: IpHeader) -> Parsed<'_> {
             Some((id, seq)) => Incoming::Error {
                 id,
                 seq,
-                reason: error_text_v4(kind, code),
+                // RFC 1191: the last two bytes of the header; older routers leave them zero.
+                reason: error_sentence(Family::V4, kind, code, u32::from(be16(icmp, 6))),
             },
             None => Incoming::Other,
         },
@@ -185,7 +186,12 @@ pub(crate) fn parse_v6(datagram: &[u8]) -> Parsed<'_> {
                 Some((id, seq)) => Incoming::Error {
                     id,
                     seq,
-                    reason: error_text_v6(kind, code),
+                    reason: error_sentence(
+                        Family::V6,
+                        kind,
+                        code,
+                        u32::from(be16(datagram, 4)) << 16 | u32::from(be16(datagram, 6)),
+                    ),
                 },
                 None => Incoming::Other,
             }
@@ -291,6 +297,44 @@ pub(crate) fn error_text_v6(kind: u8, code: u8) -> &'static str {
     }
 }
 
+/// What an ICMP error says about an echo. `mtu` is what only one about a packet that is too large
+/// carries: the size of packet that passes there.
+pub(crate) fn error_sentence(family: Family, kind: u8, code: u8, mtu: u32) -> String {
+    match (family, kind, code) {
+        (Family::V4, V4_UNREACHABLE, 4) | (Family::V6, V6_PACKET_TOO_BIG, _) => {
+            too_big_sentence(family, mtu)
+        }
+        _ => error_text(family, kind, code).to_owned(),
+    }
+}
+
+/// An echo was too large for a network on the way, where packets of `mtu` bytes pass; zero where
+/// the router does not say that.
+pub(crate) fn too_big_sentence(family: Family, mtu: u32) -> String {
+    let (words, ip_header) = match family {
+        Family::V4 => (error_text_v4(V4_UNREACHABLE, 4), IPV4_HEADER),
+        Family::V6 => (error_text_v6(V6_PACKET_TOO_BIG, 0), IPV6_HEADER),
+    };
+    if mtu == 0 {
+        return words.to_owned();
+    }
+    let data = mtu.saturating_sub((ip_header + ECHO_HEADER) as u32);
+    format!("{words}; at most {mtu} bytes pass there, {data} of them data")
+}
+
+/// Whether an IPv6 echo with this much data can be too big for a network on the way: every one of
+/// them carries packets of 1280 bytes (RFC 8200).
+pub(crate) fn could_be_too_big_v6(payload: usize) -> bool {
+    IPV6_HEADER + ECHO_HEADER + payload > 1280
+}
+
+/// This machine does not send an echo of this size to `target`.
+pub(crate) fn too_large(payload: usize, target: IpAddr) -> ProbeError {
+    ProbeError::invalid(format!(
+        "a payload of {payload} bytes is too large to send to {target}"
+    ))
+}
+
 /// `true` when an ICMP error means "this is as far as the packet got because its TTL ran out".
 // Part of a complete decode of the ICMP table. Which rows anything reaches
 // depends on the platform — Linux reads them from the error queue, and
@@ -317,12 +361,7 @@ pub(crate) fn is_port_unreachable(family: Family, kind: u8, code: u8) -> bool {
     }
 }
 
-/// The text for an error reported through the Linux error queue.
-// Part of a complete decode of the ICMP table. Which rows anything reaches
-// depends on the platform — Linux reads them from the error queue, and
-// elsewhere they are exercised by the tests — so a plain build for another
-// target sees them unused without them being wrong to keep.
-#[allow(dead_code)]
+/// What an ICMP error message says.
 pub(crate) fn error_text(family: Family, kind: u8, code: u8) -> &'static str {
     match family {
         Family::V4 => error_text_v4(kind, code),
@@ -520,7 +559,7 @@ mod tests {
                     message: Incoming::Error {
                         id: 0x0a0b,
                         seq: 0x0c0d,
-                        reason
+                        reason: reason.to_owned()
                     }
                 },
                 "type {kind} code {code}"
@@ -535,6 +574,51 @@ mod tests {
             parse_v4(&icmp_error_v4(4, 0, 1, 1), IpHeader::Present).message,
             Incoming::Other
         );
+    }
+
+    #[test]
+    fn an_echo_that_is_too_large_is_told_what_would_pass() {
+        // RFC 1191: the size stands in the last two bytes of the header. 20 bytes of it are the
+        // IP header, 8 the echo's.
+        let mut packet = icmp_error_v4(3, 4, 5, 6);
+        packet[20 + 6..20 + 8].copy_from_slice(&1400u16.to_be_bytes());
+        assert_eq!(
+            parse_v4(&packet, IpHeader::Present).message,
+            Incoming::Error {
+                id: 5,
+                seq: 6,
+                reason: "fragmentation needed but the don't-fragment bit is set; \
+                         at most 1400 bytes pass there, 1372 of them data"
+                    .into()
+            }
+        );
+        // In any other message those bytes mean nothing.
+        let mut packet = icmp_error_v4(3, 1, 5, 6);
+        packet[20 + 6..20 + 8].copy_from_slice(&1400u16.to_be_bytes());
+        assert_eq!(
+            parse_v4(&packet, IpHeader::Present).message,
+            Incoming::Error {
+                id: 5,
+                seq: 6,
+                reason: "host unreachable".into()
+            }
+        );
+
+        // RFC 4443: all four bytes, and an IP header of 40.
+        let request = echo_request(Family::V6, 5, 6, b"sixsixsix");
+        let mut error = vec![2, 0, 0, 0, 0, 0, 0x05, 0x00];
+        error.extend_from_slice(&ipv6_header(PROTOCOL_ICMPV6, request.len()));
+        error.extend_from_slice(&request);
+        assert_eq!(
+            parse_v6(&error).message,
+            Incoming::Error {
+                id: 5,
+                seq: 6,
+                reason: "packet too big; at most 1280 bytes pass there, 1232 of them data".into()
+            }
+        );
+        assert!(!could_be_too_big_v6(1232));
+        assert!(could_be_too_big_v6(1233));
     }
 
     #[test]
@@ -591,7 +675,7 @@ mod tests {
                 Incoming::Error {
                     id: 0x7777,
                     seq: 4,
-                    reason
+                    reason: reason.to_owned()
                 },
                 "type {kind} code {code}"
             );
