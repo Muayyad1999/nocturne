@@ -1,0 +1,128 @@
+[
+ {
+  "name": "how a change ended is told from the change as it was",
+  "file": "ui/src/pages/changes/useChangeJob.ts",
+  "old": "const readAfter = useReadAfter(data && !running ? data.id : undefined, id);",
+  "new": "const readAfter = data && !running ? data.id : undefined;",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"more slowly\""
+ },
+ {
+  "name": "a change that cannot be read after its job is not asked for again",
+  "file": "ui/src/pages/changes/useChangeJob.ts",
+  "old": "else timer = setTimeout(() => void ask(false), state()?.status === 'error' ? READ_AGAIN_MS : TAKEN_OVER_MS);",
+  "new": "else timer = undefined;",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"nobody drives any more\""
+ },
+ {
+  "name": "a read that failed counts as one",
+  "file": "ui/src/pages/changes/useChangeJob.ts",
+  "old": "(state()?.dataUpdateCount ?? 0) > before",
+  "new": "(state()?.dataUpdateCount ?? 0) >= before",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"nobody drives any more\""
+ },
+ {
+  "name": "a radio change is reported in the words of configuration",
+  "file": "ui/src/pages/changes/ChangePage.tsx",
+  "old": "reportOutcome(radio ? radioOutcome(finished, radio) : describeOutcome(finished))",
+  "new": "reportOutcome(describeOutcome(finished))",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"in passing\""
+ },
+ {
+  "name": "a switch that is armed is said to have run",
+  "file": "ui/src/pages/changes/radio/words.ts",
+  "old": "state === 'guard_fired' && change === 'rolled_back'",
+  "new": "state === 'guard_fired'",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/words.test.ts"
+ },
+ {
+  "name": "a radio change with something left to do is plainly done",
+  "file": "ui/src/pages/changes/radio/words.ts",
+  "old": "if (change.state === 'applied' && !result?.error) return",
+  "new": "if (change.state === 'applied') return",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/words.test.ts"
+ },
+ {
+  "name": "a device whose lines all fell into the gap has a next step",
+  "file": "ui/src/pages/changes/live.ts",
+  "old": "last < 0 ? result?.state === 'applying' :",
+  "new": "last < 0 ? false :",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/live.test.ts"
+ },
+ {
+  "name": "a failed job ends a change before it was read again",
+  "file": "ui/src/pages/changes/live.ts",
+  "old": "    return readAfter === job.id\n",
+  "new": "    return readAfter === job.id || job.state === 'failed'\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/live.test.ts"
+ },
+ {
+  "name": "an old list above the changes is not called old",
+  "file": "ui/src/pages/changes/radio/LeftoverNotice.tsx",
+  "old": "      {unread && (\n",
+  "new": "      {unread && left.length > 99 && (\n",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"as today\""
+ },
+ {
+  "name": "an old empty list is taken for none",
+  "file": "ui/src/pages/changes/radio/LeftoverNotice.tsx",
+  "old": "    return unread ? (",
+  "new": "    return unread && !guards.data ? (",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"as today\""
+ },
+ {
+  "name": "the far end's reverts are shown under the written device's name",
+  "file": "ui/src/pages/changes/radio/LedgerPanel.tsx",
+  "old": "name={end === 'device' ? device : peer.name}",
+  "new": "name={device}",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"a revert that was left armed|approving a radio change\""
+ },
+ {
+  "name": "a plan that replaced the one being read counts as read",
+  "file": "ui/src/pages/changes/radio/RadioCard.tsx",
+  "old": "if (open && seen.current === null) markSeen();",
+  "new": "if (open) markSeen();",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"starts again when the plan is replaced\""
+ },
+ {
+  "name": "a network's name can turn the line around it",
+  "file": "ui/src/pages/changes/radio/SurveyResult.tsx",
+  "old": "{row.ssid ? airText(row.ssid) :",
+  "new": "{row.ssid ? row.ssid :",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"what a survey heard\""
+ },
+ {
+  "name": "a step that is left out takes a number",
+  "file": "ui/src/pages/changes/radio/OrderView.tsx",
+  "old": "const run = steps.filter((step) => !step.leftOut);",
+  "new": "const run = steps;",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"counts only the steps that run\""
+ },
+ {
+  "name": "a restart nobody could tell is said not to have happened",
+  "file": "ui/src/pages/changes/radio/ProofLine.tsx",
+  "old": "switch (proof.measured.blinked ?? undefined) {",
+  "new": "switch (proof.measured.blinked ?? false) {",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"dead-man was ever seen|reads the same whether\""
+ },
+ {
+  "name": "the wait for the far end's answer forgets the follow",
+  "file": "ui/src/pages/changes/radio/timing.ts",
+  "old": "at_s: plan.follow_deadline_s + plan.management_return_s,\n        title: `${peer.name} answers",
+  "new": "at_s: plan.management_return_s,\n        title: `${peer.name} answers",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/timing.test.ts"
+ },
+ {
+  "name": "the way back is looked for from the start, not from where it was set",
+  "file": "ui/src/pages/changes/radio/order.ts",
+  "old": "Math.max(names.lastIndexOf('set') + 1, 0)",
+  "new": "0",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/order.test.ts"
+ },
+ {
+  "name": "the wrong link stands for the way to the device",
+  "file": "ui/src/pages/changes/radio/ReachView.tsx",
+  "old": "{reach.not_seen.length > 0 && (",
+  "new": "{reach.not_seen.length > 1 && (",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"hop by hop\""
+ }
+]
