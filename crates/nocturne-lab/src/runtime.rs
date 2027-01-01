@@ -689,6 +689,24 @@ fn stopped_while_starting(name: &str) -> AppError {
     )
 }
 
+/// What `load` made on a thread of its own; `None` when it gave up, and as
+/// soon as the lab was stopped. The thread looks for that between two slices
+/// only, and in a large lab the slice in which every router hears of every
+/// other takes most of the whole start: nobody who pressed Stop waits for the
+/// end of it.
+async fn unless_stopped<T: Send + 'static>(
+    stopped: &CancellationToken,
+    load: impl FnOnce() -> Result<Option<T>, nocturne_netsim::LabError> + Send + 'static,
+) -> AppResult<Option<T>> {
+    tokio::select! {
+        biased;
+        () = stopped.cancelled() => Ok(None),
+        loaded = tokio::task::spawn_blocking(load) => loaded
+            .map_err(|err| AppError::internal(format!("the lab could not be loaded: {err}")))?
+            .map_err(model::sim_error),
+    }
+}
+
 /// The part of [`bring_up`] that takes long: load the lab, let it converge and
 /// make it the running one.
 async fn load_and_run(
@@ -709,25 +727,16 @@ async fn load_and_run(
         loads += 1;
         let spec = record.spec.clone();
         let abandon = cancel.clone();
-        let loading = tokio::task::spawn_blocking(move || {
+        let built = unless_stopped(&cancel, move || {
             let mut lab = Lab::from_spec(&spec)?;
             lab.set_realistic_timers(realistic);
             if !settle(&mut lab, settle_us, &abandon) {
                 return Ok(None);
             }
             let measured = measure_configs(&lab, &configured_nodes(&lab));
-            Ok::<_, nocturne_netsim::LabError>(Some((lab, measured)))
-        });
-        // The thread gives up between two slices, and in a large lab the one
-        // in which every router hears of every other takes most of the whole
-        // start: nobody who pressed Stop waits for the end of that.
-        let built = tokio::select! {
-            biased;
-            () = cancel.cancelled() => None,
-            built = loading => built
-                .map_err(|err| AppError::internal(format!("the lab could not be loaded: {err}")))?
-                .map_err(model::sim_error)?,
-        };
+            Ok(Some((lab, measured)))
+        })
+        .await?;
         if app.shutdown_token().is_cancelled() {
             return Err(AppError::unavailable("the application is shutting down"));
         }
@@ -1632,6 +1641,29 @@ mod tests {
             assert_eq!(kept.len(), 1, "round {round}: {kept:?}");
             assert_eq!(kept.get(&name), Some(&device), "round {round}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_start_does_not_wait_for_what_the_simulator_is_in_the_middle_of() {
+        let stopped = CancellationToken::new();
+        let (done, waiting) = std::sync::mpsc::channel::<()>();
+        let load = tokio::spawn({
+            let stopped = stopped.clone();
+            async move {
+                unless_stopped(&stopped, move || {
+                    let _ = waiting.recv();
+                    Ok(Some("a lab"))
+                })
+                .await
+            }
+        });
+        tokio::task::yield_now().await;
+        stopped.cancel();
+        let answer = tokio::time::timeout(Duration::from_secs(10), load).await;
+        // Whatever came of it: a thread left waiting would hold up the end.
+        drop(done);
+        let made = answer.expect("it answers while the thread is at work");
+        assert_eq!(made.unwrap().unwrap(), None);
     }
 
     /// Loaded and settled, and only waiting for its turn to run.
