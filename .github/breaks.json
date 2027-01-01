@@ -1,0 +1,51 @@
+[
+ {
+  "name": "an engine number with nothing in it is a key",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "\"snmp.engine_id\" if is_own_engine(text) =>",
+  "new": "\"snmp.engine_id\" =>",
+  "test": "cargo test -p nocturne-identify --test join"
+ },
+ {
+  "name": "the address in an engine number is a box",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "!is_address && own.chars()",
+  "new": "own.chars()",
+  "test": "cargo test -p nocturne-identify --test join"
+ },
+ {
+  "name": "a maker's name is a host's name",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "|| packs.maker_of(host).is_some()",
+  "new": "|| (packs.maker_of(host).is_some() && false)",
+  "test": "cargo test -p nocturne-identify --test join"
+ },
+ {
+  "name": "the maker's name is the name of the box",
+  "file": "crates/nocturne-identify/src/certainty.rs",
+  "old": "|| is_makers(claim)",
+  "new": "|| (is_makers(claim) && false)",
+  "test": "cargo test -p nocturne-identify --test engine"
+ },
+ {
+  "name": "RouterOS is a router",
+  "file": "crates/nocturne-identify/data/rules/things.yaml",
+  "old": "gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: C, from: chr, match: [RouterOS],",
+  "new": "gives: {brand: mikrotik, kind: router}, strength: C, from: chr, match: [RouterOS],",
+  "test": "cargo test -p nocturne-identify --test engine"
+ },
+ {
+  "name": "the board over SNMP says nothing",
+  "file": "crates/nocturne-identify/data/rules/things.yaml",
+  "old": "gives: {brand: mikrotik, model: '${model}'}",
+  "new": "gives: {brand: mikrotik}",
+  "test": "cargo test -p nocturne-identify --test engine"
+ },
+ {
+  "name": "the board is read from another place",
+  "file": "crates/nocturne-identify/data/asks.yaml",
+  "old": "mndp.board: {type: 12}}",
+  "new": "mndp.board: {type: 11}}",
+  "test": "cargo test -p nocturne-identify --test finders"
+ }
+]
