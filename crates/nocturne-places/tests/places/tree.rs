@@ -407,3 +407,39 @@ async fn what_an_unreadable_row_has_is_taken_and_said_so() {
         .await;
     world.app.shutdown();
 }
+
+/// Nothing written and nothing readable are two answers.
+#[tokio::test]
+async fn records_that_could_not_be_read_at_the_start_are_not_called_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = World::at(dir.path()).await;
+    world.campus().await;
+    let rev = |rev: &str| format!("UPDATE places_record SET rev = {rev}");
+    let store = world.app.store();
+    store
+        .with(|conn| conn.execute(&rev("'x' || rev"), []))
+        .unwrap();
+
+    let world = world.restarted(dir.path()).await;
+    for (method, params) in [
+        ("places.list", json!({})),
+        ("places.get", json!({"ref": "Closet 2A"})),
+        (
+            "places.apply",
+            json!({"ops": [{"op": "place.save", "name": "Closet 2A", "kind": "closet"}]}),
+        ),
+    ] {
+        let err = world.refused(method, params).await;
+        assert!(err.message.contains("cannot be read"), "{method}: {err}");
+    }
+    // And the next question finds them, without another start.
+    let store = world.app.store();
+    store
+        .with(|conn| conn.execute(&rev("CAST(substr(rev, 2) AS INTEGER)"), []))
+        .unwrap();
+    assert_eq!(
+        world.path("Rack 1").await,
+        "Building B / Closet 2A / Rack 1"
+    );
+    world.app.shutdown();
+}

@@ -166,6 +166,15 @@ fn prepare(
     let moment = moment(caller, How::Typed, &settings);
 
     let only: Option<BTreeSet<&Ref>> = params.only.as_ref().map(|only| only.iter().collect());
+    // Said, and not taken for "everything is as it was before".
+    if let Some(only) = &only
+        && !detail.rows.iter().any(|row| only.contains(&row.of))
+    {
+        return Err(not_there(format!(
+            "Nothing that `only` names was changed in step {}",
+            params.step
+        )));
+    }
     let mut found = Found::default();
     let mut kept: BTreeMap<Ref, KeptRow> = BTreeMap::new();
     let mut open: Vec<(Ref, Option<Body>)> = Vec::new();

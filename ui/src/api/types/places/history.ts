@@ -57,6 +57,8 @@ export interface HistoryPage {
   next?: string;
   /** With `step`: its rows, at most 2,000 of them. */
   changes?: HistoryChange[];
+  /** With `step`: how many more rows it changed than are in `changes`. */
+  cut?: number;
   left_out?: LeftOut[];
 }
 

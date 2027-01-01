@@ -176,6 +176,9 @@ pub fn whom_it_names(body: &Body) -> Vec<Ref> {
         }
         Body::Remark(remark) => {
             whom.push(remark.of.clone());
+            // A port has a row only when something is written on it, and goes
+            // with its thing all the same.
+            whom.extend(remark.of.gear_of_port());
             whom.extend(remark.photos.iter().cloned());
         }
         Body::Port(_) | Body::Contact(_) | Body::Decision(_) => {}

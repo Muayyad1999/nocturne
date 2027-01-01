@@ -20,7 +20,7 @@ mod view;
 
 use std::sync::Arc;
 
-use nocturne_app::{App, AppBuilder, AppResult, Event};
+use nocturne_app::{App, AppBuilder, AppError, AppResult, Event};
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::broadcast;
 
@@ -59,6 +59,9 @@ pub struct Pictures {
     /// looked at. Taken in the order they stand here.
     events: Mutex<Option<broadcast::Receiver<Event>>>,
     heard: Mutex<listen::Heard>,
+    /// The records could not be read when the application started. Held while
+    /// they are read after all, so that it is done once.
+    unread: Mutex<bool>,
 }
 
 impl Pictures {
@@ -73,6 +76,7 @@ impl Pictures {
 /// inventory as it stands.
 pub fn now(app: &App) -> AppResult<Picture> {
     let pictures = app.state::<Pictures>();
+    read_after_all(app, &pictures)?;
     listen::catch_up(app, &pictures)?;
     let records = pictures.records.read().clone();
     let readings = pictures.readings.read().clone();
@@ -81,6 +85,20 @@ pub fn now(app: &App) -> AppResult<Picture> {
         readings,
         patience: Arc::default(),
     })
+}
+
+/// "Nothing is written" and "it could not be read" are two answers: until the
+/// records have been read once, nobody gets the first.
+fn read_after_all(app: &App, pictures: &Pictures) -> AppResult<()> {
+    let mut unread = pictures.unread.lock();
+    if *unread {
+        let records = load::records(app.store()).map_err(|err| {
+            AppError::internal(format!("The records of places cannot be read: {err}"))
+        })?;
+        pictures.replace(records);
+        *unread = false;
+    }
+    Ok(())
 }
 
 /// Read the records again: somebody else wrote into the tables.
@@ -98,11 +116,17 @@ pub fn init(builder: &mut AppBuilder) {
         *pictures.events.lock() = Some(app.subscribe());
         match load::records(app.store()) {
             Ok(records) => pictures.replace(records),
-            Err(err) => tracing::error!("the records of places cannot be read: {err}"),
+            Err(err) => {
+                tracing::error!("the records of places cannot be read: {err}");
+                *pictures.unread.lock() = true;
+            }
         }
         match Readings::all(app) {
             Ok(readings) => *pictures.readings.write() = Arc::new(readings),
-            Err(err) => tracing::error!("the inventory cannot be read for places: {err}"),
+            Err(err) => {
+                tracing::error!("the inventory cannot be read for places: {err}");
+                pictures.heard.lock().read_all_again();
+            }
         }
         app.spawn("places.picture", listen::follow(app.clone()));
     });

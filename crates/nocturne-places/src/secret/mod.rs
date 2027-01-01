@@ -178,7 +178,7 @@ async fn set(app: &App, caller: &Caller, params: SetParams) -> AppResult<Applied
             )));
         }
         if app.vault().state() == VaultState::Locked {
-            return Err(locked());
+            return Err(AppError::vault_locked());
         }
     }
     let (applied, _) = inner(app, caller, |draft: &mut Draft, moment| {
@@ -298,7 +298,7 @@ fn show(app: &App, params: &ShowParams) -> AppResult<Shown> {
         return Err(not_there(format!("{holder} has nothing called “{called}”")));
     };
     if app.vault().state() == VaultState::Locked {
-        return Err(locked());
+        return Err(AppError::vault_locked());
     }
     let text = app.vault().get(&key(&at, &secret.name))?.ok_or_else(|| {
         not_there(format!(
@@ -320,10 +320,6 @@ fn show(app: &App, params: &ShowParams) -> AppResult<Shown> {
         hide_at: now_ms() + SHOWN_MS,
         of: above.then(|| Named::of(&view, &at)),
     })
-}
-
-fn locked() -> AppError {
-    AppError::unavailable("The vault is locked, and codes and passwords are in it. Unlock it first")
 }
 
 // ---------------------------------------------------------------- the vault
@@ -360,7 +356,7 @@ impl Texts {
             out_of: BTreeSet::new(),
         };
         if !moves.is_empty() && app.vault().state() == VaultState::Locked {
-            return Err(locked());
+            return Err(AppError::vault_locked());
         }
         for step in moves {
             let from = key(&step.from, &step.from_name);

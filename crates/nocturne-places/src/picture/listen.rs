@@ -54,6 +54,10 @@ impl Heard {
         }
     }
 
+    pub(super) fn read_all_again(&mut self) {
+        self.all = true;
+    }
+
     /// Whether something waits for the quiet after a burst.
     fn waits(&self) -> bool {
         self.all || self.map || !self.said.is_empty()
