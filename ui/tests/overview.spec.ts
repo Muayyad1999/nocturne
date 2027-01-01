@@ -137,8 +137,8 @@ test('the first-run door really builds a network, and the screen fills itself', 
     await expect(page.locator('[data-tile="devices"]')).toContainText(
       `${after.devices.lab} simulated`,
     );
-    // Read while the engine is there: the page asks again within seconds, and
-    // once it is stopped every question is an error of this test's making.
+    // Before the engine goes: the demo is still being read for the first
+    // time, and the page asks about that of an engine that is gone.
     expect(console.messages).toEqual([]);
   } finally {
     await engine.stop();

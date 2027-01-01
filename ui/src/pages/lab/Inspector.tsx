@@ -7,8 +7,8 @@
  * than offering an imaginary one.
  */
 
-import { Cable, MousePointerClick, Pencil, Power, Table2, Terminal, Trash, Unplug } from 'lucide-react';
-import type { LabView, NodeView } from '@/api/types/lab';
+import { Cable, Columns2, KeyRound, MousePointerClick, Pencil, Power, Table2, Terminal, Trash, Unplug } from 'lucide-react';
+import type { LabView, ModelInfo, NodeView } from '@/api/types/lab';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
@@ -18,7 +18,6 @@ import { formatRate } from '@/lib/format';
 import type { Selection } from './Canvas';
 import styles from './Inspector.module.css';
 import {
-  freeInterfaces,
   interfaceState,
   kindIcon,
   kindLabel,
@@ -27,12 +26,16 @@ import {
   nodeAddress,
   nodeIndex,
   portLabel,
+  portsOf,
   withLights,
   type LinkLights,
 } from './model';
+import { linesWords } from './twin';
 
 export interface InspectorProps {
   lab: LabView;
+  /** The catalog, for the names of the models; `undefined` while it is on its way. */
+  models: readonly ModelInfo[] | undefined;
   lights: LinkLights;
   selection: Selection;
   onConsole: (node: NodeView) => void;
@@ -40,6 +43,8 @@ export interface InspectorProps {
   onRename: (node: NodeView) => void;
   onDelete: (node: NodeView) => void;
   onTables: (node: NodeView) => void;
+  /** Shows a copied node beside the device it was made from. */
+  onCompare: (node: NodeView) => void;
   onCableFrom: (node: NodeView) => void;
   onRemoveLink: (id: number) => void;
   busy: boolean;
@@ -71,12 +76,22 @@ export function Inspector(props: InspectorProps) {
             : 'Click a device or a cable on the canvas to see what the simulator says about it.'
         }
       />
+      {lab.login && (
+        <p className={styles.login}>
+          <Icon icon={KeyRound} size={13} />
+          <span>
+            Nocturne logs in to these devices by itself, as <b>{lab.login.username}</b>. The password is in
+            the vault, as “{lab.login.credential}”.
+          </span>
+        </p>
+      )}
     </div>
   );
 }
 
 function NodePanel({
   lab,
+  models,
   node,
   opening,
   onConsole,
@@ -84,12 +99,14 @@ function NodePanel({
   onRename,
   onDelete,
   onTables,
+  onCompare,
   onCableFrom,
   busy,
 }: InspectorProps & { node: NodeView }) {
   const index = nodeIndex(lab.snapshot.nodes);
   const address = nodeAddress(node);
-  const free = freeInterfaces(node);
+  const ports = portsOf(lab, node.name);
+  const copy = lab.copies[node.name];
   const unsaved = lab.unsaved_nodes.includes(node.name);
   const hasConsole = node.cli !== 'none';
   const deviceId = lab.devices[node.name];
@@ -103,13 +120,17 @@ function NodePanel({
         <div className={styles.heading}>
           <h2 className={styles.title}>{node.name}</h2>
           <p className={styles.subtitle}>
-            {kindLabel(node.kind)} · <span className={styles.mono}>{node.model}</span>
+            {models?.find((model) => model.id === node.model)?.label ?? kindLabel(node.kind)}
           </p>
         </div>
       </header>
 
       <div className={styles.badges}>
-        <Badge tone={node.powered ? 'ok' : 'idle'}>{node.powered ? 'Powered on' : 'Powered off'}</Badge>
+        {lab.running ? (
+          <Badge tone={node.powered ? 'ok' : 'idle'}>{node.powered ? 'Powered on' : 'Powered off'}</Badge>
+        ) : (
+          <Badge tone="idle">{node.powered ? 'Lab stopped' : 'Lab stopped, powered off'}</Badge>
+        )}
         {unsaved && (
           <Badge tone="warn" title="A stop would lose this device's running configuration">
             Unsaved
@@ -125,17 +146,54 @@ function NodePanel({
         <dd className={styles.mono}>{address ?? 'none'}</dd>
         <dt>Free ports</dt>
         <dd>
-          {free.length} of {node.interfaces.length}
+          {ports.total === 0 ? 'none' : `${ports.free.length} of ${ports.total}`}
         </dd>
         {deviceId && (
           <>
             <dt>Inventory</dt>
-            <dd className={styles.mono} title="Every lab node is an inventory device">
+            <dd className={styles.mono} title="What this node is called in the inventory">
               {lab.name}/{node.name}
             </dd>
           </>
         )}
+        {copy && (
+          <>
+            <dt>Copy of</dt>
+            <dd>{copy.device}</dd>
+          </>
+        )}
+        {deviceId && lab.login && (
+          <>
+            <dt>Login</dt>
+            <dd title={`The password is in the vault, as “${lab.login.credential}”`}>{lab.login.username}</dd>
+          </>
+        )}
       </dl>
+
+      {copy && (
+        <div className={styles.copy}>
+          <p>
+            It took {linesWords(copy)} of the configuration
+            {copy.missing.length === 0 ? '.' : ', and does not have:'}
+          </p>
+          {copy.missing.length > 0 && (
+            <ul>
+              {copy.missing.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
+          {copy.opened.length > 0 && (
+            <p>
+              The login of {copy.device} does not work on it, so its console asks for none (
+              <span className={styles.mono}>{copy.opened.join(', ')}</span>).
+            </p>
+          )}
+          <Button size="sm" icon={Columns2} onClick={() => onCompare(node)}>
+            Beside {copy.device}…
+          </Button>
+        </div>
+      )}
 
       <div className={styles.actions}>
         <Button
@@ -148,7 +206,7 @@ function NodePanel({
         >
           Console
         </Button>
-        <Button size="sm" icon={Cable} disabled={busy || free.length === 0} onClick={() => onCableFrom(node)}>
+        <Button size="sm" icon={Cable} disabled={busy || (ports.free.length === 0 && !ports.console)} onClick={() => onCableFrom(node)}>
           Cable…
         </Button>
         <Button size="sm" icon={Table2} disabled={!lab.running || busy} onClick={() => onTables(node)}>
@@ -174,9 +232,14 @@ function NodePanel({
           const peerIf = link ? (link.a === node.id ? link.b_if : link.a_if) : '';
           return (
             <li key={port.name} className={styles.port}>
-              <StatusDot tone={port.oper_up ? 'ok' : port.admin_up ? 'crit' : 'idle'} />
+              <StatusDot
+                tone={lab.running && port.oper_up ? 'ok' : lab.running && port.admin_up ? 'crit' : 'idle'}
+              />
               <span className={styles.portName}>{port.short}</span>
-              <span className={styles.portState}>{interfaceState(port)}</span>
+              {/* Up and down are for a lab that runs; what is configured stays true. */}
+              <span className={styles.portState}>
+                {lab.running || !port.admin_up ? interfaceState(port) : ''}
+              </span>
               <span className={styles.portDetail}>
                 {port.ip ?? (port.mode || '—')}
                 {peer && (
@@ -221,7 +284,11 @@ function LinkPanel({
       </header>
 
       <div className={styles.badges}>
-        <Badge tone={link.up ? 'ok' : 'crit'}>{link.up ? 'Up' : 'Down'}</Badge>
+        {lab.running ? (
+          <Badge tone={link.up ? 'ok' : 'crit'}>{link.up ? 'Up' : 'Down'}</Badge>
+        ) : (
+          <Badge tone="idle">Lab stopped</Badge>
+        )}
       </div>
 
       <dl className={styles.facts}>
