@@ -193,6 +193,9 @@ export function createGate(apis: GateApis): Gate {
   };
 }
 
+/** Where nothing can play, whatever anybody presses. The desktop application is no browser to the person in front of it. */
+export const noSound = (desktop: boolean) => `No sound in this ${desktop ? 'window' : 'browser'}`;
+
 /** What the gate uses of this browser. */
 export function browserGateApis(): GateApis {
   const { AudioContext } = globalThis as { AudioContext?: new () => AudioContext };

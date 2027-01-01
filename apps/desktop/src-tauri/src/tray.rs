@@ -287,6 +287,9 @@ trait Places {
     /// What pointing at the tray icon says, and the first item of its menu.
     fn say(&self, firing: u64) -> tauri::Result<()>;
 
+    /// Show a tray icon that was hidden.
+    fn bring_back(&self) -> tauri::Result<()>;
+
     /// Whether there is a window, whose taskbar button or Dock icon it is.
     fn has_window(&self) -> bool;
 
@@ -371,6 +374,24 @@ impl Said {
         *self.on_icon.lock() = said;
     }
 
+    /// Show the tray icon that is there, and say the number on it.
+    ///
+    /// It appears without the number, and takes it once it is there: what an
+    /// icon says as it appears is its name to Windows, which a screen reader
+    /// goes on reading out in front of everything it says later. One that
+    /// came back with "3 alerts need attention" was still called that when
+    /// none was left.
+    fn appear(&self, places: &impl Places) -> tauri::Result<()> {
+        if let Err(err) = places.say(0) {
+            // It costs the name, not the icon.
+            tracing::warn!(%err, "the tray icon's words could not be changed");
+        }
+        places.bring_back()?;
+        *self.on_icon.lock() = None;
+        self.paint(places);
+        Ok(())
+    }
+
     /// Put the number on the taskbar button or the Dock icon.
     fn badge(&self, places: &impl Places) {
         if !places.has_window() || self.no_badge.load(Ordering::SeqCst) {
@@ -453,6 +474,13 @@ impl Places for Toolkit<'_> {
         }
         match &self.show {
             Some(show) => show.set_text(show_text(&product, firing)),
+            None => Ok(()),
+        }
+    }
+
+    fn bring_back(&self) -> tauri::Result<()> {
+        match self.handle.tray_by_id(TRAY) {
+            Some(icon) => icon.set_visible(true),
             None => Ok(()),
         }
     }
@@ -566,28 +594,25 @@ fn put_up(handle: &AppHandle, signs: &Signs) {
     // dropped, so the second cannot be put there ("an object is already
     // exported"), and the panel is left with an icon whose menu does not
     // answer.
-    if let Some(icon) = handle.tray_by_id(TRAY) {
-        match icon.set_visible(true) {
-            Ok(()) => {
-                tracing::info!("the tray icon is up: closing the window hides it");
-                signs.said.paint(&signs.toolkit(handle));
-            }
+    if handle.tray_by_id(TRAY).is_some() {
+        match signs.said.appear(&signs.toolkit(handle)) {
+            Ok(()) => tracing::info!("the tray icon is up: closing the window hides it"),
             Err(err) => tracing::warn!(%err, "the tray icon could not be shown again"),
         }
         return;
     }
-    let firing = signs.said.firing();
     // On Linux the icon is drawn by libayatana-appindicator, which is opened
     // when the first icon is made — and a library that is not there is a
     // panic in there, not an error. The packages depend on it; a build run
     // elsewhere may not have it, and that must cost the icon, not the
     // program.
-    let made = catch_unwind(AssertUnwindSafe(|| make(handle, firing)));
+    let made = catch_unwind(AssertUnwindSafe(|| make(handle)));
     match made {
         Ok(Ok(show)) => {
             tracing::info!("the tray icon is up: closing the window hides it");
-            *signs.said.on_icon.lock() = Some(firing);
             *signs.show.lock() = Some(show);
+            *signs.said.on_icon.lock() = Some(0);
+            signs.said.paint(&signs.toolkit(handle));
         }
         Ok(Err(err)) => tracing::warn!(
             %err,
@@ -600,22 +625,17 @@ fn put_up(handle: &AppHandle, signs: &Signs) {
     }
 }
 
-/// Make the tray icon as it is for this many alerts. Answers the menu's item
-/// whose words follow the number.
-fn make(handle: &AppHandle, firing: u64) -> tauri::Result<MenuItem<Wry>> {
+/// Make the tray icon as it is while nothing fires, whatever the number: it
+/// is given that once it is there (see `Said::appear`). Answers the menu's
+/// item whose words follow the number.
+fn make(handle: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
     let product = crate::product(handle);
-    let show = MenuItem::with_id(
-        handle,
-        SHOW,
-        show_text(&product, firing),
-        true,
-        None::<&str>,
-    )?;
+    let show = MenuItem::with_id(handle, SHOW, show_text(&product, 0), true, None::<&str>)?;
     let quit = MenuItem::with_id(handle, QUIT, format!("Quit {product}"), true, None::<&str>)?;
     let menu = Menu::with_items(handle, &[&show, &quit])?;
     let mut icon = TrayIconBuilder::with_id(TRAY)
         .menu(&menu)
-        .tooltip(caption(&product, firing))
+        .tooltip(caption(&product, 0))
         // A click on a menu-bar icon opens its menu on macOS. On Windows a
         // click on the icon brings the window back and the right button
         // opens the menu; on Linux the indicator only ever opens the menu.
@@ -630,7 +650,7 @@ fn make(handle: &AppHandle, firing: u64) -> tauri::Result<MenuItem<Wry>> {
                 crate::bring_forward(icon.app_handle());
             }
         });
-    if let Some(picture) = picture(handle, firing > 0) {
+    if let Some(picture) = picture(handle, false) {
         icon = icon.icon(picture);
     }
     icon.build(handle)?;
@@ -969,6 +989,11 @@ mod tests {
             self.change_the_icon(format!("says {firing}"))
         }
 
+        fn bring_back(&self) -> tauri::Result<()> {
+            self.said.borrow_mut().push("is back".into());
+            Ok(())
+        }
+
         fn has_window(&self) -> bool {
             !self.no_window.get()
         }
@@ -1077,9 +1102,38 @@ mod tests {
         places.no_window.set(false);
         said.count(&places, 2);
         assert_eq!(places.since(), ["badge 2"]);
-        // The icon, when "Keep running in the tray" is turned on, is made
-        // for the number there is by then (`put_up`).
-        assert_eq!(said.firing(), 2);
+
+        // "Keep running in the tray" is turned on: the icon is made plain,
+        // and says the number at once (`put_up`).
+        *said.on_icon.lock() = Some(0);
+        said.paint(&Told::default());
+        assert_eq!(*said.on_icon.lock(), Some(2));
+    }
+
+    #[test]
+    fn a_tray_icon_appears_by_the_programs_name_and_says_the_number_after_it() {
+        let (said, places) = (at_rest(), Told::default());
+        said.count(&places, 3);
+        places.since();
+        said.appear(&places).unwrap();
+        assert_eq!(places.since(), ["says 0", "is back", "marked", "says 3"]);
+
+        // All resolved while it was hidden.
+        said.count(&places, 0);
+        places.since();
+        said.appear(&places).unwrap();
+        assert_eq!(places.since(), ["says 0", "is back", "plain", "says 0"]);
+
+        // Words the taskbar would not take cost nobody the icon, and the
+        // number is said at the next look.
+        said.count(&places, 1);
+        places.since();
+        places.restarting.set(true);
+        said.appear(&places).unwrap();
+        assert_eq!(places.since(), ["is back"]);
+        places.restarting.set(false);
+        said.put_back(&places);
+        assert_eq!(places.since(), ["marked", "says 1"]);
     }
 
     /// What the window does with one kind of event. Only a real window

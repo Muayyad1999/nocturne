@@ -609,6 +609,8 @@ Speech uses the platform's own synthesis, through the Web Speech API
 * **The status item** ("Sound", left side, after the alert count): "Sound
   on", "Sound waits for a click", "Muted until 14:30", "Muted", "Quiet hours
   until 07:00", "Sound off here", "No sound in this browser" (no Web Audio).
+  In the desktop application the item, and the strip with it, say "window"
+  where they would say "browser", as Settings → This screen does.
   While the event stream is not open it says **No alerts: not connected**
   instead of any of these, with the warning tone: no alert can arrive, and
   "Sound on" would read as being covered. There is no sound for that: a laptop
@@ -839,7 +841,10 @@ the same things: the alert's `screens` and the channels.
   put up) is the alert variant, with the tooltip "Nocturne — 2 alerts need
   attention" — and with the same words in its menu's first item, "Show
   Nocturne — 2 alerts need attention", because a tray icon on Linux has no
-  tooltip (libayatana-appindicator offers none) — and the count is on the
+  tooltip (libayatana-appindicator offers none). The icon always appears
+  with the product's name alone and is given the number once it is there:
+  what it says as it appears is its name to Windows, which a screen reader
+  reads out in front of whatever it says later. The count is on the
   application's badge where the platform has one: `set_badge_count` on macOS,
   and on Linux where `libunity` is installed and a dock on the session bus
   answers to `com.canonical.Unity` (tao loads the library at run time; Tauri
@@ -1195,7 +1200,8 @@ the window behind a small trait, as `src/events.rs` puts the windows:
   lesser alert after a critical one; a build without monitoring; and when
   the signs are painted again, against places that write down what they are
   told — a change refused while Windows' taskbar restarts, a window back
-  with a new button, a system without a taskbar
+  with a new button, a tray icon that appears by the program's name, a
+  system without a taskbar
 * the existing tests that assert today's words (`body == "critical"`) take
   the new ones; the source checks are extended: notifications, attention
   and the tray read only the engine's stream, and click handlers are
