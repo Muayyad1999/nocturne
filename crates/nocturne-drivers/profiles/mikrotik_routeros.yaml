@@ -72,6 +72,40 @@ detect:
   priority: 60
 
 cli:
+  typing:
+    # What is said here of 6 and 7 was tried on 1 January 2027 on MikroTik's
+    # Cloud Hosted Router 6.49.17 and 7.16.2, over SSH.
+    #
+    # Letters typed as UTF-8 are thrown away one by one, without a word (7).
+    # "In fact, nothing in RouterOS really supports anything beyond 7-bit
+    # ascii." (https://forum.mikrotik.com/t/terminal-does-not-support-localized-language/177131;
+    # the manual does not say). An export writes every other byte as an
+    # escape, `comment="\D9\85"`, and such a line is plain letters: it can be
+    # typed.
+    characters: ascii
+    # The help key of RouterOS 6. In 7 it is F1
+    # (https://manual.mikrotik.com/docs/management-tools/console: "F1 Show
+    # context-sensitive help") and `?` is a letter; this profile serves both.
+    help_key: '?'
+    # Scripting manual, "Constant Escape Sequences"
+    # (https://manual.mikrotik.com/docs/developer-guides/scripting/): "\xx A
+    # print character from a hex value: two hex digits, with the letters A–F
+    # in uppercase". 3F is the question mark: `name="who\3F"` is stored as
+    # `who?` by 6 and 7. In 6 `?` is the help key between quotation marks too;
+    # outside them there is no escape, so there a `?` is refused.
+    help_as: '\3F'
+    # The same table. Each of `\D9\85` is one byte, and the two are the letter
+    # `م` to whoever reads the value as UTF-8: `name="\D9\85x"` is shown as
+    # `name: مx` by `/system identity print` of 6 and 7.
+    byte_escapes: true
+    # Between quotation marks `$` is still the sign of a value or a command:
+    # `comment="a $[/system identity set name=x] b"` renamed the router and was
+    # stored as `a  b`, `"$foo $(1+2)"` became ` 3`. As `\$` it is stored as
+    # `$`. Brackets alone, `"[/system reboot]"`, are text there.
+    evaluates: '$'
+    # The manual gives no longest line. One of 4096 letters was stored whole by
+    # 6, and one of 9000 by 7, so the real end lies somewhere beyond this.
+    longest_line: 4096
   # [admin@MikroTik] >            [admin@Core Router 1] /ip address>
   # [admin@MikroTik] <SAFE> >     [user@rb3011] /interface bridge port>
   # The identity may hold spaces and most punctuation; `[`, `]` and `@` are

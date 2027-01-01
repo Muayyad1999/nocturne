@@ -369,6 +369,75 @@ the ntc-templates index and raw captures at
 outputs under `tests/<platform>/<command>/*.raw` with the expected parse in
 the `.yml` beside each).
 
+### What may be typed (`src/typed.rs`, `cli.typing`)
+
+A console gets exactly the text somebody read, or nothing. `CliSession` types
+every command through one function (`send_line`), and that function asks
+`Platform::keys_for(command, config)` first:
+
+* the answer is what to type: the command itself, or the command with its help
+  key typed the way the platform takes it for a letter (`cli.typing.help_as`);
+* or an `Untypable`: `{reason: key | tab | break | letter | hidden | help |
+  command | long | banner, letter, row?, character, code, effect, instead?, length?}`,
+  the letter counted from 1, a key shown as `^U`. `sentence(on)` says it to a
+  person: what it is and where, what the console would make of it, and the way
+  out. It never quotes the line, which may hold a secret.
+
+`cli.typing.byte_escapes` is for a console whose quoted strings take a byte as
+`\D9`: a letter it does not take is refused all the same, and offered as its
+bytes (`instead`), which somebody then approves as they are typed and as the
+device will show them. `Typing::written(line)` is the whole line with every
+such letter written the way its refusal says, where that makes a line that can
+be typed.
+
+A sign that makes a command of a part of the line is `command`: in a change
+the `cli.typing.separator` (NX-OS runs what follows a `;`, in a description
+too), and everywhere the `cli.typing.evaluates` between double quotation marks
+without a backslash before it (RouterOS runs `"$[/system reboot]"`) and the
+`cli.typing.recalls` (a shell runs what `!?reboot?` finds in its history, in a
+line that looks like a read). Of a banner the first line is a command line, so
+there a separator counts; the lines after it are text. Whoever
+approves a text does not expect it to run. Outside quotation marks a RouterOS
+line is a command to whoever reads it, and stays one.
+
+`configure` asks about **every** line before it enters configuration mode, so
+a refusal (`DriverError::Untypable {index, problem}`; `AppError` code
+`invalid`, the fields above as `details`) means that nothing was sent. A line
+break is taken only inside a `banner`, in configuration mode, on `syntax:
+ios`, of a kind `cli.typing.banners` names, and only when the banner's text ends where the command ends: earlier,
+and the rest of it would run as commands; never, and the commands after it
+would become its text. One that begins with the two characters `^C`, as a
+device prints its own sign, has to end with both: some read them as one sign
+and some read the `^` alone. What the word after `banner` is matters as much:
+IOS takes `banner #Hi#` without a kind, and a console that does not know a kind
+answers its first line with an error and runs the lines of the text. So a
+banner whose kind the device type does not name is typed only when it is one
+line whose text ends on it, whichever way it is read. `banner` cut short
+(`bann motd #`), which a console completes, is not typed at all.
+
+Not held to this: a password typed at the question for one (a line break
+inside it is refused, its letters are not looked at, and the error does not
+tell them), the keys a profile answers a pager with, and the terminal, which
+is a person's own hands.
+
+`Platform::compile` holds a profile's own commands to its own `cli.typing`.
+
+The echo is recognised whichever way the console shows a help key typed as
+text (`who?`, `who^V?`, `who\3F`), also behind a prompt it draws again. A line
+that is still the beginning of the echo is not taken for the prompt (echoed a
+letter at a time, `Desk#7` is `Desk#` for a moment), nor for a question or a
+pager: a description that says `[confirm]` is not answered, because the answer
+would be a key nobody approved.
+
+On Junos a blank is a key as well, which completes the word before it. That is
+turned off at login, by the first of the profile's `init` commands.
+
+Not covered: what a shell or RouterOS makes of a line that is not finished (an
+open quotation mark or a `\` at the end joins the next line), and
+`exec-character-bits 8` in an IOS configuration, which is not followed: a
+device told to take eight bits is still typed plain letters only, until its
+owner says `characters: utf8` in a profile.
+
 ## 4. Tests: grounded in real output
 
 A data-driven harness so that adding a profile's tests needs no Rust:

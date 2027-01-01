@@ -103,6 +103,9 @@ that was not a second, quieter history screen; it is the obvious next piece.
   stands between, because "where is this camera" has no better answer there. When `best` is
   absent the panel says no port could be decided on instead of picking the
   first sighting.
+* **A link can bring a question**: `/topology?find=10.10.10.101&lab=<lab id>`
+  opens Find host with that address looked for, in that lab. The lab page's
+  "Ask where … is plugged in" is one.
 * **"Refresh data" is a `collect.run`**, because the topology feature touches
   no device. It collects from the devices in the drawing, follows the job, and
   lets `topology.changed` bring the new graph in.

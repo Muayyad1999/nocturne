@@ -71,6 +71,22 @@ detect:
   priority: 60
 
 cli:
+  typing:
+    # CLI User Guide, "Online Help in the CLI"
+    # (https://www.juniper.net/documentation/us/en/software/junos/cli/topics/topic-map/online-help.html):
+    # for input of type STRING "the supported characters set is as follows:
+    # Any printable ASCII characters".
+    characters: ascii
+    # The same page: "You can type a question mark (?) to get context-relevant
+    # help about commands". The guide wants a string with `?` in it between
+    # quotation marks, but does not say that the key is a letter there, nor of
+    # another way: a line with `?` in it is refused.
+    help_key: '?'
+    help_as: null
+    # The longest line is not known: Juniper's pages give none. They do have
+    # an SSH public key typed on one (`set system login user … authentication
+    # ssh-rsa "…"`), up to 800 letters, so it is more than that.
+    longest_line: 1024
   # admin@edge-rtr>          operational mode
   # admin@edge-rtr#          configuration mode
   # root@edge-rtr%           the FreeBSD shell — deliberately NOT matched: a
@@ -92,7 +108,15 @@ cli:
     failure: '(?i)(?:login incorrect|permission denied|too many authentication failures)'
   # Junos's `terminal length 0`. Both are CLI settings of this session only and
   # change nothing on the device.
+  #
+  # The blank is a key here too: "By default, you can press Tab or the spacebar
+  # to have the CLI complete a command" (CLI User Guide, "Using the Keyboard to
+  # Complete Commands"). One that could be completed in two ways is answered
+  # with the choices and is not put into the line, so the words around it run
+  # together. `set cli complete-on-space off` makes it a letter; Netmiko's
+  # driver for Junos sends the same.
   init:
+    - set cli complete-on-space off
     - set cli screen-length 0
     - set cli screen-width 0
   pager:
