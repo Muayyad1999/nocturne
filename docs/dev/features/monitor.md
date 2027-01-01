@@ -221,6 +221,9 @@ rather than lasting for the size of the step.)
   the minutes in between are no second opinion when nobody asks in them.
   After that the usual cadence holds, because every try is a login on
   somebody's device. `monitor.poll_now` always logs in to such a device.
+* **A device is polled by one poll at a time.** One that somebody asks for
+  while another is at work waits for it: a login takes seconds, and the older
+  of two uptimes coming in last would be a restart that never was.
 * **When the vault is opened**, every device and check that was left unasked
   because of it is due at once instead of at the end of its interval: 50 ms
   apart, and over a minute at most.

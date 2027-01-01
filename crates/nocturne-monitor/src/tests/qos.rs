@@ -2128,6 +2128,34 @@ fn shown(lab: &Lab) -> Vec<String> {
         .collect()
 }
 
+/// As on a RouterOS 6.49.17: a login that took four seconds, and the button pressed meanwhile.
+#[tokio::test(start_paused = true)]
+async fn a_poll_somebody_asks_for_while_another_is_logged_in_finds_no_restart() {
+    let (lab, id, snmp) = edge_with_snmp().await;
+    report(&lab, 100_000, "");
+    poll(&lab, &id).await;
+    after(60).await;
+    snmp.edit("10.0.0.1:161", |agent| {
+        agent.uptime_ticks = Some(10_006_000)
+    });
+
+    // It has read the uptime, and now the command line keeps it. Another
+    // has nothing to log in for, and would be done long before.
+    qos_alone_due(&lab, &id);
+    lab.fake("EDGE")
+        .with(|state| state.delay = Duration::from_secs(4));
+    let pressed = async {
+        after(1).await;
+        snmp.edit("10.0.0.1:161", |agent| {
+            agent.uptime_ticks = Some(10_006_100)
+        });
+        poll(&lab, &id).await
+    };
+    let (slow, pressed) = tokio::join!(poll(&lab, &id), pressed);
+    assert_eq!((slow.qos_read, slow.rebooted), (Some(true), false));
+    assert!(!pressed.rebooted);
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_snmp_polled_device_is_asked_for_its_classes_alone_and_timed_by_its_sysuptime() {
     let (lab, id, snmp) = edge_with_snmp().await;

@@ -37,6 +37,11 @@ pub enum CounterSource {
 /// What the previous poll of one device left behind.
 #[derive(Clone, Debug, Default)]
 pub struct DeviceRuntime {
+    /// Held by the poll that is at work on this device. The one somebody asks
+    /// for does not go by the schedule, and a login takes seconds: two at
+    /// once end in either order, and the older uptime coming in last is a
+    /// restart that never was.
+    pub turn: Arc<tokio::sync::Mutex<()>>,
     /// The device's own notion of time at the previous reading.
     pub time_base: Option<TimeBase>,
     /// The poller's clock at the previous reading, as a reading of

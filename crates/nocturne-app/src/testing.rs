@@ -116,6 +116,8 @@ pub struct FakeState {
     pub neighbors: Vec<FakeNeighbor>,
     /// Interfaces whose link is down (line protocol down although not shut).
     pub link_down: Vec<String>,
+    /// How long it thinks about every command.
+    pub delay: std::time::Duration,
 }
 
 /// A CDP neighbour of a [`FakeDevice`].
@@ -669,6 +671,10 @@ impl FakeDevice {
                 }
                 let command = std::mem::take(&mut line).trim().to_string();
                 send("\n".into()).await;
+                let delay = self.state.lock().delay;
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
 
                 if awaiting_secret {
                     awaiting_secret = false;

@@ -206,8 +206,12 @@ async fn poll_on_request(app: &App, device_id: &str) -> AppResult<Poll> {
 }
 
 async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Poll> {
-    let device = inventory::get(app, device_id)?;
     let state = app.state::<MonitorState>();
+    let waiting = inventory::get(app, device_id)?;
+    let turn = state.device(&waiting.id, |runtime| runtime.turn.clone());
+    let _turn = turn.lock().await;
+    // As it is now, not as it was before the poll ahead of this one.
+    let device = inventory::get(app, device_id)?;
     let settings = MonitorSettings::load(app);
     let plan = plan(&device);
     if !plan.any() {
