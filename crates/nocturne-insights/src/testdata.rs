@@ -321,6 +321,7 @@ pub fn hold(world: &mut World, check: &'static str, device_id: &str, subject: &s
         .push(crate::db::Held {
             id: id.clone(),
             subject: subject.to_string(),
+            missing_at: None,
         });
     id
 }

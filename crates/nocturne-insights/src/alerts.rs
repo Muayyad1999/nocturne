@@ -48,6 +48,9 @@ const PAGE: usize = 500;
 /// …and more pages than there are alerts: what is still full after them does
 /// not page.
 const PAGES: usize = 200;
+/// How often a list of several pages is read before it is left to the next
+/// scan: it takes an alert that ends during every one of them.
+const READINGS: usize = 10;
 
 #[derive(Default)]
 pub(crate) struct Alerts {
@@ -284,16 +287,39 @@ async fn clear(app: &App, id: &str, why: &str) -> AppResult<()> {
     }
 }
 
-/// The open alerts that carry our name, by finding, read to the end. Without
-/// the method there is nothing to look through.
+/// The open alerts that carry our name, by finding. Without the method there
+/// is nothing to look through.
+///
+/// The pages count the rows received, so an alert that ends between two of
+/// them moves the later ones up and one is passed over — for good, because
+/// this is read once a start. A list of more than one page is therefore read
+/// again until a reading brings nothing new.
 async fn left_open(app: &App) -> AppResult<BTreeMap<String, crate::model::Severity>> {
     let mut ours = BTreeMap::new();
     if !app.methods().contains(&"alerts.list") {
         return Ok(ours);
     }
+    for _ in 0..READINGS {
+        let known = ours.len();
+        let pages = read_open(app, &mut ours).await?;
+        if pages == 1 || ours.len() == known {
+            return Ok(ours);
+        }
+    }
+    Err(AppError::internal(
+        "`alerts.list` had something new at every reading, so it was not read to the end",
+    ))
+}
+
+/// One reading of the open alerts from the newest to the oldest: how many
+/// pages it had.
+async fn read_open(
+    app: &App,
+    ours: &mut BTreeMap<String, crate::model::Severity>,
+) -> AppResult<usize> {
     let mut cursor = Value::Null;
     let mut received = 0_usize;
-    for _ in 0..PAGES {
+    for page_number in 1..=PAGES {
         let params = json!({"state": "open", "limit": PAGE, "cursor": cursor});
         let answer = app.rpc("alerts.list", params).await?;
         let page = answer.as_array().map(Vec::as_slice).unwrap_or_default();
@@ -310,7 +336,7 @@ async fn left_open(app: &App) -> AppResult<BTreeMap<String, crate::model::Severi
             }
         }
         if page.len() < PAGE {
-            return Ok(ours);
+            return Ok(page_number);
         }
         received += page.len();
         cursor = Value::String(received.to_string());

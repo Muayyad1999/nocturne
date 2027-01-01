@@ -35,6 +35,8 @@ pub struct Board {
     pub rows: Mutex<Vec<Value>>,
     /// The methods that answer with an error for now.
     pub refuses: Mutex<Vec<&'static str>>,
+    /// Alerts that somebody resolves right after the next page was read.
+    pub resolved_while_read: Mutex<Vec<String>>,
 }
 
 impl Board {
@@ -227,7 +229,7 @@ fn monitor(builder: &mut AppBuilder) {
                 .as_str()
                 .map_or(0, |cursor| cursor.parse().expect("the rows received"));
             let limit = params["limit"].as_u64().unwrap_or(100) as usize;
-            let rows = board.rows.lock();
+            let mut rows = board.rows.lock();
             let page: Vec<Value> = rows
                 .iter()
                 .filter(|row| is_open(row))
@@ -235,6 +237,15 @@ fn monitor(builder: &mut AppBuilder) {
                 .take(limit)
                 .cloned()
                 .collect();
+            let resolved = std::mem::take(&mut *board.resolved_while_read.lock());
+            for row in rows.iter_mut() {
+                if row["dedup_key"]
+                    .as_str()
+                    .is_some_and(|key| resolved.iter().any(|one| one == key))
+                {
+                    row["state"] = json!("resolved");
+                }
+            }
             Ok(Value::Array(page))
         });
 }

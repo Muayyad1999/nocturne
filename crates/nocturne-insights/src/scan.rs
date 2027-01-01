@@ -296,6 +296,7 @@ fn run_checks(world: &World, settings: &Settings, only: &[String]) -> Vec<db::Ou
                 undecided: report.undecided_ids().clone(),
                 standing: report.standing_ids().clone(),
                 over: report.over_ids().clone(),
+                missing: report.missing_ids().clone(),
             }
         })
         .collect()

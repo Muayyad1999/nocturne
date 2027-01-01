@@ -95,8 +95,9 @@ or a device that was not part of the scan — nothing.
   (`last_seen` stays) nor counted clean, so it is not resolved on no
   measurement and opened again as a second occurrence.
 * **Gone.** A finding about something that is not there any more is over at the
-  first scan that knows it, and says so: a port that is not among the
-  interfaces of its device, a class monitoring no longer lists on its port
+  first scan that knows it, and says so: a port that two readings of its
+  device's interfaces in a row do not have (one can be cut short, and however
+  often that one is scanned, the finding is held until the next), a class monitoring no longer lists on its port
   (`monitor.qos`, where the last read of the device worked and placed every
   class), a change made outside Nocturne that is older than it is reported for.
   A list that came back empty is no news: a device that answered with no
@@ -502,7 +503,8 @@ scan).
 Table-driven per check with hand-built collected rows and configs; the
 "not enough data" path of each; stable ids across scans; resolve after two
 clean scans, and never on scans that could not judge the subject; over at once
-when what it was about is gone, and after a week that could not judge it;
+when what it was about is gone, a port that one listing lacks held and one that
+two lack over, and after a week that could not judge it;
 every row of the table under [Alerts](#alerts), with a stand-in for the monitor
 (`tests/alerts.rs`) and once with the real one, from the cable to the change
 that repairs it (`nocturne-suite/tests/findings.rs`); dismiss

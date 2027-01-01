@@ -47,7 +47,10 @@ CREATE INDEX IF NOT EXISTS insights_check ON insights (check_id, device_id);
 -- Since when scans that tried could not judge an open finding.
 CREATE TABLE IF NOT EXISTS insight_unjudged (
     insight_id TEXT PRIMARY KEY,
-    since      INTEGER NOT NULL
+    since      INTEGER NOT NULL,
+    -- When the reading was taken that first lacked the thing it is about.
+    -- NULL while that is there, or nobody can say.
+    missing_at INTEGER
 ) WITHOUT ROWID;
 -- The findings this feature has an alert out for. Kept apart from the
 -- findings, because the alert outlives them until somebody was told that it
@@ -164,6 +167,9 @@ pub(crate) struct Outcome {
     pub standing: BTreeSet<String>,
     /// Insight ids of findings about something that is gone, and why.
     pub over: BTreeMap<String, String>,
+    /// Insight ids of findings about something the last reading did not
+    /// have, and when that reading was taken.
+    pub missing: BTreeMap<String, i64>,
 }
 
 /// What a scan looked at.
@@ -197,6 +203,7 @@ enum Fate {
     Stands,
     Clean(&'static str),
     Unjudged(&'static str),
+    Missing(i64),
     Over(String),
 }
 
@@ -205,6 +212,9 @@ fn fate(insight: &Insight, outcome: &Outcome, scan: &Scan<'_>) -> Fate {
     let device = insight.device_id.as_str();
     if let Some(why) = outcome.over.get(id) {
         return Fate::Over(why.clone());
+    }
+    if let Some(at) = outcome.missing.get(id) {
+        return Fate::Missing(*at);
     }
     if outcome.standing.contains(id) {
         return Fate::Stands;
@@ -348,7 +358,12 @@ pub(crate) fn reconcile(
                 if found_ids.contains(insight.id.as_str()) {
                     continue;
                 }
-                match fate(&insight, outcome, scan) {
+                let fate = fate(&insight, outcome, scan);
+                let missing_at = match fate {
+                    Fate::Missing(at) => Some(at),
+                    _ => None,
+                };
+                match fate {
                     Fate::Untouched => {}
                     Fate::Stands => {
                         insight.last_seen = now;
@@ -381,10 +396,16 @@ pub(crate) fn reconcile(
                         judged(tx, &insight.id)?;
                         write(tx, &insight, clean_scans + 1)?;
                     }
-                    Fate::Unjudged(reason) => {
+                    Fate::Missing(_) | Fate::Unjudged(_) => {
+                        let reason = match fate {
+                            Fate::Unjudged(reason) => reason,
+                            _ => "what it is about was missing when its device was last read",
+                        };
                         tx.execute(
-                            "INSERT OR IGNORE INTO insight_unjudged (insight_id, since) VALUES (?1, ?2)",
-                            params![insight.id, now],
+                            "INSERT INTO insight_unjudged (insight_id, since, missing_at)
+                             VALUES (?1, ?2, ?3)
+                             ON CONFLICT (insight_id) DO UPDATE SET missing_at = excluded.missing_at",
+                            params![insight.id, now, missing_at],
                         )?;
                         let since: i64 = tx.query_row(
                             "SELECT since FROM insight_unjudged WHERE insight_id = ?1",
@@ -724,6 +745,9 @@ pub(crate) fn counts(
 pub(crate) struct Held {
     pub id: String,
     pub subject: String,
+    /// When the first of the readings was taken that lacked it, if the last
+    /// one did.
+    pub missing_at: Option<i64>,
 }
 
 /// The findings that are not over, by check and device.
@@ -732,7 +756,9 @@ pub(crate) type Holds = HashMap<(String, String), Vec<Held>>;
 pub(crate) fn held(store: &Store) -> AppResult<Holds> {
     let rows: Vec<(String, String, Held)> = store.with(|conn| {
         conn.prepare_cached(
-            "SELECT check_id, device_id, id, subject FROM insights WHERE state != 'resolved'",
+            "SELECT check_id, device_id, id, subject, missing_at FROM insights
+             LEFT JOIN insight_unjudged ON insight_id = id
+             WHERE state != 'resolved'",
         )?
         .query_map([], |row| {
             Ok((
@@ -741,6 +767,7 @@ pub(crate) fn held(store: &Store) -> AppResult<Holds> {
                 Held {
                     id: row.get(2)?,
                     subject: row.get(3)?,
+                    missing_at: row.get(4)?,
                 },
             ))
         })?
@@ -1450,6 +1477,49 @@ mod tests {
             5,
         );
         assert_eq!((standing.state, standing.last_seen), (State::Open, 2_004));
+    }
+
+    /// What the next scan is told about a port that was missing: since which
+    /// reading, until a reading has it again or nobody can say.
+    #[test]
+    fn a_thing_that_is_missing_is_remembered_until_it_is_seen_again() {
+        let store = store();
+        let found = insight("down_uplink", "a", "Gi0/1", Severity::High);
+        let scan = |at: i64, outcome: Outcome| {
+            let outcome = Outcome {
+                check: "down_uplink",
+                evaluated: set(&["a"]),
+                ..outcome
+            };
+            reconcile(&store, at, &[outcome]).unwrap();
+            let holds = held(&store).unwrap();
+            holds
+                .values()
+                .flatten()
+                .next()
+                .expect("it is open all the time")
+                .missing_at
+        };
+        let missing = |since: i64| Outcome {
+            missing: [(found.id.clone(), since)].into(),
+            ..Outcome::default()
+        };
+        let seen = Outcome {
+            found: vec![found.clone()],
+            ..Outcome::default()
+        };
+        assert_eq!(scan(1_000, seen.clone()), None);
+        // However often the one reading is looked at: it is not a clean scan.
+        for at in [2_000, 3_000, 4_000] {
+            assert_eq!(scan(at, missing(1_900)), Some(1_900));
+        }
+        let undecided = Outcome {
+            undecided: set(&[&found.id]),
+            ..Outcome::default()
+        };
+        assert_eq!(scan(5_000, undecided), None, "there, and not to be judged");
+        assert_eq!(scan(6_000, missing(5_900)), Some(5_900));
+        assert_eq!(scan(7_000, seen), None);
     }
 
     /// An uplink that is still down when its dismissal runs out: nothing

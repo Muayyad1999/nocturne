@@ -1400,31 +1400,45 @@ fn a_port_that_stopped_answering_is_undecided() {
 }
 
 #[test]
-fn a_port_that_is_gone_has_no_finding_any_more() {
+fn a_port_two_listings_in_a_row_do_not_have_is_gone_and_one_is_not_enough() {
+    const GONE: &str = "TenGigabitEthernet1/1";
     let mut world = world(vec![
         device("a", "SW1").interfaces(vec![port("GigabitEthernet0/1", 1_000_000_000, "full")]),
         // Nothing was read from this one: that is not a switch without ports.
         device("b", "SW2").interfaces(vec![]),
     ]);
-    for (check, subject) in [
-        ("duplex_mismatch", "TenGigabitEthernet1/1"),
-        ("interface_errors", "TenGigabitEthernet1/1"),
-        ("down_uplink", "GigabitEthernet0/1"),
-    ] {
-        let id = hold(&mut world, check, "a", subject);
-        let other = hold(&mut world, check, "b", subject);
-        let report = run(check, &world);
-        let why = report.over_ids().get(&id).map(String::as_str);
-        if subject == "GigabitEthernet0/1" {
-            assert_eq!(why, None, "{check}: that port is there");
-        } else {
-            assert_eq!(
-                why,
-                Some("TenGigabitEthernet1/1 is not among the interfaces of SW1 any more"),
-                "{check}"
-            );
+    let earlier = NOW - 3_600_000;
+    for check in ["duplex_mismatch", "interface_errors", "down_uplink"] {
+        let there = hold(&mut world, check, "a", "GigabitEthernet0/1");
+        let id = hold(&mut world, check, "a", GONE);
+        let silent = hold(&mut world, check, "b", GONE);
+        let since = |world: &mut World, at: Option<i64>| {
+            for holds in world.held.values_mut() {
+                for held in holds.iter_mut().filter(|held| held.subject == GONE) {
+                    held.missing_at = at;
+                }
+            }
+        };
+
+        // Missing for the first time, and looked at again over the same
+        // listing: whatever else the check says, the finding is not over.
+        for at in [None, Some(NOW)] {
+            since(&mut world, at);
+            let report = run(check, &world);
+            assert_eq!(report.missing_ids().get(&id), Some(&NOW), "{check}");
+            assert!(report.over_ids().is_empty(), "{check}");
+            assert!(!report.missing_ids().contains_key(&there), "{check}");
+            assert!(!report.missing_ids().contains_key(&silent), "{check}");
         }
-        assert!(!report.over_ids().contains_key(&other), "{check}");
+        // The listing before this one did not have it either.
+        since(&mut world, Some(earlier));
+        let report = run(check, &world);
+        assert_eq!(
+            report.over_ids().get(&id).map(String::as_str),
+            Some("TenGigabitEthernet1/1 is not among the interfaces of SW1 any more"),
+            "{check}"
+        );
+        assert_eq!(report.over_ids().len(), 1, "{check}");
     }
 }
 

@@ -406,6 +406,25 @@ async fn alerts_left_by_an_older_version_end_at_the_first_scan() {
     assert_eq!(open(app).len(), 4);
 }
 
+/// The pages are counted in rows received: one that ends while they are read
+/// moves the others up, past the reader.
+#[tokio::test]
+async fn an_alert_that_ends_while_the_old_ones_are_read_hides_none_of_them() {
+    let lab = quiet(With::all()).await;
+    let app = &lab.app;
+    let board = app.state::<Board>();
+    for number in 0..700 {
+        board.put("insight: duplex_mismatch", None, &format!("old-{number}"));
+    }
+    *board.resolved_while_read.lock() = vec!["old-3".into(), "old-4".into()];
+    scan(app, json!({})).await;
+    let left: Vec<String> = open(app)
+        .into_iter()
+        .filter(|name| name.starts_with("old-"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 /// An update: the findings are in the store, and there is no record of which
 /// of them had an alert.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

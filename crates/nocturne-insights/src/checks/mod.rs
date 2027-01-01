@@ -142,6 +142,10 @@ const ABOUT_MEASURED_PORTS: [&str; 2] = ["interface_flapping", "high_utilisation
 
 /// A finding about a port that its device does not list any more is over: the
 /// module was pulled, the tunnel was deleted, the stack member went home.
+///
+/// Not at the first listing without it. One that was cut short reads like a
+/// switch with fewer ports, and "it is over" about trouble that goes on is the
+/// worst thing an alert can say. The next listing settles it.
 pub(crate) fn ports_gone(world: &World, report: &mut CheckReport) {
     let measured = ABOUT_MEASURED_PORTS.contains(&report.check);
     if !measured && !ABOUT_PORTS.contains(&report.check) {
@@ -149,23 +153,31 @@ pub(crate) fn ports_gone(world: &World, report: &mut CheckReport) {
     }
     for data in world.targets() {
         // An empty listing is a device that did not say, not one without ports.
-        if data.interface_rows().is_empty() {
+        let Some(listing) = data
+            .interfaces
+            .as_ref()
+            .filter(|read| !read.rows.is_empty())
+        else {
             continue;
-        }
+        };
         for held in world.held(report.check, data.id()) {
-            if data.interface(&held.subject).is_some()
-                || (measured && data.previous_interface(&held.subject).is_none())
-            {
+            if data.interface(&held.subject).is_some() {
                 continue;
             }
-            report.over(
-                &held.id,
-                format!(
-                    "{} is not among the interfaces of {} any more",
-                    held.subject,
-                    data.name()
+            match held.missing_at {
+                Some(since) if since < listing.at => report.over(
+                    &held.id,
+                    format!(
+                        "{} is not among the interfaces of {} any more",
+                        held.subject,
+                        data.name()
+                    ),
                 ),
-            );
+                Some(since) => report.missing(&held.id, since),
+                // Never listed by this name, as far as anybody knows.
+                None if measured && data.previous_interface(&held.subject).is_none() => {}
+                None => report.missing(&held.id, listing.at),
+            }
         }
     }
 }

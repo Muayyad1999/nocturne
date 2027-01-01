@@ -10,7 +10,7 @@
 //!
 //! The same holds one level down, for the one thing a finding is about. An
 //! alert ends with its finding, so "not found this time" has to be told apart
-//! from four other answers, and each has a method:
+//! from five other answers, and each has a method:
 //!
 //! * [`CheckReport::undecided`] — it could not be judged: one class of a QoS
 //!   policy measured too briefly since a failed read, one link of a switch
@@ -20,6 +20,9 @@
 //!   neighbour aged out of the table.
 //! * [`CheckReport::over`] — it cannot be so any more, because the thing it
 //!   is about is gone. The finding ends at once, and says that.
+//! * [`CheckReport::missing`] — the last reading did not have the thing it is
+//!   about. One reading can be cut short, so the finding is held, and over
+//!   when the next one does not have it either.
 //! * [`CheckReport::nothing`] — there is nothing of the kind on the device to
 //!   judge: a switch with no link, a configuration with no `line vty`. Not a
 //!   verdict, so the coverage still says "not evaluated", but a finding about
@@ -47,6 +50,9 @@ pub struct CheckReport {
     standing: BTreeSet<String>,
     /// Insight ids of the findings that are over, and why.
     over: BTreeMap<String, String>,
+    /// Insight ids of the findings about something the last reading lacked,
+    /// and when the first reading without it was taken.
+    missing: BTreeMap<String, i64>,
 }
 
 impl CheckReport {
@@ -113,6 +119,12 @@ impl CheckReport {
             .or_insert_with(|| why.into());
     }
 
+    /// What a finding the check has open is about was not in the last
+    /// reading. `since` is when the first reading without it was taken.
+    pub fn missing(&mut self, insight_id: &str, since: i64) {
+        self.missing.insert(insight_id.to_string(), since);
+    }
+
     /// Record a finding. Its device, and every device it names as related,
     /// have evidently been evaluated.
     pub fn found(&mut self, finding: Finding) {
@@ -163,6 +175,10 @@ impl CheckReport {
 
     pub fn over_ids(&self) -> &BTreeMap<String, String> {
         &self.over
+    }
+
+    pub fn missing_ids(&self) -> &BTreeMap<String, i64> {
+        &self.missing
     }
 }
 
