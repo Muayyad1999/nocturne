@@ -1,0 +1,179 @@
+[
+ {
+  "name": "N01 a device that has no radio is one that is known",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "let radioless = radioless.filter(|id| self.air.has_no_radio(id));",
+  "new": "let radioless = radioless.filter(|_| false);",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test pairing"
+ },
+ {
+  "name": "N02 a device without a radio is as manageable as any",
+  "file": "crates/nocturne-radio/src/links.rs",
+  "old": "air.reads_radios(device) != Some(true) || air.has_no_radio(&device.id)",
+  "new": "air.reads_radios(device) != Some(true)",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test pairing"
+ },
+ {
+  "name": "N03 a radio nobody understood is none",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": ".is_some_and(|table| table.rows.is_empty() && table.unreadable == 0)",
+  "new": ".is_some_and(|table| table.rows.is_empty())",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test edit --test links --test pairing"
+ },
+ {
+  "name": "N04 that a device had no radio is not said",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "\"it had no radio when it was last read\"",
+  "new": "\"which of its radios it is was not found\"",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test pairing"
+ },
+ {
+  "name": "N05 a survey of the slave does not count",
+  "file": "crates/nocturne-radio/src/ladder.rs",
+  "old": "    surveys.extend(of_kind(&known.of_slave, SURVEY));\n",
+  "new": "",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --lib --test links"
+ },
+ {
+  "name": "N06 the proofs about the slave are not shown",
+  "file": "crates/nocturne-radio/src/detail.rs",
+  "old": "proofs: [known.of_master, known.of_slave].concat()",
+  "new": "proofs: known.of_master",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test links"
+ },
+ {
+  "name": "N07 when the peers were read is when the radio was",
+  "file": "crates/nocturne-radio/src/detail.rs",
+  "old": "peers_read_at: reads[end].peers_at",
+  "new": "peers_read_at: reads[end].radio_at",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test links --test pairing"
+ },
+ {
+  "name": "N08 an unverified read of the peers is not told",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "            || self.peers.as_ref().is_some_and(|table| table.unverified)\n",
+  "new": "",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test links --lib"
+ },
+ {
+  "name": "N09 the quality shown is of what the end receives",
+  "file": "crates/nocturne-radio/src/ends.rs",
+  "old": ".then_some(peer.tx_quality_pct)",
+  "new": ".then_some(peer.rx_quality_pct)",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test links"
+ },
+ {
+  "name": "N10 that the ends are others now is not in the trail",
+  "file": "crates/nocturne-radio/src/edit.rs",
+  "old": "before.paired_at != record.paired_at",
+  "new": "before.paired_at == record.paired_at",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test edit"
+ },
+ {
+  "name": "N11 a page may be as long as anybody asks",
+  "file": "crates/nocturne-radio/src/list.rs",
+  "old": "params.limit.unwrap_or(100).clamp(1, 500)",
+  "new": "params.limit.unwrap_or(100).max(1)",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test links"
+ },
+ {
+  "name": "N12 how far the reading is, is not passed on",
+  "file": "crates/nocturne-radio/src/refresh.rs",
+  "old": "        ctx.progress(job.done, job.message.clone());\n",
+  "new": "",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test refresh"
+ },
+ {
+  "name": "N13 a move is announced without what it was before",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "\"from_mhz\": row.from_mhz,",
+  "new": "\"from_mhz\": null,",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test history"
+ },
+ {
+  "name": "N14 the first sighting is announced as a move",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test history",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "if let (Some(link), Some(from)) = (link, &step.from) {",
+    "if let (Some(link), Some(from)) = (link, &step.from.clone().or(Some(step.to.clone()))) {"
+   ],
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "Ok(step.from.is_some().then_some(step))",
+    "Ok(Some(step))"
+   ]
+  ]
+ },
+ {
+  "name": "N15 a device's coverage does not say that it is unverified",
+  "file": "crates/nocturne-radio/src/coverage.rs",
+  "old": "unverified: reads.is_some_and(|reads| reads.unverified()),",
+  "new": "unverified: false,",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test links"
+ },
+ {
+  "name": "N16 the radios in no link are in the order of ids",
+  "file": "crates/nocturne-radio/src/list.rs",
+  "old": "    stands.sort_by_cached_key(|(device, stand)| {\n        (\n            Natural::of(&device.name),\n            Natural::of(&stand.spot.interface),\n        )\n    });\n",
+  "new": "",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test links --test pairing"
+ },
+ {
+  "name": "N17 a link that is down says so although it was seen up since",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "            _ => 1,\n        };\n        since.count() >= needed",
+  "new": "            _ => enough as usize,\n        };\n        since.count() >= needed",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --lib --test pairing"
+ },
+ {
+  "name": "N18 a method that never answers holds the answer for a minute",
+  "file": "crates/nocturne-radio/src/calls.rs",
+  "old": "Duration::from_secs(10)",
+  "new": "Duration::from_secs(60)",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test links"
+ },
+ {
+  "name": "N19 a reason is given for a link somebody else's lab is in",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "\"is not in this link's lab any more\"",
+  "new": "\"is in another lab than this link\"",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test pairing"
+ },
+ {
+  "name": "N20 a device that does not answer is called by its address",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": ".push(format!(\"{} does not answer\", device.name));",
+  "new": ".push(format!(\"{} does not answer\", device.address));",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test links"
+ },
+ {
+  "name": "N21 what was added to a link is not said to be new at its first read",
+  "file": "crates/nocturne-radio/src/links.rs",
+  "old": "confidence: match (self.source, self.confirmed_at) {\n                    (Source::Manual, _) => Confidence::Manual,",
+  "new": "confidence: match (self.source, self.confirmed_at) {\n                    (Source::Manual, None) => Confidence::Manual,\n                    (Source::Manual, _) => Confidence::Confirmed,",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test edit --test pairing"
+ },
+ {
+  "name": "N22 a change in the store's list of another device's is asked for",
+  "file": "crates/nocturne-radio/src/calls.rs",
+  "old": "let mut params = json!({\"device_id\": device_id, \"limit\": CHANGES_PAGE});",
+  "new": "let mut params = json!({\"limit\": CHANGES_PAGE});",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test history --test edit"
+ },
+ {
+  "name": "N23 a stop half way leaves the last explanation",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "                    link.last_move = Some(row);\n                    links::put(app, link)?;",
+  "new": "                    link.last_move = Some(row);",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test history"
+ },
+ {
+  "name": "N24 a device of a type nobody knows yet counts as unsupported",
+  "file": "crates/nocturne-radio/src/coverage.rs",
+  "old": "            None => {\n                let why",
+  "new": "            None if false => entry(ReadState::Never, None, None),\n            None => {\n                return entry(ReadState::Unsupported, None, None);\n                #[allow(unreachable_code)]\n                let why",
+  "test": "cargo test -p nocturne-radio --no-fail-fast --test links"
+ }
+]
