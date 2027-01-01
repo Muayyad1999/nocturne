@@ -25,7 +25,7 @@ mod spec;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-pub use spec::{FilterSpec, LineSpec, Remark};
+pub use spec::{FilterSpec, LineSpec, Menus, Remark};
 
 use crate::profile::PolicySpec;
 
@@ -85,11 +85,19 @@ enum Grammar {
 struct Rules {
     read_only: Vec<Regex>,
     /// Commands that look like a read and are none, and what is said of them.
-    change: Vec<(Regex, String)>,
+    change: Vec<Refused>,
     /// What runs the command that follows it (`sudo `, `do `).
     runs: Vec<Regex>,
     disruptive: Vec<Regex>,
     dangerous: Vec<Regex>,
+}
+
+/// A command that looks like a read and is none.
+#[derive(Clone, Debug)]
+struct Refused {
+    pattern: Regex,
+    unless: Option<Regex>,
+    says: String,
 }
 
 /// A piece of a line that the device could run by itself.
@@ -140,8 +148,20 @@ impl Policy {
                     "change[{index}].says: must say what the command does, or what would be a read"
                 ));
             }
+            let unless = match remark.unless.as_deref().map(|text| compile(text, exact)) {
+                Some(Err(err)) => {
+                    problems.push(format!("change[{index}].unless: {err}"));
+                    continue;
+                }
+                Some(Ok(unless)) => Some(unless),
+                None => None,
+            };
             match compile(&remark.pattern, exact) {
-                Ok(pattern) => change.push((pattern, says.to_string())),
+                Ok(pattern) => change.push(Refused {
+                    pattern,
+                    unless,
+                    says: says.to_string(),
+                }),
                 Err(err) => problems.push(format!("change[{index}].match: {err}")),
             }
         }
@@ -331,8 +351,16 @@ impl Rules {
     fn remark(&self, written: &str, readings: &[String]) -> Option<Classification> {
         self.change
             .iter()
-            .find(|(pattern, _)| readings.iter().any(|reading| pattern.is_match(reading)))
-            .map(|(_, says)| change(format!("`{}` {says}", shown(written))))
+            .find(|refused| {
+                readings.iter().any(|reading| {
+                    refused.pattern.is_match(reading)
+                        && !refused
+                            .unless
+                            .as_ref()
+                            .is_some_and(|unless| unless.is_match(reading))
+                })
+            })
+            .map(|refused| change(format!("`{}` {}", shown(written), refused.says)))
     }
 
     /// Whether one command, in any of its equal readings, is on the read-only

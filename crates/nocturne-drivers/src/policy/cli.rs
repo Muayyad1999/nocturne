@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use regex::Regex;
 
-use super::spec::LineSpec;
+use super::spec::{LineSpec, Menus};
 use super::{Classification, Part, Rules, change, compile, shown, spaced_once};
 
 /// What some CLI somewhere acts on: these start another command, filter or
@@ -24,16 +24,39 @@ const SPECIAL: &str = ";&|<>`$()[]{}!";
 /// that `\s` is only ever the space between two words. It is no `\w` either.
 pub(super) const QUOTED_BLANK: char = '\u{2423}';
 
-/// Filters that only show less of the output wherever a CLI has them. What a
-/// type that names none gets, by their full names.
-const FILTERS: &[&str] = &[
-    "begin", "count", "display", "except", "exclude", "find", "include", "last", "match",
-    "no-more", "section",
+/// Filters that only show less of the output wherever a CLI has them, and what
+/// each may be given: what a type that names none gets, by their full names.
+///
+/// An unknown device may be a Linux machine, where what follows a `|` is a
+/// program. There `find` deletes and writes what its options say, `last` and
+/// `display` read and write files, and the others do not exist.
+const FILTERS: &[(&str, &str)] = &[
+    ("begin", SEARCH),
+    ("count", ""),
+    ("display", r"[a-z]\w*(?:\s+\w[\w\-]*)*"),
+    ("except", SEARCH),
+    ("exclude", SEARCH),
+    ("find", r#"\w[\w.:]*|"\w[\w.:]*""#),
+    ("grep", GREP),
+    ("include", SEARCH),
+    ("last", r"\d*"),
+    ("match", SEARCH),
+    ("no-more", ""),
+    ("section", SEARCH),
 ];
 
+/// A text to search for. Where a quotation protects a `|`, none with a blank
+/// beside it: whether the quotation protects it on this device is not known,
+/// and without blanks it means "or" on the ones where it does not.
+const SEARCH: &str = r#"[^|]*|"[^"|]*(?:[^"|\s\x{2423}]\|[^"|\s\x{2423}][^"|]*)*""#;
+
 /// What `grep` may be given where nothing says what it is: one pattern, and no
-/// file.
-const GREP: &str = r"(?:-[cinvw]+\s+)*[^\s\-]\S*";
+/// file. `-f` shows the whole block around a find on FortiOS, and names a file
+/// of patterns on Linux.
+const GREP: &str = concat!(
+    r#"(?:-[cinvw]+\s+)*(?:[^\s\-"|][^\s|]*"#,
+    r#"|"[^"|\-][^"|]*(?:[^"|\s\x{2423}]\|[^"|\s\x{2423}][^"|]*)*"|-f\s+[\w.\-]+)"#,
+);
 
 /// And the ones that write on some CLI, for a reason that says so.
 const WRITING_FILTERS: &[&str] = &["append", "copy", "email", "file", "redirect", "save", "tee"];
@@ -46,6 +69,9 @@ pub(super) struct Cli {
     quotes: BTreeMap<char, String>,
     escape: Option<char>,
     path: Option<char>,
+    menus: Menus,
+    /// The word that may stand before a read, with the blank after it.
+    lead: Option<Regex>,
     inside: Vec<Regex>,
     filters: BTreeMap<String, Filter>,
     /// The profile says what follows a `|`, so nothing there is a command.
@@ -144,6 +170,20 @@ impl Cli {
                 None => {}
             }
         }
+        spec.menus.problems("line.menus", &mut problems);
+        if !spec.menus.is_empty() && path.is_none() {
+            problems.push("line.menus: needs `line.path`, the character between two menus".into());
+        }
+        let lead = match spec.lead.as_str() {
+            "" => None,
+            pattern => match compile(&format!(r"^(?:{pattern})\s+"), false) {
+                Ok(pattern) => Some(pattern),
+                Err(err) => {
+                    problems.push(format!("line.lead: {err}"));
+                    None
+                }
+            },
+        };
         let mut inside = Vec::new();
         for (index, pattern) in spec.inside.iter().enumerate() {
             match compile(&format!("^(?:{pattern})$"), false) {
@@ -153,31 +193,23 @@ impl Cli {
         }
         let filters = match &spec.filters {
             None => {
-                let named = |names: &[&str], does: Option<&str>| {
-                    names
-                        .iter()
-                        .map(|name| {
-                            let filter = Filter {
-                                does: does.map(str::to_string),
-                                ..Filter::default()
-                            };
-                            (name.to_string(), filter)
-                        })
-                        .collect::<Vec<_>>()
-                };
-                let grep = Filter {
-                    takes: compile(&format!("^(?:{GREP})$"), false).ok(),
-                    exact: true,
-                    ..Filter::default()
-                };
-                named(FILTERS, None)
-                    .into_iter()
-                    .chain([("grep".to_string(), grep)])
-                    .chain(named(
-                        WRITING_FILTERS,
-                        Some("writes what the device prints somewhere"),
-                    ))
-                    .collect()
+                let reading = FILTERS.iter().map(|(name, takes)| {
+                    let filter = Filter {
+                        takes: compile(&format!("^(?:{takes})$"), false).ok(),
+                        // The one that is a program everywhere.
+                        exact: *name == "grep",
+                        ..Filter::default()
+                    };
+                    (name.to_string(), filter)
+                });
+                let writing = WRITING_FILTERS.iter().map(|name| {
+                    let filter = Filter {
+                        does: Some("writes what the device prints somewhere".into()),
+                        ..Filter::default()
+                    };
+                    (name.to_string(), filter)
+                });
+                reading.chain(writing).collect()
             }
             Some(filters) => {
                 let mut known = BTreeMap::new();
@@ -201,6 +233,8 @@ impl Cli {
             quotes,
             escape,
             path,
+            menus: spec.menus.clone(),
+            lead,
             inside,
             filters,
             knows_filters: spec.filters.is_some(),
@@ -283,49 +317,98 @@ impl Cli {
             return Err(listed);
         }
         let view = self.view(scan, cells, false)?;
-        let view = view.trim();
+        rules.read(text, &self.readings(view.trim()))
+    }
+
+    /// A command as the patterns of reads see it. They are all equal, and one
+    /// of them on the list is enough.
+    fn readings(&self, view: &str) -> Vec<String> {
+        let view = match self.lead.as_ref().and_then(|lead| lead.find(view)) {
+            Some(lead) => view[lead.end()..].trim_start(),
+            None => view,
+        };
+        if let Some((menus, action)) = self.in_menu(view) {
+            // Only this one: in it the action stands where a pattern can see
+            // that it is the first word after the menus.
+            let menus: String = menus.iter().map(|menu| format!("{menu}/")).collect();
+            return vec![format!("/{menus} {action}")];
+        }
         let mut readings = vec![view.to_string()];
         readings.extend(self.one_path(view));
-        rules.read(text, &readings)
+        readings
+    }
+
+    /// The menus a command goes through, by their full names, and what is done
+    /// there. `None` where the profile does not say what the menus are.
+    fn in_menu<'t>(&self, text: &'t str) -> Option<(Vec<String>, &'t str)> {
+        let slash = self.path.filter(|_| !self.menus.is_empty())?;
+        let mut menus = Vec::new();
+        let mut here = &self.menus;
+        let mut rest = text.strip_prefix(slash).unwrap_or(text).trim_start();
+        loop {
+            let end = rest
+                .find(|ch: char| ch == slash || ch.is_whitespace())
+                .unwrap_or(rest.len());
+            let Some((name, below)) = here.find(&rest[..end]).filter(|_| end > 0) else {
+                return Some((menus, rest));
+            };
+            menus.push(name);
+            here = below;
+            let after = &rest[end..];
+            // `/ip address/print` goes on; in `/ip address /system reboot` the
+            // second slash starts over at the root.
+            rest = match after.strip_prefix(slash) {
+                Some(after) => after,
+                None => after.trim_start(),
+            };
+        }
     }
 
     /// The command as the patterns see it: a blank between two quotes is not
     /// the space between two words, and `[…]` stands for a command in square
     /// brackets that may be there.
     fn view(&self, scan: &Scan, cells: &[Cell], search: bool) -> Result<String, Classification> {
+        self.view_until(scan, cells, &mut 0, None, search)
+    }
+
+    /// The same up to the end of the bracket that stands at `opened`.
+    fn view_until(
+        &self,
+        scan: &Scan,
+        cells: &[Cell],
+        index: &mut usize,
+        opened: Option<usize>,
+        search: bool,
+    ) -> Result<String, Classification> {
         let mut view = String::new();
-        let mut index = 0;
-        while let Some(cell) = cells.get(index) {
-            index += 1;
+        while let Some(cell) = cells.get(*index) {
+            *index += 1;
             match cell.kind {
                 Kind::Quoted if cell.is_blank() => view.push(QUOTED_BLANK),
                 Kind::Text | Kind::Quoted | Kind::Quote => view.push(cell.ch),
+                Kind::Live if cell.ch == ']' && opened.is_some() => return Ok(view),
                 Kind::Live if cell.ch == '[' && !self.inside.is_empty() => {
-                    let rest = &cells[index..];
-                    let Some(end) = rest.iter().position(|cell| cell.kind == Kind::Live) else {
-                        return Err(self.acts_on(cell.ch, scan.text(cells), search));
-                    };
-                    let inner = scan.text(&rest[..end]);
-                    let quoted = self.view(scan, &rest[..end], search)?;
-                    if !rest[end].is_live(']')
-                        || !self
-                            .inside
-                            .iter()
-                            .any(|allowed| allowed.is_match(quoted.trim()))
-                    {
+                    let start = *index;
+                    let inner = self.view_until(scan, cells, index, Some(start - 1), search)?;
+                    let readings = self.readings(inner.trim());
+                    if !self.inside.iter().any(|allowed| {
+                        readings.iter().any(|reading| allowed.is_match(reading))
+                    }) {
                         return Err(change(format!(
                             "`[{}]` is a command the device runs before the rest of the line, and \
                              it is none that a read may hold",
-                            shown(inner)
+                            shown(scan.text(&cells[start..*index - 1]))
                         )));
                     }
                     view.push_str("[]");
-                    index += end + 1;
                 }
                 Kind::Live => return Err(self.acts_on(cell.ch, scan.text(cells), search)),
             }
         }
-        Ok(view)
+        match opened {
+            Some(at) => Err(self.acts_on(cells[at].ch, scan.text(cells), search)),
+            None => Ok(view),
+        }
     }
 
     /// Everything after the first `|`.
@@ -394,7 +477,9 @@ impl Cli {
             }
             hint = match (filter.to_end, self.protecting('|')) {
                 (true, _) => Some("leave out the blank before the `|`".to_string()),
-                (false, Some(quote)) => Some(format!("put them between two `{quote}`")),
+                (false, Some(quote)) => Some(format!(
+                    "put the pattern between quotation marks: `{quote}…|…{quote}`"
+                )),
                 (false, None) => None,
             };
         }
@@ -575,6 +660,12 @@ impl Cli {
         forms.extend(self.one_path(&spaced));
         if self.path.is_some_and(|slash| spaced.contains(slash)) {
             forms.extend(self.one_path(&spaced).map(|path| spaced_once(&path)));
+        }
+        // `/sys reb` as `/system reb`.
+        if let Some((menus, action)) = self.in_menu(&spaced)
+            && !menus.is_empty()
+        {
+            forms.push(format!("/{} {action}", menus.join(" ")));
         }
         forms.push(spaced);
         forms.dedup();

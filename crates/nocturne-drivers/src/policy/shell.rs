@@ -29,6 +29,10 @@ struct Simple<'a> {
     /// were written. This is what the patterns of the profile see, so a
     /// quoted option is still that option.
     view: String,
+    /// The same with `[n]ginx` as `nginx`, where such a word is in it: a shell
+    /// that finds a file of that name puts it there, and the others leave the
+    /// word as it is. So both have to be reads.
+    found: Option<String>,
     /// It reads what the command before it prints.
     piped: bool,
 }
@@ -86,36 +90,51 @@ impl Shell {
     /// a list; otherwise the first thing that stands against it.
     pub(super) fn read(&self, rules: &Rules, line: &str) -> Result<(), Classification> {
         for command in simple_commands(line).map_err(change)? {
-            let view = command.view.trim();
-            if let Some(listed) = rules.listed(command.written, &forms(view)) {
-                return Err(listed);
-            }
-            let reading = [view.to_string()];
-            if let Some(remark) = rules.remark(command.written, &reading) {
-                return Err(remark);
-            }
-            let Err(refused) = rules.read(command.written, &reading) else {
-                continue;
-            };
-            let (name, given) = view.split_once(' ').unwrap_or((view, ""));
-            let Some(takes) = self.filters.get(name) else {
-                return Err(refused);
-            };
-            if !command.piped {
-                return Err(change(format!(
-                    "`{}`: `{name}` stands after a `|` in a read; at the start of a line it waits \
-                     for the keyboard",
-                    shown(command.written)
-                )));
-            }
-            if !takes.is_match(given.trim()) {
-                return Err(change(format!(
-                    "`{}` gives `{name}` something it may not have in a read",
-                    shown(command.written)
-                )));
+            let found = command.found.as_deref().map(str::trim);
+            for view in [Some(command.view.trim()), found].into_iter().flatten() {
+                self.read_command(rules, &command, view)?;
             }
         }
         Ok(())
+    }
+
+    fn read_command(
+        &self,
+        rules: &Rules,
+        command: &Simple,
+        view: &str,
+    ) -> Result<(), Classification> {
+        if let Some(listed) = rules.listed(command.written, &forms(view)) {
+            return Err(listed);
+        }
+        let reading = [view.to_string()];
+        if let Some(remark) = rules.remark(command.written, &reading) {
+            return Err(remark);
+        }
+        let Err(refused) = rules.read(command.written, &reading) else {
+            return Ok(());
+        };
+        let (name, given) = view.split_once(' ').unwrap_or((view, ""));
+        let Some(takes) = self.filters.get(name) else {
+            return Err(refused);
+        };
+        let may_have = takes.is_match(given.trim());
+        let written = shown(command.written);
+        match (command.piped, may_have) {
+            (true, true) => Ok(()),
+            (true, false) => Err(change(format!(
+                "`{written}` gives `{name}` something it may not have in a read"
+            ))),
+            (false, true) => Err(change(format!(
+                "`{written}`: `{name}` stands after a `|` in a read; at the start of a line it \
+                 waits for the keyboard"
+            ))),
+            // What it has too much is a file, as a rule.
+            (false, false) => Err(change(format!(
+                "`{written}`: what `{name}` is given here is not on this platform's list; a read \
+                 names a file that is known to hold no keys or passwords"
+            ))),
+        }
     }
 
     /// Every piece of the line that could be run by itself, wherever it
@@ -305,8 +324,10 @@ fn forms(view: &str) -> Vec<String> {
     forms
 }
 
+/// A blank of any kind that a quotation or a `\` made a part of a word is none
+/// between two words, whatever the patterns take for one.
 fn quoted(ch: char) -> char {
-    if ch == ' ' { QUOTED_BLANK } else { ch }
+    if ch.is_whitespace() { QUOTED_BLANK } else { ch }
 }
 
 /// The commands of a line that every shell takes apart in the same way, or
@@ -319,6 +340,8 @@ fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
     let mut view = String::new();
     let mut in_word = false;
     let mut piped = false;
+    // An unquoted `[n]` stands in the command.
+    let mut lettered = false;
     let mut index = 0;
     while let Some(&(at, ch)) = chars.get(index) {
         let next = chars.get(index + 1).map(|(_, ch)| *ch);
@@ -346,11 +369,43 @@ fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
                          shell; put the text between two `'`",
                     );
                 }
+                // To a shell that completes words it is that key all the same,
+                // and to one that does not it is a letter of the word.
+                Some('\t') => {
+                    return refuse(
+                        "a tab completes the word before it, to whatever the shell finds; write a \
+                         blank",
+                    );
+                }
                 Some(next) => {
                     view.push(quoted(next));
                     index += 1;
                 }
             },
+            '^' if !in_word => {
+                return refuse(
+                    "a `^` at the start of a word sends errors to a file on fish before version \
+                     3.3; put it between two `'`",
+                );
+            }
+            // `ps -ef | grep [n]ginx`, which finds all but itself: one letter at
+            // the start of a word stands for that letter, whatever files there
+            // are. Not in the name of the program, and not where the rest of
+            // the word could hold more than a name.
+            '[' if !in_word
+                && !view.trim().is_empty()
+                && next.is_some_and(|ch| ch.is_ascii_alphanumeric())
+                && chars.get(index + 1).is_some_and(|(_, ch)| *ch == ']')
+                && chars
+                    .get(index + 2)
+                    .is_some_and(|(_, ch)| ch.is_ascii_alphanumeric()) =>
+            {
+                view.extend(['[', chars[index].1, ']']);
+                lettered = true;
+                in_word = true;
+                index += 2;
+                continue;
+            }
             ';' if next == Some(';') => return refuse("`;;` is only for scripts"),
             ';' => operator = Some((1, false)),
             '|' if next == Some('|') => operator = Some((2, false)),
@@ -433,6 +488,7 @@ fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
         }
         commands.push(Simple {
             written: line[start..at].trim(),
+            found: std::mem::take(&mut lettered).then(|| without_brackets(&view)),
             view: std::mem::take(&mut view),
             piped,
         });
@@ -452,11 +508,32 @@ fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
     if !view.trim().is_empty() {
         commands.push(Simple {
             written: line[start..].trim(),
+            found: lettered.then(|| without_brackets(&view)),
             view,
             piped,
         });
     }
     Ok(commands)
+}
+
+/// The command with every `[n]` as `n`.
+fn without_brackets(view: &str) -> String {
+    let chars: Vec<char> = view.chars().collect();
+    let mut found = String::with_capacity(view.len());
+    let mut index = 0;
+    while let Some(ch) = chars.get(index) {
+        match chars[index..] {
+            ['[', letter, ']', ..] => {
+                found.push(letter);
+                index += 3;
+            }
+            _ => {
+                found.push(*ch);
+                index += 1;
+            }
+        }
+    }
+    found
 }
 
 /// Marks the word that just ended when nothing is in it: `''` is a word all
