@@ -31,6 +31,11 @@ getrandom.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.31.3", default-features = false, features = ["socket", "net", "uio"] }
 
+# Echo requests by the ICMP helper of Windows, which asks for no administrator's rights. It runs
+# every echo of the program on one thread of its own and needs nothing but `windows-sys`.
+[target.'cfg(windows)'.dependencies]
+winping.workspace = true
+
 [dev-dependencies]
 pretty_assertions.workspace = true
 tempfile.workspace = true

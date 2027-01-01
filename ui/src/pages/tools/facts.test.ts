@@ -8,6 +8,7 @@ import type {
   MaskInfo,
   MtuResult,
   OidResult,
+  PingMethod,
   PingResult,
   PortsResult,
   SubnetInfo,
@@ -125,6 +126,15 @@ describe('a ping report', () => {
       { seq: 1, rtt: '0.08 ms', ttl: 64, error: null },
       { seq: 2, rtt: '—', ttl: null, error: 'no reply' },
     ]);
+  });
+
+  it('has words for every way an echo can be sent', () => {
+    const ways: PingMethod[] = ['icmp_datagram', 'icmp_raw', 'icmp_helper', 'system_command'];
+    const words = ways.map(
+      (method) => labelled(pingSections({ ...ping, method }), 'Sent as')?.value,
+    );
+    expect(words[2]).toBe('the echo call of Windows');
+    for (const way of ways) expect(words).not.toContain(way);
   });
 
   it('says how many echoes a long run dropped, so the table is not mistaken for all of them', () => {

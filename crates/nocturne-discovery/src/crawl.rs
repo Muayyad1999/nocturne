@@ -54,13 +54,14 @@ use nocturne_app::{App, AppError, AppResult, Router, collect, util};
 use nocturne_drivers::model::Kind;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 
 use crate::add::Names;
 use crate::db;
 use crate::identify::{self, Consoles, Context, Known};
 use crate::model::{Found, Scan, ToldBy};
-use crate::probe::Rate;
-use crate::scan::{FLUSH_EVERY, FOUND_EVENTS, SNMP_PORT, finish_find};
+use crate::probe::{NoEcho, Rate};
+use crate::scan::{FLUSH_EVERY, FOUND_EVENTS, SNMP_PORT, finish_find, tell_no_echo};
 use crate::settings::{self, DiscoverySettings};
 use crate::targets;
 
@@ -232,8 +233,10 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
         timeout: Duration::from_millis(settings.timeout_ms),
         ports,
         icmp: true,
+        no_echo: NoEcho::default(),
         identify_ssh: true,
         resolve_names: true,
+        lookups: Semaphore::new(identify::LOOKUPS),
         snmp: credentials,
         snmp_port: SNMP_PORT,
     };
@@ -421,6 +424,7 @@ impl Crawl {
         record.planned = self.met.len() as u32;
         record.probed = self.probed as u32;
         record.probes_sent = context.rate.sent();
+        record.no_echo = context.no_echo.reasons();
         record.allow_public = self.public;
         record.devices_read = Some(self.read);
         record.devices_failed = Some(self.failed);
@@ -681,7 +685,10 @@ async fn walk(
             ctx.status(format!(
                 "level {level}: {done} of {total} address(es) probed"
             ));
-            crawl.probed += 1;
+            tell_no_echo(ctx, context);
+            if context.asks(candidate.address) {
+                crawl.probed += 1;
+            }
             finish_find(
                 &app,
                 &mut found,
@@ -698,6 +705,11 @@ async fn walk(
                 ));
             } else if plan.add && found.identified() {
                 identified.push(candidate);
+            } else if plan.add && !context.asks(candidate.address) {
+                ctx.info(format!(
+                    "nothing could be sent to `{}`, so no device type could be matched and it was neither added nor crawled",
+                    found.address
+                ));
             } else if plan.add && !found.alive {
                 ctx.info(format!(
                     "`{}` did not answer, so no device type could be matched and it was neither added nor crawled",
@@ -999,14 +1011,28 @@ async fn probe_candidate(context: &Context, candidate: &Candidate) -> Found {
         // It did not answer us. That is not the same as "it is not there":
         // a device Nocturne manages had it in a table, and the record says so.
         found.via = "neighbor".into();
-        found.say(
-            "alive",
-            "neighbor",
-            format!(
-                "did not answer any probe; `{}` has it in its {} table",
-                candidate.told_by.device_name, candidate.told_by.protocol
-            ),
-        );
+        if context.asks(candidate.address) {
+            found.say(
+                "alive",
+                "neighbor",
+                format!(
+                    "{}; `{}` has it in its {} table",
+                    match context.no_echo.to(candidate.address) {
+                        false => "did not answer any probe",
+                        true => context.silence(candidate.address),
+                    },
+                    candidate.told_by.device_name,
+                    candidate.told_by.protocol
+                ),
+            );
+        } else {
+            // No word on whether it is there: it was not asked.
+            found.say(
+                "address",
+                "default",
+                "this machine can send no echo request, and this crawl was given no other way to ask, so nothing was sent to it",
+            );
+        }
     }
     identify::resolve_name(context, candidate.address, &mut found).await;
     found.say("told_by", "neighbor", describe(&candidate.told_by));
