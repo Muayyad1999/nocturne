@@ -252,3 +252,38 @@ async fn a_forgotten_name_is_not_left_at_the_loose_end_of_a_cable() {
     let cable = world.get("SW-1 7").await;
     assert!(!cable.to_string().contains("Ann Miller"), "{cable}");
 }
+
+/// The names of a place that was put together with another one are names of
+/// that one, and stand in the rows of the one that went as well.
+#[tokio::test]
+async fn a_name_that_came_with_a_merge_is_forgotten_with_its_record() {
+    let world = World::new();
+    world.campus().await;
+    for (name, into) in [("Miller House", None), ("Block M", Some("Miller House"))] {
+        world
+            .write(json!([{"op": "place.save", "name": name, "kind": "building"}]))
+            .await;
+        if let Some(drop) = into {
+            world
+                .write(json!([{"op": "place.merge", "keep": name, "drop": drop}]))
+                .await;
+        }
+    }
+    world
+        .write(json!([{"op": "place.merge", "keep": "Building B", "drop": "Block M"}]))
+        .await;
+    assert_eq!(world.get("Miller House").await["name"], "Building B");
+    let (building, closet) = (world.get("Building B").await, world.get("Closet 2A").await);
+    world
+        .ask(
+            "places.forget",
+            json!({"ref": building["ref"], "what": "name"}),
+        )
+        .await;
+    let all = whole_history(&world).await + &kept_on_disk(&world);
+    for name in ["Miller House", "Block M", "Building B"] {
+        assert!(!all.contains(name), "{name}: {all}");
+    }
+    assert!(all.contains("Closet 2A"), "nothing else went");
+    assert_eq!(world.get("Closet 2A").await["ref"], closet["ref"]);
+}
