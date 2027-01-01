@@ -1353,7 +1353,8 @@ undone.
 Of the same, what a switch says or is told that is easily misread: an answer to
 `show vlan` that is no list of VLANs (nothing, a sentence, a table that broke
 off) refuses the plan, and in the middle of a change leaves it
-`rollback_failed` rather than "back as it was"; VLAN 1 and its like are refused
+`rollback_failed` rather than "back as it was"; a session that dies over `show
+vlan`, after the change or after its undo, is opened again; VLAN 1 and its like are refused
 alone, in a list, and on a switch that prints the others; a VLAN named `VLAN40`
 is made and put back with that name, and the default name typed is applied; a
 line with a blank too many is about its VLAN; `vtp mode server` is applied; the
