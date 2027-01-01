@@ -1,0 +1,16 @@
+[
+ {
+  "name": "the tab in Monitoring waits for a method that is not there",
+  "file": "ui/src/pages/monitoring/index.tsx",
+  "old": "const hasRadio = useHasMethod('radio.links');",
+  "new": "const hasRadio = useHasMethod('radio.status');",
+  "test": "pnpm --dir ui exec playwright test tests/radio.running.spec.ts --project=e2e --trace off"
+ },
+ {
+  "name": "a device is said to read more kinds than there are cards",
+  "file": "ui/src/pages/devices/DeviceDetail.tsx",
+  "old": "`${formatCount(readable)} of the",
+  "new": "`${formatCount(collectable.size)} of the",
+  "test": "pnpm --dir ui exec playwright test tests/radio.running.spec.ts --project=e2e --trace off"
+ }
+]
