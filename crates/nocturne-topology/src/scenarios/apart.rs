@@ -1370,6 +1370,9 @@ async fn with_only_a_lab_nothing_is_different() {
     let without_times = |answer: Value| {
         let mut answer = translated(answer);
         answer["network"] = Value::Null;
+        if let Some(at) = answer.get_mut("mac_at") {
+            *at = Value::Null;
+        }
         for location in answer["locations"].as_array_mut().into_iter().flatten() {
             location["seen_at"] = Value::Null;
         }
@@ -2246,4 +2249,50 @@ async fn an_export_has_room_for_the_name_of_a_lab_or_cuts_it() {
         .and_then(|rest| rest.split('"').next());
     let width: usize = width.expect("a width").parse().expect("a number");
     assert!(width > 6 * line, "{width} for {line} letters");
+}
+
+/// A page shows the cameras of a lab beside those it was copied from: each
+/// list is asked in its own network, and no address is answered out of the
+/// other one.
+#[tokio::test]
+async fn many_hosts_are_looked_for_in_the_network_they_are_asked_in() {
+    let app = with_labs(CAMPUS).build();
+    let real = small_campus(&app, REAL);
+    let twin = small_campus(&app, TWIN);
+    for (lab_id, sw1, sw2) in [
+        (None, &real.sw1, &real.sw2),
+        (Some("campus"), &twin.sw1, &twin.sw2),
+    ] {
+        let mut params = json!({"queries": [HOST_MAC, HOST_IP]});
+        if let Some(lab_id) = lab_id {
+            params["lab_id"] = json!(lab_id);
+        }
+        let answer = call(&app, "locate.hosts", params).await;
+        for row in answer.as_array().unwrap() {
+            let best = row["found"]["best"].as_u64().unwrap() as usize;
+            let locations = rows(&row["found"], "locations");
+            assert_eq!(locations[best]["device_id"], *sw1, "{row:#}");
+            assert!(
+                locations
+                    .iter()
+                    .any(|location| location["device_id"] == *sw2),
+                "{row:#}"
+            );
+            let here = if lab_id.is_none() { &real } else { &twin };
+            assert!(
+                locations
+                    .iter()
+                    .all(|location| here.ids().contains(location["device_id"].as_str().unwrap())),
+                "{lab_id:?}: {row:#}"
+            );
+        }
+    }
+    // A lab nobody has is not the real network.
+    let answer = asked(
+        &app,
+        "locate.hosts",
+        json!({"queries": [HOST_MAC], "lab_id": "gone"}),
+    )
+    .await;
+    assert!(!answer.to_string().contains(&real.sw1), "{answer:#}");
 }

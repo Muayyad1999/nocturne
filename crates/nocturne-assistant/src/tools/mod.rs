@@ -27,6 +27,7 @@
 //! (`ledger::sift`).
 
 pub mod boundary;
+mod cameras;
 mod changes;
 mod data;
 mod design;
@@ -232,6 +233,7 @@ pub fn all() -> &'static [Tool] {
         ledger::ISP_OVERVIEW,
         ledger::ISP_CUSTOMERS,
         ledger::ISP_INVOICES,
+        cameras::LOOK_UP_CAMERAS,
         net::TOPOLOGY_NEIGHBORS,
         net::FIND_PATH,
         net::LOCATE_HOST,
@@ -548,6 +550,10 @@ impl ToolCtx {
                         format!("{what} was cancelled before it finished."),
                     ));
                 }
+                // One that failed for every device it was for still says for
+                // each what went wrong, which is what the tool is here to
+                // tell: "all 6 failed" helps nobody.
+                Some("failed") if !job["result"].is_null() => return Ok(job),
                 Some("failed") => {
                     let error = job["error"].as_str().unwrap_or("no reason given");
                     return Err(AppError::unavailable(format!("{what} failed: {error}")));

@@ -16,6 +16,8 @@ serde_json.workspace = true
 serde_yaml_ng.workspace = true
 indexmap.workspace = true
 regex.workspace = true
+# What `regex` itself parses a pattern with; it says which characters one admits.
+regex-syntax = "0.8"
 minijinja.workspace = true
 similar.workspace = true
 thiserror.workspace = true

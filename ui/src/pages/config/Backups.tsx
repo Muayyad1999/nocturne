@@ -307,7 +307,7 @@ function JobReport({
             </>
           ) : (
             <>
-              <StatusPill tone={failed > 0 ? 'warn' : job.state === 'succeeded' ? 'ok' : 'crit'}>
+              <StatusPill tone={job.state !== 'succeeded' ? 'crit' : failed > 0 ? 'warn' : 'ok'}>
                 {failed > 0 ? `${plural(failed, 'device')} failed` : job.state === 'succeeded' ? 'Done' : job.state}
               </StatusPill>
               <Button size="sm" variant="ghost" onClick={onDismiss}>

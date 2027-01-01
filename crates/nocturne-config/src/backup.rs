@@ -374,7 +374,7 @@ async fn back_up_recorded(
         }
         Ok(Report::Skipped(reason)) => {
             update_status(app, id, |status| status.skipped = Some(reason.clone()));
-            ctx.device(id, "warn", format!("skipped: {reason}"));
+            ctx.skipped(id, format!("skipped: {reason}"));
         }
         Err(err) => {
             update_status(app, id, |status| {

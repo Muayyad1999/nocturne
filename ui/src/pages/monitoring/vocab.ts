@@ -390,21 +390,33 @@ export function conditionMetric(condition: Condition): string | null {
 
 // ------------------------------------------------------------------- scopes
 
-/** "Every device" or the facets a scope names, as one short phrase. */
-export function scopeText(scope: {
-  sites: string[];
-  roles: string[];
-  tags: string[];
-  device_ids: string[];
-  include_lab: boolean;
-}): string {
+/**
+ * "Every device" or the facets a scope names, as one short phrase.
+ *
+ * `labs` is who decides about devices in labs. A rule judges them only when
+ * its scope says so, and one that does not says that here, or a dead device of
+ * the demo network is waited on for ever. A maintenance window covers them
+ * whatever its scope says (`scope::matches`, `lab_gate`).
+ */
+export function scopeText(
+  scope: {
+    sites: string[];
+    roles: string[];
+    tags: string[];
+    device_ids: string[];
+    include_lab: boolean;
+  },
+  labs: 'the scope' | 'always' = 'the scope',
+): string {
   const parts: string[] = [];
   if (scope.sites.length) parts.push(`sites ${scope.sites.join(', ')}`);
   if (scope.roles.length) parts.push(`roles ${scope.roles.join(', ')}`);
   if (scope.tags.length) parts.push(`tags ${scope.tags.join(', ')}`);
   if (scope.device_ids.length) parts.push(`${formatCount(scope.device_ids.length)} named devices`);
   const where = parts.length === 0 ? 'Every device' : parts.join(', ').replace(/^./, (first) => first.toUpperCase());
-  return scope.include_lab ? `${where}, lab included` : where;
+  if (labs === 'always') return where;
+  if (scope.include_lab) return `${where}, lab included`;
+  return parts.length === 0 ? 'Every device but those in labs' : `${where}, but none in a lab`;
 }
 
 // ----------------------------------------------------------- device status
