@@ -24,6 +24,7 @@ import { General } from './General';
 import { Screen } from './Screen';
 import { Security } from './Security';
 import { availableSections, type SettingsSection } from './sections';
+import { Cameras } from './sections/cameras';
 import styles from './Settings.module.css';
 
 /** The sections this slice implements. Others are hidden until someone does. */
@@ -34,6 +35,7 @@ const BODIES: Record<string, () => React.ReactElement> = {
   credentials: Credentials,
   'device-types': DeviceTypes,
   connections: Connections,
+  cameras: Cameras,
   about: About,
 };
 

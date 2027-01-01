@@ -902,12 +902,17 @@ export function actionTone(action: string): StatusTone {
 
 // ------------------------------------------------------------------------ jobs
 
-export function jobTone(state: JobRef['state']): StatusTone {
-  switch (state) {
+/**
+ * A job that did not work for some of its devices is `succeeded` all the same,
+ * because schedules and triggers go by that word. It is not drawn as one that
+ * went well.
+ */
+export function jobTone(job: { state: JobRef['state']; failed?: readonly string[] }): StatusTone {
+  switch (job.state) {
     case 'running':
       return 'info';
     case 'succeeded':
-      return 'ok';
+      return job.failed?.length ? 'warn' : 'ok';
     case 'failed':
       return 'crit';
     default:

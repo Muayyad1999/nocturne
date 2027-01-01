@@ -1,0 +1,194 @@
+/* Pieces every screen of cameras uses. */
+
+.copy {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: copy;
+}
+
+.copyText,
+.cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copyIcon {
+  flex: none;
+  color: var(--text-3);
+  opacity: 0;
+}
+
+.copy:hover .copyIcon,
+.copy:focus-visible .copyIcon {
+  opacity: 1;
+}
+
+.copy:hover .copyText {
+  color: var(--accent-strong);
+}
+
+/* Without a pointer that hovers, the sign has to be there all the time. */
+@media (hover: none) {
+  .copyIcon {
+    opacity: 1;
+  }
+}
+
+.place,
+.building {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  color: inherit;
+  text-align: start;
+}
+
+/* The line, and what is one press beside it. */
+.cell {
+  display: flex;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+}
+
+.cell[data-whole] {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.beside {
+  flex: none;
+}
+
+/* What is cut in a narrow column: the reasons first, then the name of the
+   switch in itself, and never the port. */
+.line {
+  display: inline-flex;
+  min-width: 0;
+  white-space: pre;
+}
+
+.before,
+.rest {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.before {
+  flex: 0 1 auto;
+}
+
+.port {
+  flex: none;
+}
+
+.rest {
+  flex: 0 10000 auto;
+}
+
+.door {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* On a card there is room below, and the port must not be cut off. */
+.place[data-whole] {
+  align-items: baseline;
+}
+
+.place[data-whole] .cut {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.door .cut,
+.door .line > span {
+  text-decoration: underline dotted var(--text-3);
+  text-underline-offset: 3px;
+}
+
+.door:hover .cut,
+.door:hover .line {
+  color: var(--accent-strong);
+}
+
+.mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-3);
+}
+
+.warnMark {
+  flex: none;
+  color: var(--warn);
+  font-weight: var(--fw-semibold);
+}
+
+.unknown {
+  color: var(--text-3);
+}
+
+.popover {
+  max-width: min(380px, calc(100vw - 32px));
+  padding: var(--sp-12);
+}
+
+.doorBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.doorLine,
+.quiet {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.quiet {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.offers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+}
+
+.tabs {
+  flex: none;
+  padding: 0 var(--sp-20);
+}
+
+.frame {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.framePanel {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
