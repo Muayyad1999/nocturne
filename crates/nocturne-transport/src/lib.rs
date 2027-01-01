@@ -60,8 +60,16 @@
 //! all writers only means "no more input": output keeps arriving until the
 //! remote end closes. An [`SshSession`] stays connected for as long as it,
 //! or anything opened from it (shells, [`Sftp`]), is alive.
+//!
+//! # Signing in over HTTP and RTSP
+//!
+//! [`digest`] answers the challenges of devices that ask for a name and a
+//! password over HTTP, ONVIF or RTSP. It opens no connection and belongs to
+//! none of the above: it is here because every client of the application that
+//! signs in like this must do it by the same rules.
 
 mod connection;
+pub mod digest;
 mod drain;
 mod error;
 mod local;

@@ -1,4 +1,5 @@
-//! Which rows of a device's own list a channel spans (T12).
+//! Which rows of a device's own list a channel spans (T12), which survey bins
+//! it lies on, and what is no channel.
 
 use crate::{Channel, ListRow, Radar, Span, rows_spanned};
 
@@ -15,6 +16,73 @@ fn row(control_mhz: u32, radar: Option<bool>, max_power_dbm: Option<i32>) -> Lis
 
 fn controls(rows: &[&ListRow]) -> Vec<u32> {
     rows.iter().map(|row| row.control_mhz).collect()
+}
+
+#[test]
+fn a_channel_its_control_channel_does_not_sit_in_is_none() {
+    // The furthest its centre may lie from the control frequency, by width:
+    // what is narrower than a control channel sits in it.
+    let furthest = [
+        (5, 7),
+        (10, 5),
+        (20, 0),
+        (30, 5),
+        (40, 10),
+        (80, 30),
+        (160, 70),
+        (320, 150),
+        // Four channels of 2.16 GHz: the widest any standard defines.
+        (8_640, 4310),
+    ];
+    for (width, furthest) in furthest {
+        for offset in [-furthest, 0, furthest] {
+            let channel = Channel::new(5745, width, offset);
+            assert_eq!(channel.fault(), None, "{channel:?}");
+        }
+        for offset in [i32::MIN, -furthest - 1, furthest + 1, i32::MAX] {
+            let beside = Channel::new(5745, width, offset);
+            assert!(beside.fault().is_some(), "{beside:?}");
+        }
+    }
+    assert_eq!(
+        Channel::new(5745, 40, 200).fault().unwrap(),
+        "5745 MHz is no control channel of 5925-5965 MHz"
+    );
+    for width in [0, 8_641, u32::MAX] {
+        let none = Channel::new(5745, width, 0);
+        assert_eq!(none.fault().unwrap(), format!("{width} MHz wide"));
+    }
+}
+
+#[test]
+fn a_span_lies_on_every_bin_it_shares_spectrum_with_and_on_no_other() {
+    let bins = |lo_khz: i64, hi_khz: i64| Span { lo_khz, hi_khz }.bins();
+    assert_eq!(bins(5_735_000, 5_755_000), [5735, 5740, 5745, 5750]);
+    // Off the grid by half a bin, or by a kilohertz at either edge.
+    assert_eq!(bins(5_742_500, 5_747_500), [5740, 5745]);
+    assert_eq!(bins(5_744_999, 5_750_001), [5740, 5745, 5750]);
+    // There is no spectrum under 0, and none a radio uses from 200 GHz on.
+    assert_eq!(bins(-10_000, 7_000), [0, 5]);
+    assert_eq!(bins(199_990_000, 200_030_000), [199_990, 199_995]);
+
+    // A stretch of nothing, or one that ends before it begins, lies on no bin
+    // and shares nothing with what is around it.
+    let around = Channel::new(5745, 20, 0).span();
+    for (lo_khz, hi_khz) in [(5_747_000, 5_747_000), (5_750_000, 5_740_000)] {
+        let nothing = Span { lo_khz, hi_khz };
+        assert!(nothing.is_empty());
+        assert_eq!(nothing.bins(), Vec::<u32>::new());
+        assert!(!nothing.overlaps(&around) && !around.overlaps(&nothing));
+    }
+}
+
+#[test]
+fn a_span_is_written_with_the_decimals_it_needs() {
+    let written = |lo_khz, hi_khz| Span { lo_khz, hi_khz }.to_string();
+    assert_eq!(written(5_735_000, 5_755_000), "5735-5755 MHz");
+    assert_eq!(written(5_742_500, 5_747_125), "5742.5-5747.125 MHz");
+    assert_eq!(written(0, 10_000), "0-10 MHz");
+    assert_eq!(written(-10_000, 10_000), "-10-10 MHz");
 }
 
 #[test]
@@ -129,6 +197,18 @@ fn a_radar_row_anywhere_under_the_span_refuses_the_channel() {
     );
     assert_eq!(top_of_block.radar(), Radar::Unknown);
     assert_eq!(top_of_block.power_dbm(), None);
+    // Nor is a hole in it, from the row before it to the row after.
+    let with_a_hole = [rows[0].clone(), rows[3].clone()];
+    let holed = rows_spanned(&Channel::new(5500, 80, 30), &with_a_hole);
+    assert_eq!(controls(&holed.rows), vec![5500, 5560]);
+    assert_eq!(
+        holed.unlisted,
+        vec![Span {
+            lo_khz: 5_510_000,
+            hi_khz: 5_550_000
+        }]
+    );
+    assert_eq!(holed.radar(), Radar::Unknown);
     // And a list that could not be read is no list.
     assert_eq!(
         rows_spanned(&Channel::new(5500, 20, 0), &[]).radar(),

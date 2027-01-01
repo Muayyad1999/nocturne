@@ -115,7 +115,8 @@ pub mod whois {
 pub mod tls {
     pub struct CertInfo { pub subject: String, pub issuer: String, pub common_name: String, pub sans: Vec<String>,
                           pub not_before: String, pub not_after: String, pub days_left: i64,
-                          pub serial: String, pub signature_algorithm: String, pub public_key: String /* "RSA 2048", "ECDSA P-256" */,
+                          pub serial: String /* the number as openssl prints it, bytes colon-separated: "B3:CD:9A", "00", "-81"; never DER's 0x00 sign byte */,
+                          pub signature_algorithm: String, pub public_key: String /* "RSA 2048", "ECDSA P-256" */,
                           pub is_ca: bool, pub self_signed: bool, pub sha256_fingerprint: String }
     pub struct TlsReport { pub host: String, pub address: String, pub port: u16, pub protocol: String /* "TLSv1.3" */, pub cipher: String,
                            pub alpn: Option<String>, pub chain: Vec<CertInfo>,
