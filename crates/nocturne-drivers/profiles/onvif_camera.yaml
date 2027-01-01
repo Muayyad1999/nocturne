@@ -1,0 +1,6 @@
+id: onvif_camera                   # any make without a file of its own
+name: Camera (open standard)
+kind: camera
+extends: _onvif_device
+maturity: community
+detect: {identity: {speaks: onvif, kind: [camera, encoder, intercom]}}     # a file that names a builder stands before this one

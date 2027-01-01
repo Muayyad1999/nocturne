@@ -1,0 +1,12 @@
+source: HTTP API 3.35, 6.3.1
+mark: doc
+status: 200
+type: text/plain
+
+table.RecordStoragePoint[0].TimingRecord.Local=Local
+table.RecordStoragePoint[0].TimingRecord.Redundant=Redundant
+table.RecordStoragePoint[0].TimingRecord.Remote=FTP
+table.RecordStoragePoint[0].TimingRecord.AutoSync=true
+table.RecordStoragePoint[0].TimingRecord.AutoSyncRange=0
+table.RecordStoragePoint[0].TimingRecord.LocalForEmergency=true
+table.RecordStoragePoint[0].TimingRecord.CompressBefore=15

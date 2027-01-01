@@ -906,6 +906,208 @@ async fn the_probe_rate_is_what_the_scan_was_given() {
     );
 }
 
+/// What a machine without any way to send an echo request is told.
+const NO_WAY: &str =
+    "this program may not send echo requests itself, and the system's `ping` program was not found";
+
+/// The lines of a job's log that say so.
+fn told_no_way(job: &nocturne_app::jobs::Job) -> Vec<&str> {
+    job.log
+        .iter()
+        .filter(|line| line.message.contains(NO_WAY))
+        .map(|line| line.level.as_str())
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_machine_that_can_send_no_echo_says_so_once_and_still_finds_what_answers_otherwise() {
+    let (lab, probes) = support::lab(&[]).await;
+    probes
+        .without_echo(NO_WAY)
+        .host("10.0.0.5", FakeHost::alive().port(22, None))
+        .host("10.0.0.6", FakeHost::alive())
+        .neighbour("10.0.0.7", "00:1b:21:aa:bb:07", "reachable");
+
+    let (scan_id, job) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.1-10.0.0.100", "ports": "22"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(told_no_way(&job), ["warn"], "{:?}", job.log);
+    assert_eq!(
+        probes.sent_of("echo").len(),
+        1,
+        "the first shows that no other need be tried"
+    );
+
+    let read = lab
+        .app
+        .rpc("discovery.scan_get", json!({"scan_id": scan_id}))
+        .await
+        .unwrap();
+    assert_eq!(read["scan"]["state"], "finished");
+    assert_eq!(read["scan"]["no_echo"], NO_WAY);
+    assert_eq!(
+        read["scan"]["probes_sent"], 100,
+        "a connection to each, and the echo request that did not leave is not counted"
+    );
+    assert_eq!(read["scan"]["probed"], 100);
+    let hosts = read["hosts"].as_array().unwrap();
+    assert_eq!(hosts.len(), 2, "{hosts:#?}");
+    assert_eq!(support::host_at(hosts, "10.0.0.5")["via"], "tcp/22");
+    let silent = support::evidence_for(support::host_at(hosts, "10.0.0.7"), "alive");
+    assert!(
+        silent[0].starts_with(
+            "arp: no echo request could be sent to it, and it ignored every other probe, but"
+        ),
+        "{silent:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_search_by_echo_alone_that_can_send_none_fails_with_the_reason_and_is_no_empty_network() {
+    let (lab, probes) = support::lab(&[]).await;
+    probes
+        .without_echo(NO_WAY)
+        .neighbour("10.0.0.7", "00:1b:21:aa:bb:07", "reachable");
+    let mut events = support::Events::new(&lab.app);
+
+    let started = tokio::time::Instant::now();
+    let (scan_id, job) = support::scan(&lab.app, json!({"targets": "10.0.0.0/20", "ports": ""}))
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "four thousand addresses at the rate of a scan take eight seconds; nothing is sent here: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(job.state, JobState::Failed);
+    let error = job.error.clone().unwrap_or_default();
+    assert!(error.contains(NO_WAY), "{error}");
+
+    let read = lab
+        .app
+        .rpc("discovery.scan_get", json!({"scan_id": scan_id}))
+        .await
+        .unwrap();
+    let scan = &read["scan"];
+    assert_eq!(scan["state"], "failed");
+    assert!(
+        scan["error"].as_str().unwrap().contains(NO_WAY),
+        "{scan:#?}"
+    );
+    assert_eq!(
+        (&scan["probed"], &scan["probes_sent"]),
+        (&json!(0), &json!(0))
+    );
+    // What this machine knew of itself is still true.
+    assert_eq!(scan["found"], 1);
+    let silent = support::evidence_for(&read["hosts"][0], "alive");
+    assert!(
+        silent[0].starts_with("arp: nothing could be sent to it, but"),
+        "{silent:?}"
+    );
+    let finished = events.of("discovery.finished");
+    assert_eq!(finished.len(), 1);
+    assert_eq!(finished[0]["summary"]["state"], "failed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_only_snmp_finds_is_not_said_to_have_ignored_an_echo_that_was_never_sent() {
+    let (lab, probes) = support::lab(&[]).await;
+    let community = support::snmp_credential(&lab.app, "campus-ro", "public").await;
+    probes.without_echo(NO_WAY).host(
+        "10.0.0.8",
+        FakeHost::default().snmp("public", support::ios_sysinfo("SW8")),
+    );
+    let (scan_id, _) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.8", "ports": "", "snmp_credential_ids": [community]}),
+    )
+    .await
+    .unwrap();
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    assert_eq!(
+        support::evidence_for(support::host_at(&hosts, "10.0.0.8"), "alive"),
+        ["snmp: answered SNMP; no echo request could be sent, and no TCP port was tried"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn at_the_default_of_windows_a_search_is_held_back_by_its_rate_alone() {
+    use crate::settings::{DiscoverySettings, default_concurrency};
+    let (lab, probes) = support::lab(&[]).await;
+    let settings = || DiscoverySettings::load(&lab.app).unwrap();
+    assert_eq!(
+        settings().concurrency,
+        default_concurrency(cfg!(windows)),
+        "what nobody has chosen is the default of this system"
+    );
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"concurrency": default_concurrency(true)}}),
+        )
+        .await
+        .unwrap();
+    // Nobody is there, so each address takes the whole waiting time.
+    probes.delay(Duration::from_millis(settings().timeout_ms));
+    let started = tokio::time::Instant::now();
+    support::scan(&lab.app, json!({"targets": "10.0.0.0/21", "ports": ""}))
+        .await
+        .unwrap();
+    let took = started.elapsed();
+    let sent = probes.sent_of("echo");
+    assert_eq!(sent.len(), 2046);
+    // 2046 at 500 a second, and the last one's 800 ms. Sixty-four at a time
+    // would take 25 seconds.
+    assert!(
+        (Duration::from_millis(4_800)..Duration::from_millis(5_500)).contains(&took),
+        "{took:?}"
+    );
+
+    // And a number somebody has chosen stays, on every system.
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"concurrency": 48}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(settings().concurrency, 48);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_resolver_is_not_asked_for_hundreds_of_names_at_once() {
+    let (lab, probes) = support::lab(&[]).await;
+    for last in 1..=200u8 {
+        probes.neighbour(
+            &format!("10.0.0.{last}"),
+            &format!("00:1b:21:aa:bb:{last:02x}"),
+            "reachable",
+        );
+    }
+    probes.slow_resolver(Duration::from_millis(1_500));
+    // What Windows starts with; a request alone may only ask for less.
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"concurrency": 400}}),
+        )
+        .await
+        .unwrap();
+    let (scan_id, _) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.1-10.0.0.200", "ports": ""}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(support::hosts(&lab.app, &scan_id).await.len(), 200);
+    assert_eq!(probes.most_lookups_at_once(), 64);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_long_list_of_ports_is_tried_in_parts_at_the_rate_of_the_scan() {
     let (lab, probes) = support::lab(&[]).await;
@@ -995,7 +1197,7 @@ async fn settings_are_declared_with_the_documented_defaults_and_clamped() {
         json!({
             "max_hosts": 4096,
             "rate": 500,
-            "concurrency": 64,
+            "concurrency": if cfg!(windows) { 400 } else { 64 },
             "timeout_ms": 800,
             "ports": "22,23,80,443,161,8291",
             "allow_public": false,

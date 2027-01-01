@@ -1,0 +1,11 @@
+source: HTTP API 3.35, 8.1.6
+mark: doc
+status: 200
+type: text/plain
+
+presets[0].Index=1
+presets[0].Name=Gate
+presets[0].Type=0
+presets[1].Index=4
+presets[1].Name=Parking
+presets[1].Type=0

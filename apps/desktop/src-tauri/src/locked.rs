@@ -100,7 +100,7 @@ fn words(product: &str) -> Notification {
 /// When the vault was locked, while it is. Asked the way any client asks,
 /// through the one door.
 async fn locked_since(app: &App) -> Option<i64> {
-    match app.rpc("vault.state", json!({})).await {
+    match crate::rpc::call(app, "vault.state", Some(json!({}))).await {
         Ok(vault) if vault["state"] == "locked" => vault["since"].as_i64(),
         Ok(_) => None,
         Err(err) => {

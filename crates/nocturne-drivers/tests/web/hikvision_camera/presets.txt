@@ -1,0 +1,18 @@
+source: answers printed by independent projects, names only
+mark: seen
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<PTZPresetList version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+ <PTZPreset>
+  <enabled>true</enabled>
+  <id>1</id>
+  <presetName>Gate</presetName>
+ </PTZPreset>
+ <PTZPreset>
+  <enabled>true</enabled>
+  <id>4</id>
+  <presetName>Parking</presetName>
+ </PTZPreset>
+</PTZPresetList>
