@@ -64,6 +64,20 @@ impl Contact {
     }
 }
 
+/// Works the patterns by which things are known out in the background, so that
+/// the first thing anybody looks at has not to wait for it. Once: the packs
+/// that are built in are the same for every application of this process.
+pub(super) fn get_ready() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // No task of the runtime: one that computes holds up its end.
+        let thread = std::thread::Builder::new().name("packs".to_owned());
+        if let Err(err) = thread.spawn(|| Packs::built_in().compile()) {
+            tracing::warn!(%err, "the patterns are worked out when they are needed");
+        }
+    });
+}
+
 struct Kept {
     address: String,
     at: Instant,
@@ -391,6 +405,19 @@ mod tests {
                     .unwrap()
                     .is_none()
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_patterns_are_worked_out_when_the_application_starts() {
+        let _app = builder().build();
+        let started = Instant::now();
+        while !Packs::built_in().is_compiled() {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "nobody does it"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
 }

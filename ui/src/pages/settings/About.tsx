@@ -6,7 +6,6 @@
  * Nocturne up or move it, so it is here and it is copyable.
  */
 
-import { ExternalLink } from 'lucide-react';
 import { useRpc } from '@/api/hooks';
 import type { AppInfo } from '@/api/types/core';
 import { useConnection } from '@/api/connection';
@@ -17,6 +16,7 @@ import { KeyValue } from '@/design/KeyValue';
 import { Skeleton } from '@/design/Skeleton';
 import { TimeAgo } from '@/design/TimeAgo';
 import { formatCount } from '@/lib/format';
+import { Licences } from './Licences';
 import { Group } from './parts';
 import styles from './Settings.module.css';
 
@@ -31,9 +31,6 @@ const CONNECTION_WORD: Record<string, string> = {
   online: 'Online',
   offline: 'Offline',
 };
-
-const LICENCES =
-  'Nocturne is built on open source. The full list of components and their licences ships with the application as THIRD-PARTY-NOTICES.md, next to the binary.';
 
 export function About() {
   const info = useRpc<AppInfo>('app.info');
@@ -105,11 +102,7 @@ export function About() {
         </div>
       </Group>
 
-      <Group title="Licences">
-        <p className={styles.note}>
-          <ExternalLink size={12} /> {LICENCES}
-        </p>
-      </Group>
+      <Licences />
     </div>
   );
 }

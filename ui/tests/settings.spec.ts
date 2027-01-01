@@ -228,5 +228,9 @@ test('says where the data lives', async ({ page }) => {
   await expect(page.getByText('Nocturne', { exact: false }).first()).toBeVisible();
   await expect(page.getByText(backend.dataDir)).toBeVisible();
 
+  const licences = page.getByRole('list', { name: 'Licences' });
+  await licences.getByText('the open collection Recog').click();
+  await expect(licences.getByText('Rapid7')).toBeVisible();
+
   expect(console.messages, backend.log()).toEqual([]);
 });

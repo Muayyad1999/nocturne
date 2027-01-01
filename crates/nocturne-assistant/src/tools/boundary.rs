@@ -657,6 +657,7 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "schedules.list",
             "schedules.preview",
             "search.query",
+            "system.licences",
             "tasks.devices",
             "tasks.get",
             "templates.get",

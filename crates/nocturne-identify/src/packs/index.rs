@@ -15,6 +15,8 @@ use crate::spelling::{company, plain};
 /// longest list of the bundled packs, what devices write about themselves over
 /// SNMP, takes a twentieth of it. A person's pack that would need more is
 /// still used, pattern by pattern.
+/// Fewer patterns than this are quicker tried one by one.
+const SET_FROM: usize = 4;
 const SET_MAX: usize = 256 * 1024 * 1024;
 
 /// How much of it is kept worked out, so that a text is read letter by letter
@@ -152,6 +154,11 @@ impl Index {
                 field.rules[*at].test.compile();
             }
         }
+    }
+
+    pub fn is_compiled(&self) -> bool {
+        let mut fields = self.layers.iter().flat_map(|layer| layer.values());
+        fields.all(|field| field.patterns.len() < SET_FROM || field.set.get().is_some())
     }
 
     /// The rules that match this text of a field, in the order of the packs.
@@ -311,7 +318,7 @@ impl FieldRules {
     /// The common automaton of the patterns, made when the first text comes.
     /// Three or fewer are as quick one by one.
     fn set(&self) -> Option<&RegexSet> {
-        if self.patterns.len() < 4 {
+        if self.patterns.len() < SET_FROM {
             return None;
         }
         self.set
@@ -339,14 +346,8 @@ mod tests {
     #[test]
     fn what_was_compiled_ahead_is_not_compiled_when_the_first_thing_is_looked_at() {
         let index = Index::new(Packs::built_in().parts());
-        let fields = || index.layers.iter().flat_map(|layer| layer.values());
-        let waits = || {
-            fields()
-                .filter(|field| field.patterns.len() >= 4 && field.set.get().is_none())
-                .count()
-        };
-        assert!(waits() > 3, "the large fields wait until they are needed");
+        assert!(!index.is_compiled(), "the large fields wait");
         index.compile();
-        assert_eq!(waits(), 0);
+        assert!(index.is_compiled());
     }
 }

@@ -829,6 +829,7 @@ pub fn init(builder: &mut AppBuilder) {
         tracing::error!(%err, "the remembered SSH host keys could not be looked through");
     }
     settings::declare(builder, "connections", &ConnectionSettings::default());
+    builder.on_start(|_| contact::get_ready());
 
     let router = &mut builder.router;
     router.add("devices.test", |app: App, params: IdParams| async move {

@@ -238,6 +238,24 @@
   font-size: var(--fs-12);
 }
 
+.licences {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.licences summary {
+  color: var(--text-1);
+  cursor: pointer;
+}
+
+.licences details[open] > summary {
+  margin-bottom: var(--sp-8);
+}
+
 .note {
   margin: 0;
   padding: var(--sp-8) var(--sp-12);

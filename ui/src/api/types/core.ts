@@ -1232,6 +1232,23 @@ export interface AppInfo {
 
 /** `app.info` (no params) → {@link AppInfo} */
 
+/** Something that somebody else made and that ships inside Nocturne. */
+export interface LicensedComponent {
+  id: string;
+  /** What it is, and what was taken of it. */
+  what: string;
+  /** The short name of its licence: `BSD-2-Clause`. */
+  licence: string;
+  link?: string | null;
+  /** The licence itself, word for word. */
+  text: string;
+}
+
+/** `system.licences` (no params): what ships in the engine; the interface adds its own. */
+export interface LicencesResult {
+  components: LicensedComponent[];
+}
+
 /** `app.methods` (no params) → `string[]`: every method this build answers */
 
 export interface VaultStatus {

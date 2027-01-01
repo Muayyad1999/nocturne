@@ -1,6 +1,7 @@
 //! Application-level RPC: what is running, and the audit trail. The vault's
 //! own methods are in [`crate::vault`], and registered from here.
 
+use nocturne_identify::Packs;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -45,6 +46,43 @@ pub fn info(app: &App) -> AppInfo {
     }
 }
 
+/// Something that somebody else made and that ships inside this program.
+#[derive(Serialize)]
+pub struct Component {
+    pub id: String,
+    /// What it is and what was taken of it, in words a person reads.
+    pub what: String,
+    /// The short name of its licence: `BSD-2-Clause`.
+    pub licence: String,
+    pub link: Option<String>,
+    /// The licence itself, word for word.
+    pub text: &'static str,
+}
+
+/// What ships in the engine under the licence of others. Whoever takes data
+/// from a project promises to pass its licence on, and a licence nobody can
+/// open was not passed on. What the interface itself is made of it adds.
+fn licences() -> Vec<Component> {
+    let packs = Packs::built_in();
+    let learnt = packs.sources().iter().filter_map(|source| {
+        Some(Component {
+            id: source.id.clone(),
+            what: source.what.clone(),
+            licence: source.licence.clone()?,
+            link: source.link.clone(),
+            text: packs.licence_text(&source.id)?,
+        })
+    });
+    let templates = Component {
+        id: "ntc_templates".into(),
+        what: "the templates of ntc-templates, which read what devices print".into(),
+        licence: "Apache-2.0".into(),
+        link: Some("https://github.com/networktocode/ntc-templates".into()),
+        text: include_str!("../../nocturne-textfsm/templates/LICENSE"),
+    };
+    std::iter::once(templates).chain(learnt).collect()
+}
+
 /// Preferences of the application as a whole (the UI's look lives here too, so it follows the user's data).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -82,6 +120,10 @@ pub fn init(builder: &mut AppBuilder) {
     );
     router.add("app.methods", |app: App, _: NoParams| async move {
         Ok(app.methods())
+    });
+
+    router.add("system.licences", |_: App, _: NoParams| async move {
+        Ok(json!({"components": licences()}))
     });
 
     vault::rpc::register(router);
@@ -145,5 +187,21 @@ mod tests {
                 .unwrap()
                 .contains(&json!("vault.unlock"))
         );
+    }
+    #[tokio::test]
+    async fn everything_taken_from_others_is_shown_with_its_licence() {
+        let app = crate::testing::builder().build();
+        let answer = app.rpc("system.licences", Value::Null).await.unwrap();
+        let shown = answer["components"].as_array().unwrap();
+        let packs = Packs::built_in();
+        let taken = packs.sources().iter().filter(|one| one.licence.is_some());
+        for id in taken.map(|one| one.id.as_str()).chain(["ntc_templates"]) {
+            let one = shown.iter().find(|one| one["id"] == id);
+            let one = one.unwrap_or_else(|| panic!("{id} is not shown"));
+            assert!(one["text"].as_str().unwrap().contains("opyright"), "{id}");
+            assert!(one["link"].as_str().unwrap().starts_with("https://"));
+        }
+        // What is only known, or was published by the maker, has none.
+        assert!(!shown.iter().any(|one| one["id"] == "known"));
     }
 }

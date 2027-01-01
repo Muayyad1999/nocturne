@@ -500,6 +500,11 @@ impl Packs {
         self.index.compile();
     }
 
+    /// Whether nothing is left to work out when a thing is looked at.
+    pub fn is_compiled(&self) -> bool {
+        self.index.is_compiled()
+    }
+
     /// Changes when anything in the packs does.
     pub fn version(&self) -> &str {
         &self.version
