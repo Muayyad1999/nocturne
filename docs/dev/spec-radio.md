@@ -814,7 +814,20 @@ change, where it would never end.
   which take their error from `Cli::read`, print it too. The automation
   runner's read check and a playbook's validation, the assistant's device
   tool and the configuration backup's read print it as well (L1). The
-  terminal shows the class and the reason (K0).
+  runner's check is also the one of saved tasks and of `templates.apply` with
+  a template of kind `commands`; over several devices the refusal is the
+  survey's as soon as one selected device's type lists the refused command,
+  whichever device comes first. In a playbook a command is a problem only
+  when no device type of the build reads with it; the message then names a
+  type a device can have (never an abstract base) that calls it disruptive.
+  The backup names the list, `disruptive` or `dangerous`, and the key that
+  needs another command. The terminal shows the class and the reason, in the
+  colour of a dangerous line, and still sends the line when the person says
+  yes: the paste sheet is a seat belt, not a lock (K0).
+* Both lists are also tried with every run of blanks as one. What stands on
+  either side of a control character is judged by itself, and both sides
+  together as one, because to a device it is a key press; a line that holds
+  one is never a read.
 * The planner refuses a `disruptive` line in any change it plans, as it
   refuses a `dangerous` one: typed into a `Lines` change, worked out from an
   intended configuration, or sent by a playbook's `template` step or by the
@@ -1404,11 +1417,16 @@ alike.
   and otherwise only the plain frequencies in the configured list. A list of
   `default`, or a named list, is "coverage not known": expanding it from a
   table would be the country table this feature does not have.
+* ▲ **A stop of the walk covers 20 MHz.** A network is decoded on its own
+  control channel, so a frequency in the list says something of the 20 MHz
+  around it and nothing of the next 20. A 40 MHz channel is covered only
+  where the walk stops on both of its halves.
 * So on a slave whose list was narrowed by hand to the one frequency in use,
   a survey covers one channel and every candidate is "never surveyed at the
   slave". The order is: **prepare** (add the frequencies to the slave's
-  list), **survey**, **evaluate**; and the screen says that every entry added
-  makes every later reconnection a little slower, for good.
+  list, those of both halves of a 40 MHz channel), **survey**, **evaluate**;
+  and the screen says that every entry added makes every later reconnection a
+  little slower, for good.
 * **A survey that could rank nothing is not planned.** The planner works
   out, by the rule above, the coverage the survey will be able to claim, and
   puts it in the plan. Where that is "not known", or only the frequency in
@@ -1495,7 +1513,24 @@ from addition, multiplication and division (which IEEE 754 defines exactly),
 and every comparison with a threshold is made on integer hundredths of a
 decibel: `round(100 * x) >= round(100 * t)`, rounded half away from zero; a
 figure that is not a number meets no threshold. A test pins both functions
-bit for bit on a table of inputs.
+bit for bit on a table of inputs. Shares and scores are compared in whole
+millionths, for the same reason: 0.95 worked out in two orders is two
+numbers.
+
+▲ A figure that was stored has to come back as it was, too, or an evaluation
+recomputed from its own input would differ from itself. `serde_json` reads
+one figure in fourteen back as its neighbour in the last bit unless its
+feature `float_roundtrip` is on, so the workspace turns it on, for every
+document of every feature.
+
+▲ **What a stored document does not say.** No list, flag or figure of a type
+this engine stores has a default: a document without one is refused by the
+field's name. Only an optional field may be missing, and that says "not
+read". A survey that never mentions networks did not say that it decoded
+none, and an input that never mentions the radios beside this one did not
+say that there are none. An evaluation or a survey stored by an earlier
+version without a field added since is refused in the same way: it is shown
+as recorded by an earlier version, and evaluated again, never recomputed.
 
 ### Inputs
 
@@ -1514,7 +1549,14 @@ frequency and width. `lin(x) = 10^(x/10)`, `dB(y) = 10*log10(y)`.
   `nothing_decoded`, or (not in the survey's coverage) unknown.
 * `own[e]`: the operator's other radios at the same site that are **not** in
   the same synchronised transmit phase: each a centre, a width, and the level
-  it produces in this receiver when on the same channel (`coupled`).
+  it produces in this receiver when on the same channel (`coupled`). ▲ One
+  entry for each radio, however many virtual interfaces it has, and **never
+  the link's own two radios**, also where both ends of the link stand at one
+  site: a clean link whose slave was listed among the radios at its master's
+  site fell from `Q` 1.000 to 0.000, and every other channel became a gain of
+  1.000. The engine cannot leave them out itself, because a second radio of
+  the same device on the same channel does interfere, so whoever builds the
+  input filters by device and interface.
 * `now[e]`, for an unobserved end: quiet SNR, busy SNR and busy fraction on
   the current channel, and the width they were measured at.
 
@@ -1522,7 +1564,7 @@ From what a radio reports to the bins:
 
 | The survey gives | q | p | b | state |
 |---|---|---|---|---|
-| `usage`: busy % and noise floor per channel, and the strongest level measured there | the noise floor, spread per bin | the strongest level the survey measured, spread per bin | the busy % | `measured`. A covered bin with a busy % of 0 is quiet: `q = p`, `b = 0`. ▲ A bin with a busy % above 0 and **no level** has a measured `b` and an invented `p` (noise floor + 10 dB, *default*): its state is `level_assumed`, it is treated as `heard`, and the evaluation lists "busy level at <end> on <channel>" under `assumed`. |
+| `usage`: busy % and noise floor per channel, and the strongest level measured there | the noise floor, spread per bin | the strongest level the survey measured, spread per bin | the busy % | `measured`. A covered bin with a busy % of 0 is quiet: `q = p`, `b = 0`. ▲ A bin with a busy % above 0 and **no level** has a measured `b` and an invented `p` (noise floor + 10 dB, *default*): its state is `level_assumed`, it is treated as `heard`, and the evaluation lists "busy level at <end> on <channel>" under `assumed`, also for a bin beside the channel that the leak reaches, because its level decides whether it counts. |
 | `spectrum`: average and peak per bin | the lowest average seen on the band | the peak | `(lin(avg) - lin(q)) / (lin(peak) - lin(q))`, clipped to 0..1 | `measured` |
 | `networks`: transmitters decoded, with strength, **no airtime** ▲ | the device's own noise floor on its working channel (`Survey.noise_floor_dbm`), spread over that channel's bins (`Survey.working`); `quiet_bin` where it reports none, and then the figure says "noise floor assumed" | where a network was decoded: its signal, spread per bin. Elsewhere `q`. | where a network was decoded: `assumed_busy` (*default 1.0*). Elsewhere 0. | `heard` where a network was decoded; `nothing_decoded` on every other covered bin |
 
@@ -1568,10 +1610,14 @@ out: a transmitter was decoded there, this strong. It can never rule one in:
 where it decoded nothing, other vendors' equipment, 5 and 10 MHz channels,
 radar and anything that is not 802.11 may still be there. So the two states
 are carried to the result, never merged into "quiet", and the **evidence
-class** of a candidate at an end is the weakest state among the bins that
-count for it (the bins inside the channel, and the outside bins that lend it
-their busy fraction): `measured` over `heard` over `nothing_decoded`. What
-the classes are allowed to do is under "When to move".
+class** of a candidate at an end is read off the bins that count for it (the
+bins inside the channel, and the outside bins that lend it their busy
+fraction): `measured` only where every one of them was measured; otherwise
+`heard` where a network was decoded on any of them, because the figure then
+stands on that network (N1: half of the present channel was heard, the other
+half decoded nothing); and `nothing_decoded` only where nothing was decoded
+on any, because that is all "not ruled out" may say. What the classes are
+allowed to do is under "When to move".
 
 ▲ **Several surveys of one end become one set of bins by the worst.** The
 window holds surveys taken at different hours. Per bin, among the surveys
@@ -1596,10 +1642,11 @@ clock, and each bin keeps whether a measured survey of it was). Otherwise it
 is `measured_off_peak`: scored and shown, labelled "measured outside the busy
 hours", and proposed to a person as a trial (row 2).
 
-**Per link**: streams `nss`; the rate table of each radio's band; the need in
-each direction; the candidates; for each candidate its radar status at each
-end and the radar detections recorded on it at either site in the last 30
-days.
+**Per link**: streams `nss`; the rate table of the radios' band (where the
+two radios' bands give different tables, the more limited of the two); the
+need in each direction; the candidates; for each candidate its radar status
+at each end and the radar detections recorded on it at either site in the
+last 30 days.
 
 ### Three kinds of candidate ▲
 
@@ -1608,13 +1655,23 @@ cost", so being scored and being a possible target are different things.
 There are three kinds, and every screen shows all three.
 
 **Cannot be scored**, with the reason: the evidence does not cover it at an
-observed end ("never surveyed at <end>"); the radio's band has no rate table
-for its width; an unobserved end has no present figures; a figure it would
-be computed from is not finite (a level, a signal, a present figure). Such
-a figure never enters the arithmetic: a signal-to-noise that is not a
-number meets no threshold and would read as "no modulation", which on the
-current channel makes every candidate a gain, and an infinite level reads
-as a perfect channel.
+observed end ("never surveyed at <end>"), or ▲ covers only a part of it
+("never surveyed at <end> on <MHz>": a sum that leaves a bin out reads that
+bin as quiet); the radio's band has no rate table for its width; an
+unobserved end has no present figures; a figure it would be computed from is
+not finite (a level, a signal, a present figure, the need). Such a figure
+never enters the arithmetic: a signal-to-noise that is not a number meets no
+threshold and would read as "no modulation", which on the current channel
+makes every candidate a gain, and an infinite level reads as a perfect
+channel. Settings or a rate table that cannot be right (a share over 1, a
+table with no row) score nothing at all, with the reason.
+
+▲ *A scan covers the 20 MHz around each frequency it walks*, so a 40 MHz
+channel is surveyed only where the walk stops on both of its halves. A slave
+whose list holds control frequencies alone has surveyed half of every such
+channel, the present one's too, and nothing can be scored there. That is why
+preparing a slave adds the frequencies of the other halves as well
+(`plan.rs`, step 5).
 
 **Scored, and not a possible target**, each with its reasons, shown beside
 its figures:
@@ -1625,28 +1682,39 @@ its figures:
 2. It is not in the master's own allowed list, or that list could not be
    read, or its read has not been checked. Where the slave can be asked:
    the same for the slave's list.
-3. The ends report different countries, or either is in a state the profile
-   refuses.
-4. Where the slave can be asked: it does not look there. The control
-   frequency is not a plain number in its list (or in its effective list
-   where that read is checked). The proposal says "prepare the slave first".
+3. The ends report different countries, ▲ or either reports none, or either
+   is in a state the profile refuses.
+4. Where the slave can be asked: it does not look there. ▲ Where the read of
+   its effective list is checked, that list decides alone; otherwise the
+   control frequency has to be a plain number in its configured list. The
+   proposal says "prepare the slave first" only where nothing else stands in
+   the way: where another rule refuses the channel too, preparing the slave
+   for it would cure nothing.
    ▲ Where the slave **cannot** be asked, nothing is known of its list:
    rules 2 and 4 judge the master alone, the candidate stays a possible
    target, carries `radio_slave_unseen`, and is always a trial (T9b, T11c).
    Rule 8 does not judge the master alone (below).
 5. Its width or its layout differs from the link's present ones. (Decision:
    no width change.)
-6. Excluded by the operator; in quarantine (a channel this link was sent
+6. Excluded by the operator (a range of MHz, both ends included, whichever
+   end of it was written first); in quarantine (a channel this link was sent
    home from in the last 30 days, *default*, by a revert or a probation that
    blamed the channel: `rollback.rs` says which do); licensed spectrum.
 7. ▲ The link might not stay up there: predicted **quiet or busy** SNR at
    either end is under the SNR of the lowest modulation plus 10 dB
    (*default*). A channel that is fine when the neighbour sleeps and under
-   the floor when he transmits is not a candidate.
+   the floor when he transmits is not a candidate. ▲ At a blind end the rule
+   judges only what the candidate itself takes away (the noise of a wider
+   channel, power the transmitter gives up, the operator's own radios there):
+   an end whose present figures are under that line already is under it on
+   every channel, which is a finding (T9a) and no reason against any one of
+   them.
 8. ▲ Its permitted power is not known: a row of an end's list that it spans
    has no figure. Or the device does not bound its own power
-   (`unbounded_power`) and the candidate's row figure is under the row figure
-   of the channel in use. Both are rows of the same checked list. ▲ Where the
+   (`unbounded_power`), ▲ or its power mode was not read, and the candidate's
+   row figure is under the row figure of the channel in use, or the channel
+   in use has none to hold it against. Both are rows of the same checked
+   list. ▲ Where the
    slave cannot be asked, its power mode is not known and is taken as one
    that does not bound its power, because unknown is not "no": a candidate
    whose row figure **on the master's own list** is under the present
@@ -1659,6 +1727,20 @@ its figures:
    than it is.
 9. The device marks it indoor-only and the radios do not both say they are
    installed indoors.
+
+▲ **Where the master cannot be asked** and the slave can (a `slave_only`
+link), nothing is known of the master's list, its radar marks or its power,
+and Nocturne changes nothing on a master it cannot read. So rules 1 and 2
+make no channel a possible target there; rules 3 to 7 judge the slave as
+ever; and rule 8 takes the master's power mode as it takes an unseen
+slave's. A channel that **only** the master's being unseen keeps from being
+a possible target is ranked all the same, as a recommendation to whoever
+controls the master: it carries `master_unseen`, the gain it needs is
+doubled, it is always a trial, and the evaluation says so with the finding
+`master_cannot_be_asked`. It is never offered as a change: no method plans a
+move from it and no screen draws a button for one. Where neither end can be
+asked, no list says that anybody may use any channel, and nothing is
+recommended to anybody.
 
 **Which rows of a list a channel spans** is one function of the engine,
 which rules 1 and 8 read and the planner's radar and power refusals call
@@ -1697,7 +1779,10 @@ by traffic it needs 238.1 down and 214.3 up: example N5.) Traffic is the
 radio interface's own `if.*` rate series. With no traffic history and no
 committed figure the need is unknown and `need[d] = ref`, the top rate of the
 radio's table at the present width: the function then prefers capacity, and
-every proposal for such a link says that its need is not known.
+every proposal for such a link says that its need, or which direction of it,
+is not known. ▲ A direction **known** to carry nothing is another thing: its
+need is 0, which any rate meets, and nothing is unknown about it. A need that
+comes out as no finite number is refused, and nothing is scored on it.
 
 Capping at the need is what stops a link that has enough from being moved.
 
@@ -1769,7 +1854,10 @@ is 0 and rule 8 decides. ▲ Where the transmitter's list cannot be read at
 all (the slave, when only the master can be asked: the uplink's term), the
 term is 0 and the evaluation lists "the slave's permitted power on
 <channel>" under `assumed`, so the figure is never presented as a
-measurement (T9b).
+measurement (T9b). The same holds where the present channel's own row has no
+figure on a device that does lower its power. The term counts at a blind end
+as it does at a surveyed one: what the transmitter gives up is missing from
+that end's signal whether or not anybody ever surveyed there.
 
 Three behaviours fall out of the arithmetic: a wider channel gains subcarriers
 and collects more noise and every interferer in the added half, so wide and
@@ -1802,7 +1890,25 @@ bare.
 
 `R(blind end, c)` uses that end's present quiet SNR, busy SNR and busy
 fraction for every candidate, less `10*log10(W / W_now)` when the candidate
-is wider. If the bottleneck is the direction received at the blind end, no
+is wider, less what the transmitter gives up there, ▲ and less what **the
+operator's own radios** at that site add there beyond what they add on the
+present channel. Those radios are known whether or not anybody ever surveyed
+the end, and a channel that puts the slave beside one of them is worse than
+now, whatever is not known about the rest of the band:
+
+```
+more(e,c) = max(0, own(e,c) - own(e,present))
+N(e,c)    = dB( lin(signal[e] - SNR now) * max(1, W / W_now) + more(e,c) )     for the quiet and the busy SNR
+SNR(e,c)  = signal[e] - (power given up) - N(e,c)
+```
+
+which is the present figure less the other two terms where `more` is 0. The
+present figures hold the noise only through the signal, so where the blind
+end's signal is not known, a channel with `more` above 0 cannot be scored,
+and every other one still can. The same is done at an end of **another**
+link that nobody surveyed, when `harm` puts this link's radio beside it.
+
+If the bottleneck is the direction received at the blind end, no
 candidate beats the current channel, the answer is "stay", and the report
 says the problem is at the end that cannot be seen. If the bottleneck is at
 the visible end a candidate can win, the required gain doubles, and the move
@@ -1814,8 +1920,13 @@ this file's definition and needs checking against real links: **quiet SNR**
 is the 90th percentile of that end's SNR over the evidence window; **busy
 fraction** is the share of busy-hour samples in which the direction's
 modulation rate is more than one step below what the quiet SNR supports;
-**busy SNR** is `snr_req` of the median modulation over those samples. Where
-the stack reports no SNR and no noise floor at that end, the end has no
+**busy SNR** is `snr_req` of the median modulation over those samples.
+▲ Where the stack reports neither an SNR nor a noise floor at that end (the
+master's word on its slave may be all there is), the **quiet SNR** is
+`snr_req` of the 90th percentile of the modulation received there: what the
+link demonstrably reached, and the least it can have been. It is listed under
+`assumed` ("the quiet signal-to-noise at <end>"), so a proposal that rests on
+it is a trial. Where that end's modulation is not reported either, it has no
 present figures and nothing can be scored.
 
 ### The operator's other links: `harm`
@@ -1831,13 +1942,27 @@ k_dfs   = 1 - 0.05 * [c is a radar channel] - 0.05 * min(radar detections on c i
 `Q_j(with this link on c)` is link j's own `Q` recomputed with this link's
 radio entered in its `own` list at the candidate. `k_dfs` is what a radar
 channel "would cost"; it prices a candidate that is shown and never chosen.
+▲ Harm to a link whose own `Q` cannot be computed is not zero, it is not
+known: it is left out of the sum, the evaluation names the link under
+`assumed`, and a proposal that leaves it out is a trial. A link this one
+does not reach on the candidate is not named: there is nothing to assume.
+▲ What link j's own figures assume is named as well, wherever this link
+reaches it ("the harm to link X: occupancy at the master"), and makes the
+proposal a trial: a stranger that is only assumed to be sending can leave that
+link nothing to lose, and a channel beside it would read as harming nobody.
+So is a need of link j that nobody knows ("the harm to link X: its need is not
+known"): the top rate that stands in for it makes the loss look small.
 
 Rank the possible targets by `A(c)`, highest first. Among candidates within
 0.001 of each other prefer, in order: the current channel; the lower
 `harm`; ▲ a channel on which this link's own history shows it achieved its
-need; the wider gap in MHz to the nearest network any survey heard and to
-the nearest of the operator's own radios; and only then the lower
-frequency. Where the tie is among candidates on which nothing was decoded,
+need; the wider gap in MHz to the nearest network any survey of either end
+heard and to the nearest of the operator's own radios at either; and only
+then the lower frequency. ▲ A tie is with the best of its group and not with
+the next one down: from the highest `A`, in whole millionths, every candidate
+within 0.001 of **that** one belongs to its group, then the next group
+starts, or a chain of small steps would tie the best channel with the worst.
+Where the tie is among candidates on which nothing was decoded,
 the screen says "equal as far as the scan can tell" instead of a rank: with
 a `networks` survey every such channel scores the same, and a rule that
 sent each tie to the lowest frequency would propose one channel to every
@@ -1849,7 +1974,8 @@ Let `cur` be the current channel, `best` the highest-ranked other possible
 target, and `Qach(cur)` what the link **achieves** on its current channel in
 its busy hours: ▲ per hour, the **mean** over that hour's samples of the
 worse direction's modulation rate against its need, each sample capped at
-1; then the median over the busy hours of the window. The mean, because it
+1; then the median over the busy hours of the window. A sample that lacks
+one of the directions is left out. The mean, because it
 is the statistic `R` predicts (a share of the time at one rate, the rest at
 another). A median calls a link that is degraded for 40% of its busy hours
 perfect, and one degraded for 60% as bad as if it never recovered, so row 4
@@ -1860,10 +1986,14 @@ It is unknown where the stack reports no rates.
 base     = max( A(cur), k_dfs(cur) * Qach(cur) )      A(cur) alone when Qach is unknown        ▲
 gain     = A(best) - base
 required = 0.10 * (2 if an end is blind)
-           (shown as 0.20 for a radar channel: what it would have had to clear)
+           (shown as twice that for a radar channel, what it would have had to clear:
+            0.20, or 0.40 on a link with a blind end)
 
 qualifies today  =  gain >= required  AND  A(best) >= 1.20 * base
 ```
+
+Over a base of 0 there is no ratio to print, and the evaluation prints none:
+the gain alone decides.
 
 ▲ The baseline is the better of what the surveys predict for the current
 channel and what the link really does there. With occupancy assumed, a faint
@@ -1883,10 +2013,10 @@ build has, and it is still a person's to approve.
 | 1 | ▲ Sufficient | If `Qach(cur) >= 0.95`, the link has what it needs: **stay**, and no proposal either. |
 | 2 | ▲ Measured | The evidence class is `measured` at both ends, for the current channel and for `best`. A `heard` or `nothing_decoded` candidate is proposed as a **trial**. |
 | 3 | ▲ Both ends seen | Neither end is blind. A one-ended result is a trial. |
-| 4 | ▲ Explained, both ways | `A(cur)` and `Qach(cur)` are within 0.15 of each other. If the surveys predict the current channel much better than it does, the cause is something they did not see, or is not the channel. If they predict it much worse, they are counting something that does not hurt. Either way the model is wrong about this link, and the proposal says so with the finding. `Qach` unknown: not explained. |
-| 5 | ▲ Persistence | Surveys of `best` at each end on at least 3 different days within the last 5 (`persistence.days`, `persistence.window_days`), at least one of them at each end inside the link's busy hours, and `qualifies today` with the same `best` in the evaluation made when each was stored. **Days that have a fresh survey are counted, not evaluations**: four evaluations of one survey agree with each other and prove nothing. |
-| 6 | Coverage | The window (7 days) holds passive observations of the current channel in the link's busy hours on at least 3 different days at each end. |
-| 7 | ▲ Fresh | The newest survey of `best` at each end is at most 72 hours old, and no survey the gain rests on is outside the 5-day window. A neighbour who also optimises at night has moved by next week. |
+| 4 | ▲ Explained, both ways | `Q(cur)` and `Qach(cur)` are within 0.15 of each other: what the surveys predict, before a radar channel is priced, because the price is not something the link achieves. If the surveys predict the current channel much better than it does, the cause is something they did not see, or is not the channel. If they predict it much worse, they are counting something that does not hurt. Either way the model is wrong about this link, and the proposal says so with the finding. `Qach` unknown: not explained. |
+| 5 | ▲ Persistence | Surveys of `best` at each end on at least 3 different days within the last 5 (`persistence.days`, `persistence.window_days`), at least one of them at each end inside the link's busy hours, and `qualifies today` with the same `best` in the evaluation made when each was stored. **Days that have a fresh survey are counted, not evaluations**: four evaluations of one survey agree with each other and prove nothing. ▲ A day is a day of the machine's own calendar, so each survey carries how far that clock stood from UTC when it started (`EvidenceSurvey.utc_offset_s`): counted in UTC, one evening in the Americas is two days. |
+| 6 | Coverage | The window (7 days) holds passive observations of the current channel in the link's busy hours on at least 3 different days at each end (`coverage_days`). |
+| 7 | ▲ Fresh | The newest survey of `best` at each end is at most 72 hours old, and no survey the gain rests on is outside the 5-day window. ▲ The gain rests on every survey that covers a bin that counts for it, not on the newest alone. A neighbour who also optimises at night has moved by next week. |
 
 The link's busy hours are the hours of the week in which its own traffic is
 in its top quarter; with no traffic history, 19:00 to 23:00 on the machine's
@@ -2042,7 +2172,7 @@ is the calculator's; what is done with it changed):
 | # | Setup | Expected |
 |---|---|---|
 | T8 | Evaluations of T1's link. (a) Four evaluations on four days, all resting on one survey of 5795/40: gains 0.42 each. (b) Surveys of 5795/40 at both ends on three different days inside five, one at each end in the busy hours: gains 0.42, 0.40, 0.38. (c) As (b), and the busy-hour survey shows the candidate occupied: by the worst-per-bin rule the gain is 0.03. (d) As (b) with all three surveys taken at night. | (a) **Proposal**, held by row 5: one survey counted four times. (b) A proposal with nothing held when the third is stored. (c) Back to observing. (d) Proposal, a trial: "measured outside the busy hours". *Was: three of four evaluations, whatever they rested on.* |
-| T11 | (a) Both ends; slave's list is `5745,5755,5765`; candidate control 5785. (b) Slave's list is `default`. (c) Master only, nothing stated about the slave. (d) The ends report different countries. (e) Candidate on the master's allowed list and not the slave's. | (a), (b) Not a possible target: "the slave does not look there; prepare it first". After a `RadioPrepare` has been applied the list reads `5745,5755,5765,5785` in (a) and `default,5745,5785` in (b): possible. (c) Proposal only, with `radio_slave_unseen`. (d) Nothing is a possible target; the mismatch is the report. (e) Not a possible target. |
+| T11 | A link 20 MHz wide. (a) Both ends; slave's list is `5745,5755,5765`; candidate control 5785. (b) Slave's list is `default`. (c) Master only, nothing stated about the slave. (d) The ends report different countries. (e) Candidate on the master's allowed list and not the slave's. | (a), (b) Not a possible target: "the slave does not look there; prepare it first". After a `RadioPrepare` has been applied the list reads `5745,5755,5765,5785` in (a) and `default,5745,5785` in (b): possible. (c) Proposal only, with `radio_slave_unseen`. (d) Nothing is a possible target; the mismatch is the report. (e) Not a possible target. |
 | T12 | The device's own list. (a) A 40 MHz candidate whose two 20 MHz rows are both marked not radar. (b) One of its rows is marked radar. (c) One of its rows carries no mark. (d) A row with no power figure. (e) Spans are half-open: a channel that ends at 5650 does not include the row at 5660. (f) The current channel is radar and no wait has been measured on this link. | (a) Possible. (b), (c) Never a target: "radar channel" and "radar status unknown". (d) Not a possible target: permitted power not known. (f) A move off it is possible; its plan gives the way home 600 s plus twice the follow time before "did not come back" may be said, and says the link cannot be sent home after it is confirmed. *Was: a table of waits for radar targets.* |
 | T14 | See "`rollback.rs`": the table there is the test. | |
 
@@ -2052,8 +2182,8 @@ is the calculator's; what is done with it changed):
 |---|---|---|
 | N1 | T1's link, seen by `scan`. The master's survey decodes `network(5745, 20, -70)`. The slave's survey decodes its own master, `network(5755, 40, -55)`, and nothing else. Candidate 5795/40: nothing decoded at either end. The link achieves 0.580 in its busy hours. | With the master left in the slave's survey: slave busy SNR 0.0 dB, down 0.0, Q(cur) 0.000: **the test asserts this is what must not happen.** With it removed: 5755/40 up 108.0, Q 0.300, class `heard` at the master. 5795/40: 1.000, class `nothing_decoded`: "not ruled out". base = max(0.300, 0.580) = 0.580; gain 0.420. **Proposal, as a trial** (row 2). |
 | N2 | T2's link, seen by `scan`: master decodes `network(5745, 20, -74)`; slave decodes `network(5795, 40, -61)`. | 5755/40: up 162.0, Q 0.450 ("if the network heard were always transmitting"). 5795/40: down 27.0, Q 0.075, **ruled out** and not a possible target (busy SNR 6.0 dB at the slave). From the master's survey alone: "not ruled out". |
-| N3 | A link that has what it needs. 20 MHz, signal -55 at both ends, need 140 each way. The master decodes an idle neighbour, `network(5745, 20, -75.5)`, on the current channel 5745/20, and `network(5825, 20, -83)` on the candidate. The link achieves 1.000 in its busy hours. | 5745/20: busy SNR 20.5, up 104.0, Q 0.743. 5825/20: busy SNR 28.0, up 156.0, Q 1.000. From the surveys alone: gain 0.257 at a ratio of 1.35, which a rule that reads only the surveys calls a move. base = 1.000, gain 0.000, and row 1: **stay**, no proposal. |
-| N4 | The slave's list is `5755`. Its survey covers 5755. | Every other candidate: cannot be scored, "never surveyed at the slave". Finding `survey_covered_one_channel`, with the order: prepare, survey, evaluate. With the list `default`: coverage not known, and the same finding. |
+| N3 | A link that has what it needs. 20 MHz, signal -54.5 at both ends, need 140 each way. The master decodes an idle neighbour, `network(5745, 20, -75)`, on the current channel 5745/20, and `network(5825, 20, -83)` on the candidate (a survey reports whole dBm, so the half decibel is the signal's). The link achieves 1.000 in its busy hours. | 5745/20: busy SNR 20.5, up 104.0, Q 0.743. 5825/20: busy SNR 28.5, up 156.0, Q 1.000. From the surveys alone: gain 0.257 at a ratio of 1.35, which a rule that reads only the surveys calls a move. base = 1.000, gain 0.000, and row 1: **stay**, no proposal. |
+| N4 | A 20 MHz link on 5755. The slave's list is `5755`. Its survey covers 5755. | Every other candidate: cannot be scored, "never surveyed at the slave", and one that shares a part of 5755's 20 MHz the same with the MHz that are missing. Finding `survey_covered_one_channel`, with the order: prepare, survey, evaluate. With the list `default`: coverage not known, and the same finding. |
 | N5 | Need. Traffic 100 Mbit/s down and 10 up at the 95th percentile, nothing committed, no split reported by the device. | Shares 0.9 and 0.1 (held at the bounds): need 238.1 down, 214.3 up. With 40 and 40: 171.4 each way. |
 | N6 | `Qach`. T1's link sampled through one busy hour: the uplink at 360 in 40% of the samples and at 108 in 60%; need 360. | The mean of the capped ratios is 0.580, which is what `R` predicts for T1: row 4 holds. The median modulation would give 0.300, and row 4 would fail on perfect evidence. With the shares the other way round (108 for 40%): 0.720 by the mean, where the median would say 1.000, "sufficient", of a link degraded for 40% of its busy hours. |
 | N7 | Power. The transmitter's own list gives 30 dBm on the row of the channel in use and 23 on the candidate's; signal -55. | `S` on the candidate is -62. With 23 and 30 the other way round: -55, a higher limit earns nothing. With no figure on the candidate's row: not a possible target. |
@@ -2083,13 +2213,17 @@ struct Evaluation {
     input: EngineInput,                      // everything the engine was given: an evaluation can be recomputed from it
     input_hash: String,
     basis: Basis,
-    need: { down_bps?, up_bps?, source: committed | traffic | unknown },
+    need: Option<{ down_bps?, up_bps?, source: committed | traffic | unknown,
+                   ref_bps?,                 // the top rate at the present width: stands in for a direction not known
+                   airtime: { down, up, from: device | traffic | assumed } }>,
+                                             // None: it could not be formed, and `why` says why
     achieved: Option<f64>,                   // Qach(cur); None where the stack reports no rates
-    current: Scored,
-    candidates: Vec<Scored>,                 // every scored candidate, possible targets first, ranked
+    current: Option<Scored>,                 // None: the channel in use cannot be scored, and is in `not_scored`
+    candidates: Vec<Scored>,                 // every other scored channel: possible targets first, ranked
     not_scored: Vec<{ channel, reason }>,
-    decision: stay | proposal | held,
-    best: Option<Channel>, gain: Option<f64>, required: Option<f64>,
+    decision: stay | proposal | held,        // the engine answers `stay` or `proposal`; `held` is the feature's
+    why: String,                             // the decision in one sentence, and that the need is not known where it is not
+    best: Option<Channel>, base: Option<f64>, gain: Option<f64>, required: Option<f64>,
     trial: bool,
     held_by: Vec<String>,                    // each row of "when to move" that did not hold
     findings: Vec<Finding>,
@@ -2106,10 +2240,23 @@ struct Basis {
     unverified: Vec<String>,                 // reads and operations in the chain that have not met a real device
 }
 struct Scored { channel, radar: radar | not_radar | unknown, down_bps, up_bps, q, harm, a,
+                k_dfs, detections,           // what it would cost as a radar channel, and the detections of 30 days
+                gain: Option<f64>,           // None for the channel in use, and where that one cannot be scored
+                required,                    // what a move there has to gain, or for a radar channel would have had to
                 evidence: { master: measured | measured_off_peak | heard | nothing_decoded | no_better_than_now, slave: (the same) },
-                not_a_target: Vec<String> }  // empty: a possible target
+                ends: { master: { signal_dbm?, quiet_snr_db, busy_snr_db, busy, rate_bps }, slave: (the same) },
+                not_a_target: Vec<String>,   // empty: a possible target; the channel in use is the baseline and has none
+                slave_unseen: bool,          // `radio_slave_unseen`: nothing of the slave's list or power can be read
+                master_unseen: bool,         // nothing of the master's can: at most a recommendation to whoever controls it
+                assumed: Vec<String>,        // what an assumption stood in for in these figures
+                rank: Option<u32>,           // from 1, among the possible targets and the channel in use; None: not ranked
+                scan_cannot_tell: Vec<Channel> }  // the others it ties with where nothing was decoded: shown instead of a rank
 struct Finding { kind, text }
 ```
+
+`best` is the highest-ranked possible target other than the channel in use;
+where the master cannot be asked it is the highest-ranked channel that only
+that keeps from being one, and it is never the target of a change.
 
 What an evaluation must say, because nothing is invented:
 
@@ -2140,7 +2287,8 @@ Findings are the cases where the right answer is a sentence, not a channel:
 | `surveys_overstate` | the surveys predict the current channel more than 0.15 worse than the link does on it | "the surveys count something that is not hurting this link" (T1c, N3) |
 | `evidence_insufficient` | the link does badly in busy hours and the only surveys are from quiet hours | what a busy-hour survey would cost, and that it needs a person's approval |
 | `blind_bottleneck` | the worse direction is received at the end that cannot be surveyed | which end, and why it cannot be seen (T9a) |
-| `slave_cannot_follow` | the best channel is not in the slave's list | "prepare the slave first", or, master only, what a person must state |
+| `slave_cannot_follow` | the best channel is not in the slave's list, and nothing else refuses it | "prepare the slave first", or, master only, what a person must state |
+| `master_cannot_be_asked` ▲ | the slave can be asked and the master cannot, and a channel would serve better | "recommended to whoever controls the master: set it there; Nocturne cannot write it" |
 | `survey_covered_one_channel` | a survey's coverage is one frequency, or not known | the order: prepare, survey, evaluate (N4) |
 | `best_is_radar`, `narrower_would_serve` | the best-scoring channel is one Nocturne will not move to | the figures, and why it is shown and not offered (T7b, T4) |
 | `radar_exit_uncovered` | the link sits on a radar channel | whether the slave's list covers every frequency the master may choose after a detection: covered, not covered (with the missing frequencies), or "cannot be told: the effective lists have no checked read". That link is one radar pulse from an outage today, with no change of Nocturne's involved. |
@@ -2197,7 +2345,8 @@ own line (under "`rollback.rs`").
 ```rust
 enum Intent {
     // ... Lines, Intended as today
-    /// Slave: make sure it will look on these control frequencies. Adds; never removes.
+    /// Slave: make sure it will look on these control frequencies, and survey the whole of
+    /// the channels they stand for (the planner adds their other halves). Adds; never removes.
     RadioPrepare { interface, peer_mac: String, add: Vec<u32> },
     /// Master: move to this channel.
     RadioRetune { interface, peer_mac: String, to: Channel },
@@ -2446,7 +2595,17 @@ witness is manageable, one read-only session to it, reading both **now**:
    frequency** if it is not already there as a plain number (whatever its
    mark), plus the additions: `default` becomes `default,5745,5795`. "The
    old frequency never left the slave's list" is made true here, not
-   assumed. Additions the list already holds as plain numbers are dropped; if
+   assumed. ▲ On a link wider than 20 MHz each of those frequencies, the
+   present one among them, brings the control frequency of every other
+   20 MHz part of its channel at the link's present width and layout: 40 MHz
+   with the second half above turns the same `default` into
+   `default,5745,5765,5795,5815`. The slave would find its master without
+   them, because the master is heard on its control channel; without them no
+   survey the slave ever makes covers a whole channel, not even the one in
+   use, and no channel can be scored (under "Surveys"). A part that the
+   slave's own list does not hold is left out, and the plan says that a
+   survey will not cover it. Additions the list already holds as plain
+   numbers are dropped; if
    nothing is left the target plans to no commands and says so. The plan
    says that Nocturne adds and does not remove: once applied, these entries
    are taken out by hand or not at all.
@@ -3370,6 +3529,9 @@ wrong for both links.
   watches them (above).
 * **No move that lowers the sum of `Q` over the site's links**, whatever it
   does for the link moved.
+  ▲ I2a checks it, from the two figures every evaluation holds (`q - harm` of
+  the target against `q` of the present channel): only leaving a radar channel,
+  whose present figure is priced, can break it.
 * **Two links that each want the other's channel**: the link with the lower
   id keeps its channel.
 
@@ -3444,8 +3606,8 @@ installer's statement.
 | `radio.evaluations` | `{link_id, limit?: 30, cursor?}` → `{rows: [Evaluation], next_cursor?}` newest first |
 | `radio.surveys` | `{link_id?, device_id?, id?, limit?: 50, cursor?}` → `{rows: [Survey], next_cursor?}`; rows and networks only when `id` is given |
 | `radio.survey.request` | `{link_id, end: master\|slave, survey?}` → `{change_id, job_id}`: creates and plans a survey change. Nothing runs until a person approves it. |
-| `radio.retune.propose` | `{link_id, to?: Channel}` → `{change_id, job_id}`: creates and plans a retune (default: the latest evaluation's best, recomputed if older than a day). Nothing runs until a person approves it. |
-| `radio.prepare.propose` | `{link_id, add: [u32]}` → `{change_id, job_id}`: the slave's list |
+| `radio.retune.propose` | `{link_id, to?: Channel}` → `{change_id, job_id}`: creates and plans a retune (default: the latest evaluation's best, recomputed if older than a day). Nothing runs until a person approves it. Refused on a `slave_only` link, whose `best` is a recommendation to somebody else, with the words of `master_cannot_be_asked`. |
+| `radio.prepare.propose` | `{link_id, add: [u32]}` → `{change_id, job_id}`: the slave's list. `add` names the control frequencies of channels; the planner adds their other halves (`plan.rs`, step 5) |
 | `radio.drill.propose` | `{link_id, end}` → `{change_id, job_id}` |
 | `radio.guard.remove.propose` | `{device_id, name}` → `{change_id, job_id}`: plans the removal of a revert that was left behind. Nothing runs until a person approves it. |
 | `radio.site` | `{site}` → `{radios: [..], links: [{link_id, current, ranking: [Scored]}], sum_q_now, sum_q_best, co_located_known: bool}` |
@@ -3477,6 +3639,7 @@ Settings section `radio`:
   quiet_bin_dbm: -101, assumed_level_db: 10,                   // the bins' quiet level, and a busy level nobody measured
   min_gain: 0.10, min_ratio: 1.20, sufficient: 0.95, explained_within: 0.15,
   persistence: { days: 3, window_days: 5 }, survey_max_age_h: 72,
+  coverage_days: 3,                                             // days the channel in use was watched in busy hours (row 6)
   probation_h: 48, probation_worse_by: 0.05, probation_fade_db: 5, quarantine_days: 30,
   probation_loss_margin: 3,                                     // lossy samples over the median busy hour ("After a move")
   pair_after_reads: 3 }
@@ -4552,8 +4715,16 @@ link.
   `the_power_term_is_two_rows_of_the_devices_own_list` (N7);
   `what_a_link_achieves_is_a_mean_within_the_hour` (N6);
   `ties_among_undecoded_channels_do_not_all_go_to_the_lowest_frequency`;
-  `a_master_only_candidate_is_a_trial_and_not_a_non_target`. Property: the
-  ranking does not depend on the order candidates are given in.
+  `a_master_only_candidate_is_a_trial_and_not_a_non_target`;
+  `a_master_nocturne_cannot_ask_still_gets_its_best_channel_for_whoever_controls_it`;
+  `an_operators_radio_at_an_end_nobody_surveyed_still_counts`;
+  `a_direction_known_to_carry_nothing_needs_nothing_and_is_not_an_unknown_need`;
+  `an_evening_is_one_day_wherever_the_machine_is`;
+  `a_tie_is_with_the_best_and_not_with_the_next`;
+  `what_a_document_does_not_say_is_refused_or_not_known_and_never_none`.
+  Properties: neither the ranking nor any figure depends on the order in
+  which candidates, surveys, radios, links or samples are given, and no
+  figure that is not a number ever leaves the engine.
 
 **`nocturne-drivers`**:
 * *B1a*: `disruptive_sorts_between_change_and_dangerous` (and dangerous wins
@@ -4697,6 +4868,7 @@ RPC method through `App::rpc`).
   `a_master_that_moved_itself_is_not_retuned`;
   `a_retune_waits_until_the_slaves_list_holds_old_and_new_as_numbers`;
   `preparing_a_default_list_writes_the_present_frequency_beside_the_new_one`;
+  `preparing_a_slave_of_a_40_mhz_link_adds_both_halves_of_every_channel`;
   `an_addition_the_slaves_own_list_does_not_allow_is_refused`;
   `a_name_with_a_space_and_a_property_in_it_is_refused_not_sent`;
   `a_test_mode_is_a_refusal_not_a_finding`;
@@ -5007,7 +5179,12 @@ and `metrics.query`; paused clock):
   `a_failed_evaluation_is_the_latest`;
   `a_stale_evaluation_is_recomputed_before_it_is_proposed`;
   `an_evaluation_is_made_when_a_survey_is_stored`;
-  `a_link_on_a_radar_channel_whose_slave_does_not_cover_its_master_is_reported`.
+  `a_link_on_a_radar_channel_whose_slave_does_not_cover_its_master_is_reported`;
+  `a_links_own_two_radios_are_never_its_own_neighbours` (both ends at one
+  site, and a radio with two virtual interfaces, which counts once);
+  `a_slave_whose_master_cannot_be_asked_gets_a_recommendation_and_no_plan`;
+  `an_end_that_reports_no_noise_is_figured_from_its_modulation_and_says_so`;
+  `an_evaluation_of_an_earlier_version_is_shown_as_recorded_and_made_again`.
 * *I2b*: `probation_leaves_out_a_faded_hour`;
   `probation_ends_early_on_a_plainly_worse_first_evening`;
   `a_move_in_a_busy_hour_is_not_judged_by_its_own_outage`;
@@ -5097,10 +5274,26 @@ asserts that the refusal names the command and the words of
 `policy::DISRUPTIVE_REFUSAL`, that the old advice is absent, and that
 nothing is sent): `a_playbook_that_runs_a_survey_is_told_it_is_a_survey`
 (validation, not "use a `template` step");
+`a_command_that_reads_on_some_device_type_is_left_to_the_device_it_runs_on`;
 `the_runner_refuses_a_survey_with_the_survey_words`;
+`a_survey_for_a_switch_and_a_radio_is_called_one_whichever_comes_first`;
+`a_survey_in_a_commands_template_is_refused_with_the_survey_words`;
+`a_command_hidden_behind_a_key_press_is_not_sent`;
 `a_backup_whose_read_takes_the_radio_off_the_air_is_not_sent_to_the_read_only_list`;
+`a_survey_named_as_the_startup_read_costs_the_startup_and_not_the_backup`;
+`a_backup_is_told_to_widen_the_read_only_list_only_where_that_helps`;
 `the_assistants_device_tool_refuses_a_survey_with_the_survey_words` (not
-"go through `propose_change`").
+"go through `propose_change`");
+`each_device_of_a_call_is_refused_in_the_words_of_its_own_type`. In
+`nocturne-drivers`:
+`a_line_with_a_key_press_in_it_is_what_it_lets_run_and_never_a_read`;
+`a_second_blank_does_not_take_a_command_off_its_list`.
+
+**The terminal** (*K0*): "says that a survey takes the radio off the air, and
+tells it from a change and from a reload" (`ui/tests/terminal.spec.ts`,
+against the real server); "says of a broadcast line what the device it is
+worst for would make of it" and "is judged by every device a broadcast
+reaches, and by its own when it is not part of one".
 
 **`nocturne-assistant`**: the boundary test lists the methods that must be
 absent; `a_proposed_retune_waits_for_a_person`;
@@ -5234,15 +5427,15 @@ each delivery carries, so that its review can check them).
 | G2 | monitoring | the same | The three rules (and the count of built-in rules in `src/tests/rpc.rs`); the "held" and "no radio" states | G1 | |
 | H | lab | `crates/nocturne-lab/**`, `docs/dev/features/lab.md` | In-band management through `connect::in_band`, each command carried as traced traffic; the lab's clock for the core; registering the radio profile, and finding the radio model through `radio_catalog()`, since `catalog()` does not hold it; radio cables in their object form, several at one radio port; radio nodes as devices, each with its mast as its site (radio nodes only), polled as `cisco_ios` lab devices are; a twin that is never a lab radio for a device that is not a radio; the tests that pin the profile and the tables to the simulator | A2, B2b, C4, D2 | met: the lab's locks (0b530ad) are on main |
 | I1 | feature | `crates/nocturne-radio/**`, `docs/dev/features/radio.md` (new), `docs/ARCHITECTURE.md` | Links and pairing within one world (MACs compared as "The reads" says); the list, get, save, delete, refresh and history methods; `calls.rs` with its exact list and its two tests; the specification that points here | W0, A1, B1a | |
-| I2a | feature | the same | Evidence, the evaluation and its labels (the default busy hours and the even airtime split named as assumed), findings, the site view | I1, A2 | |
+| I2a | feature | the same | Evidence, stored with at most 2,000 rows and networks a survey and a note where more were heard; the link's own peer given to the engine (`peer`), or the end is not scored; an evaluation that failed stored as one that failed and never as none, which would count as a day that qualified (row 5); the sum of `Q` over the site's links; the evaluation and its labels (the default busy hours and the even airtime split named as assumed), findings, the site view | I1, A2 | |
 | I2b | feature | the same | The link's states; probation (its start, lossy samples against `probation_loss_margin`, a read a radio change held told from a failed one by that change's interval, neighbours, faded hours); misses; the propose methods; the move back planned, or the planner's refusal and what to do in its alert; the alerts the feature owns, and what is done without `alerts.raise`; the background task and `radio.status` | I2a; the contracts of F and G, against fakes | |
 | J | assistant | `crates/nocturne-assistant/src/tools/{radio.rs (new),boundary.rs,mod.rs,data.rs}`, `crates/nocturne-assistant/tests/{boundary.rs,tools.rs,radio.rs (new)}`, `crates/nocturne-assistant/tests/common/**`, `docs/dev/features/assistant.md` | The five tools, each answering through `tests/tools.rs`'s test of what a tool hands a model, with stand-ins for the radio methods they reach in `tests/common/stubs.rs`; the two kinds in `data.rs`'s list; every string a radio reports wrapped by the existing untrusted block of `shape.rs` (called, not edited); the boundary list, edited deliberately, with its test: the names its tools reach move from `NEVER` to `ALLOWED` | this contract; against fakes; it lands after W1a, because the suite offers a tool only when its feature is in the build | met: the assistant's tool work (cc20a9f) is on main |
-| K0 | interface: radio links | `ui/src/api/types/terminal.ts`, `ui/src/pages/terminal/{paste,snippets}.ts`, `ui/src/pages/terminal/{paste,pasteFunnel}.test.ts`, `ui/src/pages/terminal/PasteSheet.tsx` | The fourth command class: `disruptive` in `CommandClass` and in the terminal's maps over it (the two `RANK`s, `CLASS_LABEL`), with the classification's reason as the backend sends it (the words of `policy::DISRUPTIVE_REFUSAL`), so that the paste funnel ranks what the backend sends from B1a on; the tests' mocked dangerous reason ("`reload` is disruptive") and `paste.ts`'s comment that calls the dangerous count "disruptive" say "dangerous" instead, and a case ranks a disruptive line between a change and a dangerous one | B1a | B1a is on main; it lands before E1, the first shipped profile to list a disruptive command |
+| K0 | interface: radio links | `ui/src/api/types/terminal.ts`, `ui/src/pages/terminal/{paste,pasteFunnel,snippets,sessions}.ts` with their tests, `ui/src/pages/terminal/PasteSheet.{tsx,module.css}`, `ui/src/pages/terminal/PasteSheet.test.tsx` (new), `ui/src/pages/terminal/NOTES.md`, `ui/src/design/Dialog/Dialog.module.css`, `ui/tests/terminal.{spec,shots}.ts`, `docs/dev/features/terminal.md` | The fourth command class: `disruptive` in `CommandClass` and in the terminal's maps over it (the two `RANK`s, `CLASS_LABEL`), with the classification's reason as the backend sends it (the words of `policy::DISRUPTIVE_REFUSAL`), so that the paste funnel ranks what the backend sends from B1a on; the paste's count and its sentence name the class (`PasteRisk.disruptive`, `pasteSummary`); a disruptive line has the colour of a dangerous one, and so has the yes-button of the sheet and of the plain question other screens ask (`takesSomethingDown`); `CLASS_LABEL`, which showed "disruptive" for a dangerous line, shows "dangerous"; a paste while typing is broadcast is judged by every device it reaches (`PasteTarget.deviceIds`, `worstClasses`); a reason that quotes a whole script is shortened in the middle; the tests' mocked dangerous reason ("`reload` is disruptive") and `paste.ts`'s comment that calls the dangerous count "disruptive" say "dangerous" instead, and a case ranks a disruptive line between a change and a dangerous one | B1a | B1a is on main; it lands before E1, the first shipped profile to list a disruptive command |
 | K1a | interface: radio links | `ui/src/api/types/radio.ts` (new), `ui/src/api/types/{core,monitor}.ts`, `ui/src/pages/monitoring/radio/**` (new), `ui/src/pages/monitoring/{index.tsx,vocab.ts}`, `ui/src/pages/devices/{collected.tsx,device.ts}`, `ui/src/pages/settings/DeviceTypes.tsx`, `ui/tests/radio.spec.ts` (new) | The tab, the list, the link page with its charts (the radio series' words in `vocab.ts`) and the ladder | the contracts of I and G; a mocked backend first | the monitor-notify chain (76454b1, in CI) is on main; 131ea1b (the monitor's QoS additions with the interface's QoS types, the SNMP health fix) is |
 | K1b | interface: radio links | the same | The three kinds of candidate and every label; the two Data tables (the kinds in `core.ts`, and in the maps over `Kind` in `device.ts` and `DeviceTypes.tsx`, which are exhaustive); the end-to-end test | K1a; W1a, for the end-to-end test, which needs a server with the radio feature | |
 | K2 | interface: changes | `ui/src/pages/changes/radio/**` (new), `ui/src/pages/changes/{ChangePage,index,ApplyStepper}.tsx`, `ui/src/api/types/changes.ts` | The radio plan view (the walk, what was not seen, the last reach test, the confirmation text of a move home with the revert it goes ahead of); the not-run check, drawn by `ApplyStepper.tsx`, which today reads only `check.ok`; the ledger and the removal of a leftover | the contract of F | met: bdc880d (r9's interface change) is on main |
 | K3 | interface: lab | `ui/src/pages/lab/{CableDialog.tsx,Palette.tsx,Inspector.tsx,Editor.tsx,model.ts,cabling.ts}`, `ui/src/api/types/lab.ts` | The radio cable (an object, `{"radio": {"path_loss_db": 78.0}}`, where every other kind is a string; several at one radio port, a second one naming its interface) and node with its site, RF sources, the options (`NodeSpec.options`) and faults, "what this lab proves" on the lab's page (`Editor.tsx`) | C3 and H: the radio cable's shape and `NodeSpec.options` are C1's (`spec-netsim.md`), `LabSpec.rf`'s sources and the other options C2's and C3's, taken from their reports | |
-| L1 | the disruptive words elsewhere | `crates/nocturne-automation/src/{runner,playbooks}.rs`, `crates/nocturne-automation/tests/{runner,playbooks}.rs`, `crates/nocturne-config/src/backup.rs`, `crates/nocturne-config/tests/backups.rs`, `crates/nocturne-assistant/src/tools/devices.rs`, `crates/nocturne-assistant/tests/disruptive.rs` (new) | Where a read is refused outside the radio crates and the core, a disruptive command is refused with its classification's reason and none of the usual advice: the runner's read check (not "go through a change"), a playbook's validation (not "use a `template` step", which the planner refuses from F1a on), the assistant's device tool (not "go through `propose_change`"), the configuration backup's read (not "add the command to `policy.read_only`", which cannot help, since the disruptive list is tested first). Each refuses what it refuses today; only the words change. Its tests under "Tests" | B1a | B1a is on main |
+| L1 | the disruptive words elsewhere | `crates/nocturne-automation/src/{runner,playbooks,templates}.rs`, `crates/nocturne-automation/tests/{runner,playbooks,templates}.rs`, `crates/nocturne-config/src/backup.rs`, `crates/nocturne-config/tests/backups.rs`, `crates/nocturne-assistant/src/tools/devices.rs`, `crates/nocturne-assistant/tests/disruptive.rs` (new), `crates/nocturne-drivers/src/policy.rs` (a key press, a second blank), `docs/profiles.md`, `docs/dev/features/{automation,config,assistant}.md` | Where a read is refused outside the radio crates and the core, a disruptive command is refused with its classification's reason and none of the usual advice: the runner's read check (not "go through a change"), a playbook's validation (not "use a `template` step", which the planner refuses from F1a on), the assistant's device tool (not "go through `propose_change`"), the configuration backup's read (not "add the command to `policy.read_only`", which cannot help, since the disruptive list is tested first; nor can it for a command on the dangerous list, which is refused in the same form). Each refuses what it refuses today; only the words change. Its tests under "Tests" | B1a | B1a is on main |
 | W1a | orchestrator | `crates/nocturne-suite/**`, `docs/STATUS.md`, `README.md`, `.github/**` | Register the two crates, with every method of the radio feature added in the same commit to `NEVER` in `crates/nocturne-assistant/src/tools/boundary.rs`, with its reason; the suite's method test and its boundary test over the schedules' public allow-list (no file of `nocturne-automation` is edited) | F7, G2, H, I2b | |
 | W1b | orchestrator | the same | The end-to-end run on the lab, with the slave that never follows made by a target late in a long list; the CI step that no shipped binary carries the testing hook; the status entry that says what rests on documentation | everything else | |
 
@@ -5493,6 +5686,26 @@ through a jump host and for serial, local and simulated sessions;
 ### 4 December: what the first five builds taught
 
 W0, C1, D1, B1a and A1 were built and reviewed, and their builders and reviewers wrote down where this file was silent, terse or wrong; this revision (round 7) wrote each point into its section (the lab radio as C1 built it, D1's address form, B1a's row refusals and refusal words, A1's surveys, spans and timers), applied the orchestrator's decisions R5-3 (step 5 judges what the rows show and keeps no record of a failed step) and A1-11 (a follow figure whose list length is known on one side only is flagged, which changes A1's `timers.rs` in A2), gave the disruptive refusals that no row owned to F1a, D2 and a new row, L1, put K0 before E1, and dropped `outage_expected_s`, which had no formula.
+
+### 25 December: what the build of the score taught
+
+A2 was built and reviewed. Where the two of them found this file silent or
+wrong, this revision (round 8) says what was decided; each point is in its
+section.
+
+| Found | Decided |
+|---|---|
+| A blind end whose stack reports neither an SNR nor a noise floor left nothing to score, which on such stacks is every master-only link. | Its quiet SNR is what the 90th percentile of the modulation received there needs, named under `assumed`: "Two ends". I2a computes it. |
+| The operator's own radios were counted only at a surveyed end, so a slave could be recommended a channel beside a radio of the operator's own on the same mast. | They count at a blind end too, by what they add beyond the present channel, and at an unsurveyed end of another link: "Two ends", `harm`. |
+| One stored figure in fourteen came back as another number. | `float_roundtrip` in the workspace: "The same answer on every machine". |
+| A radar channel on a link with a blind end shows a required gain of 0.40, where the text said 0.20. | Both doublings hold; the text says so: "When to move". |
+| Row 6 had no setting. | `coverage_days`, 3. |
+| A slave whose master cannot be asked had no answer at all. | It gets a recommendation for whoever controls the master, marked `master_unseen`, never offered as a change: "Three kinds of candidate". |
+| "The weakest state among the bins" classed a half-heard channel as "nothing decoded", against N1. | `heard` wherever a network was decoded on a bin that counts. |
+| A slave's list of control frequencies covers half of every 40 MHz channel, so preparing it as written led to a survey that could score nothing. | Preparing adds the other halves: "Surveys", `plan.rs` step 5. F1b plans it. |
+| N3 asked for a network at -75.5 dBm; surveys hold whole dBm. | The half decibel is the signal's. |
+| The link's own peer, listed among the radios of its site, took a clean link from 1.000 to 0.000. | `own` never holds the link's own two radios, and one entry for each radio: "Inputs". I2a. |
+| A document without a field was read as if the field said "none". | No stored type has a default: "The same answer on every machine". |
 
 ### By piece
 

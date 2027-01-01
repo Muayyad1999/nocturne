@@ -1,13 +1,13 @@
 //! Saved pictures and where the nodes sit in them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use nocturne_app::App;
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::{new_id, now_ms};
+use nocturne_app::{App, inventory};
 
 use crate::layout;
-use crate::model::{DEFAULT_VIEW, Graph, Position, View};
+use crate::model::{DEFAULT_VIEW, Graph, Position, SETTINGS_SECTION, Settings, View};
 
 const VIEWS: &str = "topology.views";
 const POSITIONS: &str = "topology.positions";
@@ -79,44 +79,114 @@ pub fn save_positions(
     Ok(stored)
 }
 
-/// Forget the positions of one view.
-pub fn clear_positions(app: &App, view: &str) -> AppResult<()> {
-    app.store().delete(POSITIONS, view)?;
-    Ok(())
+/// What has a place in a view and is in a network the drawing has nothing of.
+///
+/// Somebody can narrow a view to one lab, where the real network is not seen.
+/// It still has its places, and comes back to them.
+#[derive(Default)]
+pub struct Unseen {
+    /// All of it.
+    pub places: BTreeMap<String, Position>,
+    /// What there is to keep clear of: not the places of devices and labs that
+    /// were deleted, which are kept until the whole view is arranged again.
+    /// Empty when the view has no place for a device of another network.
+    pub standing: BTreeMap<String, Position>,
+}
+
+/// See [`Unseen`]. Only for a drawing of labs alone: whoever arranges the real
+/// network arranges the view, and the labs go beside it.
+pub fn unseen(app: &App, graph: &Graph, stored: &BTreeMap<String, Position>) -> AppResult<Unseen> {
+    let drawn: Option<BTreeSet<&str>> = graph
+        .nodes
+        .iter()
+        .map(|node| node.network.as_ref().map(|lab| lab.lab_id.as_str()))
+        .collect();
+    let mut unseen = Unseen::default();
+    let Some(drawn) = drawn.filter(|drawn| !drawn.is_empty() && !stored.is_empty()) else {
+        return Ok(unseen);
+    };
+    let networks: BTreeMap<String, Option<String>> =
+        inventory::list(app, &inventory::DeviceFilter::default())?
+            .into_iter()
+            .map(|row| (row.device.id.clone(), row.device.network()))
+            .collect();
+    let mut devices = false;
+    let labs: BTreeSet<&str> = networks.values().flatten().map(String::as_str).collect();
+    for (id, at) in stored {
+        // What is no device has its lab in the id; see `Collected::own_id`.
+        let (lab, stands) = match networks.get(id) {
+            Some(network) => (network.as_deref(), true),
+            None => {
+                let lab = id.rsplit_once('@').map(|(_, lab)| lab);
+                let seen = ["u:", "h:", "m:"].iter().any(|kind| id.starts_with(kind));
+                (lab, seen && lab.is_none_or(|lab| labs.contains(lab)))
+            }
+        };
+        if lab.is_some_and(|lab| drawn.contains(lab)) {
+            continue;
+        }
+        unseen.places.insert(id.clone(), *at);
+        if stands {
+            devices |= networks.contains_key(id);
+            unseen.standing.insert(id.clone(), *at);
+        }
+    }
+    if !devices {
+        unseen.standing.clear();
+    }
+    Ok(unseen)
+}
+
+/// Store the places an arrangement gave, in place of all the view had.
+pub fn replace_positions(
+    app: &App,
+    view: &str,
+    positions: &BTreeMap<String, Position>,
+) -> AppResult<()> {
+    app.store().put(POSITIONS, view, positions)
 }
 
 /// Put every node somewhere sensible: stored positions where there are any,
 /// a full automatic layout where there are none, and new nodes next to their
 /// neighbours without moving anything that is already placed.
 pub fn apply_positions(app: &App, view: &str, graph: &mut Graph) -> AppResult<()> {
-    let stored = positions(app, view)?;
-    if stored.is_empty() {
-        let config: crate::model::Settings =
-            nocturne_app::settings::get(app, crate::model::SETTINGS_SECTION)?;
-        let placed = layout::run(graph, config.default_algorithm, &BTreeMap::new(), None);
-        apply(graph, &placed);
-        return Ok(());
+    let mut stored = positions(app, view)?;
+    let unseen = unseen(app, graph, &stored)?;
+    if unseen.standing.is_empty() {
+        // On a narrowed drawing the real `u:ap-lobby` is not seen, and its
+        // place would be taken for the lab's.
+        keep_former_places(graph, &mut stored);
     }
-    apply(graph, &stored);
-    let missing: Vec<String> = graph
-        .nodes
-        .iter()
-        .filter(|node| !stored.contains_key(&node.id))
-        .map(|node| node.id.clone())
-        .collect();
-    if !missing.is_empty() {
-        let placed = layout::place_near_neighbours(graph, &missing);
-        apply(graph, &placed);
+    let config: Settings = nocturne_app::settings::get(app, SETTINGS_SECTION)?;
+    let placed = layout::complete(graph, &stored, &unseen.standing, config.default_algorithm);
+    for node in &mut graph.nodes {
+        if let Some(position) = placed.get(&node.id) {
+            node.x = position.x;
+            node.y = position.y;
+            node.pinned = position.pinned;
+        }
     }
     Ok(())
 }
 
-fn apply(graph: &mut Graph, positions: &BTreeMap<String, Position>) {
-    for node in &mut graph.nodes {
-        if let Some(position) = positions.get(&node.id) {
-            node.x = position.x;
-            node.y = position.y;
-            node.pinned = position.pinned;
+/// Find the places stored before a lab's neighbours and hosts had ids of their
+/// own, when the access point of a lab was `u:ap-lobby` like a real one. Such
+/// a place is the lab's only where no other node can have been meant by it.
+fn keep_former_places(graph: &Graph, stored: &mut BTreeMap<String, Position>) {
+    let mut former: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for node in &graph.nodes {
+        let id = match &node.network {
+            Some(lab) => node.id.strip_suffix(&format!("@{}", lab.lab_id)),
+            None => None,
+        };
+        former
+            .entry(id.unwrap_or(&node.id).to_string())
+            .or_default()
+            .push(&node.id);
+    }
+    for (id, nodes) in former {
+        if let ([only], Some(place)) = (nodes.as_slice(), stored.get(&id).copied()) {
+            stored.entry((*only).to_string()).or_insert(place);
         }
     }
 }

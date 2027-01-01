@@ -9,6 +9,7 @@ use std::net::Ipv4Addr;
 use crate::api::{HostConfig, LinkId, NodeId, NodeKind, NodeOptions, SimTime};
 use crate::catalog::{Model, Role};
 use crate::device::config::{DeviceConfig, L3Addr, SwMode, Vlan};
+use crate::device::radio::RadioRole;
 use crate::ifname::{IfId, IfKind};
 use crate::sim::arp::ArpCache;
 use crate::sim::dhcp::{DhcpClient, DhcpServer};
@@ -17,7 +18,7 @@ use crate::sim::nat::Nat;
 use crate::sim::neighbors::Neighbors;
 use crate::sim::ospf::Ospf;
 use crate::sim::procs::Procs;
-use crate::sim::radio::RadioRun;
+use crate::sim::radio::{RadarBar, RadioRun};
 use crate::sim::rib::Rib;
 use crate::sim::rip::Rip;
 use crate::sim::stp::Stp;
@@ -194,6 +195,8 @@ pub(crate) struct Node {
     pub(crate) cpu_fault: u8,
     /// What each radio is doing (the lab radio), by radio port.
     pub(crate) radio_run: BTreeMap<IfId, RadioRun>,
+    /// Spectrum its radios keep off because of radar; a restart keeps it.
+    pub(crate) radar_bars: Vec<RadarBar>,
     /// How the simulated node behaves where the real platform is not known.
     pub(crate) options: NodeOptions,
     /// The startup configuration is being applied: what it sets is already stored.
@@ -255,6 +258,7 @@ impl Node {
             rsa_bits: None,
             cpu_fault: 0,
             radio_run: BTreeMap::new(),
+            radar_bars: Vec::new(),
             options: NodeOptions::default(),
             booting: false,
             reload_at: None,
@@ -314,6 +318,17 @@ impl Node {
                 .get(&id.parent())
                 .map_or(self.base_mac, |state| state.mac),
         }
+    }
+
+    /// Is this radio on: powered, given a role, and not shut down?
+    pub(crate) fn radio_enabled(&self, port: IfId) -> bool {
+        self.powered
+            && self
+                .cfg
+                .radios
+                .get(&port)
+                .is_some_and(|settings| settings.role != RadioRole::Off)
+            && self.cfg.iface(port).is_some_and(|cfg| !cfg.shutdown)
     }
 
     pub(crate) fn is_up(&self, id: IfId) -> bool {
