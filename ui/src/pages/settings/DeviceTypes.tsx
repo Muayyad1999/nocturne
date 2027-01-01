@@ -15,6 +15,7 @@ import { useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   Kind,
   Maturity,
+  Profile,
   ProfileDeleted,
   ProfileDetail,
   ProfileList,
@@ -29,7 +30,7 @@ import { CodeBlock } from '@/design/CodeBlock';
 import { confirm } from '@/design/Dialog';
 import { EmptyState } from '@/design/EmptyState';
 import { ErrorState } from '@/design/ErrorState';
-import { KeyValue } from '@/design/KeyValue';
+import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
 import { SearchInput } from '@/design/SearchInput';
 import { Skeleton } from '@/design/Skeleton';
 import { StatusDot } from '@/design/StatusDot';
@@ -126,7 +127,7 @@ export function DeviceTypes() {
     const profiles = list.data?.profiles ?? [];
     if (text === '') return profiles;
     return profiles.filter((profile) =>
-      `${profile.id} ${profile.name} ${profile.vendor} ${profile.os} ${profile.description}`
+      `${profile.id} ${profile.name} ${profile.vendor} ${profile.os} ${profile.kind ?? ''} ${profile.description}`
         .toLowerCase()
         .includes(text),
     );
@@ -186,7 +187,9 @@ export function DeviceTypes() {
       header: 'Can read',
       sortValue: (profile) => readable(profile).length,
       cell: (profile) =>
-        readable(profile).length === 0 ? (
+        profile.kind ? (
+          <span className={styles.muted}>{profile.kind}: no command line</span>
+        ) : readable(profile).length === 0 ? (
           <span className={styles.muted}>nothing yet</span>
         ) : (
           <Tooltip content={readable(profile).map((kind) => KIND_SHORT[kind]).join(', ')}>
@@ -202,7 +205,11 @@ export function DeviceTypes() {
       width: 118,
       sortValue: (profile) => Number(profile.can_configure),
       cell: (profile) =>
-        profile.can_configure ? 'Yes' : <span className={styles.muted}>Read only</span>,
+        profile.can_configure ? (
+          'Yes'
+        ) : (
+          <span className={styles.muted}>{profile.kind ? '—' : 'Read only'}</span>
+        ),
     },
     {
       id: 'devices',
@@ -322,6 +329,38 @@ export function DeviceTypes() {
 /** `kv`, or the single key of `{ntc: …}` / `{regex: …}` / `{json: …}`. */
 function parserName(parser: string | Record<string, string>): string {
   return typeof parser === 'string' ? parser : (Object.keys(parser)[0] ?? '');
+}
+
+/** What a type that is driven by commands says about them. */
+function commandLineItems(resolved: Profile): KeyValueItem[] {
+  return [
+    { label: 'Prompt', value: resolved.cli.prompt || null, mono: true },
+    {
+      label: 'Reads',
+      value:
+        Object.keys(resolved.collect ?? {}).length === 0 ? null : (
+          <span className={styles.kinds}>
+            {(Object.keys(resolved.collect ?? {}) as Kind[]).map((kind) => (
+              <Badge key={kind} variant="outline">
+                {KIND_SHORT[kind] ?? kind}
+              </Badge>
+            ))}
+          </span>
+        ),
+    },
+    {
+      label: 'Configuration',
+      value: resolved.config.running
+        ? `${resolved.config.syntax} · reads with “${resolved.config.running}”`
+        : null,
+    },
+    {
+      label: 'Dead-man switch',
+      value: resolved.config.guard
+        ? `${resolved.config.guard.name} — ${resolved.config.guard.effect}`
+        : null,
+    },
+  ];
 }
 
 /** How long the YAML must be still before it is validated. */
@@ -518,55 +557,32 @@ function ProfileEditor({
                   { label: 'Operating system', value: resolved.os || null },
                   { label: 'Extends', value: resolved.extends ?? null, mono: true },
                   { label: 'Checked', value: MATURITY[resolved.maturity].label },
-                  {
-                    label: 'Prompt',
-                    value: resolved.cli.prompt || null,
-                    mono: true,
-                  },
-                  {
-                    label: 'Reads',
-                    value:
-                      Object.keys(resolved.collect ?? {}).length === 0 ? null : (
-                        <span className={styles.kinds}>
-                          {(Object.keys(resolved.collect ?? {}) as Kind[]).map((kind) => (
-                            <Badge key={kind} variant="outline">
-                              {KIND_SHORT[kind] ?? kind}
-                            </Badge>
-                          ))}
-                        </span>
-                      ),
-                  },
-                  {
-                    label: 'Configuration',
-                    value: resolved.config.running
-                      ? `${resolved.config.syntax} · reads with “${resolved.config.running}”`
-                      : null,
-                  },
-                  {
-                    label: 'Dead-man switch',
-                    value: resolved.config.guard
-                      ? `${resolved.config.guard.name} — ${resolved.config.guard.effect}`
-                      : null,
-                  },
+                  // A camera has no prompt, no configuration mode and no
+                  // command: the defaults of a switch would be untrue of it.
+                  ...(resolved.kind
+                    ? [{ label: 'Kind', value: `${resolved.kind}: no command line` }]
+                    : commandLineItems(resolved)),
                 ]}
                 layout="stacked"
               />
-              <CodeBlock
-                title="Commands it will run"
-                maxHeight={240}
-                code={
-                  Object.entries(resolved.collect ?? {})
-                    .flatMap(([kind, steps]) =>
-                      // Several steps may share a command and differ only in
-                      // how its output is parsed, so the parser is named too.
-                      (steps ?? []).map(
-                        (step) =>
-                          `${kind.padEnd(12)} ${step.command.padEnd(34)} ${parserName(step.parser)}`,
-                      ),
-                    )
-                    .join('\n') || 'This device type runs no collection commands.'
-                }
-              />
+              {!resolved.kind && (
+                <CodeBlock
+                  title="Commands it will run"
+                  maxHeight={240}
+                  code={
+                    Object.entries(resolved.collect ?? {})
+                      .flatMap(([kind, steps]) =>
+                        // Several steps may share a command and differ only in
+                        // how its output is parsed, so the parser is named too.
+                        (steps ?? []).map(
+                          (step) =>
+                            `${kind.padEnd(12)} ${step.command.padEnd(34)} ${parserName(step.parser)}`,
+                        ),
+                      )
+                      .join('\n') || 'This device type runs no collection commands.'
+                  }
+                />
+              )}
             </>
           ) : (
             <EmptyState

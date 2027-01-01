@@ -1081,7 +1081,12 @@ export interface ProfileSummary {
   collects: Kind[];
   can_configure: boolean;
   syntax: Syntax;
+  /** Only on a camera's or a recorder's type: it has no command line. */
+  kind?: CameraKind;
 }
+
+/** What a type without a command line is for. */
+export type CameraKind = 'camera' | 'recorder' | 'encoder' | 'intercom';
 
 /** A row of `profiles.list`. */
 export interface ProfileRow extends ProfileSummary {
@@ -1343,6 +1348,11 @@ export interface Profile {
     /** Prints the device's own SSH host key. */
     host_key?: string;
   };
+  /**
+   * Only on a camera's or a recorder's type. `cli`, `config` and `policy` are
+   * then nobody's: they hold what a type has that says nothing of its own.
+   */
+  kind?: CameraKind;
 }
 
 export interface ProfileDetail {

@@ -1,0 +1,121 @@
+source: LAPI for cameras and recorders, RecordScheduleInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/1/Storage/Schedule/Record",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Enabled": 1,
+   "IsRedundantStorage": 0,
+   "RecordRule": {
+    "PreRecordTime": 5,
+    "PostRecordTime": 10
+   },
+   "WeekPlan": {
+    "Num": 8,
+    "Days": [
+     {
+      "ID": 1,
+      "Num": 2,
+      "TimeSectionInfos": [
+       {
+        "Begin": "00:00:00",
+        "End": "07:30:00",
+        "ArmingType": 1
+       },
+       {
+        "Begin": "07:30:00",
+        "End": "24:00:00",
+        "ArmingType": 0
+       }
+      ]
+     },
+     {
+      "ID": 2,
+      "Num": 1,
+      "TimeSectionInfos": [
+       {
+        "Begin": "00:00:00",
+        "End": "24:00:00",
+        "ArmingType": 0
+       }
+      ]
+     },
+     {
+      "ID": 3,
+      "Num": 1,
+      "TimeSectionInfos": [
+       {
+        "Begin": "00:00:00",
+        "End": "24:00:00",
+        "ArmingType": 0
+       }
+      ]
+     },
+     {
+      "ID": 4,
+      "Num": 1,
+      "TimeSectionInfos": [
+       {
+        "Begin": "00:00:00",
+        "End": "24:00:00",
+        "ArmingType": 0
+       }
+      ]
+     },
+     {
+      "ID": 5,
+      "Num": 1,
+      "TimeSectionInfos": [
+       {
+        "Begin": "00:00:00",
+        "End": "24:00:00",
+        "ArmingType": 0
+       }
+      ]
+     },
+     {
+      "ID": 6,
+      "Num": 1,
+      "TimeSectionInfos": [
+       {
+        "Begin": "00:00:00",
+        "End": "24:00:00",
+        "ArmingType": 0
+       }
+      ]
+     },
+     {
+      "ID": 7,
+      "Num": 1,
+      "TimeSectionInfos": [
+       {
+        "Begin": "00:00:00",
+        "End": "24:00:00",
+        "ArmingType": 0
+       }
+      ]
+     },
+     {
+      "ID": 8,
+      "Num": 1,
+      "TimeSectionInfos": [
+       {
+        "Begin": "00:00:00",
+        "End": "24:00:00",
+        "ArmingType": 0
+       }
+      ]
+     }
+    ]
+   }
+  }
+ }
+}

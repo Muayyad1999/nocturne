@@ -1,0 +1,18 @@
+source: Intelligent Security API (General Application), XML_UserList and XML_User
+mark: doc
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<UserList version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+ <User>
+  <id>1</id>
+  <userName>admin</userName>
+  <userLevel>Administrator</userLevel>
+ </User>
+ <User>
+  <id>2</id>
+  <userName>guard</userName>
+  <userLevel>Operator</userLevel>
+ </User>
+</UserList>
