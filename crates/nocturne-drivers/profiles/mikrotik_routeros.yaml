@@ -124,22 +124,15 @@ cli:
     longest_line: 4096
   # [admin@MikroTik] >            [admin@Core Router 1] /ip address>
   # [admin@MikroTik] <SAFE> >     [user@rb3011] /interface bridge port>
-  # The identity is up to 64 characters of any kind, brackets, `>`, quotation
-  # marks and blanks at its ends included: 7.16.2 took `reboot? [y/N] no`,
-  # `a] > b` and `[admin@b] >` and showed each as it stands (CHR, 1 January
-  # 2027). So it ends at the last `]` that the rest of a prompt can follow,
-  # and a line is this device's prompt only with the name the device showed at
-  # login: others can be told from it in `/log print`, or in a note.
-  # A user name may hold an `@` (MikroTik's manual, "User") and so may the
-  # identity: [noc@corp@core-rtr] >. Who signed in is known, and the identity
-  # is what follows; where it is not, the user is everything up to the last
-  # `@` that has no space before it. Lines without `[…@…] …>` are no prompt
-  # either way.
+  # The identity may hold spaces and most punctuation, and a user name may hold
+  # an `@` (MikroTik's manual, "User"): [noc@corp@core-rtr] >. So the user is
+  # everything up to the last `@` that has no space before it, and the identity
+  # is what follows. Lines without `[…@…] …>` are no prompt either way.
   # Every byte of a name that is not ASCII is shown as `\D9`: an identity of
   # 32 Arabic letters, which are its 64 bytes, makes a prompt of 192 characters
   # (seen on 6.49.17). Signed in to without the options, that router shows
   # only the end of such a prompt behind a `<`: <\D9\85\D9\85] >.
-  prompt: '^(?:\[(?P<user>[^\[\]\s]{1,64})@|<)(?P<host>(?:\\[0-9A-F]{2}|.){1,64})\](?:\s*<SAFE>)?(?:\s*/[\w\-/ ]{0,120})?\s*>\s?$'
+  prompt: '^(?:\[[^\[\]\s]{1,64}@|<)(?P<host>(?:\\[0-9A-F]{2}|[^\[\]]){1,64})\](?:\s*<SAFE>)?(?:\s*/[\w\-/ ]{0,120})?\s*>\s?$'
   login:
     username_prompt: '(?i)^\s*login:\s*$'
     password_prompt: '(?i)^\s*password:\s*$'

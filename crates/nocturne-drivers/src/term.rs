@@ -18,15 +18,7 @@ pub struct Screen {
     params: String,
     /// The first bytes of a letter whose others have not arrived.
     unfinished: Vec<u8>,
-    /// What came since the last letter that was no letter itself.
-    moves: String,
-    /// The `moves` before the letter that stands first on the line.
-    lead: String,
 }
-
-/// More than any console sends before it begins to write; what is beyond it
-/// (padding, a flood of bells) tells nothing.
-const LONGEST_LEAD: usize = 64;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -78,19 +70,10 @@ impl Screen {
         self.line.iter().collect::<String>().trim_end().to_string()
     }
 
-    /// The control characters and sequences that came directly before what
-    /// stands at the beginning of the current line. A console draws its
-    /// prompt the same way every time, and not the way it prints output.
-    pub fn lead(&self) -> &str {
-        &self.lead
-    }
-
     /// Discard the line being drawn (after answering a pager, for example).
     pub fn clear_current_line(&mut self) {
         self.line.clear();
         self.column = 0;
-        self.moves.clear();
-        self.lead.clear();
     }
 
     /// Finish: completed lines plus whatever is on the current line.
@@ -104,12 +87,6 @@ impl Screen {
     }
 
     fn feed_char(&mut self, ch: char) {
-        if (self.state != State::Text || ch.is_control())
-            && ch != '\n'
-            && self.moves.len() < LONGEST_LEAD
-        {
-            self.moves.push(ch);
-        }
         match self.state {
             State::Text => self.text(ch),
             State::Escape => self.escape(ch),
@@ -143,11 +120,6 @@ impl Screen {
     }
 
     fn put(&mut self, ch: char) {
-        if self.column == 0 {
-            self.lead = std::mem::take(&mut self.moves);
-        } else {
-            self.moves.clear();
-        }
         if self.column < self.line.len() {
             self.line[self.column] = ch;
         } else {
@@ -162,7 +134,8 @@ impl Screen {
     fn commit_line(&mut self) {
         let text: String = self.line.iter().collect();
         self.done.push(text.trim_end().to_string());
-        self.clear_current_line();
+        self.line.clear();
+        self.column = 0;
     }
 
     fn escape(&mut self, ch: char) {
@@ -299,25 +272,6 @@ mod tests {
         screen.feed(b"\r\n\x1b[");
         screen.feed(b"1mbold\x1b[0m\r\n");
         assert_eq!(screen.take_lines(), vec!["SW1#", "bold"]);
-    }
-
-    #[test]
-    fn what_came_before_a_line_tells_how_it_was_drawn() {
-        let mut screen = Screen::new();
-        // RouterOS 7.16.2 (CHR), 1 January 2027: output, then its prompt.
-        screen.feed(b"/x print\r\n\rname: R1");
-        assert_eq!(screen.lead(), "\r");
-        screen.feed(b"\r\n\r\r\r\x1b[99");
-        screen.feed(b"99B[admin@R1] > ");
-        assert_eq!(screen.lead(), "\r\r\r\x1b[9999B");
-        // Drawn again in front of what is being typed (6.49.17).
-        screen.feed(b"/\x1b[Ks\r[admin@R1] > /s\x1b[K");
-        assert_eq!(screen.lead(), "\r");
-        screen.feed(b"\r\nplain");
-        assert_eq!(screen.lead(), "");
-        // Not more of it than a console can mean.
-        screen.feed(&[b"\n".to_vec(), vec![7; 500], b"x".to_vec()].concat());
-        assert_eq!(screen.lead().len(), LONGEST_LEAD);
     }
 
     #[test]
