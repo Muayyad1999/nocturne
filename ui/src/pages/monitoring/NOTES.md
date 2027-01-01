@@ -17,6 +17,7 @@ Device.tsx           one device: cause, health, sources, charts, ports
 Interfaces.tsx       the network-wide interface table (also one device's)
 InterfaceDrawer.tsx  one port: facts and three charts
 Charts.tsx           the metric explorer
+radio/               the Radio links tab: see radio/NOTES.md
 Rules.tsx            alert rules + maintenance windows + channels
 RuleDrawer.tsx       the rule editor, with "test against what is stored"
 MaintenanceDrawer.tsx  one window
