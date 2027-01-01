@@ -645,10 +645,26 @@ impl Work<'_> {
                 if matches!(compared(&menu, "name", have[*h], want[*w]), Compared::Other)
                     && let Untold::Is(new) = want[*w].is(&menu, "name")
                 {
-                    steps.push((self.state.entries[places[*h]].id, new));
+                    steps.push((self.state.entries[places[*h]].id, new, true));
                 }
             }
-            for (id, new) in steps {
+            // One that goes and one that comes may hold what only one can have:
+            // the same VLAN on the same port. That is the same thing with
+            // another name, and what names it follows.
+            if self.mode == Mode::Exact && menu.key == ["name"] {
+                let mut free = matching.gone.clone();
+                for w in &matching.new {
+                    let Some(at) = free.iter().position(|h| {
+                        have[*h].handle.is_none() && rivals(&menu, have[*h], want[*w])
+                    }) else {
+                        continue;
+                    };
+                    if let Untold::Is(new) = want[*w].is(&menu, "name") {
+                        steps.push((self.state.entries[places[free.remove(at)]].id, new, false));
+                    }
+                }
+            }
+            for (id, new, must) in steps {
                 let taken = self.state.entries.iter().any(|entry| {
                     entry.id != id
                         && entry.item().is_some_and(|item| {
@@ -658,6 +674,9 @@ impl Work<'_> {
                                 && item.is(&other, "name") == Untold::Is(new.clone())
                         })
                 });
+                if taken && !must {
+                    continue;
+                }
                 if taken {
                     let what = self
                         .by_id(id)
@@ -1204,7 +1223,7 @@ impl Work<'_> {
             if let Some(at) = removing.iter().position(
                 |going| matches!(going.step, Step::Remove { id } if blocked.contains(&Some(id))),
             ) {
-                let next = removing.remove(at);
+                let next = removing.remove(self.first_to_go(&removing, at));
                 self.send(&next.menu, next.step, None);
                 continue;
             }
@@ -1242,32 +1261,42 @@ impl Work<'_> {
             self.send(&next.menu, next.step, next.becomes);
         }
         while !removing.is_empty() {
-            // What names something goes before the thing it names.
-            let named = |at: usize| {
-                let Step::Remove { id } = removing[at].step else {
-                    return false;
-                };
-                let (Some(item), Some(kind)) = (self.by_id(id), &removing[at].menu.kind) else {
-                    return false;
-                };
-                let Untold::Is(Value::Is(name)) = item.is(&removing[at].menu, "name") else {
-                    return false;
-                };
-                removing.iter().enumerate().any(|(other, going)| {
-                    let Step::Remove { id } = going.step else {
-                        return false;
-                    };
-                    other != at
-                        && self.by_id(id).is_some_and(|item| {
-                            item.properties.iter().any(|(property, value)| {
-                                names_a(property, kind) && mentions(value, &name)
-                            })
-                        })
-                })
-            };
-            let at = (0..removing.len()).find(|at| !named(*at)).unwrap_or(0);
+            let at = self.first_to_go(&removing, 0);
             let next = removing.remove(at);
             self.send(&next.menu, next.step, None);
+        }
+    }
+
+    /// What names something goes before the thing it names: where to begin, to
+    /// get rid of one of these.
+    fn first_to_go(&self, removing: &[Doing], mut at: usize) -> usize {
+        let item = |at: usize| match removing[at].step {
+            Step::Remove { id } => self.by_id(id),
+            _ => None,
+        };
+        let mut seen = BTreeSet::from([at]);
+        loop {
+            let (Some(thing), Some(kind)) = (item(at), &removing[at].menu.kind) else {
+                return at;
+            };
+            let Untold::Is(Value::Is(name)) = thing.is(&removing[at].menu, "name") else {
+                return at;
+            };
+            let other = (0..removing.len()).find(|other| {
+                !seen.contains(other)
+                    && item(*other).is_some_and(|item| {
+                        item.properties.iter().any(|(property, value)| {
+                            names_a(property, kind) && mentions(value, &name)
+                        })
+                    })
+            });
+            match other {
+                Some(other) => {
+                    seen.insert(other);
+                    at = other;
+                }
+                None => return at,
+            }
         }
     }
 
@@ -1290,18 +1319,8 @@ impl Work<'_> {
             let (Some(other), true) = (entry.item(), Some(entry.id) != own) else {
                 continue;
             };
-            if entry.menu == menu.menu {
-                for together in &menu.unique {
-                    let both = together.iter().all(|name| {
-                        matches!(
-                            (item.form(menu, name), other.form(menu, name)),
-                            (Some(Value::Is(a)), Some(Value::Is(b))) if a == b
-                        )
-                    });
-                    if both {
-                        return Some(entry.id);
-                    }
-                }
+            if entry.menu == menu.menu && rivals(menu, &item, other) {
+                return Some(entry.id);
             }
             // One name for all interfaces, whatever they are.
             if own.is_none() && menu.kind.as_deref() == Some("interface") {
@@ -1560,6 +1579,18 @@ fn counted(menu: &Menu, handle: &Handle) -> Handle {
         },
         other => other.clone(),
     }
+}
+
+/// Whether the router takes only one of these two.
+fn rivals(menu: &Menu, one: &Item, other: &Item) -> bool {
+    menu.unique.iter().any(|together| {
+        together.iter().all(|name| {
+            matches!(
+                (one.form(menu, name), other.form(menu, name)),
+                (Some(Value::Is(a)), Some(Value::Is(b))) if a == b
+            )
+        })
+    })
 }
 
 fn properties_of(step: &Step) -> &[(String, Value)] {

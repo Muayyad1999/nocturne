@@ -944,27 +944,27 @@ menus:
   key: [name]
   fixed:
     - item: ftp
-      is: {disabled: 'no', ports: '21'}
+      is: {name: ftp, disabled: 'no', ports: '21'}
     - item: tftp
-      is: {disabled: 'no', ports: '69'}
+      is: {name: tftp, disabled: 'no', ports: '69'}
     - item: irc
-      is: {ports: '6667'}
+      is: {name: irc, ports: '6667'}
       differs:
         disabled: {'7': 'yes', '6': 'no'}
     - item: h323
-      is: {disabled: 'no'}
+      is: {name: h323, disabled: 'no'}
     - item: sip
-      is: {disabled: 'no', ports: '5060,5061', sip-direct-media: 'yes', sip-timeout: 1h}
+      is: {name: sip, disabled: 'no', ports: '5060,5061', sip-direct-media: 'yes', sip-timeout: 1h}
     - item: pptp
-      is: {disabled: 'no'}
+      is: {name: pptp, disabled: 'no'}
     - item: rtsp
-      is: {disabled: 'yes', ports: '554'}
+      is: {name: rtsp, disabled: 'yes', ports: '554'}
     - item: udplite
-      is: {disabled: 'no'}
+      is: {name: udplite, disabled: 'no'}
     - item: dccp
-      is: {disabled: 'no'}
+      is: {name: dccp, disabled: 'no'}
     - item: sctp
-      is: {disabled: 'no'}
+      is: {name: sctp, disabled: 'no'}
 - menu: /ip hotspot ip-binding
   within: [address, mac-address]
   ordered: true
@@ -973,7 +973,7 @@ menus:
   key: [name]
   fixed:
     - item: ftp
-      is: {disabled: 'no', ports: '21'}
+      is: {name: ftp, disabled: 'no', ports: '21'}
 - menu: /ip hotspot user
   key: [name]
   secrets:
@@ -1053,22 +1053,22 @@ menus:
   key: [name]
   fixed:
     - item: telnet
-      is: {address: '', disabled: 'no', max-sessions: '20', port: '23', vrf: main}
+      is: {name: telnet, address: '', disabled: 'no', max-sessions: '20', port: '23', vrf: main}
     - item: ftp
-      is: {address: '', disabled: 'no', max-sessions: '20', port: '21'}
+      is: {name: ftp, address: '', disabled: 'no', max-sessions: '20', port: '21'}
     - item: www
-      is: {address: '', disabled: 'no', max-sessions: '20', port: '80', vrf: main}
+      is: {name: www, address: '', disabled: 'no', max-sessions: '20', port: '80', vrf: main}
     - item: ssh
-      is: {address: '', disabled: 'no', max-sessions: '20', port: '22', vrf: main}
+      is: {name: ssh, address: '', disabled: 'no', max-sessions: '20', port: '22', vrf: main}
     - item: www-ssl
-      is: {address: '', certificate: none, disabled: 'yes', max-sessions: '20', port: '443',
+      is: {name: www-ssl, address: '', certificate: none, disabled: 'yes', max-sessions: '20', port: '443',
         tls-version: any, vrf: main}
     - item: api
-      is: {address: '', disabled: 'no', max-sessions: '20', port: '8728', vrf: main}
+      is: {name: api, address: '', disabled: 'no', max-sessions: '20', port: '8728', vrf: main}
     - item: winbox
-      is: {address: '', disabled: 'no', max-sessions: '20', port: '8291', vrf: main}
+      is: {name: winbox, address: '', disabled: 'no', max-sessions: '20', port: '8291', vrf: main}
     - item: api-ssl
-      is: {address: '', certificate: none, disabled: 'no', max-sessions: '20', port: '8729',
+      is: {name: api-ssl, address: '', certificate: none, disabled: 'no', max-sessions: '20', port: '8729',
         tls-version: any, vrf: main}
 - menu: /ip smb shares
   key: [name]

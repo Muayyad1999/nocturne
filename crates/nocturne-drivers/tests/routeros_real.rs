@@ -172,6 +172,8 @@ impl Router {
         );
         if !said.is_empty() && std::env::var("NOCTURNE_ROUTEROS_SHOW").is_ok() {
             said.extend(way.commands.iter().map(|line| format!("sent: {line}")));
+            said.extend(before.lines().map(|line| format!("sent: before: {line}")));
+            said.extend(wanted.lines().map(|line| format!("sent: wanted: {line}")));
         }
     }
 

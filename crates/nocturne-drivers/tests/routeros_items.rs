@@ -490,3 +490,59 @@ fn every_menu_of_the_data_makes_sense() {
     assert!(known.menu("/queue simple").ordered);
     assert!(known.menu("/nobody knows").unknown);
 }
+
+#[test]
+fn a_service_is_told_from_the_others_by_the_word_an_export_calls_it_by() {
+    // Two services with something set on them: what is set on one is no
+    // difference of the other.
+    let from = "/ip service set telnet disabled=yes\n/ip service set www address=10.0.0.0/8\n";
+    let to = "/ip service set www address=10.0.0.0/8 disabled=yes\n/ip service set api address=10.0.0.0/8\n";
+    let commands = way(from, to);
+    let sorted = |mut lines: Vec<String>| {
+        lines.sort();
+        lines
+    };
+    assert_eq!(
+        sorted(commands),
+        vec![
+            "/ip service set [:if ([:len [find where name=\"api\" !dynamic]]!=1) do={:error \"failure: this is not the one item it was when the change was planned\"}; find where name=\"api\" !dynamic] address=10.0.0.0/8",
+            "/ip service set telnet disabled=no",
+            "/ip service set www disabled=yes",
+        ]
+    );
+}
+
+#[test]
+fn a_vlan_that_gets_another_name_is_the_same_vlan() {
+    // The router takes one VLAN 10 on a port. Made anew, everything that stands
+    // on it would hang in the air in between.
+    let to = BASE.replace("vlan10", "users");
+    assert_eq!(
+        way(BASE, &to),
+        vec![
+            "/interface vlan set [:if ([:len [find where name=\"vlan10\" !dynamic]]!=1) do={:error \"failure: this is not the one item it was when the change was planned\"}; find where name=\"vlan10\" !dynamic] name=users"
+        ]
+    );
+}
+
+#[test]
+fn what_stands_on_something_goes_first_even_when_that_has_to_go_early() {
+    // The new bridge wants the name of a VLAN that goes, and an address and a
+    // list stand on that.
+    let list =
+        "/interface list add name=LAN\n/interface list member add interface=vlan10 list=LAN\n";
+    let from = format!("{BASE}{list}");
+    let to = "/interface bridge add name=bridge1\n/interface bridge add name=vlan10\n/interface list add name=LAN\n";
+    let commands = way(&from, to);
+    let place = |part: &str| {
+        commands
+            .iter()
+            .position(|line| line.starts_with(part))
+            .unwrap_or_else(|| panic!("{part} in {commands:#?}"))
+    };
+    let vlan = place("/interface vlan remove");
+    assert!(place("/interface list member remove") < vlan);
+    assert!(place("/ip address remove") < vlan);
+    assert!(place("/ip dhcp-server remove") < vlan);
+    assert!(vlan < place("/interface bridge add"));
+}
