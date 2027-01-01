@@ -505,7 +505,7 @@ mod tests {
     use super::*;
     use crate::model::MonitorSpec;
     use crate::testing::snmp::{Mib, Network, collect, device};
-    use nocturne_snmp::oids::SYS_NAME;
+    use nocturne_snmp::oids::{SYS_CONTACT, SYS_DESCR, SYS_LOCATION, SYS_NAME};
     use serde_json::json;
 
     fn access(version: &str) -> SnmpAccess {
@@ -647,6 +647,29 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(name().await.as_deref(), Some("new"));
+    }
+
+    #[tokio::test]
+    async fn over_snmpv1_an_object_the_agent_lacks_costs_only_itself() {
+        let app = crate::testing::builder().build();
+        let network = Network::of(&app);
+        let mut mib = Mib::named("SW1", "Synthetic switch");
+        mib.without(SYS_LOCATION).without(SYS_CONTACT);
+        let _host = network.host("10.0.0.2", &mib).await;
+        let auth = Auth::V1 {
+            community: crate::testing::snmp::COMMUNITY.into(),
+        };
+        let address = "10.0.0.2:161".parse().unwrap();
+        let mut session = network.open(address, auth, TIMEOUT).await.unwrap();
+        // SNMPv1 refuses the whole request and names one culprit at a time.
+        let wanted = [SYS_LOCATION, SYS_NAME, SYS_CONTACT, SYS_DESCR].map(oid);
+        let said = session.get_each(&wanted).await.unwrap();
+        let said: Vec<_> = said
+            .iter()
+            .map(|value| value.as_ref().and_then(Value::as_text))
+            .collect();
+        let has = |text: &str| Some(text.to_string());
+        assert_eq!(said, [None, has("SW1"), None, has("Synthetic switch")]);
     }
 
     #[tokio::test]

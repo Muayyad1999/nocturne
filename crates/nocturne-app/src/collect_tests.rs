@@ -678,6 +678,42 @@ async fn a_table_is_as_old_as_its_own_reading_and_not_as_the_last_one_beside_it(
 }
 
 #[tokio::test]
+async fn two_reads_of_one_device_follow_each_other() {
+    let (app, _network, host, id) = by_agent_alone(&crowded(2_500)).await;
+    host.line.delay(Duration::from_millis(10));
+    let second = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        collect(&app, &id, json!(["arp"])).await
+    };
+    let (first, second) = tokio::join!(collect(&app, &id, json!(["mac_table"])), second);
+    assert_eq!(first["collected"], json!(["mac_table"]), "{first}");
+    assert_eq!(second["collected"], json!(["arp"]), "{second}");
+    let at = |kind| latest(&app, &id, kind).unwrap().unwrap().collected_at;
+    // A hundred pages of the first at ten milliseconds each, and only then
+    // the first page of the second.
+    let apart = at(Kind::Arp) - at(Kind::MacTable);
+    assert!(apart >= 900, "{apart} ms apart");
+}
+
+#[tokio::test]
+async fn a_long_read_does_not_replace_what_somebody_has_read_meanwhile() {
+    let (app, _network, host, id) = by_agent_alone(&crowded(1_000)).await;
+    host.line.delay(Duration::from_millis(10));
+    let row = json!({"mac": CAMERA, "interface": "Gi0/1", "kind": "dynamic"});
+    let logging_in = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        store(&app, &id, Kind::MacTable, vec![row.clone()], "cli").unwrap();
+    };
+    let (outcome, ()) = tokio::join!(collect(&app, &id, json!(["mac_table", "arp"])), logging_in);
+    assert_eq!(outcome["error"], Value::Null, "{outcome}");
+    let table = latest(&app, &id, Kind::MacTable).unwrap().unwrap();
+    assert_eq!((table.source.as_str(), table.rows), ("cli", vec![row]));
+    let arp = latest(&app, &id, Kind::Arp).unwrap().unwrap();
+    assert_eq!(arp.source, "snmp", "which nobody else has read");
+    assert_eq!(arp.rows.len(), 1_000);
+}
+
+#[tokio::test]
 async fn what_was_read_of_another_switchs_address_is_not_the_devices() {
     let (app, network, host, id) = by_agent_alone(&crowded(1_000)).await;
     let mut right = Mib::named("SW1", "Synthetic switch");

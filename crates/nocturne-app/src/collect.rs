@@ -194,9 +194,20 @@ fn store_readings(
     let at = now_ms();
     let mut kinds = Vec::with_capacity(readings.len());
     for reading in readings {
-        kinds.push(reading.kind);
         let read_at = reading.at.unwrap_or(at);
+        // Somebody may have logged in and read the kind while a long table
+        // was on its way: what is stored never becomes older than it was. (A
+        // document from the future is a wrong clock's, and is replaced.)
+        if latest(app, device_id, reading.kind)?
+            .is_some_and(|stored| (read_at + 1..=at).contains(&stored.collected_at))
+        {
+            continue;
+        }
+        kinds.push(reading.kind);
         put(app, device_id, reading, source, read_at)?;
+    }
+    if kinds.is_empty() {
+        return Ok(());
     }
     app.publish(
         "collect.updated",
