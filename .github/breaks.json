@@ -1,0 +1,121 @@
+[
+ {
+  "name": "W01 a person who goes on pushing offers a refused login for ever",
+  "file": "crates/nocturne-drivers/src/web/ask.rs",
+  "old": "if purpose == Purpose::Use { 1 } else { 0 }",
+  "new": "if purpose == Purpose::Use { u32::MAX } else { 0 }",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W02 names are asked for cameras nobody could list",
+  "file": "crates/nocturne-drivers/src/web/ask.rs",
+  "old": "if read.merge_on.is_some() && reading.rows.is_empty() {",
+  "new": "if read.merge_on.is_some() && reading.rows.len() > 9_999 {",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W03 a failed reading beside an empty one is called empty",
+  "file": "crates/nocturne-drivers/src/web/ask.rs",
+  "old": "if self.answered && !failed {",
+  "new": "if self.answered {",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W04 an empty frame is a picture",
+  "file": "crates/nocturne-drivers/src/web/answer.rs",
+  "old": "(Answers::Jpeg, Outcome::Done | Outcome::Unknown) => {",
+  "new": "(Answers::Jpeg, Outcome::Unknown) => {",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W05 a document known by name only may stand in XML",
+  "file": "crates/nocturne-drivers/src/web/check.rs",
+  "old": "text.split(['<', '>'])",
+  "new": "text.split(['<', '>']).take(0)",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W06 a closed table takes any word",
+  "file": "crates/nocturne-drivers/src/web/spec.rs",
+  "old": "        place.keys(words);\n",
+  "new": "        let _ = (place, words);\n",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W07 a place off the grid is put at its edge",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "        return (0.0..=grid)\n            .contains(&theirs)\n            .then(|| number(theirs / grid, 5))\n            .flatten();",
+  "new": "        return number((theirs / grid).clamp(0.0, 1.0), 5);",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W08 a use is not held against the orders",
+  "file": "crates/nocturne-drivers/src/web/fill.rs",
+  "old": "Class::Use => used && !writes(rendered),",
+  "new": "Class::Use => used,",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W09 a question may go out as a PUT",
+  "file": "crates/nocturne-drivers/src/web/fill.rs",
+  "old": "matches!(verb, Verb::Put | Verb::Delete)",
+  "new": "verb == Verb::Delete",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W10 half a write that a refused login ended says nothing of it",
+  "file": "crates/nocturne-drivers/src/web/setting.rs",
+  "old": "if written.sent > 0 && written.outcome != Outcome::Done {",
+  "new": "if written.sent > 0 && written.outcome != Outcome::Done && written.outcome != Outcome::LoginRefused {",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W11 an escaped name hides a password in an address",
+  "file": "crates/nocturne-drivers/src/web/deed.rs",
+  "old": "let text = decoded(pair).to_ascii_lowercase();",
+  "new": "let text = pair.to_ascii_lowercase();",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W12 a login behind a semicolon stays in an address",
+  "file": "crates/nocturne-drivers/src/web/deed.rs",
+  "old": "} else if names.any(|name| of_login.contains(&name.as_str())) {",
+  "new": "} else if names.count() > 9_999 {",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W13 a shorter list keeps its old end",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "for n in there.into_iter().filter(|n| *n as usize >= wanted.len()) {",
+  "new": "for n in there.into_iter().filter(|n| *n as usize >= wanted.len() + 9_999) {",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W14 a day says another number of pieces than it has",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "as_there(&old, Value::from(today.len()))",
+  "new": "as_there(&old, Value::from(today.len() + 1))",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W15 the second line of a name is cut away from a check",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "if want.as_str().is_some_and(|text| text.contains('\\n')) {",
+  "new": "if text.contains('\\n') {",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W16 a camera of a recorder is told by the makers own count",
+  "file": "crates/nocturne-drivers/src/web/events.rs",
+  "old": ".and_then(|number| number.checked_sub(self.tells_from))",
+  "new": ".and_then(|number| number.checked_sub(0))",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W17 the details of a camera's type do not say that it is one",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "web.as_ref().map(|make| make.kind).serialize(to)",
+  "new": "web.as_ref().filter(|_| false).map(|make| make.kind).serialize(to)",
+  "test": "cargo test -p nocturne-app --lib -- profiles::tests"
+ }
+]
