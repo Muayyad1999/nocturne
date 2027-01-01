@@ -17,7 +17,7 @@ import { rpc } from '@/api/client';
 import { useHasMethod, useRpc } from '@/api/hooks';
 import type { Job } from '@/api/types/core';
 import type { LabSummary, LabView } from '@/api/types/lab';
-import type { Located } from '@/api/types/topology';
+import type { Located, LocateParams } from '@/api/types/topology';
 import { IconButton } from '@/design/Button';
 import { Card } from '@/design/Card';
 import { Icon, type LucideIcon } from '@/design/Icon';
@@ -78,14 +78,14 @@ function Running({ id, onAway }: { id: string; onAway: () => void }) {
             {cable.other}.
           </Line>
         )}
-        <WhereIs hosts={hosts} />
+        <WhereIs labId={id} hosts={hosts} />
       </ol>
     </Card>
   );
 }
 
 /** The third line, which has to wait for what it is about. */
-function WhereIs({ hosts }: { hosts: Host[] }) {
+function WhereIs({ labId, hosts }: { labId: string; hosts: Host[] }) {
   const has = useHasMethod('locate.host');
   const reading = useRpc<Job[]>(
     'jobs.list',
@@ -97,11 +97,13 @@ function WhereIs({ hosts }: { hosts: Host[] }) {
   // The first of them that a switch has seen. Which ones have spoken lately
   // is for the network to say; the order is the lab's, so the line holds still.
   const found = useQuery({
-    queryKey: ['lab.tryit.host', hosts.map((host) => host.address)],
+    queryKey: ['lab.tryit.host', labId, hosts.map((host) => host.address)],
     enabled: ready && hosts.length > 0,
     queryFn: async (): Promise<Host | null> => {
       for (const host of hosts) {
-        const answer = await rpc<Located>('locate.host', { query: host.address }).catch(() => null);
+        // In this lab, whatever else has the same address.
+        const params: LocateParams = { query: host.address, lab_id: labId };
+        const answer = await rpc<Located>('locate.host', params).catch(() => null);
         if (answer?.best != null) return host;
       }
       return null;
@@ -112,7 +114,7 @@ function WhereIs({ hosts }: { hosts: Host[] }) {
   const host = found.data;
   if (host) {
     return (
-      <Line icon={MapPin} to={hostLink(host.address)} title={`Ask where ${host.name} is plugged in`}>
+      <Line icon={MapPin} to={hostLink(labId, host.address)} title={`Ask where ${host.name} is plugged in`}>
         The map looks for {host.address} and names the switch and the port.
       </Line>
     );

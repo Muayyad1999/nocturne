@@ -63,4 +63,5 @@ export function whatToTry(lab: Pick<LabView, 'snapshot' | 'devices'>): TryIt {
 export const consoleLink = (labId: string, node: string) =>
   `/lab/${labId}?console=${encodeURIComponent(node)}`;
 export const cableLink = (labId: string, link: number) => `/lab/${labId}?cable=${link}`;
-export const hostLink = (address: string) => `/topology?find=${encodeURIComponent(address)}`;
+export const hostLink = (labId: string, address: string) =>
+  `/topology?find=${encodeURIComponent(address)}&lab=${labId}`;

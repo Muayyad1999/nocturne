@@ -13,6 +13,8 @@ Canvas.tsx        the SVG scene on `design/Viewport`: groups, links, path, nodes
 graph.ts          geometry and, more importantly, `evidence()`       (unit tested)
 trace.ts          a `topology.path` answer laid over the drawing      (unit tested)
 search.ts         what the one search box does with what is typed     (unit tested)
+network.ts        which network something is in, and the words for it (unit tested)
+Elsewhere.tsx     "The lab Campus has this address too. [Look there]"
 Legend.tsx        the key: the three confidences, the four sources, the node kinds
 Warnings.tsx      the band above the canvas: the backend's own caveats, and the age
 Inspector.tsx     one node (with `topology.neighbors`) or one link (leading with how it is known)
@@ -98,12 +100,35 @@ that was not a second, quieter history screen; it is the obvious next piece.
   not where it is plugged in"), and `how` printed in full. When `best` is
   absent the panel says no port could be decided on instead of picking the
   first sighting.
+* **A link can bring a question**: `/topology?find=10.10.10.101&lab=<lab id>`
+  opens Find host with that address looked for, in that lab. The lab page's
+  "Ask where … is plugged in" is one.
 * **"Refresh data" is a `collect.run`**, because the topology feature touches
   no device. It collects from the devices in the drawing, follows the job, and
   lets `topology.changed` bring the new graph in.
 * **Adding an unmanaged neighbour** uses `devices.create` behind a confirm that
   names what will be created and says that nothing is connected to until it has
   credentials.
+* **A lab is another world, and an answer says which one it is about.** The
+  engine keeps the networks apart (`docs/dev/features/topology.md`); this
+  screen takes care not to put them back into one heap. Hops of a path are
+  looked up among the nodes of the path's own network (`trace.ts`), a name
+  that a real device and a lab's both have finds the real one (`search.ts`),
+  and "Trace from here" on a node with no name of its own sends the lab along,
+  because its address is as a rule a real one too. The two answers say where
+  they are from only where the drawing does not (`hasToSay`): somebody who is
+  only trying a lab reads nothing about networks, and somebody with a twin
+  beside the real network is never sent to a cupboard by a simulated port. The
+  offer is there under "Nothing found" as well, read from the refusal's
+  `details`: the address of a lab's host typed by somebody who has a real
+  network is exactly that case. It says "too" only where the network that was
+  asked has it, or the panel would contradict itself in two sentences. "Look
+  there" asks the same question with `lab_id`; the lab stays chosen for the
+  path until another start is typed.
+* **What only a lab has seen cannot be added as a device.** It carries the LAB
+  pill and the panel says who reported it. A lab puts the devices it has into
+  the inventory by itself, and an access point of a lab made into a real
+  device is a device nobody can ever reach.
 * **The side panel is a column, not a drawer**: a modal over the canvas would
   hide the thing being asked about. It has three tabs — Selection, Path, Find
   host — and the canvas is fitted again when the layer or the view changes.
@@ -430,11 +455,9 @@ rounds of it. In order:
   canvas cannot be deleted from there without matching both ends by hand and
   risking the wrong one. The link panel therefore sends the user to the list,
   and says so. A `manual_id` on a `kind: manual` link would close that.
-* **`locate.host` of a device name is refused**, with "`SRV1` is not an IP
-  address or a MAC address, and no device of that name is in the inventory.
-  Nocturne does not resolve names, so give an address was not found" — the
-  sentence has a seam in it ("so give an address" meets "was not found"). The
-  screen quotes it as it arrives; it would read better fixed in `locate.rs`.
+* ~~**The refusals of `locate.host` and `topology.path` had a seam in them**
+  ("… so give an address was not found").~~ Closed in `locate.rs` and
+  `path.rs`: a whole sentence is sent as it is.
 * **`topology.get` has no per-link "which end reported it"**, so one-sided
   links cannot say more than that one end did. That is the honest answer and
   the screen gives it, but a `reported_by: node id` would let the drawing put
@@ -449,6 +472,31 @@ rounds of it. In order:
   `Node.alerts` and `speed_bps` are absent rather than zero; the types say so
   and the screen shows a dash for what is missing, but it is worth knowing
   that a quiet link looks like `0.10%` and not like nothing.
+
+## What looking at a lab beside the real network changed
+
+1. An outline was drawn smaller by its place in the list of outlines, which
+   was right as long as they were one inside the other. Beside a lab of
+   thirteen devices the site of five came second, and its outline ran through
+   its own cards. An outline has its full size now, and moves in only for the
+   bigger ones that share a device with it (`drawableGroups`).
+2. A lab whose devices were given a site of their own was drawn with the
+   outline of the site, because of two groups with the same members the first
+   was taken. It is the lab's now, dashed and in the colour of a lab.
+3. The name of an outline was written in full whatever its width. A lab may
+   have a long name and two devices, and then its name ran across the network
+   beside it. It is cut like the name on a card, to the room there is.
+4. "Look there" was a button without a border inside a paragraph, which reads
+   as the end of the sentence. It has its border.
+5. The line that counts what is drawn got longer ("25 of them in 2 labs") and
+   touched the side panel at 900 pixels. It keeps the margin it has on the
+   left, and wraps.
+6. "Look there" goes with the answer it stood under, and the focus went with
+   it to the top of the page: somebody with a keyboard had the whole menu to
+   walk through to get back, and a screen reader said nothing at all. The
+   focus goes on to the sentence that says whose the new answer is, unless
+   the person has gone on to something else in the meantime (`Elsewhere`
+   stays mounted while the panel waits, or it would not know).
 
 ## What the review found (third pass)
 
@@ -505,7 +553,10 @@ Eight defects, all in what the second pass added or left alone.
 * `pnpm --dir ui test`: green; 99 of them in this screen's five files
   (`graph.test.ts`, `search.test.ts`, `trace.test.ts`, and from this pass
   `load.test.ts` and `session.test.ts`). After the third pass: 117 in six
-  files — `dialogs.test.tsx` renders the two dialogs in happy-dom.
+  files — `dialogs.test.tsx` renders the two dialogs in happy-dom. Since the
+  networks are kept apart, eight files: `network.test.ts`, and
+  `panels.test.tsx`, which renders the two panels, the inspector and the band
+  above the canvas with a real network and a lab beside each other.
 * `pnpm --dir ui build` (whole-repo typecheck, then the bundle): clean. The
   screen is its own 73 kB chunk, 19 kB more than before this pass.
 * `tests/topology.spec.ts`: 24 tests (31 after the third pass: the view
@@ -517,9 +568,15 @@ Eight defects, all in what the second pass added or left alone.
   real, EDGE and the ISP router are left unmonitored so some links honestly
   have no rate at all, and DS2 is taken off monitoring with a five-second
   interval so one link's readings really do go stale while the suite runs.
+  Four more tests have an engine of their own, with six real switches beside
+  the lab they are copies of: the lab's consoles, served by `labs.expose` and
+  added by hand, so both sides report the same names, addresses and MACs.
   Every test asserts the console is clean.
   Run: `NOCTURNE_SERVER_BIN=~/.cache/nocturne-target/main/debug/nocturne-server
   pnpm exec playwright test --project=e2e topology.spec.ts`.
+* `tests/topology.networks.shots.ts`: the same drawing and answers with a
+  real network, its lab and a second lab with a very long name, both themes,
+  1440, 1280 and 900 pixels wide, into `tests/shots/topology-networks/`.
 * `tests/topology.shots.ts`: 46 PNGs into `tests/shots/topology/` (23 per
   theme: both themes, 1440×900 and 1280×720, dock open and closed, and from
   this pass the load at a zoom where it is written out, a link's load in the

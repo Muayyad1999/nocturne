@@ -68,6 +68,7 @@ describe('what to try in a running lab', () => {
   it('leads to the place itself', () => {
     expect(consoleLink('l1', 'AS 1')).toBe('/lab/l1?console=AS%201');
     expect(cableLink('l1', 7)).toBe('/lab/l1?cable=7');
-    expect(hostLink('10.0.0.1')).toBe('/topology?find=10.0.0.1');
+    // In the lab: the real network can have the same address.
+    expect(hostLink('l1', '10.0.0.1')).toBe('/topology?find=10.0.0.1&lab=l1');
   });
 });

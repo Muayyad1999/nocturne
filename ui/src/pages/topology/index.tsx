@@ -49,7 +49,9 @@ import type {
   Layer,
   LayoutResult,
   Located,
+  LocateParams,
   Node,
+  PathParams,
   Position,
   Rates,
   TopologySettings,
@@ -87,7 +89,14 @@ import { PathPanel } from './PathPanel';
 import { SaveViewDialog } from './SaveViewDialog';
 import { SessionDock } from './SessionDock';
 import { Warnings } from './Warnings';
-import { deviceIdsOf, facetsOf, overlapping, positionsOf, type Point } from './graph';
+import {
+  canBeAdded,
+  deviceIdsOf,
+  facetsOf,
+  overlapping,
+  positionsOf,
+  type Point,
+} from './graph';
 import {
   deviceIndex,
   layerState,
@@ -97,7 +106,8 @@ import {
   serverNow,
   type LinkLoad,
 } from './load';
-import { classify, matches, pathReference } from './search';
+import { askedIn, labShare } from './network';
+import { classify, matches, pathBetween, pathReference } from './search';
 import { sessionAction, sessionOffer, sessionOn, type SessionOffer } from './session';
 import { traceOverlay } from './trace';
 import styles from './topology.module.css';
@@ -164,16 +174,26 @@ export default function TopologyPage() {
   const wanted = useRef<string | null>(null);
   const [naming, setNaming] = useState(false);
 
-  // `/topology?find=10.10.10.101` arrives with that host looked for.
+  // `/topology?find=10.10.10.101&lab=…` arrives with that host looked for, in
+  // that lab when one is named: a lab can have the addresses of the real network.
   const [asked] = useSearchParams();
   const wantedHost = asked.get('find')?.trim() ?? '';
+  const wantedLab = asked.get('lab');
   const [panel, setPanel] = useState<Panel>(wantedHost ? 'host' : 'selection');
   const [selection, setSelection] = useState<Selection | null>(null);
   const [search, setSearch] = useState(wantedHost);
-  const [hostQuery, setHostQuery] = useState(wantedHost);
+  const [hostQuery, setHostQuery] = useState<LocateParams | null>(
+    wantedHost ? { query: wantedHost, ...(wantedLab ? { lab_id: wantedLab } : {}) } : null,
+  );
   const [pathFrom, setPathFrom] = useState('');
   const [pathTo, setPathTo] = useState('');
-  const [pathQuery, setPathQuery] = useState<{ from: string; to: string } | null>(null);
+  /**
+   * The lab the start of the path was picked in, until another start is
+   * typed. The address of a host in a lab is as a rule a real one as well, and
+   * a question that did not say which would be answered for the real one.
+   */
+  const [pathLab, setPathLab] = useState<string | undefined>(undefined);
+  const [pathQuery, setPathQuery] = useState<PathParams | null>(null);
   const [exporting, setExporting] = useState(false);
   const [drawing, setDrawing] = useState(false);
   const [collectJob, setCollectJob] = useState<string | null>(null);
@@ -208,8 +228,8 @@ export default function TopologyPage() {
   const path = useRpc<Trace>('topology.path', pathQuery ?? undefined, {
     enabled: Boolean(pathQuery),
   });
-  const located = useRpc<Located>('locate.host', hostQuery ? { query: hostQuery } : undefined, {
-    enabled: hostQuery !== '',
+  const located = useRpc<Located>('locate.host', hostQuery ?? undefined, {
+    enabled: hostQuery !== null,
   });
   const job = useRpc<Job>('jobs.get', collectJob ? { id: collectJob } : undefined, {
     enabled: Boolean(collectJob),
@@ -291,6 +311,7 @@ export default function TopologyPage() {
   const nodes = data?.nodes ?? [];
   const current = views.data?.find((entry) => entry.id === viewId);
   const facets = useMemo(() => facetsOf(data), [data]);
+  const simulated = labShare(nodes);
 
   const selectedNode =
     selection?.kind === 'node' ? (nodes.find((node) => node.id === selection.id) ?? null) : null;
@@ -615,13 +636,16 @@ export default function TopologyPage() {
 
   const traceFrom = (node: Node) => {
     setPathFrom(pathReference(node));
+    setPathLab(node.network?.lab_id);
     setPanel('path');
   };
 
   const traceBetween = (a: Node, b: Node) => {
-    setPathFrom(pathReference(a));
-    setPathTo(pathReference(b));
-    setPathQuery({ from: pathReference(a), to: pathReference(b) });
+    const question = pathBetween(a, b);
+    setPathFrom(question.from);
+    setPathTo(question.to);
+    setPathLab(question.lab_id);
+    setPathQuery(question);
     setPanel('path');
   };
 
@@ -634,7 +658,7 @@ export default function TopologyPage() {
     const query = classify(search);
     if (query.kind === 'empty') return;
     if (query.kind === 'address') {
-      setHostQuery(query.text);
+      setHostQuery({ query: query.text });
       setPanel('host');
       return;
     }
@@ -851,7 +875,7 @@ export default function TopologyPage() {
         icon: node.pinned ? PinOff : Pin,
         onSelect: () => pin(node, !node.pinned),
       },
-      ...(node.unmanaged && node.id.startsWith('u:')
+      ...(canBeAdded(node)
         ? [
             { type: 'separator' as const },
             {
@@ -1088,7 +1112,7 @@ export default function TopologyPage() {
                 // under the legend, where they can be seen and not clicked.
                 fitKey={`${viewId}|${data.layer}|${endpointsOn}|${pathQuery?.from ?? ''}>${
                   pathQuery?.to ?? ''
-                }|${session ? 'dock' : ''}`}
+                }@${pathQuery?.lab_id ?? ''}|${session ? 'dock' : ''}`}
                 selection={selection}
                 onSelect={(next) => {
                   setSelection(next);
@@ -1106,7 +1130,8 @@ export default function TopologyPage() {
                 nodeMenu={nodeMenu}
               />
               <p className={styles.stats}>
-                {plural(data.stats.devices, 'device')} · {plural(data.stats.links, 'link')}
+                {plural(data.stats.devices, 'device')}
+                {simulated !== null && `, ${simulated}`} · {plural(data.stats.links, 'link')}
                 {data.stats.unmanaged > 0 && ` · ${data.stats.unmanaged} not in the inventory`}
                 {data.stats.endpoints > 0 && ` · ${plural(data.stats.endpoints, 'endpoint')}`}
                 {/*
@@ -1207,23 +1232,40 @@ export default function TopologyPage() {
                 graph={data}
                 from={pathFrom}
                 to={pathTo}
-                onFrom={setPathFrom}
+                onFrom={(value) => {
+                  setPathFrom(value);
+                  setPathLab(undefined);
+                }}
                 onTo={setPathTo}
                 asked={Boolean(pathQuery)}
                 trace={path.data}
                 pending={Boolean(pathQuery) && path.isFetching}
                 error={path.error ?? null}
-                onTrace={() => setPathQuery({ from: pathFrom.trim(), to: pathTo.trim() })}
+                onTrace={() =>
+                  setPathQuery({
+                    from: pathFrom.trim(),
+                    to: pathTo.trim(),
+                    ...(pathLab === undefined ? {} : { lab_id: pathLab }),
+                  })
+                }
                 onClear={() => setPathQuery(null)}
+                onLook={(network) => {
+                  // It stays there: the next path from the same start is most
+                  // likely a question about the same network.
+                  setPathLab(network?.lab_id);
+                  setPathQuery((asked) => asked && askedIn(asked, network));
+                }}
               />
             )}
 
             {panel === 'host' && (
               <HostPanel
-                query={hostQuery}
+                query={hostQuery?.query ?? ''}
                 located={located.data}
-                pending={hostQuery !== '' && located.isFetching}
+                pending={hostQuery !== null && located.isFetching}
                 error={located.error ?? null}
+                nodes={nodes}
+                onLook={(network) => setHostQuery((asked) => asked && askedIn(asked, network))}
                 onSelectDevice={(deviceId) => {
                   const node = nodes.find((candidate) => candidate.device_id === deviceId);
                   if (node) centreOn(node);
