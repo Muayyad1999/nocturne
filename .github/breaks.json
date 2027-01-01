@@ -1,0 +1,282 @@
+[
+ {
+  "name": "door: control characters let through",
+  "test": "cargo test -p nocturne-drivers --test typed",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/typed.rs",
+    "            if ch.is_control() {\n                return Err(Box::new(key(ch, letter, row)));",
+    "            if false {\n                return Err(Box::new(key(ch, letter, row)));"
+   ]
+  ]
+ },
+ {
+  "name": "door: letters that are not Latin let through",
+  "test": "cargo test -p nocturne-drivers --test typed",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/typed.rs",
+    "if self.characters == Characters::Ascii && !ch.is_ascii() {",
+    "if false && !ch.is_ascii() {"
+   ]
+  ]
+ },
+ {
+  "name": "door: characters nobody sees let through",
+  "test": "cargo test -p nocturne-drivers --lib -- typed:: session::",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/typed.rs",
+    "            if is_hidden(ch) {",
+    "            if false && is_hidden(ch) {"
+   ]
+  ]
+ },
+ {
+  "name": "door: the help key typed bare",
+  "test": "cargo test -p nocturne-drivers --test typed",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/typed.rs",
+    "                Some(way) => out.push_str(way),\n",
+    "                Some(_) => out.push(ch),\n"
+   ]
+  ]
+ },
+ {
+  "name": "door: a long line let through",
+  "test": "cargo test -p nocturne-drivers --test typed",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/typed.rs",
+    "if length > self.longest_line {",
+    "if length > self.longest_line + 1 {"
+   ]
+  ]
+ },
+ {
+  "name": "door: a line break is no end of a command",
+  "test": "cargo test -p nocturne-drivers --test typed",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/typed.rs",
+    "                if banner.is_none() {",
+    "                if false {"
+   ]
+  ]
+ },
+ {
+  "name": "door: a banner that ends early let through",
+  "test": "cargo test -p nocturne-drivers --lib -- typed:: session::",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/typed.rs",
+    "        if after.contains('\\n') {",
+    "        if false {"
+   ]
+  ]
+ },
+ {
+  "name": "door: lines looked at only when they are typed",
+  "test": "cargo test -p nocturne-drivers --test typed",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/session.rs",
+    "for (index, line) in lines.iter().enumerate() {\n            self.platform\n                .keys_for",
+    "for (index, line) in lines.iter().enumerate().take(0) {\n            self.platform\n                .keys_for"
+   ]
+  ]
+ },
+ {
+  "name": "door: a single command is not asked about",
+  "test": "cargo test -p nocturne-drivers --test typed",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/session.rs",
+    "                .keys_for(text, config)\n",
+    "                .keys_for(text, config)\n                .or_else(|_| Ok::<_, Box<Untypable>>(text.to_string()))\n"
+   ]
+  ]
+ },
+ {
+  "name": "driver: the echo taken for a prompt",
+  "test": "cargo test -p nocturne-drivers --test typed",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/session.rs",
+    "        (first || self.last_sent.contains('\\n'))",
+    "        (false && first)"
+   ]
+  ]
+ },
+ {
+  "name": "driver: a line break in a password typed",
+  "test": "cargo test -p nocturne-drivers --lib -- typed:: session::",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/session.rs",
+    "        if secret.contains(['\\r', '\\n']) {",
+    "        if false {"
+   ]
+  ]
+ },
+ {
+  "name": "profiles: their own commands not held to the rule",
+  "test": "cargo test -p nocturne-drivers --test typed",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/profile.rs",
+    "        check_typed(&mut problems, &profile);",
+    "        let _ = check_typed;"
+   ]
+  ]
+ },
+ {
+  "name": "changes: not looked at on create and update",
+  "test": "cargo test -p nocturne-changes --test typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/rpc.rs",
+    "        typed::accept(app, &mut input.intent, &device)?;",
+    "        let _ = &mut input;"
+   ]
+  ]
+ },
+ {
+  "name": "changes: not looked at before a preview",
+  "test": "cargo test -p nocturne-changes --test typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/rpc.rs",
+    "            typed::accept(&app, &mut params.intent, &device)?;",
+    "            let _ = &mut params;"
+   ]
+  ]
+ },
+ {
+  "name": "changes: a stored change planned all the same",
+  "test": "cargo test -p nocturne-changes --test typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/plan.rs",
+    "            typed::check_lines(lines, Some(&platform), &device.name, &hide)?;",
+    ""
+   ],
+   [
+    "crates/nocturne-changes/src/plan.rs",
+    "    typed::check_commands(&commands, &platform, &device.name, &hide)?;",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "changes: lines worked out from a configuration not looked at",
+  "test": "cargo test -p nocturne-changes --test typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/plan.rs",
+    "    typed::check_commands(&commands, &platform, &device.name, &hide)?;",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "changes: an old plan approved",
+  "test": "cargo test -p nocturne-changes --test typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/rpc.rs",
+    "            typed::check_stored(&app, &change)?;",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "changes: an old plan applied",
+  "test": "cargo test -p nocturne-changes --test typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/rpc.rs",
+    "    typed::check_stored(app, &change)?;\n    let claim",
+    "    let claim"
+   ]
+  ]
+ },
+ {
+  "name": "changes: a way back that cannot be typed is kept quiet",
+  "test": "cargo test -p nocturne-changes --test typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/plan.rs",
+    "let (kept, left_out) = typed::way_back(back.commands, &platform, &hide);",
+    "let (kept, left_out) = (back.commands, Vec::new());"
+   ]
+  ]
+ },
+ {
+  "name": "changes: an undo that falls short is not raised",
+  "test": "cargo test -p nocturne-changes --test typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/plan.rs",
+    "    typed::falls_short(&mut risk, &lost);",
+    "    let _ = (&mut risk, &lost);"
+   ]
+  ]
+ },
+ {
+  "name": "changes: a tab stays a tab",
+  "test": "cargo test -p nocturne-changes --test typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/typed.rs",
+    "typed::without_tabs(line.trim_end_matches(['\\r', '\\n'])).into_owned()",
+    "line.to_string()"
+   ]
+  ]
+ },
+ {
+  "name": "changes: the letter in a secret is told",
+  "test": "cargo test -p nocturne-changes --test typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/typed.rs",
+    "    let told = told || matches!(",
+    "    let told = true || matches!("
+   ]
+  ]
+ },
+ {
+  "name": "changes: the lines of a banner sent one by one",
+  "test": "cargo test -p nocturne-changes --test typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/typed.rs",
+    "(syntax == Syntax::Ios)",
+    "(false && syntax == Syntax::Ios)"
+   ]
+  ]
+ },
+ {
+  "name": "simulator: Ctrl+V is no key",
+  "test": "cargo test -p nocturne-netsim --test tier1_cli",
+  "edits": [
+   [
+    "crates/nocturne-netsim/src/device/cli/mod.rs",
+    "Some(Key::Text(byte as char))",
+    "Some(Key::Char(byte as char))"
+   ]
+  ]
+ },
+ {
+  "name": "app: the refusal is the device's fault",
+  "test": "cargo test -p nocturne-app --lib -- error::",
+  "edits": [
+   [
+    "crates/nocturne-app/src/error.rs",
+    "return AppError::invalid(err.to_string()).with_details(details);",
+    "return AppError::new(\"device_error\", err.to_string()).with_details(details);"
+   ]
+  ]
+ }
+]
