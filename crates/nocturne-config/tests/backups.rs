@@ -258,6 +258,37 @@ async fn a_monitor_only_device_is_skipped_with_its_reason() {
 }
 
 #[tokio::test]
+async fn a_backup_in_which_nothing_was_backed_up_has_failed() {
+    let lab = lab(&["SW1", "SW2"]).await;
+    let silent = |name: &str| {
+        lab.fake(name).with(|state| {
+            state
+                .outputs
+                .insert("show running-config".into(), String::new());
+        });
+    };
+    silent("SW2");
+    let job = backup(&lab, json!({})).await.expect("the job starts");
+    assert_eq!(
+        (job.state, job.message.as_str()),
+        (JobState::Succeeded, "1 of 2 failed")
+    );
+    assert_eq!(job.failed, [lab.id("SW2")]);
+
+    silent("SW1");
+    let job = backup(&lab, json!({})).await.expect("the job starts");
+    assert_eq!(
+        (job.state, job.error.as_deref()),
+        (JobState::Failed, Some("all 2 failed"))
+    );
+    // Why, device by device, is still in what it returned.
+    let result = job.result.expect("the result is kept");
+    assert_eq!(result["backed_up"], 0);
+    assert_eq!(result["failed"].as_array().map(Vec::len), Some(2));
+    assert_eq!(result["failed"][0]["name"], "SW1");
+}
+
+#[tokio::test]
 async fn a_device_type_without_a_configuration_command_is_skipped_not_failed() {
     let lab = lab(&["SW1"]).await;
     // `generic` is the profile for a device nobody has identified: it has no

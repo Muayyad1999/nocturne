@@ -7,6 +7,7 @@
 //! number of results always equals the number of devices the selector picked.
 //! A run never shrinks quietly.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -157,24 +158,9 @@ pub fn fan_out_then(
                         result.elapsed_ms = started.elapsed().as_millis() as u64;
                         match result.state {
                             DeviceState::Ok => ctx.device(&device.id, "info", format!("{} ok", device.name)),
-                            DeviceState::Unreached => ctx.device(
-                                &device.id,
-                                "error",
-                                format!(
-                                    "{} could not be reached: {}",
-                                    device.name,
-                                    result.error.clone().unwrap_or_else(|| "no reason given".into())
-                                ),
-                            ),
-                            DeviceState::Failed => ctx.device(
-                                &device.id,
-                                "error",
-                                format!(
-                                    "{} failed: {}",
-                                    device.name,
-                                    result.error.clone().unwrap_or_else(|| "no reason given".into())
-                                ),
-                            ),
+                            DeviceState::Unreached | DeviceState::Failed => {
+                                ctx.device(&device.id, "error", went_wrong(&result));
+                            }
                             DeviceState::Skipped => {}
                         }
                         Ok(result)
@@ -209,10 +195,22 @@ pub fn fan_out_then(
                 }
             }
 
+            let worked: HashSet<String> = results
+                .iter()
+                .filter(|result| result.state == DeviceState::Ok)
+                .map(|result| result.device_id.clone())
+                .collect();
             let mut results = match &after {
                 Some(after) => after(app_for_job.clone(), results).await,
                 None => results,
             };
+            // What came of every device together (the change a playbook ends
+            // in) can still go wrong, after its line said "ok".
+            for result in &results {
+                if result.state == DeviceState::Failed && worked.contains(&result.device_id) {
+                    ctx.device(&result.device_id, "error", went_wrong(result));
+                }
+            }
             for result in &mut results {
                 result.ok = result.state == DeviceState::Ok;
             }
@@ -248,6 +246,19 @@ pub fn fan_out_then(
     db::save_run(app, &run)?;
     app.publish("automation.runs.changed", &run);
     Ok(json!({"job_id": job.id, "run_id": run.id}))
+}
+
+/// The line of a job's log about a device the run did not work for.
+pub fn went_wrong(result: &DeviceResult) -> String {
+    format!(
+        "{} {}: {}",
+        result.name,
+        match result.state {
+            DeviceState::Unreached => "could not be reached",
+            _ => "failed",
+        },
+        result.error.as_deref().unwrap_or("no reason given")
+    )
 }
 
 fn count(results: &[DeviceResult], state: DeviceState) -> usize {
