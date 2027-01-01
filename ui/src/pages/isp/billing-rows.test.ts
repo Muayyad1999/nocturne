@@ -264,7 +264,7 @@ describe('what may be done to an invoice', () => {
     const free = invoice({ state: 'issued', status: 'issued', payments: [off] });
     expect(invoiceActions(free).void).toBe(true);
     expect(voidBlockedReason(free)).toBeNull();
-    expect(settlement(free).find((row) => row.label === 'Paid')?.note).toBe('no payment recorded');
+    expect(settlement(free).find((row) => row.label === 'Paid')?.note).toBe('no payment stands against it');
   });
 
   it('does not offer to void or reissue an invoice a credit note stands against, and says which note', () => {
@@ -417,7 +417,7 @@ describe('the figures of an invoice', () => {
         credits: [credit({ state: 'void' })],
       }),
     );
-    expect(figures[1]?.note).toBe('no payment recorded');
+    expect(figures[1]?.note).toBe('no payment stands against it');
     expect(figures[2]?.note).toBe('no credit note');
   });
 

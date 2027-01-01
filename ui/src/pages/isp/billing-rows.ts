@@ -213,7 +213,12 @@ export function settlement(
     {
       label: 'Paid',
       money: invoice.paid,
-      note: payments === 0 ? 'no payment recorded' : `${plural(payments, 'payment')} received`,
+      note:
+        payments > 0
+          ? `${plural(payments, 'payment')} received`
+          : invoice.payments.length === 0
+            ? 'no payment recorded'
+            : 'no payment stands against it',
       muted: true,
     },
     {

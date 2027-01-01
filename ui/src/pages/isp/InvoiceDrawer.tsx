@@ -473,7 +473,7 @@ function Payments({ invoice }: { invoice: InvoiceView }) {
                         </span>
                       )}
                     </td>
-                    <td className={styles.right} data-label="settles">
+                    <td className={styles.right} data-label={stands ? 'settles' : 'settled'}>
                       <Amount money={one.settled} muted={!stands} />
                     </td>
                     <td>
