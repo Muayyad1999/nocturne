@@ -1,0 +1,114 @@
+[
+ {
+  "name": "alerts: a notice is dated when the poll set out",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "            sent_at: app.state::<MonitorState>().now(),",
+  "new": "            sent_at: now,",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "alerts: deleting one rule takes over the audience of every rule's alerts",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "               AND json_extract(body, '$.rule_id') = ?2\"",
+  "new": "               AND json_extract(body, '$.rule_id') IS NOT '' || ?2 || 'x'\"",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "alerts: the summary leaves acknowledged alerts out of the severities",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "             WHERE state IN ('firing', 'acknowledged') GROUP BY severity\"",
+  "new": "             WHERE state IN ('firing') GROUP BY severity\"",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "alerts: on_screens counts acknowledged alerts",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "             WHERE state = 'firing' AND EXISTS (",
+  "new": "             WHERE state != 'resolved' AND EXISTS (",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "alerts: an alert raised for somebody forgets it when nobody else is named",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "        (Some(only), _) => Audience::Only(only.clone()),",
+  "new": "        (Some(only), _) if only.len() > 1 => Audience::Only(only.clone()),\n        (Some(_), _) => Audience::Everyone,",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "rules: after a poll the device is taken as it was before it",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "        inventory::get(app, &device.id).and_then(|device| stand_down(app, &device, state.now()));",
+  "new": "        stand_down(app, &device, state.now());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "rules: a resolved alert of a poll that found nothing wrong names another reason",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "    } else if !rule.enabled {\n        Some(\"The alert rule was switched off",
+  "new": "    } else if !rule.enabled {\n        Some(\"The alert rule was deleted",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "scheduler: every status change looks at every open alert",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "\"monitor.status_changed\" if event.payload[\"what\"] == \"rules\" => catch_up(&app),",
+  "new": "\"monitor.status_changed\" => catch_up(&app),",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "notify: a channel for high alerts is not told of a high one",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "        .filter(|channel| alert.severity >= channel.min_severity)\n        .collect();\n    reached",
+  "new": "        .filter(|channel| alert.severity > channel.min_severity)\n        .collect();\n    reached",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "notify: 24:00 is a time of day",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "(hours < 24 && minutes < 60)",
+  "new": "(hours <= 24 && minutes < 60)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "notify: an edit forgets when the channel last worked",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "        last_sent_at: existing.as_ref().and_then(|channel| channel.last_sent_at),",
+  "new": "        last_sent_at: None,",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "notify: a screen channel says it was made at every edit",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "            .map(|channel| channel.created_at)",
+  "new": "            .map(|_| now)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "notify: the audit entry of a save does not say what the screens do",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "               \"screen\": channel.screen}),",
+  "new": "               \"screen\": Value::Null}),",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "notify: a channel is not found by id when it is a screen",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "        None => app.store().require(SCREENS, id, \"channel\"),",
+  "new": "        None => app.store().require(CHANNELS, id, \"channel\"),",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "db: a mark on one channel lands on all of its kind",
+  "file": "crates/nocturne-monitor/src/db.rs",
+  "old": "             WHERE collection = ?4 AND id = ?5",
+  "new": "             WHERE collection = ?4 AND (id = ?5 OR id != ?5)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ },
+ {
+  "name": "model: a channel's repeats start at high",
+  "file": "crates/nocturne-monitor/src/model.rs",
+  "old": "            repeat_min_severity: Severity::Critical,",
+  "new": "            repeat_min_severity: Severity::High,",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests"
+ }
+]
