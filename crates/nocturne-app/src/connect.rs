@@ -1223,7 +1223,10 @@ mod tests {
             "show version\u{15}reload",
             "show version\u{2028}reload",
             "show\tversion",
+            // A read, and not one that can be typed here: `?` asks for help.
+            "show running-config | include a?b",
         ];
+        assert!(session.platform.policy.is_read_only(keys[3]));
         for command in keys {
             let err = session.read(command).await.unwrap_err();
             assert!(err.message.starts_with("nothing was sent"), "{err:?}");
