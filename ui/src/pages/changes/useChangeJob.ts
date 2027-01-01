@@ -42,6 +42,8 @@ export interface ChangeJobOptions {
 
 /** How long to wait before a change that could not be read is asked for again. */
 const READ_AGAIN_MS = 2_000;
+/** The same, where the read was broken off by another one. A wait all the same: a read can also end at once with no answer. */
+const TAKEN_OVER_MS = 50;
 
 /**
  * The job after whose end the change `id` has been read once more; nothing
@@ -67,8 +69,7 @@ export function useReadAfter(endedJob: string | undefined, id: string): string |
       await queryClient.refetchQueries({ queryKey, exact: true }, { cancelRefetch });
       if (over) return;
       if ((state()?.dataUpdateCount ?? 0) > before) setRead(endedJob);
-      else if (state()?.status === 'error') timer = setTimeout(() => void ask(false), READ_AGAIN_MS);
-      else void ask(false);
+      else timer = setTimeout(() => void ask(false), state()?.status === 'error' ? READ_AGAIN_MS : TAKEN_OVER_MS);
     };
     void ask(true);
     return () => {
