@@ -1,0 +1,51 @@
+[
+ {
+  "name": "a bill ticked out is paid all the same",
+  "file": "ui/src/pages/isp/receipts.ts",
+  "old": "return chosen === 'all' ? 'oldest_first'",
+  "new": "return these.length > 0 ? 'oldest_first'",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/receipts.test.ts"
+ },
+ {
+  "name": "a payment taken off is still said to pay",
+  "file": "ui/src/pages/isp/receipts.ts",
+  "old": "payment.settles.filter((one) => one.state === 'standing')",
+  "new": "payment.settles.filter((one) => one.state !== undefined)",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/receipts.test.ts"
+ },
+ {
+  "name": "the rate of yesterday is offered today",
+  "file": "ui/src/pages/isp/remembered.ts",
+  "old": "rate.day === today &&",
+  "new": "rate.day <= today &&",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/remembered.test.ts"
+ },
+ {
+  "name": "the last day is left out of a stretch",
+  "file": "ui/src/pages/isp/days-filter.ts",
+  "old": "dayStart(dayAfter(last), offset)",
+  "new": "dayStart(last, offset)",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/days-filter.test.ts"
+ },
+ {
+  "name": "a day that is none shows every payment",
+  "file": "ui/src/pages/isp/days-filter.ts",
+  "old": "if (first === '' && last === '') return { ok: false, error: 'Choose a day.' };",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/days-filter.test.ts"
+ },
+ {
+  "name": "a name that is a formula goes into the file as one",
+  "file": "ui/src/pages/isp/csv.ts",
+  "old": "FORMULA.test(text) && !PHONE.test(text) ?",
+  "new": "FORMULA.test(text) && PHONE.test(text) ?",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/worklist.test.ts"
+ },
+ {
+  "name": "a phone is only found as it was written",
+  "file": "ui/src/pages/isp/worklist.ts",
+  "old": "(digits !== '' && row.phone.replaceAll(/\\D/g, '').includes(digits))",
+  "new": "(digits !== '' && row.phone.includes(digits))",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/worklist.test.ts"
+ }
+]
