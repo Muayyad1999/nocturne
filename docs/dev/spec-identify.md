@@ -82,8 +82,8 @@ Step { do: 'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_
     they tell whether another key stands on two boxes. A MAC that a list tells
     (`told.mac`) counts while the newest answer of that list calls it connected.
   * What a switch, a router or a lease has of a thing in its tables (`asked:
-    told`: chassis, names) joins like its own word; the entries of a list
-    (`told.*`) give no key but the MAC.
+    told`: chassis, names) joins like its own word. Of an entry of a list
+    (`told.*`) the MAC and the serial number do, while it is called connected.
   * A private MAC (second digit `2`, `6`, `A` or `E`) joins only within its own
     network, for a week. The address routers share for a gateway (VRRP, HSRP in
     its three forms, GLBP) joins nothing.

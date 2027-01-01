@@ -44,7 +44,7 @@ crate is laid out, why, and what to do when something in it has to change.
 * **Nothing is taken from Recog that it says of a system rather than of a box.** IOS, Junos and RouterOS run on more than routers, and
   TrueNAS on anything (`kinds` and `PROGRAMS` in the converter); the rules `cisco_switch_image` and `program_in_*` say what can be said.
 * **Recog has one word where we have several.** Its "WAP" is the router of a house, one end of a radio link, a controller and once a KVM
-  switch (`wireless`); its "DVR" is the web server of every Hikvision camera. Where a maker uses one firmware for two kinds, the rule gives
+  switch (`wireless`); its "DVR" is the web server of Hikvision's cameras too. Where a maker uses one firmware for two kinds, the rule gives
   both. Read the list of kinds and examples through after every new edition: each rule passes its own example whatever kind it names.
 * **A pattern is measured when a pack is read** (`Pattern::check`), because the library only tells whether one stays below a limit.
   Five hundred patterns with `\w{60}` in them, 60 KB of text, took 1.9 GB.
