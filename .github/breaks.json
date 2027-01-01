@@ -1,0 +1,16 @@
+[
+ {
+  "name": "a change answers for a device it never touched",
+  "file": "crates/nocturne-ops/src/coverage.rs",
+  "old": "            .filter(|(_, target)| target.device_id == wanted)",
+  "new": "            .filter(|(_, target)| target.device_id == wanted || !wanted.is_empty())",
+  "test": "cargo test -p nocturne-ops --lib -- coverage::"
+ },
+ {
+  "name": "eleven switches behind one fibre are eleven events",
+  "file": "crates/nocturne-ops/src/happened.rs",
+  "old": "pub const SAME_MINUTES_MS: i64 = 180_000;",
+  "new": "pub const SAME_MINUTES_MS: i64 = 0;",
+  "test": "cargo test -p nocturne-ops --lib -- happened::"
+ }
+]
