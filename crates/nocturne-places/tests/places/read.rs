@@ -632,6 +632,26 @@ async fn a_serial_number_that_the_device_said_itself_is_not_written_over() {
 }
 
 #[tokio::test]
+async fn a_login_somebody_made_while_the_list_waited_is_not_made_again() {
+    let world = World::new();
+    world.campus().await;
+    let list = "Camera;Building;User;Password\nCAM-1;Building B;admin;hunter2\n";
+    let reading = world
+        .read(list, json!({"columns": {"3": "credentials"}}))
+        .await;
+    world
+        .ask(
+            "credentials.create",
+            json!({"name": "All cameras", "username": "admin", "password": "hunter2"}),
+        )
+        .await;
+    world.write_reading(&reading).await;
+    let logins = world.ask("credentials.list", json!({})).await;
+    assert_eq!(names(&logins), ["All cameras"]);
+    assert_eq!(world.path("CAM-1").await, "Building B");
+}
+
+#[tokio::test]
 async fn a_cable_from_a_socket_into_itself_is_stopped_in_its_row() {
     let world = World::new();
     world.campus().await;
