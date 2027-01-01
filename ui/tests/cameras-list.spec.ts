@@ -204,8 +204,8 @@ test('the sentence for a ticket is copied with one press, and the arrows walk on
   await open(page, `/cameras/c/${rows[0]?.device_id}`);
   await page.getByRole('button', { name: 'Copy: The sentence' }).click();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toBe(rows[0]?.sentence);
-  expect(copied).toContain('ATTIC-B');
+  // What it says of the state may have changed since: the monitoring asks it.
+  expect(copied).toMatch(/^Camera 15, Attic 3\b.* Building B\. On ATTIC-B port 3 \(list, today\), hangs on SW-B2 Gi1\/0\/12\.$/);
   await page.getByRole('button', { name: /^The one after: Attic 4/ }).click();
   await expect(page.getByText(/^Camera 16, Attic 4\b/)).toBeVisible();
   await page.getByRole('button', { name: /^The one before: Attic 3/ }).click();
