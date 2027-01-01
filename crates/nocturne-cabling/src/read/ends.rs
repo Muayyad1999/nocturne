@@ -140,9 +140,7 @@ impl Reader<'_> {
                         (found.of == gear).then(|| text[at + ch.len_utf8()..].trim().to_owned())
                     });
                 match port {
-                    Some(port) => {
-                        self.with_ports(work, cell, Who::There(gear), &port, Side::Front)
-                    }
+                    Some(port) => self.with_ports(work, cell, Who::There(gear), &port, Side::Front),
                     None => Got::Not(format!("“{text}” names no port.")),
                 }
             }
@@ -275,9 +273,13 @@ impl Reader<'_> {
         }
         // "Room 204" at the other end is no thing.
         if super::layout::is_a_place(self.near, text) {
-            let (got, asked) =
-                self.book
-                    .way(&mut self.asks, work.n, self.within.as_ref(), text, Default::default());
+            let (got, asked) = self.book.way(
+                &mut self.asks,
+                work.n,
+                self.within.as_ref(),
+                text,
+                Default::default(),
+            );
             for ask in &asked {
                 work.asked(Some(cell), ask);
             }
@@ -299,7 +301,9 @@ impl Reader<'_> {
         let usual = match otherwise {
             Otherwise::Ask(kind) | Otherwise::Make(kind) => kind,
         };
-        let kind = kind_by_name(text).or_else(|| thing_kind(text)).unwrap_or(usual);
+        let kind = kind_by_name(text)
+            .or_else(|| thing_kind(text))
+            .unwrap_or(usual);
         if near.is_empty() && matches!(otherwise, Otherwise::Make(_)) {
             return self.write_down(work, text, kind);
         }
@@ -319,7 +323,10 @@ impl Reader<'_> {
                 .fold(question, |question, of| {
                     question.or_in(of.to_string(), records.name(of), records.line(of))
                 })
-                .or(NEW, format!("Write “{text}” down as a new {}", kind.label()));
+                .or(
+                    NEW,
+                    format!("Write “{text}” down as a new {}", kind.label()),
+                );
             match port {
                 Some((thing, port)) => question.or(
                     PORT,
@@ -328,7 +335,7 @@ impl Reader<'_> {
                 None => question,
             }
             .or(NONE, "Leave it out")
-                .free(Free::Thing)
+            .free(Free::Thing)
         });
         work.asked(Some(cell), &ask);
         self.end_answered(work, cell, answer, text, kind, port)
@@ -419,10 +426,9 @@ impl Reader<'_> {
                 tmp: tmp.clone(),
                 op: Op::Gear(GearOp::Save(SaveGear {
                     tmp: Some(tmp.clone()),
-                    set: Set::new().with("name", name).with_some(
-                        "kind",
-                        (kind != GearKind::Unknown).then(|| kind.word()),
-                    ),
+                    set: Set::new()
+                        .with("name", name)
+                        .with_some("kind", (kind != GearKind::Unknown).then(|| kind.word())),
                     ..SaveGear::default()
                 })),
                 needs: Vec::new(),
@@ -478,7 +484,11 @@ impl Reader<'_> {
                 let Some(one) = all.into_iter().next() else {
                     return Got::Nothing;
                 };
-                let side = if one.side == Side::Rear { Side::Rear } else { side };
+                let side = if one.side == Side::Rear {
+                    Side::Rear
+                } else {
+                    side
+                };
                 let end = End::Ports {
                     who,
                     side,
@@ -506,7 +516,10 @@ impl Reader<'_> {
             })
             .about(&what, Some(column));
             let question = could_be.iter().fold(question, |question, was| {
-                question.or(format!("={was}"), format!("{was}, and the spreadsheet took it for a day"))
+                question.or(
+                    format!("={was}"),
+                    format!("{was}, and the spreadsheet took it for a day"),
+                )
             });
             among
                 .iter()
@@ -611,11 +624,7 @@ impl Reader<'_> {
         let mut taken = None;
         for (here, other) in [(a, b), (b, a)] {
             let all: Vec<(Ref, Cable)> = match (here.port(i), here) {
-                (Some(port), _) => records
-                    .in_socket(&port)
-                    .iter()
-                    .filter_map(cable)
-                    .collect(),
+                (Some(port), _) => records.in_socket(&port).iter().filter_map(cable).collect(),
                 // Without a port it is any cable of the thing that has an end
                 // without one, or that goes where this one goes.
                 (None, End::Thing(Who::There(of))) => {
@@ -672,7 +681,10 @@ impl Reader<'_> {
                 return;
             }
             (End::Words { .. }, End::Words { .. }) => {
-                work.stop(Code::NotFound, "Neither end is a thing that is written down.");
+                work.stop(
+                    Code::NotFound,
+                    "Neither end is a thing that is written down.",
+                );
                 return;
             }
             _ => a.count().max(b.count()),
@@ -718,7 +730,8 @@ impl Reader<'_> {
                         end: which.0,
                         to: self.op_side(end, &[i]),
                     })));
-                    work.say.push(format!("its port, {}", self.one_port(end, i)));
+                    work.say
+                        .push(format!("its port, {}", self.one_port(end, i)));
                     if with_look {
                         self.look_of(work, &of, &cable);
                     }
@@ -764,7 +777,11 @@ impl Reader<'_> {
             work.say.push(if chosen.len() > 1 {
                 format!("{} cables", chosen.len())
             } else {
-                format!("{} to {}", self.one_port(&a, chosen[0]), self.one_port(b, chosen[0]))
+                format!(
+                    "{} to {}",
+                    self.one_port(&a, chosen[0]),
+                    self.one_port(b, chosen[0])
+                )
             });
         }
     }
@@ -935,7 +952,10 @@ impl Reader<'_> {
             return;
         }
         if stops.len() < 2 {
-            work.stop(Code::NotFound, "A cable has two ends, and only one is named here.");
+            work.stop(
+                Code::NotFound,
+                "A cable has two ends, and only one is named here.",
+            );
             return;
         }
         self.through(work, &stops, true);
@@ -1080,7 +1100,10 @@ impl Reader<'_> {
                 return;
             }
             Got::Not(why) => {
-                work.wrong(port.as_ref().map_or(item.cell, |port| port.cell), why.clone());
+                work.wrong(
+                    port.as_ref().map_or(item.cell, |port| port.cell),
+                    why.clone(),
+                );
                 work.stop(Code::NoSuchPort, why);
                 return;
             }
@@ -1159,12 +1182,7 @@ impl Reader<'_> {
         }
     }
 
-    fn mark(
-        &mut self,
-        work: &mut Work,
-        set: Set,
-        now: Option<crate::model::PortMark>,
-    ) -> Set {
+    fn mark(&mut self, work: &mut Work, set: Set, now: Option<crate::model::PortMark>) -> Set {
         use crate::model::PortMark;
         let Some(item) = work.first(Plain::Mark).cloned() else {
             return set;
@@ -1273,10 +1291,7 @@ impl Reader<'_> {
                     .made
                     .called
                     .get(&fold(&name).key)
-                    .and_then(|all| {
-                        all.iter()
-                            .find(|tmp| self.made.things[*tmp].place == place)
-                    })
+                    .and_then(|all| all.iter().find(|tmp| self.made.things[*tmp].place == place))
                     .cloned();
                 match tmp {
                     Some(tmp) => self.made_by(work, &tmp),
@@ -1496,9 +1511,13 @@ fn joins(cable: &Cable, here: &End, other: &End, i: usize) -> Joins {
             (Written::Port { port }, _) if end.port(i).is_some() => {
                 (end.port(i).as_ref() == Some(port)).then_some(true)
             }
-            (written, End::Ports { who: Who::There(of), .. }) => {
-                (written.gear().as_ref() == Some(of)).then_some(false)
-            }
+            (
+                written,
+                End::Ports {
+                    who: Who::There(of),
+                    ..
+                },
+            ) => (written.gear().as_ref() == Some(of)).then_some(false),
             (written, End::Thing(Who::There(of))) => {
                 (written.gear().as_ref() == Some(of)).then_some(true)
             }

@@ -6,6 +6,7 @@
 
 use nocturne_app::{App, AppError, AppResult};
 use nocturne_cabling::ident::Ref;
+use nocturne_cabling::read::Held;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -17,13 +18,17 @@ pub fn of_text(text: &str) -> String {
     hex::encode(&Sha256::digest(text.as_bytes())[..12])
 }
 
-pub fn of_items(items: &[Item]) -> String {
+pub fn of_items(items: &[Item], held: &[(u32, Held)]) -> String {
     let mut all = Sha256::new();
     for item in items {
         // Plain data with text for keys, in the order of the alphabet.
         let op = serde_json::to_string(&item.op).unwrap_or_default();
         all.update(op.as_bytes());
         all.update([0]);
+    }
+    // Where a secret goes, and never anything made from the secret.
+    for (row, held) in held {
+        all.update(format!("{row} {:?} {:?}\n", held.to, held.of).as_bytes());
     }
     hex::encode(&all.finalize()[..12])
 }

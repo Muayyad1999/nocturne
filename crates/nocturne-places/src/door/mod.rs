@@ -37,10 +37,12 @@ pub use types::{
 };
 pub use undo::{UndoParams, Undone};
 
+pub(crate) use hash::of_items as hash_of;
 pub(crate) use prepare::{Inner, Prepared, inner, places_put_into};
 
 use crate::out::{self, Assistant, Caller, Mark, Reach, Takes};
 use crate::picture::{self, Picture, Pictures};
+use crate::read::logins::{self, Login};
 use crate::secret::Texts;
 use step::{Answer, Detail, Head, SiteWrite, StepRow};
 use write::{Refused, Sheet};
@@ -67,8 +69,15 @@ pub fn init(builder: &mut AppBuilder) {
             assistant: Assistant::Never("a person writes down where things are, or says yes to it"),
         },
         |app: App, caller: Caller, params: ApplyParams| async move {
-            let request = params.request(&app.state::<Door>().shelf)?;
-            apply(&app, &caller, request).await
+            let door = app.state::<Door>();
+            let request = params.request(&door.shelf, &caller.who)?;
+            let list = request.list.clone();
+            let applied = apply(&app, &caller, request).await?;
+            if let (Some((sheet, wanted)), Some(step)) = (list, applied.step) {
+                door.shelf.written(&caller.who, &wanted.id, step);
+                crate::read::was_written(&app, &caller, &sheet);
+            }
+            Ok(applied)
         },
     );
     out::add(
@@ -160,7 +169,7 @@ impl Make for List<'_> {
 /// one step.
 pub async fn apply(app: &App, caller: &Caller, request: Request) -> AppResult<Applied> {
     let request = Arc::new(request.checked()?);
-    let ops_hash = hash::of_items(&request.items);
+    let ops_hash = hash::of_items(&request.items, &request.held);
     if request.dry_run {
         let base = picture::now(app)?;
         let prepared = prepare::list(app, caller, base, &request, &ops_hash).await?;
@@ -312,6 +321,7 @@ async fn commit(
     if prepared.changes.is_empty()
         && prepared.sites.writes.is_empty()
         && prepared.forgetting.is_none()
+        && prepared.logins.is_empty()
     {
         // Nothing says anything else than before: that is no step.
         return Ok(applied);
@@ -351,7 +361,14 @@ async fn commit(
         about: &about,
         forgetting: prepared.forgetting.as_ref(),
     };
-    with_the_others(app, &prepared.sites.writes, &texts, &sheet).await?;
+    with_the_others(
+        app,
+        &prepared.sites.writes,
+        &texts,
+        &prepared.logins,
+        &sheet,
+    )
+    .await?;
 
     let mut records = prepared.draft.finished(step, &prepared.changes);
     for row in prepared.forgetting.iter().flat_map(|all| &all.rows) {
@@ -425,6 +442,7 @@ async fn with_the_others(
     app: &App,
     writes: &[SiteWrite],
     texts: &Texts,
+    logins: &[Login],
     sheet: &Sheet<'_>,
 ) -> AppResult<()> {
     if let Err(err) = sites::into_the_inventory(app, writes).await {
@@ -438,11 +456,20 @@ async fn with_the_others(
             return Err(err);
         }
     };
+    let made = match logins::make(app, logins) {
+        Ok(made) => made,
+        Err(err) => {
+            Texts::take_back(app, was);
+            take_back(app, writes).await;
+            return Err(err);
+        }
+    };
     let err = match write::write(app.store(), sheet) {
         Ok(Ok(())) => return Ok(()),
         Ok(Err(refused)) => why_refused(app, &refused),
         Err(err) => err,
     };
+    logins::unmake(app, &made);
     Texts::take_back(app, was);
     take_back(app, writes).await;
     Err(err)

@@ -43,9 +43,7 @@ pub(super) fn campus() -> Handful {
     few.place("a1", "Floor 1", Some("a"));
     few.place("c1a", "Closet 1A", Some("a1"));
     few.place("r1", "Rack 1", Some("c1a"));
-    let ports = |count: u32| -> Vec<String> {
-        (1..=count).map(|n| format!("Gi1/0/{n}")).collect()
-    };
+    let ports = |count: u32| -> Vec<String> { (1..=count).map(|n| format!("Gi1/0/{n}")).collect() };
     let device = |name: &str, address: &str, model: &str, serial: &str| Device {
         name: name.into(),
         address: Some(address.into()),
@@ -105,7 +103,11 @@ pub(super) fn campus() -> Handful {
 
 /// The days since 1970, for a place without summer time.
 pub(super) fn begins(day: Day) -> i64 {
-    let (y, m, d) = (i64::from(day.year), i64::from(day.month), i64::from(day.day));
+    let (y, m, d) = (
+        i64::from(day.year),
+        i64::from(day.month),
+        i64::from(day.day),
+    );
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let of_era = y.rem_euclid(400);
@@ -280,9 +282,17 @@ pub(super) fn list(name: &str) -> String {
     let all = lists();
     let path = all
         .iter()
-        .find(|path| path.file_name().unwrap().to_str().unwrap().starts_with(name))
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with(name)
+        })
         .unwrap_or_else(|| panic!("there is a list {name}"));
-    bytes::decode(&std::fs::read(path).unwrap(), None).unwrap().text
+    bytes::decode(&std::fs::read(path).unwrap(), None)
+        .unwrap()
+        .text
 }
 
 fn lists() -> Vec<PathBuf> {

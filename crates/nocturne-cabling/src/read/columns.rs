@@ -103,7 +103,11 @@ fn by_heading(senses: &Senses) -> Option<Guess> {
     } else if has(Sense::Bought) {
         Is(Plain::Bought)
     } else if has(Sense::Uplink) {
-        Is(if port { Plain::HangsOnPort } else { Plain::HangsOn })
+        Is(if port {
+            Plain::HangsOnPort
+        } else {
+            Plain::HangsOn
+        })
     } else if has(Sense::From) && !has(Sense::To) {
         Is(if port { Plain::FromPort } else { Plain::From })
     } else if has(Sense::To) && !has(Sense::From) {
@@ -311,10 +315,7 @@ impl Columns {
             // even when somebody says so; by its cells alone it may be one
             // after all, and then a person has to say that.
             let is_held = column.secret.is_some()
-                && (column
-                    .heading
-                    .as_deref()
-                    .is_some_and(heading_is_secret)
+                && (column.heading.as_deref().is_some_and(heading_is_secret)
                     || because == Because::Remembered);
             if is_held && !role.is_secret() && role != Role::LEAVE {
                 continue;
@@ -350,7 +351,8 @@ impl Columns {
 
     fn what_about(&self, grid: &Grid, layout: &Layout, around: &Around<'_>) -> About {
         let guesses = self.guesses();
-        let any = |holds: &dyn Fn(Guess) -> bool| guesses.iter().flatten().any(|guess| holds(*guess));
+        let any =
+            |holds: &dyn Fn(Guess) -> bool| guesses.iter().flatten().any(|guess| holds(*guess));
         let is = |plain| any(&|guess| guess == Guess::Is(plain));
         if guesses.iter().all(Option::is_none) {
             return self.what_about_by_cells(grid, layout, around);
@@ -395,7 +397,8 @@ impl Columns {
         if self.repeats_things_with_ports(&guesses) && !is(Plain::HangsOn) {
             return About::Ports;
         }
-        let rack = any(&|guess| matches!(guess, Guess::Place(PlaceKind::Rack, _))) || is(Plain::Rack);
+        let rack =
+            any(&|guess| matches!(guess, Guess::Place(PlaceKind::Rack, _))) || is(Plain::Rack);
         if (rack || is(Plain::Form) || is(Plain::Depth))
             && (is(Plain::Height) || is(Plain::Units) || is(Plain::Form) || is(Plain::Depth))
             && !any_thing
@@ -492,9 +495,7 @@ impl Columns {
                     .map(|(_, text)| text)
             };
             let all = lines().count();
-            let connecting = lines()
-                .filter(|line| super::line::connects(line))
-                .count();
+            let connecting = lines().filter(|line| super::line::connects(line)).count();
             if connecting * 10 >= all * 6 && all > 0 {
                 return About::Connect;
             }
@@ -508,7 +509,8 @@ impl Columns {
             .iter()
             .filter(|column| column.profile.mostly(column.profile.thing_and_port, 60))
             .count();
-        if ends >= 1 && filled.len() >= 2 && matches!(grid.separator, Separator::Arrow) || ends >= 2 {
+        if ends >= 1 && filled.len() >= 2 && matches!(grid.separator, Separator::Arrow) || ends >= 2
+        {
             return About::Cables;
         }
         let places = filled
@@ -550,7 +552,11 @@ impl Columns {
 
     /// Which of the headings that name a thing is over the names of the rows.
     fn name_column(&self, guesses: &[Option<Guess>]) -> Option<usize> {
-        if let Some(at) = self.all.iter().position(|column| column.role.is(Plain::Name)) {
+        if let Some(at) = self
+            .all
+            .iter()
+            .position(|column| column.role.is(Plain::Name))
+        {
             return Some(at);
         }
         let rank = |index: usize, guess: Guess| {
@@ -743,7 +749,10 @@ impl Columns {
             .flatten()
             .any(|guess| matches!(guess, Guess::Is(Plain::From | Plain::To)));
         let names_a_thing = |guess: &Option<Guess>| {
-            matches!(guess, Some(Guess::Thing(_) | Guess::Is(Plain::Name | Plain::Panel)))
+            matches!(
+                guess,
+                Some(Guess::Thing(_) | Guess::Is(Plain::Name | Plain::Panel))
+            )
         };
         let ends: Vec<usize> = guesses
             .iter()
@@ -1038,8 +1047,7 @@ impl Columns {
         }
         for index in left {
             let has_place = self.all.iter().any(|column| {
-                column.role.is(Plain::Place)
-                    || column.role.plain().and_then(Plain::place).is_some()
+                column.role.is(Plain::Place) || column.role.plain().and_then(Plain::place).is_some()
             });
             let profile = &self.all[index].profile;
             let plain = if profile.mostly(profile.thing, 50) && !self.has(Plain::HangsOn) {
@@ -1081,10 +1089,7 @@ impl Columns {
         for (index, guess) in guesses.iter().enumerate() {
             self.addresses_are_only_looked_for(index);
             let is_left = self.all[index].role == Role::LEAVE
-                && !matches!(
-                    self.all[index].because,
-                    Because::You | Because::Remembered
-                )
+                && !matches!(self.all[index].because, Because::You | Because::Remembered)
                 && self.all[index].profile.filled > 0;
             if !is_left {
                 continue;
@@ -1194,7 +1199,7 @@ impl Columns {
                     filled += 1;
                     if sample.len() < 3 && !column.is_held() {
                         let text: String = one_line(text).chars().take(60).collect();
-                        if !sample.contains(&text) {
+                        if !sample.contains(&text) && looks_like_a_secret(&text).is_none() {
                             sample.push(text);
                         }
                     }
@@ -1209,11 +1214,7 @@ impl Columns {
                     filled,
                     secret: column.secret.clone(),
                     offers: if column.secret.is_some() {
-                        vec![
-                            Role::LEAVE,
-                            Role::Vault(vault),
-                            Plain::Credentials.into(),
-                        ]
+                        vec![Role::LEAVE, Role::Vault(vault), Plain::Credentials.into()]
                     } else {
                         Vec::new()
                     },
@@ -1236,7 +1237,14 @@ impl Column {
     fn vault_name(&self) -> String {
         self.heading
             .as_deref()
-            .map(|heading| heading.chars().take(40).collect::<String>().trim().to_owned())
+            .map(|heading| {
+                heading
+                    .chars()
+                    .take(40)
+                    .collect::<String>()
+                    .trim()
+                    .to_owned()
+            })
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| SECRET_NAME.to_owned())
     }
@@ -1272,10 +1280,10 @@ fn of_kind(kind: PlaceKind) -> Plain {
 fn is_secret<'t>(column: &Column, cells: impl Iterator<Item = &'t str>) -> Option<String> {
     let heading = column.heading.as_deref().unwrap_or_default();
     if heading_is_secret(heading) && !column.senses.has(Sense::Login) {
-        return Some(looks_like_a_secret(&format!("{heading}: 4711")).map_or_else(
-            || "a password or a code".to_owned(),
-            str::to_owned,
-        ));
+        return Some(
+            looks_like_a_secret(&format!("{heading}: 4711"))
+                .map_or_else(|| "a password or a code".to_owned(), str::to_owned),
+        );
     }
     let profile = &column.profile;
     // Serial numbers look like passwords; under a heading that says what they

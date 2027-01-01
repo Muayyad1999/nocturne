@@ -321,7 +321,9 @@ impl Reader<'_> {
                 FORMS
                     .iter()
                     .fold(
-                        Question::new("What kind of rack are those of which the list does not say?"),
+                        Question::new(
+                            "What kind of rack are those of which the list does not say?",
+                        ),
                         |question, (_, word, label)| question.or(*word, *label),
                     )
                     .taken("cabinet")
@@ -587,22 +589,19 @@ impl Reader<'_> {
         );
         set = self.own_fields(work, set, &now.rec.fields);
         let tmp = format!("n{}", work.n);
-        self.written
-            .people
-            .insert(key, (work.n, tmp.clone()));
+        self.written.people.insert(key, (work.n, tmp.clone()));
         if set.is_empty() {
             return;
         }
         if of.is_some() {
             work.say.push("writes what is new".into());
         }
-        work.ops
-            .push(Op::Contact(ContactOp::Save(SaveContact {
-                tmp: of.is_none().then_some(tmp),
-                of: of.map(|of| (&of).into()),
-                set,
-                ..SaveContact::default()
-            })));
+        work.ops.push(Op::Contact(ContactOp::Save(SaveContact {
+            tmp: of.is_none().then_some(tmp),
+            of: of.map(|of| (&of).into()),
+            set,
+            ..SaveContact::default()
+        })));
     }
 }
 

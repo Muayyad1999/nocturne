@@ -36,10 +36,8 @@ pub(super) fn entries<'g>(lines: impl Iterator<Item = &'g Line> + Clone) -> Vec<
             .unwrap_or_default()
     };
     // All of them have a number, or the numbers are names.
-    let by_number = lines.clone().count() > 1
-        && lines
-            .clone()
-            .all(|line| numbered(text_of(line)).is_some());
+    let by_number =
+        lines.clone().count() > 1 && lines.clone().all(|line| numbered(text_of(line)).is_some());
     lines
         .map(|line| {
             let text = text_of(line);
@@ -86,7 +84,8 @@ pub(super) fn is_one(grid: &Grid, layout: &Layout, names: &dyn Names) -> bool {
     if entries.is_empty() {
         return false;
     }
-    let count = |holds: &dyn Fn(&Entry) -> bool| entries.iter().filter(|entry| holds(entry)).count();
+    let count =
+        |holds: &dyn Fn(&Entry) -> bool| entries.iter().filter(|entry| holds(entry)).count();
     let things = count(&|entry| is_a_thing(names, &entry.text));
     let places = count(&|entry| {
         let parts = split_path(&entry.text);
@@ -139,9 +138,17 @@ mod tests {
             .collect();
         assert_eq!(
             said,
-            [(1, "Building A"), (2, "Floor 1"), (3, "Closet 1A"), (1, "Gym")]
+            [
+                (1, "Building A"),
+                (2, "Floor 1"),
+                (3, "Closet 1A"),
+                (1, "Gym")
+            ]
         );
         // A house number is no such number.
-        assert_eq!(read("12 Main Street\n14 Main Street").0[0].text, "12 Main Street");
+        assert_eq!(
+            read("12 Main Street\n14 Main Street").0[0].text,
+            "12 Main Street"
+        );
     }
 }

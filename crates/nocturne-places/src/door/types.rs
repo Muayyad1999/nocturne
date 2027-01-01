@@ -4,14 +4,16 @@ use std::collections::BTreeMap;
 
 use nocturne_app::{AppError, AppResult};
 use nocturne_cabling::ident::Ref;
-use nocturne_cabling::model::How;
+use nocturne_cabling::model::{How, Who};
 use nocturne_cabling::op::{MAX_OPS, Op};
 use nocturne_cabling::rules::{Level, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::shelf::{FromReading, Shelf};
+use super::shelf::{FromReading, Items, Sheet, Shelf};
 use super::too_many;
+use nocturne_cabling::read::Held;
+use std::sync::Arc;
 
 /// The parameters of `places.apply`.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -79,11 +81,19 @@ pub struct Request {
     /// Fill the inventory's Site where it is empty. Missing: where the
     /// settings say so and nothing selects by that text yet.
     pub fill_site: Option<bool>,
+    /// Texts of a list that go to the vault or to Credentials, with the
+    /// number of their row.
+    pub held: Vec<(u32, Held)>,
+    /// The list it was read from, and what of it is wanted: to see whether it
+    /// still does the same when somebody wrote something since.
+    pub list: Option<(Arc<Sheet>, FromReading)>,
 }
 
 impl ApplyParams {
-    pub fn request(self, shelf: &Shelf) -> AppResult<Request> {
-        let (items, how) = match (self.ops, &self.reading) {
+    pub fn request(self, shelf: &Shelf, who: &Who) -> AppResult<Request> {
+        let mut held = Vec::new();
+        let mut list = None;
+        let (items, how) = match (self.ops, self.reading) {
             (Some(ops), None) => {
                 if ops.len() > MAX_OPS {
                     return Err(too_many(ops.len()));
@@ -99,7 +109,13 @@ impl ApplyParams {
                     .collect::<AppResult<Vec<_>>>()?;
                 (items, How::Typed)
             }
-            (None, Some(reading)) => (shelf.items(reading)?, How::Import),
+            (None, Some(reading)) => {
+                let sheet = shelf.get(who, &reading.id)?.sheet;
+                let all: Items = sheet.items(&reading)?;
+                held = all.held;
+                list = Some((sheet, reading));
+                (all.items, How::Import)
+            }
             _ => return Err(AppError::invalid("send either `ops` or a `reading`")),
         };
         Ok(Request {
@@ -120,6 +136,8 @@ impl ApplyParams {
             once: self.once,
             whys: self.whys,
             fill_site: self.fill_site,
+            held,
+            list,
         })
     }
 }

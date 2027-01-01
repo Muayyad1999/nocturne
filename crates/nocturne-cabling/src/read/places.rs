@@ -425,12 +425,12 @@ impl<'a> Book<'a> {
             let answer = asks.ask(self.near, &ask, n, || {
                 let names: Vec<String> = near.iter().map(|of| records.name(of)).collect();
                 let question = Question::new(if several {
-                    format!("There are {} places called “{text}”. Which is meant?", near.len())
-                } else {
                     format!(
-                        "No place is called “{text}”. Is it {}?",
-                        listing(&names, 3)
+                        "There are {} places called “{text}”. Which is meant?",
+                        near.len()
                     )
+                } else {
+                    format!("No place is called “{text}”. Is it {}?", listing(&names, 3))
                 });
                 let question = near.iter().take(8).fold(question, |question, of| {
                     question.or_in(of.to_string(), records.name(of), records.line(of))

@@ -127,7 +127,10 @@ impl Profile {
         add(&mut self.whole, number.is_some());
         add(
             &mut self.usual_ports,
-            matches!(number, Some(4 | 5 | 6 | 8 | 10 | 12 | 16 | 18 | 20 | 24 | 26 | 28 | 48 | 52)),
+            matches!(
+                number,
+                Some(4 | 5 | 6 | 8 | 10 | 12 | 16 | 18 | 20 | 24 | 26 | 28 | 48 | 52)
+            ),
         );
         add(
             &mut self.date,
@@ -136,7 +139,10 @@ impl Profile {
         add(&mut self.length, cell::length_mm(text, None).is_some());
         add(&mut self.colour, cell::colour(text).is_some());
         add(&mut self.cable_type, cell::cable_type(text).is_some());
-        add(&mut self.thing_word, words <= 5 && thing_kind(text).is_some());
+        add(
+            &mut self.thing_word,
+            words <= 5 && thing_kind(text).is_some(),
+        );
         add(&mut self.yes_no, yes_no(text).is_some());
         add(&mut self.password, is_like_a_password(text));
         add(
@@ -219,10 +225,7 @@ pub(super) fn is_port(text: &str) -> bool {
                               tengigabitethernet eth ether ethernet ge xe sfp sfpsfpplus sfpplus \
                               qsfp combo port lan po twe fo hu uplink wan g x";
     let text = text.trim();
-    let begin: String = text
-        .chars()
-        .take_while(|ch| !ch.is_ascii_digit())
-        .collect();
+    let begin: String = text.chars().take_while(|ch| !ch.is_ascii_digit()).collect();
     let rest = &text[begin.len()..];
     if rest.is_empty()
         || !rest
@@ -246,9 +249,18 @@ pub(super) fn says_how_many(text: &str) -> bool {
     }
     // `8p+2c`, or a word that says that it is about ports.
     let has_word = |word: &str| {
-        ["port", "poe", "sfp", "rj45", "منفذ", "منافذ", "puerto", "copper"]
-            .iter()
-            .any(|known| word.contains(known))
+        [
+            "port",
+            "poe",
+            "sfp",
+            "rj45",
+            "منفذ",
+            "منافذ",
+            "puerto",
+            "copper",
+        ]
+        .iter()
+        .any(|known| word.contains(known))
     };
     let plain = fold(text).key;
     has_word(&plain) || (Sockets::parse(text).is_some() && text.contains('+'))
@@ -262,11 +274,14 @@ pub(super) fn is_like_a_password(text: &str) -> bool {
         return false;
     }
     let has = |holds: fn(char) -> bool| usize::from(text.chars().any(holds));
-    let sign = |ch: char| !ch.is_alphanumeric() && !matches!(ch, '-' | '_' | '.' | '/' | ':' | ',' | '(' | ')');
+    let sign = |ch: char| {
+        !ch.is_alphanumeric() && !matches!(ch, '-' | '_' | '.' | '/' | ':' | ',' | '(' | ')')
+    };
     let sorts = has(char::is_lowercase) + has(char::is_uppercase) + has(char::is_numeric);
     let has_sign = text.chars().any(sign);
     // `name@example.org` has a sign and is none.
-    let is_mail = text.contains('@') && text.rsplit('@').next().is_some_and(|end| end.contains('.'));
+    let is_mail =
+        text.contains('@') && text.rsplit('@').next().is_some_and(|end| end.contains('.'));
     has_sign && sorts >= 2 && !is_mail
 }
 
@@ -289,7 +304,14 @@ mod tests {
 
     #[test]
     fn a_port_and_a_bare_number_are_told_from_a_name() {
-        for text in ["Gi1/0/5", "1/0/5", "ether5", "sfp-sfpplus1", "Port 5", "eth0/1"] {
+        for text in [
+            "Gi1/0/5",
+            "1/0/5",
+            "ether5",
+            "sfp-sfpplus1",
+            "Port 5",
+            "eth0/1",
+        ] {
             assert!(is_port(text), "{text}");
         }
         for text in ["12", "SW-5", "10.0.0.1", "Panel 5", "Room 204", ""] {
@@ -309,8 +331,14 @@ mod tests {
             assert!(is_like_a_password(text), "{text}");
         }
         for text in [
-            "TL-SG108PE", "SW-CORE", "10.0.0.1", "Gi1/0/5", "00:11:22:33:44:55", "Building B",
-            "bob@example.org", "https://a.b/c?d=1",
+            "TL-SG108PE",
+            "SW-CORE",
+            "10.0.0.1",
+            "Gi1/0/5",
+            "00:11:22:33:44:55",
+            "Building B",
+            "bob@example.org",
+            "https://a.b/c?d=1",
         ] {
             assert!(!is_like_a_password(text), "{text}");
         }

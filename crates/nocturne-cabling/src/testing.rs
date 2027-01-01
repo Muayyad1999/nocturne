@@ -62,7 +62,13 @@ impl Handful {
     }
 
     /// A device of the inventory, with the ports that were read from it.
-    pub fn in_inventory(&mut self, id: &str, device: Device, ports: &[String], place: Option<&str>) {
+    pub fn in_inventory(
+        &mut self,
+        id: &str,
+        device: Device,
+        ports: &[String],
+        place: Option<&str>,
+    ) {
         let mut gear = Gear {
             kind: GearKind::Switch,
             place: place.map(Ref::place),

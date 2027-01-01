@@ -6,23 +6,19 @@ use crate::model::GearKind;
 use crate::op::{CableOp, ContactOp, GearOp, Op, PortOp, Side};
 
 use super::role::{Plain, Role};
-use super::types::{Keep, NewSecrets, NewThings, Reading, RowStatus, WillMake, count};
+use super::types::{Keep, NewSecrets, NewThings, Reading, RowStatus, Shared, WillMake, count};
 
 /// So many names say what sort of things they are.
 const NAMES: usize = 5;
 
 /// The things and people that several rows need, in the order they have to be
 /// made: what one of them needs itself comes first.
-pub(super) fn needed(reading: &Reading, needs: &[String]) -> Vec<String> {
+pub fn needed(shared: &BTreeMap<String, Shared>, needs: &[String]) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
     for tmp in needs {
         let mut chain = vec![tmp.clone()];
         let mut at = tmp.clone();
-        while let Some(next) = reading
-            .shared
-            .get(&at)
-            .and_then(|shared| shared.needs.first())
-        {
+        while let Some(next) = shared.get(&at).and_then(|shared| shared.needs.first()) {
             if chain.contains(next) {
                 break;
             }
@@ -42,7 +38,7 @@ pub(super) fn will_make(reading: &Reading) -> WillMake {
     let mut will = WillMake::default();
     let mut things: BTreeMap<&'static str, (GearKind, u32, Vec<String>)> = BTreeMap::new();
     let mut secrets: BTreeMap<Role, u32> = BTreeMap::new();
-    let mut shared: HashSet<String> = HashSet::new();
+    let mut made: HashSet<String> = HashSet::new();
     let mut rows_of: HashMap<String, (u32, u32)> = HashMap::new();
     let sides = |side: &Side| match side {
         Side::Many(all) => count(all.len()),
@@ -78,10 +74,10 @@ pub(super) fn will_make(reading: &Reading) -> WillMake {
         if !matches!(row.status, RowStatus::New | RowStatus::Changed) {
             continue;
         }
-        for tmp in needed(reading, &row.needs) {
+        for tmp in needed(&reading.shared, &row.needs) {
             let (rows, _) = rows_of.entry(tmp.clone()).or_insert((0, row.n));
             *rows += 1;
-            if shared.insert(tmp.clone())
+            if made.insert(tmp.clone())
                 && let Some(one) = reading.shared.get(&tmp)
             {
                 counts(&one.op, &mut will);

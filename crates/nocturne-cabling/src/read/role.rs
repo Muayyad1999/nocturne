@@ -178,6 +178,62 @@ impl Plain {
     }
 }
 
+impl About {
+    /// What a column of such a list can be taken as: the menu over it, in its
+    /// order. A field of one's own and a name in the vault come besides.
+    pub fn menu(self) -> impl Iterator<Item = Plain> {
+        use Plain as P;
+        let fits = move |plain: Plain| {
+            let names_a_place = plain.place().is_some() || plain == P::Place;
+            let is_held = matches!(plain, P::Login | P::Credentials);
+            match self {
+                About::Things => {
+                    names_a_place
+                        || is_held
+                        || (P::Name..=P::Warranty).contains(&plain)
+                        || (P::Unit..=P::OwnPort).contains(&plain)
+                }
+                About::Places => {
+                    names_a_place
+                        || is_held
+                        || (P::Number..=P::Phone).contains(&plain)
+                        || matches!(
+                            plain,
+                            P::Name | P::Kind | P::Notes | P::Aliases | P::Code | P::Owner
+                        )
+                }
+                About::Ports => {
+                    names_a_place
+                        || (P::Thing..=P::Mark).contains(&plain)
+                        || matches!(plain, P::Notes | P::Use)
+                }
+                About::Cables => (P::From..=P::CableType).contains(&plain) || plain == P::Notes,
+                About::Jacks => {
+                    names_a_place
+                        || matches!(
+                            plain,
+                            P::Jack | P::Panel | P::PanelPort | P::Label | P::Sits | P::Notes
+                        )
+                }
+                About::Racks => {
+                    names_a_place
+                        || (P::Form..=P::Depth).contains(&plain)
+                        || matches!(plain, P::Name | P::Notes | P::Code)
+                }
+                About::Contacts => {
+                    matches!(plain, P::Name | P::Phone | P::Notes)
+                }
+                // Whole lines, and no columns.
+                About::Connect | About::Units | About::Rack => false,
+            }
+        };
+        Plain::ALL
+            .iter()
+            .copied()
+            .filter(move |plain| *plain == P::Leave || fits(*plain))
+    }
+}
+
 /// What a secret from a list is called where nobody gave it a name.
 pub const SECRET_NAME: &str = "Door code";
 /// The longest name of one, as the vault takes it.

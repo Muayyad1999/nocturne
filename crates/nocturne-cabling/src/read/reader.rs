@@ -20,7 +20,7 @@ use super::role::{About, Plain, Role};
 use super::things::Made;
 use super::types::{
     Choices, Free, FromElsewhere, Held, Holder, Keep, Pair, Question, ReadCell, ReadRow, RowStatus,
-    Shared, count,
+    Shared, capital, count,
 };
 
 /// The longest text of a cell that is sent back. What is longer is a mistake
@@ -253,11 +253,7 @@ impl<'a> Reader<'a> {
         if about == About::Places {
             return Some(Blank::Above);
         }
-        let distinct: HashSet<String> = cells
-            .iter()
-            .flatten()
-            .map(|cell| fold(cell).key)
-            .collect();
+        let distinct: HashSet<String> = cells.iter().flatten().map(|cell| fold(cell).key).collect();
         let taken = (distinct.len() > 1 && blank * 2 >= cells.len()).then_some(ABOVE);
         Some(Blank::Ask(taken))
     }
@@ -421,7 +417,11 @@ impl<'a> Reader<'a> {
         }
         // `8 port PoE` under *Type* says how many ports as well.
         if role.is(Plain::Kind)
-            && !self.columns.all.iter().any(|column| column.role.is(Plain::Ports))
+            && !self
+                .columns
+                .all
+                .iter()
+                .any(|column| column.role.is(Plain::Ports))
             && super::profile::says_how_many(&value)
         {
             work.items.push(Item {
@@ -503,9 +503,11 @@ impl<'a> Reader<'a> {
         let near = self.near;
         let is_a_place = |text: &str| super::layout::is_a_place(near, text);
         let known = |text: &str| {
-            fold(text)
-                .keys()
-                .any(|key| near.called(key).iter().any(|known| known.of.is(RefKind::Gear)))
+            fold(text).keys().any(|key| {
+                near.called(key)
+                    .iter()
+                    .any(|known| known.of.is(RefKind::Gear))
+            })
         };
         if role.is(Plain::Name) {
             if known(value) {
@@ -693,10 +695,8 @@ impl<'a> Reader<'a> {
             let answer = self.asks.ask(self.near, &ask, work.n, || {
                 near.iter()
                     .fold(
-                        Question::new(format!(
-                            "Nobody is called “{text}”. Is it one of these?"
-                        ))
-                        .about(&text, Some(item.column)),
+                        Question::new(format!("Nobody is called “{text}”. Is it one of these?"))
+                            .about(&text, Some(item.column)),
                         |question, of| {
                             question.or_in(of.to_string(), records.name(of), records.line(of))
                         },
@@ -762,9 +762,8 @@ impl<'a> Reader<'a> {
         let ask = format!("days:{column}");
         let other = super::cell::day(&item.text, Some(DayOrder::MonthFirst));
         let answer = self.asks.ask(self.near, &ask, work.n, || {
-            let said = |day: super::cell::Day| {
-                format!("{}-{:02}-{:02}", day.year, day.month, day.day)
-            };
+            let said =
+                |day: super::cell::Day| format!("{}-{:02}-{:02}", day.year, day.month, day.day);
             Question::new(format!(
                 "Dates like {} can be read two ways. Which comes first?",
                 one_line(&item.text)
@@ -847,7 +846,10 @@ impl<'a> Reader<'a> {
         let quote = Self::quote(&work);
         let says_nothing = work.items.is_empty()
             && work.secrets.is_empty()
-            && work.cells.iter().all(|cell| cell.problem.is_none() && !cell.held);
+            && work
+                .cells
+                .iter()
+                .all(|cell| cell.problem.is_none() && !cell.held);
         let differs = work.cells.iter().any(ReadCell::stays);
         let writes = !(work.ops.is_empty() && work.after.is_empty() && work.held.is_empty());
         let status = if work.waits {
@@ -983,15 +985,6 @@ fn joined(all: &[String]) -> String {
         })
         .collect();
     parts.join(", ")
-}
-
-/// A sentence begins with a capital; a name that it begins with stays.
-fn capital(text: &str) -> String {
-    let first = text.split_whitespace().next().unwrap_or_default();
-    if first.is_empty() || !first.bytes().all(|byte| byte.is_ascii_lowercase()) {
-        return text.to_owned();
-    }
-    format!("{}{}", first[..1].to_ascii_uppercase(), &text[1..])
 }
 
 /// A text as it is sent back.

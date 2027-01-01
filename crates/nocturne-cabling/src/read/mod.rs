@@ -34,6 +34,9 @@ mod types;
 mod whole;
 
 pub use around::{Around, Device, Records};
+pub use bytes::{Decoded, OTHERS, decode};
+pub use cell::Day;
 pub use role::{About, Plain, Role, SECRET_NAME};
+pub use tally::needed;
 pub use types::*;
 pub use whole::{Signature, read, rest_as_csv, signature};

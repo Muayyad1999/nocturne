@@ -916,14 +916,12 @@ pub fn spelled(text: &str) -> Option<String> {
     let mut changed = false;
     let written: Vec<String> = text
         .split_whitespace()
-        .map(|word| {
-            match is_short(word).then(|| full(word)).flatten() {
-                Some(full) if !changed => {
-                    changed = true;
-                    full.to_owned()
-                }
-                _ => word.to_owned(),
+        .map(|word| match is_short(word).then(|| full(word)).flatten() {
+            Some(full) if !changed => {
+                changed = true;
+                full.to_owned()
             }
+            _ => word.to_owned(),
         })
         .collect();
     changed.then(|| written.join(" "))
@@ -940,9 +938,7 @@ pub fn levels(text: &str) -> Option<Vec<String>> {
     if parts.len() > 1 {
         let all: Option<Vec<Vec<String>>> = parts
             .iter()
-            .map(|part| {
-                levels(part).or_else(|| place_name(part).map(|_| vec![(*part).to_owned()]))
-            })
+            .map(|part| levels(part).or_else(|| place_name(part).map(|_| vec![(*part).to_owned()])))
             .collect();
         return all.map(|all| all.concat());
     }
@@ -994,11 +990,17 @@ pub fn word_for(kind: PlaceKind, heading: Option<&str>) -> Option<String> {
         let name = place_name(heading).filter(|name| name.kind == kind)?;
         // As the list spells it, where its heading is that word and no more.
         let is_word = name.core.is_empty() && heading.trim().chars().all(char::is_alphabetic);
-        Some(if is_word && fold(heading).keys().any(|key| words().places.contains_key(key)) {
-            heading.trim().to_owned()
-        } else {
-            name.word.to_owned()
-        })
+        Some(
+            if is_word
+                && fold(heading)
+                    .keys()
+                    .any(|key| words().places.contains_key(key))
+            {
+                heading.trim().to_owned()
+            } else {
+                name.word.to_owned()
+            },
+        )
     });
     if own.is_some() {
         return own;
@@ -1306,8 +1308,14 @@ mod tests {
     fn several_places_in_one_text_are_taken_apart() {
         for (text, parts) in [
             ("Building B Floor 2", Some("Building B|Floor 2")),
-            ("Bldg B, 2nd floor, room 204", Some("Bldg B|2nd floor|room 204")),
-            ("Building B - Floor 2 - Room 204", Some("Building B|Floor 2|Room 204")),
+            (
+                "Bldg B, 2nd floor, room 204",
+                Some("Bldg B|2nd floor|room 204"),
+            ),
+            (
+                "Building B - Floor 2 - Room 204",
+                Some("Building B|Floor 2|Room 204"),
+            ),
             ("Building B 2nd floor", Some("Building B|2nd floor")),
             ("Building B", None),
             ("Server room", None),

@@ -119,12 +119,11 @@ impl Layout {
     fn take_rows(&mut self, grid: &Grid, names: &dyn Names, first: usize) {
         let lines = &grid.lines;
         let is_table = grid.columns > 1 && grid.separator != Separator::Line;
-        let key =
-            |line: &Line| -> Vec<String> {
-                let mut key: Vec<String> = line.cells.iter().map(|cell| fold(cell).key).collect();
-                key.resize(grid.columns, String::new());
-                key
-            };
+        let key = |line: &Line| -> Vec<String> {
+            let mut key: Vec<String> = line.cells.iter().map(|cell| fold(cell).key).collect();
+            key.resize(grid.columns, String::new());
+            key
+        };
         let headings = self.header.as_ref().map(|header| {
             header
                 .cells

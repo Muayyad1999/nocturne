@@ -485,6 +485,108 @@ impl Reading {
     }
 }
 
+/// What the vault says of a text that is to go there. The engine has none to
+/// look into.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InVault {
+    /// Nothing like it is there.
+    Goes,
+    /// That text is there already.
+    Same,
+    /// Another one is, called so; it stays, unless the list is taken.
+    Other,
+    /// It cannot go there, and why.
+    Cannot(String),
+}
+
+impl Reading {
+    /// Ask the vault about every text that is held back and has somewhere to
+    /// go, and say in its row what becomes of it.
+    pub fn ask_the_vault(&mut self, take: &Take, mut ask: impl FnMut(u32, &Held) -> InVault) {
+        for row in &mut self.rows {
+            if row.held.is_empty() {
+                continue;
+            }
+            for held in std::mem::take(&mut row.held) {
+                let answer = ask(row.n, &held);
+                let cell = row.cells.iter_mut().find(|cell| cell.column == held.column);
+                let goes = match answer {
+                    InVault::Goes => true,
+                    InVault::Same => false,
+                    InVault::Other => {
+                        let taken = take.takes(row.n, held.column);
+                        if let Some(cell) = cell {
+                            cell.there = Some("another one".into());
+                            cell.taken = taken;
+                        }
+                        taken
+                    }
+                    InVault::Cannot(why) => {
+                        if let Some(cell) = cell {
+                            cell.problem = Some(why);
+                        }
+                        false
+                    }
+                };
+                if goes {
+                    let what = match &held.to {
+                        Keep::Vault(name) => format!("“{name}” goes to the vault"),
+                        Keep::Credentials { .. } => "its login goes to Credentials".into(),
+                    };
+                    if row.status == RowStatus::New || !row.ops.is_empty() {
+                        row.say = format!("{}, {what}", row.say);
+                    } else {
+                        row.say = capital(&what);
+                    }
+                    row.held.push(held);
+                }
+            }
+            row.settle();
+        }
+    }
+
+    /// The rows that are not written as the list stands, and what is open in
+    /// each, in a sentence.
+    pub fn open(&self) -> BTreeMap<u32, String> {
+        let question = |ask: &String| {
+            self.questions
+                .iter()
+                .find(|question| question.ask == *ask && question.is_open())
+        };
+        self.rows
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.status,
+                    RowStatus::Ask | RowStatus::Stopped | RowStatus::Left
+                )
+            })
+            .map(|row| {
+                let mut why: Vec<String> = row
+                    .asks
+                    .iter()
+                    .filter_map(question)
+                    .map(|question| question.text.clone())
+                    .collect();
+                if why.is_empty() {
+                    why.push(row.say.clone());
+                }
+                why.extend(row.cells.iter().filter_map(|cell| cell.problem.clone()));
+                (row.n, why.join(" "))
+            })
+            .collect()
+    }
+}
+
+/// A sentence begins with a capital; a name that it begins with stays.
+pub(super) fn capital(text: &str) -> String {
+    let first = text.split_whitespace().next().unwrap_or_default();
+    if first.is_empty() || !first.bytes().all(|byte| byte.is_ascii_lowercase()) {
+        return text.to_owned();
+    }
+    format!("{}{}", first[..1].to_ascii_uppercase(), &text[1..])
+}
+
 impl ReadCell {
     /// It differs from the record, and the record stays.
     pub fn stays(&self) -> bool {
@@ -495,6 +597,19 @@ impl ReadCell {
 impl ReadRow {
     pub fn differs(&self) -> bool {
         self.cells.iter().any(ReadCell::stays)
+    }
+
+    /// Nothing of it is written after all: then it is the same, or differs.
+    pub fn settle(&mut self) {
+        let writes = !(self.ops.is_empty() && self.after.is_empty() && self.held.is_empty());
+        if writes || !self.status.writes() {
+            return;
+        }
+        (self.status, self.say) = if self.differs() {
+            (RowStatus::Differs, "Something else is written".into())
+        } else {
+            (RowStatus::Same, "Nothing new".into())
+        };
     }
 }
 

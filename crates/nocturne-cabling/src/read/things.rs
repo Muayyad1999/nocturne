@@ -162,7 +162,11 @@ impl Reader<'_> {
                     || part.split_whitespace().count() <= 2
                         && part.chars().any(|ch| ch.is_numeric())
             });
-        let parts = if are_names { parts } else { vec![whole.as_str()] };
+        let parts = if are_names {
+            parts
+        } else {
+            vec![whole.as_str()]
+        };
         let mut names = Vec::new();
         for part in parts {
             match range::names(part) {
@@ -246,8 +250,9 @@ impl Reader<'_> {
             (Ok(found), Some((of, by, _))) if found.of != of && by != By::Address => {
                 let ask = format!("who:{key}:{of}");
                 let records = self.around.records;
-                let answer = self.asks.ask(self.near, &ask, work.n, || {
-                    Question::new(format!(
+                let answer =
+                    self.asks.ask(self.near, &ask, work.n, || {
+                        Question::new(format!(
                         "“{name}” is one thing, and the {} beside it belongs to another. Which is \
                          meant?",
                         by_words(by)
@@ -259,7 +264,7 @@ impl Reader<'_> {
                         records.line(&found.of),
                     )
                     .or_in(of.to_string(), records.name(&of), records.line(&of))
-                });
+                    });
                 work.asked(Some(cell), &ask);
                 there(answer)
             }
@@ -319,11 +324,7 @@ impl Reader<'_> {
                  {here}?"
             ))
             .about(name, column)
-            .or_in(
-                found.of.to_string(),
-                "The same",
-                records.line(&found.of),
-            )
+            .or_in(found.of.to_string(), "The same", records.line(&found.of))
             .or(NEW, format!("Another one, in {here}"))
         });
         work.asked(Some(cell), &ask);
@@ -401,7 +402,10 @@ impl Reader<'_> {
 
     /// An answer that is a thing, `new`, or another name for it.
     fn answered(&self, answer: Option<String>) -> Got<Who> {
-        match answer.as_deref().and_then(|answer| answer.strip_prefix('=')) {
+        match answer
+            .as_deref()
+            .and_then(|answer| answer.strip_prefix('='))
+        {
             Some(other) => match find(self.near, other, self.wanted(None)) {
                 Ok(found) => Got::Is(Who::There(found.of)),
                 Err(_) => Got::Waits,
@@ -504,26 +508,20 @@ impl Reader<'_> {
             return (gear.clone(), true);
         }
         let gear = match who {
-            Who::There(of) => self
-                .near
-                .row(of)
-                .and_then(|row: std::sync::Arc<Row>| match &row.body {
-                    Body::Gear(gear) => Some(gear.clone()),
-                    _ => None,
-                }),
+            Who::There(of) => {
+                self.near
+                    .row(of)
+                    .and_then(|row: std::sync::Arc<Row>| match &row.body {
+                        Body::Gear(gear) => Some(gear.clone()),
+                        _ => None,
+                    })
+            }
             Who::New(_) => None,
         };
         (gear.unwrap_or_default(), false)
     }
 
-    fn thing(
-        &mut self,
-        work: &mut Work,
-        name: &str,
-        who: &Who,
-        place: &Got<Spot>,
-        several: bool,
-    ) {
+    fn thing(&mut self, work: &mut Work, name: &str, who: &Who, place: &Got<Spot>, several: bool) {
         let (now, again) = self.gear_now(who);
         let device = match who {
             Who::There(of) => self.around.records.device(of),
@@ -725,7 +723,8 @@ impl Reader<'_> {
                     nowhere: None,
                 })));
             } else if at.is_some() {
-                work.ops.push(save(who, false, Set::new().with_some("at", at)));
+                work.ops
+                    .push(save(who, false, Set::new().with_some("at", at)));
             }
         } else {
             let set = set
@@ -1348,9 +1347,9 @@ impl Reader<'_> {
                 work.wrong(item.cell, "This is no unit of a rack.");
                 return None;
             };
-            let height = work.first(Plain::Height).and_then(|item| {
-                super::line::height(&item.text).or_else(|| whole(&item.text))
-            });
+            let height = work
+                .first(Plain::Height)
+                .and_then(|item| super::line::height(&item.text).or_else(|| whole(&item.text)));
             let Some(rack) = place.filter(|place| self.book.kind(place) == Some(PlaceKind::Rack))
             else {
                 work.wrong(item.cell, "In which rack? A unit needs its rack.");
@@ -1417,7 +1416,10 @@ impl Reader<'_> {
             from.checked_sub(first)
         };
         let Some(low) = low else {
-            return Err(format!("There is no unit {from} in {}.", self.book.name(rack)));
+            return Err(format!(
+                "There is no unit {from} in {}.",
+                self.book.name(rack)
+            ));
         };
         if let Some(frame) = &frame
             && low + units > frame.units

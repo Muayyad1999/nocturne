@@ -70,14 +70,20 @@ fn a_slip_is_asked_once_and_answered_for_all_its_rows() {
     assert_eq!(question.rows, [2, 3]);
     assert!(question.text.contains("SW-CORE"), "{}", question.text);
     assert_eq!(counts(&reading)["ask"], 2);
-    assert!(row(&reading, 2).ops.is_empty(), "a row that waits does nothing");
+    assert!(
+        row(&reading, 2).ops.is_empty(),
+        "a row that waits does nothing"
+    );
 
     let answered = read_list(text, json!({ "answers": { &question.ask: "gear:core" } }));
     assert_eq!(counts(&answered), is(&[("new", 3), ("skipped", 1)]));
     assert_eq!(answered.will_make.cables, 3);
 
     let left = read_list(text, json!({ "answers": { &question.ask: "none" } }));
-    assert_eq!(left.will_make.cables, 1, "the cameras come without their cable");
+    assert_eq!(
+        left.will_make.cables, 1,
+        "the cameras come without their cable"
+    );
     assert_eq!(counts(&left)["new"], 3);
 }
 
@@ -141,16 +147,37 @@ fn what_the_inventory_knows_is_shown_and_never_written() {
 #[test]
 fn a_text_that_reads_like_a_secret_goes_nowhere_by_itself() {
     let cases = [
-        ("Camera;IP;User;Password\nCAM-9;10.0.0.9;admin;hunter2secret\n", json!({})),
+        (
+            "Camera;IP;User;Password\nCAM-9;10.0.0.9;admin;hunter2secret\n",
+            json!({}),
+        ),
         ("CAM-9\tXk3!hunter2\nCAM-8\tYp4#hunter2\n", json!({})),
         ("Name;Notes\nCAM-9;the password: hunter2\n", json!({})),
         ("Name;Password: hunter2\nCAM-9;Building A\n", json!({})),
-        ("Password: hunter2;;\nName;Building;Notes\nCAM-9;Building A;x\n", json!({})),
-        ("SW-CORE 1 to SW-B2 1 password hunter2", json!({ "as": "connect" })),
-        ("Name;Code\nCAM-9;PIN: hunter2\n", json!({ "columns": { "1": "code" } })),
-        ("Name;Password\nCAM-9;hunter2\n", json!({ "columns": { "1": "notes" } })),
-        ("Name;Password\nCAM-9;hunter2\n", json!({ "columns": { "1": "vault:Login" } })),
-        ("Name;Password\nCAM-9;hunter2\n", json!({ "columns": { "1": "credentials" } })),
+        (
+            "Password: hunter2;;\nName;Building;Notes\nCAM-9;Building A;x\n",
+            json!({}),
+        ),
+        (
+            "SW-CORE 1 to SW-B2 1 password hunter2",
+            json!({ "as": "connect" }),
+        ),
+        (
+            "Name;Code\nCAM-9;PIN: hunter2\n",
+            json!({ "columns": { "1": "code" } }),
+        ),
+        (
+            "Name;Password\nCAM-9;hunter2\n",
+            json!({ "columns": { "1": "notes" } }),
+        ),
+        (
+            "Name;Password\nCAM-9;hunter2\n",
+            json!({ "columns": { "1": "vault:Login" } }),
+        ),
+        (
+            "Name;Password\nCAM-9;hunter2\n",
+            json!({ "columns": { "1": "credentials" } }),
+        ),
         (
             "Name;Notes\nCAM-9;password hunter2\n",
             json!({ "answers": { "held:1": "vault" } }),
@@ -172,8 +199,8 @@ fn a_text_that_reads_like_a_secret_goes_nowhere_by_itself() {
             remembered: &|_, _| None,
             begins: &super::lists::begins,
         };
-        let all = (1..=3).collect();
-        let csv = rest_as_csv(text, &choices, &around, Some(&all)).unwrap();
+        let all = (1..=3).map(|n| (n, "open".to_owned())).collect();
+        let csv = rest_as_csv(text, &choices, &around, &all).unwrap();
         assert!(!csv.contains("hunter2"), "{csv}");
     }
 }
@@ -205,6 +232,46 @@ fn a_secret_goes_to_the_vault_or_to_the_logins_when_somebody_says_so() {
 }
 
 #[test]
+fn the_vault_has_the_last_word_about_what_goes_there() {
+    let text = "Name;Password\nSW-A1;one\nSW-B2;two\nSW-CORE;three\nCAM-9;four\n";
+    let choices = json!({ "columns": { "1": "vault:Web page" } });
+    let asked = |take: Take| {
+        let mut reading = read_list(text, choices.clone());
+        reading.ask_the_vault(&take, |n, held| match (n, held.text.as_str()) {
+            (2, "one") => InVault::Same,
+            (3, "two") => InVault::Other,
+            (4, "three") => InVault::Cannot("SW-CORE has 20 of them already.".into()),
+            _ => InVault::Goes,
+        });
+        reading.count();
+        reading
+    };
+    let reading = asked(Take::default());
+    let status: Vec<RowStatus> = reading.rows[1..].iter().map(|row| row.status).collect();
+    assert_eq!(
+        status,
+        [
+            RowStatus::Same,
+            RowStatus::Differs,
+            RowStatus::Same,
+            RowStatus::New
+        ]
+    );
+    assert_eq!(
+        row(&reading, 5).say,
+        "New camera, “Web page” goes to the vault"
+    );
+    assert!(row(&reading, 4).cells[1].problem.is_some());
+    assert_eq!(reading.will_make.secrets[0].count, 1);
+    let taken = asked(Take {
+        rows: [3].into(),
+        ..Take::default()
+    });
+    assert_eq!(row(&taken, 3).status, RowStatus::Changed);
+    assert_eq!(row(&taken, 3).say, "“Web page” goes to the vault");
+}
+
+#[test]
 fn a_row_goes_with_the_row_that_makes_what_it_names() {
     let text = "Name;Building;Hangs on;Port\n\
                 UM-1;Bilding B;;\n\
@@ -216,7 +283,11 @@ fn a_row_goes_with_the_row_that_makes_what_it_names() {
     assert_eq!(row(&reading, 3).status, RowStatus::Ask, "it waits with it");
     assert_eq!(row(&reading, 3).say, "Waits for row 2");
     assert_eq!(row(&reading, 4).status, RowStatus::New);
-    assert_eq!(row(&reading, 4).rows, [5], "what stands further down counts");
+    assert_eq!(
+        row(&reading, 4).rows,
+        [5],
+        "what stands further down counts"
+    );
 
     // Left out, the camera still comes, without the cable to nowhere.
     let left = read_list(text, json!({ "leave": [5] }));
@@ -306,7 +377,8 @@ fn what_is_not_written_leaves_as_a_table_that_reads_back() {
         remembered: &|_, _| None,
         begins: &super::lists::begins,
     };
-    let csv = rest_as_csv(text, &choices, &around, None).unwrap();
+    let open = read_list(text, json!({})).open();
+    let csv = rest_as_csv(text, &choices, &around, &open).unwrap();
     let lines: Vec<&str> = csv.lines().collect();
     assert_eq!(lines[0], "Switch,Building,Remarks,What is open");
     assert_eq!(lines.len(), 3, "{csv}");
@@ -318,6 +390,23 @@ fn what_is_not_written_leaves_as_a_table_that_reads_back() {
     let again = read_list(&csv, json!({}));
     assert_eq!(counts(&again), is(&[("ask", 2), ("skipped", 1)]));
     assert_eq!(row(&again, 2).cells[2].text.as_deref(), Some("=1+1"));
+}
+
+#[test]
+fn whatever_a_column_is_guessed_as_stands_in_its_menu() {
+    for n in 1..=37 {
+        let reading = read_list(&list(&format!("{n:02}")), json!({}));
+        for column in &reading.columns {
+            let Some(plain) = column.role.plain() else {
+                continue;
+            };
+            assert!(
+                reading.about.menu().any(|one| one == plain),
+                "list {n}: {plain:?} is in no menu of {:?}",
+                reading.about
+            );
+        }
+    }
 }
 
 #[test]

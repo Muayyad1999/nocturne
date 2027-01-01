@@ -145,7 +145,11 @@ fn is_a_slip(text: &str, name: &str) -> bool {
     let (one, other) = (words(text), words(name));
     let is_number = |word: &String| word.chars().all(char::is_numeric);
     let numbers = |words: &[String]| -> Vec<String> {
-        words.iter().filter(|word| is_number(word)).cloned().collect()
+        words
+            .iter()
+            .filter(|word| is_number(word))
+            .cloned()
+            .collect()
     };
     if numbers(&one) != numbers(&other) {
         return false;
@@ -159,7 +163,11 @@ fn is_a_slip(text: &str, name: &str) -> bool {
     }
     // Written together or apart: then the letters as a whole count.
     let letters = |words: &[String]| -> String {
-        words.iter().filter(|word| !is_number(word)).cloned().collect()
+        words
+            .iter()
+            .filter(|word| !is_number(word))
+            .cloned()
+            .collect()
     };
     long(&letters(&one)) && long(&letters(&other))
 }

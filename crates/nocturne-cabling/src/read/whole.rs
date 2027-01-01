@@ -43,7 +43,14 @@ fn read_all(
     let mut grid = if choices.about == Some(About::Units) {
         by_commas(text)?
     } else {
-        Grid::of(text, if by_lines { Some(Separator::Line) } else { choices.separator })?
+        Grid::of(
+            text,
+            if by_lines {
+                Some(Separator::Line)
+            } else {
+                choices.separator
+            },
+        )?
     };
     if grid.lines.is_empty() {
         return Err("There is nothing in this text.".into());
@@ -194,27 +201,18 @@ fn read_all(
 /// spreadsheet: as they came, with what is open beside each. Nothing that
 /// reads like a secret is in it; that stands in the list it came from.
 ///
-/// `open`: the rows that were not written, where that is known better than by
-/// reading it again.
+/// `open`: those rows, and what is open in each ([`Reading::open`]).
 pub fn rest_as_csv(
     text: &str,
     choices: &Choices,
     around: &Around<'_>,
-    open: Option<&HashSet<u32>>,
+    open: &BTreeMap<u32, String>,
 ) -> Result<String, String> {
     let (reading, grid, layout) = read_all(text, choices, around)?;
     let sections: HashMap<usize, &str> = layout
         .rows
         .iter()
-        .filter_map(|(line, section)| {
-            Some((*line, layout.sections[(*section)?].text.as_str()))
-        })
-        .collect();
-    let questions: HashMap<&str, &str> = reading
-        .questions
-        .iter()
-        .filter(|question| question.is_open())
-        .map(|question| (question.ask.as_str(), question.text.as_str()))
+        .filter_map(|(line, section)| Some((*line, layout.sections[(*section)?].text.as_str())))
         .collect();
     let at: HashMap<u32, usize> = grid
         .lines
@@ -237,14 +235,7 @@ pub fn rest_as_csv(
     headings.push("What is open".into());
     let mut out = csv_row(&headings);
     for row in &reading.rows {
-        let is_open = match open {
-            Some(open) => open.contains(&row.n),
-            None => matches!(
-                row.status,
-                RowStatus::Ask | RowStatus::Stopped | RowStatus::Left
-            ),
-        };
-        let Some(line) = at.get(&row.n).copied().filter(|_| is_open) else {
+        let (Some(why), Some(line)) = (open.get(&row.n), at.get(&row.n).copied()) else {
             continue;
         };
         let mut cells: Vec<String> = (0..grid.columns)
@@ -261,25 +252,14 @@ pub fn rest_as_csv(
                 let above = of_column()
                     .find(|cell| cell.from == Some(super::types::FromElsewhere::Above))
                     .and_then(|cell| cell.means.clone());
-                above.unwrap_or_else(|| {
-                    grid.lines[line].cell(column).unwrap_or_default().to_owned()
-                })
+                above
+                    .unwrap_or_else(|| grid.lines[line].cell(column).unwrap_or_default().to_owned())
             })
             .collect();
         if !sections.is_empty() {
             cells.push(sections.get(&line).copied().unwrap_or_default().to_owned());
         }
-        let mut why: Vec<String> = row
-            .asks
-            .iter()
-            .filter_map(|ask| questions.get(ask.as_str()))
-            .map(|text| (*text).to_owned())
-            .collect();
-        if why.is_empty() {
-            why.push(row.say.clone());
-        }
-        why.extend(row.cells.iter().filter_map(|cell| cell.problem.clone()));
-        cells.push(why.join(" "));
+        cells.push(why.clone());
         out.push_str(&csv_row(&cells));
     }
     Ok(out)
@@ -316,7 +296,11 @@ fn by_commas(text: &str) -> Result<Grid, String> {
     let mut grid = Grid::of(text, Some(Separator::Line))?;
     let mut lines = Vec::new();
     for line in &grid.lines {
-        for part in line.cells.iter().flat_map(|cell| cell.split([',', ';', '\t'])) {
+        for part in line
+            .cells
+            .iter()
+            .flat_map(|cell| cell.split([',', ';', '\t']))
+        {
             let part = part.trim();
             if !part.is_empty() {
                 lines.push(Line {

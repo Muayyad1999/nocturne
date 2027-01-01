@@ -200,15 +200,19 @@ pub(super) fn height(text: &str) -> Option<u32> {
         rest.as_str(),
         "" | "u" | "he" | "ru" | "units" | "unit" | "hoheneinheiten" | "ue"
     );
-    (is_units && count.fract() == 0.0 && (1.0..=f64::from(crate::model::MAX_UNITS)).contains(&count))
-        .then_some(count as u32)
+    (is_units
+        && count.fract() == 0.0
+        && (1.0..=f64::from(crate::model::MAX_UNITS)).contains(&count))
+    .then_some(count as u32)
 }
 
 /// 10, 19, 21 or 23, where the text says that it is the width.
 fn inches(text: &str) -> Option<u32> {
     let (count, rest) = number(text)?;
-    let is_inches = matches!(fold(rest).key.as_str(), "\"" | "''" | "”" | "in" | "inch" | "inches" | "zoll")
-        || matches!(rest.trim(), "\"" | "''" | "”" | "″");
+    let is_inches = matches!(
+        fold(rest).key.as_str(),
+        "\"" | "''" | "”" | "in" | "inch" | "inches" | "zoll"
+    ) || matches!(rest.trim(), "\"" | "''" | "”" | "″");
     let count = count as u32;
     (is_inches && matches!(count, 10 | 19 | 21 | 23)).then_some(count)
 }
@@ -221,30 +225,42 @@ pub(super) fn form(text: &str) -> Option<FrameForm> {
         .filter(|ch| ch.is_alphanumeric())
         .collect();
     let has = |words: &[&str]| words.iter().any(|word| key.contains(word));
-    Some(if has(&["wall", "wand", "mural", "pared", "جداري", "حائط"]) {
-        FrameForm::Wall
-    } else if has(&["4post", "fourpost", "openframe", "openrack", "offen"]) {
-        FrameForm::FourPost
-    } else if has(&["2post", "twopost", "relay"]) {
-        FrameForm::TwoPost
-    } else if has(&["street", "outdoorcabinet", "strasse"]) {
-        FrameForm::Street
-    } else if has(&["bracket", "winkel"]) {
-        FrameForm::Bracket
-    } else if has(&["shelf", "regal", "etagere"]) {
-        FrameForm::Shelf
-    } else if has(&["dinrail", "hutschiene"]) || key == "din" {
-        FrameForm::Din
-    } else if has(&["plate", "backboard", "montageplatte"]) {
-        FrameForm::Plate
-    } else if has(&[
-        "cabinet", "schrank", "enclosure", "closed", "standing", "floor", "baie", "armoire",
-        "armario", "كابينة", "خزانة", "stand",
-    ]) {
-        FrameForm::Cabinet
-    } else {
-        return None;
-    })
+    Some(
+        if has(&["wall", "wand", "mural", "pared", "جداري", "حائط"]) {
+            FrameForm::Wall
+        } else if has(&["4post", "fourpost", "openframe", "openrack", "offen"]) {
+            FrameForm::FourPost
+        } else if has(&["2post", "twopost", "relay"]) {
+            FrameForm::TwoPost
+        } else if has(&["street", "outdoorcabinet", "strasse"]) {
+            FrameForm::Street
+        } else if has(&["bracket", "winkel"]) {
+            FrameForm::Bracket
+        } else if has(&["shelf", "regal", "etagere"]) {
+            FrameForm::Shelf
+        } else if has(&["dinrail", "hutschiene"]) || key == "din" {
+            FrameForm::Din
+        } else if has(&["plate", "backboard", "montageplatte"]) {
+            FrameForm::Plate
+        } else if has(&[
+            "cabinet",
+            "schrank",
+            "enclosure",
+            "closed",
+            "standing",
+            "floor",
+            "baie",
+            "armoire",
+            "armario",
+            "كابينة",
+            "خزانة",
+            "stand",
+        ]) {
+            FrameForm::Cabinet
+        } else {
+            return None;
+        },
+    )
 }
 
 /// A part of a line that says for itself what it is.
@@ -259,7 +275,9 @@ pub(super) enum Part {
     Kind(GearKind),
 }
 
-const IN: &[&str] = &["in the ", "in ", "im ", "inside ", "at the ", "at ", "dans ", "en ", "في "];
+const IN: &[&str] = &[
+    "in the ", "in ", "im ", "inside ", "at the ", "at ", "dans ", "en ", "في ",
+];
 const HANGS_ON: &[&str] = &[
     "hangs on ",
     "hanging on ",
@@ -389,7 +407,8 @@ mod tests {
 
     #[test]
     fn what_stands_in_which_unit() {
-        let said = |text: &str| in_units(text).map(|(name, (from, to))| format!("{name}@{from}-{to}"));
+        let said =
+            |text: &str| in_units(text).map(|(name, (from, to))| format!("{name}@{from}-{to}"));
         for (text, what) in [
             ("SW-B1 42", Some("SW-B1@42-42")),
             ("Panel A 40", Some("Panel A@40-40")),
@@ -422,8 +441,11 @@ mod tests {
     #[test]
     fn a_box_nobody_can_read_in_one_sentence() {
         let is_a_place = |text: &str| place_name(text).is_some();
-        let (name, parts) =
-            sentence("ATTIC-B, 8 ports, in Building C, hangs on SW-CORE Gi1/0/5", is_a_place).unwrap();
+        let (name, parts) = sentence(
+            "ATTIC-B, 8 ports, in Building C, hangs on SW-CORE Gi1/0/5",
+            is_a_place,
+        )
+        .unwrap();
         assert_eq!(name, "ATTIC-B");
         assert_eq!(
             parts,
