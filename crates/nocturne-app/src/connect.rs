@@ -40,6 +40,7 @@ use crate::error::{AppError, AppResult};
 use crate::model::{Device, LabRef, Transport};
 use crate::{inventory, profiles, settings};
 
+pub mod contact;
 mod hostkeys;
 
 pub use hostkeys::{KnownHost, canonical_host};
@@ -103,6 +104,8 @@ pub struct ConnectState {
     gates: Mutex<HashMap<String, Arc<Semaphore>>>,
     /// The host keys that were refused and are still to be judged.
     refusals: Refusals,
+    /// What was seen of devices whose type nobody chose, before a sign-in.
+    contacts: contact::Contacts,
 }
 
 impl ConnectState {
@@ -582,13 +585,18 @@ async fn cli_staged(
         .map_err(|_| connecting(AppError::internal("device gate closed")))?;
 
     let credential = resolved_credential(app, &device).map_err(connecting)?;
+    let known = which_platform(app, &device).map_err(connecting)?;
+    if known.is_none() {
+        contact::before_signing_in(app, &device)
+            .await
+            .map_err(connecting)?;
+    }
     let connection = open(app, &device, &OpenOptions::default())
         .await
         .map_err(connecting)?;
     let info = connection.info().clone();
 
     let logging_in = |err: AppError| ("login", err);
-    let known = which_platform(app, &device).map_err(logging_in)?;
     let driver_credentials = Credentials {
         username: Some(credential.username.clone()).filter(|name| !name.is_empty()),
         password: credential
@@ -698,6 +706,8 @@ pub async fn test(app: &App, device_id: &str) -> AppResult<ConnectionTest> {
     let started = Instant::now();
     let device = inventory::find(app, device_id)?;
     let elapsed = |started: Instant| started.elapsed().as_millis() as u64;
+    // A person asks now and wants to know how it is now.
+    contact::forget(app, &device.id);
     match cli_staged(
         app,
         &device.id,

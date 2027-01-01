@@ -54,7 +54,7 @@ mod spelling;
 pub use identity::{
     By, Do, Family, Identity, NotAsked, PlaceTold, Question, Reason, Said, Step, Strength, Word,
 };
-pub use kind::Kind;
+pub use kind::{Group, Kind};
 pub use observation::{Asked, FIELD_MAX, LIST_MAX, Observation, PAGE_MAX, SEEN_MAX, State};
 pub use packs::{Maker, Packs, Shelf};
 pub use rule::Rule;
