@@ -4,7 +4,7 @@
 //! written by hand. Everything goes the way it goes in the application:
 //! `collect.run` asks the agents, and `locate.host` reads what that stored.
 
-use nocturne_app::testing::snmp::{self, Announces, Host, Mib, Network};
+use nocturne_app::testing::snmp::{self, Announces, Host, Mib, Network, oids};
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -97,9 +97,13 @@ impl Site {
 
     /// Ask both switches for everything a host is found by.
     async fn collect(&self) {
+        self.collect_with(&[]).await;
+    }
+
+    async fn collect_with(&self, more: &[&str]) {
+        let kinds = [&["mac_table", "arp", "neighbors"], more].concat();
         for (id, _) in [&self.core, &self.gate] {
-            let outcome =
-                snmp::collect(&self.app, id, json!(["mac_table", "arp", "neighbors"])).await;
+            let outcome = snmp::collect(&self.app, id, json!(kinds)).await;
             assert_eq!(outcome["error"], Value::Null, "{outcome}");
         }
     }
@@ -122,6 +126,16 @@ fn answer(found: &Value) -> (String, String, String) {
             .to_string()
     };
     (word("device"), word("interface"), word("kind"))
+}
+
+/// How the answer sees one port of one switch.
+fn port<'a>(found: &'a Value, device: &str, interface: &str) -> &'a Value {
+    found["locations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|location| location["device"] == device && location["interface"] == interface)
+        .unwrap_or_else(|| panic!("{device} {interface}: {found}"))
 }
 
 fn said(found: &Value) -> String {
@@ -153,13 +167,7 @@ async fn a_camera_behind_a_switch_known_by_snmp_alone_is_found_on_its_port() {
             "{found}"
         );
         // The core has learnt it too, on the port that leads to its switch.
-        let on_core = found["locations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|location| location["device_id"] == json!(site.core.0))
-            .unwrap();
-        assert_eq!(on_core["interface"], "port1");
+        let on_core = port(&found, "SW-CORE", "port1");
         assert_eq!(on_core["kind"], "uplink", "{on_core}");
         assert!(
             said(&found).contains("that is the path frames take to reach it"),
@@ -193,14 +201,95 @@ async fn what_announces_itself_and_leads_nowhere_does_not_make_its_port_an_uplin
         site.gate.1.show(&mib);
         site.collect().await;
         let found = site.locate(mac).await;
-        let on_five = found["locations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|location| location["interface"] == "port5")
-            .unwrap();
+        let on_five = port(&found, "SW-GATE", "port5");
         assert_eq!(on_five["kind"], expected, "{name}: {on_five}");
     }
+}
+
+/// The two switches are joined by two cables that are one, and each hears the
+/// other on the cables, not on what they are together.
+#[tokio::test]
+async fn hosts_learnt_on_an_aggregate_are_behind_the_switch_at_the_end_of_its_ports() {
+    let site = Site::new().await;
+    let announces = |mac, name, port| Announces {
+        mac,
+        name,
+        port,
+        capabilities: BRIDGE,
+        ..Announces::default()
+    };
+    let ports: Vec<(u32, u32)> = (1..=8).map(|port| (port, 100 + port)).collect();
+    let with_aggregate = [&ports[..], &[(49, 300)]].concat();
+    let mut core = switch("SW-CORE", 100);
+    core.aggregate(300, "Trk1", &[101, 102])
+        .bridge(&with_aggregate)
+        .learned(3, CAMERA, 49)
+        .learned(3, GATE, 49)
+        .neighbour(&[0, 1, 1], &announces(GATE, "SW-GATE", "port5"))
+        .neighbour(&[0, 2, 1], &announces(GATE, "SW-GATE", "port6"));
+    let mut gate = switch("SW-GATE", 100);
+    gate.aggregate(300, "Trk1", &[105, 106])
+        .bridge(&with_aggregate)
+        .learned(3, CAMERA, 7)
+        .learned(3, CORE, 49)
+        .neighbour(&[0, 5, 1], &announces(CORE, "SW-CORE", "port1"))
+        .neighbour(&[0, 6, 1], &announces(CORE, "SW-CORE", "port2"));
+    site.core.1.show(&core);
+    site.gate.1.show(&gate);
+
+    // Without their interfaces there is nothing that says what `Trk1` is.
+    site.collect_with(&["interfaces"]).await;
+    let found = site.locate(CAMERA).await;
+    assert_eq!(
+        answer(&found),
+        ("SW-GATE".into(), "port7".into(), "access".into())
+    );
+    let on_core = port(&found, "SW-CORE", "Trk1");
+    assert_eq!(on_core["kind"], "uplink", "{on_core}");
+
+    // An aggregate nobody is heard on is still no port of a camera's.
+    let quiet = |mut mib: Mib| {
+        mib.without(oids::LLDP_REM_CHASSIS_ID);
+        mib
+    };
+    site.core.1.show(&quiet(core));
+    site.gate.1.show(&quiet(gate));
+    site.collect_with(&["interfaces"]).await;
+    let found = site.locate(CAMERA).await;
+    assert_eq!(answer(&found).1, "port7");
+    let on_core = port(&found, "SW-CORE", "Trk1");
+    assert_eq!(on_core["kind"], "trunk", "{on_core}");
+}
+
+/// Many a switch in a closet has LLDP switched off as it comes. What tells its
+/// uplink from a camera's port is then the VLANs the port carries.
+#[tokio::test]
+async fn between_switches_that_announce_nothing_the_port_with_several_vlans_is_no_hosts_port() {
+    let site = Site::new().await;
+    // The camera is the only address either switch has learnt.
+    let mut core = switch("SW-CORE", 100);
+    core.learned(3, CAMERA, 1)
+        .vlan(30, "cameras", &[1], &[])
+        .vlan(40, "office", &[1, 2], &[2]);
+    let mut gate = switch("SW-GATE", 100);
+    gate.learned(3, CAMERA, 7)
+        .vlan(30, "cameras", &[7, 8], &[7])
+        .vlan(40, "office", &[6, 8], &[6]);
+    for port in 1..=8 {
+        core.pvid(port, if port == 2 { 40 } else { 1 });
+        gate.pvid(port, if port == 7 { 30 } else { 1 });
+    }
+    site.core.1.show(&core);
+    site.gate.1.show(&gate);
+    site.collect_with(&["interfaces", "vlans"]).await;
+    let found = site.locate(CAMERA).await;
+    assert_eq!(
+        answer(&found),
+        ("SW-GATE".into(), "port7".into(), "access".into())
+    );
+    let on_core = port(&found, "SW-CORE", "port1");
+    assert_eq!(on_core["kind"], "trunk", "{on_core}");
+    assert!(!said(&found).contains("best guess"), "{}", said(&found));
 }
 
 #[tokio::test]

@@ -379,7 +379,9 @@ const MTU_SLACK: u64 = 18;
 ///
 /// Look-alike: **1500 against 1514** (and 9216 against 9198) is the same MTU
 /// counted differently — some platforms include the Ethernet header and FCS
-/// and some do not. Anything within 18 bytes is left alone.
+/// and some do not. Anything within 18 bytes is left alone. And what an SNMP
+/// agent calls the MTU of a port (`ifMtu`) is on many switches the longest
+/// frame it lets through, 9216 on one that routes at 1500.
 pub fn mtu_mismatch(world: &World, _settings: &Settings, report: &mut CheckReport) {
     for link in world.target_links() {
         let (a, a_port, b, b_port) = match link_ends(world, link) {
@@ -397,6 +399,18 @@ pub fn mtu_mismatch(world: &World, _settings: &Settings, report: &mut CheckRepor
             skip_link(report, link, "one end reports no MTU");
             continue;
         };
+        if [a, b].iter().any(|end| {
+            end.interfaces
+                .as_ref()
+                .is_some_and(|read| read.source == "snmp")
+        }) {
+            skip_link(
+                report,
+                link,
+                "one end was read over SNMP, where the MTU of a port may be the longest frame it lets through",
+            );
+            continue;
+        }
         report.ok(a.id());
         report.ok(b.id());
         if a_mtu.abs_diff(b_mtu) <= MTU_SLACK {
@@ -478,6 +492,15 @@ pub fn interface_errors(world: &World, settings: &Settings, report: &mut CheckRe
             );
             continue;
         };
+        if now.source != before.source {
+            // What `clear counters` starts again on the command line goes on
+            // in the agent.
+            report.skip(
+                data.id(),
+                "the two collections were read in two ways, which need not count from the same moment",
+            );
+            continue;
+        }
         let elapsed_ms = now.at - before.at;
         if elapsed_ms < 60_000 {
             report.skip(

@@ -295,7 +295,11 @@ pub fn subnet_mask_mismatch(world: &World, _settings: &Settings, report: &mut Ch
         };
         let one = |port: &nocturne_drivers::model::Interface| -> Option<Cidr> {
             match port.ipv4.as_slice() {
-                [only] => net::parse_cidr(only).filter(|cidr| net::is_real_host(cidr.address)),
+                // Without a mask it is an address nobody said the size of the
+                // network of, which is not the same as a network of one.
+                [only] if only.contains(['/', ' ']) => {
+                    net::parse_cidr(only).filter(|cidr| net::is_real_host(cidr.address))
+                }
                 _ => None,
             }
         };
@@ -303,7 +307,7 @@ pub fn subnet_mask_mismatch(world: &World, _settings: &Settings, report: &mut Ch
             skip_link(
                 report,
                 link,
-                "one end has no address, or more than one (secondary addressing)",
+                "one end has no address with a mask, or more than one (secondary addressing)",
             );
             continue;
         };

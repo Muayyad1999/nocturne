@@ -74,7 +74,14 @@ pub fn classify(
     let canonical = interface
         .map(|interface| ifname::long(&interface.name))
         .unwrap_or_default();
-    if canonical.starts_with("Port-channel") || canonical.starts_with("Bundle-Ether") {
+    // `Trk1`, `LAG 1`, `ae0`, `bond1`: the name says it to a person only. An
+    // SNMP agent says it by the kind, and other sources by the members.
+    let is_aggregate = interface
+        .is_some_and(|interface| interface.kind == "ieee8023adLag" || interface.members.is_some());
+    if is_aggregate
+        || canonical.starts_with("Port-channel")
+        || canonical.starts_with("Bundle-Ether")
+    {
         return (PortKind::Trunk, "the port is a link aggregate".to_string());
     }
     if macs_on_port > max_access_macs {
@@ -321,6 +328,17 @@ mod tests {
             classify(Some(&interface("Po1", "")), false, 1, 3).0,
             PortKind::Trunk
         );
+        let by_kind = Interface {
+            kind: "ieee8023adLag".into(),
+            ..interface("LAG 1", "")
+        };
+        let by_members = Interface {
+            members: Some(vec!["ether1".into()]),
+            ..interface("bond1", "")
+        };
+        for aggregate in [&by_kind, &by_members] {
+            assert_eq!(classify(Some(aggregate), false, 1, 3).0, PortKind::Trunk);
+        }
     }
 
     #[test]

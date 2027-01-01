@@ -285,6 +285,17 @@ fn subnet_mask_mismatch_table() {
     assert!(report.findings.is_empty());
     assert_eq!(report.skips().count(), 2);
 
+    // Not enough data: an address whose mask the device does not say.
+    let report = run(
+        "subnet_mask_mismatch",
+        &linked(
+            addressed("GigabitEthernet0/1", "10.0.0.1/24"),
+            addressed("GigabitEthernet0/2", "10.0.0.2"),
+        ),
+    );
+    assert!(report.findings.is_empty());
+    assert_eq!(report.skips().count(), 2);
+
     // Not enough data: a switchport with no address.
     let report = run(
         "subnet_mask_mismatch",

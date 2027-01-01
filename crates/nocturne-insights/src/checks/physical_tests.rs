@@ -319,6 +319,14 @@ fn mtu_mismatch_table() {
     let report = run("mtu_mismatch", &with_mtus(Some(1500), None));
     assert!(report.findings.is_empty());
     assert_eq!(report.skips().count(), 2);
+
+    // Nor is it enough when an agent says it: a switch that lets frames of
+    // 9216 through, and routes at 1500 like its neighbour.
+    let mut over_snmp = with_mtus(Some(9216), Some(1500));
+    over_snmp.devices[0].interfaces.as_mut().unwrap().source = "snmp".into();
+    let report = run("mtu_mismatch", &over_snmp);
+    assert!(report.findings.is_empty());
+    assert_eq!(report.skips().count(), 2);
 }
 
 // --------------------------------------------------------- interface errors
@@ -426,6 +434,18 @@ fn interface_errors_table() {
     );
     assert!(too_close.findings.is_empty());
     assert_eq!(too_close.skips().count(), 1);
+
+    // Not enough data: the agent never heard of the `clear counters` that the
+    // command line started again after.
+    let mut two_ways = with_counters(
+        counters(100, 100, 1_000_000),
+        counters(900, 900, 2_000_000),
+        10,
+    );
+    two_ways.devices[0].interfaces.as_mut().unwrap().source = "snmp".into();
+    let two_ways = run("interface_errors", &two_ways);
+    assert!(two_ways.findings.is_empty());
+    assert_eq!(two_ways.skips().count(), 1);
 
     // With no packet counts the check falls back on errors a minute.
     let no_packets = run(

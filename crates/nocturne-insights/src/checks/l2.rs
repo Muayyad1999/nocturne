@@ -76,7 +76,11 @@ pub fn native_vlan_mismatch(world: &World, _settings: &Settings, report: &mut Ch
         } else {
             (b, b_port, b_native, a, a_port, a_native)
         };
-        let fixable = near_native == 1 && !norm::native_vlan_is_explicit(near, &near_port.name);
+        // Only a configuration that was read, and in the grammar of the fix,
+        // shows that nobody has set it.
+        let fixable = near_native == 1
+            && norm::ios_section(near, &near_port.name).is_some()
+            && !norm::native_vlan_is_explicit(near, &near_port.name);
         let mut suggestion = Suggestion::text(format!(
             "Decide which VLAN untagged frames on this trunk belong to and set both ends to it. \
              {} {} is on VLAN {near_native}{}; {} {} is on VLAN {far_native}.",
@@ -452,6 +456,20 @@ pub fn unused_vlan(world: &World, _settings: &Settings, report: &mut CheckReport
             );
             continue;
         }
+        // An SNMP agent may list its VLANs and say of no port what it is for.
+        let says_of_a_port = !trunks.explicit.is_empty()
+            || vlans.rows.iter().any(|vlan| !vlan.interfaces.is_empty())
+            || data
+                .interface_rows()
+                .iter()
+                .any(|port| norm::access_vlan(data, port).is_some());
+        if !says_of_a_port {
+            report.skip(
+                data.id(),
+                "it is not known of any port which VLAN it is in, so none can be called unused",
+            );
+            continue;
+        }
         report.ok(data.id());
         for vlan in &vlans.rows {
             let Some(id) = vlan.id.filter(|id| *id > 1 && *id <= 4094) else {
@@ -460,10 +478,13 @@ pub fn unused_vlan(world: &World, _settings: &Settings, report: &mut CheckReport
             if trunks.carried.contains(&(id as u16)) {
                 continue;
             }
-            let used_by_port = data
-                .interface_rows()
-                .iter()
-                .any(|port| norm::access_vlan(data, port) == Some(id));
+            // Its own list of ports has those too that are neither access
+            // ports nor trunks: a telephone with a computer behind it.
+            let used_by_port = !vlan.interfaces.is_empty()
+                || data
+                    .interface_rows()
+                    .iter()
+                    .any(|port| norm::access_vlan(data, port) == Some(id));
             let has_svi = data.interface(&format!("Vlan{id}")).is_some();
             if used_by_port || has_svi {
                 continue;

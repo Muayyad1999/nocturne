@@ -131,6 +131,18 @@ impl Mib {
             .cell(oids::IF_NAME, at, name)
     }
 
+    /// Several ports that are one (`dot3adAggPortTable`).
+    pub fn aggregate(&mut self, index: u32, name: &str, members: &[u32]) -> &mut Mib {
+        for member in members {
+            self.cell(
+                oids::DOT3AD_AGG_PORT_ATTACHED_AGG_ID,
+                &[*member],
+                index as i32,
+            );
+        }
+        self.interface(index, name, name, 161)
+    }
+
     /// The bridge, and which interface each of its ports is.
     pub fn bridge(&mut self, ports: &[(u32, u32)]) -> &mut Mib {
         self.scalar(

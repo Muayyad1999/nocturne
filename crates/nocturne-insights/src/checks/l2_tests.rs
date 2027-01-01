@@ -158,6 +158,24 @@ fn native_vlan_mismatch_fixes_the_end_that_was_forgotten() {
         both.findings[0].suggestion.as_ref().unwrap().config_lines,
         None
     );
+
+    // Nor where no configuration was read: a switch of another make, known by
+    // its SNMP agent, says its trunk is on VLAN 1, and lines of IOS are not
+    // for it.
+    let known_by_snmp = |id: &str, name: &str, port: &str, native: u64, far: (&str, &str)| {
+        device(id, name)
+            .interfaces(vec![trunk(port, Some(native))])
+            .neighbors(vec![neighbor(port, far.0, far.1)])
+    };
+    let unread = world(vec![
+        known_by_snmp("a", "SW1", "Port 1", 1, ("SW2", "Port 2")),
+        known_by_snmp("b", "SW2", "Port 2", 99, ("SW1", "Port 1")),
+    ]);
+    let unread = run("native_vlan_mismatch", &unread);
+    assert_eq!(subjects(&unread), ["a:Port 1"]);
+    let suggestion = unread.findings[0].suggestion.as_ref().unwrap();
+    assert_eq!(suggestion.config_lines, None);
+    assert!(!suggestion.text.contains("default"), "{}", suggestion.text);
 }
 
 // --------------------------------------------------------- trunk VLAN lists
@@ -435,6 +453,33 @@ fn unused_vlan_table() {
     );
     assert!(unrestricted.findings.is_empty());
     assert_eq!(unrestricted.skips().count(), 1);
+
+    // Look-alike 3: a telephone with a computer behind it. An SNMP agent
+    // lists the port in both VLANs, and it is neither an access port nor a
+    // trunk.
+    let listed = |id: u64, name: &str, ports: &[&str]| nocturne_drivers::model::Vlan {
+        interfaces: ports.iter().map(|port| port.to_string()).collect(),
+        ..vlan(id, name)
+    };
+    let telephone = |ports: &[&str]| {
+        run(
+            "unused_vlan",
+            &world(vec![
+                device("a", "SW1")
+                    .interfaces(vec![iface("Port 1")])
+                    .vlans(vec![listed(10, "users", ports), listed(20, "voice", ports)]),
+            ]),
+        )
+    };
+    let report = telephone(&["Port 1"]);
+    assert!(report.findings.is_empty());
+    assert_eq!(report.evaluated().len(), 1);
+
+    // Not enough data: the agent lists its VLANs and ties none of its ports
+    // to an interface.
+    let report = telephone(&[]);
+    assert!(report.findings.is_empty());
+    assert_eq!(report.skips().count(), 1);
 }
 
 #[test]

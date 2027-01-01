@@ -249,9 +249,9 @@ pub fn from_neighbors(devices: &[DeviceData]) -> Vec<Link> {
         }
     }
 
-    let names: HashMap<&str, &str> = devices
+    let by_id: HashMap<&str, _> = devices
         .iter()
-        .map(|data| (data.device.id.as_str(), data.device.name.as_str()))
+        .map(|data| (data.device.id.as_str(), data))
         .collect();
     let mut links: BTreeMap<(End, End), (bool, String)> = BTreeMap::new();
     let mut unusable: HashSet<(String, String)> = HashSet::new();
@@ -270,19 +270,19 @@ pub fn from_neighbors(devices: &[DeviceData]) -> Vec<Link> {
             // than one place. Refuse to pick a winner.
             continue;
         }
+        let own = by_id.get(local_key.0.as_str());
         let near = End {
             device_id: local_key.0.clone(),
             // Filled in now, not later: an end must be spelled the same
             // whichever side of the link it was seen from, or one cable
             // becomes two links.
-            device: names
-                .get(local_key.0.as_str())
-                .copied()
-                .unwrap_or_default()
-                .to_string(),
-            interface: local_names
-                .get(local_key)
-                .cloned()
+            device: own.map(|data| data.device.name.clone()).unwrap_or_default(),
+            // As the device spells it, like the far end: `ifname` has no
+            // space in the name of a `Port 1`.
+            interface: own
+                .and_then(|data| data.interface(&local_key.1))
+                .map(|interface| interface.name.clone())
+                .or_else(|| local_names.get(local_key).cloned())
                 .unwrap_or_else(|| local_key.1.clone()),
         };
         // Did the far end report this one back?
@@ -394,6 +394,26 @@ mod tests {
         assert!(links[0].confirmed);
         assert_eq!(links[0].a.device_id, "a");
         assert_eq!(links[0].b.interface, "GigabitEthernet0/2");
+    }
+
+    #[test]
+    fn a_cable_between_ports_with_names_of_their_own_is_one_link() {
+        // What an SNMP agent of a switch of no known make calls its ports.
+        let devices = vec![
+            device("a", "SW1")
+                .interfaces(vec![iface("Port 1")])
+                .neighbors(vec![neighbor("Port 1", "SW2", "Port 24")]),
+            device("b", "SW2")
+                .interfaces(vec![iface("Port 24")])
+                .neighbors(vec![neighbor("Port 24", "SW1", "Port 1")]),
+        ];
+        let links = from_neighbors(&devices);
+        assert_eq!(links.len(), 1);
+        assert!(links[0].confirmed);
+        assert_eq!(
+            [&links[0].a.interface, &links[0].b.interface],
+            ["Port 1", "Port 24"]
+        );
     }
 
     #[test]

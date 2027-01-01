@@ -190,6 +190,26 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
             }
         }
     }
+    // Neighbours are heard on the ports of an aggregate, and the hosts behind
+    // them are learnt on the aggregate itself.
+    for (device_id, ports) in &mut network_ports {
+        let Some(interfaces) = collected.interfaces.get(device_id) else {
+            continue;
+        };
+        let above: Vec<String> = interfaces
+            .rows
+            .iter()
+            .filter(|interface| {
+                interface
+                    .members
+                    .iter()
+                    .flatten()
+                    .any(|member| ports.contains(&ifname::long(member)))
+            })
+            .map(|interface| ifname::long(&interface.name))
+            .collect();
+        ports.extend(above);
+    }
 
     Reported {
         links,
