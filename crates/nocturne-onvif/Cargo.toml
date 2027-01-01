@@ -25,6 +25,8 @@ zeroize.workspace = true
 [dev-dependencies]
 hex.workspace = true
 md-5.workspace = true
+# What signs for HTTP outside this crate: here to show that the two fit.
+nocturne-transport.workspace = true
 pretty_assertions.workspace = true
 
 [lints]

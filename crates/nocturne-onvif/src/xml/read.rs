@@ -167,12 +167,15 @@ impl Tree {
                     meanings.push((level, space));
                     declared.push(prefix);
                 }
-            } else {
+            } else if is_name(&key) {
                 plain.push((key, value));
             }
         }
         self.declared.push(declared);
 
+        if !is_name(start.name().as_ref()) {
+            return Err(Unreadable::NotXml);
+        }
         let (space, local) = self.resolve(start.name().as_ref(), true);
         let mut element = Element {
             space,
@@ -284,7 +287,10 @@ impl Tree {
         let Some((prefix, rest)) = value.trim().split_once(':') else {
             return;
         };
-        if prefix.len() > 64 || !rest.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        if prefix.len() > 64
+            || !is_name(prefix)
+            || !rest.starts_with(|c: char| c.is_alphabetic() || c == '_')
+        {
             return;
         }
         let Some((prefix, meanings)) = self.prefixes.get_key_value(prefix) else {
@@ -296,6 +302,22 @@ impl Tree {
         if !element.leans_on.iter().any(|(p, _)| Arc::ptr_eq(p, prefix)) {
             element.leans_on.push((prefix.clone(), space.clone()));
         }
+    }
+}
+
+/// Whether this can be the name of something, prefix and all. The parser cuts
+/// at spaces and takes whatever lies between them, and what is read here is
+/// written again when a setting goes back to its device.
+fn is_name(name: &str) -> bool {
+    let is_part = |part: &str| {
+        part.starts_with(|c: char| c.is_alphabetic() || c == '_')
+            && part
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    };
+    match name.split_once(':') {
+        Some((prefix, local)) => is_part(prefix) && is_part(local),
+        None => is_part(name),
     }
 }
 

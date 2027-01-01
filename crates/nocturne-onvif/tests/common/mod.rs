@@ -2,6 +2,8 @@
 //! the way a camera does, and writes down everything it was asked.
 #![allow(dead_code)] // every test file uses another part of it
 
+pub mod shelf;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

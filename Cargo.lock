@@ -4070,6 +4070,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hex",
  "md-5",
+ "nocturne-transport",
  "pretty_assertions",
  "quick-xml 0.42.0",
  "serde",
