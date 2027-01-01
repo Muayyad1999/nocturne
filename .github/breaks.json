@@ -1,0 +1,9 @@
+[
+ {
+  "name": "a test that no longer counts is shown as the proof",
+  "file": "ui/src/pages/changes/radio/ProofLine.tsx",
+  "old": "tests.find((test) => test.valid) ?? tests[0]",
+  "new": "tests[0] ?? tests.find((test) => test.valid)",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"ever seen to work here\""
+ }
+]
