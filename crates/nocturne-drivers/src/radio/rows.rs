@@ -5,6 +5,8 @@
 //! step between the two is here, once, so that the collector, the change
 //! engine and the radio feature cannot come to different answers.
 
+use indexmap::IndexMap;
+use regex::Regex;
 use serde_json::Value;
 
 use super::schema::{Layout, RadioStack};
@@ -25,6 +27,15 @@ pub(super) fn filled_by_the_stack(stack: &RadioStack, field: &str) -> Option<&'s
         "radar_wait" if !stack.radar_wait_states.is_empty() => Some("radar_wait_states"),
         "scan_numbers" | "scan_opaque" if stack.scan_list.is_some() => Some("scan_list"),
         _ => None,
+    }
+}
+
+/// Takes out of a parsed row what the stack fills. A `map` with such a field
+/// does not load, but a step without a `map` passes on whatever the device
+/// printed under that name, and no label covers that.
+pub(crate) fn strip(platform: &Platform, step: &CollectStep, row: &mut Row) {
+    if let Some(stack) = stack_of(platform, step.stack.as_deref()) {
+        row.retain(|field, _| filled_by_the_stack(stack, field).is_none());
     }
 }
 
@@ -82,6 +93,18 @@ pub(crate) fn complete(
     stacks: &[Option<&str>],
 ) -> Vec<String> {
     let mut problems = Vec::new();
+    // Once for each stack and not for each radio: how many there are is what
+    // the device says.
+    let plain: IndexMap<&str, Option<Regex>> = platform
+        .profile
+        .radio
+        .stacks
+        .iter()
+        .filter_map(|(name, stack)| {
+            let list = stack.scan_list.as_ref()?;
+            Some((name.as_str(), list.number_pattern()))
+        })
+        .collect();
     for (row, name) in rows.iter_mut().zip(stacks) {
         let (Some(name), Some(stack)) = (*name, stack_of(platform, *name)) else {
             continue;
@@ -91,7 +114,7 @@ pub(crate) fn complete(
         if let Some(list) = &stack.scan_list
             && let Some(written) = word(row, "scan_list")
         {
-            let list = list.read(&written);
+            let list = list.read_with(plain.get(name).and_then(Option::as_ref), &written);
             let numbers: Vec<String> = list.numbers.iter().map(u32::to_string).collect();
             set(row, "scan_numbers", numbers.join(","));
             set(row, "scan_opaque", list.opaque.join(","));
