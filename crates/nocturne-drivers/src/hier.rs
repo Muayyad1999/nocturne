@@ -746,16 +746,17 @@ fn remove_level(
                 .any(|other| out.grammar.slot(&other.text) == Some(slot))
         });
         // `no ip http server` is taken back by `ip http server`, and `no ip
-        // address` by the address. Where that is wanted, it is among what is
-        // added; `ip address` by itself is no command at all.
+        // address` by the address, because `ip address` by itself is no
+        // command at all. Where that is wanted, it is among what is added.
+        // Any other longer line is a command of its own: `switchport mode
+        // access` leaves a port with `no switchport` a routed one.
         let taken_back = || {
             matches!(
                 out.grammar.negate(&node.text),
                 Negation::Command(command)
                     if intended.iter().any(|other| {
                         (other.text == command
-                            || node.text.starts_with("no ")
-                                && other.text.starts_with(&format!("{command} ")))
+                            || command == "ip address" && other.text.starts_with("ip address "))
                             && !running.iter().any(|now| now.text == other.text)
                     })
             )
@@ -6324,6 +6325,23 @@ interface GigabitEthernet0/1
                 "exit",
             ])
         );
+        // What is asked for beside it does not take these back: left out, the
+        // port stayed a routed one.
+        for (from, to, back) in [
+            (
+                "interface GigabitEthernet0/1\n no switchport\n",
+                "interface GigabitEthernet0/1\n switchport mode access\n",
+                "switchport",
+            ),
+            (
+                "no ip domain lookup\n",
+                "ip domain lookup source-interface Vlan1\n",
+                "ip domain lookup",
+            ),
+        ] {
+            let commands = remediate(from, to, Syntax::Ios).commands;
+            assert!(commands.iter().any(|line| line == back), "{commands:?}");
+        }
     }
 
     /// No device takes a policy that is inside itself, and one that answers
