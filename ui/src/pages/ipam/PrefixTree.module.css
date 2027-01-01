@@ -214,6 +214,11 @@
 
 /* No room for columns: what the block is, and under it what is in it. */
 @container ipamtree (max-width: 380px) {
+  .groupHead {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
   .row {
     grid-template-columns: max-content minmax(0, 1fr);
     gap: 2px var(--sp-12);

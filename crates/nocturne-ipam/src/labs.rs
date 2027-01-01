@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::{LabName, Prefix, Source, VlanRecord};
-use crate::{collected, conflicts, db, holders, prefixes, sync, taken};
+use crate::{conflicts, db, holders, prefixes, sync, taken};
 
 /// What each lab is called, as a document an id.
 const LABS: &str = "ipam.labs";
@@ -237,7 +237,7 @@ pub async fn sweep(app: &App) -> AppResult<Vec<(LabName, Cleared)>> {
     };
     let with_devices: BTreeSet<String> = inventory::list(app, &DeviceFilter::default())?
         .into_iter()
-        .filter_map(|row| collected::network_of(&row.device))
+        .filter_map(|row| row.device.network())
         .collect();
     let labs = Labs::load(app)?;
     let mut gone = Vec::new();

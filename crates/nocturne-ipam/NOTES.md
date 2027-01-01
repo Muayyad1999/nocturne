@@ -80,7 +80,7 @@ never run at once: the second waits, and then finds the work done.
   SQLite's string order *is* address order and a range is one index scan. Prefixes and VLANs stay
   documents — there are thousands, not millions, and the tree is built in memory anyway.
 - **Namespaces.** `scope` is `""` for production and `lab:<lab id>` for a lab, from
-  `collected::network_of` (the core's `Device::network`); a lab prefix carries it as its `site`.
+  the core's `Device::network`; a lab prefix carries it as its `site`.
   Nothing in a lab can be counted towards a production prefix, which the tests check. A production
   `site` is only a filter — containment is containment, so a branch's /24 still nests inside the
   estate-wide /8.

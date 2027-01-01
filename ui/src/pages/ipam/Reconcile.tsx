@@ -84,8 +84,8 @@ export function Reconcile({
           <p className={styles.detail}>{coverage.detail}</p>
           {coverage.oldest !== null && coverage.newest !== null && (
             <p className={styles.span}>
-              The readings behind this span <TimeAgo at={coverage.oldest} /> to{' '}
-              <TimeAgo at={coverage.newest} />. The comparison itself was made{' '}
+              The oldest reading behind this was made <TimeAgo at={coverage.oldest} />, the newest{' '}
+              <TimeAgo at={coverage.newest} />, and the comparison itself{' '}
               <TimeAgo at={report.at} />.
             </p>
           )}
