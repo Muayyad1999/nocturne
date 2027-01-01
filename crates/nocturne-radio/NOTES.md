@@ -10,6 +10,13 @@ methods `radio.links`, `radio.link.get`, `radio.link.save`,
 `radio.link.delete`, `radio.links.refresh` and `radio.history`; the closed
 list of calls.
 
+Part of the application since delivery W1a: `nocturne-suite` registers it,
+and `nocturne-suite/tests/radio.rs` runs it there. Two tests in that file say
+what is true only for now, and are meant to fail when it changes: no device
+type that ships reads a radio, and nothing reads radios by itself. Whoever
+changes either repairs the page's sentence with the test (`whyNoLinks` in
+`ui/src/pages/monitoring/radio/coverage.ts`).
+
 Next: I2a (evidence, the evaluation and its labels, findings, the site
 view), then I2b (the states of a link, probation, the propose methods, the
 alerts, `radio.status`).

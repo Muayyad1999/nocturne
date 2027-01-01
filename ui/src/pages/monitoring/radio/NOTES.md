@@ -8,7 +8,7 @@ speaks of a link can point there). Specification: `docs/dev/spec-radio.md`,
 ## Shape
 
 ```
-index.tsx           the tab, or a sentence where this build has no radio feature
+index.tsx           the tab, or a sentence where this build has no `radio.links`
 LinksTab.tsx        the list, its filters, and what it does not show and why
 PairDrawer.tsx      pairing two radios by hand
 LinkPage.tsx        one link: puts the panels below in order
@@ -37,7 +37,8 @@ five that make a change (`radio.survey.request`, `radio.retune.propose`,
 `radio.prepare.propose`, `radio.drill.propose`, `radio.guard.remove.propose`),
 `changes.guards`, `monitor.radio` (the radios of a device, when two are paired
 by hand), `metrics.series`, `metrics.query_many`, `settings.get`,
-`devices.list`, `jobs.get`, `app.methods`. A build that lacks one of them
+`devices.list`, `profiles.list` (whether any device type reads a radio),
+`jobs.get`, `app.methods`. A build that lacks one of them
 loses the button or the panel and says so; it is never asked for what
 `app.methods` does not list. Events: the five of the feature,
 `monitor.radio.updated`, `collect.updated`, `jobs.changed`,
@@ -49,6 +50,15 @@ loses the button or the panel and says so; it is never asked for what
   in Changes. The reasons in `can.ts` save a person a plan that would come
   back refused; they decide nothing, and what the page cannot see is a
   caution in the question and never a refusal.
+* **What a build cannot do is not told as if nobody had done it.** The feature
+  arrives in pieces, and the page is there from the first. Where nothing
+  records figures there is no week of hours nobody read; where no change can be
+  asked for there is no next step, nothing Nocturne controls and no blind end;
+  where no way is worked out, no row says that its way is not known
+  (`usePlansChanges` in `data.ts`, `useHasMethod` in the panels).
+* **Why there is no link is told from the device types.** With none that reads
+  a radio, no device, credential or reading would help, so that is what the
+  empty list says, and it offers no reading.
 * **A disabled button has its reason beside it, in sight.** It takes no focus,
   so a tooltip would never reach the keyboard. Neighbours one thing stops
   share the sentence.
@@ -122,11 +132,11 @@ are marked *(not in the contract)* in `api/types/radio.ts`; every one is
 optional, and without them the list asks `radio.history` for the last move of
 the rows in sight.
 
-On 25 December 2026 and again on 1 January 2027 the screens were driven in a
-browser in front of the real `nocturne-radio` as far as it was built then (its
-links, not its evaluations), in a server made for that and thrown away. Its answers fit the
-types: `radio.links`, `radio.link.get`, `.save`, `.delete`,
-`radio.links.refresh` and the job it starts, `radio.history`. What nothing
+The real `nocturne-radio` is part of the application, as far as it is built:
+its links, not its evaluations. `tests/radio.running.spec.ts` drives the page
+against the real server with a device type of its own and a console that
+answers it over telnet (`tests/support/radioDevice.ts`), and
+`tests/radio.running.shots.ts` takes the pictures of every state. What nothing
 real has answered yet: `radio.status`, every method that makes a change,
 `radio.surveys`, an evaluation, `changes.guards`, a reach and a proof, and
 `monitor.radio` with its series. The peer that the pairing form offers for the

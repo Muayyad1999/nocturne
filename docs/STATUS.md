@@ -153,9 +153,9 @@ What has been checked about it, specifically:
   late suspension. Usage is read through two method names, both reads.
 
 The edition line itself is checked from both sides: the free build registers
-**413** methods and none beginning `isp.` and declares no `isp` settings
-section; the same source with `--features isp` registers **447** — the same
-413 plus exactly 34. Reading the two binaries agrees: the free one contains
+**451** methods and none beginning `isp.` and declares no `isp` settings
+section; the same source with `--features isp` registers the same
+451 and the methods of billing beside them. Reading the two binaries agrees: the free one contains
 no `isp.` method string and no currency table. A tag builds both and the
 release refuses an artefact that is not the edition it is named for.
 

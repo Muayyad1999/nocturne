@@ -119,8 +119,11 @@ test('a device type of one’s own fills the list: read by hand, paired, and its
 
   await link.click();
   await expect(page.getByRole('heading', { name: 'TOWER-A – HOUSE-7' })).toBeVisible();
-  await expect(main(page)).toContainText('What has been shown to work');
   await expect(main(page)).toContainText('It has no way to plan a change of one');
+  // What nobody does here is not told as if it were merely still to do.
+  await expect(main(page)).toContainText('keeps no record of the hours in which a radio was read');
+  await expect(main(page)).not.toContainText('What has been shown to work');
+  await expect(main(page)).not.toContainText('blind end');
   // The names of methods mean nothing to whoever looks at a link.
   await expect(main(page)).not.toContainText(/(radio|monitor|changes)\.[a-z]/);
   expect(errors.messages).toEqual([]);
