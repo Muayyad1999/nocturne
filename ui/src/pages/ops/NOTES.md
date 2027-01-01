@@ -192,11 +192,11 @@ and the event `evidence.changed`. It is specified in
   line gathered from it, and the incident methods take an `author` per call
   instead. A `by` field on `App::audit(...)` would fix both; the crate's own
   notes say the same.
-* **`alerts` have no page of their own**, so every alert reference on this
-  screen can only point at the device's health page (`/monitoring/health?device=…`),
-  and an alert with no device points at the alert list. A `/monitoring/alerts?alert=<id>`
-  route would make the handover's alert section and the audit trail's alert
-  references land on the thing itself.
+* **Alert references do not open their alert yet.** Every one on this screen
+  points at the device's health page (`/monitoring/health?device=…`), and an
+  alert with no device at the alert list. `/monitoring/alerts?alert=<id>` opens
+  one alert now: with it in `refLink`, the handover's alert section and the
+  audit trail's alert references land on the thing itself.
 * **A configuration version cannot be addressed** from the Configuration
   screen, so configuration movement links to the device's history and leaves
   the reader to find the version. `/config?device=…&version=…` would close it.
