@@ -1,0 +1,86 @@
+[
+ {
+  "name": "a device never seen is up after one failure",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "(false, false) if !poll.ok && device_state.reachable.is_none() => None,",
+  "new": "(false, false) if !poll.ok && device_state.reachable.is_none() && record.last_ok_at.is_some() => None,",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "a silent agent is expected at every poll",
+  "file": "crates/nocturne-ops/src/reach.rs",
+  "old": "    logins > polls\n",
+  "new": "    logins > polls && false\n",
+  "test": "cargo test -p nocturne-ops --test reports"
+ },
+ {
+  "name": "every agent is taken for a silent one",
+  "file": "crates/nocturne-ops/src/reach.rs",
+  "old": "    logins > polls\n",
+  "new": "    logins > polls || true\n",
+  "test": "cargo test -p nocturne-ops --test reports"
+ },
+ {
+  "name": "a notice under the channel's severity is let go for good",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "    if !channel.enabled || alert.severity < channel.min_severity {\n        return Ok(Fate::Unsaid);",
+  "new": "    if alert.severity < channel.min_severity {\n        return Ok(Fate::Moot);\n    }\n    if !channel.enabled {\n        return Ok(Fate::Unsaid);",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "a key that returns after its host was forgotten is no news",
+  "file": "crates/nocturne-app/src/connect/hostkeys.rs",
+  "old": "        .settle(&id, |refusal| refusal.mismatch.known.is_some());\n    connect.refusals.decided(&id);",
+  "new": "        .settle(&id, |refusal| refusal.mismatch.known.is_some());",
+  "test": "cargo test -p nocturne-app --lib -- connect::hostkeys"
+ },
+ {
+  "name": "the hour a key first turned up is forgotten when the right one is shown",
+  "file": "crates/nocturne-app/src/connect/hostkeys.rs",
+  "old": "            .or(earlier)\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- connect::hostkeys"
+ },
+ {
+  "name": "the vault is opened by an old key file and nobody is told",
+  "file": "crates/nocturne-app/src/vault.rs",
+  "old": "        Ok(self.enter_from(Some(key), VaultState::Open, |state| {\n            state == VaultState::Locked\n        }))",
+  "new": "        drop(key);\n        Ok(self.state())",
+  "test": "cargo test -p nocturne-app --lib -- vault"
+ },
+ {
+  "name": "a turn that began behind the lock goes on",
+  "file": "crates/nocturne-assistant/src/turn.rs",
+  "old": "    let redactor = Arc::new(ChatRedactor::open(app, &chat.id));\n    // Locked since `send` looked, before or while the passwords were learned.\n    // What the redactor then does not know it cannot hide.\n    if app.vault().is_locked() {",
+  "new": "    let redactor = Arc::new(ChatRedactor::open(app, &chat.id));\n    if false {",
+  "test": "cargo test -p nocturne-assistant --test secrets"
+ },
+ {
+  "name": "a device at an IPv6 address is looked up as it was typed",
+  "file": "crates/nocturne-detect/src/checks/host_key.rs",
+  "old": "connect::canonical_host(&device.address) == host",
+  "new": "device.address.trim() == host",
+  "test": "cargo test -p nocturne-detect --lib -- host_key"
+ },
+ {
+  "name": "an alert leads to the key of any device",
+  "file": "ui/src/pages/monitoring/RefusedKeyNote.tsx",
+  "old": "devices.some(({ id }) => id === deviceId)",
+  "new": "devices.length > 0",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/RefusedKeyNote.test.tsx"
+ },
+ {
+  "name": "a button to a settled question does nothing",
+  "file": "ui/src/app/HostKeyDialog/asked.ts",
+  "old": "    sought: host,\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/HostKeyDialog"
+ },
+ {
+  "name": "a locked vault's password is offered to be set",
+  "file": "ui/src/pages/settings/Security.tsx",
+  "old": "state !== undefined && (",
+  "new": "(",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Security.test.tsx"
+ }
+]
