@@ -1,0 +1,23 @@
+[
+ {
+  "name": "rules: after a poll the device is taken as it was before it",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "        inventory::get(app, &device.id).and_then(|device| stand_down(app, &device, state.now()));",
+  "new": "        stand_down(app, &device, state.now());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching tests::screens::a_fresh_installation"
+ },
+ {
+  "name": "notify: a screen channel says it was made at every edit",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "            .map(|channel| channel.created_at)",
+  "new": "            .map(|_| now)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching tests::screens::a_fresh_installation"
+ },
+ {
+  "name": "rules: after a poll the device is taken as it was before it (again)",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "        inventory::get(app, &device.id).and_then(|device| stand_down(app, &device, state.now()));",
+  "new": "        stand_down(app, &device, state.now());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching tests::screens::a_fresh_installation"
+ }
+]
