@@ -161,12 +161,13 @@ impl Collected {
 }
 
 /// The name of a port that is in no list Nocturne has: `Gi1/0/1` written out,
-/// as the lists of those platforms have it. What begins with a small letter
-/// stays as it was said. `ifname` takes the `eth0` of a camera or a Linux box
-/// for a Cisco `Ethernet0`, and nobody finds a port of that name there.
+/// as the lists of those platforms have it, and a `gi0/1` that somebody typed.
+/// A name in small letters without a slot stays as it was said. `ifname` takes
+/// the `eth0` of a camera or a Linux box for a Cisco `Ethernet0`, and nobody
+/// finds a port of that name there.
 pub fn unlisted(name: &str) -> String {
     let name = name.trim();
-    if name.starts_with(|first: char| first.is_ascii_lowercase()) {
+    if name.starts_with(|first: char| first.is_ascii_lowercase()) && !name.contains('/') {
         name.to_string()
     } else {
         ifname::long(name)
@@ -450,6 +451,7 @@ mod tests {
         for (said, name, label) in [
             ("Gi1/0/1", "GigabitEthernet1/0/1", "Gi1/0/1"),
             (" Po1 ", "Port-channel1", "Po1"),
+            ("gi 0/24", "GigabitEthernet0/24", "Gi0/24"),
             ("eth0", "eth0", "eth0"),
             ("lo", "lo", "lo"),
             ("port7", "port7", "port7"),
