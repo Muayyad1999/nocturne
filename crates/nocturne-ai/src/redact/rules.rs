@@ -33,11 +33,14 @@ pub(super) enum Sure {
     /// Whatever stands there is the secret, a word of the syntax included:
     /// a community may well be called `private` or `read`.
     Anything,
+    /// Somebody wrote it in a sentence: only what nobody would write there
+    /// if it were no secret, letters and digits together or a number.
+    Told,
     /// The rest of a line, spaces and all, where nothing but the line's end
     /// closes a password.
     Line,
 }
-use Sure::{Anything, Line, Number, Word};
+use Sure::{Anything, Line, Number, Told, Word};
 
 pub(super) struct Rule {
     pub regex: Regex,
@@ -439,6 +442,17 @@ const RULES: &[(Sure, &str)] = &[
         Number,
         r#"(?:^|[#>$%\]:/] )[ \t]*[+-]?(?:"[^"\r\n]*"|[^\s#*"]\S*) \* (?P<secret>"[^"\r\n]*"|[^\s*"]\S*) (?:\*|-|\d[\d./]*)[ \t]*$"#,
     ),
+    // --- in a comment, a note, a message ---------------------------------------------------------------------------
+    (
+        Told,
+        r"\b(?:password|passwd|passphrase|passcode|pass|pw|pwd|pin|psk|secret)(?: (?:is|was|now|[:=]))+ {V}",
+    ),
+    (Told, r"(?:^|[^\w=-])pw {V}"),
+    // What a RouterOS hands out may be anything, a provisioning password too.
+    (
+        Anything,
+        r"/(?:ip|ipv6)[ /]dhcp-(?:server|client)[ /]option[ /][^\n]*? value={V}",
+    ),
     // --- headers, tokens, hashes, wherever they stand -------------------------------------------------------------
     (
         Word,
@@ -476,6 +490,7 @@ const RULES: &[(Sure, &str)] = &[
 const WORDS: &str = concat!(
     r"pass|pwd|secret|key|communit|psk|token|auth|cipher|pmk|cak\b|pin=|securityname|usm-user",
     r"|user-pin|nthash|phash|mgmt-user|snmp|snmpwalk|com2sec|sink|trap-group|createuser|://|\$[0-9a-z]{1,4}\$",
+    r"|\bpin\b|dhcp-(?:server|client)[ /]option",
     r"|%\^%#|%@%@|%\$%\$|%#%#|akia|asia|eyj|gh[pousr]_|github_pat|glpat|xox[abeprs]-|\bsk-|aiza",
     r"|\bbot\d|hooks\.slack|webhook|curl |wget |ldap|radtest|aead |\benc |ipsec|sap |pkcs12|\bpem\b",
     r"|aaa-server|identity=|mail server|unsupported-transceiver|syscon|mobility-manager",
@@ -857,6 +872,11 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
     if digits && value.len() < if sure == Word { 6 } else { 3 } {
         return false;
     }
+    if sure == Told {
+        return (digits && value.len() > 3)
+            || looks_like_a_credential(value)
+            || looks_made_up(value);
+    }
     if sure == Line && !is_a_sentence_of_secrets(value) {
         return false;
     }
@@ -882,7 +902,7 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
         return false;
     }
     if sure == Anything {
-        return true;
+        return !is_a_variable(value);
     }
     let lower = value.to_ascii_lowercase();
     let word = lower.trim_end_matches([',', '.', ':', ';', ')', '!', '?', '"', '\'', '\\']);
@@ -913,6 +933,14 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
                     .chain(right.bytes())
                     .all(|b| b.is_ascii_digit())
         })
+}
+
+/// `0x01$(CLIENT_MAC)`: what the device fills in itself.
+pub(super) fn is_a_variable(value: &str) -> bool {
+    static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:0x[0-9a-fA-F]+)?\\?\$\([A-Z_]+\)$").expect("the variable compiles")
+    });
+    VARIABLE.is_match(value)
 }
 
 /// Several words that are one password, and not a password with the rest of
@@ -991,6 +1019,17 @@ fn is_plain_word(value: &str) -> bool {
     value
         .chars()
         .all(|ch| ch.is_ascii_alphabetic() || matches!(ch, ',' | '.' | '-' | ':' | ';'))
+}
+
+/// Six characters or more, with a sign or a capital where no word has one.
+fn looks_made_up(value: &str) -> bool {
+    let word = value.trim_end_matches(|ch: char| !ch.is_alphanumeric());
+    word.chars().count() >= 6
+        && (word.contains(|ch| "!#$%&*@^~?+=_".contains(ch))
+            || word
+                .chars()
+                .zip(word.chars().skip(1))
+                .any(|(one, next)| one.is_lowercase() && next.is_uppercase()))
 }
 
 /// Six characters or more, and not only letters: what nobody writes in a

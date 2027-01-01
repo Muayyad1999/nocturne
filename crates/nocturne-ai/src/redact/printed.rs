@@ -13,6 +13,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::rules::is_a_variable;
 use super::spans::{already_masked, line_end, line_start};
 
 fn regex(pattern: &str) -> Regex {
@@ -21,7 +22,7 @@ fn regex(pattern: &str) -> Regex {
 
 /// A property whose value is a secret, up to its `=`.
 static PROPERTY: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"(?:password|passphrase|secret|psk|community|[a-z]-key|[a-z]-key-\d)=")
+    regex(r"(?:password|passphrase|secret|psk|community|[a-z]-key|[a-z]-key-\d|\b(?:raw-)?value)=")
 });
 
 /// What ends like one and is none: what everybody may know, the name of a key
@@ -91,6 +92,7 @@ const COLUMNS: &[&str] = &[
     "PRIVATE-KEY",
     "TCP-MD5-KEY",
     "TRAP-COMMUNITY",
+    "CAK",
     "WPA-PRE-SHARED-KEY",
     "WPA2-PRE-SHARED-KEY",
 ];
@@ -144,6 +146,10 @@ fn properties(text: &str, found: &mut Vec<Range<usize>>) {
         }
         let line = &text[start..end];
         let list = line.trim_start().starts_with(".id=*");
+        // Of a DHCP option, and of nothing else, the value is hidden.
+        if named.ends_with("value") && !line.contains(" code=") {
+            continue;
+        }
         let Some(first) = LINE
             .captures(line)
             .and_then(|caps| caps.name("first"))
@@ -245,6 +251,7 @@ fn table(text: &str, titles: Range<usize>, found: &mut Vec<Range<usize>>) {
         .collect();
     let has = |name: &str| all.iter().any(|(_, title)| *title == name);
     let communities = has("NAME") && has("ADDRESSES") && has("SECURITY");
+    let options = has("CODE") && has("VALUE");
     let secret: Vec<(usize, Option<usize>, bool)> = all
         .iter()
         .enumerate()
@@ -253,7 +260,9 @@ fn table(text: &str, titles: Range<usize>, found: &mut Vec<Range<usize>>) {
             let is = if cut.len() < title.len() {
                 cut.len() > 2 && COLUMNS.iter().any(|name| name.starts_with(cut))
             } else {
-                COLUMNS.contains(title) || (communities && *title == "NAME")
+                COLUMNS.contains(title)
+                    || (communities && *title == "NAME")
+                    || (options && title.ends_with("VALUE"))
             };
             let to = all.get(at + 1).map(|(next, _)| *next);
             is.then_some((*from, to, cut.len() < title.len()))
@@ -315,7 +324,7 @@ fn push(text: &str, span: Range<usize>, found: &mut Vec<Range<usize>>) {
     if value.trim().is_empty() || matches!(value, "yes" | "no" | "none" | "auto") {
         return;
     }
-    if !already_masked(value) {
+    if !already_masked(value) && !is_a_variable(value.trim_matches('"')) {
         found.push(span);
     }
 }

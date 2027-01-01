@@ -11,7 +11,7 @@ use regex::Regex;
 
 use super::TOKEN;
 use super::printed;
-use super::rules::{BUILTIN, Sure, WORTH_A_LOOK, is_one};
+use super::rules::{BUILTIN, Sure, WORTH_A_LOOK, is_a_variable, is_one};
 
 /// The secrets in `text`: ranges in order that do not touch each other.
 pub(super) fn find(text: &str, extra: &[&Regex]) -> Vec<Range<usize>> {
@@ -173,6 +173,34 @@ fn inside_quotes(text: &str, span: Range<usize>) -> (Range<usize>, bool) {
         end = start + closing(rest, quote).unwrap_or(rest.len());
         return (start..end, true);
     }
+    // In a script that is itself a quoted value the line may end here, and the
+    // next command begin: `password=x\r\n/tool fetch`. Whoever approves the
+    // command has to see that one.
+    if text[..start].contains('"') || text[end..].contains('"') {
+        end = start + end_of_script_line(&text[start..end]);
+    }
+    // `…?token=x&chat_id=1`: the next word of the address is not the token's.
+    if let Some(name) = text[..start].strip_suffix('=')
+        && name
+            .trim_end_matches(|ch: char| ch.is_ascii_alphanumeric() || "_-.".contains(ch))
+            .ends_with(['?', '&'])
+    {
+        let value = &text[start..end];
+        end = start + value.find('&').unwrap_or(value.len());
+    }
+    // `\"Authorization: Bearer x\"`: the quote's backslash is the quote's.
+    if text[end..].starts_with('"') {
+        let value = &text[start..end];
+        end -= (value.len() - value.trim_end_matches('\\').len()) % 2;
+    }
+    // `… added by admin (/snmp community add name=x)`: the log's bracket.
+    let value = &text[start..end];
+    if value.ends_with(')') && !value.contains('(') {
+        let line = &text[line_start(text, start)..start];
+        if line.matches('(').count() > line.matches(')').count() {
+            end -= 1;
+        }
+    }
     // `logged command:enable secret 5 $1$…"`, `secret $9$…;`: the last
     // characters belong to what is round the value, unless the value has the
     // same one in its middle.
@@ -196,6 +224,23 @@ fn inside_quotes(text: &str, span: Range<usize>) -> (Range<usize>, bool) {
             _ => return (start..end, false),
         }
     }
+}
+
+fn end_of_script_line(value: &str) -> usize {
+    let bytes = value.as_bytes();
+    let mut at = 0;
+    while let Some(slash) = value[at..].find('\\') {
+        at += slash;
+        match bytes.get(at + 1) {
+            Some(b'r') if value[at + 2..].starts_with("\\n") => return at,
+            Some(b'n') if matches!(bytes.get(at + 2), None | Some(b'/' | b':' | b'\\')) => {
+                return at;
+            }
+            Some(next) if next.is_ascii() => at += 2,
+            _ => return value.len(),
+        }
+    }
+    value.len()
 }
 
 /// Where the quote that closes a value stands. `quote` has one backslash
@@ -232,6 +277,7 @@ pub(super) fn already_masked(value: &str) -> bool {
 /// one wherever its width ran out, between `password=` and the password as
 /// gladly as anywhere. So such lines are looked at twice: each as it stands,
 /// and all of them joined.
+#[derive(Default)]
 struct Candidates {
     text: String,
     /// `(where a piece begins in here, where it began in the text)`.
@@ -240,10 +286,7 @@ struct Candidates {
 
 impl Candidates {
     fn of(text: &str) -> Candidates {
-        let mut out = Candidates {
-            text: String::new(),
-            pieces: Vec::new(),
-        };
+        let mut out = Candidates::default();
         let broken = broken_lines(text);
         for lines in &broken {
             out.push_broken(text, lines.clone());
@@ -276,11 +319,26 @@ impl Candidates {
     fn push_broken(&mut self, text: &str, lines: Range<usize>) {
         let (length, pieces) = (self.text.len(), self.pieces.len());
         let mut at = lines.start;
-        let mut joined = Vec::new();
         while at < lines.end {
             let end = line_end(text, at).min(lines.end);
             self.push(text, at..end);
             self.text.push('\n');
+            at = end + 1;
+        }
+        let whole = self.text.len();
+        self.push_joined(text, lines);
+        if WORTH_A_LOOK.is_match(&self.text[whole..]) {
+            self.text.push('\n');
+        } else {
+            self.text.truncate(length);
+            self.pieces.truncate(pieces);
+        }
+    }
+
+    fn push_joined(&mut self, text: &str, lines: Range<usize>) {
+        let mut at = lines.start;
+        while at < lines.end {
+            let end = line_end(text, at).min(lines.end);
             // For the whole: without the `\` and without the indentation.
             // RouterOS indents by four, so a fifth space was there before.
             let line = &text[at..end];
@@ -294,18 +352,8 @@ impl Candidates {
             } else {
                 line.len()
             };
-            joined.push(at + from..at + to.max(from));
+            self.push(text, at + from..at + to.max(from));
             at = end + 1;
-        }
-        let whole = self.text.len();
-        for piece in joined {
-            self.push(text, piece);
-        }
-        if WORTH_A_LOOK.is_match(&self.text[whole..]) {
-            self.text.push('\n');
-        } else {
-            self.text.truncate(length);
-            self.pieces.truncate(pieces);
         }
     }
 
@@ -398,6 +446,10 @@ mod blocks {
             r#"(?i)(?:^[ \t]*set[ \t]+name[ \t]+|[ \t]name=)(?P<secret>"(?:[^"\\\r\n]|\\.)*"?|[^\s"]\S*)"#,
         )
     });
+    static DHCP_OPTION: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"^(?:ip|ipv6)[ /]dhcp-(?:server|client)[ /]option$"));
+    static OPTION_VALUE: LazyLock<Regex> =
+        LazyLock::new(|| regex(r#"[ \t]value=(?P<secret>"(?:[^"\\\r\n]|\\.)*"?|[^\s"]\S*)"#));
     static PEER: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r#"^[ \t]*(?:"[^"\r\n]*"|[^\s#"]\S*)[ \t]+(?:"[^"\r\n]*"|\S+)[ \t]+(?P<secret>"[^"\r\n]*"|\S+)(?:[ \t]+[\d.:*/,\t -]+)?[ \t\r\n]*$"#,
@@ -437,11 +489,11 @@ mod blocks {
                 }
             }
         }
-        let lower_snmp = ["snmp community", "snmp/community"]
+        let made_of_secrets = ["snmp community", "snmp/community", "dhcp-"]
             .iter()
             .any(|words| text.contains(words));
-        if lower_snmp {
-            communities(text, found);
+        if made_of_secrets {
+            sections(text, found);
         }
         if text.contains("client") && text.contains("secret") {
             peers(text, found);
@@ -496,24 +548,43 @@ mod blocks {
         }
     }
 
-    /// Names of communities in the sections that are made of them: FortiOS
-    /// writes `set name "…"` under `config system snmp community`, RouterOS
-    /// `add name=…` under `/snmp community`.
-    fn communities(text: &str, found: &mut Vec<Range<usize>>) {
+    /// Secrets that only their section tells: names of communities, which
+    /// FortiOS writes as `set name "…"` under `config system snmp community`
+    /// and RouterOS as `add name=…` under `/snmp community`, and what a
+    /// RouterOS hands out as a DHCP option.
+    fn sections(text: &str, found: &mut Vec<Range<usize>>) {
         let mut depth = 0usize;
-        let mut routeros = false;
+        let mut wanted: Option<&Regex> = None;
+        let mut broken = super::broken_lines(text).into_iter().peekable();
         let mut at = 0;
-        for line in text.split_inclusive('\n') {
+        while at < text.len() {
             let start = at;
-            at += line.len();
+            while broken.next_if(|lines| lines.start < start).is_some() {}
+            let lines = match broken.next_if(|lines| lines.start == start) {
+                Some(lines) => lines,
+                None => start..super::line_end(text, start),
+            };
+            at = lines.end + 1;
+            let line = &text[lines.clone()];
             let words = line.trim();
             let bare = words.rsplit(['#', '>', ']']).next().unwrap_or(words).trim();
             if bare.ends_with("config system snmp community") {
                 depth = 1;
                 continue;
             }
-            if bare == "/snmp community" || bare == "/snmp/community" {
-                routeros = true;
+            // A `]` or a `>` may stand in the command as well as in the prompt
+            // before it: `/interface wireless set [ find ] name=x`.
+            let menu = bare
+                .strip_prefix('/')
+                .or_else(|| words.starts_with('/').then_some(""));
+            if let Some(menu) = menu {
+                wanted = if menu == "snmp community" || menu == "snmp/community" {
+                    Some(&NAME)
+                } else if DHCP_OPTION.is_match(menu) {
+                    Some(&OPTION_VALUE)
+                } else {
+                    None
+                };
                 continue;
             }
             if depth > 0 {
@@ -523,15 +594,21 @@ mod blocks {
                     depth -= 1;
                 }
             }
-            if words.starts_with('/') {
-                routeros = false;
-            }
-            if depth != 1 && !routeros {
-                continue;
-            }
-            if let Some(name) = NAME.captures(line).and_then(|caps| caps.name("secret")) {
-                let span = start + name.start()..start + name.end();
-                push(text, super::inside_quotes(text, span).0, found);
+            let rule: &Regex = match wanted {
+                Some(rule) => rule,
+                None if depth == 1 => &NAME,
+                None => continue,
+            };
+            let mut joined = super::Candidates::default();
+            joined.push_joined(text, lines);
+            let secret = rule
+                .captures(&joined.text)
+                .and_then(|caps| caps.name("secret"))
+                .map(|secret| super::inside_quotes(&joined.text, secret.range()).0);
+            if let Some(secret) = secret.filter(|secret| !secret.is_empty())
+                && !super::is_a_variable(&joined.text[secret.clone()])
+            {
+                push(text, joined.original(secret), found);
             }
         }
     }
