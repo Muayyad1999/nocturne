@@ -8,22 +8,27 @@
  * gives one series, the drawer says so instead of drawing something plausible.
  */
 
+import type { UseQueryResult } from '@tanstack/react-query';
 import { Check, CircleCheck, Clock, ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useRpc } from '@/api/hooks';
-import type { Alert, AlertRule } from '@/api/types/monitor';
+import type { RpcError } from '@/api/errors';
+import type { Alert, AlertRule, ChannelRow } from '@/api/types/monitor';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { Drawer } from '@/design/Drawer';
 import { DropdownMenu } from '@/design/DropdownMenu';
+import { ErrorState } from '@/design/ErrorState';
 import { Field } from '@/design/Field';
 import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
+import { Skeleton } from '@/design/Skeleton';
 import { LabPill, StatusPill } from '@/design/StatusPill';
 import { Textarea } from '@/design/Textarea';
-import { formatCount } from '@/lib/format';
+import { formatCount, plural } from '@/lib/format';
 import { formatDateTime } from '@/lib/time';
 import { AlertStateCell, useAlertActions } from './Alerts';
+import { useChannels } from './data';
 import { MetricChart } from './MetricChart';
 import styles from './Monitoring.module.css';
 import { stepFor } from './series';
@@ -38,80 +43,36 @@ const SNOOZE_CHOICES: readonly { label: string; minutes: number }[] = [
   { label: 'For a day', minutes: 1_440 },
 ];
 
+/** As long as the engine keeps an alert once it has resolved (`ALERT_HISTORY_DAYS`). */
+const KEPT_DAYS = 90;
+
 export interface AlertDrawerProps {
-  alert: Alert;
+  /** Undefined while an alert opened by its address is being read, and when it could not be. */
+  alert: Alert | undefined;
+  /** Why it could not be read. */
+  error?: RpcError | null;
+  onRetry?: () => void;
   onClose: () => void;
 }
 
-export function AlertDrawer({ alert, onClose }: AlertDrawerProps) {
+export function AlertDrawer({ alert, error, onRetry, onClose }: AlertDrawerProps) {
   const [note, setNote] = useState('');
   const actions = useAlertActions();
-  const rules = useRpc<AlertRule[]>('alerts.rules.list', undefined, {
-    invalidateOn: ['monitor.status_changed'],
-  });
-  const rule = rules.data?.find((entry) => entry.id === alert.rule_id);
-
-  const instance = alert.instance ?? '';
-  const chartMetric = rule ? conditionMetric(rule.condition) : null;
-  const globbed =
-    rule?.condition.type === 'threshold' || rule?.condition.type === 'no_data'
-      ? /[*?]/.test(rule.condition.metric)
-      : false;
-
-  const since = alert.started_at - BEFORE_MS;
-  const until = (alert.resolved_at ?? Date.now()) + AFTER_MS;
-
-  const facts: KeyValueItem[] = [
-    { label: 'Severity', value: <StatusPill tone={severityTone(alert.severity)}>{severityLabel(alert.severity)}</StatusPill> },
-    { label: 'State', value: <AlertStateCell alert={alert} /> },
-    {
-      label: 'Device',
-      value: alert.device_id ? (
-        <span className={styles.cell}>
-          <Link to={`/monitoring/health?device=${encodeURIComponent(alert.device_id)}`}>{alert.device}</Link>
-          {alert.lab && <LabPill />}
-        </span>
-      ) : (
-        'Not about one device'
-      ),
-    },
-    ...(alert.instance ? [{ label: 'Where', value: alert.instance, mono: true }] : []),
-    { label: 'Rule', value: alert.rule_name },
-    ...(rule ? [{ label: 'Fires when', value: conditionText(rule.condition) }] : []),
-    {
-      label: 'Measured',
-      value:
-        alert.value == null
-          ? alert.rule_id
-            ? 'Nothing was measured: this rule is about a state, not a number.'
-            : 'Whatever raised this recorded no number with it.'
-          : metricFormat(chartMetric ?? '')(alert.value),
-    },
-    { label: 'Raised', value: formatDateTime(alert.started_at) },
-    { label: 'Last seen', value: formatDateTime(alert.last_seen_at) },
-    { label: 'Seen', value: alert.count === 1 ? 'Once' : `${formatCount(alert.count)} times` },
-    ...(alert.acked_at
-      ? [{ label: 'Acknowledged', value: `${formatDateTime(alert.acked_at)}${alert.ack_note ? ` — ${alert.ack_note}` : ''}` }]
-      : []),
-    ...(alert.snoozed_until
-      ? [{ label: 'Snoozed until', value: formatDateTime(alert.snoozed_until) }]
-      : []),
-    ...(alert.resolved_at ? [{ label: 'Resolved', value: formatDateTime(alert.resolved_at) }] : []),
-  ];
-
-  const openStill = alert.state !== 'resolved';
+  const openStill = alert !== undefined && alert.state !== 'resolved';
 
   return (
     <Drawer
       open
       size="lg"
       onClose={onClose}
-      title={alert.title}
+      title={alert?.title ?? 'Alert'}
       description={
-        <span className={styles.cell}>
-          <Badge tone={severityTone(alert.severity)}>{severityLabel(alert.severity)}</Badge>
-          {alert.rule_name}
-        </span>
+        alert && (
+          <span className={styles.cell}>
+            <Badge tone={severityTone(alert.severity)}>{severityLabel(alert.severity)}</Badge>
+            {alert.rule_name}
+          </span>
+        )
       }
       footer={
         openStill ? (
@@ -155,30 +116,18 @@ export function AlertDrawer({ alert, onClose }: AlertDrawerProps) {
       }
     >
       <div className={styles.facts}>
-        <p className={styles.hint}>{alert.detail}</p>
-
-        <KeyValue items={facts} />
-
-        {chartMetric ? (
-          <MetricChart
-            title={`${metricLabel(chartMetric)} around the alert`}
-            subtitle={`${alert.device ?? 'the device'}${instance ? ` · ${instance}` : ''}, from a quarter of an hour before it fired`}
-            lines={[{ device_id: alert.device_id ?? '', metric: chartMetric, instance }]}
-            since={since}
-            until={until}
-            step_s={stepFor(until - since)}
-            height={180}
+        {alert ? (
+          <Facts alert={alert} />
+        ) : error?.code === 'not_found' ? (
+          <ErrorState
+            size="compact"
+            title="This alert is not kept any more"
+            error={`A resolved alert is kept for ${KEPT_DAYS} days. If it is newer than that, the link is not whole.`}
           />
+        ) : error ? (
+          <ErrorState size="compact" title="The alert could not be read" error={error} onRetry={onRetry} />
         ) : (
-          <p className={styles.hint}>
-            {!alert.rule_id
-              ? `This was raised by ${alert.rule_name}, not by a monitoring rule, so there is no series behind it.`
-              : !rule
-                ? 'The rule behind this alert has been deleted, so there is no way to know what it watched.'
-                : globbed
-                  ? `This rule watches every metric matching ${rule.condition.type === 'threshold' || rule.condition.type === 'no_data' ? rule.condition.metric : ''}, and the alert records where it fired but not which of them: there is no one series to draw.`
-                  : 'This rule is about a state rather than a measurement, so there is no series to draw.'}
-          </p>
+          <Skeleton shape="block" height={240} />
         )}
 
         {openStill && (
@@ -195,4 +144,112 @@ export function AlertDrawer({ alert, onClose }: AlertDrawerProps) {
       </div>
     </Drawer>
   );
+}
+
+/** What is known of the alert, and the series it was measured on. */
+function Facts({ alert }: { alert: Alert }) {
+  const rules = useRpc<AlertRule[]>('alerts.rules.list', undefined, {
+    invalidateOn: ['monitor.status_changed'],
+  });
+  const channels = useChannels();
+  const rule = rules.data?.find((entry) => entry.id === alert.rule_id);
+
+  const instance = alert.instance ?? '';
+  const chartMetric = rule ? conditionMetric(rule.condition) : null;
+  const globbed =
+    rule?.condition.type === 'threshold' || rule?.condition.type === 'no_data'
+      ? /[*?]/.test(rule.condition.metric)
+      : false;
+
+  const since = alert.started_at - BEFORE_MS;
+  const [openedAt] = useState(Date.now);
+  const until = (alert.resolved_at ?? openedAt) + AFTER_MS;
+
+  const facts: KeyValueItem[] = [
+    { label: 'Severity', value: <StatusPill tone={severityTone(alert.severity)}>{severityLabel(alert.severity)}</StatusPill> },
+    { label: 'State', value: <AlertStateCell alert={alert} /> },
+    {
+      label: 'Device',
+      value: alert.device_id ? (
+        <span className={styles.cell}>
+          <Link to={`/monitoring/health?device=${encodeURIComponent(alert.device_id)}`}>{alert.device}</Link>
+          {alert.lab && <LabPill />}
+        </span>
+      ) : (
+        'Not about one device'
+      ),
+    },
+    ...(alert.instance ? [{ label: 'Where', value: alert.instance, mono: true }] : []),
+    { label: 'Rule', value: alert.rule_name },
+    ...(rule ? [{ label: 'Fires when', value: conditionText(rule.condition) }] : []),
+    {
+      label: 'Measured',
+      value:
+        alert.value == null
+          ? alert.rule_id
+            ? 'Nothing was measured: this rule is about a state, not a number.'
+            : 'Whatever raised this recorded no number with it.'
+          : metricFormat(chartMetric ?? '')(alert.value),
+    },
+    { label: 'Raised', value: formatDateTime(alert.started_at) },
+    ...(alert.screens.length > 0 ? [{ label: 'Rang on', value: rangOn(alert.screens, channels) }] : []),
+    { label: 'Last seen', value: formatDateTime(alert.last_seen_at) },
+    { label: 'Seen', value: alert.count === 1 ? 'Once' : `${formatCount(alert.count)} times` },
+    ...(alert.acked_at
+      ? [{ label: 'Acknowledged', value: `${formatDateTime(alert.acked_at)}${alert.ack_note ? ` — ${alert.ack_note}` : ''}` }]
+      : []),
+    ...(alert.snoozed_until
+      ? [{ label: 'Snoozed until', value: formatDateTime(alert.snoozed_until) }]
+      : []),
+    ...(alert.resolved_at ? [{ label: 'Resolved', value: formatDateTime(alert.resolved_at) }] : []),
+  ];
+
+  return (
+    <>
+      <p className={styles.hint}>{alert.detail}</p>
+
+      <KeyValue items={facts} />
+
+      {chartMetric ? (
+        <MetricChart
+          title={`${metricLabel(chartMetric)} around the alert`}
+          subtitle={`${alert.device ?? 'the device'}${instance ? ` · ${instance}` : ''}, from a quarter of an hour before it fired`}
+          lines={[{ device_id: alert.device_id ?? '', metric: chartMetric, instance }]}
+          since={since}
+          until={until}
+          step_s={stepFor(until - since)}
+          height={180}
+        />
+      ) : (
+        <p className={styles.hint}>
+          {!alert.rule_id
+            ? `This was raised by ${alert.rule_name}, not by a monitoring rule, so there is no series behind it.`
+            : !rules.data
+              ? rules.isError
+                ? 'The rules could not be read, so what this one watches is not known.'
+                : 'Reading the rule…'
+              : !rule
+              ? 'The rule behind this alert has been deleted, so there is no way to know what it watched.'
+              : globbed
+                ? `This rule watches every metric matching ${rule.condition.type === 'threshold' || rule.condition.type === 'no_data' ? rule.condition.metric : ''}, and the alert records where it fired but not which of them: there is no one series to draw.`
+                : 'This rule is about a state rather than a measurement, so there is no series to draw.'}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * The screen channels its notice went to, by name. One deleted since stays in
+ * the alert's list, and is said to be gone rather than left out.
+ */
+function rangOn(ids: readonly string[], channels: UseQueryResult<ChannelRow[], RpcError>): string {
+  if (!channels.data) {
+    const count = plural(ids.length, 'screen channel');
+    return channels.isError ? `${count}, whose ${ids.length === 1 ? 'name' : 'names'} could not be read` : count;
+  }
+  const names = ids.flatMap((id) => channels.data.find((channel) => channel.id === id)?.name ?? []);
+  const gone = ids.length - names.length;
+  if (gone > 0) names.push(gone === 1 ? 'a deleted channel' : `${formatCount(gone)} deleted channels`);
+  return names.join(', ');
 }

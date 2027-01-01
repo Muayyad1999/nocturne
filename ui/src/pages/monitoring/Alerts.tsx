@@ -10,7 +10,7 @@
 
 import { BellOff, Check, ChevronDown, CircleCheck, Clock, X } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type { Alert, AlertListParams, AlertNoteParams, AlertSnoozeParams, Severity } from '@/api/types/monitor';
 import { Badge } from '@/design/Badge';
@@ -107,13 +107,33 @@ export function AlertsTab() {
   const [severity, setSeverity] = useState<Severity | null>(null);
   const [text, setText] = useState('');
   const [limit, setLimit] = useState(PAGE);
-  const [open, setOpen] = useState<Alert | null>(null);
   const actions = useAlertActions();
 
   const params: AlertListParams = { state, limit, ...(severity ? { severity } : {}) };
   const alerts = useRpc<Alert[]>('alerts.list', params, { invalidateOn: ['alerts.changed'] });
 
   const all = alerts.data ?? [];
+
+  // Which alert is open is in the address: the strip, a browser notification
+  // and a link somebody sent all open it there, whatever this table shows.
+  const [search, setSearch] = useSearchParams();
+  const openId = search.get('alert');
+  const setOpen = (id: string | null) =>
+    setSearch(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (id === null) next.delete('alert');
+        else next.set('alert', id);
+        return next;
+      },
+      { replace: true },
+    );
+  const row = all.find((alert) => alert.id === openId);
+  const read = useRpc<Alert>('alerts.get', { id: openId }, { enabled: openId !== null, invalidateOn: ['alerts.changed'] });
+  // Both answers follow the same events; the later one is how it stands. The
+  // row is there at once, and the other still there when the alert has left
+  // the table — acknowledged, say, where only firing ones are listed.
+  const open = row && (!read.data || alerts.dataUpdatedAt > read.dataUpdatedAt) ? row : read.data;
   // The text box narrows what has already been fetched: `alerts.list` has no
   // free-text filter, and saying so beats a search that quietly misses rows.
   const needle = text.trim().toLowerCase();
@@ -205,13 +225,27 @@ export function AlertsTab() {
     },
   ];
 
+  const drawer = openId !== null && (
+    <AlertDrawer
+      // A note typed for one alert is never another's.
+      key={openId}
+      alert={open}
+      error={read.error}
+      onRetry={() => void read.refetch()}
+      onClose={() => setOpen(null)}
+    />
+  );
+
   if (alerts.isError) {
     return (
-      <ErrorState
-        title="The alerts could not be loaded"
-        error={alerts.error}
-        onRetry={() => void alerts.refetch()}
-      />
+      <>
+        <ErrorState
+          title="The alerts could not be loaded"
+          error={alerts.error}
+          onRetry={() => void alerts.refetch()}
+        />
+        {drawer}
+      </>
     );
   }
 
@@ -282,9 +316,9 @@ export function AlertsTab() {
         rowKey={(alert) => alert.id}
         loading={alerts.isPending}
         defaultSort={{ columnId: 'started', direction: 'desc' }}
-        onRowActivate={setOpen}
+        onRowActivate={(alert) => setOpen(alert.id)}
         rowActions={(alert) =>
-          alertActions(alert, actions, [{ label: 'Open', onSelect: () => setOpen(alert) }, { type: 'separator' }])
+          alertActions(alert, actions, [{ label: 'Open', onSelect: () => setOpen(alert.id) }, { type: 'separator' }])
         }
         empty={
           needle ? (
@@ -326,7 +360,7 @@ export function AlertsTab() {
         </div>
       )}
 
-      {open && <AlertDrawer alert={open} onClose={() => setOpen(null)} />}
+      {drawer}
     </>
   );
 }

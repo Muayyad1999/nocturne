@@ -13,11 +13,14 @@ import type {
   Alert,
   AlertSummary,
   ChannelRow,
+  ChannelTestResult,
+  IdParams,
   JobStarted,
   MaintenanceWindow,
   MonitorStatus,
   PollNowParams,
 } from '@/api/types/monitor';
+import { useIsDesktop, useThisScreen } from '@/app/LocalAlerts';
 import { confirm } from '@/design/Dialog';
 import { formatCount } from '@/lib/format';
 
@@ -65,8 +68,46 @@ export function useMaintenance() {
 
 export function useChannels() {
   return useRpc<ChannelRow[]>('notify.channels.list', undefined, {
-    invalidateOn: ['monitor.status_changed'],
+    // `refused` can be the vault's word — locked, until the master password is
+    // given — and no channel has changed when that is over.
+    invalidateOn: ['monitor.status_changed', 'vault.changed'],
   });
+}
+
+/**
+ * A test of a screen channel: it sounds in every room with a screen that
+ * listens, so it asks first. What came of it is said by the caller: the
+ * engine cannot know which screens are open, and must not be quoted as if it
+ * did.
+ */
+export function useScreenTest() {
+  const test = useRpcMutation<ChannelTestResult, IdParams>('notify.channels.test', {
+    invalidates: ['notify.'],
+    errorToast: false,
+  });
+  const [{ listen }] = useThisScreen();
+  const desktop = useIsDesktop();
+
+  return {
+    pending: test.isPending,
+    error: test.error,
+    /** Resolves with what to say once the test is out, or null when it was not sent. */
+    run: async (channel: Pick<ChannelRow, 'id' | 'name'>, unsaved = false): Promise<string | null> => {
+      const ok = await confirm({
+        title: 'Play a test on every open screen?',
+        description: `Every screen listening to ${channel.name} will play a test now. It says that it is a test and that no device is in trouble.${
+          unsaved ? ' The test uses the channel as it was last saved, without what you have changed here.' : ''
+        }`,
+        confirmLabel: 'Play the test',
+      });
+      if (!ok) return null;
+      await test.mutateAsync({ id: channel.id });
+      const here = desktop || listen === 'all' || listen.includes(channel.id);
+      return here
+        ? 'On this one, the line across the top says so, and why if it made no sound.'
+        : 'This one does not listen to it (Settings → This screen).';
+    },
+  };
 }
 
 /** Open alerts by device id, worst first — the same rows the Alerts tab shows. */

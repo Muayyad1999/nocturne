@@ -6,8 +6,10 @@
  * `monitor.status_changed`, which is what refreshes the others.
  */
 
+import type { UseQueryResult } from '@tanstack/react-query';
 import { BellRing, CalendarClock, Plus, Send, SlidersHorizontal, Trash } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import type { RpcError } from '@/api/errors';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   AlertRule,
@@ -30,14 +32,23 @@ import { Table, type TableColumn } from '@/design/Table';
 import { TimeAgo } from '@/design/TimeAgo';
 import { toast } from '@/design/Toast';
 import { formatCount, formatDuration } from '@/lib/format';
-import { formatDateTime } from '@/lib/time';
+import { formatDateTime, formatTime } from '@/lib/time';
 import { ChannelDrawer } from './ChannelDrawer';
-import { useChannels, useMaintenance } from './data';
+import { useChannels, useMaintenance, useScreenTest } from './data';
 import { windowState } from './datetime';
 import { MaintenanceDrawer } from './MaintenanceDrawer';
 import styles from './Monitoring.module.css';
 import { RuleDrawer } from './RuleDrawer';
-import { conditionText, scopeText, severityLabel, severityTone } from './vocab';
+import {
+  BUILTIN_CHANNEL_HELP,
+  channelKindLabel,
+  channelSecret,
+  conditionText,
+  scopeText,
+  severityLabel,
+  severityRank,
+  severityTone,
+} from './vocab';
 
 export function RulesTab() {
   return (
@@ -46,6 +57,32 @@ export function RulesTab() {
       <MaintenanceWindows />
       <Channels />
     </div>
+  );
+}
+
+/**
+ * A list, unless it could not be read: a failed read must not look like an
+ * empty one — "No channels" would be a lie nobody can see through. Rows read
+ * before the failure stay, with the time they are from.
+ */
+function Read({ query, what, children }: { query: UseQueryResult<unknown, RpcError>; what: string; children: ReactNode }) {
+  const known = query.data !== undefined;
+  return (
+    <>
+      {query.isError && (
+        <ErrorState
+          size="compact"
+          title={
+            known
+              ? `The ${what} could not be read again. They are shown as they were at ${formatTime(query.dataUpdatedAt)}`
+              : `The ${what} could not be read`
+          }
+          error={query.error}
+          onRetry={() => void query.refetch()}
+        />
+      )}
+      {(known || !query.isError) && children}
+    </>
   );
 }
 
@@ -265,41 +302,43 @@ function MaintenanceWindows() {
       }
       padding="none"
     >
-      <Table
-        id="monitoring.maintenance"
-        aria-label="Maintenance windows"
-        columns={columns}
-        rows={windows.data ?? []}
-        rowKey={(window) => window.id}
-        loading={windows.isPending}
-        maxHeight={320}
-        onRowActivate={setEditing}
-        rowActions={(window) => [
-          { label: 'Edit…', onSelect: () => setEditing(window) },
-          {
-            label: 'Delete…',
-            icon: Trash,
-            tone: 'danger',
-            onSelect: async () => {
-              const ok = await confirm({
-                title: `Delete the window “${window.name}”?`,
-                description: 'Alerts it would have muted will notify again.',
-                confirmLabel: 'Delete',
-                tone: 'danger',
-              });
-              if (ok) remove.mutate({ id: window.id });
+      <Read query={windows} what="maintenance windows">
+        <Table
+          id="monitoring.maintenance"
+          aria-label="Maintenance windows"
+          columns={columns}
+          rows={windows.data ?? []}
+          rowKey={(window) => window.id}
+          loading={windows.isPending}
+          maxHeight={320}
+          onRowActivate={setEditing}
+          rowActions={(window) => [
+            { label: 'Edit…', onSelect: () => setEditing(window) },
+            {
+              label: 'Delete…',
+              icon: Trash,
+              tone: 'danger',
+              onSelect: async () => {
+                const ok = await confirm({
+                  title: `Delete the window “${window.name}”?`,
+                  description: 'Alerts it would have muted will notify again.',
+                  confirmLabel: 'Delete',
+                  tone: 'danger',
+                });
+                if (ok) remove.mutate({ id: window.id });
+              },
             },
-          },
-        ]}
-        empty={
-          <EmptyState
-            size="compact"
-            icon={CalendarClock}
-            title="No maintenance windows"
-            description="Alerts raised inside a window are recorded but not sent to a channel, so planned work does not wake anybody."
-          />
-        }
-      />
+          ]}
+          empty={
+            <EmptyState
+              size="compact"
+              icon={CalendarClock}
+              title="No maintenance windows"
+              description="Alerts raised inside a window are recorded but not sent to a channel, so planned work does not wake anybody."
+            />
+          }
+        />
+      </Read>
 
       {editing && (
         <MaintenanceDrawer window={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
@@ -319,6 +358,17 @@ function Channels() {
     errorToast: 'The test message could not be delivered',
   });
 
+  const screenTest = useScreenTest();
+
+  const testScreens = async (channel: ChannelRow) => {
+    try {
+      const here = await screenTest.run(channel);
+      if (here) toast.success(`A test went to every open screen listening to ${channel.name}`, { description: here });
+    } catch (error) {
+      toast.error('The test could not be sent', { description: error instanceof Error ? error.message : undefined });
+    }
+  };
+
   const columns: TableColumn<ChannelRow>[] = [
     {
       id: 'name',
@@ -328,7 +378,12 @@ function Channels() {
       cell: (channel) => (
         <span className={styles.cell}>
           <span className={styles.cellText}>{channel.name}</span>
-          <Badge variant="outline">{channel.kind}</Badge>
+          <Badge variant="outline">{channelKindLabel(channel.kind)}</Badge>
+          {channel.builtin && (
+            <Badge variant="outline" title={BUILTIN_CHANNEL_HELP}>
+              Built in
+            </Badge>
+          )}
           {!channel.enabled && <Badge tone="idle">Off</Badge>}
           {channel.refused && (
             <Badge tone="crit" title={`Nothing is sent to this channel: ${channel.refused}`}>
@@ -342,23 +397,42 @@ function Channels() {
       id: 'secret',
       header: 'Secret',
       width: 120,
-      sortValue: (channel) => (channel.has_secret ? 0 : 1),
-      cell: (channel) =>
-        channel.has_secret ? (
-          <Badge tone="ok" title="Held in the vault; it is never shown again">
-            Set
-          </Badge>
-        ) : (
-          <Badge tone="warn" title="Without it this channel cannot send">
-            Not set
-          </Badge>
-        ),
+      sortValue: (channel) => ['missing', 'set', 'not_needed'].indexOf(channelSecret(channel)),
+      cell: (channel) => {
+        switch (channelSecret(channel)) {
+          case 'set':
+            return (
+              <Badge tone="ok" title="Held in the vault; it is never shown again">
+                Set
+              </Badge>
+            );
+          case 'missing':
+            return (
+              <Badge tone="warn" title="Without it this channel cannot send">
+                Not set
+              </Badge>
+            );
+          case 'not_needed':
+            return (
+              <span
+                className={styles.muted}
+                title={
+                  channel.kind === 'screen'
+                    ? 'A screen channel sends nothing over the network'
+                    : 'It sends without logging in to the mail server'
+                }
+              >
+                Not needed
+              </span>
+            );
+        }
+      },
     },
     {
       id: 'min',
       header: 'From',
       width: 112,
-      sortValue: (channel) => channel.min_severity,
+      sortValue: (channel) => severityRank(channel.min_severity),
       cell: (channel) => `${severityLabel(channel.min_severity)} up`,
     },
     {
@@ -394,59 +468,72 @@ function Channels() {
       }
       padding="none"
     >
-      <Table
-        id="monitoring.channels"
-        aria-label="Notification channels"
-        columns={columns}
-        rows={channels.data ?? []}
-        rowKey={(channel) => channel.id}
-        loading={channels.isPending}
-        maxHeight={320}
-        onRowActivate={setEditing}
-        rowActions={(channel) => [
-          { label: 'Edit…', onSelect: () => setEditing(channel) },
-          {
-            label: 'Send a test message',
-            icon: Send,
-            onSelect: () =>
-              test.mutate(
-                { id: channel.id },
-                {
-                  onSuccess: (result) =>
-                    toast.success(
-                      `Test message sent to ${channel.name}`,
-                      result.attempts > 1
-                        ? { description: `It took ${formatCount(result.attempts)} attempts.` }
-                        : undefined,
+      <Read query={channels} what="channels">
+        <Table
+          id="monitoring.channels"
+          aria-label="Notification channels"
+          columns={columns}
+          rows={channels.data ?? []}
+          rowKey={(channel) => channel.id}
+          loading={channels.isPending}
+          maxHeight={320}
+          onRowActivate={setEditing}
+          rowActions={(channel) => [
+            { label: 'Edit…', onSelect: () => setEditing(channel) },
+            channel.kind === 'screen'
+              ? { label: 'Test on every open screen…', icon: Send, onSelect: () => void testScreens(channel) }
+              : {
+                  label: 'Send a test message',
+                  icon: Send,
+                  onSelect: () =>
+                    test.mutate(
+                      { id: channel.id },
+                      {
+                        onSuccess: (result) =>
+                          toast.success(
+                            `Test message sent to ${channel.name}`,
+                            result.attempts > 1
+                              ? { description: `It took ${formatCount(result.attempts)} attempts.` }
+                              : undefined,
+                          ),
+                      },
                     ),
                 },
-              ),
-          },
-          { type: 'separator' },
-          {
-            label: 'Delete…',
-            icon: Trash,
-            tone: 'danger',
-            onSelect: async () => {
-              const ok = await confirm({
-                title: `Delete the channel “${channel.name}”?`,
-                description: 'Its URL or password is removed from the vault as well. Rules that name it stop notifying.',
-                confirmLabel: 'Delete',
-                tone: 'danger',
-              });
-              if (ok) remove.mutate({ id: channel.id });
-            },
-          },
-        ]}
-        empty={
-          <EmptyState
-            size="compact"
-            icon={BellRing}
-            title="No channels"
-            description="Without a channel alerts are still raised and recorded — they just do not leave the application."
-          />
-        }
-      />
+            { type: 'separator' },
+            channel.builtin
+              ? {
+                  label: 'The built-in channel cannot be deleted',
+                  disabled: true,
+                  onSelect: () => undefined,
+                }
+              : {
+                  label: 'Delete…',
+                  icon: Trash,
+                  tone: 'danger',
+                  onSelect: async () => {
+                    const ok = await confirm({
+                      title: `Delete the channel “${channel.name}”?`,
+                      description:
+                        channel.kind === 'screen'
+                          ? 'Its sounds, repeats and quiet hours are lost, and no screen rings for it any more. Rules that name it stop notifying.'
+                          : 'Its URL or password is removed from the vault as well. Rules that name it stop notifying.',
+                      confirmLabel: 'Delete',
+                      tone: 'danger',
+                    });
+                    if (ok) remove.mutate({ id: channel.id });
+                  },
+                },
+          ]}
+          empty={
+            <EmptyState
+              size="compact"
+              icon={BellRing}
+              title="No channels"
+              description="Without a channel alerts are still raised and recorded — they just do not leave the application."
+            />
+          }
+        />
+      </Read>
 
       {editing && <ChannelDrawer channel={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
     </Panel>
