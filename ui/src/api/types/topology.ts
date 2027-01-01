@@ -13,9 +13,12 @@
  * `collect.run` has already stored, so a "Refresh" button is a `collect.run`
  * followed by a `topology.get`.
  *
- * Three things the UI should show plainly, because the backend is careful
+ * Four things the UI should show plainly, because the backend is careful
  * about them:
  *
+ * * `network` — a lab is another world. What a device reports is only matched
+ *   with devices of its own network, so an answer is about one network and
+ *   names the others that have the same thing in `also_in`.
  * * `Link.confidence` — `confirmed` means both ends reported the link,
  *   `one_sided` that only one did, `inferred` that it was derived from
  *   addresses or MAC tables. They are not the same claim.
@@ -26,6 +29,23 @@
  */
 
 // ------------------------------------------------------------------- model
+
+/**
+ * A lab as a network of its own. A lab — a twin above all — has the names, the
+ * addresses and the VLANs of the real devices on purpose, so its devices are
+ * never taken for them.
+ */
+export interface LabNetwork {
+  /**
+   * What `lab_id` takes. A simulated device of no lab is a network by itself,
+   * whose id is `sim:` and the device's.
+   */
+  lab_id: string;
+  name: string;
+}
+
+/** Which network something is about: a lab, or `null` for the real one. */
+export type InNetwork = LabNetwork | null;
 
 /** Which picture of the network is wanted. */
 export type Layer = 'physical' | 'l3';
@@ -108,7 +128,10 @@ export interface Node {
   role?: string;
   profile?: string;
   model?: string;
+  /** Simulated: a device of a lab, or something one of them has seen. */
   lab: boolean;
+  /** The lab it is in. Absent in the real network. */
+  network?: LabNetwork;
   status: Status;
   /** Seen by a neighbour protocol but not in the inventory. */
   unmanaged: boolean;
@@ -132,6 +155,8 @@ export interface Link {
   status: Status;
   speed_bps?: number;
   util_pct?: number;
+  /** When the poll that produced `util_pct` ran. */
+  util_at?: number;
   /** VLANs carried, as a compressed list (`1,10-12,99`). */
   vlans?: string;
   /** Port-channel this link stands for, with its member count. */
@@ -184,6 +209,7 @@ export interface Filter {
   site?: string | null;
   tag?: string | null;
   role?: string | null;
+  /** Only this lab: nothing of the real network is in such a picture. */
   lab_id?: string | null;
   device_ids: string[];
 }
@@ -221,7 +247,7 @@ export interface TopologySettings {
   endpoint_max_macs: number;
   /** Fold the members of a port-channel into one link when both ends agree. */
   fold_port_channels: boolean;
-  /** How many physical-graph snapshots `topology.changes` keeps. */
+  /** How many snapshots `topology.changes` keeps, of each network. */
   max_snapshots: number;
   default_algorithm: Algorithm;
   /** Ask the lab feature for the wiring of lab devices (`labs.links`). */
@@ -331,6 +357,7 @@ export interface NeighborRow {
   status: Status;
   speed_bps?: number;
   util_pct?: number;
+  util_at?: number;
   vlans?: string;
   aggregate?: string;
   label?: string;
@@ -343,8 +370,9 @@ export interface Neighbors {
   device: string;
   /** Ordered by local interface, the way a port list reads. */
   rows: NeighborRow[];
-  /** The warnings from building the graph that mention this device. */
+  /** The warnings from building the graph that are about this device. */
   warnings: string[];
+  generated_at: number;
 }
 
 /** `topology.neighbors` params. `id` is accepted as an alias of `device_id`. */
@@ -411,6 +439,11 @@ export interface Rates {
 export interface PathParams {
   from: string;
   to: string;
+  /**
+   * Follow the path in this lab. Without it the question goes to the network
+   * that has both devices, and to the real one when several do.
+   */
+  lab_id?: string;
 }
 
 /** One step of a path. */
@@ -427,6 +460,10 @@ export interface Hop {
 }
 
 export interface Trace {
+  /** The network the path is in. */
+  network: InNetwork;
+  /** The other networks that have both ends as well. */
+  also_in: InNetwork[];
   from: string;
   to: string;
   /** The address the walk was aiming at. */
@@ -450,6 +487,8 @@ export interface Trace {
 /** `locate.host` params: an IP address, a MAC address, or a device name. */
 export interface LocateParams {
   query: string;
+  /** Look in this lab. Without it the real network is asked first. */
+  lab_id?: string;
 }
 
 /** One place the address was seen. */
@@ -470,10 +509,14 @@ export interface Location {
 }
 
 export interface Located {
+  /** The network the answer is from. */
+  network: InNetwork;
+  /** The other networks that know what was asked for. */
+  also_in: InNetwork[];
   mac?: string;
   ip?: string;
   vendor?: string;
-  /** Every sighting, in device then interface order. */
+  /** Every sighting, by the name of the device and then by interface. */
   locations: Location[];
   /** The index in `locations` of the port the host is most likely on. */
   best?: number;
@@ -482,6 +525,18 @@ export interface Located {
 }
 
 /** `locate.host` {@link LocateParams} → {@link Located} */
+
+/**
+ * `details` of the `not_found` that `locate.host` answers when the network it
+ * asked does not know what was asked for.
+ */
+export interface NotLocated {
+  query: string;
+  /** Which table or name was looked in vain. */
+  step: 'arp' | 'name' | 'interfaces';
+  network: InNetwork;
+  also_in: InNetwork[];
+}
 
 // ----------------------------------------------------------------- changes
 
@@ -510,14 +565,20 @@ export interface SnapshotLink {
 export interface ChangesParams {
   /** Compare the snapshot at or before this time with the newest one. */
   since: number;
+  /** What changed in this lab. Without it: in the real network. */
+  lab_id?: string;
 }
 
 export interface Changes {
+  /** The network the changes are of. */
+  network: InNetwork;
+  /** The other networks in which something changed since then. */
+  also_in: InNetwork[];
   since: number;
   /** The snapshot the comparison started from. */
   from_at?: number;
   to_at?: number;
-  /** How many snapshots are kept at all. */
+  /** How many snapshots are kept of this network. */
   snapshots: number;
   nodes_added: SnapshotNode[];
   nodes_removed: SnapshotNode[];

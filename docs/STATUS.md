@@ -90,7 +90,7 @@ output and the simulator. Nobody has pointed this at a production switch yet.
 | `nocturne-assistant` | **done** | 75 | 43 tools behind a 45-method allow-list the model cannot name, redaction at the gate, approvals, four provider kinds including local models. |
 | `nocturne-insights` | **done** | 109 | 34 checks with measured precision and recall on a planted campus, and no false positive on a clean 500-device fleet. |
 | `nocturne-topology` | **done** | 83 | Link matching with stated confidence, three layouts, path tracing that says why it stopped, host location, five export formats. |
-| `nocturne-discovery` | **done** | 50 | Sweep, crawl, preview before anything joins the inventory, an ignore list. |
+| `nocturne-discovery` | **done** | 128 | Sweep, crawl, preview before anything joins the inventory, an ignore list, and the Discovery screen. Tried on a real RouterOS 7.16.2 and 6.49.17 in a virtual machine; no other maker's device. A new device met at several of its addresses in one scan is still one find per address. |
 | `nocturne-automation` | **done** | 94 | The command runner with comparison, templates, playbooks, saved tasks, schedules, event triggers, Ansible interoperability — which states on every run which of the change pipeline's guarantees do not apply to it. |
 | `nocturne-logs` | **done** | 68 | A syslog receiver and the log store, queries, histograms, live follow, rules. |
 | `nocturne-ops` | **done** | 96 | The overview, incidents with a timeline, shift handover, reports, notes, audit and job history. |
