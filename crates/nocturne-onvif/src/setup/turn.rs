@@ -10,6 +10,7 @@ use crate::ask::{Args, Request, Unasked};
 use crate::clock::truth;
 use crate::failure::Failure;
 use crate::fault::Fault;
+use crate::media::real;
 use crate::ns;
 use crate::op::Op;
 use crate::xml::Element;
@@ -75,7 +76,7 @@ fn turned(config: &Element) -> Option<(u32, bool)> {
         Some(mode) if mode.eq_ignore_ascii_case("ON") => match rotate.said("Degree") {
             // On without a number is half a turn.
             None => 180,
-            Some(degree) => degree.parse::<f64>().ok()?.rem_euclid(360.0) as u32,
+            Some(degree) => real(degree)?.rem_euclid(360.0) as u32,
         },
         None => 0,
         _ => return None,

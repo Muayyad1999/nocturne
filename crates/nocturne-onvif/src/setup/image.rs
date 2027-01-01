@@ -15,7 +15,7 @@ use crate::ask::{Args, Request, Unasked, decimal, lasting};
 use crate::clock::read_lasting;
 use crate::failure::Failure;
 use crate::fault::Fault;
-use crate::media::{Span, span as range};
+use crate::media::{Span, real, span as range};
 use crate::op::Op;
 use crate::xml::Element;
 
@@ -56,7 +56,7 @@ pub(super) fn request(lens: &str, thing: &Thing) -> Result<Request, Unasked> {
 
 impl Told {
     fn number(&self, at: &str) -> Option<f64> {
-        self.settings.said(at)?.parse().ok()
+        real(self.settings.said(at)?)
     }
 
     fn range(&self, at: &str) -> Option<Span> {
@@ -461,7 +461,7 @@ impl Property for Exposure {
                 place.set_text(decimal(ms * 1000.0));
             }
         }
-        let time = |at: &str| is.said(at).and_then(|t| t.parse::<f64>().ok());
+        let time = |at: &str| is.said(at).and_then(real);
         // Two times that were odd before are in nobody's way.
         if TIMES.iter().any(|(field, _)| want.has(field))
             && let (Some(shortest), Some(longest)) = (time(TIMES[0].1), time(TIMES[1].1))
@@ -584,12 +584,7 @@ impl Property for DayNight {
 /// The numbers of an imaging answer as they stand, for whoever asks for it by
 /// itself: on the device's own scale, and called so.
 pub(crate) fn plain(settings: &Element) -> Value {
-    let number_at = |at: &str| {
-        settings
-            .said(at)
-            .and_then(|n| n.parse::<f64>().ok())
-            .map(number)
-    };
+    let number_at = |at: &str| settings.said(at).and_then(real).map(number);
     let word_at = |at: &str| settings.said(at).map(str::to_ascii_lowercase);
     json!({
         "scale": "its own",

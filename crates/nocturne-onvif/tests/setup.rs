@@ -424,6 +424,32 @@ async fn a_field_the_device_did_not_tell_is_never_written() {
     assert!(why.contains('2'), "{why}");
 }
 
+/// A word of XML for a number that is none. Upright is a statement, and "no
+/// pictures a second" another.
+#[tokio::test]
+async fn a_number_that_is_none_says_nothing() {
+    let (_, shelf, device) = camera().await;
+    {
+        let mut shelf = shelf.lock().unwrap();
+        let picture = shelf.only(Op::GetVideoSourceConfigurations2);
+        let degree = picture.at_mut("Extension/Rotate/Degree").unwrap();
+        degree.set_text("NaN");
+        let stream = shelf.only(Op::GetVideoEncoderConfigurations2);
+        let rate = stream.at_mut("RateControl/FrameRateLimit").unwrap();
+        rate.set_text("NaN");
+        let brightness = shelf.only(Op::GetImagingSettings);
+        brightness.at_mut("Brightness").unwrap().set_text("INF");
+    }
+    for (name, field) in [
+        ("picture.turn", "turn"),
+        ("video.main", "fps"),
+        ("picture.look", "brightness"),
+    ] {
+        let found = device.sheet().read(name, &one()).await.unwrap();
+        assert!(!found.values.contains_key(field), "{name}: {found:?}");
+    }
+}
+
 /// Our 0 to 100 on a scale that goes to 255 loses nothing that was not asked
 /// to change: 50 wanted where 50 is, is nothing to send.
 #[tokio::test]

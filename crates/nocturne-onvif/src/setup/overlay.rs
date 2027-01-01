@@ -14,6 +14,7 @@ use super::{
 use crate::ask::{Args, Request, Unasked, decimal, sendable};
 use crate::clock::truth;
 use crate::failure::Failure;
+use crate::media::real;
 use crate::ns;
 use crate::op::{Op, Service};
 use crate::xml::Element;
@@ -279,7 +280,7 @@ impl Told {
         match position.child_mut("Pos") {
             // Number by number: what is not to move keeps the device's digits.
             Some(place) => {
-                let is = |name: &str| place.attribute(name).and_then(|n| n.parse::<f64>().ok());
+                let is = |name: &str| place.attribute(name).and_then(real);
                 let (x, y) = (is("x"), is("y"));
                 if x.is_none_or(|x| !near((x + 1.0) / 2.0, left)) {
                     place.set_attribute("x", decimal(left * 2.0 - 1.0));
@@ -352,7 +353,7 @@ fn place(text: &Element) -> Option<(f64, f64)> {
     if let Some((_, left, top)) = CORNERS.iter().find(|(name, ..)| *name == kind) {
         return Some((*left, *top));
     }
-    let at = |name: &str| position.child("Pos")?.attribute(name)?.parse::<f64>().ok();
+    let at = |name: &str| real(position.child("Pos")?.attribute(name)?);
     let (x, y) = (at("x")?, at("y")?);
     Some(((x + 1.0) / 2.0, (1.0 - y) / 2.0))
 }

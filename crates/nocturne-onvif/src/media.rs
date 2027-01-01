@@ -48,10 +48,16 @@ pub(crate) fn lenses(answer: &Element) -> Vec<Lens> {
             name: token.to_owned(),
             width: number(source.said("Resolution/Width")),
             height: number(source.said("Resolution/Height")),
-            fps: source.said("Framerate").and_then(|fps| fps.parse().ok()),
+            fps: source.said("Framerate").and_then(real),
         });
     }
     found
+}
+
+/// A number a device wrote. `NaN` and `INF` are words of XML for a number and
+/// say nothing about a picture.
+pub(crate) fn real(text: &str) -> Option<f64> {
+    text.parse().ok().filter(|number: &f64| number.is_finite())
 }
 
 fn number(text: Option<&str>) -> Option<u32> {
@@ -131,11 +137,11 @@ pub(crate) fn encoder(config: &Element) -> Encoder {
         height: number(config.said("Resolution/Height")),
         fps: rate
             .and_then(|rate| rate.said("FrameRateLimit"))
-            .and_then(|fps| fps.parse().ok()),
+            .and_then(real),
         kbps: rate
             .and_then(|rate| number(rate.said("BitrateLimit")))
             .map(|kbps| (kbps < NO_LIMIT_KBPS).then_some(kbps)),
-        quality: config.said("Quality").and_then(|q| q.parse().ok()),
+        quality: config.said("Quality").and_then(real),
         key_every: number(gov),
         rate: rate
             .and_then(|rate| rate.attribute("ConstantBitRate"))
@@ -362,7 +368,7 @@ impl Span {
 /// `<XRange><Min>1</Min><Max>25</Max></XRange>`. A range that ends before it
 /// begins says nothing.
 pub(crate) fn span(element: Option<&Element>) -> Option<Span> {
-    let part = |name: &str| element?.said(name)?.parse::<f64>().ok();
+    let part = |name: &str| real(element?.said(name)?);
     let (min, max) = (part("Min")?, part("Max")?);
     (min.is_finite() && max.is_finite() && min <= max).then(|| Span {
         min,

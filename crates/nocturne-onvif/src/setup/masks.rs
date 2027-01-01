@@ -10,6 +10,7 @@ use super::{
 use crate::ask::{Args, Request, Unasked, decimal};
 use crate::clock::truth;
 use crate::failure::Failure;
+use crate::media::real;
 use crate::ns;
 use crate::op::Op;
 use crate::xml::Element;
@@ -55,7 +56,7 @@ fn sides(mask: &Element) -> Option<[f64; 4]> {
         .child("Polygon")?
         .each("Point")
         .map(|point| {
-            let at = |name: &str| point.attribute(name)?.parse::<f64>().ok();
+            let at = |name: &str| real(point.attribute(name)?);
             Some((at("x")?, at("y")?))
         })
         .collect::<Option<_>>()?;
@@ -231,7 +232,7 @@ fn lay(mask: &mut Element, before: [f64; 4], after: [f64; 4]) {
         return;
     };
     for point in polygon.elements_mut().filter(|e| e.name() == "Point") {
-        let at = |name: &str| point.attribute(name).and_then(|n| n.parse::<f64>().ok());
+        let at = |name: &str| point.attribute(name).and_then(real);
         let (Some(x), Some(y)) = (at("x"), at("y")) else {
             continue;
         };
