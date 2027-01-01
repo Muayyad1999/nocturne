@@ -8,7 +8,7 @@ import type { Applied, Candidate, GearKind, Op, Problem, Ref } from '@/api/types
 import { formatCount } from '@/lib/format';
 import { meantIn, ownProblems, wayFor } from '../door/answers';
 import { type Choice, NewPlaces, sameChoice, settledChoice } from '../pick/choice';
-import { certain, choiceOf, pickLines } from '../pick/match';
+import { placeForText } from '../pick/match';
 import { cleanName, doorName } from '../shared/fold';
 import type { Places } from '../shared/places';
 import { apart } from '../shared/text';
@@ -416,14 +416,6 @@ export function writtenRows(sent: readonly Op[]): Set<string> {
   return keys;
 }
 
-/** The place a Site names: the one of that name, else the one the picker would make. */
-function placeForSite(site: string, places: Places): Choice | null {
-  const known = certain({ places, text: site });
-  if (known) return known;
-  const make = pickLines({ places, text: site, nowhere: false }).lines.find((line) => line.line === 'make');
-  return make ? choiceOf(make) : null;
-}
-
 /**
  * What the Sites of the inventory say, as places. Nothing is written by it: it
  * only fills the sheet.
@@ -435,7 +427,7 @@ export function fromSites(sheet: Sheet, things: readonly Thing[], places: Places
     const site = cleanName(thing.site);
     if (site === '' || thing.was !== null || sheet.chosen.has(thing.ref)) continue;
     const key = doorName(site);
-    if (!known.has(key)) known.set(key, placeForSite(site, places));
+    if (!known.has(key)) known.set(key, placeForText(site, places));
     const choice = known.get(key);
     // A text no place can be called: its row stays empty, and is seen so.
     if (choice) next = choose(next, [{ key: thing.ref, was: null }], choice);

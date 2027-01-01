@@ -5,6 +5,7 @@ use nocturne_cabling::ident::{self, Names, Ref, RefKind, Wanted};
 use nocturne_cabling::model::{Basis, Nowhere};
 use serde::{Deserialize, Serialize};
 
+use super::contents::at_in_words;
 use super::hangs::{self, HangsOn};
 use super::{PathPart, Rows, basis_of, path_to};
 use crate::picture::{self, View};
@@ -50,6 +51,9 @@ pub struct OfRow {
     pub place: Option<PlaceOf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nowhere: Option<Nowhere>,
+    /// Where in its place, in words: "above the door", "unit 12".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// What it hangs on, by the cables somebody wrote. Missing: nobody did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on: Option<HangsOn>,
@@ -83,9 +87,15 @@ fn row(view: &View<'_>, of: Option<&Ref>) -> OfRow {
         return OfRow::default();
     };
     let gear = of.gear_of_port().unwrap_or_else(|| of.clone());
+    let place = written_place(view, of);
+    let written = view.gear(&gear);
     OfRow {
-        place: written_place(view, of),
-        nowhere: view.gear(&gear).and_then(|gear| gear.nowhere),
+        at: place.as_ref().and_then(|place| {
+            let at = written?.at.as_ref()?;
+            Some(at_in_words(view, at, Some(&place.of)))
+        }),
+        place,
+        nowhere: written.and_then(|gear| gear.nowhere),
         on: hangs::hangs_on(view, &gear),
         ..OfRow::default()
     }

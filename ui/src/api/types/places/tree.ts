@@ -183,6 +183,8 @@ export interface OfRow {
   /** Missing: nobody wrote one and none follows. */
   place?: PlaceOf;
   nowhere?: Nowhere;
+  /** Where in its place, in words: "above the door", "unit 12". */
+  at?: string;
   /** Missing: nobody wrote a cable that says it. */
   on?: HangsOn;
 }

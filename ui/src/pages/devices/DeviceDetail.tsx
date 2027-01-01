@@ -76,6 +76,8 @@ import { checkOfDevice, monitoredOf, ownName, snmpLogin } from './monitoring';
 import { PingAnswer, usePing } from './Ping';
 import { TestResult, TestResultPending } from './TestResult';
 import { useHasMethod } from '@/api/hooks';
+import { useWhereItem } from '@/pages/places/at/Where';
+import { Questions } from '@/pages/places/door/Questions';
 import { useBackup, useCollect } from './useCollect';
 import styles from './DeviceDetail.module.css';
 
@@ -147,6 +149,7 @@ export default function DeviceDetail({ id }: { id: string }) {
   });
 
   const data = device.data;
+  const whereItem = useWhereItem(data);
   const profileId = data ? effectiveProfile(data)?.id : undefined;
   const profile = profiles.data?.profiles.find((row) => row.id === profileId);
   /**
@@ -270,6 +273,7 @@ export default function DeviceDetail({ id }: { id: string }) {
         `${profileName(profileId)}${effectiveProfile(data)?.detected ? ' (detected)' : ''}`
       ),
     },
+    ...whereItem,
     { label: 'Site', value: data.site || null },
     { label: 'Role', value: data.role || null },
     { label: 'Tags', value: data.tags.length > 0 ? data.tags.join(', ') : null },
@@ -595,6 +599,7 @@ export default function DeviceDetail({ id }: { id: string }) {
         devices={inventory.data ?? []}
         onClose={closeForm}
       />
+      <Questions />
     </Page>
   );
 }

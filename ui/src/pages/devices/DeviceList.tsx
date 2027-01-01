@@ -59,6 +59,9 @@ import { ExportDialog } from './ExportDialog';
 import { ImportDialog } from './ImportDialog';
 import { useHasMethod } from '@/api/hooks';
 import { DiscoverButton } from '@/pages/discovery/DiscoverButton';
+import { PlaceMany } from '@/pages/places/at/PlaceMany';
+import { usePlaceColumns } from '@/pages/places/at/columns';
+import { Questions } from '@/pages/places/door/Questions';
 import { useBackup, useCollect } from './useCollect';
 import styles from './DeviceList.module.css';
 
@@ -182,6 +185,7 @@ export default function DeviceList() {
     [],
   );
 
+  const placeColumns = usePlaceColumns(all);
   const columns = useMemo<TableColumn<DeviceRow>[]>(
     () => [
       {
@@ -260,6 +264,7 @@ export default function DeviceList() {
         sortValue: (device) => device.site,
         cell: (device) => device.site || EMPTY,
       },
+      ...placeColumns,
       {
         id: 'role',
         header: 'Role',
@@ -331,7 +336,7 @@ export default function DeviceList() {
           ),
       },
     ],
-    [profileName],
+    [profileName, placeColumns],
   );
 
   const deleteDevices = async (targets: readonly DeviceRow[]) => {
@@ -460,6 +465,7 @@ export default function DeviceList() {
           <Button size="sm" icon={SlidersHorizontal} onClick={() => setBulkEditing(true)}>
             Edit…
           </Button>
+          <PlaceMany devices={selectedDevices} />
           <Button size="sm" icon={Download} onClick={() => setExporting(true)}>
             Export
           </Button>
@@ -557,6 +563,7 @@ export default function DeviceList() {
         ids={selectedIds}
         onClose={() => setBulkEditing(false)}
       />
+      <Questions />
     </Page>
   );
 }

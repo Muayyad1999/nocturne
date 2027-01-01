@@ -33,6 +33,7 @@ import { TagInput } from '@/design/TagInput';
 import { formatCount, plural } from '@/lib/format';
 import { compareIp } from '@/lib/net';
 import { useAdd, useCredentials, useDevices, useFacets, usePreview } from './data';
+import { usePlaceField } from '@/pages/places/at/usePlaceField';
 import { wasRefused } from './requests';
 import styles from './Dialogs.module.css';
 
@@ -214,6 +215,7 @@ export function AddDialog({ open, scanId, what, running = false, onClose, onAdde
   const devices = useDevices();
   const add = useAdd();
   const listId = useId();
+  const place = usePlaceField({ hint: 'One for all of them. Empty: none.' });
 
   // A new set of finds is a new question: what was typed for the last one
   // does not carry over, and neither does its answer.
@@ -221,6 +223,7 @@ export function AddDialog({ open, scanId, what, running = false, onClose, onAdde
   useEffect(() => {
     setDefaults(EMPTY_DEFAULTS);
     setResult(null);
+    place.reset();
     add.reset();
   }, [key]);
 
@@ -253,6 +256,9 @@ export function AddDialog({ open, scanId, what, running = false, onClose, onAdde
       onSuccess: (answer) => {
         setResult(answer);
         onAdded?.(answer);
+        // The name is only said where it is one; then the preview knows it.
+        const name = preview.data?.rows.find((row) => row.status === 'new')?.name ?? '';
+        void place.put(answer.created.map((id) => ({ id, name })));
       },
     });
   };
@@ -356,6 +362,7 @@ export function AddDialog({ open, scanId, what, running = false, onClose, onAdde
             <option key={role} value={role} />
           ))}
         </datalist>
+        {place.field}
 
         <div className={styles.pair}>
           <Field

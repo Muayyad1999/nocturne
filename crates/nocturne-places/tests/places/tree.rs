@@ -306,7 +306,7 @@ async fn what_a_thing_hangs_on_is_told_from_what_does_not_say_which_is_above() {
             {"op": "gear.save", "name": "Panel C", "kind": "panel", "ports": "24", "place": "Building C"},
             {"op": "gear.save", "name": "ATTIC", "kind": "unmanaged_switch", "ports": "8"},
             {"op": "gear.save", "name": "LOBBY", "kind": "unmanaged_switch", "ports": "8"},
-            {"op": "gear.save", "name": "CAM-1", "kind": "camera"},
+            {"op": "gear.save", "name": "CAM-1", "kind": "camera", "place": "Building C", "at": {"spot": "above the door"}},
             {"op": "gear.save", "name": "CAM-2", "kind": "camera"},
             {"op": "gear.save", "name": "CAM-3", "kind": "camera"},
             {"op": "gear.save", "name": "LONELY", "kind": "camera"},
@@ -360,6 +360,7 @@ async fn what_a_thing_hangs_on_is_told_from_what_does_not_say_which_is_above() {
     let of = text(&world.get("CAM-1").await["ref"]);
     let row = &rows(&world.ask("places.of", json!({"refs": [of]})).await)[0];
     assert_eq!(row["on"]["basis"]["mark"], "written", "{row}");
+    assert_eq!(row["at"], "above the door", "{row}");
 }
 
 #[tokio::test]

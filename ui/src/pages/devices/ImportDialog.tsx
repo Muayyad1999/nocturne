@@ -8,7 +8,7 @@
  */
 
 import { FileUp, Upload } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type { ImportParams, ImportPreview, ImportResult, ImportRow } from '@/api/types/core';
 import { Badge } from '@/design/Badge';
@@ -24,6 +24,7 @@ import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { formatCount } from '@/lib/format';
 import { plural } from '@/lib/format';
+import { useImportPlaces } from '@/pages/places/at/useImportPlaces';
 import styles from './ImportDialog.module.css';
 
 const FORMATS = [
@@ -138,6 +139,13 @@ export function ImportDialog({ open, onClose }: ImportDialogProps) {
     setText(await file.text());
   };
 
+  const rows = useMemo<PreviewRow[] | undefined>(
+    () => preview.data?.rows.map((row, index) => ({ ...row, key: `${index}` })),
+    [preview.data],
+  );
+  const places = useImportPlaces(rows);
+  const columns = useMemo(() => [...COLUMNS.slice(0, -1), ...places.columns, ...COLUMNS.slice(-1)], [places.columns]);
+
   const onImport = async () => {
     const outcome = await commit.mutateAsync({ text, format, update_existing: updateExisting });
     setResult(outcome);
@@ -150,6 +158,7 @@ export function ImportDialog({ open, onClose }: ImportDialogProps) {
           : undefined,
       );
     }
+    await places.put(outcome);
     if (outcome.skipped.length === 0) onClose();
   };
 
@@ -260,7 +269,7 @@ export function ImportDialog({ open, onClose }: ImportDialogProps) {
             mono
             rows={6}
             aria-label="Devices to import"
-            placeholder={'name,address,profile,site,tags\ncore-sw1,10.0.0.1,cisco_ios,HQ,core;l3'}
+            placeholder={'name,address,profile,site,place,tags\ncore-sw1,10.0.0.1,cisco_ios,HQ,Building B / Closet 2A,core;l3'}
             value={text}
             onChange={(event) => setText(event.target.value)}
           />
@@ -306,8 +315,8 @@ export function ImportDialog({ open, onClose }: ImportDialogProps) {
             <Table
               className={styles.preview}
               aria-label="Devices to import"
-              columns={COLUMNS}
-              rows={data.rows.map((row, index) => ({ ...row, key: `${index}` }))}
+              columns={columns}
+              rows={rows ?? []}
               rowKey={(row) => row.key}
               maxHeight={320}
               empty={
@@ -319,6 +328,7 @@ export function ImportDialog({ open, onClose }: ImportDialogProps) {
                 />
               }
             />
+            {places.note && <p className={styles.summaryText}>{places.note}</p>}
           </>
         )}
 

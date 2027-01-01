@@ -20,8 +20,9 @@ export interface PlacesQuery {
   query: UseQueryResult<PlaceList, RpcError>;
 }
 
-export function usePlaces(): PlacesQuery {
+export function usePlaces({ enabled = true }: { enabled?: boolean } = {}): PlacesQuery {
   const query = useRpc<PlaceList>('places.list', {}, {
+    enabled,
     invalidateOn: ['places.changed', 'devices.changed'],
     refetchInterval: HEALTH_MS,
   });

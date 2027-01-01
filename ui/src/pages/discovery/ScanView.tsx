@@ -52,6 +52,7 @@ import {
   unreadLine,
 } from './live';
 import { findKey, leftOut, selectionPlan, standing, tickedWith } from './reading';
+import { Questions } from '@/pages/places/door/Questions';
 import styles from './Discovery.module.css';
 
 export interface ScanViewProps {
@@ -409,6 +410,7 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
         onClose={() => setAdding(null)}
         onAdded={() => setSelected(new Set())}
       />
+      <Questions />
       <IgnoreDialog
         open={ignoring !== null}
         addresses={ignoring ?? NONE}

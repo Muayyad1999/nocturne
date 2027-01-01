@@ -397,3 +397,11 @@ export function certain(wanted: Wanted): Choice | null {
   const [only] = found;
   return missing.length === 0 && found.length === 1 && only ? choiceOfPlace(only) : null;
 }
+
+/** The place a text from somewhere else names: the one of that name, else the one the picker would make. */
+export function placeForText(text: string, places: Places): Choice | null {
+  const known = certain({ places, text, nowhere: false });
+  if (known) return known;
+  const make = pickLines({ places, text, nowhere: false }).lines.find((line) => line.line === 'make');
+  return make ? choiceOf(make) : null;
+}

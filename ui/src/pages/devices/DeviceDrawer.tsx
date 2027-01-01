@@ -61,6 +61,7 @@ import { PingAnswer, usePing } from './Ping';
 import { bringIntoSight } from './sight';
 import { useSnmpDraft } from './SnmpLogin';
 import { TestResult, TestResultPending } from './TestResult';
+import { usePlaceField } from '@/pages/places/at/usePlaceField';
 import styles from './DeviceDrawer.module.css';
 
 /** The parts of the form a link can open it at. */
@@ -211,6 +212,8 @@ function OpenDrawer({
   const broken = logins !== null && unreadable(stored, logins);
   const check = checkOf(form, simulated);
 
+  const place = usePlaceField({ device: stored });
+
   const edit = (patch: Partial<DeviceForm>) => {
     setForm((current) => ({ ...current, ...patch }));
     setRefusal(null);
@@ -337,7 +340,8 @@ function OpenDrawer({
 
   const onSave = async () => {
     const saved = await save();
-    if (!saved) return;
+    // Not placed, which was said: the form stays, and saves again what is left.
+    if (!saved || !(await place.put([saved]))) return;
     const title = editing ? `Saved ${saved.name}` : `Added ${saved.name}`;
     const missing = saved.monitor.enabled && !saved.lab && logins
       ? loginProblem(monitoredOf(saved), logins)
@@ -592,8 +596,9 @@ function OpenDrawer({
 
         <section className={styles.section}>
           <h4 className={styles.sectionTitle}>Where it belongs</h4>
+          {place.field}
           <div className={styles.pair}>
-            <Field label="Site" hint="Building, campus or data centre.">
+            <Field label="Site" hint="Campus or data centre, as a word to group by.">
               <Input
                 value={form.site}
                 placeholder="HQ"
@@ -753,10 +758,14 @@ function NoAddress() {
           add here, because nothing could ask it anything.
         </p>
         <p>
-          Put it on the map instead: “Links drawn by hand” on{' '}
-          <Link to={destination('topology').path}>{destination('topology').label}</Link> draws it on
-          the port of the managed switch it hangs on, under any name you give it. That port is what
-          can be watched: whether the link is up, its traffic and its errors.
+          Write it down instead: <Link to="/places/set">Places</Link> keeps such a switch with its
+          building, how many ports it has, and the port of the managed switch it hangs on.
+        </p>
+        <p>
+          “Links drawn by hand” on{' '}
+          <Link to={destination('topology').path}>{destination('topology').label}</Link> also draws
+          it on the map. The port it hangs on is what can be watched: whether the link is up, its
+          traffic and its errors.
         </p>
         <p>
           How to tell: a socket marked CONSOLE, or a light marked SYS that is on or blinks, means
