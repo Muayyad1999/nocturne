@@ -1095,16 +1095,21 @@ async fn a_line_copied_from_a_redacted_view_is_refused_rather_than_sent() {
     assert_eq!(lab.fake("SW1").running_config(), before);
 
     // An intended configuration is held to the same rule: a numbered
-    // placeholder is something only Nocturne writes…
-    let err = app
-        .rpc(
-            "changes.create",
-            json!({"title": "pasted", "targets": [{"device_id": lab.id("SW1"), "intent":
-                {"type": "intended", "config": "snmp-server community <secret:1> RO\n", "exact": false}}]}),
-        )
-        .await
-        .expect_err("a placeholder is not a value");
-    assert_eq!(err.code, "invalid", "{err}");
+    // placeholder is something only Nocturne writes,
+    // also in what goes with it of the things the device keeps apart.
+    for pasted in [
+        json!({"type": "intended", "config": "snmp-server community <secret:1> RO\n", "exact": false}),
+        json!({"type": "intended", "config": "hostname SW1\n", "apart": "vlan 30\n name <secret:1>\n", "exact": true}),
+    ] {
+        let err = app
+            .rpc(
+                "changes.create",
+                json!({"title": "pasted", "targets": [{"device_id": lab.id("SW1"), "intent": pasted}]}),
+            )
+            .await
+            .expect_err("a placeholder is not a value");
+        assert_eq!(err.code, "invalid", "{err}");
+    }
     // …and a `<hidden>` is refused where it would be sent…
     let err = app
         .rpc(
