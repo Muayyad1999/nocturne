@@ -463,10 +463,7 @@ async fn a_port_is_called_what_its_switch_calls_it() {
         .rpc("topology.neighbors", json!({"device_id": shed}))
         .await
         .unwrap();
-    assert_eq!(
-        table["rows"][0]["local_interface"], "Port 5",
-        "{table}"
-    );
+    assert_eq!(table["rows"][0]["local_interface"], "Port 5", "{table}");
 
     // The same in a drawing for somebody who has no Nocturne.
     let file = app
@@ -589,11 +586,10 @@ async fn a_switch_read_by_line_and_one_read_over_snmp_share_one_cable_with_two_n
     let mut mib = Mib::named("Switch", "Synthetic 8-port switch");
     for port in 1..=8u32 {
         mib.port(100 + port, &format!("Port {port}"), &format!("Port {port}"));
-        mib.cell(
-            nocturne_snmp::oids::IF_PHYS_ADDRESS,
-            &[100 + port],
-            nocturne_snmp::Value::OctetString(vec![2, 0, 0, 0, 2, port as u8 - 1]),
-        );
+        // ifPhysAddress: 02:00:00:00:02:00 and the seven after it. The
+        // first is the chassis id this switch has in LLDP.
+        let address = format!("\u{2}\0\0\0\u{2}{}", char::from(port as u8 - 1));
+        mib.cell("1.3.6.1.2.1.2.2.1.6", &[100 + port], address.as_str());
     }
     let uplink = |port: &'static str| Announces {
         mac: CORE,
