@@ -1,0 +1,86 @@
+[
+ {
+  "name": "every payment of before is settled for nothing",
+  "file": "crates/nocturne-isp/src/db.rs",
+  "old": ".settled\n                    .unwrap_or_else(|| Money::zero(settlement.amount.currency)),",
+  "new": ".settled.map(|_| Money::zero(settlement.amount.currency))\n                    .unwrap_or_else(|| Money::zero(settlement.amount.currency)),",
+  "test": "cargo test -p nocturne-isp --test before"
+ },
+ {
+  "name": "what was taken off is settled again at the next start",
+  "file": "crates/nocturne-isp/src/db.rs",
+  "old": "AND NOT EXISTS (SELECT 1 FROM isp_settlement s WHERE s.id = p.id)",
+  "new": "AND NOT EXISTS (SELECT 1 FROM isp_settlement s WHERE s.id = p.id AND s.state = 'standing')",
+  "test": "cargo test -p nocturne-isp --test before"
+ },
+ {
+  "name": "the newest bill first",
+  "file": "crates/nocturne-isp/src/payments.rs",
+  "old": "wanted = open.iter().map(|bill| bill.owed).enumerate().collect();",
+  "new": "wanted = open.iter().map(|bill| bill.owed).enumerate().collect();\n                wanted.reverse();",
+  "test": "cargo test -p nocturne-isp --test money_in"
+ },
+ {
+  "name": "a remainder in dinars is lost",
+  "file": "crates/nocturne-isp/src/payments.rs",
+  "old": "_ if settled == worth => pool.minor - used,",
+  "new": "_ if settled == worth && conversion.is_none() => pool.minor - used,",
+  "test": "cargo test -p nocturne-isp --test money_in"
+ },
+ {
+  "name": "an amount that was named is met in part, without a word",
+  "file": "crates/nocturne-isp/src/payments.rs",
+  "old": "if self.by_amount.contains(at) && self.open[*at].settles != *most {",
+  "new": "if self.by_amount.contains(at) && self.open[*at].settles.minor > most.minor {",
+  "test": "cargo test -p nocturne-isp --test money_in"
+ },
+ {
+  "name": "taking off one bill takes off all",
+  "file": "crates/nocturne-isp/src/payments.rs",
+  "old": "if settlement.stands() && one.is_none_or(|id| settlement.id == id) {",
+  "new": "if settlement.stands() && one.is_none_or(|id| !id.is_empty()) {",
+  "test": "cargo test -p nocturne-isp --test money_in"
+ },
+ {
+  "name": "a kept deposit is counted as the day's cash",
+  "file": "crates/nocturne-isp/src/payments.rs",
+  "old": "        if row.kept_deposits {\n            if of_method && of_person {\n                kept_deposits.add(row.amount)?;\n            }\n            continue;\n        }",
+  "new": "        if row.kept_deposits && of_method && of_person {\n            kept_deposits.add(row.amount)?;\n        }",
+  "test": "cargo test -p nocturne-isp --test desk"
+ },
+ {
+  "name": "voiding a kept deposit's payment forgets the deposit",
+  "file": "crates/nocturne-isp/src/payments.rs",
+  "old": "        if let Some(deposit_id) = &voided.deposit_id {",
+  "new": "        if let Some(deposit_id) = voided.deposit_id.as_ref().filter(|id| id.is_empty()) {",
+  "test": "cargo test -p nocturne-isp --test desk"
+ },
+ {
+  "name": "a deposit is given back twice",
+  "file": "crates/nocturne-isp/src/deposits.rs",
+  "old": "let deposit = require_held(conn, calendar, &input.id)?;\n        // Before the day",
+  "new": "let deposit = db::require_deposit(conn, &input.id)?;\n        // Before the day",
+  "test": "cargo test -p nocturne-isp --test desk"
+ },
+ {
+  "name": "a clock in the past asks nothing",
+  "file": "crates/nocturne-isp/src/clock.rs",
+  "old": "now.saturating_sub(last).saturating_abs() > FAR_MS",
+  "new": "now.saturating_sub(last) > FAR_MS",
+  "test": "cargo test -p nocturne-isp --test desk"
+ },
+ {
+  "name": "a promise to come is rung first",
+  "file": "crates/nocturne-isp/src/reports.rs",
+  "old": "            Some(_) => 3,",
+  "new": "            Some(_) => 0,",
+  "test": "cargo test -p nocturne-isp --test desk"
+ },
+ {
+  "name": "a charge is on every next bill",
+  "file": "crates/nocturne-isp/src/model.rs",
+  "old": ".any(|line| line.charge_id.as_deref() == Some(&charge.id))",
+  "new": ".any(|line| line.charge_id.as_deref() == Some(&charge.description))",
+  "test": "cargo test -p nocturne-isp --test desk"
+ }
+]
