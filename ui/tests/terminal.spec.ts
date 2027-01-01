@@ -730,6 +730,14 @@ test.describe('Terminal', () => {
     const row = deviceRow(page, 'SW1-LAB');
     await expect(row).toBeVisible();
 
+    // Another name holds it too, further in, and is not the one that is meant.
+    const other = await engine.rpc<{ id: string }>('devices.create', {
+      name: 'OLD-SW1-LAB',
+      address: '192.0.2.77',
+      transport: 'telnet',
+    });
+    await expect(deviceRow(page, 'OLD-SW1-LAB')).toBeVisible();
+
     // Enter in the empty field names no device, and opens none.
     await search.focus();
     await page.keyboard.press('Enter');
@@ -748,6 +756,9 @@ test.describe('Terminal', () => {
     await page.keyboard.type('say SAME-ONE\r', { delay: 15 });
     await expectOnScreen(page, '[SAME-ONE]');
     expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(1);
+
+    await engine.rpc('devices.delete', { ids: [other.id] });
+    await expect(deviceRow(page, 'OLD-SW1-LAB')).toHaveCount(0);
 
     // A name that is only like what was typed is listed and not opened.
     await search.fill('slab');

@@ -304,6 +304,34 @@ async fn a_port_that_is_gone_takes_its_alert_and_its_wait_with_it() {
     assert!(would_raise(&harness.app, RULE).await.is_empty());
 }
 
+/// A port whose link goes down has no speed any more on many a switch, and so
+/// no utilisation. Waiting for that to be read again would keep a full link
+/// on the list for as long as the cable is out.
+#[tokio::test(start_paused = true)]
+async fn a_full_port_that_loses_its_link_is_not_full_any_more() {
+    let (harness, id) = switch().await;
+    let rule = json!({"id": "builtin.interface_utilisation", "enabled": true, "for_s": 0});
+    harness.rpc("alerts.rules.save", rule).await;
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        agent.interfaces[0].in_octets += 950_000_000 / 8 * 60;
+    });
+    minute(&harness, &id, 0, 0).await;
+    assert_eq!(said(&harness.app, "open"), [about("if.util_pct", 95.0)]);
+
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        agent.interfaces[0].oper_up = false;
+        agent.interfaces[0].speed_mbps = 0;
+    });
+    let poll = minute(&harness, &id, 0, 0).await;
+    assert_eq!(poll.measure("if.util_pct", PORT), None);
+    assert!(poll.measure("if.util_pct", OTHER).is_some());
+    assert!(
+        harness.open_alerts().is_empty(),
+        "{:#?}",
+        harness.open_alerts()
+    );
+}
+
 /// Nobody having read which ports there are is not the same as there being
 /// none: what was measured is then all there is to go by.
 #[tokio::test(start_paused = true)]
