@@ -176,9 +176,9 @@ mod tests {
         }
     }
 
-    /// The engine for the standard is built beside this crate. Where it is in
-    /// the tree the two lists are one, and a list that cannot be found there
-    /// is a failure: nobody reads why a test was skipped.
+    /// Engines do not link to each other, so the engine for the standard has a
+    /// list of its own, and it is read here as a text. A list that cannot be
+    /// found is a failure: nobody reads why a test was skipped.
     #[test]
     fn the_standards_requests_are_one_list_in_both_engines() {
         let there = concat!(env!("CARGO_MANIFEST_DIR"), "/../nocturne-onvif/src/op.rs");
