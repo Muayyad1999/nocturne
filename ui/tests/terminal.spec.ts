@@ -374,7 +374,7 @@ test.describe('Terminal', () => {
       await paste(script);
       for (const width of [window.width, 480]) {
         await page.setViewportSize({ width, height: window.height });
-        await expect(sheet.getByText('from Monitoring → Radio links.')).toBeInViewport({ ratio: 0.99 });
+        await expect(sheet.getByText('Nocturne does not do that in this version.')).toBeInViewport({ ratio: 0.99 });
         await expect(sheet.getByRole('button', { name: 'Paste anyway' })).toBeInViewport({ ratio: 0.99 });
       }
       await page.setViewportSize(window);
