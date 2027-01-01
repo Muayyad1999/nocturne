@@ -11,7 +11,9 @@ index.tsx            the screen: gating, the status strip, the tabs, Poll now
 data.ts              the reads every tab shares, and the one write
 StatusStrip.tsx      what is watched right now + monitor.status's problems
 Alerts.tsx           the alert table, its filters and the three row actions
-AlertDrawer.tsx      one alert, with the series it was measured on
+AlertDrawer.tsx      one alert, with the series it was measured on and the screens it rang on
+OpenAlert.tsx        that drawer over a list: the alert is read by itself too, and the later answer shown
+Read.tsx             a list, unless it could not be read
 Health.tsx           every monitored device, problems first
 Device.tsx           one device: cause, health, sources, charts, ports
 Interfaces.tsx       the network-wide interface table (also one device's)
@@ -22,28 +24,30 @@ Rules.tsx            alert rules + maintenance windows + channels
 RuleDrawer.tsx       the rule editor, with "test against what is stored"
 MaintenanceDrawer.tsx  one window
 ChannelDrawer.tsx    one channel; its secret is write-only; says when nothing is sent to it (component tested)
-channelForm.ts       what the channel form sends; which field a refusal is about (unit tested)
+ScreenChannelFields.tsx  what a screen channel has instead of a secret: sounds, repeats, words, quiet hours
+channelForm.ts       what the channel form sends and checks; which field a refusal is about (unit tested)
 SecretField.tsx      "Set / Not set", Replace, Clear          (a copy, see below)
 MetricChart.tsx      TimeSeriesChart + the gap bookkeeping
 RangePicker.tsx      how far back the charts under it look
 series.ts            answers → one axis, with the holes kept   (unit tested)
 vocab.ts             metrics, conditions, severities in words  (unit tested)
 datetime.ts          datetime-local ↔ ms, window state         (unit tested)
+engine.fixture.ts, pageKit.fixture.tsx   the engine and the page of the component tests
 ```
 
 Methods used: `app.methods`, `monitor.status`, `monitor.device`,
 `monitor.interfaces`, `monitor.poll_now`, `metrics.query_many`,
-`metrics.series`, `metrics.top`, `alerts.list`, `alerts.ack`, `alerts.resolve`,
+`metrics.series`, `metrics.top`, `alerts.list`, `alerts.get`, `alerts.ack`, `alerts.resolve`,
 `alerts.snooze`, `alerts.summary`, `alerts.rules.list/.save/.delete/.test`,
 `maintenance.list/.save/.delete`, `notify.channels.list/.save/.delete/.test`,
 plus the core's `devices.list`, `devices.get`, `devices.update` and
 `settings.*` (read by other screens). Events: `monitor.polled`,
 `monitor.interfaces`, `monitor.status_changed`, `alerts.changed`,
-`devices.state`, `devices.changed`.
+`devices.state`, `devices.changed`, `vault.changed` (a channel whose secret a
+locked vault withholds is listed again once it is open).
 
-`alerts.get` and `metrics.query` are the two methods of the feature this screen
-does not call: the list already carries the whole alert, and every chart draws
-more than one series, so `metrics.query_many` serves both.
+`metrics.query` is the one method of the feature this screen does not call:
+every chart draws more than one series, so `metrics.query_many` serves both.
 
 ## Decisions
 
@@ -101,6 +105,24 @@ more than one series, so `metrics.query_many` serves both.
 * **The rule editor tests what is on screen, not what is stored**: it sends
   the rule as a `rule` object with no `id`, because `alerts.rules.test` prefers
   an `id` and would then evaluate the saved version.
+* **The open alert is in the address, `?alert=<id>`.** The strip's Open, a click
+  on a browser notification and a link somebody sent land on the same drawer,
+  whatever the table is filtered to: the drawer reads the alert with
+  `alerts.get` and shows the later of that answer and the row. So it follows
+  what others do with the alert, and stays when the alert leaves the table. A
+  device's page opens its alerts the same way (`OpenAlert.tsx`), without the
+  address.
+* **A screen channel is checked in the form, in words that say what to type.**
+  What the engine cannot read as a whole number it refuses without naming a
+  field. Nothing is said before Save is pressed; then the focus goes to the
+  first thing that is wrong, since Save is at the foot of a form longer than
+  the window. That focus serves the other kinds' refusals as well.
+* **Words come from one place.** The example under "Speech and system
+  notifications" is built by `spokenLine` and `notificationWords` of
+  `app/LocalAlerts`, the functions that build the real ones.
+* **A name somebody gave keeps its own direction (`dir="auto"`),** on an element
+  that is cut by itself and not by its cell: one in Arabic is then cut at its
+  end and not at its beginning.
 * **One device page, reached by `?device=<id>`** rather than a route of its
   own: `monitoring/:tab?` has one parameter and the route table belongs to the
   shell. It keeps the link shareable.

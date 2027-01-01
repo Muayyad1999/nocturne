@@ -126,6 +126,7 @@ function InterfaceList({
               <span className={styles.cell}>
                 <Link
                   className={styles.cellText}
+                  dir="auto"
                   to={`/monitoring/health?device=${encodeURIComponent(row.device_id)}`}
                 >
                   {row.device}
@@ -155,8 +156,10 @@ function InterfaceList({
       sortValue: (row) => row.description,
       cell: (row) =>
         row.description ? (
-          <span className={styles.cellText} title={row.description}>
-            {row.description}
+          <span className={styles.cell}>
+            <span className={styles.cellText} dir="auto" title={row.description}>
+              {row.description}
+            </span>
           </span>
         ) : (
           <span className={styles.missing}>{EMPTY}</span>

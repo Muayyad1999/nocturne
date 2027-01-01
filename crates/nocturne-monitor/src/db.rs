@@ -8,8 +8,9 @@
 //! maintenance windows, channels, the per-device record) is a handful of
 //! documents.
 
-use nocturne_app::AppResult;
 use nocturne_app::store::Store;
+use nocturne_app::{AppResult, util};
+use rusqlite::{OptionalExtension, params};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS monitor_interfaces (
@@ -166,7 +167,6 @@ fn owed_index() -> String {
 /// from then on would stay unsent with only a warning in the log to show
 /// for it.
 fn ensure_owed_index(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-    use rusqlite::OptionalExtension;
     let held: Option<String> = conn
         .query_row(
             "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'monitor_alerts_owed'",
@@ -207,7 +207,14 @@ pub fn init(store: &Store) -> AppResult<()> {
 pub mod collections {
     pub const RULES: &str = "monitor_rules";
     pub const MAINTENANCE: &str = "monitor_maintenance";
+    /// The channels that send something somewhere: the URL kinds and e-mail.
     pub const CHANNELS: &str = "monitor_channels";
+    /// The screen channels, apart from the others. A build from before them
+    /// does not know their kind, and one document a build cannot read is the
+    /// whole list it cannot read. Both editions open one data folder and are
+    /// updated apart, so among the others the first start of an updated
+    /// edition would have stopped every webhook and e-mail of the other.
+    pub const SCREENS: &str = "monitor_screens";
     /// One per device: last poll, health and per-source status.
     pub const DEVICES: &str = "monitor_devices";
     /// One per device that has answered SNMP: which ifIndex is which
@@ -218,6 +225,40 @@ pub mod collections {
 /// The vault id of a channel's secret (its URL, or its SMTP password).
 pub fn channel_secret_id(channel_id: &str) -> String {
     format!("monitor:channel:{channel_id}:secret")
+}
+
+/// Write on a channel what a delivery did — when a notice went out
+/// (`sent_at`), or why it did not (`error`) — and nothing else of it. Answers
+/// the channel's name as it is now, or `None` when it has been deleted.
+/// `collection` is where channels of its kind are kept.
+///
+/// One statement on the two fields that are a delivery's, rather than the
+/// channel read, changed and written back: whatever a person saved in between
+/// would be undone by the copy. A screen channel is marked at every
+/// announcement, and the moment somebody switches one off is the middle of a
+/// storm. A channel deleted in between would be back.
+pub fn record_delivery(
+    store: &Store,
+    collection: &str,
+    channel_id: &str,
+    sent_at: Option<i64>,
+    error: Option<&str>,
+) -> AppResult<Option<String>> {
+    store.transaction(|tx| {
+        tx.query_row(
+            "UPDATE docs
+             SET body = json_set(
+                     body,
+                     '$.last_sent_at', coalesce(?1, json_extract(body, '$.last_sent_at')),
+                     '$.last_error', ?2),
+                 updated_at = ?3
+             WHERE collection = ?4 AND id = ?5
+             RETURNING json_extract(body, '$.name')",
+            params![sent_at, error, util::now_ms(), collection, channel_id],
+            |row| row.get(0),
+        )
+        .optional()
+    })
 }
 
 #[cfg(test)]

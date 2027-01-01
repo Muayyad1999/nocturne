@@ -23,4 +23,5 @@ mod qos;
 mod routing;
 mod rpc;
 mod scheduling;
+mod screens;
 mod snmpd;

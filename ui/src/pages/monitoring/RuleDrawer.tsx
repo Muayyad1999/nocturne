@@ -433,6 +433,11 @@ export function RuleDrawer({ rule, onClose }: RuleDrawerProps) {
             {channels.data?.length === 0 && (
               <p className={styles.hint}>No channels yet: alerts are recorded but go nowhere.</p>
             )}
+            {channels.isError && !channels.data && (
+              <p className={styles.error} role="status">
+                The channels could not be read: {channels.error.message}. What this rule names is kept as it is.
+              </p>
+            )}
           </div>
         </Field>
 
