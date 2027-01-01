@@ -532,6 +532,14 @@ A flood is no read either: it can fill a link and the processor of the device.
 The shipped types let a ping send up to 1000 packets and not without a wait
 between them.
 
+Write one space where the device takes any number of them: `dangerous` and
+`disruptive` are also tried with every run of blanks as one, so a second space
+does not take a command off its list. A control character in a command is a key
+press on the device: Ctrl+U takes back what was typed before it, Ctrl+L takes
+back nothing. So what stands on either side of one is judged as a command by
+itself, and both sides together as one, and a line that holds one is never
+read-only.
+
 The four classes go from harmless to worst — read-only, change, disruptive,
 dangerous — and a line with several commands on it is as bad as its worst
 command. `dangerous` and `disruptive` are tested before `read_only`, so a
