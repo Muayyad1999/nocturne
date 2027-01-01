@@ -17,7 +17,9 @@
 //!
 //! The dates all lie in the past, so every run of this test is the same one.
 //! `NOCTURNE_ISP_HISTORIES=10000 cargo test -p nocturne-isp --test histories`
-//! lives that many.
+//! lives that many. What is agreed for a day still to come cannot be lived in
+//! the past: a second test lives the same histories around today. Its days
+//! are others tomorrow, so it is run by hand, with `-- --ignored`.
 
 mod common;
 
@@ -31,6 +33,8 @@ use serde_json::{Value, json};
 const CUSTOMERS: usize = 25;
 /// What happens to each of them, in rounds.
 const ROUNDS: usize = 14;
+/// Over how many days the things that happen are spread.
+const DAYS: u64 = 500;
 
 /// A generator of its own (splitmix64): the seed is the whole story.
 struct Dice(u64);
@@ -89,11 +93,19 @@ struct Terms {
     first: NaiveDate,
     /// The last day they were agreed for; `None` while they go on.
     last: Option<NaiveDate>,
+    /// Ended on the very day that was its last, and not when that is over.
+    over: bool,
+    mbit: i64,
     price: i64,
     period: &'static str,
 }
 
 impl Terms {
+    /// In force, or still to begin: what the engine calls active.
+    fn goes_on(&self, today: NaiveDate) -> bool {
+        !self.over && self.last.is_none_or(|last| last >= today)
+    }
+
     fn on(&self, day: NaiveDate) -> bool {
         self.first <= day && self.last.is_none_or(|last| day <= last)
     }
@@ -384,9 +396,21 @@ struct Business {
     /// Every plan day lies on or after the first and before the second.
     from: NaiveDate,
     days: u64,
+    today: NaiveDate,
 }
 
 impl Business {
+    /// Which terms of a plan something happens to: the latest mostly, and
+    /// sometimes ones that others follow.
+    fn any_terms(&mut self, who: usize, which: usize) -> Option<usize> {
+        let count = self.customers[who].plans[which].terms.len();
+        let last = count.checked_sub(1)?;
+        Some(match self.dice.roll(3) {
+            0 => usize::try_from(self.dice.roll(count as u64)).expect("small"),
+            _ => last,
+        })
+    }
+
     fn day(&mut self) -> NaiveDate {
         // A third of the time on an edge of a month, where the faults live.
         let day = plus(self.from, self.dice.roll(self.days));
@@ -421,6 +445,8 @@ impl Business {
                 id: sold["subscription"]["id"].as_str().expect("an id").into(),
                 first,
                 last: None,
+                over: false,
+                mbit: TARIFFS[tariff].2,
                 price: period_price(&TARIFFS[tariff]),
                 period: TARIFFS[tariff].5,
             }],
@@ -430,62 +456,69 @@ impl Business {
 
     async fn amend(&mut self, who: usize, which: usize) {
         let day = self.day();
+        let today = self.today;
         let currency = self.customers[who].currency;
         let of_theirs: Vec<usize> = (0..TARIFFS.len())
             .filter(|&at| TARIFFS[at].1 == currency)
             .collect();
         let tariff = *self.dice.pick(&of_theirs);
-        let customer = &mut self.customers[who];
-        let plan = &mut customer.plans[which];
-        let Some(before) = plan.terms.last().cloned() else {
+        let Some(at) = self.any_terms(who, which) else {
             return;
         };
+        let customer = &mut self.customers[who];
+        let plan = &mut customer.plans[which];
+        let before = plan.terms[at].clone();
         let params = json!({"id": before.id, "tariff_id": self.tariffs[tariff], "first_day": day});
         let amended = self.isp.rpc("isp.subscription.amend", params).await;
-        customer
-            .story
-            .push(format!("plan {which} to {} from {day}", TARIFFS[tariff].0));
+        customer.story.push(format!(
+            "plan {which}, terms {at}, to {} from {day}",
+            TARIFFS[tariff].0
+        ));
+        let can = before.goes_on(today) && before.on(day);
         let amended = match amended {
             Ok(amended) => amended,
             Err(refused) => {
-                // Ended, before its first day, or on those terms already.
+                // Ended, outside its days, or on those terms already.
                 assert!(
-                    before.last.is_some()
-                        || day < before.first
-                        || refused.message.contains("already"),
+                    !can || refused.message.contains("already"),
                     "{refused:?} {:#?}",
                     customer.story
                 );
                 return;
             }
         };
-        assert!(before.last.is_none() && day >= before.first);
+        assert!(can, "{amended:#} {:#?}", customer.story);
         let terms = Terms {
             id: amended["subscription"]["id"]
                 .as_str()
                 .expect("an id")
                 .into(),
             first: day,
-            last: None,
+            // What was to follow the old terms follows these.
+            last: before.last,
+            over: false,
+            mbit: TARIFFS[tariff].2,
             price: period_price(&TARIFFS[tariff]),
             period: TARIFFS[tariff].5,
         };
         if day == before.first {
             plan.never.push(before.id);
-            plan.terms.pop();
-        } else if let Some(old) = plan.terms.last_mut() {
-            old.last = day.pred_opt();
+            plan.terms[at] = terms;
+        } else {
+            plan.terms[at].last = day.pred_opt();
+            plan.terms.insert(at + 1, terms);
         }
-        plan.terms.push(terms);
     }
 
     async fn end(&mut self, who: usize, which: usize) {
         let day = self.day();
-        let customer = &mut self.customers[who];
-        let plan = &mut customer.plans[which];
-        let Some(terms) = plan.terms.last_mut() else {
+        let today = self.today;
+        let Some(at) = self.any_terms(who, which) else {
             return;
         };
+        let customer = &mut self.customers[who];
+        let plan = &mut customer.plans[which];
+        let terms = plan.terms[at].clone();
         let ended = self
             .isp
             .rpc(
@@ -493,11 +526,19 @@ impl Business {
                 json!({"id": terms.id, "last_day": day, "reason": "left"}),
             )
             .await;
-        customer.story.push(format!("plan {which} ends {day}"));
+        customer
+            .story
+            .push(format!("plan {which}, terms {at}, ends {day}"));
+        let can = terms.goes_on(today)
+            && day >= terms.first
+            && plan.terms.get(at + 1).is_none_or(|next| day < next.first);
         match ended {
             Ok(ended) => {
-                assert!(terms.last.is_none() && day >= terms.first);
-                terms.last = Some(day);
+                assert!(can, "{ended:#} {:#?}", customer.story);
+                plan.terms[at].last = Some(day);
+                plan.terms[at].over = day == today;
+                let gone = plan.terms.split_off(at + 1);
+                plan.never.extend(gone.into_iter().map(|terms| terms.id));
                 // What a bill charged for after it is said, to the day.
                 let beyond: i64 = list(&ended["closing"]["beyond"])
                     .iter()
@@ -506,20 +547,18 @@ impl Business {
                 let paper = plan.charged.range(plus(day, 1)..).count();
                 assert_eq!(beyond, i64::try_from(paper).expect("few"), "{ended:#}");
             }
-            Err(refused) => assert!(
-                terms.last.is_some() || day < terms.first,
-                "{refused:?} {:#?}",
-                customer.story
-            ),
+            Err(refused) => assert!(!can, "{refused:?} {:#?}", customer.story),
         }
     }
 
     async fn undo(&mut self, who: usize, which: usize) {
-        let customer = &mut self.customers[who];
-        let plan = &mut customer.plans[which];
-        let Some(terms) = plan.terms.last_mut() else {
+        let today = self.today;
+        let Some(at) = self.any_terms(who, which) else {
             return;
         };
+        let customer = &mut self.customers[who];
+        let plan = &mut customer.plans[which];
+        let terms = &plan.terms[at];
         let undone = self
             .isp
             .rpc(
@@ -527,22 +566,27 @@ impl Business {
                 json!({"id": terms.id, "undo": true}),
             )
             .await;
-        customer.story.push(format!("plan {which} goes on"));
+        customer
+            .story
+            .push(format!("plan {which}, terms {at}, go on"));
+        let can = terms.last.is_some()
+            && customer.state != "cancelled"
+            && plan.terms[at + 1..].iter().all(|next| next.first > today);
         match undone {
-            Ok(_) => {
-                assert!(terms.last.is_some() && customer.state != "cancelled");
-                terms.last = None;
+            Ok(undone) => {
+                assert!(can, "{undone:#} {:#?}", customer.story);
+                plan.terms[at].last = None;
+                plan.terms[at].over = false;
+                let gone = plan.terms.split_off(at + 1);
+                plan.never.extend(gone.into_iter().map(|terms| terms.id));
             }
-            Err(_) => assert!(
-                terms.last.is_none() || customer.state == "cancelled",
-                "{:#?}",
-                customer.story
-            ),
+            Err(refused) => assert!(!can, "{refused:?} {:#?}", customer.story),
         }
     }
 
     async fn close(&mut self, who: usize) {
-        let day = self.day();
+        let today = self.today;
+        let day = self.day().min(today);
         let customer = &mut self.customers[who];
         self.isp
             .ok(
@@ -554,7 +598,9 @@ impl Business {
         customer.state = "cancelled";
         for plan in &mut customer.plans {
             // One that somebody ended has the day it was given.
-            if plan.terms.last().is_none_or(|terms| terms.last.is_some()) {
+            let runs_after =
+                |terms: &Terms| terms.goes_on(today) && terms.last.is_none_or(|last| last > day);
+            if !plan.terms.iter().any(runs_after) {
                 continue;
             }
             let (had, never): (Vec<Terms>, Vec<Terms>) =
@@ -562,7 +608,10 @@ impl Business {
             plan.never.extend(never.into_iter().map(|terms| terms.id));
             plan.terms = had;
             for terms in &mut plan.terms {
-                terms.last = Some(terms.last.map_or(day, |last| last.min(day)));
+                if terms.last.is_none_or(|last| last > day) {
+                    terms.last = Some(day);
+                    terms.over = day == today;
+                }
             }
         }
     }
@@ -764,7 +813,14 @@ impl Business {
             self.run(first).await;
         }
         if self.dice.roll(5) == 0 {
-            let offset = *self.dice.pick(&[0_i64, 180, 210, -480, 840, -720]);
+            // Around today the calendar stays: another offset is another
+            // today, and this book has one.
+            let offsets = if plus(self.from, DAYS) < self.today {
+                &[0_i64, 180, 210, -480, 840, -720][..]
+            } else {
+                &[0_i64][..]
+            };
+            let offset = *self.dice.pick(offsets);
             let dinars = *self.dice.pick(&[0_i64, 250, 1000]);
             self.isp
                 .ok(
@@ -773,6 +829,42 @@ impl Business {
                                                        "bill_rounding": {"IQD": dinars}}}),
                 )
                 .await;
+        }
+    }
+
+    /// Terms that never had a day are let go on, as a script might ask: then
+    /// they are refused, or the plan is still on one set of terms at a time.
+    async fn bring_back_what_never_ran(&mut self) {
+        for customer in &self.customers {
+            for plan in &customer.plans {
+                for id in &plan.never {
+                    let asked = json!({"id": id, "undo": true});
+                    if self.isp.rpc("isp.subscription.end", asked).await.is_err() {
+                        continue;
+                    }
+                    let of_theirs = json!({"customer_id": customer.id});
+                    let mut days: Vec<(NaiveDate, Option<NaiveDate>)> =
+                        list(&self.isp.ok("isp.subscriptions", of_theirs).await)
+                            .iter()
+                            .filter(|row| plan.is(row["id"].as_str().expect("an id")))
+                            .filter(|row| row["state"] == "active" || !row["last_day"].is_null())
+                            .map(|row| {
+                                (
+                                    date(row["first_day"].as_str().expect("a day")),
+                                    row["last_day"].as_str().map(date),
+                                )
+                            })
+                            .collect();
+                    days.sort();
+                    for pair in days.windows(2) {
+                        assert!(
+                            pair[0].1.is_some_and(|last| last < pair[1].0),
+                            "two sets of terms on one day: {days:?}\n{:#?}\n{plan:#?}",
+                            customer.story
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -797,6 +889,26 @@ impl Business {
                 .await;
             let standing = &read["billing"];
             let today = date(standing["today"].as_str().expect("a day"));
+            // One plan is sold once, whatever was agreed for later.
+            let sold: Vec<&Terms> = customer
+                .plans
+                .iter()
+                .filter_map(|plan| plan.terms.iter().find(|terms| terms.goes_on(self.today)))
+                .collect();
+            assert_eq!(
+                (&read["usage"]["subscriptions"], &read["usage"]["sold_mbit"]),
+                (
+                    &json!(sold.len()),
+                    &if sold.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(sold.iter().map(|terms| terms.mbit).sum::<i64>())
+                    }
+                ),
+                "{:#?}\n{:#?}",
+                customer.story,
+                customer.plans
+            );
             for plan in &customer.plans {
                 how_far_it_is_billed(customer, plan, standing, today);
                 let mut months: BTreeMap<NaiveDate, Vec<(&String, i64)>> = BTreeMap::new();
@@ -822,7 +934,7 @@ impl Business {
     }
 }
 
-async fn live(seed: u64) -> Seen {
+async fn live(seed: u64, from: NaiveDate) -> Seen {
     let isp = Isp::start(false, &[]).await;
     let mut tariffs = Vec::new();
     for (name, currency, mbit, unit, price, period) in TARIFFS {
@@ -848,26 +960,39 @@ async fn live(seed: u64) -> Seen {
         customers,
         dice: Dice(seed),
         seen: Seen::default(),
-        // A year and a half with the February of a leap year in it.
-        from: date("2023-11-20"),
-        days: 500,
+        from,
+        days: DAYS,
+        today: chrono::Utc::now().date_naive(),
     };
     for number in 0..ROUNDS {
         business.round(number).await;
     }
     business.settle().await;
+    business.bring_back_what_never_ran().await;
     business.seen
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn whatever_happens_to_a_plan_each_of_its_days_is_billed_once_or_named() {
+    // A year and a half with the February of a leap year in it.
+    live_them_all(date("2023-11-20")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "its days are counted from today, so it is another test every day"]
+async fn the_same_holds_for_what_is_agreed_for_days_still_to_come() {
+    let today = chrono::Utc::now().date_naive();
+    live_them_all(today - Days::new(DAYS / 2)).await;
+}
+
+async fn live_them_all(from: NaiveDate) {
     let histories: usize = std::env::var("NOCTURNE_ISP_HISTORIES")
         .ok()
         .and_then(|text| text.parse().ok())
         .unwrap_or(150);
     let mut all = Seen::default();
     for seed in 0..histories.div_ceil(CUSTOMERS) as u64 {
-        let seen = live(seed).await;
+        let seen = live(seed, from).await;
         all.bills += seen.bills;
         all.own_periods += seen.own_periods;
         all.left_out_by_name += seen.left_out_by_name;
