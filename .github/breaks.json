@@ -1,0 +1,37 @@
+[
+ {
+  "name": "V03 a secret that is one entry of a list stays",
+  "file": "crates/nocturne-drivers/src/web/tree.rs",
+  "old": ".filter(|(number, _)| !secret(&format!(\"{name}[{number}]\")))",
+  "new": ".filter(|(_, _)| true)",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V06 a number outside the scale is rounded into it",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "            Scale::Between(..) => return None,",
+  "new": "            Scale::Between(low, _) if theirs < low => 0.0,\n            Scale::Between(..) => 100.0,",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V10 a host with a piece of a password is taken",
+  "file": "crates/nocturne-drivers/src/web/deed.rs",
+  "old": "host.is_empty() || !is_port || escaped || path.contains",
+  "new": "host.is_empty() || escaped || path.contains",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V17 the highest number of a camera",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "return index.checked_add(1).map(Value::from);",
+  "new": "return Some(Value::from(index + 1));",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V21 an escaped sign hides a login in the host",
+  "file": "crates/nocturne-drivers/src/web/deed.rs",
+  "old": "!is_port || escaped || path.contains",
+  "new": "!is_port || path.contains",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ }
+]
