@@ -2,21 +2,23 @@
  * The addresses of one block: documented, seen, both, or nothing known.
  *
  * The grid is the classic one — sixteen columns of a /24 — but the colours do
- * not mean what they usually do. They are not "free / used": they are the four
+ * not mean what they usually do. They are not "free / used": they are the
  * combinations of a record and a sighting, which is the only honest reading of
- * two tables that are deliberately kept apart. A cell with nothing in it says
- * "no record, nothing seen", and the sentence under the legend is the
- * backend's own `note` about what that does and does not mean, next to what
- * was actually collected.
+ * two tables that are deliberately kept apart, and one state more for what a
+ * configuration speaks for although nobody wrote it down and nobody answers. A
+ * cell with nothing in it says "no record, nothing seen", and the sentence
+ * under the legend is the backend's own `note` about what that does and does
+ * not mean, next to what was actually collected.
  *
  * A block too large to list address by address gets a table of the addresses
  * something is known about, and says that is what it is.
  */
 
-import { CircleAlert, Search } from 'lucide-react';
+import { CircleAlert, RotateCw, Search } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import type { Address, DeviceCoverage, PrefixDetail } from '@/api/types/ipam';
 import { Badge } from '@/design/Badge';
+import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
 import { Icon } from '@/design/Icon';
 import { Table, type TableColumn } from '@/design/Table';
@@ -30,7 +32,6 @@ import {
   gridScopeText,
   PLAN_MARK_WORDS,
   planMarks,
-  seenText,
   STATE_WORDS,
   STATUS_LABEL,
   type AddressState,
@@ -39,7 +40,14 @@ import {
 import styles from './AddressGrid.module.css';
 
 /** The order the legend and the grid use. `conflict` is last: it is loudest. */
-const STATES: readonly AddressState[] = ['both', 'documented', 'observed', 'unknown', 'conflict'];
+const STATES: readonly AddressState[] = [
+  'both',
+  'documented',
+  'observed',
+  'taken',
+  'unknown',
+  'conflict',
+];
 
 const COLUMNS = 16;
 
@@ -47,6 +55,9 @@ export interface AddressGridProps {
   detail: PrefixDetail;
   selected: string | null;
   onSelect: (ip: string) => void;
+  /** The devices are being read right now, these or others. */
+  rereading: boolean;
+  onReread: (deviceIds: readonly string[]) => void;
 }
 
 /** The last label of an address: `.37` for IPv4, the final group for IPv6. */
@@ -62,6 +73,8 @@ function cellTitle(address: Address, mark: PlanMark | null): string {
   if (mark) parts.push(PLAN_MARK_WORDS[mark]);
   if (address.hostname) parts.push(address.hostname);
   if (address.documented) parts.push(`record: ${STATUS_LABEL[address.status]}`);
+  const reason = address.taken[0];
+  if (reason) parts.push(reason.says);
   if (address.observations.length > 0) {
     const first = address.observations[0];
     if (first) {
@@ -73,7 +86,13 @@ function cellTitle(address: Address, mark: PlanMark | null): string {
   return parts.join(' · ');
 }
 
-export function AddressGrid({ detail, selected, onSelect }: AddressGridProps) {
+export function AddressGrid({
+  detail,
+  selected,
+  onSelect,
+  rereading,
+  onReread,
+}: AddressGridProps) {
   const addresses = detail.addresses;
   const counts = gridCounts(addresses);
   // What the *plan* says about an address, which the grid marks differently
@@ -114,8 +133,11 @@ export function AddressGrid({ detail, selected, onSelect }: AddressGridProps) {
         grid={detail.grid}
         note={detail.note}
         coverage={detail.coverage}
+        gone={detail.prefix.lab?.gone ?? false}
         gateway={detail.prefix.gateway ?? null}
         dhcp={detail.prefix.dhcp ?? null}
+        rereading={rereading}
+        onReread={onReread}
       />
 
       {addresses.length === 0 ? (
@@ -173,12 +195,26 @@ interface LegendProps {
   grid: boolean;
   note: string;
   coverage: readonly DeviceCoverage[];
+  /** Its lab is deleted: there is nobody left who could be asked. */
+  gone: boolean;
   /** What the block documents, which the grid marks on top of the states. */
   gateway: string | null;
   dhcp: { start: string; end: string } | null;
+  rereading: boolean;
+  onReread: (deviceIds: readonly string[]) => void;
 }
 
-function Legend({ counts, grid, note, coverage, gateway, dhcp }: LegendProps) {
+function Legend({
+  counts,
+  grid,
+  note,
+  coverage,
+  gone,
+  gateway,
+  dhcp,
+  rereading,
+  onReread,
+}: LegendProps) {
   const read = coverage.filter((device) => device.interfaces_at !== null);
   const newest = read.reduce<number | null>(
     (latest, device) =>
@@ -250,7 +286,7 @@ function Legend({ counts, grid, note, coverage, gateway, dhcp }: LegendProps) {
       </p>
 
       <p className={styles.coverage}>
-        {read.length === 0 ? (
+        {gone ? null : read.length === 0 ? (
           <span className={styles.coverageWarn}>
             No device that could have seen this block has ever been collected from, so “nothing
             seen” here is not evidence of anything.
@@ -270,6 +306,18 @@ function Legend({ counts, grid, note, coverage, gateway, dhcp }: LegendProps) {
               <span className={styles.nowrap}>{'\u00a0· includes lab devices'}</span>
             )}
           </>
+        )}
+        {coverage.length > 0 && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className={styles.again}
+            icon={RotateCw}
+            disabled={rereading}
+            onClick={() => onReread(coverage.map((device) => device.device_id))}
+          >
+            {coverage.length === 1 ? 'Read it again' : 'Read them again'}
+          </Button>
         )}
       </p>
 
@@ -296,8 +344,8 @@ function KnownTable({ detail, onSelect }: KnownTableProps) {
     },
     {
       id: 'state',
-      header: 'Record and network',
-      width: 150,
+      header: 'State',
+      width: 140,
       sortValue: (row) => addressState(row),
       cell: (row) => {
         const words = STATE_WORDS[addressState(row)];
@@ -310,32 +358,25 @@ function KnownTable({ detail, onSelect }: KnownTableProps) {
     },
     {
       id: 'hostname',
-      header: 'Documented as',
+      header: 'Record',
       sortValue: (row) => row.hostname ?? '',
       cell: (row) => row.hostname ?? <span className={styles.muted}>no record</span>,
     },
     {
-      id: 'where',
-      header: 'Seen on',
-      width: 190,
-      mono: true,
+      id: 'seen',
+      header: 'Seen',
+      width: 230,
+      sortValue: (row) => row.last_seen ?? Number.NEGATIVE_INFINITY,
       cell: (row) => {
         const first = row.observations[0];
-        if (!first) return <span className={styles.muted}>never seen</span>;
-        return `${first.device}${first.interface ? ` (${first.interface})` : ''}`;
+        if (!first) return <span className={styles.muted}>never</span>;
+        return (
+          <>
+            {row.last_seen !== null && <TimeAgo at={row.last_seen} />} on {first.device}
+            {first.interface && ` (${first.interface})`}
+          </>
+        );
       },
-    },
-    {
-      id: 'last_seen',
-      header: 'Last seen',
-      width: 104,
-      sortValue: (row) => row.last_seen ?? Number.NEGATIVE_INFINITY,
-      cell: (row) =>
-        row.last_seen === null ? (
-          <span className={styles.muted}>never</span>
-        ) : (
-          <TimeAgo at={row.last_seen} />
-        ),
     },
   ];
 
@@ -353,13 +394,10 @@ function KnownTable({ detail, onSelect }: KnownTableProps) {
         <EmptyState
           icon={Search}
           size="compact"
-          title="No address in this block has a record or a sighting"
-          description="Nothing has been documented here and no device has reported an address inside it."
+          title="Nothing is known about any address in this block"
+          description="Nothing has been documented here, no device has reported an address inside it, and no stored configuration uses one."
         />
       }
     />
   );
 }
-
-/** What `seenText` says, for the row the panel is showing. */
-export { seenText };
