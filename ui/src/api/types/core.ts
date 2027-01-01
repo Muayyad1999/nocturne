@@ -895,6 +895,8 @@ export interface LineSpec {
   /** A pattern for the word that may stand before a read (`do`, `run`). */
   lead: string;
   inside: string[];
+  /** Patterns for what stands before a text the device keeps and runs later. */
+  scripts: string[];
   /** What may follow a `|`, by name; null for the filters every type gets. */
   filters: Record<string, FilterSpec> | null;
   short_filters: boolean;

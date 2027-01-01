@@ -845,6 +845,69 @@ fn the_reads_of_a_linux_administrator_are_reads_in_their_plain_forms() {
     );
 }
 
+/// A command that takes the device away does so in every form: with slashes, in
+/// braces, and in a text that the device keeps and runs at night.
+#[test]
+fn a_dangerous_command_is_dangerous_in_every_form_it_can_be_written_in() {
+    let (registry, _) = Registry::builtin();
+    for (id, lines) in [
+        (
+            "mikrotik_routeros",
+            &[
+                "/system/reboot",
+                ":do {/system reboot} on-error={}",
+                ":if (1=1) do={ /system/reboot }",
+                "/system package update install",
+                "/system/package/update/install",
+                "/system scheduler add name=x interval=1d on-event=\"/system reboot\"",
+                "/system/scheduler/add name=x on-event=\":delay 5; /system/reboot\"",
+                "/system scheduler add name=x on-event={/system reboot}",
+                "/system script add name=x source=\"/log info x\\r\\n/system reboot\"",
+                "/system script set x source = \"/system\\_reset-configuration\"",
+                "/tool netwatch add host=10.0.0.1 down-script=\"/system reboot\"",
+                "/ppp profile set default on-up=\"/system reboot\"",
+                "/ip dhcp-server set dhcp1 lease-script=\"/system reboot\"",
+                "/system script add name=a source=\"/system script add name=b source=\\\"/system reboot\\\"\"",
+            ][..],
+        ),
+        (
+            "cisco_ios",
+            &[
+                "action 1.0 cli command \"reload\"",
+                "action 1.0 cli command \"write erase\"",
+                "cli write erase",
+            ],
+        ),
+        ("cisco_nxos", &["action 1.0 cli reload"]),
+    ] {
+        for line in lines {
+            let class = judge(&registry, id, line).class;
+            assert_eq!(class, CommandClass::Dangerous, "{id}: {line}");
+        }
+    }
+    // The same words where they are only text.
+    for (id, line) in [
+        (
+            "mikrotik_routeros",
+            "/ip address add address=10.0.0.1/24 interface=ether1 comment=\"/system reboot helps\"",
+        ),
+        (
+            "mikrotik_routeros",
+            "/system script add name=x source=\"/log info \\\"system reboot\\\"\"",
+        ),
+        ("mikrotik_routeros", "/system identity set name=reboot"),
+        (
+            "mikrotik_routeros",
+            "/system package update set channel=stable",
+        ),
+        ("cisco_ios", "description reload the uplink first"),
+        ("cisco_ios", "action 1.0 cli command \"show version\""),
+    ] {
+        let class = judge(&registry, id, line).class;
+        assert_eq!(class, CommandClass::Change, "{id}: {line}");
+    }
+}
+
 // ----------------------------------------------------------- reasons
 
 /// A refusal that does not say what to do instead costs somebody an evening.

@@ -124,7 +124,7 @@ async fn two_commands_in_one_line_are_judged_by_the_device_type_alone() {
     let harness = a_switch_and_a_radio().await;
     nocturne_app::profiles::save(
         harness.app(),
-        "id: test_shell\nname: Test shell\nextends: test_ios\npolicy:\n  line: {shell: true}\n",
+        "id: test_shell\nname: Test shell\nextends: test_ios\npolicy:\n  shell: true\n",
     )
     .expect("the type loads");
     harness

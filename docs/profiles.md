@@ -489,6 +489,7 @@ tried it on.
 | `menus` | The menus of a path, each with what is below it: `{ip: {"arp addr*ess": , firewall: filter nat}}`. Names that share what follows stand together, and a `*` stands after the letters that are enough. With them, the first word of a path that is no menu is the action, whatever follows: `/system identity set name print` is a `set`. |
 | `lead` | A pattern for the word that may stand before a read and changes nothing of it: `do` on IOS, `run` on Junos. What follows is judged as if it stood alone. |
 | `inside` | Patterns for the commands that may stand in `[ ]` in a read. The command around them sees an allowed one as `[]`. |
+| `scripts` | Patterns for what stands right before a text that the device keeps and runs later, such as `on-event=` of a scheduler. That text is tried on `dangerous` and `disruptive` like a command, so a reboot at night is as dangerous as one now. |
 | `filters` | What may follow a `|`, by full name. Naming any replaces the ones above. `{}` means this CLI has none. |
 | `short_filters` | `true` when a filter may be shortened as long as it means one: `| inc`. |
 

@@ -97,6 +97,9 @@ pub struct FakeState {
     pub silent: Vec<String>,
     /// Shown before the first prompt of a session.
     pub greeting: Option<String>,
+    /// The name in the prompt, where another machine has come to stand in the
+    /// place of this one. (Under another `hostname` nothing answers.)
+    pub prompt_name: Option<String>,
     /// Exact exec command → what it prints.
     pub outputs: HashMap<String, String>,
     /// A configuration line containing any of these is rejected.
@@ -525,8 +528,6 @@ impl FakeState {
 /// A fake device. Clones share the same state.
 #[derive(Clone)]
 pub struct FakeDevice {
-    /// The lab node it is, whatever it calls itself meanwhile.
-    node: String,
     state: Arc<Mutex<FakeState>>,
 }
 
@@ -557,7 +558,6 @@ impl FakeDevice {
             platform: "cisco WS-C3850-24T".into(),
         });
         FakeDevice {
-            node: hostname.to_string(),
             state: Arc::new(Mutex::new(state)),
         }
     }
@@ -615,6 +615,7 @@ impl FakeDevice {
         let prompt =
             |device: &FakeDevice, privileged: bool, config: bool, section: Option<usize>| {
                 let state = device.state.lock();
+                let name = state.prompt_name.as_ref().unwrap_or(&state.hostname);
                 match (privileged, config, section) {
                     (_, true, Some(index)) => {
                         let kind = state
@@ -633,11 +634,11 @@ impl FakeDevice {
                         } else {
                             "config-sub"
                         };
-                        format!("{}({mode})#", state.hostname)
+                        format!("{}({mode})#", name)
                     }
-                    (_, true, None) => format!("{}(config)#", state.hostname),
-                    (true, ..) => format!("{}#", state.hostname),
-                    _ => format!("{}>", state.hostname),
+                    (_, true, None) => format!("{}(config)#", name),
+                    (true, ..) => format!("{}#", name),
+                    _ => format!("{}>", name),
                 }
             };
 
@@ -829,7 +830,7 @@ impl SimConnector for FakeSim {
     ) -> AppResult<Connection> {
         self.devices
             .iter()
-            .find(|device| device.node.eq_ignore_ascii_case(&lab.node))
+            .find(|device| device.hostname().eq_ignore_ascii_case(&lab.node))
             .map(FakeDevice::connection)
             .ok_or_else(|| AppError::not_found(format!("lab node `{}`", lab.node)))
     }

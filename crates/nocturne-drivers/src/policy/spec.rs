@@ -55,6 +55,9 @@ pub struct LineSpec {
     pub lead: String,
     /// Patterns for the commands that may stand in square brackets in a read.
     pub inside: Vec<String>,
+    /// Patterns for what stands right before a text that the device keeps and
+    /// runs later: `on-event=`. What that text does is what the line does.
+    pub scripts: Vec<String>,
     /// What may follow a `|`, by its full name. Without it, a short list of
     /// names that filter wherever they exist.
     pub filters: Option<BTreeMap<String, FilterSpec>>,

@@ -1426,7 +1426,7 @@ mod tests {
 
         // The same address, and another machine: it says so in its prompt.
         lab.fake("R1").with(|device| {
-            device.hostname = "FW9".into();
+            device.prompt_name = Some("FW9".into());
             device
                 .outputs
                 .insert("show version".into(), "Frobnicator 9000".into());

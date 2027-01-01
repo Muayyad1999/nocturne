@@ -73,6 +73,7 @@ pub(super) struct Cli {
     /// The word that may stand before a read, with the blank after it.
     lead: Option<Regex>,
     inside: Vec<Regex>,
+    scripts: Vec<Regex>,
     filters: BTreeMap<String, Filter>,
     /// The profile says what follows a `|`, so nothing there is a command.
     knows_filters: bool,
@@ -191,6 +192,13 @@ impl Cli {
                 Err(err) => problems.push(format!("line.inside[{index}]: {err}")),
             }
         }
+        let mut scripts = Vec::new();
+        for (index, pattern) in spec.scripts.iter().enumerate() {
+            match compile(pattern, false) {
+                Ok(pattern) => scripts.push(pattern),
+                Err(err) => problems.push(format!("line.scripts[{index}]: {err}")),
+            }
+        }
         let filters = match &spec.filters {
             None => {
                 let reading = FILTERS.iter().map(|(name, takes)| {
@@ -236,6 +244,7 @@ impl Cli {
             menus: spec.menus.clone(),
             lead,
             inside,
+            scripts,
             filters,
             knows_filters: spec.filters.is_some(),
             short_filters: spec.short_filters,
@@ -716,6 +725,56 @@ impl Cli {
     /// line of configuration is asked about here as well, and a description
     /// may hold any character: only what really starts a command counts.
     pub(super) fn parts(&self, line: &str) -> Vec<Part> {
+        let mut parts = self.parts_of(line);
+        // A script can write a script that writes a script. Nobody who means
+        // well goes further.
+        let mut kept = self.kept(line);
+        for _ in 0..3 {
+            for text in &kept {
+                parts.extend(self.parts_of(text));
+            }
+            kept = kept.iter().flat_map(|text| self.kept(text)).collect();
+        }
+        parts
+    }
+
+    /// The lines of every text in this one that the device keeps and runs later.
+    fn kept(&self, line: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        for pattern in &self.scripts {
+            for before in pattern.find_iter(line) {
+                let text = &line[before.end()..];
+                let mut lines = vec![String::new()];
+                let mut chars = text.chars().peekable();
+                let quote = chars.next_if(|ch| self.quotes.contains_key(ch));
+                while let Some(ch) = chars.next() {
+                    if Some(ch) == quote {
+                        break;
+                    }
+                    let ch = match chars.peek() {
+                        Some(next) if quote.is_some() && Some(ch) == self.escape => {
+                            let next = *next;
+                            chars.next();
+                            match next {
+                                'n' | 'r' => '\n',
+                                't' | '_' => ' ',
+                                other => other,
+                            }
+                        }
+                        _ => ch,
+                    };
+                    match ch {
+                        '\n' => lines.push(String::new()),
+                        ch => lines.last_mut().expect("there is always one").push(ch),
+                    }
+                }
+                found.extend(lines.into_iter().filter(|line| !line.trim().is_empty()));
+            }
+        }
+        found
+    }
+
+    fn parts_of(&self, line: &str) -> Vec<Part> {
         let mut parts = Vec::new();
         let mut readings = vec![line.to_string()];
         // Help and completion take these keys out of the line as it is typed.
