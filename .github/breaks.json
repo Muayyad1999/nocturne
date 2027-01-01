@@ -1,0 +1,172 @@
+[
+ {
+  "name": "a line is said at once, under its siren",
+  "file": "ui/src/app/LocalAlerts/player.ts",
+  "old": "after: sound?.quiet.come }",
+  "new": "after: undefined }",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/player.test.ts"
+ },
+ {
+  "name": "a person's own long sound is waited for to its end",
+  "file": "ui/src/app/LocalAlerts/player.ts",
+  "old": "    mine.quiet.within(LINE_WAIT_MS);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/player.test.ts"
+ },
+ {
+  "name": "the end of a sound is not noticed, only the three seconds",
+  "file": "ui/src/app/LocalAlerts/player.ts",
+  "old": "      mine.quiet.within((playing.end - context.currentTime) * 1_000);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/player.test.ts"
+ },
+ {
+  "name": "a sound that is cut keeps its line waiting",
+  "file": "ui/src/app/LocalAlerts/player.ts",
+  "old": "    sound.quiet.now();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/player.test.ts"
+ },
+ {
+  "name": "a line that waits for its sound is replaced by a newer one",
+  "file": "ui/src/app/LocalAlerts/speech.ts",
+  "old": "      if (current) waiting = line;",
+  "new": "      if (current?.utterance) waiting = line;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/speech.test.ts"
+ },
+ {
+  "name": "a line taken back while it waits is said all the same",
+  "file": "ui/src/app/LocalAlerts/speech.ts",
+  "old": "      if (current?.line === line) speak(line);",
+  "new": "      speak(line);",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/speech.test.ts"
+ },
+ {
+  "name": "a line without a voice holds up the next",
+  "file": "ui/src/app/LocalAlerts/speech.ts",
+  "old": "    if (!synthesis || !Utterance || !voice) {\n      next();\n      return;",
+  "new": "    if (!synthesis || !Utterance || !voice) {\n      return;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/speech.test.ts"
+ },
+ {
+  "name": "the platform is told to stop though nothing is being said",
+  "file": "ui/src/app/LocalAlerts/speech.ts",
+  "old": "            if (current.utterance) synthesis?.cancel();\n            next();",
+  "new": "            synthesis?.cancel();\n            next();",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/speech.test.ts"
+ },
+ {
+  "name": "a refused line holds up the next",
+  "file": "ui/src/app/LocalAlerts/speech.ts",
+  "old": "    utterance.onerror = finish;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/speech.test.ts"
+ },
+ {
+  "name": "the refusal at load is forgotten with the click",
+  "file": "ui/src/app/LocalAlerts/gate.ts",
+  "old": "    if (!pressed) refusedAtLoad = false;",
+  "new": "    refusedAtLoad = false;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/gate.test.ts LocalAlerts.test.tsx"
+ },
+ {
+  "name": "a slow start is taken for a refusal for good",
+  "file": "ui/src/app/LocalAlerts/gate.ts",
+  "old": "    if (!pressed) refusedAtLoad = false;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/gate.test.ts"
+ },
+ {
+  "name": "the refusal at load is not remembered",
+  "file": "ui/src/app/LocalAlerts/gate.ts",
+  "old": "    if (reason === 'policy') refusedAtLoad = true;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/gate.test.ts"
+ },
+ {
+  "name": "the runtime is not told of an acknowledgement",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "        runtime.acknowledged(id);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "a refused acknowledgement reads nothing again",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "if (error.code === 'conflict') runtime.readAgain();",
+  "new": "if (error.code === 'forbidden') runtime.readAgain();",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "the answer closes whatever dialog is open",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "if (useAckTarget.getState().alert?.id === id) close();",
+  "new": "close();",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "the lists are not read again after an acknowledgement",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx",
+  "edits": [
+   [
+    "ui/src/app/LocalAlerts/AckDialog.tsx",
+    "        void invalidateMethods(queryClient, ['alerts.']);\n",
+    "        void queryClient;\n"
+   ],
+   [
+    "ui/src/app/LocalAlerts/AckDialog.tsx",
+    "import { invalidateMethods, useRpc,",
+    "import { useRpc,"
+   ]
+  ]
+ },
+ {
+  "name": "an acknowledged alert is set ringing again by an older change",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "    answered.add(alertId);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "an acknowledged alert is forgotten, but its siren goes on",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "    inBell.delete(alertId);\n    hush(alertId);",
+  "new": "    inBell.delete(alertId);",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "readAgain reads nothing",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "    readAgain: () => void rebuild(),",
+  "new": "    readAgain: () => void evaluate(),",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "status item: a click on not connected",
+  "file": "ui/src/app/LocalAlerts/statusItem.ts",
+  "old": "connected && state === 'waiting_for_click'",
+  "new": "state === 'waiting_for_click'",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/LocalAlerts.test.tsx"
+ },
+ {
+  "name": "a screen that waited for a click says a repeat as news",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "items.push(slotItem(alert, channel, slot, !heard[id]?.rang, true));",
+  "new": "items.push(slotItem(alert, channel, slot, true, true));",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "a sound held back leaves its current slot to ring again",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "const slot = item.heldBack ? Math.max(item.slot, slotAt(alert, channel.screen, now) ?? 0) : item.slot;",
+  "new": "const slot = item.slot;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "a rebuild keeps an answered alert sounding",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "    for (const id of alerts.keys()) if (!next.has(id)) hush(id);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ }
+]
