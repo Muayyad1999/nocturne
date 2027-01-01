@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openApp, settle, watchConsole } from './support/app';
 import { startBackend, type Backend } from './support/backend';
 
@@ -21,8 +21,23 @@ const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
 /** As long as an inventory takes, and with no place to break it. */
 const LONG_NAME = 'BLDG_07_FLOOR_03_CLOSET_B_ACCESS_SWITCH_'.repeat(5);
 
+/**
+ * Sound waits for a click, as in most people's browsers, so the strip also has
+ * the button that turns it on. A headless browser lets it play at once.
+ */
+async function soundWaitsForAClick(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    window.AudioContext = class extends AudioContext {
+      constructor(options?: AudioContextOptions) {
+        super(options);
+        void this.suspend();
+      }
+    };
+  });
+}
+
 // Serial: one engine, set up once.
-test.describe.configure({ mode: 'serial', timeout: 120_000 });
+test.describe.configure({ mode: 'serial', timeout: 60_000 });
 
 let backend: Backend;
 let uiDir: string;
@@ -92,9 +107,12 @@ for (const width of [360, 390, 640, 1366]) {
   test(`at ${width} pixels the strip and its list say what is wrong, and their buttons are beside each other`, async ({ page }) => {
     const console = watchConsole(page);
     await page.setViewportSize({ width, height: 768 });
+    await soundWaitsForAClick(page);
     await openApp(page, '/monitoring/alerts', { backend, navCollapsed: width < 700 });
     const strip = page.getByRole('region', { name: 'Alerts that need attention' });
     await expect(strip.getByRole('button', { name: '1 more needs attention' })).toBeVisible();
+    const turnOn = strip.locator('button', { hasText: 'Turn on sound here' });
+    await expect(turnOn).toBeVisible();
     await settle(page);
 
     const withinWindow = (boxes: Box[]) => boxes.filter((box) => box.left < 0 || box.right > width).map((box) => box.name);
@@ -102,6 +120,14 @@ for (const width of [360, 390, 640, 1366]) {
     expect(onStrip.map((box) => box.name)).toEqual(expect.arrayContaining(['Acknowledge…', 'Silence here', 'Open', 'Mute here']));
     expect(overlapping(onStrip)).toEqual([]);
     expect(withinWindow(onStrip)).toEqual([]);
+    // The press that turns sound on takes this button away while it is still down: no other may move from under it.
+    await turnOn.evaluate((button) => (button.style.display = 'none'));
+    const moved = (await buttonsOf(strip)).filter((box) => {
+      const before = onStrip.find((one) => one.name === box.name);
+      return box.right > box.left && (Math.abs(before!.left - box.left) > 1 || Math.abs(before!.top - box.top) > 1);
+    });
+    expect(moved.map((box) => box.name)).toEqual([]);
+    await turnOn.evaluate((button) => (button.style.display = ''));
     const title = strip.getByText('Device down — CORE-SW1', { exact: true });
     expect((await title.boundingBox())?.width).toBeGreaterThan(150);
     const severity = await strip.getByText('Critical', { exact: true }).boundingBox();
@@ -134,6 +160,11 @@ for (const width of [360, 390, 640, 1366]) {
       expect(box.x).toBeGreaterThanOrEqual(frame.x);
       expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width);
     }
+    // Words can also run out of a box that stays within its frame.
+    const runOut = await dialog.evaluate((frame) =>
+      [...frame.querySelectorAll<HTMLElement>('p, p *')].filter((box) => box.scrollWidth > box.clientWidth + 1 && box.clientWidth > 1).map((box) => box.textContent),
+    );
+    expect(runOut).toEqual([]);
     expect(console.messages).toEqual([]);
   });
 }
@@ -143,9 +174,10 @@ test('on a phone the page is no wider than the glass, so the strip stays on it, 
   const context = await browser.newContext({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
   const console = watchConsole(page);
+  await soundWaitsForAClick(page);
   await openApp(page, '/monitoring/alerts', { backend, navCollapsed: true });
   const strip = page.getByRole('region', { name: 'Alerts that need attention' });
-  await expect(strip).toBeVisible();
+  await expect(strip.getByRole('button', { name: 'Turn on sound here' })).toBeVisible();
   await settle(page);
   expect(await page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([390, 800]);
   // A press in the half second after the strip has come does nothing, by design.
