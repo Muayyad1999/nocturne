@@ -1,0 +1,93 @@
+[
+ {
+  "name": "a first reading cut off by the end of the program counts as done",
+  "file": "crates/nocturne-lab/src/ready.rs",
+  "old": "if !stopped && !in_vain {",
+  "new": "if (!stopped || stopped) && !in_vain {",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "a first reading that read nothing counts as done",
+  "file": "crates/nocturne-lab/src/ready.rs",
+  "old": "let in_vain = matches!(&outcome, Ok((_, 0)));",
+  "new": "let in_vain = matches!(&outcome, Ok((_, usize::MAX)));",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "a lost route is excused although its router is there and has it",
+  "file": "crates/nocturne-lab/src/compare.rs",
+  "old": "(!known.contains(&network(&route.prefix)?)).then(|| {",
+  "new": "(known.len() < usize::MAX).then(|| {",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "a device without an interface counts as read",
+  "file": "crates/nocturne-lab/src/twin.rs",
+  "old": "kind != Kind::Interfaces || !stored.rows.is_empty()",
+  "new": "kind != Kind::Interfaces || stored.rows.len() < usize::MAX",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "the preview forgets the devices that only lack a backup",
+  "file": "crates/nocturne-lab/src/twin.rs",
+  "old": "!unread(app, &device.id)?.is_empty() || latest_config(app, &device.id).is_none()",
+  "new": "!unread(app, &device.id)?.is_empty()",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "another dialect is promised as a working copy",
+  "file": "crates/nocturne-lab/src/twin.rs",
+  "old": "Syntax::Ios => Prospect::Partly",
+  "new": "Syntax::Ios => Prospect::Working",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "a suspended VLAN is active on the copy",
+  "file": "crates/nocturne-lab/src/vlans.rs",
+  "old": "text.push_str(\" state suspend\\n\");",
+  "new": "text.push_str(\"\");",
+  "test": "cargo test -p nocturne-lab --lib"
+ },
+ {
+  "name": "a duplicate of a copy has no login",
+  "file": "crates/nocturne-lab/src/api.rs",
+  "old": ".filter_map(|device| Some((device.lab?.node, device.credential_id?)))",
+  "new": ".filter_map(|device| Some((device.lab?.node, device.jump_device_id?)))",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "a lab's credential keeps the old name",
+  "file": "crates/nocturne-lab/src/login.rs",
+  "old": "if record.name() == before {",
+  "new": "if record.name() == before || !before.is_empty() {",
+  "test": "cargo test -p nocturne-lab --test design"
+ },
+ {
+  "name": "an erased configuration is still shown",
+  "file": "crates/nocturne-netsim/src/sim/node.rs",
+  "old": "        self.startup = text;\n        self.startup_shown = None;\n",
+  "new": "        self.startup = text;\n",
+  "test": "cargo test -p nocturne-netsim"
+ },
+ {
+  "name": "a failed question counts as a host nobody saw",
+  "file": "ui/src/pages/lab/suggestions.ts",
+  "old": "if (!isRpcError(error) || error.code !== 'not_found') throw error;",
+  "new": "if (!isRpcError(error)) throw error;",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "a table nobody read counts as the same",
+  "file": "ui/src/pages/lab/twin.ts",
+  "old": "table.known && table.different === 0",
+  "new": "table.different === 0",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "a lab of empty copies is called a twin",
+  "file": "ui/src/pages/lab/twin.ts",
+  "old": "return empty * 2 > copies;",
+  "new": "return empty > copies;",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ }
+]
