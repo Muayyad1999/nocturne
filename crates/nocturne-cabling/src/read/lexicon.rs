@@ -873,6 +873,120 @@ fn without_ordinal(word: &str) -> &str {
     word
 }
 
+/// What a name is compared by where no word in it says what it is: `2nd` is
+/// `2`, and `B-12` is `b-12`.
+pub fn core(text: &str) -> String {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| without_ordinal(&fold(word).key).to_owned())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// Short forms that are written out in the name of a new place.
+const SHORT: &str = "bldg bld blg build geb blk flr fl lvl rm zi bat edif cab";
+
+/// A name with its short word written out: `Bldg. B` is `Building B`, `Geb12`
+/// `Gebäude 12`. `None` where there is nothing to write out.
+pub fn spelled(text: &str) -> Option<String> {
+    let is_short = |word: &str| {
+        let key = fold(word.trim_end_matches('.')).key;
+        SHORT.split(' ').any(|short| short == key)
+    };
+    let full = |word: &str| {
+        let folded = fold(word.trim_end_matches('.'));
+        folded
+            .keys()
+            .find_map(|key| words().places.get(key).copied())
+            .map(|(_, word)| word)
+    };
+    let text = text.trim();
+    if fold(text).key == "ground" {
+        return Some("Ground floor".into());
+    }
+    if let Some((word, digits)) = text
+        .find(|ch: char| ch.is_ascii_digit())
+        .filter(|at| *at > 0 && text[*at..].bytes().all(|byte| byte.is_ascii_digit()))
+        .map(|at| text.split_at(at))
+        && word.chars().all(|ch| ch.is_alphabetic() || ch == '.')
+        && is_short(word)
+    {
+        return full(word).map(|full| format!("{full} {digits}"));
+    }
+    let mut changed = false;
+    let written: Vec<String> = text
+        .split_whitespace()
+        .map(|word| {
+            match is_short(word).then(|| full(word)).flatten() {
+                Some(full) if !changed => {
+                    changed = true;
+                    full.to_owned()
+                }
+                _ => word.to_owned(),
+            }
+        })
+        .collect();
+    changed.then(|| written.join(" "))
+}
+
+/// `Building B Floor 2`, `Bldg B, 2nd floor, room 204`: several places in one
+/// text with no sign between them, or only commas. From the top down.
+pub fn levels(text: &str) -> Option<Vec<String>> {
+    let parts: Vec<&str> = text
+        .split([',', ';', '\n'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() > 1 {
+        let all: Option<Vec<Vec<String>>> = parts
+            .iter()
+            .map(|part| {
+                levels(part).or_else(|| place_name(part).map(|_| vec![(*part).to_owned()]))
+            })
+            .collect();
+        return all.map(|all| all.concat());
+    }
+    let tokens: Vec<&str> = text
+        .split_whitespace()
+        .filter(|word| !matches!(*word, "-" | "–" | "/"))
+        .collect();
+    let kind = |word: &str| {
+        let folded = fold(word.trim_end_matches('.'));
+        folded
+            .keys()
+            .find_map(|key| words().places.get(key).copied())
+            .map(|(kind, _)| kind)
+    };
+    let named: Vec<(usize, PlaceKind)> = tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(at, word)| Some((at, kind(word)?)))
+        .collect();
+    // From a building down to a room, and not the "Server room" of "Room".
+    let falls = named.windows(2).all(|two| two[0].1 < two[1].1);
+    if named.len() < 2 || !falls {
+        return None;
+    }
+    let is_which = |word: &str| {
+        word.chars().count() <= 4
+            && (word.chars().count() == 1 || word.chars().any(|ch| ch.is_numeric()))
+    };
+    let mut levels = Vec::new();
+    let mut at = 0;
+    for (word, _) in named {
+        if word == at && tokens.get(at + 1).is_some_and(|next| is_which(next)) {
+            levels.push(format!("{} {}", tokens[at], tokens[at + 1]));
+            at += 2;
+        } else if word == at + 1 && is_which(tokens[at]) {
+            levels.push(format!("{} {}", tokens[at], tokens[at + 1]));
+            at += 2;
+        } else {
+            return None;
+        }
+    }
+    (at == tokens.len()).then_some(levels)
+}
+
 /// The word a new place gets in front of a bare `B`, where the heading or the
 /// kind says what it is.
 pub fn word_for(kind: PlaceKind, heading: Option<&str>) -> Option<&'static str> {
@@ -1163,5 +1277,39 @@ mod tests {
         assert_eq!(kind_by_name("AP 3"), Some(G::AccessPoint));
         assert_eq!(kind_by_name("SWEDEN-1"), None);
         assert_eq!(kind_by_name("ATTIC-B"), None);
+    }
+
+    #[test]
+    fn a_short_word_is_written_out_in_a_new_name() {
+        for (text, name) in [
+            ("Bldg B", Some("Building B")),
+            ("bldg. 12", Some("Building 12")),
+            ("Geb12", Some("Gebäude 12")),
+            ("Fl. 2", Some("Floor 2")),
+            ("Ground", Some("Ground floor")),
+            ("Building B", None),
+            ("Library", None),
+        ] {
+            assert_eq!(spelled(text).as_deref(), name, "{text}");
+        }
+    }
+
+    #[test]
+    fn several_places_in_one_text_are_taken_apart() {
+        for (text, parts) in [
+            ("Building B Floor 2", Some("Building B|Floor 2")),
+            ("Bldg B, 2nd floor, room 204", Some("Bldg B|2nd floor|room 204")),
+            ("Building B - Floor 2 - Room 204", Some("Building B|Floor 2|Room 204")),
+            ("Building B 2nd floor", Some("Building B|2nd floor")),
+            ("Building B", None),
+            ("Server room", None),
+            ("Library, Smith", None),
+        ] {
+            assert_eq!(
+                levels(text).map(|parts| parts.join("|")).as_deref(),
+                parts,
+                "{text}"
+            );
+        }
     }
 }

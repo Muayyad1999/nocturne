@@ -342,6 +342,10 @@ pub struct ReadRow {
     pub quote: Option<String>,
     #[serde(skip)]
     pub held: Vec<Held>,
+    /// The rows that make what this one names. Without them it cannot be
+    /// written.
+    #[serde(skip)]
+    pub rows: Vec<u32>,
 }
 
 /// Two sockets that are connected, and what is in the way.
@@ -451,11 +455,16 @@ pub struct Reading {
     pub rows: Vec<ReadRow>,
     #[serde(skip)]
     pub shared: BTreeMap<String, Shared>,
+    /// Every new place the list names, by its `tmp`, whether or not a row
+    /// that needs it is written.
+    #[serde(skip)]
+    pub places: Vec<(String, NewPlace)>,
 }
 
 impl Reading {
     /// Count the rows again: the door had a say in them.
     pub fn count(&mut self) {
+        self.will_make = super::tally::will_make(self);
         self.counts = RowStatus::ALL.iter().map(|status| (*status, 0)).collect();
         for row in &self.rows {
             *self.counts.entry(row.status).or_default() += 1;

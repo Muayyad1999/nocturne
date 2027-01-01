@@ -1,28 +1,35 @@
 //! Text that becomes operations: a pasted list, one line, a table.
 //!
-//! Pure: a text and a small view of the records in ([`crate::ident::Names`]),
-//! rows and operations ([`crate::op`]) out. The piece `read` of delivery D1
-//! fills this folder (`docs/dev/spec-physical.md`, "Text that becomes
-//! operations").
+//! Pure: a text and a small view of the records in ([`Records`]), rows and
+//! operations ([`crate::op`]) out. The specification is "Text that becomes
+//! operations" in `docs/dev/spec-physical.md`.
+//!
+//! A text becomes a [`grid`], of which `layout` says which row is what and
+//! `columns` what is in each column; then every row becomes its operations,
+//! and what nothing says becomes one question for all rows alike.
 
 mod around;
 mod asks;
 pub mod bytes;
 pub mod cell;
 mod columns;
+mod ends;
 pub mod grid;
 mod layout;
 mod lexicon;
 mod line;
+mod others;
 mod outline;
+mod places;
 mod profile;
+mod reader;
 mod role;
+mod tally;
+mod things;
 mod types;
+mod whole;
 
 pub use around::{Around, Device, Records};
 pub use role::{About, Plain, Role, SECRET_NAME};
-pub use types::{
-    Answer, Because, Choices, Corrected, Field, FieldKind, Free, FromElsewhere, Held, Holder, Keep,
-    Named, NewPlace, NewSecrets, NewThings, Pair, Question, ReadCell, ReadColumn, ReadRow, Reading,
-    RowStatus, Shared, Take, WillMake,
-};
+pub use types::*;
+pub use whole::{Signature, read, signature};

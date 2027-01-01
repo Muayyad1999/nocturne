@@ -1,0 +1,420 @@
+//! A text from its first byte to its rows.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use crate::ident::Names;
+use crate::op::Op;
+use crate::rules::{Code, Problem, looks_like_a_secret};
+
+use super::around::{Around, Near};
+use super::columns::Columns;
+use super::grid::{Grid, Line, MAX_COLUMNS, Separator, without_bullet};
+use super::layout::{Layout, Section, Skip, is_a_place};
+use super::outline::{self, entries};
+use super::reader::{Item, Reader, Work, names_in, plain_row, shown};
+use super::role::{About, Plain};
+use super::types::{Choices, Named, ReadCell, ReadRow, Reading, RowStatus, Shared, count};
+
+/// Read a text with what somebody has said about it by now. It is read from
+/// the beginning every time: the same text and the same choices give the same
+/// reading, as long as the records stay the same.
+///
+/// The error is a sentence for the person who sent it.
+pub fn read(text: &str, choices: &Choices, around: &Around<'_>) -> Result<Reading, String> {
+    let near = Near::of(around.records);
+    if let Some(within) = &choices.within
+        && near.canonical(within).is_none()
+    {
+        return Err("There is no such place any more. Choose another one.".into());
+    }
+    let by_lines = matches!(
+        choices.about,
+        Some(About::Connect | About::Units | About::Rack)
+    );
+    let mut grid = if choices.about == Some(About::Units) {
+        by_commas(text)?
+    } else {
+        Grid::of(text, if by_lines { Some(Separator::Line) } else { choices.separator })?
+    };
+    if grid.lines.is_empty() {
+        return Err("There is nothing in this text.".into());
+    }
+    let corrected = correct(&mut grid, choices);
+    let mut layout = if by_lines {
+        Layout {
+            rows: (0..grid.lines.len()).map(|at| (at, None)).collect(),
+            ..Layout::default()
+        }
+    } else {
+        Layout::of(&grid, &near, choices.header)
+    };
+    if matches!(choices.about, None | Some(About::Things)) {
+        sections_in_lines(&grid, &mut layout, &near, choices.about.is_some());
+    }
+    let columns = Columns::of(&grid, &layout, around, choices);
+    if columns.about == About::Connect && !by_lines {
+        let choices = Choices {
+            about: Some(About::Connect),
+            ..choices.clone()
+        };
+        return read(text, &choices, around);
+    }
+
+    let mut reader = Reader::new(around, &near, choices, &grid, &layout, &columns, corrected);
+    let mut works: BTreeMap<usize, Work> = BTreeMap::new();
+    let mut rows: BTreeMap<usize, ReadRow> = BTreeMap::new();
+    let mut ready = Vec::new();
+    let is_outline = columns.about == About::Places
+        && outline::is_single(&grid, &layout)
+        && (layout.header.is_none()
+            || layout.rows.iter().any(|(at, _)| grid.lines[*at].indent > 0));
+    let outline = if is_outline {
+        outlined(&grid, &layout)
+    } else {
+        Vec::new()
+    };
+    let mut above = Vec::new();
+    for (i, (line, section)) in layout.rows.iter().enumerate() {
+        let (line, n) = (*line, grid.lines[*line].n);
+        let is_left = choices.leave.contains(&n);
+        let mut work = if by_lines {
+            whole_line(&grid.lines[line], is_left)
+        } else {
+            reader.fill(line, *section, is_left)
+        };
+        if is_left {
+            rows.insert(
+                line,
+                plain_row(n, RowStatus::Left, "You left it out", work.cells),
+            );
+            continue;
+        }
+        if work.problems.is_empty() {
+            match columns.about {
+                About::Things => {
+                    ready.push((line, reader.who_of(work, line)));
+                    continue;
+                }
+                About::Places if is_outline => {
+                    reader.outline_row(&mut work, &outline[i], &mut above);
+                }
+                About::Places => reader.place_row(&mut work),
+                About::Ports => reader.port_row(&mut work),
+                About::Cables => reader.cable_row(&mut work),
+                About::Jacks => reader.jack_row(&mut work),
+                About::Racks => reader.rack_row(&mut work),
+                About::Contacts => reader.contact_row(&mut work),
+                About::Connect => reader.connect_line(&mut work),
+                About::Units => reader.unit_line(&mut work),
+                About::Rack => reader.rack_line(&mut work),
+            }
+        }
+        works.insert(line, work);
+    }
+    // Every row's things are known before the first is written, so that a row
+    // can hang on what stands further down.
+    for (line, ready) in ready {
+        works.insert(line, reader.things(ready));
+    }
+
+    let makes: HashMap<String, u32> = reader
+        .made
+        .things
+        .iter()
+        .filter(|(_, one)| one.n > 0)
+        .map(|(tmp, one)| (tmp.clone(), one.n))
+        .collect();
+    for (line, mut work) in works {
+        // Whoever is left with a secret and nothing it belongs to.
+        for (_, cell, _) in std::mem::take(&mut work.secrets) {
+            work.wrong(cell, "It is kept out: nothing says what it opens.");
+        }
+        let mut row = reader.done(work);
+        row.rows = needs_rows(row.ops.iter().chain(&row.after), &makes, row.n);
+        rows.insert(line, row);
+    }
+    for (line, skip) in &layout.skipped {
+        rows.insert(*line, reader.skipped(*line, *skip));
+    }
+    let mut rows: Vec<ReadRow> = rows.into_values().collect();
+    hang_together(&mut rows, &makes);
+
+    let mut shared: BTreeMap<String, Shared> = std::mem::take(&mut reader.shared);
+    shared.extend(
+        reader
+            .book
+            .makers()
+            .into_iter()
+            .map(|maker| (maker.tmp.clone(), maker)),
+    );
+    let places = reader.book.shown();
+    let questions = reader.asks.done();
+    let mut reading = Reading {
+        about: columns.about,
+        separator: grid.separator,
+        lines: count(grid.lines.len()),
+        header: layout.header.as_ref().map(|header| header.n),
+        titles: layout
+            .titles
+            .iter()
+            .filter(|title| looks_like_a_secret(title).is_none())
+            .map(|title| shown(title))
+            .collect(),
+        within: choices.within.as_ref().map(|of| Named {
+            of: of.clone(),
+            name: near.name(of),
+        }),
+        columns: if by_lines {
+            Vec::new()
+        } else {
+            columns.shown(&grid, &layout)
+        },
+        questions,
+        counts: BTreeMap::new(),
+        differing: 0,
+        will_make: Default::default(),
+        rows,
+        shared,
+        places,
+    };
+    reading.count();
+    Ok(reading)
+}
+
+/// What a column was taken as, for the next list with the same headings. Only
+/// what a person said, never what was guessed.
+pub fn signature(text: &str, choices: &Choices, around: &Around<'_>) -> Option<Signature> {
+    let grid = Grid::of(text, choices.separator).ok()?;
+    let near = Near::of(around.records);
+    let layout = Layout::of(&grid, &near, choices.header);
+    let header = layout.header.as_ref()?;
+    let key = |cell: &str| crate::ident::fold(&super::cell::one_line(cell)).key;
+    Some(Signature {
+        whole: header
+            .whole
+            .iter()
+            .map(|cell| key(cell))
+            .collect::<Vec<_>>()
+            .join("|"),
+        headings: header.whole.iter().map(|cell| key(cell)).collect(),
+    })
+}
+
+/// The headings of a table as they are remembered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signature {
+    pub whole: String,
+    pub headings: Vec<String>,
+}
+
+/// `SW-B1 42, SW-B2 41, Panel A 40`: a row for each, whatever parts them.
+fn by_commas(text: &str) -> Result<Grid, String> {
+    let mut grid = Grid::of(text, Some(Separator::Line))?;
+    let mut lines = Vec::new();
+    for line in &grid.lines {
+        for part in line.cells.iter().flat_map(|cell| cell.split([',', ';', '\t'])) {
+            let part = part.trim();
+            if !part.is_empty() {
+                lines.push(Line {
+                    n: count(lines.len() + 1),
+                    indent: 0,
+                    cells: vec![part.to_owned()],
+                });
+            }
+        }
+    }
+    grid.lines = lines;
+    grid.columns = 1;
+    Ok(grid)
+}
+
+/// Put in what a person corrected, as if it had stood there.
+fn correct(grid: &mut Grid, choices: &Choices) -> HashSet<(u32, usize)> {
+    let at: HashMap<u32, usize> = grid
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| (line.n, at))
+        .collect();
+    let mut corrected = HashSet::new();
+    for cell in &choices.cells {
+        let column = cell.column as usize;
+        let Some(line) = at.get(&cell.n).map(|at| &mut grid.lines[*at]) else {
+            continue;
+        };
+        if column >= MAX_COLUMNS {
+            continue;
+        }
+        if line.cells.len() <= column {
+            line.cells.resize(column + 1, String::new());
+        }
+        cell.text.trim().clone_into(&mut line.cells[column]);
+        grid.columns = grid.columns.max(column + 1);
+        corrected.insert((cell.n, column));
+    }
+    corrected
+}
+
+/// `Building B:` and under it the switches that are in it, a line each.
+fn sections_in_lines(grid: &Grid, layout: &mut Layout, near: &Near<'_>, is_said: bool) {
+    if !outline::is_single(grid, layout) || !is_said && outline::is_one(grid, layout, near) {
+        return;
+    }
+    let entries = outlined(grid, layout);
+    let is_place: Vec<bool> = entries
+        .iter()
+        .map(|entry| is_a_place(near, &entry.text))
+        .collect();
+    if !is_place.contains(&true) || !is_place.contains(&false) {
+        return;
+    }
+    let mut open: Vec<(u32, String)> = Vec::new();
+    let mut rows = Vec::new();
+    let mut section = None;
+    for (((line, _), entry), is_place) in layout.rows.iter().zip(&entries).zip(is_place) {
+        let before = open.len();
+        open.retain(|(depth, _)| {
+            if is_place {
+                *depth < entry.depth
+            } else {
+                *depth <= entry.depth
+            }
+        });
+        if is_place {
+            open.push((entry.depth, entry.text.clone()));
+            layout.skipped.push((*line, Skip::Section));
+        }
+        if is_place || open.len() != before {
+            let path: Vec<&str> = open.iter().map(|(_, text)| text.as_str()).collect();
+            section = (!path.is_empty()).then(|| {
+                layout.sections.push(Section {
+                    n: grid.lines[*line].n,
+                    text: path.join(" / "),
+                });
+                layout.sections.len() - 1
+            });
+        }
+        if !is_place {
+            rows.push((*line, section));
+        }
+    }
+    layout.rows = rows;
+}
+
+fn outlined(grid: &Grid, layout: &Layout) -> Vec<outline::Entry> {
+    let mut entries = entries(layout.rows.iter().map(|(at, _)| &grid.lines[*at]));
+    // In a table with one text a row, its column says how deep it is.
+    if grid.columns > 1 {
+        for ((at, _), entry) in layout.rows.iter().zip(&mut entries) {
+            let column = grid.lines[*at].filled().next().map_or(0, |(at, _)| at);
+            entry.depth = count(column);
+        }
+    }
+    entries
+}
+
+/// A line that is read as one, without columns.
+fn whole_line(line: &Line, is_left: bool) -> Work {
+    let text = line.cells.join(" ");
+    let text = without_bullet(text.trim()).trim();
+    let mut work = Work {
+        n: if is_left { 0 } else { line.n },
+        cells: vec![ReadCell {
+            text: Some(shown(text)),
+            ..ReadCell::default()
+        }],
+        ..Work::default()
+    };
+    if let Some(what) = looks_like_a_secret(text) {
+        work.cells[0].text = None;
+        work.cells[0].held = true;
+        work.stop(
+            Code::WrongValue,
+            format!("It reads like {what}. Write that into the vault, and not into this line."),
+        );
+        return work;
+    }
+    work.items.push(Item {
+        cell: 0,
+        column: 0,
+        role: Plain::Name.into(),
+        text: text.to_owned(),
+    });
+    work
+}
+
+fn needs_rows<'o>(
+    ops: impl Iterator<Item = &'o Op>,
+    makes: &HashMap<String, u32>,
+    own: u32,
+) -> Vec<u32> {
+    let mut rows: Vec<u32> = ops
+        .flat_map(names_in)
+        .filter_map(|tmp| makes.get(&tmp).copied())
+        .filter(|n| *n != own)
+        .collect();
+    rows.sort_unstable();
+    rows.dedup();
+    rows
+}
+
+/// A row that names what another one makes waits with it, and is stopped
+/// where that one is.
+fn hang_together(rows: &mut [ReadRow], makes: &HashMap<String, u32>) {
+    loop {
+        let status: HashMap<u32, RowStatus> = rows.iter().map(|row| (row.n, row.status)).collect();
+        let mut is_settled = true;
+        for row in rows.iter_mut().filter(|row| row.status.writes()) {
+            let missing: Vec<u32> = row
+                .rows
+                .iter()
+                .copied()
+                .filter(|n| status.get(n).is_none_or(|status| !status.writes()))
+                .collect();
+            let Some(first) = missing.first().copied() else {
+                continue;
+            };
+            is_settled = false;
+            if let Some(waits) = missing
+                .iter()
+                .find(|n| status.get(n) == Some(&RowStatus::Ask))
+            {
+                row.status = RowStatus::Ask;
+                row.say = format!("Waits for row {waits}");
+                row.writes_nothing();
+                continue;
+            }
+            let is_missing = |op: &Op| {
+                needs_rows(std::iter::once(op), makes, row.n)
+                    .iter()
+                    .any(|n| missing.contains(n))
+            };
+            let stays = !row.ops.is_empty() && !row.ops.iter().any(is_missing);
+            let why = format!("Row {first} is not written, and this one needs it.");
+            if stays {
+                // The thing is written; only what hangs on the other is not.
+                row.after.retain(|op| !is_missing(op));
+                row.rows = needs_rows(row.ops.iter().chain(&row.after), makes, row.n);
+                row.say = format!("{}, without its cable: row {first} is not written", row.say);
+            } else {
+                row.status = RowStatus::Stopped;
+                row.say.clone_from(&why);
+                row.problems.push(Problem::new(Code::NotFound, why));
+                row.writes_nothing();
+            }
+        }
+        if is_settled {
+            break;
+        }
+    }
+}
+
+impl ReadRow {
+    pub(super) fn writes_nothing(&mut self) {
+        self.ops.clear();
+        self.after.clear();
+        self.needs.clear();
+        self.held.clear();
+        self.rows.clear();
+    }
+}
