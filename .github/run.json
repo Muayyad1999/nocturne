@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo test -p nocturne-cameras -p nocturne-topology --no-fail-fast", "cargo test -p nocturne-suite --no-fail-fast", "cargo clippy -p nocturne-cameras -p nocturne-topology -p nocturne-suite --all-targets -- -D warnings"], "tests": [], "keep": []}
