@@ -32,7 +32,10 @@ const SHOWN = 12;
 export function Now({ placed, places }: PlaceTabProps) {
   const [params, setParams] = useSearchParams();
   const page = useRpc<PlacePage>('places.get', { ref: placed.row.ref }, { invalidateOn: ['places.changed'], refetchInterval: HEALTH_MS });
-  const things = useAllRows<ThingRow>('places.contents', [{ ref: placed.row.ref, deep: true }], { health: true });
+  const things = useAllRows<ThingRow>('places.contents', [{ ref: placed.row.ref, deep: true }], {
+    also: 'devices.changed',
+    health: true,
+  });
   const history = useRpc<HistoryPage>(
     'places.history',
     { ref: placed.row.ref, limit: 5 },

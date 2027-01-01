@@ -40,7 +40,7 @@ function isLab(row: ThingRow, device: DeviceRow | undefined, places: Places): bo
 }
 
 export function useThings(places: Places) {
-  const all = useAllRows<ThingRow>('places.contents', [{}]);
+  const all = useAllRows<ThingRow>('places.contents', [{}], { also: 'devices.changed' });
   // Of these somebody said that they have no place. That is an answer too, and
   // the list of all does not have it.
   const none = useAllRows<ThingRow>('places.contents', [{ tray: 'nowhere' }]);

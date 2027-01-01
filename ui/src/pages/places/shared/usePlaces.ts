@@ -1,10 +1,10 @@
 /** What every page of Places reads: the tree, and what one keeps for oneself. */
 
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { rpc } from '@/api/client';
 import type { RpcError } from '@/api/errors';
-import { rpcQueryKey, useEvent, useRpc } from '@/api/hooks';
+import { INVALIDATION_WINDOW_MS, rpcQueryKey, useEvent, useRpc } from '@/api/hooks';
 import type { Ref } from '@/api/types/places/door';
 import type { Mine, MineSet, PlaceList, Rows } from '@/api/types/places/tree';
 import { toast } from '@/design/Toast';
@@ -99,7 +99,17 @@ export function useAllRows<T>(
 ): UseQueryResult<T[], RpcError> {
   const queryClient = useQueryClient();
   const queryKey = [method, { all: asked }];
-  const again = () => void queryClient.invalidateQueries({ queryKey, exact: true });
+  // A search of the network adds two hundred devices in a few seconds, each
+  // with an event: the list is read once for what comes together.
+  const waits = useRef(false);
+  const again = () => {
+    if (waits.current) return;
+    waits.current = true;
+    setTimeout(() => {
+      waits.current = false;
+      void queryClient.invalidateQueries({ queryKey, exact: true });
+    }, INVALIDATION_WINDOW_MS);
+  };
   useEvent('places.changed', again);
   useEvent(also ?? 'places.changed', () => also && again());
   return useQuery<T[], RpcError>({
