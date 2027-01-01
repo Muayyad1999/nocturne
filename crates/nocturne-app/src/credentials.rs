@@ -278,7 +278,12 @@ fn apply(
         ));
     }
 
-    credential.updated_at = now_ms();
+    credential.updated_at = match saved {
+        // One moment, not two looks at the clock: whoever wants to know
+        // whether anybody has touched a login since compares the two.
+        Saved::Created => credential.created_at,
+        Saved::Updated => now_ms(),
+    };
     app.store().put(CREDENTIALS, &credential.id, &credential)?;
     app.audit(
         "credential.save",
@@ -578,6 +583,25 @@ mod tests {
                 .as_str(),
             "second"
         );
+    }
+
+    #[test]
+    fn a_login_nobody_has_touched_since_does_not_look_changed() {
+        let app = app();
+        // Writing a password away takes long enough for the clock to move on.
+        for n in 0..40 {
+            let made = create(
+                &app,
+                CredentialInput {
+                    name: Some(format!("Login {n}")),
+                    password: Some("first".into()),
+                    enable_secret: Some("second".into()),
+                    ..CredentialInput::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(made.created_at, made.updated_at);
+        }
     }
 
     #[tokio::test]
