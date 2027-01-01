@@ -158,6 +158,109 @@ const ROWS: &[Row] = &[
         converges: false,
         ..ROW
     },
+    Row {
+        before: &[("ip http server", "ip http server\nip name-server 10.0.0.2")],
+        typed: &["ip name-server 10.0.0.3"],
+        words: &[
+            Word {
+                takes: &["ip name-server"],
+                ..word(
+                    "",
+                    "ip name-server 10.0.0.3",
+                    &["ip name-server 10.0.0.2 10.0.0.3"],
+                )
+            },
+            Word {
+                takes: &["ip name-server"],
+                ..word(
+                    "",
+                    "no ip name-server 10.0.0.3",
+                    &["ip name-server 10.0.0.2"],
+                )
+            },
+        ],
+        has: &["ip name-server 10.0.0.2 10.0.0.3"],
+        ..ROW
+    },
+    // --- one line that becomes many
+    Row {
+        typed: &["snmp-server enable traps"],
+        words: &[word(
+            "",
+            "snmp-server enable traps",
+            &[
+                "snmp-server enable traps snmp authentication linkdown linkup coldstart warmstart",
+                "snmp-server enable traps config",
+                "snmp-server enable traps vlancreate",
+            ],
+        )],
+        said: WORDED,
+        converges: false,
+        ..ROW
+    },
+    Row {
+        typed: &["errdisable recovery cause all"],
+        words: &[word(
+            "",
+            "errdisable recovery cause all",
+            &[
+                "errdisable recovery cause udld",
+                "errdisable recovery cause bpduguard",
+            ],
+        )],
+        said: WORDED,
+        converges: false,
+        ..ROW
+    },
+    // --- a banner on lines of its own
+    Row {
+        typed: &["banner login ^C", "Keep out", "^C"],
+        has: &["banner login ^C", "Keep out", "^C"],
+        ..ROW
+    },
+    // --- what the remedies of the compliance rules send
+    Row {
+        before: &[(
+            "ip http server",
+            "ip http server\nusername helpdesk password cisco\nno service password-encryption",
+        )],
+        typed: &["service password-encryption"],
+        words: &[
+            Word {
+                takes: &["no service password-encryption", "username helpdesk"],
+                ..word(
+                    "",
+                    "service password-encryption",
+                    &[
+                        "service password-encryption",
+                        "username helpdesk password 7 02050D480809",
+                    ],
+                )
+            },
+            Word {
+                takes: &["username helpdesk"],
+                ..word(
+                    "",
+                    "username helpdesk password cisco",
+                    &["username helpdesk password cisco"],
+                )
+            },
+            Word {
+                takes: &["service password-encryption"],
+                ..word(
+                    "",
+                    "no service password-encryption",
+                    &["no service password-encryption"],
+                )
+            },
+        ],
+        said: WORDED,
+        ..ROW
+    },
+    Row {
+        typed: &["ip ssh version 2", "line vty 0 4", "transport input ssh"],
+        ..ROW
+    },
     // --- a setting there is one of, whether Nocturne's list has it or not
     Row {
         before: &[(
@@ -1024,11 +1127,17 @@ async fn lines_in_other_words_pass_and_one_line_that_is_wrong_does_not() {
             continue;
         }
         assert_eq!(target_state(&applied), "rolled_back", "{context}");
-        assert_eq!(
-            canonical(&bench.running()),
-            canonical(&before),
-            "it is put back: {context}"
-        );
+        let (now, was) = (canonical(&bench.running()), canonical(&before));
+        let gone: Vec<&String> = was.iter().filter(|line| !now.contains(line)).collect();
+        assert!(gone.is_empty(), "{gone:#?} is not put back: {context}");
+        // A line in a section it does not belong in was sent by nobody: it can
+        // be a colleague's, so it is named and left alone.
+        for line in now.iter().filter(|line| !was.contains(line)) {
+            assert!(
+                story(&applied).contains(&format!("sent by no line of this change: `{line}`")),
+                "`{line}` is left without a word: {context}"
+            );
+        }
         undone += 1;
     }
     assert!(

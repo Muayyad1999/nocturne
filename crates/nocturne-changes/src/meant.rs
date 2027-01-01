@@ -1449,13 +1449,17 @@ mod tests {
                 ),
             ),
         ] {
-            let printed = sent(&ConfigTree::parse(text, Syntax::Ios).roots);
+            let mut printed = sent(&ConfigTree::parse(text, Syntax::Ios).roots);
+            // The text of a banner goes on: that is no line anybody types.
+            printed.retain(|line| !line.contains('\n'));
             all += printed.iter().filter(|line| *line != "exit").count();
             for line in &printed {
                 let verdict = ios.policy().classify(line);
-                // A wrong image in `boot system` and the switch is gone.
+                // A wrong image in `boot system` and the switch is gone, and
+                // `hw-module` takes the power of a module away.
                 if verdict.class == nocturne_drivers::policy::CommandClass::Dangerous
                     && !line.starts_with("boot system ")
+                    && !line.starts_with("hw-module ")
                 {
                     refusals.push(format!("{from}: `{line}` ({})", verdict.reason));
                 }

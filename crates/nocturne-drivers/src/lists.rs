@@ -1,10 +1,11 @@
-//! Settings of a switch that hold a list of VLANs: `ip dhcp snooping vlan
-//! 10,20`, `spanning-tree vlan 1-99 priority 24576`.
+//! Settings at the top level that hold a list: VLANs (`ip dhcp snooping vlan
+//! 10,20`, `spanning-tree vlan 1-99 priority 24576`) and name servers.
 //!
-//! Typing one adds its VLANs to what is there, and the switch prints every VLAN
-//! of which it has the same to say in one line. So neither is `ip dhcp snooping
-//! vlan 30` a line of its own afterwards, nor does `no ip dhcp snooping vlan
-//! 10,20` after it leave only what was typed last.
+//! Typing one adds to what is there, and the switch prints every VLAN of which
+//! it has the same to say in one line. So neither is `ip dhcp snooping vlan 30`
+//! a line of its own afterwards, nor does `no ip dhcp snooping vlan 10,20` after
+//! it leave only what was typed last. Of name servers some releases print a
+//! line for each, and others one for all.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -90,9 +91,105 @@ fn take(nodes: &mut Vec<Node>, head: &str, kind: &str, vlans: &BTreeSet<u16>) {
     });
 }
 
+const NAME_SERVER: &str = "ip name-server ";
+
+/// A line of name servers: what stands in front of them, and each of them.
+fn servers(line: &str) -> Option<(&str, Vec<&str>)> {
+    let rest = line.strip_prefix(NAME_SERVER)?;
+    let mut words = rest.split_whitespace().peekable();
+    let mut head = NAME_SERVER.len();
+    if words.next_if_eq(&"vrf").is_some() {
+        head += "vrf ".len() + words.next()?.len() + 1;
+    }
+    let each: Vec<&str> = words.collect();
+    (!each.is_empty()).then(|| (&line[..head], each))
+}
+
+/// A line of several name servers as one for each, which says the same.
+pub fn each_server(line: &str) -> Option<Vec<String>> {
+    let (head, each) = servers(line)?;
+    Some(each.iter().map(|one| format!("{head}{one}")).collect())
+}
+
+fn set_servers(nodes: &mut Vec<Node>, line: &str) -> bool {
+    let Some((head, each)) = servers(line) else {
+        return false;
+    };
+    for server in each {
+        let mut lines: Vec<(usize, usize)> = Vec::new();
+        let mut there = false;
+        for (at, node) in nodes.iter().enumerate() {
+            if let Some((_, held)) = servers(&node.text).filter(|(other, _)| *other == head) {
+                there |= held.contains(&server);
+                lines.push((at, held.len()));
+            }
+        }
+        if there {
+            continue;
+        }
+        // In the way of this device, as far as it shows one.
+        match lines.iter().find(|(_, held)| *held > 1) {
+            Some((at, _)) => {
+                let text = &mut nodes[*at].text;
+                text.push(' ');
+                text.push_str(server);
+            }
+            None => nodes.push(Node {
+                text: format!("{head}{server}"),
+                children: Vec::new(),
+            }),
+        }
+    }
+    true
+}
+
+fn take_servers(nodes: &mut Vec<Node>, target: &str) -> bool {
+    let Some((head, gone)) = servers(target) else {
+        return false;
+    };
+    nodes.retain_mut(|node| {
+        let Some((_, held)) = servers(&node.text).filter(|(other, _)| *other == head) else {
+            return true;
+        };
+        let left: Vec<&str> = held
+            .iter()
+            .copied()
+            .filter(|server| !gone.contains(server))
+            .collect();
+        if left.len() == held.len() {
+            return true;
+        }
+        let line = format!("{head}{}", left.join(" "));
+        let stays = !left.is_empty();
+        node.text = line;
+        stays
+    });
+    true
+}
+
+/// These lines with every name server in one of its own.
+fn apart(nodes: &[Node]) -> Vec<Node> {
+    nodes
+        .iter()
+        .flat_map(|node| match each_server(&node.text) {
+            Some(each) => each
+                .into_iter()
+                .map(|text| Node {
+                    text,
+                    children: Vec::new(),
+                })
+                .collect(),
+            None => vec![node.clone()],
+        })
+        .collect()
+}
+
 /// What typing `line` at the top level makes of these lines. Whether it is such
 /// a setting.
 pub(crate) fn set(nodes: &mut Vec<Node>, line: &str) -> bool {
+    if set_servers(nodes, line) {
+        return true;
+    }
     let Some(typed) = Setting::read(line) else {
         return false;
     };
@@ -128,6 +225,9 @@ pub(crate) fn set(nodes: &mut Vec<Node>, line: &str) -> bool {
 /// What `no <target>` makes of them: `ip dhcp snooping vlan 30`, `spanning-tree
 /// vlan 30 priority`, with the value or without.
 pub(crate) fn remove(nodes: &mut Vec<Node>, target: &str) -> bool {
+    if take_servers(nodes, target) {
+        return true;
+    }
     let Some(target) = Setting::read(target) else {
         return false;
     };
@@ -137,6 +237,15 @@ pub(crate) fn remove(nodes: &mut Vec<Node>, target: &str) -> bool {
 
 /// Whether the device has what `line` says, `None` for any other line.
 pub fn holds(tree: &ConfigTree, line: &str) -> Option<bool> {
+    if let Some(typed) = each_server(line) {
+        let there: BTreeSet<String> = tree
+            .roots
+            .iter()
+            .filter_map(|node| each_server(&node.text))
+            .flatten()
+            .collect();
+        return Some(typed.iter().all(|server| there.contains(server)));
+    }
     let typed = Setting::read(line)?;
     let mut left = typed.vlans.clone();
     for there in tree
@@ -157,9 +266,18 @@ pub(crate) fn diff(
     intended: &[Node],
 ) -> Option<(Vec<String>, Vec<Node>, Vec<Node>)> {
     let is_one = |node: &&Node| Setting::read(&node.text).is_some();
+    let lists_servers = |node: &Node| node.text.starts_with(NAME_SERVER);
+    if running.iter().chain(intended).any(lists_servers) {
+        let (running, intended) = (apart(running), apart(intended));
+        return Some(vlans_differ(&running, &intended));
+    }
     if !running.iter().chain(intended).any(|node| is_one(&node)) {
         return None;
     }
+    Some(vlans_differ(running, intended))
+}
+
+fn vlans_differ(running: &[Node], intended: &[Node]) -> (Vec<String>, Vec<Node>, Vec<Node>) {
     let read = |nodes: &[Node]| -> BTreeMap<(&'static str, String), BTreeSet<u16>> {
         let mut out: BTreeMap<_, BTreeSet<u16>> = BTreeMap::new();
         for setting in nodes.iter().filter_map(|node| Setting::read(&node.text)) {
@@ -208,11 +326,11 @@ pub(crate) fn diff(
     let rest = |nodes: &[Node]| {
         nodes
             .iter()
-            .filter(|node| !is_one(node))
+            .filter(|node| Setting::read(&node.text).is_none())
             .cloned()
             .collect::<Vec<Node>>()
     };
-    Some((commands, rest(running), rest(intended)))
+    (commands, rest(running), rest(intended))
 }
 
 /// The lines of these that say the same of several VLANs, by where they are:
@@ -325,6 +443,19 @@ mod tests {
             ),
             "no spanning-tree vlan 10,12,20\n"
         );
+        for (running, then) in [
+            (
+                "ip name-server 10.0.0.2 10.0.0.3\n",
+                "ip name-server 10.0.0.3 10.0.0.4\n",
+            ),
+            (
+                "ip name-server 10.0.0.2\nip name-server 10.0.0.3\n",
+                "ip name-server 10.0.0.3\nip name-server 10.0.0.4\n",
+            ),
+        ] {
+            let typed = ["ip name-server 10.0.0.4", "no ip name-server 10.0.0.2"];
+            assert_eq!(after(running, &typed), then);
+        }
     }
 
     /// Typed the old way — the new line, and then `no` in front of the old one
@@ -351,6 +482,11 @@ mod tests {
                 "spanning-tree vlan 1-99 priority 24576\n",
                 "",
                 vec!["no spanning-tree vlan 1-99 priority"],
+            ),
+            (
+                "ip name-server 10.0.0.2 10.0.0.3\n",
+                "ip name-server 10.0.0.3\nip name-server 10.0.0.4\n",
+                vec!["ip name-server 10.0.0.4", "no ip name-server 10.0.0.2"],
             ),
             (
                 "no spanning-tree vlan 10\n",

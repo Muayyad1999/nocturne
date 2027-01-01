@@ -28,7 +28,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::ifname;
-use crate::vlan_lists;
+use crate::lists;
 use crate::wording;
 
 /// Configuration grammar family.
@@ -720,7 +720,7 @@ fn diff_level(running: &[Node], intended: &[Node], path: &mut Vec<String>, out: 
         return;
     }
     let lists = (ios && path.is_empty())
-        .then(|| vlan_lists::diff(running, intended))
+        .then(|| lists::diff(running, intended))
         .flatten();
     let (running, intended) = match &lists {
         Some((commands, running, intended)) => {
@@ -1407,7 +1407,7 @@ fn set_line(nodes: &mut Vec<Node>, section: &str, line: &str, grammar: &Grammar)
     if let Some(rest) = line.strip_prefix(TRUNK_ALLOWED) {
         return set_allowed_vlans(nodes, rest.trim());
     }
-    if grammar.syntax == Syntax::Ios && section.is_empty() && vlan_lists::set(nodes, line) {
+    if grammar.syntax == Syntax::Ios && section.is_empty() && lists::set(nodes, line) {
         return true;
     }
     if grammar.syntax == Syntax::Ios && take_back(nodes, section, line) {
@@ -1900,7 +1900,7 @@ impl ConfigTree {
         let nodes = children_at(&mut self.roots, path);
         let text = format!("no {target}");
         let section = path.last().map_or("", String::as_str);
-        if section.is_empty() && vlan_lists::set(nodes, &text) {
+        if section.is_empty() && lists::set(nodes, &text) {
             return;
         }
         if !says_otherwise(nodes, section, &text) {
@@ -2578,7 +2578,7 @@ fn remove_line(roots: &mut Vec<Node>, path: &mut Vec<String>, target: &str, synt
             return;
         }
     }
-    if syntax == Syntax::Ios && vlan_lists::remove(roots, target) {
+    if syntax == Syntax::Ios && lists::remove(roots, target) {
         path.clear();
         return;
     }

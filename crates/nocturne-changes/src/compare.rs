@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use nocturne_drivers::hier::{self, ConfigTree, Node, Place, Syntax};
 use nocturne_drivers::ifname;
-use nocturne_drivers::{vlan_lists, wording};
+use nocturne_drivers::{lists, wording};
 use nocturne_tools::secrets::cisco7_decode;
 
 use crate::model::{Note, Said};
@@ -102,7 +102,7 @@ fn lines_of(tree: &ConfigTree) -> Lines {
         let open = within.last().cloned().unwrap_or_default();
         let trunk = allowed_vlans(nodes);
         let mut lists = match section {
-            "" => vlan_lists::together(nodes),
+            "" => lists::together(nodes),
             _ => BTreeMap::new(),
         };
         for (at, node) in nodes.iter().enumerate() {
@@ -122,6 +122,16 @@ fn lines_of(tree: &ConfigTree) -> Lines {
                     // Every VLAN there is, which is what a device prints nothing for.
                     None => continue,
                 }
+            }
+            if section.is_empty()
+                && let Some(each) = lists::each_server(&text).filter(|each| each.len() > 1)
+            {
+                let trees = each.into_iter().map(|text| Node {
+                    text,
+                    children: Vec::new(),
+                });
+                walk(&trees.collect::<Vec<_>>(), within, section, out);
+                continue;
             }
             let known = known(section, &key(&open, &text));
             within.push(text.to_string());
@@ -531,7 +541,7 @@ pub(crate) fn nothing_new(
             return true;
         }
         if within.is_empty()
-            && let Some(holds) = vlan_lists::holds(base, text)
+            && let Some(holds) = lists::holds(base, text)
         {
             return holds;
         }
@@ -548,7 +558,11 @@ pub(crate) fn nothing_new(
         if there.contains_key(&own) || has.iter().any(|ask| ask.key == own) {
             return true;
         }
-        if let Some(positive) = text.strip_prefix("no ") {
+        // `no ip routing` on a device that does not print `ip routing` is one
+        // that routes, and not one that has nothing to do.
+        if let Some(positive) = text.strip_prefix("no ").filter(|positive| {
+            hier::opens_section(positive, syntax) || wording::is_gone_when_absent(positive)
+        }) {
             let takes = known(&section, &key(open, positive));
             return !there
                 .range(takes.clone()..)
@@ -561,6 +575,23 @@ pub(crate) fn nothing_new(
         }) || there
             .values()
             .any(|held| held.section == section && is_encoded(text, &held.text, true))
+    })
+}
+
+/// What a device has for one line that stands for many, where it has any: a
+/// clause. What it has of them is no surprise any more.
+fn written_for_each(
+    line: &Line,
+    extra: &mut Vec<(&String, &Line)>,
+    found: &Lines,
+) -> Option<String> {
+    let start = wording::one_for_each(&line.text)?;
+    let is_one = |other: &Line| other.section == line.section && other.text.starts_with(start);
+    extra.retain(|(_, other)| !is_one(other));
+    let lines = found.values().filter(|other| is_one(other)).count();
+    (lines > 0).then(|| match lines {
+        1 => "the device has one line for it".to_string(),
+        lines => format!("the device has {lines} lines for it, one for each"),
     })
 }
 
@@ -621,7 +652,7 @@ pub(crate) fn explain(
     commands: &[String],
     syntax: Syntax,
 ) -> Vec<Difference> {
-    let (predicted, roots) = vlan_lists::with_roots(predicted, after);
+    let (predicted, roots) = lists::with_roots(predicted, after);
     let predicted = &predicted;
     let (old, wanted, found) = (lines_of(before), lines_of(predicted), lines_of(after));
     let sent = sent(commands, syntax);
@@ -679,6 +710,12 @@ pub(crate) fn explain(
         {
             difference.said = Said::Worded;
             difference.why = Some(format!("`{typed}` takes its place"));
+        } else if let Some(each) = (!was_there)
+            .then(|| written_for_each(line, &mut extra, &found))
+            .flatten()
+        {
+            difference.said = Said::Worded;
+            difference.why = Some(each);
         } else if !was_there {
             difference.ask = Some(Ask::of(key, line));
             // Switched off, and nothing says that it is on: not every release

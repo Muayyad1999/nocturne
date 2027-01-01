@@ -652,6 +652,19 @@ pub fn prints_negative(section: &str, positive: &str) -> bool {
         .any(|(_, line)| line.is_match(positive))
 }
 
+/// Whether a device that prints no such line has none: an entry of many, or
+/// what a person gave it. Of anything else the silence may be the default, and
+/// that may be on: `ip routing`, `cdp enable`.
+pub fn is_gone_when_absent(positive: &str) -> bool {
+    static THINGS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:access-list |banner |description\b|enable (?:password|secret)\b|ip (?:access-group|dhcp excluded-address|dhcp snooping vlan|domain[- ]name|helper-address|host|name-server|prefix-list|route) ?\b|ipv6 route |logging (?:host )?\d|neighbor \S|network \S|ntp (?:peer|server) |radius-server host |service-policy |snmp-server (?:community|contact|group|host|location|view) |standby \d+|switchport (?:trunk allowed|voice) vlan\b|tacacs-server host |username )",
+        )
+        .expect("pattern of things")
+    });
+    THINGS.is_match(positive)
+}
+
 /// Settings of which the `no` form is the whole line and the other has a
 /// value: `no ip address`, `no logging console`. The value takes back the
 /// negation. Any other longer line is a command of its own: `switchport mode
@@ -783,6 +796,17 @@ const COMES_WITH: &[(&str, &str)] = &[
     ),
     (r"^(?:dot1x|aaa) ", r"^(?:dot1x|aaa) "),
 ];
+
+/// How the lines begin that a device writes for `typed`, one for each thing it
+/// is about, and not the line itself: `snmp-server enable traps` becomes one for
+/// every kind of trap the release knows.
+pub fn one_for_each(typed: &str) -> Option<&str> {
+    match typed {
+        "errdisable recovery cause all" => typed.strip_suffix("all"),
+        _ if typed.starts_with("snmp-server enable traps") => Some(typed),
+        _ => None,
+    }
+}
 
 /// What goes when another line is typed, by the device's own doing: where it
 /// stands, what was typed, what goes. A release may keep it all the same.

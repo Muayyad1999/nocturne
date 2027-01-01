@@ -89,6 +89,7 @@ const SLOTS: &[&str] = &[
     "spanning-tree portfast",
     "power inline",
     "banner motd",
+    "banner login",
 ];
 
 const SECTIONS: &[&str] = &[
@@ -330,9 +331,10 @@ impl State {
                 .filter(|word| word.printed.is_empty() && there(word.section, section))
                 .filter(|word| {
                     let slot = SLOTS.iter().find(|slot| begins(word.typed, slot));
-                    !held
-                        .iter()
-                        .any(|held| slot.is_some_and(|slot| begins(held, slot)))
+                    !held.iter().any(|held| {
+                        slot.is_some_and(|slot| begins(held, slot))
+                            || held.strip_prefix("no ") == Some(word.typed)
+                    })
                 })
                 .map(|word| word.typed.to_string())
                 .collect()
@@ -452,8 +454,8 @@ impl SimConnector for Switch {
                         if banner.is_none() {
                             banner = line
                                 .trim_start()
-                                .strip_prefix("banner motd ")
-                                .and_then(|text| text.chars().next())
+                                .strip_prefix("banner ")
+                                .and_then(|text| text.split_once(' ')?.1.chars().next())
                                 .filter(|sign| line.matches(*sign).count() < 2);
                         }
                         if let Some(sign) = banner {
