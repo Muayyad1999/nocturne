@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use nocturne_drivers::ifname;
 
-use super::{clip, node_ids};
+use super::{clip, labs_apart, node_ids};
 use crate::model::{Confidence, Graph, NodeKind};
 
 /// Mermaid renders labels as HTML, so a label is only safe once every
@@ -60,6 +60,13 @@ pub fn render(graph: &Graph) -> String {
             ids[&node.id],
             label(&node.name)
         );
+    }
+    for (index, (lab, nodes)) in labs_apart(graph).iter().enumerate() {
+        let _ = writeln!(out, "  subgraph lab{index}[\"Lab {}\"]", label(lab));
+        for node in nodes {
+            let _ = writeln!(out, "    {}", ids[&node.id]);
+        }
+        out.push_str("  end\n");
     }
     let mut dashed: Vec<(usize, &'static str)> = Vec::new();
     let mut edge = 0;
