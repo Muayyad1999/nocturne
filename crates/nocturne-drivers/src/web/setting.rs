@@ -849,6 +849,9 @@ fn apply(tree: &mut Node, put: &Put) -> bool {
         Put::One(path, value) => tree.put(path, value.clone()),
         Put::More(path, value) => tree.add(path, value.clone()) || tree.append(path, value.clone()),
         Put::List(path, entries) => {
+            if tree.list_mut(path).is_none() {
+                tree.add(path, Value::Array(Vec::new()));
+            }
             let Some(list) = tree.list_mut(path) else {
                 return false;
             };

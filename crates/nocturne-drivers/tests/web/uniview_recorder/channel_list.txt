@@ -1,0 +1,67 @@
+source: LAPI for cameras and recorders, DetailInfo; the MAC is seen only
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/System/ChannelDetailInfos",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Nums": 3,
+   "DetailInfos": [
+    {
+     "ID": 1,
+     "Name": "Gate 3",
+     "Status": 1,
+     "IsPoEPort": 1,
+     "PoEStatus": 1,
+     "StreamNums": 3,
+     "DeviceType": 0,
+     "AddressInfo": {
+      "AddressType": 0,
+      "Address": "172.16.0.13",
+      "Port": 80,
+      "MAC": "48ea63000042"
+     },
+     "AccessProtocol": 2,
+     "OffReason": 1,
+     "RemoteIndex": 1,
+     "Manufacturer": "UNIVIEW",
+     "DeviceModel": "IPC3614SR3-DPF28M",
+     "AddType": 0
+    },
+    {
+     "ID": 2,
+     "Name": "Yard",
+     "Status": 0,
+     "IsPoEPort": 0,
+     "StreamNums": 3,
+     "DeviceType": 0,
+     "AddressInfo": {
+      "AddressType": 0,
+      "Address": "192.0.2.32",
+      "Port": 80,
+      "MAC": "48ea63000043"
+     },
+     "AccessProtocol": 2,
+     "OffReason": 2,
+     "RemoteIndex": 1,
+     "Manufacturer": "UNIVIEW",
+     "DeviceModel": "IPC3614SR3-DPF28M",
+     "AddType": 0
+    },
+    {
+     "ID": 3,
+     "Name": "",
+     "Status": 2,
+     "IsPoEPort": 0
+    }
+   ]
+  }
+ }
+}

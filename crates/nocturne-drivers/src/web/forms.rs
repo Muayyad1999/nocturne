@@ -341,12 +341,16 @@ impl WeekForm {
             if piece.from >= to || (piece.kinds == 0 && !self.has_nought()) {
                 continue;
             }
-            ours.push(json!({
+            let piece = json!({
                 "day": piece.day,
                 "from": time::as_clock(piece.from),
                 "to": time::as_clock(to),
                 "kinds": self.kinds_of(piece.kinds)?,
-            }));
+            });
+            // Where the number 0 is a kind every place of a day looks used.
+            if !ours.contains(&piece) {
+                ours.push(piece);
+            }
         }
         Some(Value::Array(ours))
     }

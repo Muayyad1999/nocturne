@@ -42,7 +42,7 @@ values:
   doc:     {is: '^/[A-Za-z0-9/_.-]{1,120}$', like: /System/Time}
   code:    {is: '^\d{3,4}$', like: "1026", number: true}
   num:     {is: '^\d{1,4}$', like: "5", number: true}
-  task:    {is: '^[A-Za-z0-9]{1,64}$', like: 2b188bd214ae1e2b}
+  task:    {is: '^[A-Za-z0-9@_-]{1,80}$', like: 2b188bd214ae1e2b@1504663113}
   user:    {is: '^[A-Za-z0-9_@.-]{1,31}$', like: nocturne}
   level:   {is: '^[124]$', like: "2", number: true}                # 0 would be an administrator: never made from here
 
@@ -78,7 +78,7 @@ api:
     empty_body_needs_length: true
     # every {secret:…} in a body goes out encrypted with the device's own key, read just before; the key changes at a restart
     encrypt: {key: public_key, scheme: rsa_pkcs1, encoding: base64, send_key_as: RSAPublicKey}
-  secrets: ['(?i)(password|passwd|pin|secret|token|loginname)$']
+  secrets: ['(?i)(password|passwd|pin|secret|token)$']
   store: {read: get_thing, write: put_thing, whole: true}          # read, change, send the whole thing, read back
   requests:
     get_thing:   {get: "/LAPI/V1.0{doc}", class: read, may_hold_secrets: true, from: doc}
@@ -152,7 +152,7 @@ settings:                          # where a way is missing here, the standard's
         fps: VideoEncodeInfo.FrameRate
         kbps: VideoEncodeInfo.BitRate
         rate: {at: VideoEncodeInfo.BitRateType, as: {cbr: 0, vbr: 1}}
-        quality: VideoEncodeInfo.ImageQuality
+        quality: {at: VideoEncodeInfo.ImageQuality, scale: [1, 9]}
         key_every: VideoEncodeInfo.IFrameInterval
       limits: video_limits
       then: {breaks_streams: true}
@@ -164,8 +164,8 @@ settings:                          # where a way is missing here, the standard's
   picture.sharp: [{doc: "/Channels/{channel}/Image/Enhance", with: {NeedSetEnhanceInfo: 1}, keys: {sharpness: {at: Sharpness, scale: [0, 255]}}}]
   picture.turn: [{doc: "/Channels/{channel}/Image/Enhance", with: {NeedSetEnhanceInfo: 1}, keys: {turn: {at: ImageRotation, as: {none: 0, flip: 1, mirror: 2, half: 3, right: 4, left: 5}}}}]
   picture.backlight:               # two spellings of one address: the one that answers is remembered for this model and firmware
-    - {doc: "/Channels/{channel}/Image/Advanced/Exposure", keys: {mode: {at: WideDynamic.Mode, as: {none: 0, wdr: 1, auto: 2}}, level: WideDynamic.Level}}
-    - {doc: "/Channels/{channel}/Image/Exposure", keys: {mode: {at: WideDynamic.Mode, as: {none: 0, wdr: 1, auto: 2}}, level: WideDynamic.Level}, from: seen}
+    - {doc: "/Channels/{channel}/Image/Advanced/Exposure", keys: {mode: {at: WideDynamic.Mode, as: {none: 0, wdr: 1, auto: 2}}, level: {at: WideDynamic.Level, scale: [1, 9]}}}
+    - {doc: "/Channels/{channel}/Image/Exposure", keys: {mode: {at: WideDynamic.Mode, as: {none: 0, wdr: 1, auto: 2}}, level: {at: WideDynamic.Level, scale: [1, 9]}}, from: seen}
   picture.daynight:
     - {doc: "/Channels/{channel}/Image/Advanced/Exposure", keys: {mode: {at: DayNight.Mode, as: {auto: 0, colour: 1, bw: 2, by_input: 3}}, delay_s: DayNight.Time}}
     - {doc: "/Channels/{channel}/Image/Exposure", keys: {mode: {at: DayNight.Mode, as: {auto: 0, colour: 1, bw: 2, by_input: 3}}, delay_s: DayNight.Time}, from: seen}
@@ -176,7 +176,7 @@ settings:                          # where a way is missing here, the standard's
         - {doc: "/Channels/{channel}/Alarm/MotionDetection/AreaType", keys: {}, with: {Type: 1}}
         - {doc: "/Channels/{channel}/Alarm/MotionDetection/Areas/Grid", keys: {enabled: {at: Enabled, form: bit}, sensitivity: Sensitivity, area: {at: Grid, form: packbits_22x18}}}
   motion.week:                     # four pieces a day on a camera, eight on a recorder
-    - {doc: "/Channels/{channel}/Alarm/MotionDetection/WeekPlan", keys: {enabled: {at: Enabled, form: bit}, week: {at: Days, form: week_objects, day: ID, days: {mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7}, slots: TimeSectionInfos, from: Begin, to: End, kinds: {at: ArmingType, always: 0}, max: 4}}}
+    - {doc: "/Channels/{channel}/Alarm/MotionDetection/WeekPlan", keys: {enabled: {at: Enabled, form: bit}, week: {at: Days, form: week_objects, day: ID, days: {mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7}, slots: TimeSectionInfos, count: Num, from: Begin, to: End, kinds: {at: ArmingType, always: 0}, max: 4}}}
   covered:      [{doc: "/Channels/{channel}/Alarm/TamperDetection/Rule", keys: {enabled: {at: Enabled, form: bit}, sensitivity: Sensitivity}}]
 
 operations:

@@ -466,7 +466,7 @@ impl Node {
         let holder = self.holder(above);
         match holder.map(|node| &mut node.what) {
             Some(What::Fields(fields)) => {
-                fields.insert(last.name.clone(), Node::one(value));
+                fields.insert(last.name.clone(), Node::from_json(&value));
                 true
             }
             _ => false,

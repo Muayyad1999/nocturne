@@ -80,7 +80,7 @@ settings:                          # {set} is 0 day, 1 night, 2 normal
         fps: Video.FPS
         kbps: Video.BitRate
         rate: {at: Video.BitRateControl, as: {cbr: CBR, vbr: VBR}}
-        quality: Video.Quality
+        quality: {at: Video.Quality, scale: [1, 6]}
         key_every: Video.GOP
         sound: AudioEnable
       together: [codec, width, height, fps, kbps]

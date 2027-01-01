@@ -1,0 +1,30 @@
+source: LAPI for cameras and recorders, UpgradeStatusInfoList
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/System/UpgradeStatuses",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Nums": 2,
+   "UpgradeStatuses": [
+    {
+     "ID": 1,
+     "Status": 4,
+     "Percent": 50
+    },
+    {
+     "ID": 3,
+     "Status": 8,
+     "Percent": 100
+    }
+   ]
+  }
+ }
+}

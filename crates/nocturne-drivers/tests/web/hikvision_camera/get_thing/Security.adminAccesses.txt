@@ -1,0 +1,32 @@
+source: Intelligent Security API (General Application), XML_AdminAccessProtocolList
+mark: doc
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<AdminAccessProtocolList version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+ <AdminAccessProtocol>
+  <id>1</id>
+  <enabled>true</enabled>
+  <protocol>HTTP</protocol>
+  <portNo>80</portNo>
+ </AdminAccessProtocol>
+ <AdminAccessProtocol>
+  <id>2</id>
+  <enabled>true</enabled>
+  <protocol>RTSP</protocol>
+  <portNo>554</portNo>
+ </AdminAccessProtocol>
+ <AdminAccessProtocol>
+  <id>3</id>
+  <enabled>true</enabled>
+  <protocol>HTTPS</protocol>
+  <portNo>443</portNo>
+ </AdminAccessProtocol>
+ <AdminAccessProtocol>
+  <id>4</id>
+  <enabled>true</enabled>
+  <protocol>DEV_MANAGE</protocol>
+  <portNo>8000</portNo>
+ </AdminAccessProtocol>
+</AdminAccessProtocolList>

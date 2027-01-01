@@ -1,0 +1,24 @@
+source: IP Media Protocol 2.6, 8.4.13 and 8.4.14
+mark: doc
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<MotionDetection version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+ <enabled>true</enabled>
+ <enableHighlight>true</enableHighlight>
+ <samplingInterval>2</samplingInterval>
+ <startTriggerTime>500</startTriggerTime>
+ <endTriggerTime>500</endTriggerTime>
+ <regionType>grid</regionType>
+ <Grid>
+  <rowGranularity>18</rowGranularity>
+  <columnGranularity>22</columnGranularity>
+ </Grid>
+ <MotionDetectionLayout>
+  <sensitivityLevel>60</sensitivityLevel>
+  <layout>
+   <gridMap>000000000000000000000000ffc000ffc000ffc000ffc000ffc000ffc000000000000000000000000000000000000000000000000000</gridMap>
+  </layout>
+ </MotionDetectionLayout>
+</MotionDetection>

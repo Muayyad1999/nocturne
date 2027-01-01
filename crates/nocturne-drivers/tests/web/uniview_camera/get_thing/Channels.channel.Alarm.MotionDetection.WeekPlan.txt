@@ -1,0 +1,96 @@
+source: LAPI for cameras and recorders, WeekPlanInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/Alarm/MotionDetection/WeekPlan",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Enabled": 1,
+   "Num": 7,
+   "Days": [
+    {
+     "ID": 1,
+     "Num": 1,
+     "TimeSectionInfos": [
+      {
+       "Begin": "00:00:00",
+       "End": "24:00:00",
+       "ArmingType": 0
+      }
+     ]
+    },
+    {
+     "ID": 2,
+     "Num": 1,
+     "TimeSectionInfos": [
+      {
+       "Begin": "00:00:00",
+       "End": "24:00:00",
+       "ArmingType": 0
+      }
+     ]
+    },
+    {
+     "ID": 3,
+     "Num": 1,
+     "TimeSectionInfos": [
+      {
+       "Begin": "00:00:00",
+       "End": "24:00:00",
+       "ArmingType": 0
+      }
+     ]
+    },
+    {
+     "ID": 4,
+     "Num": 1,
+     "TimeSectionInfos": [
+      {
+       "Begin": "00:00:00",
+       "End": "24:00:00",
+       "ArmingType": 0
+      }
+     ]
+    },
+    {
+     "ID": 5,
+     "Num": 1,
+     "TimeSectionInfos": [
+      {
+       "Begin": "00:00:00",
+       "End": "24:00:00",
+       "ArmingType": 0
+      }
+     ]
+    },
+    {
+     "ID": 6,
+     "Num": 2,
+     "TimeSectionInfos": [
+      {
+       "Begin": "00:00:00",
+       "End": "07:30:00",
+       "ArmingType": 0
+      },
+      {
+       "Begin": "18:00:00",
+       "End": "24:00:00",
+       "ArmingType": 0
+      }
+     ]
+    },
+    {
+     "ID": 7,
+     "Num": 0
+    }
+   ]
+  }
+ }
+}

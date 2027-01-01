@@ -1,0 +1,10 @@
+source: HTTP API 3.35, 4.8.2
+mark: doc
+status: 200
+type: text/plain
+
+table.AccessFilter.Enable=true
+table.AccessFilter.TrustList[0]=192.0.2.7
+table.AccessFilter.TrustList[1]=192.0.2.8
+table.AccessFilter.BannedList[0]=198.51.100.9
+table.AccessFilter.Type=TrustList

@@ -817,10 +817,11 @@ pub fn write_one(field: &Field, want: &Value, old: Option<&str>, zone: Option<Zo
             ));
         }
     }
-    let text = said(want).ok_or("is not one value")?;
+    // A motion area is a list here and one text there.
     if let Some(form) = field.form {
         return write_form(form, want, old, zone).map(Value::from);
     }
+    let text = said(want).ok_or("is not one value")?;
     if let Some(table) = &field.table {
         let row = table.iter().find(|(ours, _)| *ours == text);
         return match row.map(|(_, theirs)| theirs.as_slice()) {
@@ -1217,9 +1218,20 @@ fn write_week_objects(field: &Field, spot: &Spot<'_>, path: &str, want: &Value) 
             Ok(Path::read(text).map_err(|_| NOT_THERE)?.under(&here))
         };
         let slots = under(&week.slots)?;
-        let there = spot.root.find(&slots).ok_or(NOT_THERE)?;
-        if !matches!(there.what, What::List(_)) {
-            return Err(NOT_THERE.into());
+        let counted = match &week.count {
+            Some(count) => spot.root.text_at(&under(count)?).as_ref().and_then(said),
+            None => None,
+        };
+        match spot.root.find(&slots).map(|node| &node.what) {
+            Some(What::List(_)) => {}
+            // A day with no pieces comes without the list, and says so by its
+            // number: that is an empty list and not a field nobody knows.
+            None if counted.as_deref() == Some("0") => {
+                if today.is_empty() {
+                    continue;
+                }
+            }
+            _ => return Err(NOT_THERE.into()),
         }
         if let Some(count) = &week.count {
             let count = under(count)?;

@@ -53,7 +53,7 @@ api:
     ways: [digest]
     onvif_accounts: own
     refused: [401]
-    tells_tries_left: {request: login_state, tries: retryLoginTime, unlock_s: unlockTime, locked: {at: lockStatus, as: {"true": lock, "false": unlock}}}
+    tells_tries_left: {request: login_state, tries: retryLoginTime, unlock_s: unlockTime, locked: {at: lockStatus, as: {"true": locked, "false": unlock}}}
     lock: {tries: 5, minutes: 30, locks: [account], assumed: true}
   pace: {at_once: 1, gap_ms: 100, answer_s: 10, answer_kib: 2048}
   channel: {asks_from: 1, tells_from: 1}
@@ -93,7 +93,7 @@ reads:
                     sizes: {at: [Video.videoResolutionWidth.opt, Video.videoResolutionHeight.opt], form: sizes}, fps_max: {at: Video.maxFrameRate.opt, form: range, scale: 100}}}]
   storage:      [{request: disks, rows: "hdd[*]", map: {name: hddName, state: {at: status, as: {good: ok, unformatted: unformatted, bad: error, asleep: idle}}, total_mb: capacity, free_mb: freeSpace}, optional: true}]
   accounts:     [{request: accounts, rows: "User[*]", map: {name: userName, group: userLevel}, optional: true}]
-  sessions:     [{request: sessions, rows: "User[*]", map: {name: userName, from: clientAddress}, optional: true}]
+  sessions:     [{request: sessions, rows: "OnlineUser[*]", map: {name: name, from: clientAddress.ipAddress, since: {at: loginTime, form: iso}}, optional: true}]
 
 settings:
   name.device:  [{doc: /System/deviceInfo, keys: {text: deviceName}}]

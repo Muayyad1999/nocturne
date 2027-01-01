@@ -1,5 +1,8 @@
 //! What a device type's file does, tried on the files that ship.
 
+mod bench;
+mod files;
+
 use std::sync::Arc;
 
 use super::*;
@@ -50,7 +53,7 @@ fn the_eleven_files_load() {
         let platform = registry.get(id).unwrap_or_else(|| panic!("{id} is missing"));
         let make = platform.profile.web.as_ref().expect(id);
         assert_eq!(make.id, id);
-        assert_eq!(platform.profile.maturity, Maturity::Experimental, "{id}");
+        assert_eq!(platform.profile.maturity, Maturity::Community, "{id}");
         println!("{id}: {} lines", make.lines().len());
     }
 }

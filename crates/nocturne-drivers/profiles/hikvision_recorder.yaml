@@ -16,7 +16,8 @@ channels:
     - {request: channel_list,  rows: "InputProxyChannel[*]", map: {index: id, name: name, address: sourceInputPortDescriptor.ipAddress, serial: sourceInputPortDescriptor.serialNumber, model: sourceInputPortDescriptor.deviceTypeName, firmware: sourceInputPortDescriptor.firmwareVersion, by: sourceInputPortDescriptor.adminProtocol}}
     - {request: channel_state, rows: "InputProxyChannelStatus[*]", map: {index: id, state: online, why: chanDetectResult}, merge_on: index}
   states:  {here: ["true"], gone: ["false"]}
-  reasons: {fine: [connect], wrong_login: [errorUserNameOrPasswd], unreachable: [netUnreachable], address_twice: [ipAddrConflictWithIpc]}
+  reasons: {fine: [connect], trying: [connecting], wrong_login: [errorUserNameOrPasswd], unreachable: [netUnreachable], no_stream: [ipcStreamFail, ipcStreamTypeNotSupport, ipcResolutionNotSupport],
+            too_much: [overSysBandwidth], address_twice: [ipAddrConflicWithIpc, cipAddrConflictWithDev]}          # the maker's own spelling
   own_network: {says_port: false}
 
 limits: {streams: 16, films: 1, assumed: true}

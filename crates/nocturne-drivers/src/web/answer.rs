@@ -182,6 +182,14 @@ impl Make {
             Parsed::Unreadable(why) if dialect.absent.broken && is_wrong_language(why) => {
                 return Heard::of(Outcome::Absent, why.to_string());
             }
+            // "OK" to a question: a search was opened or closed.
+            Parsed::Unreadable(why)
+                if is_wrong_language(why)
+                    && matches!(&dialect.done, Some(Done::Text(done))
+                        if done.is_match(&String::from_utf8_lossy(reply.body))) =>
+            {
+                return Heard::of(Outcome::Done, "");
+            }
             Parsed::Unreadable(why) => return Heard::of(Outcome::Broken, why.to_string()),
             Parsed::Tree(node, _, text) => (node.as_ref(), text.clone()),
         };
