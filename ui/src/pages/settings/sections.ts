@@ -16,6 +16,7 @@ import {
   Cpu,
   Info,
   KeyRound,
+  MonitorSpeaker,
   ScrollText,
   ShieldCheck,
   SlidersHorizontal,
@@ -40,6 +41,13 @@ export const SECTIONS: readonly SettingsSection[] = [
     description: 'How Nocturne looks and how it shows times.',
     icon: SlidersHorizontal,
     requires: ['settings.get', 'settings.set'],
+  },
+  {
+    id: 'screen',
+    label: 'This screen',
+    description: 'How alerts sound, speak and show on this screen.',
+    icon: MonitorSpeaker,
+    requires: ['notify.channels.list'],
   },
   {
     id: 'security',
