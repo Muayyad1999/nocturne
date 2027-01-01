@@ -2096,7 +2096,8 @@ mod tests {
         let log = "*Mar  1 00:07:20.001: %LINK-3-UPDOWN: Interface Gi0/3, changed state to up";
         let banner = "banner motd ^C\nAuthorised access only\nCall the NOC\n^C";
         let logged = "show logging | include %LINK-3-UPDOWN: Interface";
-        let repeated = format!("remark {}", "-".repeat(150));
+        // Its first row is, but for one character, what its end looks like.
+        let repeated = format!("!{}", "-".repeat(150));
         let cases: [(&str, &str, Vec<String>, &str); 9] = [
             (
                 "a command that looks like a log line",
