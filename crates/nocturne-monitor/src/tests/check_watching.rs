@@ -8,7 +8,6 @@
 //! lie that stays on the screen. The same goes for the alerts of a rule that
 //! is switched off, deleted, or made to cover other devices.
 
-use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use serde_json::json;
@@ -83,10 +82,10 @@ async fn switching_monitoring_off_for_a_device_closes_what_was_open_on_it() {
         "nothing will look at SW9 again, so nothing about it may stay firing"
     );
     let closed = &harness.all_alerts()[0];
-    assert!(
-        closed.detail.contains("switched off"),
-        "the record says why it closed: {}",
-        closed.detail
+    assert_eq!(
+        closed.detail,
+        "Monitoring was switched off for this device, so this is no longer being watched.",
+        "the record says why it closed"
     );
     let status = harness.rpc("monitor.status", json!({})).await;
     assert_eq!(
@@ -256,6 +255,102 @@ async fn a_rule_that_covers_less_closes_what_it_leaves_behind_and_keeps_the_rest
     harness.app.shutdown();
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_rule_that_looks_at_less_of_a_device_closes_the_rest_where_nothing_else_is_left_to_look_at()
+ {
+    // A core switch with ten-gigabit ports and one with both kinds. Nothing
+    // is measured on either, so no evaluation could tell a port the rule no
+    // longer looks at from one that was not read this time.
+    let harness = Harness::new().await;
+    harness.only_rule("none").await;
+    let on = |metric: &str, instance: Option<&str>| {
+        json!({"type": "threshold", "metric": metric, "instance": instance,
+               "op": "gt", "value": 1.0})
+    };
+    let rule = harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"name": "Errors", "condition": on("if.in_err_ps", None)}),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let raise = |device: &str, port: &str, key: String| {
+        crate::alerts::fire(
+            &harness.app,
+            &crate::alerts::AlertSpec {
+                dedup_key: key,
+                rule_id: Some(rule.clone()),
+                rule_name: "Errors".into(),
+                device_id: Some(device.into()),
+                instance: Some(port.into()),
+                title: port.into(),
+                ..Default::default()
+            },
+            harness.now(),
+        )
+        .unwrap();
+    };
+    let core = harness.device("CORE", "10.5.0.1", json!({})).await;
+    let edge = harness.device("EDGE", "10.5.0.2", json!({})).await;
+    for (device, port) in [(&core, "Te1/1"), (&edge, "Te1/2"), (&edge, "Gi0/1")] {
+        let key = crate::rules::dedup_key(&rule, device, Some(port));
+        raise(device, port, key);
+    }
+    // Nothing but hearing of the change can be what closes them.
+    harness
+        .rpc(
+            "settings.set",
+            json!({"section": "monitoring", "value": {"enabled": false}}),
+        )
+        .await;
+    start(&harness).await;
+    let change = async |condition: serde_json::Value| {
+        harness
+            .rpc(
+                "alerts.rules.save",
+                json!({"id": rule, "condition": condition}),
+            )
+            .await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let mut open: Vec<String> = harness
+            .open_alerts()
+            .into_iter()
+            .map(|alert| alert.title)
+            .collect();
+        open.sort();
+        open
+    };
+
+    assert_eq!(
+        change(on("if.in_err_ps", Some("*"))).await,
+        ["Gi0/1", "Te1/1", "Te1/2"]
+    );
+    assert_eq!(change(on("if.in_err_ps", Some("gi*"))).await, ["Gi0/1"]);
+
+    // Made into a rule about configuration changes, it never looks at a port
+    // again. What happened under it from then on stays until it is seen.
+    raise(&edge, "running", format!("rule:{rule}:{edge}:7"));
+    assert_eq!(change(json!({"type": "config_changed"})).await, ["running"]);
+
+    let mut ended: Vec<(String, String)> = harness
+        .all_alerts()
+        .into_iter()
+        .filter(|alert| !alert.state.is_open())
+        .map(|alert| (alert.title, alert.detail))
+        .collect();
+    ended.sort();
+    let less = "The alert rule no longer covers this, so it is no longer being watched.";
+    let other = "The alert rule now watches something else, so this is no longer being watched.";
+    assert_eq!(
+        ended,
+        [("Gi0/1", other), ("Te1/1", less), ("Te1/2", less)]
+            .map(|(title, detail)| (title.to_string(), detail.to_string()))
+    );
+    harness.app.shutdown();
+}
+
 #[tokio::test]
 async fn an_evaluation_closes_what_its_rules_no_longer_look_at_without_having_been_told() {
     // Nothing listens to the bus here, as if the change had been made while
@@ -296,22 +391,19 @@ async fn an_evaluation_closes_what_its_rules_no_longer_look_at_without_having_be
 /// An evaluation reads the device when it begins, and by the time it raises
 /// its alert the switch can have been thrown and everything open closed. That
 /// alert is then one nothing would ever look at again, so the evaluation has
-/// to look at the device once more before it ends. Two threads, many times
-/// over, and a dozen rules, so that the switch lands among them.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// to look at the device once more before it ends.
+#[tokio::test]
 async fn monitoring_switched_off_during_an_evaluation_leaves_nothing_open() {
     let harness = Harness::new().await;
-    harness.only_rule("none").await;
-    for rule in 0..12 {
-        harness
-            .rpc(
-                "alerts.rules.save",
-                json!({"name": format!("Slow {rule}"), "for_s": 0,
-                       "condition": {"type": "threshold", "metric": "icmp.rtt_ms",
-                                     "op": "gt", "value": 100.0}}),
-            )
-            .await;
-    }
+    harness.only_rule("builtin.service_check_down").await;
+    harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"name": "Slow", "for_s": 0,
+                   "condition": {"type": "threshold", "metric": "icmp.rtt_ms",
+                                 "op": "gt", "value": 100.0}}),
+        )
+        .await;
     let device = harness.device("SW9", "10.5.0.9", json!({})).await;
     harness.probe.set(
         "10.5.0.9",
@@ -320,50 +412,49 @@ async fn monitoring_switched_off_during_an_evaluation_leaves_nothing_open() {
             ..HostState::default()
         },
     );
-    let poll = Arc::new(harness.poll(&device).await);
+    harness.probe.down("10.5.0.80");
+    let check = harness
+        .check_on(
+            &device,
+            "web",
+            json!({"kind": "icmp"}),
+            json!({"host": "10.5.0.80"}),
+        )
+        .await;
+    // The store throws the switch itself as it writes the alert: the latest
+    // moment there is, and the same one every time. Nobody hears of it here,
+    // as the scheduler's event task has heard by then, and found nothing open.
+    harness
+        .app
+        .store()
+        .with(|conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER switched_off_meanwhile AFTER INSERT ON monitor_alerts
+                 WHEN NEW.state = 'firing' BEGIN
+                     UPDATE docs SET body = json_set(body, '$.monitor.enabled', json('false'))
+                     WHERE collection = 'devices' AND id = NEW.device_id;
+                 END",
+            )
+        })
+        .unwrap();
 
-    let (mut raised, mut left_open) = (0, 0);
-    for _ in 0..30 {
-        let before = harness.all_alerts().len();
-        let mut row = nocturne_app::inventory::get(&harness.app, &device).unwrap();
-        let store = |app: &nocturne_app::App, row: &nocturne_app::model::Device| {
-            app.store()
-                .put(nocturne_app::model::collections::DEVICES, &row.id, row)
-                .unwrap();
-        };
-        row.monitor.enabled = true;
-        store(&harness.app, &row);
-
-        let together = Arc::new(Barrier::new(2));
-        let evaluation = tokio::task::spawn_blocking({
-            let (app, poll, together) = (harness.app.clone(), poll.clone(), together.clone());
-            let runtime = tokio::runtime::Handle::current();
-            move || {
-                together.wait();
-                runtime.block_on(crate::rules::evaluate(&app, &poll));
-            }
-        });
-        // What the scheduler's event task does when it hears of the switch.
-        let switch = tokio::task::spawn_blocking({
-            let (app, now) = (harness.app.clone(), harness.now());
-            move || {
-                together.wait();
-                row.monitor.enabled = false;
-                store(&app, &row);
-                crate::rules::stand_down(&app, &row, now).unwrap();
-            }
-        });
-        evaluation.await.unwrap();
-        switch.await.unwrap();
-
-        raised += harness.all_alerts().len() - before;
-        left_open += harness.open_alerts().len();
-        for alert in harness.open_alerts() {
-            harness.rpc("alerts.resolve", json!({"id": alert.id})).await;
-        }
-    }
-    assert!(raised > 0, "no evaluation ever got in before the switch");
-    assert_eq!(left_open, 0, "alerts nothing looks at again");
+    // By a poll, and by the run of a check.
+    harness.poll_and_evaluate(&device).await;
+    assert_eq!(titles(&harness.all_alerts()), ["Slow — SW9"]);
+    assert_eq!(titles(&harness.open_alerts()), Vec::<&str>::new());
+    harness
+        .rpc(
+            "devices.update",
+            json!({"id": device, "monitor": {"enabled": true, "icmp": true}}),
+        )
+        .await;
+    harness.run_check(&check).await;
+    assert!(
+        titles(&harness.all_alerts()).contains(&"Service check down — web on SW9"),
+        "{:?}",
+        titles(&harness.all_alerts())
+    );
+    assert_eq!(titles(&harness.open_alerts()), Vec::<&str>::new());
 }
 
 #[tokio::test]

@@ -598,7 +598,9 @@ alert is a claim that something is wrong now, kept true by the next poll or
 run. There is no next one when `monitor.enabled` is switched off for the
 device, and none when the rule is switched off, deleted, or no longer covers
 the device — its scope was edited, or the device moved to another site, role
-or tag. Whatever the rule has open there is then resolved, with a note that
+or tag — or no longer looks at that part of it: a threshold made to watch
+fewer instances (`Gi*` instead of every port), or a rule made into one about
+configuration changes. Whatever the rule has open there is then resolved, with a note that
 says which of these it was, and its resolved notice goes out if its firing
 notice did: whoever switches a rule off to have quiet has quiet, on every
 screen, and no incident stays open in a chat or a pager. The monitor's event
@@ -1091,7 +1093,8 @@ server, the own-network mark, `screen` on another kind and a kind change
 into or out of the screen family each refused naming its field, with
 nothing written; repeats and quiet hours outside their range refused, quiet
 days stored in order, and a `screen` that is given replacing what is
-stored whole; the screens an announced alert names, most specific first,
+stored whole, while an edit keeps everything it does not mention; the
+screens an announced alert names, most specific first,
 without a channel switched off or one whose floor is above the alert; none
 for a rule that names only a webhook, an alert raised for nobody, or a lab
 alert until `notify_for_lab` is on; only the screen channels on an alert's
@@ -1171,7 +1174,9 @@ once and not at every edit of a device; `checks.run_now` leaving such checks
 (and switched-off ones) alone and saying so, and a poll by hand raising
 nothing about such a device; a rule that is made to cover fewer devices, or
 whose device moves to another site, closing what it leaves behind and
-keeping the rest, and an evaluation closing what its rules no longer look at
+keeping the rest; a threshold narrowed to other ports, or made into a rule
+about configuration changes, doing the same on a switch where nothing else
+is left for it to look at; and an evaluation closing what its rules no longer look at
 without having been told; a configuration-change alert staying open when its
 rule is switched off or narrowed and closing when it is deleted; a condition
 waiting out its `for_s` from nothing when its rule, or its device's
