@@ -829,11 +829,11 @@ impl<'a> Reader<'a> {
             let role = self.role(column as usize);
             // `admin/hunter2` is who and with what, and only the second is the
             // password.
-            let pair = Some(&text)
-                .filter(|_| {
-                    role.is(Plain::Credentials) && self.columns.all[column as usize].has_logins
-                })
-                .and_then(|text| super::profile::user_and_word(text))
+            let is_pair =
+                role.is(Plain::Credentials) && self.columns.all[column as usize].has_logins;
+            let pair = is_pair
+                .then(|| super::profile::user_and_word(&text))
+                .flatten()
                 .map(|(user, word)| (user.to_owned(), word.to_owned()));
             let (login, text) = match pair {
                 Some((user, word)) => (Some(user), word),
