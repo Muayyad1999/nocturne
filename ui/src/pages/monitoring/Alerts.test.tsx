@@ -13,7 +13,7 @@ import { fakeActivation, fakeAudio } from '@/app/LocalAlerts/fakes.fixture';
 import { firing, screenChannel } from '@/app/LocalAlerts/harness.fixture';
 import { AlertsTab } from './Alerts';
 import { engine } from './engine.fixture';
-import { button, dialog, emit, key, named, page, press, words } from './pageKit.fixture';
+import { button, dialog, emit, key, named, page, press, settle, words } from './pageKit.fixture';
 
 vi.mock('@/api/client', async (original) => {
   const { engine } = await import('./engine.fixture');
@@ -209,6 +209,15 @@ it('a snoozed alert offers the end of its snooze, not another one', async () => 
   expect(engine.asked('alerts.snooze')).toEqual([{ id: 'a1', minutes: 0 }]);
 });
 
+it('the menu of a resolved alert offers nothing to do about it', async () => {
+  engine.answers['alerts.list'] = [alerts[2]];
+  await open();
+  const row = [...document.querySelectorAll<HTMLElement>('tbody tr')].find((tr) => words(tr).includes('Long over'));
+  act(() => void row?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })));
+  await settle();
+  expect([...document.querySelectorAll('[role="menuitem"]')].map(words)).toEqual(['Open']);
+});
+
 it('a row that is opened puts its alert in the address, for a link to somebody else', async () => {
   await open();
   const row = [...document.querySelectorAll<HTMLElement>('tbody tr')].find((tr) => words(tr).includes('The cooling'));
@@ -304,10 +313,11 @@ describe('on a screen that rings, with the event stream cut, what is done here s
     await ringing();
     engine.answers['alerts.snooze'] = () => (alerts = [{ ...alerts[0]!, snoozed_until: Date.now() + 3_600_000 }])[0];
     await press(button('Snooze'));
-    await press(named('[role="menuitem"]', 'For 1 hour'));
+    expect([...document.querySelectorAll('[role="menuitem"]')].map(words)).toEqual(['For 1 hour', 'For 4 hours', 'For a day']);
+    await press(named('[role="menuitem"]', 'For a day'));
     const before = audio.notes.length;
     await act(() => vi.advanceTimersByTimeAsync(3 * 60_000));
-    expect(engine.asked('alerts.snooze')).toEqual([{ id: 'a1', minutes: 60 }]);
+    expect(engine.asked('alerts.snooze')).toEqual([{ id: 'a1', minutes: 1_440 }]);
     expect(audio.notes).toHaveLength(before);
   });
 

@@ -12,6 +12,7 @@ import { RpcError } from '@/api/errors';
 import { useRpc } from '@/api/hooks';
 import { createQueryClient } from '@/api/queryClient';
 import { reachable } from '@/app/LocalAlerts/reach';
+import { toast } from '@/design/Toast';
 import { useAcknowledge } from './data';
 
 const engine = vi.hoisted(() => ({ rpc: vi.fn<(method: string, params?: unknown) => Promise<unknown>>() }));
@@ -78,12 +79,14 @@ it('when somebody else was first, what is firing is read again, here and on the 
   expect(listed()).toBe(2);
 });
 
-it('an acknowledgement that failed goes on ringing', async () => {
+it('an acknowledgement that failed is said, and the alert goes on ringing', async () => {
+  const said = vi.spyOn(toast, 'error');
   engine.rpc.mockImplementation((method) =>
     method === 'alerts.ack' ? Promise.reject(new RpcError('internal', 'disk full')) : Promise.resolve([]),
   );
   await press();
   expect(screen.acknowledged).not.toHaveBeenCalled();
   expect(screen.readAgain).not.toHaveBeenCalled();
-  expect(acknowledge.error?.message).toBe('disk full');
+  expect(said.mock.calls).toEqual([['That alert could not be acknowledged', { description: 'disk full' }]]);
+  said.mockRestore();
 });

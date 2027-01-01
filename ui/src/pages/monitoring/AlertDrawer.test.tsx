@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError } from '@/api/errors';
 import type { Alert } from '@/api/types/monitor';
 import { firing, screenChannel } from '@/app/LocalAlerts/harness.fixture';
+import { formatDateTime } from '@/lib/time';
 import { AlertDrawer } from './AlertDrawer';
 import { engine } from './engine.fixture';
 import { dialog, emit, page, words } from './pageKit.fixture';
@@ -57,6 +58,14 @@ describe('which screens an alert rang on', () => {
     await show({ screens: ['wall', 'builtin.screens'] });
     expect(fact('Rang on')).toBe('2 screen channels, whose names could not be read');
   });
+});
+
+it('what was read yesterday is not shown as if it were from this morning', async () => {
+  const read = new Date();
+  read.setDate(read.getDate() - 1);
+  const failed = new RpcError('internal', 'disk full');
+  await page.open(<AlertDrawer alert={firing({})} readAt={read.getTime()} error={failed} onClose={() => {}} />);
+  expect(words(dialog())).toContain(`It is shown as it was at ${formatDateTime(read.getTime())}`);
 });
 
 it('rules that could not be read do not make this one a deleted rule', async () => {

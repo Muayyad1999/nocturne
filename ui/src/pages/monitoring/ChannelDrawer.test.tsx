@@ -243,6 +243,8 @@ describe('a screen channel', () => {
     expect(text()).not.toContain(says);
     await press(box('Channel is on'));
     expect(text()).toContain(says);
+    await press(button('Save'));
+    expect(engine.asked('notify.channels.save')).toMatchObject([{ id: 'builtin.screens', enabled: false }]);
   });
 
   it('after a test, a screen that does not listen to it says so, and a failed one says why', async () => {
