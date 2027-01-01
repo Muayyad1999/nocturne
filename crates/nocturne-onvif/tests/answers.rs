@@ -444,6 +444,19 @@ fn what_is_read_can_be_written_again() {
             "{written}"
         );
     }
+    // A maker's own, which means nothing to us and something to the device.
+    let own =
+        "<a xmlns:v=\"urn:a-maker\" v:own=\"1\" plain=\"2\"><v:Deep v:own=\"3\">x</v:Deep></a>";
+    let again = xml::read(xml::write(&xml::read(own.as_bytes()).unwrap()).as_bytes()).unwrap();
+    assert_eq!(
+        (again.attribute("own"), again.attribute("plain")),
+        (Some("1"), Some("2"))
+    );
+    let deep = again.child("Deep").unwrap();
+    assert_eq!(
+        (deep.space(), deep.attribute("own"), deep.text()),
+        ("urn:a-maker", Some("3"), "x")
+    );
     for wrong in ["<a<b/>", "<1a/>", "<a:/>", "<:a/>"] {
         assert_eq!(
             xml::read(wrong.as_bytes()).unwrap_err(),

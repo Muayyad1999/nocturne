@@ -261,9 +261,14 @@ async fn nothing_of_a_strangers_choice_gets_into_the_head() {
             continue;
         };
         let (mut ours, mut theirs) = duplex(1024);
-        let why = exchange(&mut ours, &to, &request, &body, &headers)
-            .await
-            .unwrap_err();
+        // Nobody answers here: what was sent after all would wait for ever.
+        let why = tokio::time::timeout(
+            Duration::from_secs(5),
+            exchange(&mut ours, &to, &request, &body, &headers),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{path} was sent"))
+        .unwrap_err();
         assert!(why.is_unheard(), "{path}: {why}");
         drop(ours);
         let mut heard = Vec::new();
