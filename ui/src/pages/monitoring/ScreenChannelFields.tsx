@@ -27,6 +27,7 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { formatDuration, formatPercent } from '@/lib/format';
 import { repeatNumbers, type ChannelProblems, type ScreenForm } from './channelForm';
+import { useChannels } from './data';
 import styles from './ScreenChannelFields.module.css';
 import { SCREEN_SOUNDS, SEVERITIES, severityLabel, severityRank, soundLabel, WEEKDAYS, weekdayLabel } from './vocab';
 
@@ -41,6 +42,8 @@ const EXAMPLE: AlertWords = {
 };
 
 export interface ScreenChannelFieldsProps {
+  /** The channel's id; undefined while it is a new one. */
+  id: string | undefined;
   value: ScreenForm;
   onChange: (value: ScreenForm) => void;
   /** The channel's "Only from": what is below it never comes here. */
@@ -48,7 +51,8 @@ export interface ScreenChannelFieldsProps {
   problems: ChannelProblems;
 }
 
-export function ScreenChannelFields({ value, onChange, floor, problems }: ScreenChannelFieldsProps) {
+export function ScreenChannelFields({ id, value, onChange, floor, problems }: ScreenChannelFieldsProps) {
+  const others = useChannels().data?.some((channel) => channel.kind === 'screen' && channel.enabled && channel.id !== id);
   const change = (patch: Partial<ScreenForm>) => onChange({ ...value, ...patch });
   return (
     <>
@@ -56,6 +60,14 @@ export function ScreenChannelFields({ value, onChange, floor, problems }: Screen
         Screens play only while a Nocturne window is open. Somebody who has to be woken needs an e-mail or a chat channel as
         well.
       </p>
+      {/* Its test plays it alone: without this, whoever heard the test waits
+          for a line or a sound that another channel has the say about. */}
+      {others && (
+        <p className={styles.note}>
+          There are other screen channels. An alert that comes on several rings once, the way of the one with the highest
+          “Only from”; where that is the same, of the first by name.
+        </p>
+      )}
       <Sounds value={value} change={change} floor={floor} />
       <Repeats value={value} change={change} floor={floor} problems={problems} />
       <Words value={value} change={change} />

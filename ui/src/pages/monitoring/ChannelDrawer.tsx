@@ -309,6 +309,7 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
 
         {isScreen && (
           <ScreenChannelFields
+            id={channel?.id}
             value={screen}
             onChange={edited(setScreen)}
             floor={minSeverity}

@@ -75,6 +75,7 @@ const example = () => [...document.querySelectorAll('[aria-label="Example"] dd')
 beforeEach(() => {
   closed.mockReset();
   samples.length = 0;
+  engine.answers['notify.channels.list'] = [builtin()];
   engine.answers['notify.channels.save'] = (params: object) => params;
   engine.answers['notify.channels.test'] = { sent: true, attempts: 1 };
 });
@@ -180,6 +181,17 @@ describe('a screen channel', () => {
     choose?.({ listen: 'all' });
   });
 
+  it('says which channel has the say where an alert comes on more than one', async () => {
+    const says = 'An alert that comes on several rings once, the way of the one with the highest “Only from”';
+    engine.answers['notify.channels.list'] = [builtin(), row(), screenChannel('wall', { name: 'Wall', enabled: false })];
+    await show(builtin());
+    expect(text(), 'no other can ring').not.toContain(says);
+    page.close();
+    engine.answers['notify.channels.list'] = [builtin(), screenChannel('wall', { name: 'Wall' })];
+    await show(builtin());
+    expect(text()).toContain(says);
+  });
+
   it('the line it will say, and the notification, follow the include switches', async () => {
     await show(builtin());
     expect(example()).toEqual(['Nothing: Speak is off', 'Critical alertDevice down']);
@@ -214,7 +226,8 @@ describe('a screen channel', () => {
     expect(samples).toEqual(['siren', 'double', 'chime']);
     expect(text()).toContain('Played at 70%, this screen’s volume.');
     expect(button('Play the sound for info alerts')?.disabled).toBe(true);
-    expect(engine.calls, 'a sample is this screen’s own business').toEqual([]);
+    const asked = new Set(engine.calls.map((call) => call.method));
+    expect([...asked], 'a sample is this screen’s own business').toEqual(['notify.channels.list']);
   });
 
   it('says what the repeats come to, for the alerts that reach the channel', async () => {

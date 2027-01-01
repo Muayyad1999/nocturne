@@ -1034,11 +1034,13 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   critical alerts sound all the same: ticked when quiet hours are first
   turned on, so that nobody silences those by asking for a quiet night).
   The drawer says that screens play only while a Nocturne window is open, so
-  somebody who must be woken needs e-mail or chat as well. Its test button
-  reads "Test on every open screen…" and asks first ("Play a test on every
-  open screen?" — "Every screen listening to <name> will play a test now.",
-  and, with changes not yet saved, that the test uses the channel as it was
-  last saved); what it says afterwards is that the test went out, and whether
+  somebody who must be woken needs e-mail or chat as well, and, where there is
+  another screen channel that is on, which of them an alert on both goes by:
+  the test plays one alone, and would promise a line the other does not say.
+  Its test button reads "Test on every open screen…" and asks first ("Play a
+  test on every open screen?" — "Every screen listening to <name> will play a
+  test now.", and, with changes not yet saved, that the test uses the channel
+  as it was last saved); what it says afterwards is that the test went out, and whether
   this screen listens to the channel — never that it was heard, which the
   engine cannot know. Numbers and times are checked in the form before
   anything is sent, since the engine refuses what it cannot read as a whole
