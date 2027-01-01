@@ -153,6 +153,12 @@ pub async fn from_probes(
 /// still use the terminal and run read-only commands. The same happens when
 /// a profile matched but does not recognise the device's prompt.
 ///
+/// The same hint says what Enter is. `generic` sends a line feed, which most
+/// devices take; RouterOS leaves such a line unsent, so its probe would never
+/// be answered. Where the hint names a platform the session ends its lines the
+/// way that platform does. Everything else stays as `generic` has it, and a
+/// device that names nothing is approached as before.
+///
 /// `options.enable` and `options.init` apply to the detected platform. A
 /// transcript can be attached afterwards with [`CliSession::set_tap`].
 pub async fn probe_session(
@@ -167,10 +173,25 @@ pub async fn probe_session(
             "no `{GENERIC}` profile is loaded, so there is nothing to log in to an unidentified device with"
         ))
     })?;
-    let mut session = CliSession::start(channel, generic, credentials, options, None).await?;
+    let enter_of = |hint: &Option<Detection>| {
+        let platform = registry.get(&hint.as_ref()?.profile_id)?;
+        Some(platform.profile.cli.newline.clone())
+    };
+    let announced = from_banner(registry, banner_hint.unwrap_or_default());
+    let mut session = CliSession::start_with(
+        channel,
+        generic,
+        credentials,
+        options,
+        None,
+        enter_of(&announced),
+    )
+    .await?;
 
+    // Telnet and a console announce nothing; there the login screen does.
     let seen_before_prompt = [banner_hint.unwrap_or_default(), session.login_screen()].join("\n");
     let hinted = from_banner(registry, &seen_before_prompt);
+    session.set_enter(enter_of(&hinted));
     let preferred = hinted.as_ref().map(|hint| hint.profile_id.as_str());
 
     let probed = first_match(registry, preferred, &mut ViaSession(&mut session)).await?;
@@ -614,6 +635,147 @@ policy:
             "banner_only",
             "the login screen is evidence when no probe command answers"
         );
+    }
+
+    /// A RouterOS console as far as identifying it goes: only a carriage
+    /// return is Enter, and a line feed stays in the line unsent.
+    struct Router {
+        prompt: &'static str,
+        /// What `/system resource print` answers.
+        resource: &'static str,
+        line: String,
+        outbox: std::collections::VecDeque<String>,
+        sent: Arc<std::sync::Mutex<Vec<u8>>>,
+    }
+
+    impl Router {
+        fn new(greeting: &str, prompt: &'static str) -> Router {
+            Router {
+                prompt,
+                resource: include_str!(
+                    "../tests/profiles/mikrotik_routeros/captures/chr-x86-v7/system_resource_print.txt"
+                ),
+                line: String::new(),
+                outbox: [format!("\r\n{greeting}\r\n\r\n{prompt}")].into(),
+                sent: Arc::default(),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Channel for Router {
+        async fn send(&mut self, data: &[u8]) -> Result<(), String> {
+            self.sent.lock().unwrap().extend_from_slice(data);
+            for ch in String::from_utf8_lossy(data).chars() {
+                if ch != '\r' {
+                    self.line.push(ch);
+                    continue;
+                }
+                let line = std::mem::take(&mut self.line);
+                let answer = match line.as_str() {
+                    "" => String::new(),
+                    "/system resource print" => {
+                        self.resource.lines().collect::<Vec<_>>().join("\r\n")
+                    }
+                    _ => "bad command name (line 1 column 1)".to_string(),
+                };
+                self.outbox
+                    .push_back(format!("{line}\r\n{answer}\r\n{}", self.prompt));
+            }
+            Ok(())
+        }
+
+        async fn recv(&mut self) -> Result<Option<Vec<u8>>, String> {
+            if self.outbox.is_empty() {
+                tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+            }
+            Ok(self.outbox.pop_front().map(String::into_bytes))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_router_that_leaves_a_line_feed_unsent_is_identified() {
+        let (registry, _) = Registry::builtin();
+        // Over SSH the identification string names it before anything is
+        // typed; over Telnet and on a console only its greeting does.
+        for (greeting, banner) in [
+            ("Welcome", Some("SSH-2.0-ROSSSH")),
+            ("MikroTik RouterOS 7.15.1 (c) 1999-2024", None),
+        ] {
+            let router = Router::new(greeting, "[admin@core-rtr] > ");
+            let (mut session, found) = probe_session(
+                Box::new(router),
+                &registry,
+                &credentials(),
+                &SessionOptions::default(),
+                banner,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                (found.profile_id.as_str(), found.method),
+                ("mikrotik_routeros", DetectMethod::Probe),
+                "{banner:?}: the probe has confirmed it: {found:?}"
+            );
+            assert_eq!(session.hostname(), "core-rtr");
+            let again = session.exec("/system resource print").await.unwrap();
+            assert!(again.output.contains("MikroTik"), "{}", again.output);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_announced_router_that_waits_for_a_key_is_woken_with_its_own_enter() {
+        let (registry, _) = Registry::builtin();
+        // Nothing is on the screen yet, so the login has to press Enter first.
+        let mut router = Router::new("", "[admin@core-rtr] > ");
+        router.outbox.clear();
+        let (_, found) = probe_session(
+            Box::new(router),
+            &registry,
+            &credentials(),
+            &SessionOptions::default(),
+            Some("SSH-2.0-ROSSSH"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(found.profile_id, "mikrotik_routeros", "{found:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_that_names_nothing_is_still_asked_with_line_feeds() {
+        let (registry, _) = Registry::builtin();
+        let router = Router::new("Welcome", "core-rtr> ");
+        let sent = router.sent.clone();
+        let _ = probe_session(
+            Box::new(router),
+            &registry,
+            &credentials(),
+            &SessionOptions::default(),
+            Some("SSH-2.0-OpenSSH_9.6"),
+        )
+        .await;
+        let sent = String::from_utf8(sent.lock().unwrap().clone()).unwrap();
+        assert!(sent.contains('\n') && !sent.contains('\r'), "{sent:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_named_device_whose_prompt_does_not_fit_stays_usable() {
+        let (registry, _) = Registry::builtin();
+        // It announces RouterOS and answers like one behind another prompt:
+        // the session goes back to `generic`, and must keep the Enter that works.
+        let router = Router::new("Welcome", "core-rtr> ");
+        let (mut session, found) = probe_session(
+            Box::new(router),
+            &registry,
+            &credentials(),
+            &SessionOptions::default(),
+            Some("SSH-2.0-ROSSSH"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(found.profile_id, GENERIC, "{found:?}");
+        let answer = session.exec("/system resource print").await.unwrap();
+        assert!(answer.output.contains("MikroTik"), "{}", answer.output);
     }
 
     #[tokio::test(start_paused = true)]

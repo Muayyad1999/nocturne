@@ -1,0 +1,353 @@
+//! Which name Nocturne signs in with over SSH: the credential's, and for a
+//! session it reads itself on a RouterOS device, that name with the session
+//! options of the device type behind it. The far end is a real SSH server
+//! that keeps the user name of everyone it let in.
+
+use std::net::SocketAddr;
+
+use nocturne_drivers::model::Kind;
+use nocturne_transport::serve::{ServerHandle, SessionHandler, SshServerConfig, serve_ssh};
+use nocturne_transport::{Input, TransportKind};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::jobs;
+use crate::store::LogQuery;
+use crate::testing::builder;
+
+const PASSWORD: &str = "Vx3-router-pass";
+/// The credential's user name with the options of the shipped device type.
+const WITH_OPTIONS: &str = "admin+ct511w4098h";
+
+/// A RouterOS console. What it prints for `/system resource print` and
+/// `/system identity print` was recorded from real devices (the drivers'
+/// captures, whose SOURCE.md says where each came from); greeting and echo
+/// are written by hand.
+#[derive(Clone, Default)]
+struct Router {
+    signed_in: Arc<Mutex<Vec<String>>>,
+}
+
+impl Router {
+    fn answer(command: &str) -> &'static str {
+        match command {
+            "/system resource print" => include_str!(
+                "../../../nocturne-drivers/tests/profiles/mikrotik_routeros/captures/chr-x86-v7/system_resource_print.txt"
+            ),
+            "/system identity print" => include_str!(
+                "../../../nocturne-drivers/tests/profiles/mikrotik_routeros/captures/chr-x86-v7/system_identity_print.txt"
+            ),
+            _ => "bad command name (line 1 column 1)",
+        }
+    }
+
+    /// The names of everyone who got a shell, in order.
+    fn signed_in(&self) -> Vec<String> {
+        self.signed_in.lock().clone()
+    }
+
+    async fn serve(&self, users: &[&str]) -> ServerHandle {
+        serve_ssh(
+            SshServerConfig {
+                users: users
+                    .iter()
+                    .map(|user| (user.to_string(), PASSWORD.to_string()))
+                    .collect(),
+                ..SshServerConfig::default()
+            },
+            Arc::new(self.clone()),
+        )
+        .await
+        .expect("an SSH server")
+    }
+}
+
+#[async_trait]
+impl SessionHandler for Router {
+    async fn open(
+        &self,
+        _peer: SocketAddr,
+        user: Option<&str>,
+        _cols: u16,
+        _rows: u16,
+    ) -> Option<Connection> {
+        self.signed_in
+            .lock()
+            .push(user.unwrap_or_default().to_string());
+        let info = ConnectionInfo {
+            kind: Some(TransportKind::Sim),
+            ..ConnectionInfo::default()
+        };
+        let (connection, mut backend) = Connection::pair(info, 64);
+        tokio::spawn(async move {
+            let say = |text: String| backend.output.send(Output::Data(text.into_bytes().into()));
+            let prompt = "[admin@core-rtr] > ";
+            let _ = say(format!("\r\n  MikroTik RouterOS 7.15.1\r\n\r\n{prompt}")).await;
+            let mut line = String::new();
+            while let Some(input) = backend.input.recv().await {
+                let bytes = match input {
+                    Input::Data(bytes) => bytes,
+                    Input::Close => break,
+                    _ => continue,
+                };
+                for byte in bytes.iter().copied() {
+                    // Only a carriage return is Enter. A line feed stays in
+                    // the line, which is then no command the router knows.
+                    if byte != b'\r' {
+                        line.push(byte as char);
+                        continue;
+                    }
+                    let command = std::mem::take(&mut line);
+                    if command == "quit" {
+                        let _ = backend.output.send(Output::Closed { reason: None }).await;
+                        return;
+                    }
+                    let answer = Router::answer(command.trim())
+                        .lines()
+                        .collect::<Vec<_>>()
+                        .join("\r\n");
+                    let _ = say(format!("{command}\r\n{answer}\r\n\r\n{prompt}")).await;
+                }
+            }
+        });
+        Some(connection)
+    }
+}
+
+/// An app with one credential, `username` and [`PASSWORD`].
+async fn app_as(username: &str) -> (App, String) {
+    let app = builder().build();
+    let credential = app
+        .rpc(
+            "credentials.create",
+            json!({"name": "routers", "username": username, "password": PASSWORD}),
+        )
+        .await
+        .unwrap();
+    (app, credential["id"].as_str().unwrap().to_string())
+}
+
+/// Put what listens at `server` in the inventory.
+async fn device(app: &App, credential: &str, server: &ServerHandle, extra: Value) -> String {
+    let port = server.local_addr().port();
+    let mut device = json!({
+        "name": format!("router-{port}"), "address": "127.0.0.1", "port": port,
+        "credential_id": credential, "profile": "mikrotik_routeros",
+    });
+    for (key, value) in extra.as_object().unwrap() {
+        device[key] = value.clone();
+    }
+    let created = app.rpc("devices.create", device).await.unwrap();
+    created["id"].as_str().unwrap().to_string()
+}
+
+/// Everything the audit trail and the other logs say, as one text.
+fn logged(app: &App) -> String {
+    let entries = app
+        .store()
+        .log_query(&LogQuery {
+            limit: Some(500),
+            ..LogQuery::default()
+        })
+        .unwrap();
+    serde_json::to_string(&entries).unwrap()
+}
+
+/// The code and the message of a login that must fail.
+async fn refused(app: &App, id: &str) -> (String, String) {
+    let test = app.rpc("devices.test", json!({"id": id})).await.unwrap();
+    assert_eq!(
+        (test["ok"].as_bool(), test["failed_at"].as_str()),
+        (Some(false), Some("connect")),
+        "{test}"
+    );
+    let text = |key: &str| test["error"][key].as_str().unwrap().to_string();
+    (text("code"), text("message"))
+}
+
+#[tokio::test]
+async fn a_collection_signs_in_to_routeros_with_the_session_options() {
+    let router = Router::default();
+    // Only the name with the options is let in: nothing else would work.
+    let server = router.serve(&[WITH_OPTIONS]).await;
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({})).await;
+
+    let started = app
+        .rpc("collect.run", json!({"id": id, "kinds": ["facts"]}))
+        .await
+        .unwrap();
+    jobs::wait(&app, started["job_id"].as_str().unwrap())
+        .await
+        .unwrap();
+
+    let facts = crate::collect::latest(&app, &id, Kind::Facts)
+        .unwrap()
+        .expect("the facts were read");
+    assert!(
+        serde_json::to_string(&facts).unwrap().contains("RouterOS"),
+        "{facts:?}"
+    );
+    assert_eq!(router.signed_in(), [WITH_OPTIONS]);
+
+    // A read by hand goes the same way.
+    app.rpc(
+        "devices.exec",
+        json!({"id": id, "command": "/system identity print"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(router.signed_in(), [WITH_OPTIONS, WITH_OPTIONS]);
+
+    // The options are between Nocturne and the SSH server; no record of the
+    // work, and no credential, takes them for part of the user's name.
+    assert!(!logged(&app).contains("+ct"), "{}", logged(&app));
+    let credentials = app.rpc("credentials.list", Value::Null).await.unwrap();
+    assert_eq!(credentials[0]["username"], "admin", "{credentials}");
+}
+
+#[tokio::test]
+async fn a_raw_session_and_sftp_sign_in_with_the_plain_name() {
+    let router = Router::default();
+    let server = router.serve(&["admin"]).await;
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({})).await;
+    let device = inventory::find(&app, &id).unwrap();
+
+    open(&app, &device, &OpenOptions::default())
+        .await
+        .unwrap()
+        .close()
+        .await;
+    assert_eq!(router.signed_in(), ["admin"]);
+    // What SFTP builds its own connection from.
+    assert_eq!(device_endpoint(&app, &device).unwrap().username, "admin");
+}
+
+#[tokio::test]
+async fn a_device_gets_the_options_from_the_session_after_it_was_identified() {
+    let router = Router::default();
+    let server = router.serve(&["admin", WITH_OPTIONS]).await;
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({"profile": ""})).await;
+
+    for (detected, names) in [(true, vec!["admin"]), (false, vec!["admin", WITH_OPTIONS])] {
+        let session = cli(&app, &id, CliOptions::default()).await.unwrap();
+        assert_eq!(session.platform.profile.id, "mikrotik_routeros");
+        assert_eq!(session.detected, detected);
+        session.close().await;
+        assert_eq!(router.signed_in(), names);
+    }
+}
+
+#[tokio::test]
+async fn a_name_with_its_own_options_is_sent_as_it_stands() {
+    let router = Router::default();
+    let server = router.serve(&["admin+ct80w"]).await;
+    let (app, credential) = app_as("admin+ct80w").await;
+    let id = device(&app, &credential, &server, json!({})).await;
+    cli(&app, &id, CliOptions::default())
+        .await
+        .unwrap()
+        .close()
+        .await;
+    assert_eq!(router.signed_in(), ["admin+ct80w"]);
+
+    // Refused, there is no second name to explain.
+    let stranger = router.serve(&["somebody"]).await;
+    let id = device(&app, &credential, &stranger, json!({})).await;
+    let (code, message) = refused(&app, &id).await;
+    assert_eq!(code, "auth");
+    assert!(!message.contains("The name Nocturne gave"), "{message}");
+}
+
+#[tokio::test]
+async fn a_refused_login_says_which_name_was_sent_and_is_not_tried_again() {
+    // Not a RouterOS at all: it knows `admin`, and would let a second try in.
+    let router = Router::default();
+    let server = router.serve(&["admin"]).await;
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({})).await;
+
+    let (code, message) = refused(&app, &id).await;
+    assert_eq!(code, "auth");
+    for part in [
+        "The name Nocturne gave was `admin+ct511w4098h`",
+        "user name `admin` ",
+        "MikroTik RouterOS",
+        "not tried again",
+    ] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
+    assert!(!message.contains(PASSWORD), "{message}");
+    assert_eq!(
+        router.signed_in(),
+        [""; 0],
+        "a second try with the plain name"
+    );
+}
+
+#[tokio::test]
+async fn a_device_that_was_not_reached_is_not_explained_as_a_refused_login() {
+    let (app, credential) = app_as("admin").await;
+    let server = Router::default().serve(&[WITH_OPTIONS]).await;
+    let id = device(&app, &credential, &server, json!({})).await;
+    server.shutdown().await;
+    let (code, message) = refused(&app, &id).await;
+    assert_ne!(code, "auth", "{message}");
+    assert!(
+        !message.contains("+ct") && !message.contains("not tried again"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn a_jump_host_is_signed_in_to_with_the_plain_name() {
+    let (app, credential) = app_as("admin").await;
+    let router = Router::default();
+    let target = router.serve(&[WITH_OPTIONS]).await;
+
+    // This server takes `admin` and then refuses to forward, so getting past
+    // the login is what shows which name the hop was given.
+    let hop = router.serve(&["admin"]).await;
+    let hop_id = device(&app, &credential, &hop, json!({})).await;
+    let id = device(
+        &app,
+        &credential,
+        &target,
+        json!({"jump_device_id": hop_id}),
+    )
+    .await;
+    let (code, message) = refused(&app, &id).await;
+    assert_ne!(code, "auth", "{message}");
+    let chain = jump_chain(&app, Some(&hop_id), "admin@target").unwrap();
+    assert_eq!(chain[0].username, "admin");
+
+    // A hop that refuses the login is not explained with the target's name.
+    let closed = router.serve(&["somebody"]).await;
+    let closed_id = device(&app, &credential, &closed, json!({})).await;
+    app.rpc(
+        "devices.update",
+        json!({"id": id, "jump_device_id": closed_id}),
+    )
+    .await
+    .unwrap();
+    let (code, message) = refused(&app, &id).await;
+    assert_eq!(code, "auth");
+    assert!(message.contains("jump host"), "{message}");
+    assert!(!message.contains("+ct"), "{message}");
+
+    // And the chain's own complaints name the target's user as it is.
+    let mut lost = inventory::find(&app, &id).unwrap();
+    lost.jump_device_id = Some("gone".into());
+    let platform = profiles::platform(&app, "mikrotik_routeros").unwrap();
+    let err = open_as(&app, &lost, &OpenOptions::default(), Some(&platform))
+        .await
+        .map(|_| ())
+        .expect_err("no such jump host");
+    assert!(
+        err.message.contains("`gone`") && err.message.contains("admin@127.0.0.1"),
+        "{}",
+        err.message
+    );
+}

@@ -393,6 +393,11 @@ a failure: what a device says when it does not understand a command often
 identifies it just as well. If nothing matches, the session stays on
 `generic`, which is still a usable terminal.
 
+A banner that names a platform does one thing more: the login with `generic`
+ends its lines the way that platform's `cli.newline` says. RouterOS leaves a
+line feed unsent, so without this its probe would never be answered. A device
+that names nothing gets the line feed of `generic`.
+
 ### `cli`
 
 | Key | Meaning |
@@ -400,7 +405,7 @@ identifies it just as well. If nothing matches, the session stays on
 | `prompt` | Matches a whole prompt line. A `(?P<host>…)` group pins it to this device's hostname. |
 | `user_prompt`, `config_prompt` | Which prompts mean unprivileged and configuration mode. |
 | `enable` | `command` and `password_prompt`, where the platform has a privileged mode. |
-| `login` | `username_prompt`, `password_prompt`, `failure`, and `username_suffix` — appended to the user name when the driver authenticates (RouterOS's `+ct511w4098h`, which turns colour, terminal detection and paging off). |
+| `login` | `username_prompt`, `password_prompt`, `failure`, and `username_suffix` — session options the platform takes behind the user name (RouterOS's `+ct511w4098h`, which turns colour, terminal detection and paging off). See [below](#options-behind-the-user-name). |
 | `init` | Commands sent once after login. |
 | `pager` | `pattern` of the "more" prompt and the `key` that continues (` ` on most, `d` on RouterOS). |
 | `newline` | What Enter is. `"\n"` by default, `"\r"` on RouterOS. Over Telnet a `"\n"` goes out as `"\r\n"`, the only line end the standard knows. |
@@ -474,6 +479,28 @@ A profile's own commands (`init`, `collect`, `save`, answers, the dead-man
 switch) are held to the same rules when the profile is loaded, so a command
 that could not be typed is a problem of the profile and not a surprise on the
 first device.
+
+#### Options behind the user name
+
+On a platform with a `login.username_suffix`, every session that Nocturne
+reads or writes itself signs in with it, over SSH as well as on Telnet and a
+console: collection, backups, changes, jobs and the assistant's reads. Write
+the plain name (`admin`) in the credential; the audit trail and every screen
+go on showing that name.
+
+* An SSH terminal you open yourself, SFTP and a jump host sign in with the
+  plain name: you want the colours and the width of your own window, and the
+  other two open no command line. A Telnet or console tab in which Nocturne
+  types the login for you does use the suffix.
+* A name that already holds the character the suffix starts with is sent as it
+  stands, so `admin+ct80w` in a credential keeps the options you chose. Begin
+  a suffix with a character that no user name on the platform can hold.
+* A device whose type is not known yet gets the plain name. The session after
+  the one that identified it gets the suffix.
+* When an SSH login is refused, the error names both the name that was sent
+  and the one in the credential. Nocturne does not try again with the plain
+  name, because every refused login can count towards locking the account. The
+  usual cause is a device that is not of the type it is set to.
 
 ### `config`
 

@@ -469,20 +469,56 @@ pub fn jump_chain(app: &App, first: Option<&str>, target: &str) -> AppResult<Vec
 
 /// Open the transport to a device. No login automation beyond what the
 /// transport itself does (SSH authentication).
+///
+/// Over SSH this signs in with the credential's user name as it is. It is for
+/// a person at a terminal, who wants the colours and the width of their own
+/// window; sessions Nocturne reads itself come from [`cli`].
 pub async fn open(app: &App, device: &Device, options: &OpenOptions) -> AppResult<Connection> {
+    open_as(app, device, options, None).await
+}
+
+/// [`open`], signing in over SSH the way `driver` wants it for a session that
+/// a program reads: with the options the device type puts behind the user
+/// name (`cli.login.username_suffix`).
+///
+/// Only the name handed to the SSH server changes. Jump hosts are signed in to
+/// with their plain names, because no shell is opened there, and everything
+/// that says who signed in goes on naming the credential's own user.
+async fn open_as(
+    app: &App,
+    device: &Device,
+    options: &OpenOptions,
+    driver: Option<&Platform>,
+) -> AppResult<Connection> {
     let settings = connection_settings(app);
     match device.transport {
         Transport::Ssh => {
-            let params = ssh_params(
+            let mut params = ssh_params(
                 app,
                 device_endpoint(app, device)?,
                 &options.term,
                 (options.cols, options.rows),
                 true,
             )?;
-            connect_ssh(&params, verifier(app))
-                .await
-                .map_err(|err| with_host_key_details(app, device, err.into()))
+            let username = params.username.clone();
+            if let Some(platform) = driver {
+                // One name for every method: the transport offers the key, the
+                // password and keyboard-interactive under `params.username`.
+                params.username = platform
+                    .profile
+                    .cli
+                    .login
+                    .login_name(&username)
+                    .into_owned();
+            }
+            connect_ssh(&params, verifier(app)).await.map_err(|err| {
+                let refused_here = refused_by_target(&err);
+                let mut err = with_host_key_details(app, device, err.into());
+                if refused_here && let Some(platform) = driver {
+                    err.message.push_str(&sent_name_note(platform, &username));
+                }
+                err
+            })
         }
         Transport::Telnet => {
             if device.jump_device_id.is_some() {
@@ -529,6 +565,34 @@ pub async fn open(app: &App, device: &Device, options: &OpenOptions) -> AppResul
             device.name
         ))),
     }
+}
+
+/// Whether the device itself refused the login, and not a jump host on the
+/// way: the transport puts `[jump host …]` in front of what it tried there.
+fn refused_by_target(err: &TransportError) -> bool {
+    matches!(err, TransportError::AuthFailed { tried, .. }
+        if !tried.first().is_some_and(|first| first.starts_with('[')))
+}
+
+/// What to add to a refused login when the device was given another name than
+/// the credential holds; empty when it was not.
+///
+/// The login is deliberately not tried again with the plain name. The device
+/// does not say whether it disliked the name or the password, and a second
+/// round with the same wrong password is one failure more towards a locked
+/// account, at every poll. The usual cause is a device that is not what its
+/// type says, which the person reading this can put right.
+fn sent_name_note(platform: &Platform, username: &str) -> String {
+    let login = &platform.profile.cli.login;
+    let sent = login.login_name(username);
+    if sent == username {
+        return String::new();
+    }
+    format!(
+        ". The name Nocturne gave was `{sent}`: the credential's user name `{username}` with the session options `{}` that the device type {} takes behind it. \
+         If the device is of another type, set the right one; if the type is right, check the credential. It was not tried again as `{username}`, because every refused login can count towards locking the account.",
+        login.username_suffix, platform.profile.name,
+    )
 }
 
 // ------------------------------------------------------------- CLI sessions
@@ -709,13 +773,16 @@ async fn cli_staged(
         .map_err(|_| connecting(AppError::internal("device gate closed")))?;
 
     let credential = resolved_credential(app, &device).map_err(connecting)?;
-    let connection = open(app, &device, &OpenOptions::default())
+    let logging_in = |err: AppError| ("login", err);
+    // Before connecting, because the device type has a say in the name to sign
+    // in with. A device nobody has identified yet gets the plain name, and the
+    // session after the one that identifies it gets the options.
+    let known = which_platform(app, &device).map_err(logging_in)?;
+    let connection = open_as(app, &device, &OpenOptions::default(), known.as_deref())
         .await
         .map_err(connecting)?;
     let info = connection.info().clone();
 
-    let logging_in = |err: AppError| ("login", err);
-    let known = which_platform(app, &device).map_err(logging_in)?;
     let driver_credentials = Credentials {
         username: Some(credential.username.clone()).filter(|name| !name.is_empty()),
         password: credential
@@ -1032,6 +1099,9 @@ pub fn init(builder: &mut AppBuilder) {
         },
     );
 }
+
+#[cfg(test)]
+mod login_tests;
 
 #[cfg(test)]
 mod tests {

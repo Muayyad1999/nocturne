@@ -215,7 +215,9 @@ pub struct Login {
     pub username_prompt: String,
     pub password_prompt: String,
     pub failure: String,
-    /// Appended to the username (RouterOS uses `+ct511w4098h` to disable colours and paging).
+    /// Session options the platform takes behind the user name (RouterOS's
+    /// `+ct511w4098h`: no colours, no terminal detection, a wide and tall
+    /// terminal). See [`Login::login_name`].
     pub username_suffix: String,
 }
 
@@ -227,6 +229,36 @@ impl Default for Login {
             failure: r"(?i)(?:authentication fail|login (?:invalid|incorrect|failed)|access denied|bad passwords?|permission denied)"
                 .into(),
             username_suffix: String::new(),
+        }
+    }
+}
+
+impl Login {
+    /// The name to sign in with so that the session gets the platform's own
+    /// options: `admin` becomes `admin+ct511w4098h` on RouterOS, and stays
+    /// `admin` on a platform that has no such thing.
+    ///
+    /// A name that already carries options is sent as it stands: whoever
+    /// wrote `admin+ct80w` into a credential meant it, and a second set
+    /// behind the first would be a name the device does not know. Carrying
+    /// options means holding the character the suffix starts with, which is
+    /// therefore expected to be one that no user name on that platform can
+    /// hold; the profile says why that is so.
+    pub fn login_name<'a>(&self, username: &'a str) -> Cow<'a, str> {
+        let Some(mark) = self.username_suffix.chars().next() else {
+            return Cow::Borrowed(username);
+        };
+        // A suffix that begins like a name does marks nothing: then only the
+        // whole of it says that it is there already.
+        let has_options = if mark.is_alphanumeric() {
+            username.ends_with(&self.username_suffix)
+        } else {
+            username.contains(mark)
+        };
+        if username.is_empty() || has_options {
+            Cow::Borrowed(username)
+        } else {
+            Cow::Owned(format!("{username}{}", self.username_suffix))
         }
     }
 }
@@ -2168,6 +2200,29 @@ mod tests {
     use std::slice;
 
     use super::*;
+
+    #[test]
+    fn a_login_name_gets_the_options_once_and_only_where_there_are_any() {
+        let plain = Login::default();
+        assert_eq!(plain.login_name("admin"), "admin");
+        assert_eq!(plain.login_name("admin+ct"), "admin+ct");
+
+        let suffixed = |suffix: &str| Login {
+            username_suffix: suffix.into(),
+            ..Login::default()
+        };
+        let login = suffixed("+ct511w4098h");
+        assert_eq!(login.login_name("admin"), "admin+ct511w4098h");
+        assert_eq!(login.login_name("noc@corp"), "noc@corp+ct511w4098h");
+        assert_eq!(login.login_name("admin+ct80w"), "admin+ct80w");
+        assert_eq!(login.login_name("admin+ct511w4098h"), "admin+ct511w4098h");
+        assert_eq!(login.login_name(""), "", "no name is not a name");
+
+        // A suffix that begins with a letter: names hold that letter too.
+        let login = suffixed("nocolor");
+        assert_eq!(login.login_name("anna"), "annanocolor");
+        assert_eq!(login.login_name("annanocolor"), "annanocolor");
+    }
 
     const BASE: &str = r#"
 id: _switch_base

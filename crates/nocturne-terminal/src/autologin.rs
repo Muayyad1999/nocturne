@@ -18,7 +18,7 @@
 
 use std::time::Duration;
 
-use nocturne_drivers::profile::Cli;
+use nocturne_drivers::profile::{Cli, Login};
 use nocturne_drivers::term::Screen;
 use regex::Regex;
 use tokio::time::Instant;
@@ -46,7 +46,7 @@ struct Dialect {
     /// A password prompt that is not asking for the login password: a
     /// first-boot wizard, an expired password, `enable`, `sudo`.
     not_login: Regex,
-    username_suffix: String,
+    login: Login,
     newline: String,
 }
 
@@ -59,7 +59,7 @@ impl Dialect {
             not_login: Regex::new(
                 r"(?i)\b(new|old|current|confirm|retype|re-?enter|again|verify|change|expired|enable|secret|sudo|passphrase)\b",
             )?,
-            username_suffix: cli.login.username_suffix.clone(),
+            login: cli.login.clone(),
             newline: cli.newline.clone(),
         })
     }
@@ -193,7 +193,7 @@ impl AutoLogin {
                     self.finish();
                     return None;
                 };
-                let reply = self.line(&format!("{username}{}", self.dialect.username_suffix));
+                let reply = self.line(&self.dialect.login.login_name(username));
                 self.username_sent = true;
                 // The answered prompt must not be mistaken for a new one while its echo arrives.
                 self.screen.clear_current_line();
@@ -406,6 +406,16 @@ mod tests {
         assert_eq!(login.act(now + Duration::from_millis(100)), None);
         let reply = login.act(now + SETTLE).unwrap();
         assert_eq!(reply.as_slice(), b"admin+ct\r");
+
+        // A name that brings its own options is typed as it stands.
+        let own = Credentials {
+            username: Some("admin+c80w".into()),
+            password: None,
+        };
+        let mut login = AutoLogin::new(&cli, own, now).unwrap();
+        login.observe(b"MikroTik Login: ", now);
+        let reply = login.act(now + SETTLE).unwrap();
+        assert_eq!(reply.as_slice(), b"admin+c80w\r");
     }
 
     #[test]
