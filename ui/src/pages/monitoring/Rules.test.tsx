@@ -67,6 +67,13 @@ it('a channel that is switched off says so beside its name', async () => {
   expect(cells('Operations wall')[0]).toBe('Operations wallScreens');
 });
 
+it('a channel behind the locked vault waits, and one that is switched off waits for nothing', async () => {
+  engine.answers['notify.channels.list'] = [{ ...hook, locked: true, held: 2 }, { ...hook, id: 'off', name: 'Old hook', enabled: false, locked: true }];
+  await page.open(<RulesTab />);
+  expect(cells('NOC Slack')[0]).toBe('NOC SlackSlackWaits for the vault');
+  expect(cells('Old hook')[0]).toBe('Old hookSlackOff');
+});
+
 it('another screen channel can be deleted, and nobody is told of a URL it never had', async () => {
   await page.open(<RulesTab />);
   await openMenu('Operations wall');
