@@ -1,0 +1,163 @@
+[
+ {
+  "name": "a new community leaves the old session open",
+  "file": "crates/nocturne-app/src/snmp/session.rs",
+  "old": "access.priv_protocol, stored.updated_at",
+  "new": "access.priv_protocol, 0",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "a deleted device is asked on",
+  "file": "crates/nocturne-app/src/snmp/ask.rs",
+  "old": "        self.still_wanted().map_err(Trouble::Bad)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "what was read of a device that is no longer so is kept",
+  "file": "crates/nocturne-app/src/snmp/mod.rs",
+  "old": "    reader.agent.still_wanted().map_err(AppError::conflict)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "the agent's time runs while another reads",
+  "file": "crates/nocturne-app/src/snmp/mod.rs",
+  "old": "    agent.begin(Kind::Interfaces);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "an agent that cannot be asked ends the collection",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "snmp::identify(app, &device).await.ok().flatten();",
+  "new": "snmp::identify(app, &device).await?;",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "a kind the agent does not have stays failed",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "        if failure.is_some_and(|failure| failure.source == source) {",
+  "new": "        if false && failure.is_some_and(|failure| failure.source == source) {",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "failures of an agent that is switched off are listed",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "            if failure.source == OVER_SNMP\n",
+  "new": "            if failure.source.is_empty()\n",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "a table is stamped when the last one is in",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "                reading.at = began.map(|(_, at)| *at);",
+  "new": "                reading.at = began.map(|_| now_ms());",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "too big for a row is the end",
+  "file": "crates/nocturne-snmp/src/client/walk.rs",
+  "old": "if error.is_too_big() && width > 1 =>",
+  "new": "if error.is_too_big() && width > 1_000 =>",
+  "test": "cargo test -p nocturne-snmp --lib -- client::tests"
+ },
+ {
+  "name": "a locked vault is the devices' failure",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": " && app.vault().state() != VaultState::Locked",
+  "new": "",
+  "test": "cargo test -p nocturne-monitor --lib -- tables:: tests::tables"
+ },
+ {
+  "name": "whoever waits is read whatever happened",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "            if !is_still_due(&app, &state, &device_id) {",
+  "new": "            if false && !is_still_due(&app, &state, &device_id) {",
+  "test": "cargo test -p nocturne-monitor --lib -- tables:: tests::tables"
+ },
+ {
+  "name": "a turn that was not taken is lost",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "                    entry.tables.hand_back(before);",
+  "new": "                    let _ = (&entry, before);",
+  "test": "cargo test -p nocturne-monitor --lib -- tables:: tests::tables"
+ },
+ {
+  "name": "an agent that answers again waits for the slow round",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "            if runtime.agent_silent && answer.is_ok() {",
+  "new": "            if false && runtime.agent_silent && answer.is_ok() {",
+  "test": "cargo test -p nocturne-monitor --lib -- tables:: tests::tables"
+ },
+ {
+  "name": "the command line's failures rest the agent",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "failure.source == \"snmp\" && ",
+  "new": "",
+  "test": "cargo test -p nocturne-monitor --lib -- tables:: tests::tables"
+ },
+ {
+  "name": "a changed credential does not wake what rests",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "        device.tables.mend();\n",
+  "new": "",
+  "test": "cargo test -p nocturne-monitor --lib -- tables:: tests::tables"
+ },
+ {
+  "name": "the next one asks the scope of the last",
+  "file": "crates/nocturne-app/src/snmp/session.rs",
+  "old": "            session.set_scope(None);\n",
+  "new": "            let _ = session;\n",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "two reads of a device run into each other",
+  "file": "crates/nocturne-app/src/snmp/mod.rs",
+  "old": "    let _turn = app.state::<SnmpState>().turn(&device.id).await;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "since when it has been failing is forgotten",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "since: before.as_ref().map_or(at, |before| before.since),",
+  "new": "since: at,",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "a session that failed is used again",
+  "file": "crates/nocturne-app/src/snmp/ask.rs",
+  "old": "            lease.discard();\n            return Err(match error {",
+  "new": "            return Err(match error {",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "a silent agent is asked for every kind",
+  "file": "crates/nocturne-app/src/snmp/mod.rs",
+  "old": "                    *self.over = Some(format!(\"not asked for, because {message}\"));",
+  "new": "                    let _ = message;",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "a table may weigh anything",
+  "file": "crates/nocturne-app/src/snmp/ask.rs",
+  "old": "            if walk.octets() > MOST_OCTETS {",
+  "new": "            if walk.octets() > usize::MAX - 1 {",
+  "test": "cargo test -p nocturne-app --lib -- snmp:: collect::"
+ },
+ {
+  "name": "SNMPv1: one missing object costs the others",
+  "file": "crates/nocturne-app/src/snmp/session.rs",
+  "old": "                        Some(blamed) if blamed < pending.len() => {\n                            pending.remove(blamed);\n",
+  "new": "                        Some(blamed) if blamed < pending.len() => {\n                            pending.clear();\n",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "all tables at the polls' gate",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "limit.min(tables::AT_ONCE) as usize",
+  "new": "limit as usize",
+  "test": "cargo test -p nocturne-monitor --lib -- tables:: tests::tables"
+ }
+]
