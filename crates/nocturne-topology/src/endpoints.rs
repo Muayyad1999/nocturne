@@ -18,6 +18,10 @@ use crate::model::{Confidence, End, Link, LinkKind, Node, NodeKind, Status};
 pub enum PortKind {
     /// No other network device is seen here and few MACs are learnt: an edge port.
     Access,
+    /// No other network device is seen here either, nothing says it is a trunk,
+    /// and more MACs are learnt than a host has: a switch nobody manages, say.
+    /// Nearer to what is looked for than any port known to lead on.
+    Crowded,
     /// Carries many VLANs or many MACs.
     Trunk,
     /// A neighbour protocol sees another network device here.
@@ -28,7 +32,7 @@ impl PortKind {
     pub fn as_str(self) -> &'static str {
         match self {
             PortKind::Access => "access",
-            PortKind::Trunk => "trunk",
+            PortKind::Crowded | PortKind::Trunk => "trunk",
             PortKind::Uplink => "uplink",
         }
     }
@@ -71,22 +75,12 @@ pub fn classify(
             "the port is configured as a trunk".to_string(),
         );
     }
-    let canonical = interface
-        .map(|interface| ifname::long(&interface.name))
-        .unwrap_or_default();
-    // `Trk1`, `LAG 1`, `ae0`, `bond1`: the name says it to a person only. An
-    // SNMP agent says it by the kind, and other sources by the members.
-    let is_aggregate = interface
-        .is_some_and(|interface| interface.kind == "ieee8023adLag" || interface.members.is_some());
-    if is_aggregate
-        || canonical.starts_with("Port-channel")
-        || canonical.starts_with("Bundle-Ether")
-    {
+    if interface.is_some_and(is_aggregate) {
         return (PortKind::Trunk, "the port is a link aggregate".to_string());
     }
     if macs_on_port > max_access_macs {
         return (
-            PortKind::Trunk,
+            PortKind::Crowded,
             format!(
                 "{macs_on_port} MAC addresses are learnt here, more than an access port normally has"
             ),
@@ -98,6 +92,17 @@ pub fn classify(
         "no network neighbour is seen on this port and it has learnt few MAC addresses"
     };
     (PortKind::Access, detail.to_string())
+}
+
+/// Whether an interface is several ports that are one. `Trk1`, `LAG 1`, `ae0`,
+/// `bond1`: most names say it to a person only. An SNMP agent says it by the
+/// kind, and other sources by the members.
+pub fn is_aggregate(interface: &Interface) -> bool {
+    let name = ifname::long(&interface.name);
+    interface.kind == "ieee8023adLag"
+        || interface.members.is_some()
+        || name.starts_with("Port-channel")
+        || name.starts_with("Bundle-Ether")
 }
 
 /// MAC address → every port it has been seen on, across every device in scope.
@@ -112,6 +117,17 @@ pub fn sightings(
         let Some(aged) = collected.mac_table.get(device_id) else {
             continue;
         };
+        // A table has thousands of rows and a few dozen ports: each is looked
+        // up once.
+        let names: BTreeMap<&str, String> = aged
+            .rows
+            .iter()
+            .map(|entry| entry.interface.as_str())
+            .collect::<BTreeSet<&str>>()
+            .into_iter()
+            .map(|said| (said, collected.port(device_id, said)))
+            .collect();
+        let name_of = |said: &String| names[said.as_str()].clone();
         let mut per_port: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for entry in &aged.rows {
             let Some(mac) = bare_mac(&entry.mac) else {
@@ -121,7 +137,7 @@ pub fn sightings(
                 continue;
             }
             per_port
-                .entry(ifname::long(&entry.interface))
+                .entry(name_of(&entry.interface))
                 .or_default()
                 .insert(mac);
         }
@@ -134,7 +150,7 @@ pub fn sightings(
             if entry.interface.trim().is_empty() {
                 continue;
             }
-            let interface = ifname::long(&entry.interface);
+            let interface = name_of(&entry.interface);
             let macs_on_port = per_port.get(&interface).map_or(0, BTreeSet::len);
             let (kind, why) = classify(
                 collected.interface(device_id, &interface),
@@ -322,7 +338,7 @@ mod tests {
         let trunk = interface("Gi1/0/48", "trunk");
         assert_eq!(classify(Some(&trunk), false, 1, 3).0, PortKind::Trunk);
         // Many MACs on a port nobody configured as a trunk is still not an edge.
-        assert_eq!(classify(None, false, 40, 3).0, PortKind::Trunk);
+        assert_eq!(classify(None, false, 40, 3).0, PortKind::Crowded);
         assert_eq!(classify(None, false, 2, 3).0, PortKind::Access);
         assert_eq!(
             classify(Some(&interface("Po1", "")), false, 1, 3).0,

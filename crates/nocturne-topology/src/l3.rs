@@ -66,7 +66,7 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Addressing {
                     .insert(device_id.clone());
                 members.push(Member {
                     device_id: device_id.clone(),
-                    interface: ifname::long(&interface.name),
+                    interface: interface.name.trim().to_string(),
                     ip,
                     network: info.cidr,
                     status: Status::from_flag(interface.oper_up),

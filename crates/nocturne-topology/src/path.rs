@@ -206,10 +206,7 @@ fn describe(route: &Route, prefix: Option<u8>) -> String {
         detail.push_str(&format!(", next hop {}", route.next_hop.trim()));
     }
     if !route.interface.trim().is_empty() {
-        detail.push_str(&format!(
-            ", out of {}",
-            ifname::long(route.interface.trim())
-        ));
+        detail.push_str(&format!(", out of {}", route.interface.trim()));
     }
     if !route.vrf.is_empty() && route.vrf != "default" {
         detail.push_str(&format!(", in VRF {}", route.vrf));
@@ -295,7 +292,10 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
             return Ok(trace);
         };
 
-        let (best, prefix) = best_routes(&routes.rows, &destination);
+        let (mut best, prefix) = best_routes(&routes.rows, &destination);
+        for route in &mut best {
+            route.interface = collected.port(&current, &route.interface);
+        }
         let Some(route) = best.first().cloned() else {
             trace.hops.push(Hop {
                 node: name.clone(),
@@ -317,7 +317,7 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
                 .map(|route| {
                     let hop = route.next_hop.trim();
                     if hop.is_empty() {
-                        ifname::long(route.interface.trim())
+                        route.interface.clone()
                     } else {
                         hop.to_string()
                     }
@@ -341,7 +341,7 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
             let next_hop = route.next_hop.trim().to_ascii_lowercase();
             let out = Some(route.interface.trim())
                 .filter(|name| !name.is_empty())
-                .map(ifname::long)
+                .map(str::to_string)
                 .or_else(|| interface_towards(&collected, &current, &next_hop));
             trace.hops.push(Hop {
                 node: name.clone(),
@@ -368,7 +368,7 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
         // Connected: the destination is on one of this device's own subnets.
         let out = Some(route.interface.trim())
             .filter(|name| !name.is_empty())
-            .map(ifname::long)
+            .map(str::to_string)
             .or_else(|| interface_towards(&collected, &current, &destination));
         trace.hops.push(Hop {
             node: name.clone(),
@@ -429,7 +429,8 @@ fn last_hop(
     trace.hops.push(Hop {
         node: destination.to_string(),
         device_id: None,
-        in_interface: Some(ifname::long(arp_interface.trim())).filter(|name| !name.is_empty()),
+        in_interface: Some(collected.port(device_id, &arp_interface))
+            .filter(|name| !name.is_empty()),
         out_interface: None,
         via: "arp".to_string(),
         detail: format!(
@@ -469,7 +470,11 @@ fn last_hop(
                 ),
             });
             trace.complete = true;
-            if sighting.kind != PortKind::Access {
+            if sighting.kind <= PortKind::Crowded && sighting.macs_on_port > 1 {
+                let together = crate::locate::together(collected, sighting);
+                trace.notes.push(format!("{destination}: {together}"));
+            }
+            if sighting.kind > PortKind::Crowded {
                 trace.notes.push(
                     "the last hop is a trunk or an uplink, not an edge port: collect `mac_table` \
                      from the access switches to find the port itself"
@@ -497,7 +502,7 @@ fn interface_towards(collected: &Collected, device_id: &str, address: &str) -> O
                 continue;
             };
             if nocturne_tools::subnet::contains(&info.cidr, address).unwrap_or(false) {
-                return Some(ifname::long(&interface.name));
+                return Some(interface.name.trim().to_string());
             }
         }
     }
@@ -515,7 +520,7 @@ fn interface_with_address(collected: &Collected, device_id: &str, address: &str)
                 .iter()
                 .any(|cidr| host_of(cidr).as_deref() == Some(address))
         })
-        .map(|interface| ifname::long(&interface.name))
+        .map(|interface| interface.name.trim().to_string())
 }
 
 #[cfg(test)]

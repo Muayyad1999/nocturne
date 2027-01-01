@@ -6,10 +6,9 @@ use std::collections::BTreeSet;
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::{new_id, now_ms};
 use nocturne_app::{App, inventory};
-use nocturne_drivers::ifname;
 use serde::{Deserialize, Serialize};
 
-use crate::data::Collected;
+use crate::data::{Collected, unlisted};
 use crate::model::{Confidence, End, Link, LinkKind, Node, NodeKind, Status};
 
 const COLLECTION: &str = "topology.manual";
@@ -69,7 +68,7 @@ pub fn save(app: &App, mut link: ManualLink) -> AppResult<ManualLink> {
             .as_ref()
             .map(|name| name.trim())
             .filter(|name| !name.is_empty())
-            .map(ifname::long);
+            .map(unlisted);
     }
     if link.a.device.is_some()
         && link.a.device == link.b.device
@@ -131,9 +130,10 @@ pub fn links(
                         in_scope = false;
                         break;
                     }
+                    let port = end.interface.as_deref();
                     ends.push(End::with_interface(
                         device_id.clone(),
-                        end.interface.clone(),
+                        port.map(|name| collected.port(device_id, name)),
                     ));
                 }
                 None => {

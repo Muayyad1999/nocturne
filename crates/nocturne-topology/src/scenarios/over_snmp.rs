@@ -351,3 +351,412 @@ async fn a_table_cut_short_leaves_the_answer_as_it_was_with_its_age() {
     let best = &good["locations"][good["best"].as_u64().unwrap() as usize];
     assert_eq!(failed[0]["last_good_at"], best["seen_at"], "{failed}");
 }
+
+// ------------------------------------------- the names the devices have
+
+/// A little switch on Linux: its ports are `eth0` to `eth3` and `Port 5`.
+fn linux_switch() -> Mib {
+    let mut mib = Mib::named("SW-SHED", "Synthetic switch on Linux");
+    for port in 1..=4 {
+        let name = format!("eth{}", port - 1);
+        mib.port(10 + port, &name, &name);
+    }
+    mib.port(15, "Port 5", "Port 5")
+        .bridge(&[(1, 11), (2, 12), (3, 13), (4, 14), (5, 15)])
+        .vlan_database(30, 3);
+    mib
+}
+
+async fn graph(app: &App, more: Value) -> Value {
+    let mut params = json!({"layer": "physical"});
+    for (key, value) in more.as_object().into_iter().flatten() {
+        params[key] = value.clone();
+    }
+    app.rpc("topology.get", params).await.unwrap()
+}
+
+/// `a` and `b` of every link, as `device port`, in the order of the names.
+fn cables(graph: &Value) -> Vec<(String, String, String)> {
+    let name = |id: &Value| {
+        let nodes = graph["nodes"].as_array().unwrap();
+        let node = nodes.iter().find(|node| node["id"] == *id);
+        node.expect("the node of an end")["name"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let end = |end: &Value| {
+        format!(
+            "{} {}",
+            name(&end["node"]),
+            end["interface"].as_str().unwrap_or("?")
+        )
+    };
+    let mut cables: Vec<(String, String, String)> = graph["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|link| {
+            let mut ends = [end(&link["a"]), end(&link["b"])];
+            ends.sort();
+            let [a, b] = ends;
+            (a, b, link["confidence"].as_str().unwrap().to_string())
+        })
+        .collect();
+    cables.sort();
+    cables
+}
+
+#[tokio::test]
+async fn a_port_is_called_what_its_switch_calls_it() {
+    let app = app();
+    let network = Network::of(&app);
+    let shed = snmp::device(&app, "SW-SHED", "10.0.0.3", json!({})).await;
+    let mut mib = linux_switch();
+    mib.learned(3, CAMERA, 1)
+        .learned(3, CORE, 5)
+        .address(11, "10.0.30.1/24")
+        .arp(11, CAMERA_IP, CAMERA)
+        .neighbour(
+            &[0, 5, 1],
+            &Announces {
+                mac: CORE,
+                name: "SW-CORE",
+                // What a computer under somebody's desk may call its own.
+                port: "eth0",
+                capabilities: BRIDGE,
+                ..Announces::default()
+            },
+        );
+    let _agent = network.host("10.0.0.3", &mib).await;
+    let outcome = snmp::collect(&app, &shed, json!(null)).await;
+    assert_eq!(outcome["error"], Value::Null, "{outcome}");
+
+    let found = app
+        .rpc("locate.host", json!({"query": CAMERA}))
+        .await
+        .unwrap();
+    assert_eq!(answer(&found).1, "eth0", "{found}");
+    assert!(
+        said(&found).contains("SW-SHED eth0 is the answer"),
+        "{found}"
+    );
+
+    let drawn = graph(&app, json!({"include_endpoints": true})).await;
+    let host = drawn["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|link| link["kind"] == "mac")
+        .expect("the camera is drawn");
+    assert_eq!(host["a"]["interface"], "eth0", "{host}");
+    assert!(
+        cables(&drawn).contains(&(
+            "SW-SHED Port 5".into(),
+            "sw-core eth0".into(),
+            "one_sided".into()
+        )),
+        "{:?}",
+        cables(&drawn)
+    );
+    let table = app
+        .rpc("topology.neighbors", json!({"device_id": shed}))
+        .await
+        .unwrap();
+    assert_eq!(
+        table["rows"][0]["local_interface"], "Port 5",
+        "{table}"
+    );
+
+    // The same in a drawing for somebody who has no Nocturne.
+    let file = app
+        .rpc("topology.export", json!({"format": "mermaid"}))
+        .await
+        .unwrap();
+    let text = file["text"].as_str().unwrap();
+    assert!(text.contains("Port 5") && text.contains("eth0"), "{text}");
+
+    let path = app
+        .rpc("topology.path", json!({"from": "SW-SHED", "to": CAMERA_IP}))
+        .await
+        .unwrap();
+    assert!(!path.to_string().contains("Ethernet0"), "{path}");
+}
+
+/// SONiC has a management port `eth0` and a front panel port `Ethernet0`.
+#[tokio::test]
+async fn two_ports_whose_names_are_written_alike_stay_two() {
+    let app = app();
+    let sonic = device(&app, "LEAF1", "10.0.0.4", "access", "HQ");
+    let port = |name: &str| json!({"name": name, "oper_up": true});
+    let other = "00:1b:21:aa:00:10";
+    store(
+        &app,
+        &sonic,
+        vec![
+            (
+                Kind::Interfaces,
+                vec![port("Ethernet0"), port("eth0"), port("Ethernet4")],
+            ),
+            (
+                Kind::Neighbors,
+                vec![neighbor("Ethernet0", "SPINE1", "Ethernet8", "lldp")],
+            ),
+            (
+                Kind::MacTable,
+                vec![
+                    mac_entry(CAMERA, "eth0", 30),
+                    mac_entry(other, "Ethernet0", 30),
+                ],
+            ),
+        ],
+    );
+    for (mac, name, kind) in [(CAMERA, "eth0", "access"), (other, "Ethernet0", "uplink")] {
+        let found = app.rpc("locate.host", json!({"query": mac})).await.unwrap();
+        assert_eq!(answer(&found), ("LEAF1".into(), name.into(), kind.into()));
+        assert_eq!(found["locations"][0]["macs_on_port"], 1);
+    }
+}
+
+#[tokio::test]
+async fn a_cable_keeps_its_id_when_its_port_gets_another_spelling() {
+    let app = app();
+    let shed = device(&app, "SW-SHED", "10.0.0.3", "access", "HQ");
+    let heard = |name: &str| {
+        let rows = vec![neighbor(name, "SW-CORE", "port1", "lldp")];
+        store(&app, &shed, vec![(Kind::Neighbors, rows)]);
+    };
+    // Before its interfaces were read, and after.
+    heard("Eth0");
+    let before = graph(&app, json!({})).await;
+    assert_eq!(before["links"][0]["a"]["interface"], "Ethernet0");
+    heard("eth0");
+    let after = graph(&app, json!({})).await;
+    assert_eq!(after["links"][0]["a"]["interface"], "eth0");
+    assert_eq!(before["links"][0]["id"], after["links"][0]["id"]);
+}
+
+// ----------------------------------------------- one cable, found once
+
+/// `SW-CORE` is read by its command line and hears a switch that calls itself
+/// `Switch`, as every switch of its make does, on a port it only numbers. That
+/// switch is read over SNMP, and the owner calls it `SW-GATE`.
+#[tokio::test]
+async fn a_switch_read_by_line_and_one_read_over_snmp_share_one_cable_with_two_named_ends() {
+    let app = app();
+    let core = device(&app, "SW-CORE", "10.0.0.1", "core", "HQ");
+    let by_line = |cables: &[(&str, &str)]| {
+        let rows = cables
+            .iter()
+            .map(|(local, remote)| {
+                let mut row = neighbor(local, "Switch", remote, "lldp");
+                row["chassis"] = json!(GATE);
+                row
+            })
+            .collect();
+        store(
+            &app,
+            &core,
+            vec![
+                (Kind::Neighbors, rows),
+                (
+                    Kind::Interfaces,
+                    vec![
+                        json!({"name": "GigabitEthernet1/0/1", "mac": CORE}),
+                        json!({"name": "GigabitEthernet1/0/2"}),
+                    ],
+                ),
+                (
+                    Kind::MacTable,
+                    vec![
+                        mac_entry(CAMERA, "Gi1/0/1", 30),
+                        mac_entry(GATE, "Gi1/0/1", 30),
+                    ],
+                ),
+            ],
+        );
+    };
+    // Another switch nobody has named, which is why the name proves nothing.
+    let shed = device(&app, "SW-SHED", "10.0.0.3", "access", "HQ");
+    store(
+        &app,
+        &shed,
+        vec![(Kind::Facts, vec![json!({"hostname": "Switch"})])],
+    );
+
+    let network = Network::of(&app);
+    let gate = snmp::device(&app, "SW-GATE", "10.0.0.2", json!({})).await;
+    let mut mib = Mib::named("Switch", "Synthetic 8-port switch");
+    for port in 1..=8u32 {
+        mib.port(100 + port, &format!("Port {port}"), &format!("Port {port}"));
+        mib.cell(
+            nocturne_snmp::oids::IF_PHYS_ADDRESS,
+            &[100 + port],
+            nocturne_snmp::Value::OctetString(vec![2, 0, 0, 0, 2, port as u8 - 1]),
+        );
+    }
+    let uplink = |port: &'static str| Announces {
+        mac: CORE,
+        name: "SW-CORE",
+        port,
+        capabilities: BRIDGE,
+        ..Announces::default()
+    };
+    mib.bridge(&(1..=8).map(|port| (port, 100 + port)).collect::<Vec<_>>())
+        .vlan_database(30, 3)
+        .learned(3, CAMERA, 7)
+        .learned(3, CORE, 8)
+        .neighbour(&[0, 8, 1], &uplink("Gi1/0/1"));
+    let agent = network.host("10.0.0.2", &mib).await;
+    by_line(&[("Gi1/0/1", "8")]);
+    let outcome = snmp::collect(&app, &gate, json!(null)).await;
+    assert_eq!(outcome["error"], Value::Null, "{outcome}");
+
+    let one = (
+        "SW-CORE GigabitEthernet1/0/1".to_string(),
+        "SW-GATE Port 8".to_string(),
+        "confirmed".to_string(),
+    );
+    let drawn = graph(&app, json!({})).await;
+    assert_eq!(cables(&drawn), [one.clone()], "{drawn}");
+    let found = app
+        .rpc("locate.host", json!({"query": CAMERA}))
+        .await
+        .unwrap();
+    assert_eq!(
+        answer(&found),
+        ("SW-GATE".into(), "Port 7".into(), "access".into())
+    );
+    assert_eq!(
+        port(&found, "SW-CORE", "GigabitEthernet1/0/1")["kind"],
+        "uplink"
+    );
+
+    // A second cable, which the one only numbers and the other names: each
+    // goes with its own.
+    mib.neighbour(&[0, 6, 1], &uplink("Gi1/0/2"));
+    agent.show(&mib);
+    by_line(&[("Gi1/0/1", "8"), ("Gi1/0/2", "6")]);
+    snmp::collect(&app, &gate, json!(["neighbors"])).await;
+    let two = (
+        "SW-CORE GigabitEthernet1/0/2".to_string(),
+        "SW-GATE Port 6".to_string(),
+        "confirmed".to_string(),
+    );
+    assert_eq!(cables(&graph(&app, json!({})).await), [one, two]);
+
+    // Where neither says a name the other has, which goes with which is not
+    // known, and nobody is told that it is.
+    mib.without("1.0.8802.1.1.2")
+        .neighbour(&[0, 8, 1], &uplink("first"))
+        .neighbour(&[0, 6, 1], &uplink("second"));
+    agent.show(&mib);
+    snmp::collect(&app, &gate, json!(["neighbors"])).await;
+    for (_, _, confidence) in cables(&graph(&app, json!({})).await) {
+        assert_eq!(confidence, "one_sided");
+    }
+}
+
+/// Every camera of one make calls itself `IPC`.
+#[tokio::test]
+async fn cameras_of_one_name_are_as_many_as_their_boxes_and_drawn_once_each() {
+    let site = Site::new().await;
+    let mut mib = gate(100);
+    let second = "3c:ef:8c:10:20:08";
+    for (port, mac) in [(5, CAMERA), (6, second)] {
+        mib.learned(3, mac, port).neighbour(
+            &[0, port, 2],
+            &Announces {
+                mac,
+                name: "IPC",
+                capabilities: STATION,
+                ..Announces::default()
+            },
+        );
+    }
+    // One that is heard of twice is still one.
+    let server = |mac| Announces {
+        mac,
+        name: "NVR",
+        capabilities: STATION,
+        address: "10.0.30.2",
+        ..Announces::default()
+    };
+    mib.neighbour(&[0, 1, 3], &server("3c:ef:8c:10:30:01"))
+        .neighbour(&[0, 2, 3], &server("3c:ef:8c:10:30:02"));
+    site.gate.1.show(&mib);
+    site.collect().await;
+    let drawn = graph(&site.app, json!({"include_endpoints": true})).await;
+    let mut names: Vec<(&str, &str)> = drawn["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| node["unmanaged"] == true)
+        .map(|node| (node["name"].as_str().unwrap(), node["id"].as_str().unwrap()))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            ("ipc 10:20:07", "u:3cef8c102007"),
+            ("ipc 10:20:08", "u:3cef8c102008"),
+            ("nvr", "u:nvr"),
+        ]
+    );
+}
+
+// ------------------------------- what hangs between, and what is not known
+
+#[tokio::test]
+async fn a_camera_behind_a_switch_nobody_manages_is_on_the_port_together_with_others() {
+    let site = Site::new().await;
+    for others in [1u32, 2, 11] {
+        let mut mib = gate(100);
+        for other in 0..others {
+            mib.learned(3, &format!("3c:ef:8c:10:40:{other:02x}"), 7);
+        }
+        site.gate.1.show(&mib);
+        site.collect().await;
+        let found = site.locate(CAMERA).await;
+        let (device, port, _) = answer(&found);
+        assert_eq!((device.as_str(), port.as_str()), ("SW-GATE", "port7"));
+        let how = said(&found);
+        let together = format!("on this port together with {others} other MAC address");
+        assert!(how.contains(&together), "{how}");
+        assert!(how.contains("no table says which"), "{how}");
+        // It is the port, however many there are, and there is nothing that
+        // somebody could collect to find a better one.
+        assert!(how.contains("SW-GATE port7 is the answer"), "{how}");
+        assert!(!how.contains("best guess"), "{how}");
+        assert!(!how.contains("is not known either"), "{how}");
+    }
+    // Alone on its port, nothing stands between.
+    site.gate.1.show(&gate(100));
+    site.collect().await;
+    assert!(!said(&site.locate(CAMERA).await).contains("together"));
+}
+
+#[tokio::test]
+async fn of_two_ports_that_fit_equally_well_neither_is_called_the_answer() {
+    let app = app();
+    for (name, address) in [("SW-A", "10.0.0.5"), ("SW-B", "10.0.0.6")] {
+        let id = device(&app, name, address, "access", "HQ");
+        store(
+            &app,
+            &id,
+            vec![(Kind::MacTable, vec![mac_entry(CAMERA, "port3", 30)])],
+        );
+    }
+    let found = app
+        .rpc("locate.host", json!({"query": CAMERA}))
+        .await
+        .unwrap();
+    let how = said(&found);
+    assert!(!how.contains("is the answer"), "{how}");
+    assert!(how.contains("not the only one it can be"), "{how}");
+    assert!(
+        how.contains("no table says which of them is nearer"),
+        "{how}"
+    );
+    assert!(!how.contains("that is the path"), "{how}");
+}

@@ -183,6 +183,11 @@ pub async fn build(app: &App, options: &Options) -> AppResult<Graph> {
         });
     }
 
+    // What announces itself and is learnt on the same port is one thing.
+    let announced: BTreeSet<String> = unmanaged
+        .iter()
+        .filter_map(|neighbour| Some(format!("h:{}", neighbour.chassis.as_ref()?)))
+        .collect();
     for neighbour in unmanaged {
         nodes.push(Node {
             id: neighbour.id.clone(),
@@ -197,12 +202,13 @@ pub async fn build(app: &App, options: &Options) -> AppResult<Graph> {
     }
 
     if options.include_endpoints && options.layer == Layer::Physical {
-        let found = endpoints::build(
+        let mut found = endpoints::build(
             &collected,
             &scope,
             &network_ports,
             config.endpoint_max_macs as usize,
         );
+        found.nodes.retain(|node| !announced.contains(&node.id));
         endpoint_count = found.nodes.len();
         warnings.extend(found.warnings);
         nodes.extend(found.nodes);
@@ -410,7 +416,7 @@ async fn lab_links(
                 .get("interface")
                 .and_then(Value::as_str)
                 .filter(|name| !name.is_empty())
-                .map(ifname::long);
+                .map(|name| collected.port(&device_id, name));
             Some((device_id, interface))
         };
         let (Some((a_id, a_if)), Some((b_id, b_if))) = (end("a"), end("b")) else {
@@ -454,7 +460,6 @@ async fn lab_links(
         link.id = crate::id_of(&link.signature());
         links.push(link);
     }
-    let _ = collected;
     (links, warnings.into_iter().collect())
 }
 
@@ -465,13 +470,11 @@ fn aggregate_interfaces(collected: &Collected, device_id: &str) -> Vec<String> {
     };
     aged.rows
         .iter()
-        .map(|interface| ifname::long(&interface.name))
-        .filter(|name| {
-            name.starts_with("Port-channel")
-                || name.starts_with("Bundle-Ether")
-                || name.starts_with("bond")
-                || name.starts_with("ae")
+        .filter(|interface| {
+            let name = interface.name.trim();
+            endpoints::is_aggregate(interface) || name.starts_with("bond") || name.starts_with("ae")
         })
+        .map(|interface| interface.name.trim().to_string())
         .collect()
 }
 
@@ -537,8 +540,8 @@ fn fold_aggregates(links: Vec<Link>, collected: &Collected) -> Vec<Link> {
                 };
                 format!(
                     "{} ↔ {}",
-                    ifname::short(one.interface.as_deref().unwrap_or("")),
-                    ifname::short(other.interface.as_deref().unwrap_or(""))
+                    data::short(one.interface.as_deref().unwrap_or("")),
+                    data::short(other.interface.as_deref().unwrap_or(""))
                 )
             })
             .collect();
@@ -578,8 +581,8 @@ fn fold_aggregates(links: Vec<Link>, collected: &Collected) -> Vec<Link> {
             speed_bps,
             aggregate: Some(format!(
                 "{} \u{2194} {} ({count} members)",
-                ifname::short(&a_aggregate),
-                ifname::short(&b_aggregate)
+                data::short(&a_aggregate),
+                data::short(&b_aggregate)
             )),
             members: member_labels,
             protocols,

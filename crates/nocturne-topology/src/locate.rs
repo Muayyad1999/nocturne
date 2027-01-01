@@ -11,10 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use nocturne_app::App;
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::settings;
-use nocturne_drivers::ifname;
 use serde::{Deserialize, Serialize};
 
-use crate::data::{Collected, bare_mac, pretty};
+use crate::data::{Collected, bare_mac, pretty, short};
 use crate::endpoints::{self, PortKind, Sighting};
 use crate::export::timestamp;
 use crate::model::{SETTINGS_SECTION, Settings};
@@ -214,24 +213,51 @@ pub fn locate(app: &App, params: &Params) -> AppResult<Located> {
     let best = endpoints::best_sighting(&sightings);
     if let Some(index) = best {
         let chosen = &sightings[index];
+        let fits_as_well = |sighting: &Sighting| {
+            (sighting.kind, sighting.macs_on_port) == (chosen.kind, chosen.macs_on_port)
+        };
+        let port = |sighting: &Sighting| {
+            format!(
+                "{} {} ({})",
+                collected.name_of(&sighting.device_id),
+                short(&sighting.interface),
+                sighting.kind.as_str()
+            )
+        };
+        let others = || {
+            let others = sightings.iter().enumerate();
+            others.filter_map(|(other, sighting)| (other != index).then_some(sighting))
+        };
+        let alike: Vec<String> = others()
+            .filter(|sighting| fits_as_well(sighting))
+            .map(|sighting| format!("{}, read {}", port(sighting), timestamp(sighting.seen_at)))
+            .collect();
         how.push(format!(
-            "{} {} is the answer: {}",
+            "{} {} is {}: {}",
             collected.name_of(&chosen.device_id),
             chosen.interface,
+            if alike.is_empty() {
+                "the answer"
+            } else {
+                "the one named here, and not the only one it can be"
+            },
             chosen.why
         ));
-        let elsewhere: Vec<String> = sightings
-            .iter()
-            .enumerate()
-            .filter(|(other, sighting)| *other != index && sighting.kind != PortKind::Access)
-            .map(|(_, sighting)| {
-                format!(
-                    "{} {} ({})",
-                    collected.name_of(&sighting.device_id),
-                    ifname::short(&sighting.interface),
-                    sighting.kind.as_str()
-                )
-            })
+        if !alike.is_empty() {
+            how.push(format!(
+                "it is learnt just as well on {}, and no table says which of them is nearer to it \
+                 (this one was read {}): collect `neighbors` and `interfaces` from these switches \
+                 to tell the port that leads from one to the other",
+                alike.join(", "),
+                timestamp(chosen.seen_at)
+            ));
+        }
+        if matches!(chosen.kind, PortKind::Access | PortKind::Crowded) && chosen.macs_on_port > 1 {
+            how.push(together(&collected, chosen));
+        }
+        let elsewhere: Vec<String> = others()
+            .filter(|sighting| !fits_as_well(sighting))
+            .map(port)
             .collect();
         if !elsewhere.is_empty() {
             how.push(format!(
@@ -240,7 +266,7 @@ pub fn locate(app: &App, params: &Params) -> AppResult<Located> {
                 elsewhere.join(", ")
             ));
         }
-        if chosen.kind != PortKind::Access {
+        if chosen.kind > PortKind::Crowded {
             how.push(
                 "no port looks like an edge port, so this is the best guess, not an answer: \
                  collect `neighbors` and `interfaces` from these switches to tell uplinks from \
@@ -273,6 +299,26 @@ pub fn locate(app: &App, params: &Params) -> AppResult<Located> {
         best,
         how,
     })
+}
+
+/// The port is known and what is on it is more than one thing: what Nocturne
+/// can say of where in there it is, which is nothing.
+pub(crate) fn together(collected: &Collected, chosen: &Sighting) -> String {
+    let others = chosen.macs_on_port - 1;
+    let device = collected.name_of(&chosen.device_id);
+    let mut said = format!(
+        "it is on this port together with {others} other MAC address{}: something that Nocturne \
+         does not read stands between — a switch without management, an access point, a telephone \
+         with a computer behind it — and no table says which of its sockets it is in",
+        if others == 1 { "" } else { "es" }
+    );
+    if !collected.neighbors.contains_key(&chosen.device_id) {
+        said.push_str(&format!(
+            ". Whether the port leads to another switch that could be asked is not known either: \
+             the neighbours of {device} have not been collected"
+        ));
+    }
+    said
 }
 
 /// A device name: look for the MAC addresses of its own interfaces.

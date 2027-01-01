@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use nocturne_drivers::ifname;
+use crate::data;
 
 use super::{clip, node_ids, xml_attribute};
 use crate::layout::{NODE_HEIGHT, NODE_WIDTH};
@@ -192,7 +192,7 @@ pub fn render(graph: &Graph) -> String {
                 "        <mxCell id=\"e{index}{suffix}\" value=\"{}\" style=\"edgeLabel;html=0;\
                  align=center;verticalAlign=middle;fontSize=9;\" vertex=\"1\" connectable=\"0\" parent=\"e{index}\">\n          \
                  <mxGeometry x=\"{position}\" relative=\"1\" as=\"geometry\"><mxPoint as=\"offset\"/></mxGeometry>\n        </mxCell>",
-                xml_attribute(&clip(&ifname::short(interface), 16))
+                xml_attribute(&clip(&data::short(interface), 16))
             );
         }
     }

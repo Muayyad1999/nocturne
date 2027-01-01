@@ -1,5 +1,6 @@
 //! The graph as the UI and the assistant see it, and this feature's settings.
 
+use nocturne_drivers::ifname;
 use serde::{Deserialize, Serialize};
 
 /// Which picture of the network is wanted.
@@ -253,18 +254,16 @@ pub struct Link {
 }
 
 impl Link {
-    /// A stable identity for the link, independent of which end came first.
+    /// A stable identity for the link, independent of which end came first,
+    /// and of how the names of its ports are spelled: reading a device's list
+    /// of interfaces can teach us another spelling, and the cable stays the one
+    /// it was in every snapshot.
     pub fn signature(&self) -> String {
-        let one = format!(
-            "{}|{}",
-            self.a.node,
-            self.a.interface.as_deref().unwrap_or("")
-        );
-        let two = format!(
-            "{}|{}",
-            self.b.node,
-            self.b.interface.as_deref().unwrap_or("")
-        );
+        let end = |end: &End| {
+            let interface = end.interface.as_deref().map(ifname::long);
+            format!("{}|{}", end.node, interface.unwrap_or_default())
+        };
+        let (one, two) = (end(&self.a), end(&self.b));
         let (first, second) = if one <= two { (one, two) } else { (two, one) };
         format!("{}::{first}::{second}", self.kind.as_str())
     }
