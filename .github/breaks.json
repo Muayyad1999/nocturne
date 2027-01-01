@@ -1,0 +1,149 @@
+[
+ {
+  "name": "Undo loses a code without a question",
+  "file": "ui/src/pages/places/door/takeBack.ts",
+  "old": "if (forGood.length > 0 && !isRefused && (await",
+  "new": "if (forGood.length > 99 && !isRefused && (await",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/door src/pages/places/history"
+ },
+ {
+  "name": "Undo goes on though nobody could look what it loses",
+  "file": "ui/src/pages/places/door/takeBack.ts",
+  "old": "  if (look.is === 'failed') return { ...look, again: () => takeBack(step, title, only) };\n  if (look.is !== 'done') return look;",
+  "new": "  if (look.is !== 'done') return write<Undone>('places.undo', params as object);",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/door"
+ },
+ {
+  "name": "the keys pressed twice take one step back twice",
+  "file": "ui/src/pages/places/door/useDoor.ts",
+  "old": "  const mine = turn.then(work);",
+  "new": "  const mine = work();",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/door"
+ },
+ {
+  "name": "a building that was made by now is made again",
+  "file": "ui/src/pages/places/pick/choice.ts",
+  "old": "  if (choice?.is !== 'new') return choice;\n  let under",
+  "new": "  if (choice?.is !== 'place') return choice;\n  let under",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/set src/pages/places/pick"
+ },
+ {
+  "name": "after Undo the rows name a building that is gone",
+  "file": "ui/src/pages/places/set/SetBuildings.tsx",
+  "old": "        sheet: without(kept, new Set",
+  "new": "        sheet: without(sheet, new Set",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/set"
+ },
+ {
+  "name": "a box goes on meaning one that left the sheet",
+  "file": "ui/src/pages/places/set/sheet.ts",
+  "old": "      if (on === undefined || !gone.has(on)) return box;",
+  "new": "      if (on === undefined || gone.has(on)) return box;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/set"
+ },
+ {
+  "name": "a box does not wait for the one of two that was meant",
+  "file": "ui/src/pages/places/set/sheet.ts",
+  "old": "box.onRef === undefined ? holderIn(box.on, stuck)?.holder : stuck.find((one) => meant !== undefined && one.key === meant);",
+  "new": "holderIn(box.on, stuck)?.holder;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/set"
+ },
+ {
+  "name": "the raw name of a helper operation is shown",
+  "file": "ui/src/pages/places/door/answers.ts",
+  "old": "  const own = problems.filter((problem) => problem.code !== 'needs_another');",
+  "new": "  const own = [...problems];",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/set src/pages/places/door"
+ },
+ {
+  "name": "a dialog counts what only follows as a cause",
+  "file": "ui/src/pages/places/door/Questions.tsx",
+  "old": "  const stopped = causes.length > 0 ? causes : stops;",
+  "new": "  const stopped = stops;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/door"
+ },
+ {
+  "name": "a typed place that is not taken vanishes without a word",
+  "file": "ui/src/pages/places/pick/PlacePicker.tsx",
+  "old": "        toast.info(`“",
+  "new": "        void (`“",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/pick"
+ },
+ {
+  "name": "a formula is pasted as a formula",
+  "file": "ui/src/pages/places/shared/csv.ts",
+  "old": ".test(clean) ? `'${clean}` : clean;\n  };",
+  "new": ".test(clean) ? clean : clean;\n  };",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/shared"
+ },
+ {
+  "name": "Ctrl+Z after a replaced code takes back what was before it",
+  "file": "ui/src/pages/places/secrets/SecretsCard.tsx",
+  "old": "        else steps.forget();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/secrets"
+ },
+ {
+  "name": "what was read long ago looks as fresh as today",
+  "file": "ui/src/pages/places/shared/Known.tsx",
+  "old": "  if (basis.mark === 'seen') return !basis.current;",
+  "new": "  if (basis.mark === 'seen') return false;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places"
+ },
+ {
+  "name": "nobody knows is shown as all well",
+  "file": "ui/src/pages/places/shared/state.tsx",
+  "old": "  if (tone === 'unknown') {\n    return (",
+  "new": "  if (tone === 'quiet') {\n    return (",
+  "test": "pnpm --dir ui exec vitest run src/pages/places"
+ },
+ {
+  "name": "a place and what is in it are moved apart",
+  "file": "ui/src/pages/places/place/usePlaceActions.ts",
+  "old": "if (all.has(at)) return false;",
+  "new": "if (all.has(at)) return true;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places"
+ },
+ {
+  "name": "places of a lab are offered to real things",
+  "file": "ui/src/pages/places/pick/match.ts",
+  "old": "!placed.closed && placed.row.lab_id === lab &&",
+  "new": "!placed.closed &&",
+  "test": "pnpm --dir ui exec vitest run src/pages/places"
+ },
+ {
+  "name": "a closed place is offered",
+  "file": "ui/src/pages/places/pick/match.ts",
+  "old": "!placed.closed && placed.row.lab_id === lab &&",
+  "new": "placed.row.lab_id === lab &&",
+  "test": "pnpm --dir ui exec vitest run src/pages/places"
+ },
+ {
+  "name": "a draft of another shape is taken as it is",
+  "file": "ui/src/pages/places/set/draft.ts",
+  "old": "    isChoices(kept.chosen) &&\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/set"
+ },
+ {
+  "name": "something new does not end what could be done again",
+  "file": "ui/src/pages/places/door/steps.ts",
+  "old": "made: [...state.made, step].slice(-KEPT), takenBack: [] }",
+  "new": "made: [...state.made, step].slice(-KEPT), takenBack: state.takenBack }",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/door"
+ },
+ {
+  "name": "Room 1-2 and Room 12 are one name",
+  "file": "ui/src/pages/places/shared/fold.ts",
+  "old": "    .replace(/[\\s\\p{Cc}]+/gu, ' ')\n    .trim()\n    .toLowerCase();",
+  "new": "    .replace(/[\\s\\p{Cc}-]+/gu, '')\n    .trim()\n    .toLowerCase();",
+  "test": "pnpm --dir ui exec vitest run src/pages/places"
+ },
+ {
+  "name": "Undo asks about a code that is gone already",
+  "file": "ui/src/pages/places/door/takeBack.ts",
+  "old": " && (await broughtOne(step))) {",
+  "new": ") {",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/door"
+ }
+]
