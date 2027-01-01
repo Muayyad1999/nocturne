@@ -642,3 +642,80 @@ async fn a_lab_deleted_while_it_is_being_started_neither_runs_nor_leaves_a_devic
     let left = app.rpc("devices.list", json!({})).await.unwrap();
     assert!(!left.to_string().contains("Ring/"), "{left}");
 }
+
+/// A start that has to load the lab again each time somebody moves a device
+/// would not end while the canvas is being tidied.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lab_tidied_while_it_is_being_started_is_loaded_once_and_keeps_its_places() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    std::thread::sleep(HEAD_START);
+    let moved = Instant::now();
+    app.rpc(
+        "labs.node.move",
+        json!({"lab_id": ring, "positions": {"R0": {"x": 4321.0, "y": 1234.0}}}),
+    )
+    .await
+    .unwrap();
+    app.rpc(
+        "labs.update",
+        json!({"id": ring, "name": "Tidy", "notes": [{"text": "The core", "x": 5.0, "y": 6.0}]}),
+    )
+    .await
+    .unwrap();
+    let start = start.await.unwrap();
+    still_busy(&start, moved, "labs.node.move");
+    let view = start.result.expect("the lab starts");
+    assert_eq!(view["name"], "Tidy");
+    assert_eq!(view["snapshot"]["notes"][0]["text"], "The core");
+    let place = |view: &Value| {
+        let nodes = view["snapshot"]["nodes"].as_array().unwrap();
+        let node = nodes.iter().find(|node| node["name"] == "R0").unwrap();
+        (node["x"].as_f64().unwrap(), node["y"].as_f64().unwrap())
+    };
+    assert_eq!(place(&view), (4321.0, 1234.0));
+    // And they are what the lab is kept with.
+    app.rpc("labs.stop", json!({ "id": ring })).await.unwrap();
+    let stopped = app.rpc("labs.get", json!({ "id": ring })).await.unwrap();
+    assert_eq!(place(&stopped), (4321.0, 1234.0));
+    assert_eq!(stopped["snapshot"]["notes"][0]["text"], "The core");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_ends_although_somebody_goes_on_drawing() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    std::thread::sleep(HEAD_START);
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let mut drawn = 0;
+    while !start.is_finished() {
+        assert!(Instant::now() < deadline, "the start never ended");
+        drawn += 1;
+        // Refused once the lab runs and answers for itself, and not before.
+        app.rpc(
+            "labs.node.add",
+            json!({"lab_id": ring, "model": "pc", "x": 1.0, "y": 1.0, "name": format!("PC{drawn}")}),
+        )
+        .await
+        .expect("a device is added while the lab is being started");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let err = start.await.unwrap().result.expect_err("it gives up");
+    assert_eq!(err.code, "conflict", "{err:?}");
+    assert!(err.message.contains("start it again"), "{err:?}");
+
+    // Nothing that was drawn is lost, and the place it held is free again.
+    let view = app
+        .rpc("labs.start", json!({ "id": ring }))
+        .await
+        .expect("it starts once nobody draws");
+    assert_eq!(
+        view["snapshot"]["nodes"].as_array().unwrap().len(),
+        RING + drawn
+    );
+}

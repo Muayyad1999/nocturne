@@ -397,8 +397,16 @@ async fn a_copy_whose_login_does_not_work_is_opened_and_says_so() {
         ],
     )
     .await;
+    let mut events = app.subscribe();
     let result = twin(&app, &[&south], "Opened").await;
     let copied = node(&result, "SOUTH-CORE");
+    // Whoever has the lab open is told that it says so now.
+    let mut told = false;
+    while let Ok(event) = events.try_recv() {
+        told |= event.topic == "labs.changed"
+            && event.payload == json!({"lab_id": result["lab_id"], "reason": "updated"});
+    }
+    assert!(told, "no labs.changed for the copy that was opened");
     let said = copied["copy"]["opened"].as_str().expect("it had to be");
     assert!(!said.is_empty());
     assert!(!said.contains(PASSWORD), "{said}");
