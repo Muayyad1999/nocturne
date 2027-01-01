@@ -310,8 +310,11 @@ impl Wish {
 pub struct Acted {
     pub heard: Heard,
     pub way: Option<usize>,
-    /// It ends by itself; else `end` must be sent, whatever happens.
+    /// It ends by itself. If not, a movement (`move`, `focus`, `iris`) goes on
+    /// until `end` is sent, whatever happened to whoever began it.
     pub stops_itself: bool,
+    /// What ends it. For a lamp, a siren, a wiper, a heater and a patrol this
+    /// is the other half of a switch, sent when somebody wants it off.
     pub end: Option<Question>,
     pub gaps: Vec<Gap>,
 }

@@ -11,7 +11,7 @@ use super::super::ask::{Film, MAX_PAGES, MAX_ROWS};
 use super::super::deed::{From, Progress, without_login};
 use super::super::fill::Sent;
 use super::super::spec::{By, Make};
-use super::super::{Ask, Outcome, Question, Reply, Span, Target, Told, Visit, Wish, seal};
+use super::super::{Ask, Device, Outcome, Question, Reply, Span, Target, Told, Visit, Wish, seal};
 use super::bench::{Bench, documented, now, query};
 use super::files::{docs, zone};
 use super::refused::{EYE, mistakes};
@@ -804,6 +804,34 @@ fn every_odd_sign_is_written_as_the_make_wants_it() {
 }
 
 // ---------------------------------------------------------- what is not done
+
+#[test]
+fn a_sealed_password_says_which_key_is_asked_for_first() {
+    let camera = make("uniview_camera");
+    assert_eq!(camera.key_request("password"), Some("public_key"));
+    assert_eq!(camera.key_request("account_add"), Some("public_key"));
+    assert_eq!(
+        camera.key_request("reboot"),
+        None,
+        "there is no secret in it"
+    );
+    assert_eq!(camera.key_request("nothing"), None);
+    assert_eq!(make("dahua_camera").key_request("password"), None);
+    // The documented answer to that request is a key as it is.
+    let mut bench = Bench::new(camera.clone());
+    let heard = now(bench.ask(Question::Ours(Ask::new("public_key")), Purpose::Read));
+    bench.know.key = Some(heard.tree.as_json());
+    let ask = filled(&camera, "password", &[]);
+    camera
+        .render(Purpose::Change, &ask, &bench.know)
+        .expect("sealed");
+    // Without one nothing goes out, and least of all the plain text.
+    bench.know.key = None;
+    let why = camera
+        .render(Purpose::Change, &ask, &bench.know)
+        .expect_err("no key");
+    assert!(!why.to_string().contains("12345678"), "{why}");
+}
 
 #[test]
 fn where_the_standard_has_its_own_accounts_nothing_of_it_is_signed() {

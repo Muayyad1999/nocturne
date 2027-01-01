@@ -104,7 +104,8 @@ pub struct Know {
     pub secrets: Hidden<BTreeMap<String, String>>,
     /// The device's own zone, once it was read.
     pub zone: Option<Zone>,
-    /// What the device answered to the request that gives its key.
+    /// What the device answered to the request that gives its key
+    /// ([`Make::key_request`]).
     pub key: Option<Value>,
 }
 
@@ -683,6 +684,15 @@ fn uuid() -> Result<String, Unsealed> {
 impl Make {
     pub fn request(&self, name: &str) -> Option<&Request> {
         self.api.requests.get(name)
+    }
+
+    /// What has to be asked just before a request goes out: the request whose
+    /// answer is the device's own key, where a password travels sealed with
+    /// it. Its answer goes into [`Know::key`]. The key changes at every
+    /// restart, so it is never kept.
+    pub fn key_request(&self, name: &str) -> Option<&str> {
+        let encrypt = self.api.dialect.encrypt.as_ref()?;
+        holds_secret(self.request(name)?).then_some(encrypt.key.as_str())
     }
 
     /// Writes a request, or says why it may not go out. The class is looked at
