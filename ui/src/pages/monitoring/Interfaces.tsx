@@ -47,11 +47,11 @@ export interface InterfaceTableProps {
 
 export function InterfacesTab() {
   const [search, setSearch] = useSearchParams();
-  // The status strip links here with ?problems=1 when something wants a look.
-  const problems = search.get('problems') === '1';
+  // The address is the filter. The status strip on this very page links to
+  // ?problems=1, so a copy made when the tab opened would not hear of it.
   return (
-    <InterfaceTable
-      initialProblemsOnly={problems}
+    <InterfaceList
+      problemsOnly={search.get('problems') === '1'}
       onProblemsOnlyChange={(next) => {
         const params = new URLSearchParams(search);
         if (next) params.set('problems', '1');
@@ -62,24 +62,30 @@ export function InterfacesTab() {
   );
 }
 
-export function InterfaceTable({
+/** The table inside another page, whose address is about something else. */
+export function InterfaceTable(props: InterfaceTableProps) {
+  const [problemsOnly, setProblemsOnly] = useState(false);
+  return <InterfaceList {...props} problemsOnly={problemsOnly} onProblemsOnlyChange={setProblemsOnly} />;
+}
+
+function InterfaceList({
   deviceId,
   compact = false,
-  initialProblemsOnly = false,
+  problemsOnly,
   onProblemsOnlyChange,
 }: InterfaceTableProps & {
-  initialProblemsOnly?: boolean;
-  onProblemsOnlyChange?: (value: boolean) => void;
+  problemsOnly: boolean;
+  onProblemsOnlyChange: (value: boolean) => void;
 }) {
   const [text, setText] = useState('');
   const [sort, setSort] = useState(deviceId ? 'device' : 'util');
-  const [problemsOnly, setProblemsOnly] = useState(initialProblemsOnly);
   const [limit, setLimit] = useState(PAGE);
   const [open, setOpen] = useState<IfStatus | null>(null);
 
+  const typed = text.trim();
   const params: InterfaceQueryParams = {
     ...(deviceId ? { device_id: deviceId } : {}),
-    ...(text.trim() ? { filter: text.trim() } : {}),
+    ...(typed ? { filter: typed } : {}),
     problem_only: problemsOnly,
     sort,
     limit,
@@ -88,6 +94,16 @@ export function InterfaceTable({
     invalidateOn: ['monitor.interfaces', 'devices.changed'],
   });
   const rows = interfaces.data ?? [];
+
+  // Two filters and no row: which of them emptied the list? The same question
+  // without the word, which is what was on the screen before it was typed.
+  const bothEmpty = problemsOnly && typed !== '' && interfaces.data?.length === 0;
+  const needing = useRpc<IfStatus[]>(
+    'monitor.interfaces',
+    { ...(deviceId ? { device_id: deviceId } : {}), problem_only: true, sort, limit: PAGE } satisfies InterfaceQueryParams,
+    { enabled: bothEmpty, invalidateOn: ['monitor.interfaces', 'devices.changed'] },
+  );
+  const empty = emptied(problemsOnly, typed, bothEmpty ? needing.data?.length : undefined);
 
   const columns: TableColumn<IfStatus>[] = [
     {
@@ -245,9 +261,8 @@ export function InterfaceTable({
         <Switch
           checked={problemsOnly}
           onChange={(event) => {
-            setProblemsOnly(event.target.checked);
             setLimit(PAGE);
-            onProblemsOnlyChange?.(event.target.checked);
+            onProblemsOnlyChange(event.target.checked);
           }}
         >
           Needs a look
@@ -275,13 +290,10 @@ export function InterfaceTable({
           <EmptyState
             size="compact"
             icon={CableCar}
-            title={problemsOnly ? 'Nothing needs a look' : text ? 'Nothing matches' : 'No interfaces have been read yet'}
-            description={
-              problemsOnly
-                ? 'No interface is down while administratively up, taking errors, or at 90 % and above.'
-                : text
-                  ? 'No interface matches what you typed.'
-                  : 'Monitoring records interfaces from SNMP, or over the command line where there is no SNMP. Nothing has arrived yet.'
+            title={empty.title}
+            description={empty.description}
+            action={
+              bothEmpty ? <Button onClick={() => onProblemsOnlyChange(false)}>Look among all</Button> : undefined
             }
           />
         }
@@ -299,6 +311,36 @@ export function InterfaceTable({
       {open && <InterfaceDrawer row={open} onClose={() => setOpen(null)} />}
     </>
   );
+}
+
+/**
+ * What an empty list says. `needing` is how many ports need a look whatever
+ * was typed, or undefined while that is not known.
+ */
+function emptied(problemsOnly: boolean, typed: string, needing: number | undefined): { title: string; description: string } {
+  if (problemsOnly && typed !== '' && needing !== 0) {
+    return {
+      title:
+        needing === 1
+          ? `The one that needs a look does not match “${typed}”`
+          : needing === undefined
+            ? `None that needs a look matches “${typed}”`
+            : `None of the ${formatCount(needing)}${needing >= PAGE ? ' or more' : ''} that need a look matches “${typed}”`,
+      description: 'Only interfaces that are down while administratively up, taking errors, or at 90 % and above are listed.',
+    };
+  }
+  if (problemsOnly) {
+    return {
+      title: 'Nothing needs a look',
+      description: 'No interface is down while administratively up, taking errors, or at 90 % and above.',
+    };
+  }
+  if (typed !== '') return { title: 'Nothing matches', description: 'No interface matches what you typed.' };
+  return {
+    title: 'No interfaces have been read yet',
+    description:
+      'Monitoring records interfaces from SNMP, or over the command line where there is no SNMP. Nothing has arrived yet.',
+  };
 }
 
 /** Down while admin up is a fault; down because somebody shut it is not. */

@@ -254,10 +254,16 @@ export default function TerminalPage() {
     useTerminalLayout.getState().open(info.id);
   };
 
+  /** The devices being dialled, until their session is there or refused. */
+  const dialling = useRef(new Set<string>());
+
   const openDevice = (device: InventoryDevice) => {
+    if (dialling.current.has(device.id)) return;
+    dialling.current.add(device.id);
     open.mutate(
       { device_id: device.id },
       {
+        onSettled: () => dialling.current.delete(device.id),
         onSuccess: (info) => {
           landSession(info);
           setRecents(rememberRecent({ kind: 'device', id: device.id, label: device.name }));
