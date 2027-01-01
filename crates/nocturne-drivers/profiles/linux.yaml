@@ -120,11 +120,11 @@ config:
   # above read. After a colon only where the name begins the line or the value
   # is quoted: `Failed password: …` in a log is a sentence.
   secrets:
-    - '(?i)\b[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|psk)\s*:?=\s*"(?P<secret>(?:[^"\\]|\\.)*)"'
-    - '(?i)\b[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|psk)\s*:?=\s*(?P<secret>[^"\s=]\S*)'
+    - '(?i)(?:password|passwd|passphrase|secret|token|api[_-]?key|psk)\s*:?=\s*"(?P<secret>(?:[^"\\]|\\.)*)"'
+    - '(?i)(?:password|passwd|passphrase|secret|token|api[_-]?key|psk)\s*:?=\s*(?P<secret>[^"\s=]\S*)'
     - '(?i)^\s*(?:- )?[\w-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|psk):\s+"?(?P<secret>[^"\s]+)"?\s*$'
     - '(?i)\b(?:private|preshared)[ _-]?key\s*[:=]\s*(?P<secret>[A-Za-z0-9+/]{42,43}=)'
-    - '(?i)^\s*r[ow]community6?\s+(?P<secret>\S+)'
+    - '(?i)\b(?:ro|rw)community6?\s+(?P<secret>\S+)'
 
 policy:
   # The command line is a shell line: see `Policy::shell`. Every simple

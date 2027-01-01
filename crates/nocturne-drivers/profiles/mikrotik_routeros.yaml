@@ -157,7 +157,7 @@ config:
     - '(?:^|[\s.])(?:[\w-]*(?:password|passphrase|secrets?|(?:shared|protection|private|auth|enc|encryption|authentication|md5)-key|key-val|static-key-\d|trap-community)|key|cak|pin|sim-pin)=(?:\\\r?\n\s*)?"(?P<secret>(?:[^"\\]|\\(?:.|\r?\n))*)"'
     - '(?:^|[\s.])(?:[\w-]*(?:password|passphrase|secrets?|(?:shared|protection|private|auth|enc|encryption|authentication|md5)-key|key-val|static-key-\d|trap-community)|key|cak|pin|sim-pin)=(?:\\\r?\n\s*)?(?P<secret>[^"\s\\][^\s\\]*)'
     # The same inside a script, which is a quoted value itself.
-    - '[\w-]*(?:password|passphrase|secret|key)=\\"(?P<secret>(?:[^"\\]|\\[^"])+)\\"'
+    - '(?:password|passphrase|secret|key)=\\"(?P<secret>(?:[^"\\]|\\[^"])+)\\"'
     - '/snmp[ /]community .*?\bname="(?P<secret>(?:[^"\\]|\\.)*)"'
     - '/snmp[ /]community .*?\bname=(?P<secret>[^"\s]\S*)'
     - '\bidentity="(?P<secret>[0-9a-f]{10}:0:[^"]+)"'
