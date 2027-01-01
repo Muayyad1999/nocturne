@@ -69,7 +69,10 @@ pub struct NodeSpec {
 }
 #[serde(default)]
 pub struct NodeOptions {          // how the node behaves where the real platform is not known;
-    pub accepts_disallowed: bool, // read by the lab radio only (see *The lab radio*)
+    pub accepts_disallowed: bool, // read by the lab radio only (see *The lab radio*, its options)
+    pub list_change_restarts: bool, pub same_value_restarts: bool, pub retune_after_ms: u32,
+    pub software: Option<String>, pub unmarked_radar: Option<u32>, pub site: Option<String>,
+    pub station_ports: bool,
 }
 #[serde(default)]
 pub struct HostConfig {
@@ -178,7 +181,9 @@ impl Lab {
     // -- automation helpers (no terminal emulation) -------------------------
     /// Run one privileged-EXEC command with paging off and return its output.
     /// Long-running commands (ping, traceroute) are run to completion by
-    /// advancing simulated time internally.
+    /// advancing simulated time internally, for ten simulated minutes at most;
+    /// one that is stopped then ends its output with
+    /// `% stopped after ten simulated minutes: the command was still running`.
     pub fn exec(&mut self, node: NodeId, command: &str) -> Result<String, LabError>;
     /// Apply configuration lines in global config mode.
     pub fn configure(&mut self, node: NodeId, lines: &[String]) -> Result<ConfigOutcome, LabError>;
@@ -290,6 +295,17 @@ pub enum Fault {
     Radar { node: NodeId, control_mhz: u32 },   // the lab radio's, as are the two below
     ScanNeverEnds { node: NodeId },
     Interferer { source: RfSource },
+    // the lab radio's schedule, settings and clock (see its *Faults*)
+    GuardRunsAtOnce { node: NodeId },
+    GuardRunsLate { node: NodeId, by_s: u32 },
+    GuardDueEarly { node: NodeId },
+    GuardNoNextRun { node: NodeId },
+    GuardKeepsEntry { node: NodeId },
+    GuardRemoveKeepsEntry { node: NodeId },
+    GuardStopsAfterRemove { node: NodeId },
+    SettingNotTaken { node: NodeId, property: String },
+    SetAlsoChanges { node: NodeId, property: String },
+    ClockStep { node: NodeId, by_s: i64 },
 }
 
 pub mod air_tables;               // the tables the lab's air is worked out from (see *The air*)
@@ -656,9 +672,7 @@ refuses it. Rehearse those on a lab router.
 A point-to-point radio bridge, built to be the same kind of thing as the radio
 platform the radio-link feature serves first, so that passing in a lab says
 something about it (`docs/dev/spec-radio.md`, *The lab*, is the contract this
-section builds). Its revert schedule, marks, the clock step and the other
-node options come in later deliveries of that plan; what is below is all
-there is now.
+section builds). None of it was checked against a real radio.
 
 **The model.** `radio-bridge`: an `AccessPoint` with an IOS-style command
 line (`cli: ios`) and a role of the simulator's own, so that code matching
@@ -690,7 +704,8 @@ that names it builds it like any other model. New nodes are named `RB1`,
   `show ip route` (its table: the connected subnet of `BVI1` and the default
   route; it routes nothing), `show mac address-table` (untagged frames under
   VLAN 1), `show running-config`, `show startup-config`, `show clock`, `show
-  cdp`/`lldp`, the health reads, and `show radio ...` below.
+  cdp`/`lldp`, the health reads, `show radio ...`, `show schedule` and `show
+  log marks` below.
 
 **Settings.** One exec line each, at the privileged prompt; a success prints
 nothing:
@@ -828,12 +843,116 @@ NAME#show clock
   table's order and a frequency kept only where the table allows it; each
   channel once, where it first comes. Nothing when no entry is left.
 * `show clock` is the lab's simulated time counted from Monday 1 January
-  2024, 00:00:00, in this form and no other (not IOS's, not ISO). A restart
-  does not reset it, and the radio's log lines carry the same time.
+  2024, 00:00:00, in this form and no other (not IOS's, not ISO), moved by
+  what `Fault::ClockStep` says. A restart does not reset it, and the radio's
+  log lines carry the same time.
 * The key is in none of these, nor in any other read but the configuration.
   On a node without a radio (a router, a switch) every `show radio ...`
   answers `% no radio`, which a profile reads as the radio being absent
   rather than the read failing.
+
+**The schedule.** Exec lines the radio runs by itself, with no console: what
+a change that may cut it off is taken back by.
+
+```
+schedule add <name> startup interval <seconds> run "<text>"
+schedule remove <name>
+show schedule [<name>]
+log mark "<text>"
+show log marks
+```
+
+`<text>` is exec lines separated by `;`. In it `\"` stands for a quote and
+`\\` for a backslash, and a `;` between quotes of its own separates nothing.
+Armed at 02:33:00 with 100 s, `show schedule` prints (one line)
+
+```
+name=nocturne-guard-k3xmtq7mw2abzcde interval=100 next-run=2024/01/01-02:34:40 run-count=0 run="schedule remove nocturne-guard-k3xmtq7mw2abzcde; radio Dot11Radio0 set channel 5745; log mark \"nocturne-guard-k3xmtq7mw2abzcde ran\""
+```
+
+and, once it ran, `show log marks` prints
+
+```
+Jan  1 02:34:40: nocturne-guard-k3xmtq7mw2abzcde ran
+```
+
+* An entry runs for the first time `<seconds>` (1 to 31536000) after it was
+  added, or after the node last started with the entry there, and then again
+  every `<seconds>`, each run an event at its own instant. `run-count` is how
+  often it ran since the node last started. `next-run` is worked out when the
+  entry is armed and after each run, and printed in a form of its own
+  (`2024/01/01-02:34:40`), which is not that of `show clock`; entries are
+  listed by name.
+* So the first run is never earlier than `<seconds>` after the entry was
+  added, however long the node has been up; a restart begins the wait again
+  from the node's start. RouterOS does neither of its two forms this way
+  (seen on 7.16.2 and 6.49.17, not on a radio): with `start-time=startup` an
+  entry first runs at the router's start plus a whole number of intervals,
+  which can be at once after it was added; without `start-time` it first runs
+  one interval after it was added, and a restart does not move that. A guard
+  tried in a lab is tried against the lab's rule, not against either of these.
+* Like a setting of the radio, an entry is configuration and is **stored the
+  moment it is accepted**, and so is its removal. Its line stands after the
+  radio's: `schedule <name> startup interval <seconds> run "<text>"`. In
+  configuration mode that line adds the entry, puts it in the place of
+  another one of that name (timed anew), and changes nothing where it is what
+  the entry is already; `no schedule <name>` removes it.
+  In a lab file written by hand the line of an entry or of the radio may be
+  indented, abbreviated, in capitals or behind a `do`; the first change
+  rewrites it as the radio prints it, so what was removed or set anew does not
+  come back. A `no schedule <name>` there has done its work when the radio has
+  started, and goes with the first change too. What stands in a banner is text
+  and stays, and nothing is stored behind a line that ends the reading of the
+  file (`end`, or an `exit` outside an interface).
+* At the prompt a name that is taken is refused (`% schedule <name> exists`);
+  removing one that is not there prints nothing. Names are 1 to 64 letters,
+  digits, `.`, `_` and `-`, otherwise `% invalid value`; a text that is not
+  between quotes, is empty or has control characters in it is `% the text
+  goes between double quotes, with \" for a quote in it`.
+* A line the radio refuses ends the run, not the entry. So does a line that
+  needs somebody at a console: one that waits (`ping`, a `scan`, `telnet`),
+  asks (`reload`) or leaves (`exit`). It does nothing. An entry that removes
+  itself runs on to the end of its text.
+* A mark is kept with the time of the clock, in memory only: a restart and a
+  power cut clear them, and the newest 500 are kept. Marks are in no other
+  read (not in `show logging`, which `show log` still means) and in no event.
+* An entry's text is configuration and may hold a key, so `show schedule` is
+  there only at the privileged prompt, where the configuration is.
+* `settle` does not wait for a schedule.
+
+**Node options.** How the node behaves where the real platform is not known,
+so that whatever works with the lab radio can be tried both ways. All are off
+unless a lab file or `set_node_options` says otherwise; one that cannot be is
+refused with the reason (`LabError::InvalidSpec`).
+
+| Option | What it does |
+|---|---|
+| `accepts_disallowed` | a channel the country does not list is taken, and the radio goes `down` |
+| `list_change_restarts` | setting an associated non-root's scan list to another one ends the association, and it searches again |
+| `same_value_restarts` | setting any property to the value it has starts the radio again |
+| `retune_after_ms` | a root goes on serving on its old channel for so long after it answered a `set channel`. Set to yet another channel meanwhile, it begins the time again and goes to the last one; set back to the channel it is on, it never leaves. Any other setting that starts the radio applies at once, the channel with it |
+| `software` | the version in `show version` and CDP (1 to 64 letters, digits and `._-+()`) |
+| `unmarked_radar` | a control channel (4900 to 6100) on which a root waits 60 s although the list prints it unmarked |
+| `site` | the name of the mast (1 to 64 characters). The simulator only keeps it, for whoever maps the lab |
+| `station_ports` | a root learns what is behind each station on a port of its own, `Dot11Radio0.1`, printed `Do0.1` (each station the lowest number free when it joins). Such a port is in the bridge table and nowhere else, and its entries go with its station |
+
+**Faults** of the schedule, the settings and the clock, each while it stands:
+
+| Fault | What it does |
+|---|---|
+| `GuardRunsAtOnce` | an entry's first run comes the moment it is added (or the node starts), the next ones at its interval |
+| `GuardRunsLate {by_s}` | an entry runs `by_s` seconds after the `next-run` it prints |
+| `GuardDueEarly` | an entry prints `next-run` three quarters of its interval too early, and runs when it should |
+| `GuardNoNextRun` | an entry's line has no `next-run=` |
+| `GuardKeepsEntry` | an entry that removes itself stays, without a word; removed at the prompt or by another entry, it goes |
+| `GuardRemoveKeepsEntry` | `schedule remove` at a prompt leaves the entry, without a word; an entry's own works |
+| `GuardStopsAfterRemove` | an entry that removes itself stops there, and the rest of its text does not run |
+| `SettingNotTaken {property}` | a setting of that property is accepted and not stored; what is refused is refused still |
+| `SetAlsoChanges {property}` | every accepted setting of another property changes this one too, to another value each time |
+| `ClockStep {by_s}` | the clock is that far from the lab's time, as a time server would move it (several add up, and clearing one takes it back). A `next-run` that is printed already stays as it was, and the entry still runs when its seconds are over: nothing is timed by the clock |
+
+A property is one of the names of the export line; another one, and a node
+without a radio, is refused (`LabError::Unsupported`).
 
 **The radio medium.** `CableKind::Radio { path_loss_db }` (0 to 200 dB; 78 when
 a lab file leaves it out) is the air between two radio ports of lab radios,
@@ -913,7 +1032,8 @@ channel it is set to and listens for radar once more where it has to.
 * `Fault::ScanNeverEnds {node}`: the scans of the node go on after their last
   round until the fault is cleared (or the console closes).
 * `Lab::exec` returns when the scan ends; one without `rounds` it stops, as it
-  does every command, after ten simulated minutes.
+  does every command, after ten simulated minutes, and says so below the
+  table.
 
 **Radar.** A root whose channel lies on a 20 MHz channel its country marks
 `radar` listens before it serves: it is on its channel, in `radar-wait`, its
@@ -1202,7 +1322,12 @@ the frame out of every other port in VLAN 10 (Fa0/2, Gi0/1)."* or *"The
 router's inbound ACL 101 on Gi0/0 matches line 10 `deny icmp any any`: the
 packet is dropped."* These explanations are a product feature — make them
 genuinely instructive. `start_trace` injects one PDU and its events carry the
-`TraceId`; `TraceDone` reports success or the reason it died.
+`TraceId`; `TraceDone` reports success or the reason it died. Both a trace and
+a probe give the last word as the reason: a device that turned the PDU down,
+then what the far end answered (or did not), and only then what held it up on
+the way. Of a frame sent out of several ports at once, one copy lost on a
+faulty cable is no reason once another copy arrived; a probe tries again after
+such a loss, and says so only when no try got through.
 
 ## Validation you must do
 

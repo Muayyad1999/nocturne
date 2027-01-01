@@ -7,3 +7,4 @@ pub(crate) mod host;
 pub(crate) mod hostcfg;
 pub(crate) mod ios;
 pub(crate) mod radio;
+pub(crate) mod schedule;
