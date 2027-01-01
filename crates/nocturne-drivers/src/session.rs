@@ -808,7 +808,9 @@ impl CliSession {
                 }
                 for (which, target) in targets.iter().enumerate() {
                     let hit = match target {
-                        Target::Prompt => self.is_prompt(&line),
+                        Target::Prompt => {
+                            self.is_prompt(&line) && !self.is_echo(&line, lines.is_empty())
+                        }
                         Target::Pattern(pattern) => pattern.is_match(&line),
                     };
                     if hit {
@@ -851,6 +853,19 @@ impl CliSession {
                 }
             }
         }
+    }
+
+    /// Whether the line being drawn is still the echo of what was typed. The
+    /// echo comes as the device likes, a letter at a time too, and up to its
+    /// `#` a text such as `Desk#7` looks like a prompt. `first`: the device
+    /// has not ended a line since; only a banner is echoed on several.
+    fn is_echo(&self, line: &str, first: bool) -> bool {
+        let line = line.trim();
+        (first || self.last_sent.contains('\n'))
+            && self
+                .last_sent
+                .split('\n')
+                .any(|row| row.trim().starts_with(line))
     }
 
     /// A console line prints log messages whenever it likes, also right after

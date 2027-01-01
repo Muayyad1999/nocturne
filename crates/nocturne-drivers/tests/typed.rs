@@ -187,6 +187,30 @@ async fn a_banner_of_several_lines_is_typed_as_one_command() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_echo_of_a_text_is_not_taken_for_the_prompt_of_the_device() {
+    let (mut session, seen) = session("cisco_ios", Habits::ios()).await;
+    // Echoed letter by letter, each of these is `Desk#` for a moment.
+    for line in ["Desk#7", "banner motd %\nDesk#7 is not staffed\n%"] {
+        let result = session
+            .configure(&lines(&[line, "hostname SW1"]))
+            .await
+            .unwrap();
+        assert!(result.ok(), "{result:?}");
+        assert_eq!(
+            typed(&seen).1,
+            ["configure terminal", line, "hostname SW1", "end"]
+        );
+        // What comes back next is the answer to what is asked next.
+        let output = session.exec("show clock").await.unwrap();
+        assert_eq!(
+            (output.command.as_str(), output.output.as_str()),
+            ("show clock", "")
+        );
+        typed(&seen);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_answer_to_a_command_with_a_help_key_does_not_begin_with_its_echo() {
     for dribbling in [false, true] {
         let (console, _) = console(Habits::ios());
@@ -274,6 +298,7 @@ async fn typed_whole_or_not_at_all(platform: Arc<Platform>, habits: Habits, seed
     let (mut session, seen) = session_as(platform, habits).await;
     let mut random = Random(seed);
     let mut let_through = 0;
+    let mut before = String::new();
     for _ in 0..4000 {
         let line = random.line();
         if line.is_empty() {
@@ -290,20 +315,19 @@ async fn typed_whole_or_not_at_all(platform: Arc<Platform>, habits: Habits, seed
             Err(DriverError::Untypable { .. }) => {
                 assert!(ran.is_empty() && bytes.is_empty(), "{line:?} ran {ran:?}")
             }
-            Err(err) => panic!("{line:?}: {err}"),
+            Err(err) => panic!("{line:?} after {before:?}: {err} {ran:?}"),
         }
         // The same line as a command that reads.
         let result = session.exec(&line).await;
         let (bytes, ran) = typed(&seen);
         match result {
-            // A banner outside configuration mode is no command: the console
-            // is asked for nothing else with it here.
             Ok(_) => assert_eq!(ran, [line.as_str()]),
             Err(DriverError::Untypable { .. }) => {
                 assert!(ran.is_empty() && bytes.is_empty(), "{line:?} ran {ran:?}")
             }
-            Err(err) => panic!("{line:?}: {err}"),
+            Err(err) => panic!("{line:?} after {before:?}: {err} {ran:?}"),
         }
+        before = line;
     }
     let_through
 }
