@@ -1,0 +1,65 @@
+[
+ {
+  "name": "a change agreed for next month is sold twice on the towers",
+  "file": "crates/nocturne-isp/src/db.rs",
+  "old": "    rows.retain(|row| !to_come.contains(&row.subscription.id));",
+  "new": "",
+  "test": "cargo test -p nocturne-isp --test network"
+ },
+ {
+  "name": "only the terms right before are looked at",
+  "file": "crates/nocturne-isp/src/db.rs",
+  "old": "                 SELECT b.id, json_extract(s.body, '$.amends')",
+  "new": "                 SELECT b.id, NULL",
+  "test": "cargo test -p nocturne-isp --test network"
+ },
+ {
+  "name": "a bill made again forgets which plan it was for",
+  "file": "crates/nocturne-isp/src/billing.rs",
+  "old": "            for_subscription: original.for_subscription.clone(),",
+  "new": "            for_subscription: None,",
+  "test": "cargo test -p nocturne-isp --test days"
+ },
+ {
+  "name": "a bill made again is no longer rounded",
+  "file": "crates/nocturne-isp/src/billing.rs",
+  "old": "            rounding: original.rounding,",
+  "new": "            rounding: None,",
+  "test": "cargo test -p nocturne-isp --test days"
+ },
+ {
+  "name": "any step is taken for rounding",
+  "file": "crates/nocturne-isp/src/api.rs",
+  "old": "(0..=LARGEST_ROUNDING).contains(&step)",
+  "new": "step >= 0",
+  "test": "cargo test -p nocturne-isp --test days"
+ },
+ {
+  "name": "what a suspended customer's bill would be is not said",
+  "file": "crates/nocturne-isp/src/runs.rs",
+  "old": "                would_be: Some(built.invoice.total),",
+  "new": "                would_be: None,",
+  "test": "cargo test -p nocturne-isp --test runs"
+ },
+ {
+  "name": "whoever is not active is not looked at by a run",
+  "file": "crates/nocturne-isp/src/db.rs",
+  "old": "                       AND (s.ended_at IS NULL\n                            OR",
+  "new": "                       AND (s.ended_at IS NULL AND c.state = 'active'\n                            OR",
+  "test": "cargo test -p nocturne-isp --test runs --test plans --test billing"
+ },
+ {
+  "name": "days of a plan are read in today's calendar",
+  "file": "crates/nocturne-isp/src/model.rs",
+  "old": "self.utc_offset_minutes.map_or(*business, Calendar::stored)",
+  "new": "*business",
+  "test": "cargo test -p nocturne-isp --test plans --test days"
+ },
+ {
+  "name": "a plan that never began is billed from its end",
+  "file": "crates/nocturne-isp/src/model.rs",
+  "old": "self.ended_at.is_none_or(|ended| ended > self.started_at)",
+  "new": "true",
+  "test": "cargo test -p nocturne-isp --lib --test plans --test days"
+ }
+]
