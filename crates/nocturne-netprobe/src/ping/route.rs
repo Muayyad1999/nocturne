@@ -110,6 +110,22 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_that_knows_no_way_is_not_told_of_its_firewall() {
+        let echo = |target: &str| Echo {
+            target: target.parse().unwrap(),
+            timeout: std::time::Duration::from_secs(1),
+            payload: 56,
+            ttl: None,
+            source: Some("127.0.0.1".parse().unwrap()),
+        };
+        // From loopback nothing leads to another machine, on any system.
+        let no_way = not_sent(&echo("198.51.100.9"), "general failure");
+        assert!(!matches!(no_way, ProbeError::Permission(_)), "{no_way:?}");
+        let refused = not_sent(&echo("127.0.0.1"), "general failure");
+        assert!(matches!(refused, ProbeError::Permission(_)), "{refused:?}");
+    }
+
+    #[test]
     fn the_addresses_of_this_machine_are_known_as_its_own() {
         assert!(is_ours("127.0.0.1".parse().unwrap()));
         assert!(!is_ours("192.0.2.77".parse().unwrap()));
