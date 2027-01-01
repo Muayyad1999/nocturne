@@ -1144,7 +1144,7 @@ fn both_ends_of_a_radio_link_show_the_same_speed() {
 
 #[test]
 fn the_noise_is_the_loudest_neighbour_and_never_their_sum() {
-    let (mut lab, _, station, _) = linked_pair();
+    let (mut lab, root, station, _) = linked_pair();
     let mut among = |levels: &[f64]| {
         let sources = levels
             .iter()
@@ -1167,6 +1167,13 @@ fn the_noise_is_the_loudest_neighbour_and_never_their_sum() {
     // The floor is another figure: the quiet level, whoever transmits.
     let detail = exec(&mut lab, station, "show radio Dot11Radio0");
     assert!(detail.contains("\nnoise-floor: -95\n"), "{detail}");
+    // And of the channel it is on, which is as wide as its root makes it and
+    // not as it is set to itself.
+    set(&mut lab, root, &["width 40", "offset 10"]);
+    lab.advance(10 * SECOND);
+    let detail = exec(&mut lab, station, "show radio Dot11Radio0");
+    assert!(detail.contains("\nwidth: 20\n"), "{detail}");
+    assert!(detail.contains("\nnoise-floor: -92\n"), "{detail}");
 }
 
 #[test]
@@ -1748,6 +1755,10 @@ fn a_source_follows_its_radio_to_a_new_name_and_leaves_with_it() {
     assert_eq!((left[0].node.as_str(), left[0].level_dbm), ("HILL", -75.0));
     assert_eq!(seconds(&mut lab), before);
     assert_eq!(lab.faults().len(), 1, "{:?}", lab.faults());
+    // And nobody is sent to look at a mast that is not there any more.
+    changed(&mut lab);
+    lab.set_rf_sources(left).unwrap();
+    assert_eq!(changed(&mut lab), [station]);
     lab.remove_node(station).unwrap();
     assert_eq!((lab.rf_sources(), lab.faults()), (vec![], vec![]));
 }
