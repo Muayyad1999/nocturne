@@ -480,4 +480,35 @@ mod tests {
         };
         assert!(!stored.is_stored_as(&unseen) && !unseen.is_stored_as(&stored));
     }
+
+    #[test]
+    fn a_pair_a_person_took_apart_is_known_by_the_place_or_the_address_of_its_master() {
+        let [a, b, c] = ["0a", "0b", "0c"]
+            .map(|last| Mac::parse(&format!("4c:5e:0c:00:00:{last}")).expect("an address"));
+        let on = |device: &str, interface: &str| Spot::new(device, interface);
+        let removed = Removed {
+            id: "1".to_string(),
+            master: on("R1", "wlan1"),
+            master_mac: Some(a),
+            slave: b,
+            at: 1,
+        };
+        assert!(removed.is(&on("R1", "wlan1"), Some(a), b));
+        assert!(
+            removed.is(&on("R1", "wlan1"), None, b),
+            "its address was not read this time"
+        );
+        assert!(removed.is(&on("R1", "north"), Some(a), b), "renamed since");
+        assert!(!removed.is(&on("R1", "wlan1"), Some(a), c), "its next one");
+        assert!(!removed.is(&on("R1", "wlan2"), Some(c), b), "another radio");
+        assert!(!removed.is(&on("R2", "wlan1"), Some(a), b), "its twin");
+        let nameless = Removed {
+            master_mac: None,
+            ..removed
+        };
+        assert!(
+            !nameless.is(&on("R1", "wlan2"), None, b),
+            "two radios whose addresses nobody has read are not one"
+        );
+    }
 }

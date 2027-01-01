@@ -566,6 +566,22 @@ async fn a_master_that_is_not_read_any_more_does_not_hide_where_its_slave_follow
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_slave_whose_peers_alone_are_read_does_not_say_which_channel_it_is_on() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.tuned(&pair, 5745, "5745").await;
+    // It names its master again and again, and its own channel is as old as
+    // the read before that one moved.
+    for _ in 0..4 {
+        net.read_peers(&pair.slave, &[peer("wlan1", A, "TOWER")])
+            .await;
+    }
+    let row = net.links().await.remove(0);
+    assert_eq!(row["frequency_mhz"], 5745);
+    assert_eq!(net.history(&row).await.len(), 2, "and no way back");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_change_of_nocturnes_explains_a_move_that_only_the_slave_has_shown() {
     let net = Net::start().await;
     let pair = net.pair("TOWER-A", "HOUSE-7").await;
