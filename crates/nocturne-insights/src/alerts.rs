@@ -247,7 +247,10 @@ fn why_not(settings: &Settings, insight: &Insight, told: &Told) -> Why {
             }
         }
         State::Open if !switched_on(settings, &insight.check) => {
-            "The check that found it is switched off.".to_string()
+            // The setting was written a moment ago, and the finding is about
+            // to end for it. Whichever of the two is noticed first, the alert
+            // says the same.
+            format!("The finding is over: {}.", db::CHECK_OFF)
         }
         State::Open if insight.lab && !settings.include_lab => {
             "Simulated devices are left out of the findings now.".to_string()
@@ -354,4 +357,31 @@ async fn read_open(
     Err(AppError::internal(
         "`alerts.list` kept answering with full pages, so it was not read to the end",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Category, Finding, Severity};
+
+    /// Between the setting and the end of the findings it ends, a scan that
+    /// has just run may compare the lists.
+    #[test]
+    fn an_alert_ends_in_the_words_of_its_finding_whichever_notices_the_switch_first() {
+        let high = Severity::High;
+        let finding = Finding::new("duplex_mismatch", "a", "Gi0/1", "Gi0/1 is half duplex");
+        let insight = crate::scan::to_insight(&finding, Category::Physical, high, "SW1", false, 1);
+        let mut settings = Settings::default();
+        settings
+            .enabled_checks
+            .insert("duplex_mismatch".into(), false);
+        let told = Told {
+            severity: high,
+            below: 0,
+        };
+        let Why::Ended(why) = why_not(&settings, &insight, &told) else {
+            panic!("it is not about how severe the finding is");
+        };
+        assert_eq!(why, format!("The finding is over: {}.", db::CHECK_OFF));
+    }
 }

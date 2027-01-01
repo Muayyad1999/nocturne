@@ -95,6 +95,9 @@ const NOT_FOUND_AGAIN: &str = "two scans in a row looked and did not find it any
 /// …and one that goes by what was collected.
 const NOT_READ_AGAIN: &str = "two readings in a row did not show it any more";
 
+/// Why one is over that nobody looks for any more.
+pub(crate) const CHECK_OFF: &str = "the check that looks for it was switched off";
+
 /// Why one that the last reading did not show is not over yet.
 const NOT_READ_SINCE: &str = "the last reading did not show it, and not everything that tells was \
      read again since";
@@ -1017,8 +1020,7 @@ pub(crate) fn end_switched_off(
                 .query_map(params![check, seen_before], row_to_insight)?
                 .collect::<rusqlite::Result<_>>()?;
             for mut insight in rows {
-                let why = "the check that looks for it was switched off".to_string();
-                end(tx, &mut insight, now, why, 2)?;
+                end(tx, &mut insight, now, CHECK_OFF.to_string(), 2)?;
                 ended += 1;
             }
         }
