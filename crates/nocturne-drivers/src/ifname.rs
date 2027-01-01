@@ -188,6 +188,52 @@ pub fn line_key(line: &str) -> Option<String> {
     Some(respelled(line, &mentions, key))
 }
 
+/// A line to look for among many, whatever way the interface in it is spelled
+/// there.
+pub struct Meant {
+    /// What stands in front of the first name, which is the same in every
+    /// spelling. Most lines differ there already, and the key of a line costs
+    /// a hundred times as much as that is to see: a router has thousands of
+    /// `ip route … Gi0/1`.
+    front: String,
+    key: String,
+}
+
+impl Meant {
+    /// `None` for a line that names no interface: it is found by its text.
+    pub fn by(line: &str) -> Option<Meant> {
+        let key = line_key(line)?;
+        let front = match header(line) {
+            Some(_) => line.split_whitespace().next().unwrap_or_default(),
+            None => &line[..mentions(line).first()?.start],
+        };
+        Some(Meant {
+            front: tidy(front),
+            key,
+        })
+    }
+
+    /// Whether `line` says the same.
+    pub fn is(&self, line: &str) -> bool {
+        self.rest_of(line).is_some_and(|rest| rest.is_empty())
+    }
+
+    /// Whether `line` says the same, or that and something after it.
+    pub fn begins(&self, line: &str) -> bool {
+        self.rest_of(line)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    }
+
+    fn rest_of(&self, line: &str) -> Option<String> {
+        // A device prints one blank between two words; where there are more,
+        // the front says nothing.
+        if !line.starts_with(&self.front) && !line.contains("  ") && !line.contains('\t') {
+            return None;
+        }
+        line_key(line)?.strip_prefix(&self.key).map(str::to_string)
+    }
+}
+
 /// `line` with the names in `mentions` written as `spell` has them, and one
 /// blank between the words in front of whatever somebody chose.
 pub fn respelled(
@@ -652,6 +698,43 @@ pub fn sort_key(name: &str) -> (String, Vec<u64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_is_found_in_every_spelling_and_no_other_is_taken_for_it() {
+        let lines = [
+            "ip route 10.0.0.0 255.0.0.0 GigabitEthernet0/1",
+            "ip  route 10.0.0.0 255.0.0.0 gi0/1",
+            "ip route 10.0.0.0 255.0.0.0 Gi 0/1",
+            "ip route 10.0.0.0 255.0.0.0 GigabitEthernet0/1 250",
+            "ip route 10.0.0.0 255.0.0.0 GigabitEthernet0/10",
+            "ip route 10.0.0.0 255.0.0.0 10.0.0.1",
+            "ip route 10.1.0.0 255.255.0.0 GigabitEthernet0/1",
+            "no ip route 10.0.0.0 255.0.0.0 GigabitEthernet0/1",
+            "interface GigabitEthernet0/1",
+            "interface gi0/1",
+            "default interface gi0/1",
+            "hostname SW1",
+            "",
+        ];
+        for wanted in lines {
+            let Some(meant) = Meant::by(wanted) else {
+                assert_eq!(line_key(wanted), None, "{wanted}");
+                continue;
+            };
+            let key = line_key(wanted).unwrap();
+            for line in lines {
+                let other = line_key(line);
+                assert_eq!(
+                    meant.is(line),
+                    other.as_ref() == Some(&key),
+                    "{wanted} / {line}"
+                );
+                let more =
+                    other.is_some_and(|other| format!("{other} ").starts_with(&format!("{key} ")));
+                assert_eq!(meant.begins(line), more, "{wanted} / {line}");
+            }
+        }
+    }
 
     #[test]
     fn expands_and_abbreviates() {

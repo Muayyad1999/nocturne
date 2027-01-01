@@ -836,6 +836,19 @@ async fn a_port_the_device_does_not_have_is_said_and_is_never_of_low_risk() {
             rollback(&change)
         );
     }
+    // A sub-interface is made by the change; the port it is on is not.
+    for (header, name) in [
+        ("interface gi0/99.10", "GigabitEthernet0/99"),
+        ("interface po7.10", "Port-channel7"),
+    ] {
+        let change = typed(app, &id, &[header, "encapsulation dot1q 10"]).await;
+        assert!(
+            warnings(&change).contains(&format!("`SW1` has no `{name}` in its configuration")),
+            "{header}: {}",
+            warnings(&change)
+        );
+        assert!(plan(&change)["guard"].is_object(), "{header}");
+    }
     // What a change makes is new, not missing.
     for name in [
         "Vlan30",
@@ -959,10 +972,11 @@ fn sections_of(config: &str) -> Vec<String> {
 
 /// The line that takes away a whole section `before` has, or empties a port.
 ///
-/// The maps of a QoS policy are the one exception, and only where they are
-/// typed again right after: a device takes a value out of every statement of
-/// a class map that lists it, so the map is not edited (`hier.rs`, what has
-/// to come off a device).
+/// Two kinds are typed again, and only where they are. The maps of a QoS
+/// policy: a device takes a value out of every statement of a class map that
+/// lists it, so the map is not edited (`hier.rs`, what has to come off a
+/// device). And an access list whose entries have no numbers, where one has to
+/// go in front of another: a device adds at the end.
 fn takes_away(lines: &[String], before: &str) -> Option<String> {
     let there = sections_of(before);
     let mut left = lines.iter();
@@ -976,8 +990,13 @@ fn takes_away(lines: &[String], before: &str) -> Option<String> {
         else {
             continue;
         };
-        let a_map = own.starts_with("class-map ") || own.starts_with("policy-map ");
-        if !(a_map && left.clone().any(|later| later == own)) {
+        let is_back = if own.starts_with("class-map ") || own.starts_with("policy-map ") {
+            left.clone().any(|later| later == own)
+        } else {
+            own.starts_with("ip access-list ")
+                && left.clone().next().is_some_and(|next| next == own)
+        };
+        if !is_back {
             return Some(line.clone());
         }
     }
@@ -1019,6 +1038,53 @@ async fn a_way_back_takes_no_section_away_that_was_there_whatever_kind_it_is() {
             assert_eq!(takes_away(&back, MUCH), None, "{header} / {line}: {back:?}");
         }
     }
+}
+
+/// An access list is read from the top: an entry that was taken out of its
+/// middle and put back at its end is another list. The way back types the whole
+/// of it again, and the plan says that the list is gone for that moment.
+#[tokio::test]
+async fn an_entry_out_of_the_middle_of_an_access_list_comes_back_where_it_was() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    load(
+        &lab,
+        "SW1",
+        "\
+hostname SW1
+interface GigabitEthernet0/2
+ description desk 12
+ip access-list extended WEB
+ permit tcp any any eq 22
+ deny tcp any any eq www
+ permit ip any any
+",
+    );
+    let before = lab.fake("SW1").running_config();
+    let change = planned(
+        app,
+        &id,
+        json!({"type": "lines", "lines": [
+            "ip access-list WEB",
+            "no deny tcp any any eq www",
+        ]}),
+        json!({"verify": {"pings": ["192.0.2.7"]}}),
+    )
+    .await;
+    assert_eq!(takes_away(&rollback(&change), &before), None);
+    assert!(
+        warnings(&change).contains(
+            "Undoing this change: `ip access-list extended WEB` is order-sensitive and is rebuilt from scratch"
+        ),
+        "{}",
+        warnings(&change)
+    );
+    lab.fake("SW1")
+        .with(|state| state.unreachable.push("192.0.2.7".into()));
+    let change = apply(app, &change).await;
+    assert_eq!(target_state(&change), "rolled_back", "{}", story(&change));
+    assert_eq!(lab.fake("SW1").running_config(), before);
 }
 
 /// A device that did not take what the plan said it would is not put back
@@ -1201,4 +1267,199 @@ async fn a_port_a_configuration_does_not_name_is_not_reset_where_bare_ports_are_
         "{}",
         warnings(&change)
     );
+}
+
+/// What is copied out of a terminal has the session in it: how the
+/// configuration was entered, how it was saved. Saved by the change, it would
+/// be what the switch comes back with when its dead-man switch restarts it;
+/// and `do show run` was offered as `dot1x show run`.
+#[tokio::test]
+async fn what_belongs_to_the_session_is_named_and_is_no_configuration() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    app.rpc("devices.update", json!({"id": id, "profile": "cisco_ios"}))
+        .await
+        .expect("profile");
+    let pasted = [
+        "en",
+        "conf t",
+        "interface gi0/2",
+        "description desk 14",
+        "do sh run",
+        "end",
+        "wr",
+        "copy run start",
+        "show running-config",
+    ];
+    let error = refused(app, &id, &pasted).await;
+    let lines = error.details.expect("details")["lines"].clone();
+    let told: Vec<u64> = lines
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| {
+            assert_eq!(line["full"], Value::Null, "{line}");
+            assert!(
+                line["why"].as_str().unwrap().ends_with("leave it out"),
+                "{line}"
+            );
+            line["index"].as_u64().unwrap()
+        })
+        .collect();
+    assert_eq!(told, [0, 1, 4, 5, 6, 7, 8]);
+
+    // Without them it is the change that was meant; an `end` with nothing
+    // behind it does no harm.
+    let change = typed(app, &id, &["interface gi0/2", "description desk 14", "end"]).await;
+    assert_eq!(plan(&change)["risk"]["level"], "low");
+}
+
+/// A value is known for a secret by the keyword in front of it, and a keyword
+/// cut short is none of those: such a line was quoted with its password, in an
+/// error or in a plan. Now the keyword is asked for, and the value is hidden.
+#[tokio::test]
+async fn a_secret_behind_a_keyword_cut_short_is_told_to_nobody() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    for (section, line) in [
+        ("", "username ops priv 15 sec {}"),
+        ("", "username ops privilege 15 sec {}"),
+        ("", "username ops algorithm-type sha256 sec {}"),
+        ("", "snmp-server host 10.1.1.1 ver 2c {}"),
+        ("", "snmp-server host 10.1.1.1 inf ver 2c {}"),
+        ("", "snmp-server host 10.1.1.1 vrf MGMT ver 2c {}"),
+        ("", "snmp-server user ops ALL v3 au sha {} pri aes 128 {}"),
+        ("", "tacacs-server host 10.1.1.1 k {}"),
+        ("", "radius-server host 10.1.1.1 auth-port 1812 k {}"),
+        ("", "ntp authentication-key 1 md {}"),
+        ("interface Gi0/2", "ip ospf message-digest-key 1 md {}"),
+        ("interface Gi0/2", "ip ospf authentication-k {}"),
+        ("interface Gi0/2", "standby 1 authentication md5 key-s {}"),
+        ("interface Gi0/2", "standby 1 auth md5 key-string {}"),
+        ("interface Gi0/2", "ppp chap pass {}"),
+        ("interface Gi0/2", "vrrp 1 auth {}"),
+    ] {
+        let line = line.replace("{}", "N0cturneS3cret");
+        let given: Vec<&str> = [section, &line]
+            .into_iter()
+            .filter(|line| !line.is_empty())
+            .collect();
+        let error = refused(app, &id, &given).await;
+        let told = serde_json::to_string(&error).unwrap();
+        assert!(!told.contains("N0cturneS3cret"), "{line}: {told}");
+        assert!(told.contains("abbreviation"), "{line}: {told}");
+
+        // In a configuration somebody wrote the line would be sent as it is,
+        // and stand in the plan.
+        let config = given.join("\n ");
+        let error = app
+            .rpc(
+                "changes.preview",
+                json!({"device_id": id, "intent": {"type": "intended", "config": config}}),
+            )
+            .await
+            .expect_err(&line);
+        let told = serde_json::to_string(&error).unwrap();
+        assert!(!told.contains("N0cturneS3cret"), "{line}: {told}");
+    }
+    // A community may be called anything, the start of a keyword as well.
+    for line in [
+        "snmp-server host 10.1.1.1 inf",
+        "snmp-server host 10.1.1.1 version 2c inf",
+        "username sec privilege 15",
+    ] {
+        assert_eq!(commands(&typed(app, &id, &[line]).await).len(), 1, "{line}");
+    }
+}
+
+/// A telephone writes the first letter of a line large. `No vlan 10` was a new
+/// line in the prediction, and took the VLAN away on the switch.
+#[tokio::test]
+async fn a_no_in_capitals_is_a_no() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    for (given, full) in [
+        ("No vlan 10", "no vlan 10"),
+        ("NO Interface vlan 99", "no interface vlan 99"),
+        ("Default interface gi0/2", "default interface gi0/2"),
+    ] {
+        let error = refused(app, &id, &[given]).await;
+        let line = error.details.expect("details")["lines"][0].clone();
+        assert_eq!(line["full"], full, "{given}");
+    }
+    let error = refused(app, &id, &["interface gi0/2", "No shutdown"]).await;
+    assert_eq!(
+        error.details.expect("details")["lines"][0]["full"],
+        "no shutdown"
+    );
+}
+
+/// What is added to an access list goes behind what is there. Given in another
+/// order, the entries the switch has were typed once more, with no way back;
+/// now the one that is missing is sent, and the plan says where it ends up.
+#[tokio::test]
+async fn an_entry_added_to_an_access_list_is_said_to_stand_at_its_end() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    for (config, intended, sent) in [
+        (
+            "hostname SW1\naccess-list 101 permit tcp any any eq 22\naccess-list 101 deny ip any any\n",
+            "access-list 101 permit tcp any any eq 443\naccess-list 101 deny ip any any\naccess-list 101 permit tcp any any eq 22\n",
+            vec!["access-list 101 permit tcp any any eq 443"],
+        ),
+        (
+            "hostname SW1\nip access-list extended WEB\n permit tcp any any eq 22\n deny ip any any\n",
+            "ip access-list extended WEB\n permit tcp any any eq 443\n deny ip any any\n",
+            vec![
+                "ip access-list extended WEB",
+                "permit tcp any any eq 443",
+                "exit",
+            ],
+        ),
+    ] {
+        prints(&lab, config);
+        let change = planned(
+            app,
+            &id,
+            json!({"type": "intended", "config": intended}),
+            json!({}),
+        )
+        .await;
+        assert_eq!(commands(&change), sent);
+        let said = warnings(&change);
+        assert!(
+            said.contains("Entries are only added here, behind those that are there"),
+            "{said}"
+        );
+        // Nothing is rebuilt, and nothing was to be removed.
+        for never in ["rebuilt from scratch", "cannot be removed automatically"] {
+            assert!(!said.contains(never), "{said}");
+        }
+    }
+}
+
+/// A slip in a number, in what is typed or in what a device prints, is no
+/// reason to fall over.
+#[tokio::test]
+async fn a_line_with_a_number_no_device_has_is_planned_as_it_stands() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    let change = typed(
+        app,
+        &id,
+        &[
+            "line vty 0 4294967295",
+            "login",
+            "exit",
+            "line vty 0 4294967295",
+            "login",
+        ],
+    )
+    .await;
+    assert_eq!(commands(&change)[0], "line vty 0 4294967295");
 }

@@ -28,7 +28,7 @@ use serde_json::json;
 use crate::abbrev::{self, Look};
 use crate::model::Written;
 use crate::names::{Names, quoted};
-use crate::phrases::Mode;
+use crate::phrases::{self, Mode};
 use crate::redact::{HIDDEN, Hider};
 use crate::sections::Sections;
 
@@ -66,6 +66,10 @@ const SUB_COMMANDS: &[&str] = &[
     "name ",
 ];
 
+/// The other way to save a configuration, where the device type names
+/// `write memory`.
+const ALSO_SAVES: &str = "copy running-config startup-config";
+
 /// A device as far as its words go: what it has, and how it writes it.
 #[derive(Default)]
 pub(crate) struct Device<'a> {
@@ -74,6 +78,7 @@ pub(crate) struct Device<'a> {
     /// Every line it has, as it writes it.
     own: HashSet<&'a str>,
     syntax: Option<Syntax>,
+    platform: Option<&'a Platform>,
 }
 
 /// What may turn out otherwise than the lines say.
@@ -158,13 +163,15 @@ struct Reader<'r, 'a> {
     /// The last header was not understood, so what the lines after it belong
     /// to is not known.
     lost: bool,
+    /// The line that left the configuration.
+    ended: Option<usize>,
     together: Option<Together>,
     out: Typed,
     refused: Vec<Refused>,
 }
 
 impl<'a> Device<'a> {
-    pub(crate) fn of(running: &'a ConfigTree, platform: &Platform, name: &str) -> Device<'a> {
+    pub(crate) fn of(running: &'a ConfigTree, platform: &'a Platform, name: &str) -> Device<'a> {
         fn walk<'a>(nodes: &'a [Node], own: &mut HashSet<&'a str>) {
             for node in nodes {
                 own.insert(&node.text);
@@ -179,7 +186,51 @@ impl<'a> Device<'a> {
             names: Names::of(running, platform, name),
             sections: Sections::of(running, syntax, name),
             syntax: Some(syntax),
+            platform: Some(platform),
         }
+    }
+
+    /// Why a line is no configuration: it is a command of the session the
+    /// configuration is typed in, which people copy along with it (`conf t`,
+    /// `wr`, `do show run`). Saved by hand, a change would be what the device
+    /// comes back with when its dead-man switch restarts it.
+    fn is_for_the_session(&self, line: &str, mode: Option<Mode>) -> Option<&'static str> {
+        let platform = self.platform.filter(|_| self.syntax() == Syntax::Ios)?;
+        let words = words_of(line.strip_prefix("no ").unwrap_or(line));
+        if words.len() > 1 && words[0].eq_ignore_ascii_case("do") {
+            return Some(
+                "runs a command of the session from inside the configuration; leave it out",
+            );
+        }
+        // However short: `conf t`, `wr`.
+        let is = |command: &str, whole: bool| {
+            let command = words_of(command);
+            (words.len() == command.len() || !whole && words.len() < command.len())
+                && words
+                    .iter()
+                    .zip(&command)
+                    .all(|(word, full)| full.starts_with(&word.to_ascii_lowercase()))
+        };
+        let config = &platform.profile.config;
+        if config.enter.iter().any(|enter| is(enter, true)) {
+            return Some(
+                "is how a session enters the configuration, which Nocturne does itself; leave it out",
+            );
+        }
+        if config.save.iter().any(|save| is(save, false)) || is(ALSO_SAVES, true) {
+            return Some(
+                "saves the configuration, which Nocturne does itself once the change has passed its check; leave it out",
+            );
+        }
+        // What a section has under the same first word is meant there.
+        let known = mode
+            .map(|mode| phrases::readings(&words, mode))
+            .unwrap_or_default()
+            .iter()
+            .any(|reading| reading.words.len() > 1);
+        let leaves = ["exit", "end", "quit"].contains(&words[0].to_ascii_lowercase().as_str());
+        (!known && !leaves && platform.policy().is_read_only(line))
+            .then_some("is a command of the session and configures nothing; leave it out")
     }
 
     fn syntax(&self) -> Syntax {
@@ -283,6 +334,7 @@ pub(crate) fn lines(given: &[String], device: &mut Device, hide: &Hider) -> AppR
         hide,
         place: Place::default(),
         lost: false,
+        ended: None,
         together: None,
         out: Typed::default(),
         refused: Vec::new(),
@@ -332,6 +384,31 @@ impl Reader<'_, '_> {
             });
             return;
         }
+        if let Some(index) = self.ended.take() {
+            self.refused.push(Refused {
+                index,
+                given: "end".into(),
+                full: None,
+                why: "`end` leaves the configuration, and the lines after it would not be configured; leave it out".into(),
+                words: Vec::new(),
+                only_short: false,
+                section: None,
+            });
+        }
+        let mode = Mode::of(self.place.open()).filter(|_| !self.lost);
+        if let Some(why) = self.device.is_for_the_session(line, mode) {
+            let given = self.hide.line(line);
+            self.refused.push(Refused {
+                index,
+                why: format!("`{given}` {why}"),
+                given,
+                full: None,
+                words: Vec::new(),
+                only_short: false,
+                section,
+            });
+            return;
+        }
         let read = self.written_out(line);
         if let Some((at, why)) = read.stuck {
             // The rules know a secret by the keywords in front of it, and
@@ -361,6 +438,12 @@ impl Reader<'_, '_> {
             });
             return;
         }
+        if !read.words.is_empty() {
+            // Cut short, a line says to the rules something else than it is
+            // (`standby 1 auth md5 key-string …`), and the value is not among
+            // those they know from the lines as they were typed.
+            self.hide.learn_lines(std::slice::from_ref(&read.text));
+        }
         let (given, full) = self.quotable(line, &read.text);
         let mut why: Vec<String> = Vec::new();
         if !read.words.is_empty() {
@@ -384,6 +467,9 @@ impl Reader<'_, '_> {
         }
         if let Err(wrong) = self.place(&read.text, &full) {
             why.push(self.hide.text(&wrong));
+        }
+        if read.text == "end" && self.device.syntax() == Syntax::Ios {
+            self.ended = Some(index);
         }
         if !why.is_empty() {
             let only_short = !read.words.is_empty() && why.len() == 1;
@@ -419,7 +505,7 @@ impl Reader<'_, '_> {
             // is reported ends up in an error or in the reasons for the risk.
             let shown = self.hide.text(&read.text);
             let names = ifname::mentions(&read.text);
-            let short = match abbrev::look(&shown, mode) {
+            let short = match abbrev::look(&read.text, &shown, mode) {
                 Look::Full => break,
                 Look::Unknown(word) => {
                     // `ethernet 2` after `passive-interface` is a name.
@@ -431,7 +517,7 @@ impl Reader<'_, '_> {
                 }
                 Look::Short(short) => short,
             };
-            let (words, shown) = (words_of(&read.text), words_of(&shown));
+            let words = words_of(&read.text);
             let mut full: Vec<(usize, &str)> = Vec::new();
             for word in &short {
                 // `Vlan 99` after `passive-interface` is a name: it is the
@@ -441,11 +527,6 @@ impl Reader<'_, '_> {
                     names.iter().any(|name| name.contains(&start))
                 });
                 if is_name {
-                    continue;
-                }
-                // A value of several words stands in front of it: it is none
-                // of the leading keywords.
-                if words.get(word.at) != shown.get(word.at) {
                     continue;
                 }
                 match word.stands_for.as_slice() {
@@ -970,7 +1051,7 @@ fn inside(
 /// interface is looked for: a word nobody here knows must not keep a device
 /// from being put back.
 fn cut_short(line: &str, exact: bool) -> Option<String> {
-    let Look::Short(short) = abbrev::look(line, Some(Mode::Global)) else {
+    let Look::Short(short) = abbrev::look(line, line, Some(Mode::Global)) else {
         return None;
     };
     let mut words: Vec<&str> = words_of(line);
@@ -996,18 +1077,36 @@ fn cut_short(line: &str, exact: bool) -> Option<String> {
 
 /// The lines of an intended configuration that look cut short, among the
 /// commands worked out from it: they are sent as they are, and the device
-/// will write them otherwise.
-pub(crate) fn short_lines(commands: &[String], syntax: Syntax, hide: &Hider) -> Vec<Doubt> {
+/// will write them otherwise. An error is one with a secret value behind the
+/// word cut short, which nothing would know for one.
+pub(crate) fn short_lines(
+    commands: &[String],
+    syntax: Syntax,
+    hide: &Hider,
+) -> Result<Vec<Doubt>, String> {
     let mut place = Place::default();
     let mut doubts = Vec::new();
     if syntax != Syntax::Ios {
-        return doubts;
+        return Ok(doubts);
     }
     for line in commands {
         let shown = hide.text(line);
-        if let Look::Short(short) = abbrev::look(&shown, Mode::of(place.open())) {
-            let words = words_of(&shown);
+        if let Look::Short(short) = abbrev::look(line, &shown, Mode::of(place.open())) {
+            let words = words_of(line);
             let first = &short[0];
+            let mut full = words.clone();
+            for word in &short {
+                full[word.at] = word.stands_for[0];
+            }
+            let full = full.join(" ");
+            hide.learn_lines(std::slice::from_ref(&full));
+            let hidden = hide.text(&full);
+            if hidden != full {
+                return Err(format!(
+                    "{}, in `{hidden}`; write it out in full, so that the value behind it can be kept secret",
+                    abbrev::why(words[first.at], &first.stands_for)
+                ));
+            }
             doubts.push(Doubt {
                 warning: format!(
                     "`{shown}` looks cut short: {}. It is sent as it is, and the check after the change will not find it if `{}` is what the device writes.",
@@ -1019,7 +1118,7 @@ pub(crate) fn short_lines(commands: &[String], syntax: Syntax, hide: &Hider) -> 
         }
         place.follow(line, syntax);
     }
-    doubts
+    Ok(doubts)
 }
 
 #[cfg(test)]
@@ -1103,7 +1202,11 @@ mod tests {
             let tree = ConfigTree::parse(config, Syntax::Ios);
             let hide = Hider::for_patterns(&platform.profile.config.secrets);
             let printed = sent(&tree.roots);
-            assert_eq!(short_lines(&printed, Syntax::Ios, &hide), [], "{id}");
+            assert_eq!(
+                short_lines(&printed, Syntax::Ios, &hide),
+                Ok(Vec::new()),
+                "{id}"
+            );
             for exact in [false, true] {
                 let mut device = Device::of(&tree, &platform, "SW1");
                 let read = config_of(config, exact, &mut device);

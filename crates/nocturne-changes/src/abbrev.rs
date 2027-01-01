@@ -64,11 +64,43 @@ pub(crate) fn why(word: &str, stands_for: &[&str]) -> String {
 }
 
 /// Examine the keywords of one configuration line, typed in `mode` (`None`:
-/// in a section whose commands are not known).
-pub(crate) fn look(line: &str, mode: Option<Mode>) -> Look {
+/// in a section whose commands are not known). `shown` is the line with its
+/// secret value hidden.
+///
+/// Along the commands the line is read as it was typed: a value is where a
+/// command has one, and is never the word that is reported, while the rules
+/// that hide values take `ver` in `snmp-server host 10.1.1.1 ver 2c …` for the
+/// community. The list only knows words, so it is given the line as it is
+/// shown: a password in lower-case letters is no keyword cut short.
+pub(crate) fn look(line: &str, shown: &str, mode: Option<Mode>) -> Look {
     let words: Vec<&str> = line.split_whitespace().collect();
+    let shown: Vec<&str> = shown.split_whitespace().collect();
     // What is negated is a command like any other.
-    let first = usize::from(words.len() > 1 && negates(words[0]));
+    let first = match words.as_slice() {
+        [word, _, ..] => negates(word),
+        _ => None,
+    };
+    let look = look_at(&words, &shown, usize::from(first.is_some()), mode);
+    // `No shutdown`, as a phone writes it, takes something away on the device
+    // and would be a line more in the prediction.
+    let Some(no) = first.filter(|no| *no != words[0]) else {
+        return look;
+    };
+    let no = Short {
+        at: 0,
+        stands_for: vec![no],
+    };
+    match look {
+        Look::Short(short) if short.iter().any(|word| word.stands_for.len() > 1) => {
+            Look::Short(short)
+        }
+        Look::Short(short) => Look::Short([vec![no], short].concat()),
+        _ => Look::Short(vec![no]),
+    }
+}
+
+/// The same for the words from `first` on.
+fn look_at(words: &[&str], shown: &[&str], first: usize, mode: Option<Mode>) -> Look {
     let mut known = 0;
     if let Some(mode) = mode {
         // A device reads a command its mode does not have in the mode above.
@@ -84,13 +116,25 @@ pub(crate) fn look(line: &str, mode: Option<Mode>) -> Look {
             known = first + reading.words.len();
         }
     }
-    leading_keywords(&words, known)
+    match leading_keywords(shown, known) {
+        // A hidden value of several words stands in front of it: it is none of
+        // the leading keywords.
+        Look::Short(short)
+            if short
+                .iter()
+                .any(|word| words.get(word.at) != shown.get(word.at)) =>
+        {
+            Look::Full
+        }
+        look => look,
+    }
 }
 
-fn negates(word: &str) -> bool {
+/// The word that turns the line after it round, whatever its letters.
+fn negates(word: &str) -> Option<&'static str> {
     ["no", "undo", "default"]
-        .iter()
-        .any(|negates| word.eq_ignore_ascii_case(negates))
+        .into_iter()
+        .find(|negates| word.eq_ignore_ascii_case(negates))
 }
 
 /// The words that are not what they stand for, in every way the line reads:
@@ -657,7 +701,7 @@ mod tests {
 
     /// What is said of a line by itself, wherever it is typed.
     fn inspect(line: &str) -> Verdict {
-        match look(line, None) {
+        match look(line, line, None) {
             Look::Full => Verdict::Full,
             Look::Unknown(word) => Verdict::Unknown(word),
             Look::Short(short) => {
@@ -669,7 +713,7 @@ mod tests {
 
     #[test]
     fn the_words_of_a_line_are_read_along_the_commands_of_its_section() {
-        let shorts = |line: &str, mode: Mode| match look(line, Some(mode)) {
+        let shorts = |line: &str, mode: Mode| match look(line, line, Some(mode)) {
             Look::Short(short) => short
                 .into_iter()
                 .map(|word| (word.at, word.stands_for))
@@ -693,11 +737,8 @@ mod tests {
             [(1, vec!["address"])]
         );
         assert_eq!(
-            look(
-                "switchport trunk allowed vlan add 10",
-                Some(Mode::Interface)
-            ),
-            Look::Full
+            shorts("switchport trunk allowed vlan add 10", Mode::Interface),
+            []
         );
         // Behind a value as well.
         assert_eq!(
@@ -718,12 +759,20 @@ mod tests {
         );
         // Where a device prints one, it is right either way.
         for line in ["encapsulation dot1Q 100", "encapsulation dot1q 100"] {
-            assert_eq!(look(line, Some(Mode::Interface)), Look::Full, "{line}");
+            assert_eq!(
+                look(line, line, Some(Mode::Interface)),
+                Look::Full,
+                "{line}"
+            );
             assert_eq!(inspect(line), Verdict::Full, "{line}");
         }
         // What the section does not know is looked up in the list.
         assert_eq!(
-            look("frobnicate the-widget", Some(Mode::Interface)),
+            look(
+                "frobnicate the-widget",
+                "frobnicate the-widget",
+                Some(Mode::Interface)
+            ),
             Look::Unknown("frobnicate".into())
         );
         assert_eq!(

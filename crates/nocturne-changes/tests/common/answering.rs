@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use nocturne_app::connect::{ConnectState, SimConnector};
 use nocturne_app::model::LabRef;
-use nocturne_app::{App, AppResult};
+use nocturne_app::{App, AppError, AppResult};
 use nocturne_transport::{Connection, Input, Output};
 use parking_lot::Mutex;
 
@@ -18,6 +18,7 @@ struct Instead {
     command: String,
     as_usual: u32,
     with: With,
+    gone: bool,
 }
 
 #[derive(Clone)]
@@ -25,6 +26,8 @@ enum With {
     Text(String),
     /// The session ends, this once.
     TheEnd,
+    /// The session ends, and there is no other from then on.
+    Gone,
 }
 
 struct Answering {
@@ -44,6 +47,11 @@ pub fn lose_the_session(devices: &Devices, command: &str, as_usual: u32) {
     instead(devices, command, as_usual, With::TheEnd);
 }
 
+/// The same, and the device is not reached again.
+pub fn lose_the_device(devices: &Devices, command: &str, as_usual: u32) {
+    instead(devices, command, as_usual, With::Gone);
+}
+
 fn instead(devices: &Devices, command: &str, as_usual: u32, with: With) {
     devices
         .app()
@@ -56,6 +64,7 @@ fn instead(devices: &Devices, command: &str, as_usual: u32, with: With) {
                 command: command.into(),
                 as_usual,
                 with,
+                gone: false,
             })),
         }));
 }
@@ -68,6 +77,9 @@ pub fn answer_as_usual(devices: &Devices) {
 #[async_trait::async_trait]
 impl SimConnector for Answering {
     async fn open(&self, app: &App, lab: &LabRef, cols: u16, rows: u16) -> AppResult<Connection> {
+        if self.instead.lock().gone {
+            return Err(AppError::unavailable("no route to host"));
+        }
         let mut device = self.device.open(app, lab, cols, rows).await?;
         let (connection, mut backend) =
             Connection::pair(device.info().clone(), Connection::DEFAULT_BUFFER);
@@ -95,14 +107,15 @@ impl SimConnector for Answering {
                                     None
                                 } else {
                                     let with = instead.with.clone();
-                                    if matches!(with, With::TheEnd) {
+                                    if !matches!(with, With::Text(_)) {
                                         instead.command.clear();
                                     }
+                                    instead.gone = matches!(with, With::Gone);
                                     Some(with)
                                 }
                             };
                             let sent = match with {
-                                Some(With::TheEnd) => {
+                                Some(With::TheEnd | With::Gone) => {
                                     let _ = backend.output.send(Output::Closed { reason: None }).await;
                                     break;
                                 }

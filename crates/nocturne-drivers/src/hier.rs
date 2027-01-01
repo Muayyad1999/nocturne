@@ -200,6 +200,13 @@ fn is_noise(line: &str, syntax: Syntax) -> bool {
     }
 }
 
+/// What [`remediate`] says behind the name of a list that has to be removed and
+/// typed again for its order. Whoever sends only what is added has to say
+/// something else.
+pub const REBUILT: &str = "is order-sensitive and is rebuilt from scratch";
+/// And behind a line that is not wanted and that no command takes away.
+pub const STAYS: &str = "cannot be removed automatically";
+
 /// The commands that turn one configuration into another.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Remediation {
@@ -480,10 +487,7 @@ impl Grammar {
         for (pattern, replacement) in &self.negations {
             if let Some(caps) = pattern.captures(line) {
                 if replacement.is_empty() {
-                    return Negation::Skip(format!(
-                        "`{}` cannot be removed automatically",
-                        first_line(line)
-                    ));
+                    return Negation::Skip(format!("`{}` {STAYS}", first_line(line)));
                 }
                 let mut expanded = String::new();
                 caps.expand(replacement, &mut expanded);
@@ -736,7 +740,7 @@ fn add_level(
                 };
                 if out.grammar.is_ordered(&node.text) && !patchable {
                     out.warnings.push(format!(
-                        "`{}` is order-sensitive and is rebuilt from scratch; it is briefly absent while the new entries are applied",
+                        "`{}` {REBUILT}; it is briefly absent while the new entries are applied",
                         first_line(&node.text)
                     ));
                     out.remove(path, existing);
@@ -1200,14 +1204,7 @@ fn set_line(nodes: &mut Vec<Node>, line: &str, grammar: &Grammar) -> bool {
 /// short names in them (the ports of a mirror session) and most with long
 /// ones.
 fn says(nodes: &[Node], line: &str) -> bool {
-    let Some(key) = ifname::line_key(line) else {
-        return false;
-    };
-    let first = first_word(line);
-    nodes
-        .iter()
-        .filter(|node| first_word(&node.text) == first)
-        .any(|node| ifname::line_key(&node.text).is_some_and(|other| other == key))
+    ifname::Meant::by(line).is_some_and(|meant| nodes.iter().any(|node| meant.is(&node.text)))
 }
 
 /// `switchport trunk allowed vlan …` edits one list, wherever the device
@@ -1859,7 +1856,7 @@ fn numbered_list(running: &[Node], intended: &[&Node], node: &Node, out: &mut Ou
         return;
     }
     out.warnings.push(format!(
-        "`access-list {number}` is order-sensitive and is rebuilt from scratch; it is briefly absent while the new entries are applied"
+        "`access-list {number}` {REBUILT}; it is briefly absent while the new entries are applied"
     ));
     out.emit(&[], format!("no access-list {number}"));
     for entry in &new {
@@ -1943,16 +1940,8 @@ fn canonical_mirrors(roots: &mut Vec<Node>) {
 fn remove_line(roots: &mut Vec<Node>, path: &mut Vec<String>, target: &str, syntax: Syntax) {
     let matches = |text: &str| text == target || text.starts_with(&format!("{target} "));
     // Spelled another way than the device has it (see `says`).
-    let key = ifname::line_key(target);
-    let first = first_word(target);
-    let means = |text: &str| {
-        key.as_deref().is_some_and(|key| {
-            first_word(text) == first
-                && ifname::line_key(text)
-                    .and_then(|other| other.strip_prefix(key).map(str::to_string))
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-        })
-    };
+    let meant = ifname::Meant::by(target);
+    let means = |text: &str| meant.as_ref().is_some_and(|meant| meant.begins(text));
     // `no class VIDEO` typed in class VOICE of a policy map takes VIDEO out of
     // the policy: like `class VIDEO` (`enter_section`) it is read in the mode
     // above, and that is where the device is after it.

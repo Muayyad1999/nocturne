@@ -170,13 +170,13 @@ pub(crate) fn family(header: &str) -> Option<String> {
         .then(|| said(header).what)
 }
 
-/// `line vty 5 15` → 5 and 15.
+/// `line vty 5 15` → 5 and 15. No device has as many as the numbers read here
+/// can count; what is more is a slip, and not a group to reckon with.
 fn vty(header: &str) -> Option<(u32, u32)> {
     let mut numbers = header.strip_prefix("line vty ")?.split_whitespace();
-    let first = numbers.next()?.parse().ok()?;
-    let last = numbers
-        .next()
-        .map_or(Some(first), |last| last.parse().ok())?;
+    let number = |word: &str| word.parse::<u16>().ok().map(u32::from);
+    let first = number(numbers.next()?)?;
+    let last = numbers.next().map_or(Some(first), number)?;
     (numbers.next().is_none() && first <= last).then_some((first, last))
 }
 

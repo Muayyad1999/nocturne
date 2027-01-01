@@ -448,7 +448,8 @@ like the plan's other lines.
 * A port the configuration does not have: a warning (``` `SW1` has no
   `GigabitEthernet0/99` in its configuration; the device may refuse it ```),
   never low risk, and a dead-man switch. A VLAN interface, loopback, tunnel,
-  port channel or sub-interface this change makes is new, not missing. On a
+  port channel or sub-interface this change makes is new, not missing; the
+  port a new sub-interface is on has to be there like any other. On a
   device type that leaves ports without a setting out of its configuration
   (`config.lists_every_port: false`: IOS XR, ProVision) nothing is said.
 * The header of a sub-interface can say more than its name (`interface
@@ -542,6 +543,20 @@ and never sends `full`. `changes.preview` answers the details; the job of
 In an intended configuration a header that is cut short is refused (a word of
 its own, it would be a section no device prints); a line under one is sent as
 it is, with a warning, never low, with a dead-man switch.
+
+A secret value is known by the keyword in front of it, and a keyword cut short
+is none the rules know (`username ops privilege 15 sec …`, `snmp-server host
+10.1.1.1 ver 2c …`). So the words that stand in front of passwords, keys and
+communities are in `phrases.rs` in full, such a line is refused, and its value
+is hidden in the refusal; in an intended configuration it is refused as well.
+
+What belongs to the session and not to the configuration, which people copy
+along with it, is refused with what it does and no `full`: how the
+configuration is entered and saved (`config.enter` and `config.save` of the
+device type, however short: `conf t`, `wr`; `copy running-config
+startup-config`), `do …`, what only shows something (`policy.read_only`), and
+an `end` with more lines behind it. Saved in the middle of a change, the
+configuration its dead-man switch goes back to would be the changed one.
 
 ### Risk and protected resources
 
@@ -673,10 +688,15 @@ Per device (in `options.parallel` lanes, in target order):
    <a id="the-way-back"></a>**The way back** never takes away what was there:
    no `default interface X`, `no interface X`, `no vlan N`, `no router …` for a
    section that existed before the change, whatever the device holds now. A
-   port that came to have a setting loses that setting. The one exception are
-   the maps of a QoS policy, which are removed and typed again at once
-   ([Quality of service](#quality-of-service)), because a device takes a value
-   out of every statement of a class map that lists it.
+   port that came to have a setting loses that setting. There are two
+   exceptions, both removed and typed again at once, and a warning in the plan
+   names each: the maps of a QoS policy ([Quality of
+   service](#quality-of-service)), because a device takes a value out of every
+   statement of a class map that lists it; and an access list in which an
+   entry has to go back in front of another, because a device adds entries at
+   the end and prints none of their numbers. A dead-man switch that was armed
+   for the change is cancelled only when the way back is done and checked, so
+   a session that dies between the two leaves it armed.
 
    If the session is lost — during apply or verify, while the change is being
    undone, or before the guard of a verified change is cancelled (until then
@@ -1292,9 +1312,12 @@ refused; unsupported syntax refused for `Intended`. Names
 one the device has, with its protected hits and dead-man switch; a range is a
 section per port, applied and undone on the lab switch; all short words in one
 refusal, and the lines planned once the words are put in; a port that is not
-there is never low; a way back takes no section away, for every kind of
-section, and starts from what the device holds where that is not what was
-predicted. `tests/property.rs`: generated configurations of three makers'
+there is never low, nor one whose sub-interface is made; what belongs to the
+session is named; no secret is told from behind a keyword cut short; a way back
+takes no section away, for every kind of section, and starts from what the
+device holds where that is not what was predicted. `tests/qos.rs`: a session
+that dies between a class map removed and typed again leaves the dead-man
+switch armed. `tests/property.rs`: generated configurations of three makers'
 spelling, and the same change in other words is the same plan. Apply: happy path
 (backup before and after, saved, transcript redacted, audit); drift between
 plan and apply → `conflict`; a rejected line (`reject`) → rolled back and

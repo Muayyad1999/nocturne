@@ -81,7 +81,15 @@ fn strip_removals(
             // the other, and where it does ask, once is enough.
             || (has(running, &open, &format!("no {line}"))
                 && (!has(config, &open, line) || (open.is_empty() && kept.contains(&command))));
-        if removes {
+        // An entry of an access list that is there already: the list was to be
+        // typed again from the start because of its order, and that it is not.
+        let is_entry = match open.as_slice() {
+            [] => line.starts_with("access-list "),
+            [list, ..] => {
+                list.starts_with("ip access-list ") || list.starts_with("ipv6 access-list ")
+            }
+        };
+        if removes || is_entry && has(running, &open, line) {
             continue;
         }
         if hier::opens_section(line, syntax) {
@@ -264,7 +272,22 @@ pub async fn plan_on(
                     remediation.warnings.join(" ")
                 ))));
             }
-            warnings.extend(remediation.warnings);
+            warnings.extend(remediation.warnings.into_iter().filter_map(|warning| {
+                if *exact {
+                    return Some(warning);
+                }
+                // Nothing is removed for not being mentioned.
+                if warning.ends_with(hier::STAYS) {
+                    return None;
+                }
+                match warning.split_once(hier::REBUILT) {
+                    Some((list, _)) => Some(format!(
+                        "{list}is read from its first entry on, and what is given has its entries in another order than `{}` has. Entries are only added here, behind those that are there: one behind a `deny` that already matches does nothing. To change the order, give the lines to send.",
+                        device.name
+                    )),
+                    None => Some(warning),
+                }
+            }));
             let commands = if *exact {
                 remediation.commands
             } else {
@@ -281,7 +304,9 @@ pub async fn plan_on(
             // An exact configuration is a device's own far more often than
             // somebody's: what is unusual in it was there before.
             if !exact {
-                doubts.extend(typed::short_lines(&commands, syntax, &hide));
+                doubts.extend(
+                    typed::short_lines(&commands, syntax, &hide).map_err(AppError::invalid)?,
+                );
             }
             // Of a whole configuration only what the change is about.
             let written = typed::sent_for(written, &commands);

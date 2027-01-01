@@ -15,7 +15,8 @@
 //! form. What a name means is never guessed: one that can be two interfaces
 //! is refused with both.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 use nocturne_drivers::hier::{ConfigTree, Node};
 use nocturne_drivers::ifname::{self, Header};
@@ -27,6 +28,9 @@ pub(crate) struct Names<'a> {
     /// What the device is called, for what is said about it.
     device: String,
     running: Option<&'a ConfigTree>,
+    /// Its lines that name an interface, by [`ifname::line_key`]: made when
+    /// the first such line is asked for.
+    lines: OnceLock<HashMap<String, &'a str>>,
     /// By [`ifname::key`].
     interfaces: BTreeMap<String, Interface>,
     /// The kinds of interface as this device writes them, those its
@@ -98,6 +102,7 @@ impl<'a> Names<'a> {
         Names {
             device: device.to_string(),
             running: Some(running),
+            lines: OnceLock::new(),
             interfaces,
             kinds,
             long: platform.profile.interface_names == InterfaceNames::Cisco,
@@ -303,23 +308,27 @@ impl<'a> Names<'a> {
     }
 
     fn own_line(&self, line: &str) -> Option<String> {
-        fn look(nodes: &[Node], first: &str, key: &str) -> Option<String> {
-            nodes.iter().find_map(|node| {
-                let is_it = node.text.split(' ').next() == Some(first)
-                    && ifname::line_key(&node.text).as_deref() == Some(key);
-                if is_it {
-                    return Some(node.text.clone());
+        fn walk<'a>(nodes: &'a [Node], lines: &mut HashMap<String, &'a str>) {
+            for node in nodes {
+                if let Some(key) = ifname::line_key(&node.text) {
+                    lines.entry(key).or_insert(&node.text);
                 }
-                look(&node.children, first, key)
-            })
+                walk(&node.children, lines);
+            }
         }
         let line = line.trim();
         let (no, said) = match line.strip_prefix("no ") {
             Some(said) => ("no ", said.trim()),
             None => ("", line),
         };
-        let first = said.split_whitespace().next()?;
-        let own = look(&self.running?.roots, first, &ifname::line_key(said)?)?;
+        let lines = self.lines.get_or_init(|| {
+            let mut lines = HashMap::new();
+            if let Some(running) = self.running {
+                walk(&running.roots, &mut lines);
+            }
+            lines
+        });
+        let own = lines.get(&ifname::line_key(said)?)?;
         Some(format!("{no}{own}"))
     }
 
@@ -340,6 +349,19 @@ impl<'a> Names<'a> {
             .collect();
         let mut absent: Vec<String> = Vec::new();
         let mut look = |name: &str| {
+            // A sub-interface is made, and on a port that is there. That one
+            // is there tells a port the configuration leaves out.
+            let name = match name.split_once('.') {
+                Some((port, _))
+                    if made.contains(&ifname::key(name)) && {
+                        let others = format!("{}.", ifname::key(port));
+                        !self.interfaces.keys().any(|own| own.starts_with(&others))
+                    } =>
+                {
+                    port
+                }
+                _ => name,
+            };
             let key = ifname::key(name);
             let told = ifname::is_made(name) || self.lists_every_port;
             if told

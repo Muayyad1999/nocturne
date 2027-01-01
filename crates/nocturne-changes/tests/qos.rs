@@ -1472,6 +1472,86 @@ async fn a_class_map_typed_again_takes_its_policy_out_of_the_parent_and_back_and
     assert_eq!(check(&kept, "qos")["ok"], true, "{}", check(&kept, "qos"));
 }
 
+/// The maps of a policy are the sections a way back takes away to type them
+/// again. Whatever happens between the two, the dead-man switch of the change
+/// is armed for as long as one of them is not there: with a session that is
+/// back at once the rest is typed and only then is the timer cancelled; with a
+/// router that is not reached again the timer puts it back.
+#[tokio::test]
+async fn a_session_that_dies_between_a_class_map_removed_and_typed_again_leaves_the_switch_armed() {
+    for comes_back in [true, false] {
+        let r = in_service(&[("R1", "router")]).await;
+        let app = r.app();
+        impatient(app).await;
+        let shaped = with_wan_policy(&r).await;
+        r.exec("R1", "write memory");
+        let intended = edited(
+            &shaped,
+            " match dscp af41 af42 af43\n",
+            " match dscp af41\n",
+        );
+        let change = planned(
+            app,
+            &r.id("R1"),
+            json!({"type": "intended", "config": intended, "exact": true}),
+            json!({"guard_minutes": 5, "verify": {"pings": ["192.0.2.250"]}}),
+        )
+        .await;
+        // The change types it once; the second time it is the way back, which
+        // has just taken the map away.
+        let again = "class-map match-any WAN-EDGE-VIDEO";
+        for sent in [commands(&change), rollback(&change)] {
+            assert!(
+                position(&sent, &format!("no {again}")) < position(&sent, again),
+                "{sent:#?}"
+            );
+        }
+        if comes_back {
+            answering::lose_the_session(&r, again, 1);
+        } else {
+            answering::lose_the_device(&r, again, 1);
+        }
+        let change = apply(app, &change).await;
+        let steps = steps(&change);
+        assert!(
+            story(&change).contains("session was lost"),
+            "{}",
+            story(&change)
+        );
+        if comes_back {
+            assert_eq!(target_state(&change), "rolled_back", "{}", story(&change));
+            assert_eq!(canonical(&r.running("R1")), canonical(&shaped));
+            let last = |name: &str| steps.iter().rposition(|step| step == name);
+            assert!(
+                last("disarm guard").expect("disarmed") > last("rollback").expect("rolled back"),
+                "{steps:?}"
+            );
+            continue;
+        }
+        assert_eq!(target_state(&change), "guard_fired", "{}", story(&change));
+        assert!(
+            !steps.iter().any(|step| step == "disarm guard"),
+            "{steps:?}"
+        );
+        assert!(
+            !has(&r.running("R1"), &[again]),
+            "the session died before the map was typed again: {}",
+            r.running("R1")
+        );
+        let scheduled = r.exec("R1", "show reload");
+        assert!(
+            scheduled.starts_with("Reload scheduled for "),
+            "{scheduled}"
+        );
+        {
+            let mut sim = r.sim.lock();
+            sim.advance(6 * 60 * 1_000_000);
+            sim.settle(30_000_000);
+        }
+        assert_eq!(canonical(&r.running("R1")), canonical(&shaped));
+    }
+}
+
 /// h2-qos-templates-and-sim-0, the policer and the marking: typed again into
 /// a class with new values, each replaces the one there was (the router
 /// keeps one of each), so the change is applied, not rolled back; and each
