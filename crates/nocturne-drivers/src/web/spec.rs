@@ -1786,7 +1786,8 @@ fn dialect(place: &Place<'_>) -> Dialect {
         plain: {
             let plain = keys.text("plain").unwrap_or_default();
             if let Some(sign) = plain.chars().find(|sign| {
-                !sign.is_ascii_graphic() || matches!(sign, '&' | '=' | '#' | '%' | '+' | '?' | '/')
+                !sign.is_ascii_graphic()
+                    || matches!(sign, '&' | '=' | '#' | '%' | '+' | '?' | '/' | ';')
             }) {
                 keys.say(format_args!(
                     "plain: `{sign}` means something in a request and is always encoded"

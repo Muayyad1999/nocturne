@@ -215,7 +215,7 @@ fn spellings(secrets: &[String]) -> Vec<String> {
         let percent = encoded(secret, "");
         all.extend([
             secret.clone(),
-            percent.to_lowercase(),
+            lower_hex(&percent),
             percent.replace("%20", "+"),
             percent,
             STANDARD.encode(secret),
@@ -231,6 +231,22 @@ fn spellings(secrets: &[String]) -> Vec<String> {
     all.sort_by_key(|text| std::cmp::Reverse(text.len()));
     all.dedup();
     all
+}
+
+/// `%3D` as `%3d`, the way other servers write it; the letters between stay.
+fn lower_hex(percent: &str) -> String {
+    let mut out = String::with_capacity(percent.len());
+    let mut hex = 0;
+    for sign in percent.chars() {
+        if hex > 0 {
+            hex -= 1;
+            out.push(sign.to_ascii_lowercase());
+        } else {
+            hex = if sign == '%' { 2 } else { 0 };
+            out.push(sign);
+        }
+    }
+    out
 }
 
 /// Percent-encodes every sign but the unreserved ones and those of `keep`.
@@ -461,7 +477,9 @@ impl Pen<'_> {
     ) -> Result<String, Unasked> {
         let text = said(value).ok_or_else(|| self.does_not_fit(placeholder, allowed))?;
         if !matches!(name, "time" | "epoch" | "utc") {
-            return Ok(text);
+            // `said` is for comparing and cuts the blanks off. What goes out
+            // arrives as it was typed, or its pattern refuses it.
+            return Ok(value.as_str().map_or(text, str::to_string));
         }
         let Some(moment) = text
             .parse::<DateTime<Utc>>()
@@ -524,7 +542,7 @@ impl Pen<'_> {
 
     fn pairs(&self, plain: &str) -> Result<String, Unasked> {
         let Source::Given(ask, _) = self.source else {
-            return Ok("General.MachineName=Gate".to_string());
+            return Ok("Name=Value".to_string());
         };
         if ask.pairs.0.is_empty() {
             return Err(self.missing("pairs".into()));
@@ -754,6 +772,18 @@ impl Make {
                 name: request.name.clone(),
             });
         }
+        // `..` is a folder up in any spelling: a pattern that lets a name
+        // through lets this through as well, and then another request goes out
+        // than the one the policy knows.
+        let path = line.split('?').next().unwrap_or(&line);
+        if decoded(path)
+            .split(['/', '\\'])
+            .any(|folder| matches!(folder, "." | ".."))
+        {
+            return Err(Unasked::Sign {
+                name: request.name.clone(),
+            });
+        }
         if name_twice(&line) {
             return Err(Unasked::Twice {
                 name: request.name.clone(),
@@ -775,6 +805,13 @@ impl Make {
     /// What the policy of the file says of a finished request, and above it
     /// what no file can lift.
     pub(super) fn may_go(&self, class: Class, rendered: &Rendered) -> bool {
+        // Whatever it is called, and whichever value brought the word in.
+        if decoded(&rendered.line)
+            .to_ascii_lowercase()
+            .contains(NEVER_ASKED)
+        {
+            return false;
+        }
         let line = format!("{} {}", rendered.verb.as_str(), rendered.line);
         let read = self
             .policy
@@ -830,22 +867,43 @@ pub(super) fn writes(rendered: &Rendered) -> bool {
         .split('/')
         .any(|part| is_order(part.split('.').next().unwrap_or(part)));
     let in_query = query
-        .split('&')
+        .split(['&', ';'])
         .filter_map(|pair| pair.split_once('='))
         .any(|(name, value)| is_deed(name) && value.split('.').any(is_order));
     let mut in_body = false;
-    if let Sent::Text { text, .. } = &rendered.body
-        && let Ok(value) = serde_json::from_str::<Value>(text)
-    {
-        deeds(&value, &mut |deed| {
-            in_body |= deed.split(['.', '/']).any(is_order);
-        });
+    if let Sent::Text { text, .. } = &rendered.body {
+        match serde_json::from_str::<Value>(text) {
+            Ok(value) => deeds(&value, &mut |deed| {
+                in_body |= deed.split(['.', '/']).any(is_order);
+            }),
+            // In XML the order is the name of an element: `<SetClock>`. A word
+            // of small letters alone is a field: `<format>`.
+            Err(_) => {
+                in_body = text
+                    .split('<')
+                    .skip(1)
+                    .filter_map(|tag| tag.split([' ', '>', '/', '\r', '\n', '\t']).next())
+                    .map(|name| name.rsplit(':').next().unwrap_or(name))
+                    .any(|name| is_order(name) && name.contains(|c: char| !c.is_lowercase()));
+            }
+        }
     }
     in_path || in_query || in_body
 }
 
+/// The names under which makes say what a request does.
 fn is_deed(name: &str) -> bool {
-    name.eq_ignore_ascii_case("action") || name.eq_ignore_ascii_case("method")
+    [
+        "action",
+        "method",
+        "cmd",
+        "command",
+        "op",
+        "operation",
+        "function",
+    ]
+    .iter()
+    .any(|deed| name.eq_ignore_ascii_case(deed))
 }
 
 fn deeds(value: &Value, with: &mut dyn FnMut(&str)) {
@@ -965,6 +1023,7 @@ mod tests {
             "format",
             "uploadFirmware",
             "set2",
+            "Set_Time",
         ] {
             assert!(is_order(order), "{order}");
         }

@@ -236,7 +236,19 @@ impl Posix {
             1 | 2 => format!("{hours}:{rest:02}"),
             _ => format!("{hours}:{rest:02}:00"),
         };
-        format!("{}{sign}{offset}{}", self.name, self.tail)
+        let text = format!("{}{sign}{offset}{}", self.name, self.tail);
+        // By the book the tail may hold the offset in summer, which goes along
+        // with the other one: else `CET-1CEST-2` an hour further east has no
+        // summer time any more.
+        let same = Posix::read(&text).is_some_and(|read| read.summer == self.summer);
+        if same || self.tail.is_empty() {
+            return text;
+        }
+        Posix {
+            offset_min,
+            ..self.clone()
+        }
+        .with_summer(self.summer)
     }
 
     /// The same zone with another summer rule, or none.
@@ -313,16 +325,15 @@ fn summer(tail: &str, west: i32) -> Option<Summer> {
         (60, rest)
     } else {
         let (said, _, rest) = offset(rest)?;
-        // By the book this is the offset in summer. Where that would turn the
-        // clock by half a day or backwards, it is the shift itself.
-        let by_the_book = west - said;
-        let shift = if (1..=180).contains(&by_the_book) {
-            by_the_book
-        } else if (1..=180).contains(&said) {
-            said
-        } else {
-            return None;
-        };
+        // By the book this is the offset in summer; one make writes the shift
+        // itself there. In the west of the Atlantic both could be meant:
+        // `AST4:00:00DST01:00:00` is an hour and not three. So the reading that
+        // gives an hour goes first, then the book.
+        let readings = [west - said, said];
+        let shift = *readings
+            .iter()
+            .find(|shift| **shift == 60)
+            .or_else(|| readings.iter().find(|shift| (1..=180).contains(*shift)))?;
         (shift, rest)
     };
     let mut turns = rest.strip_prefix(',')?.split(',').map(turn);
@@ -479,6 +490,51 @@ mod tests {
                 .summer,
             Some(summer)
         );
+    }
+
+    #[test]
+    fn summer_time_turns_the_clock_by_an_hour_west_of_the_atlantic_too() {
+        for (text, offset, shift) in [
+            (
+                "AST4:00:00DST01:00:00,M3.2.0/02:00:00,M11.1.0/02:00:00",
+                -240,
+                60,
+            ),
+            (
+                "BRT3:00:00DST01:00:00,M10.3.0/00:00:00,M2.3.0/00:00:00",
+                -180,
+                60,
+            ),
+            (
+                "NST3:30:00DST01:00:00,M3.2.0/02:00:00,M11.1.0/02:00:00",
+                -210,
+                60,
+            ),
+            ("AST4ADT3,M3.2.0,M11.1.0", -240, 60),
+            ("EST5EDT,M3.2.0,M11.1.0", -300, 60),
+            ("<+1030>-10:30<+11>-11,M10.1.0,M4.1.0", 630, 30),
+        ] {
+            let zone = Posix::read(text).expect(text).zone();
+            assert_eq!(zone.offset_min, offset, "{text}");
+            assert_eq!(zone.summer.expect(text).shift_min, shift, "{text}");
+        }
+    }
+
+    #[test]
+    fn another_offset_leaves_the_summer_rule_as_it_was() {
+        for text in [
+            "CET-1CEST-2,M3.5.0,M10.5.0/3",
+            "EST5EDT4,M3.2.0,M11.1.0",
+            "CST-8:00:00DST01:00:00,M4.1.0/02:00:00,M10.5.0/02:00:00",
+        ] {
+            let read = Posix::read(text).expect(text);
+            for offset in [-300, -210, 0, 60, 120, 345, 780] {
+                let other = read.with_offset(offset);
+                let zone = Posix::read(&other).expect(&other).zone();
+                assert_eq!(zone.offset_min, offset, "{other}");
+                assert_eq!(zone.summer, read.zone().summer, "{other}");
+            }
+        }
     }
 
     #[test]

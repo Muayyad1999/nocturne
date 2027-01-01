@@ -140,7 +140,7 @@ impl Make {
         if request.answer != Answers::Words && (200..300).contains(&reply.status) {
             let whole = match request.answer {
                 Answers::Jpeg => reply.body.starts_with(&[0xff, 0xd8]),
-                _ => !reply.body.is_empty() && !reply.kind.starts_with("text/"),
+                _ => !reply.body.is_empty() && !self.is_in_words(reply),
             };
             if whole {
                 return Heard::of(Outcome::Done, "");
@@ -181,6 +181,25 @@ impl Make {
         } else {
             self.hear_order(request, look, &text, reply)
         }
+    }
+
+    /// Whether what came instead of a film is something to read: an error with
+    /// status 200 is not kept as a film of a few hundred bytes.
+    fn is_in_words(&self, reply: &Reply<'_>) -> bool {
+        // The longest refusal is far shorter, and the shortest film longer.
+        const LONGEST: usize = 64 * 1024;
+        let kind = reply.kind.to_ascii_lowercase();
+        if kind.starts_with("text/") || kind.contains("json") || kind.contains("xml") {
+            return true;
+        }
+        reply.body.len() <= LONGEST
+            && (matches!(reply.body.trim_ascii_start().first(), Some(b'{' | b'<'))
+                || self
+                    .api
+                    .dialect
+                    .refused
+                    .as_ref()
+                    .is_some_and(|refused| refused.is_match(&String::from_utf8_lossy(reply.body))))
     }
 
     fn hear_reading(

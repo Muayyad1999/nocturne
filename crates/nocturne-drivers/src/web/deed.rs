@@ -762,7 +762,15 @@ pub fn without_login(text: &str) -> Option<(String, bool)> {
         Some((_, host)) => (true, host),
         None => (false, host),
     };
-    if host.is_empty() {
+    // A password with a `/`, `?` or `#` that nobody escaped ends the host too
+    // early: `user:pa` is left as the host and the rest of the password stands
+    // in the path. Such an address is none, rather than one that shows it.
+    let port = match host.rsplit_once(']') {
+        Some((_, after)) => after.strip_prefix(':'),
+        None => host.split_once(':').map(|(_, port)| port),
+    };
+    let is_port = port.is_none_or(|port| port.parse::<u16>().is_ok());
+    if host.is_empty() || !is_port || path.contains('@') {
         return None;
     }
     let path = path.split('#').next().unwrap_or(path);
