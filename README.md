@@ -35,7 +35,7 @@ test counts that passed on the machine that wrote it.
 | **IPAM** | Prefixes, addresses and VLANs synchronised from the network; free space, conflicts, VLSM | yes |
 | **Lab** | A Packet-Tracer-style simulator: drag devices, cable them, open consoles; every lab device works with every other feature | yes; following a packet hop by hop works in the engine, its screen is being built |
 | **Design** | Requirements in ("120 users, voice, guest Wi-Fi, two uplinks"), a complete design out — topology, addressing plan, device configurations — proven by booting it in the lab | the engine is; its screen is being built |
-| **Assistant** | Claude, any OpenAI-compatible API, or a local model (Ollama, LM Studio). It reads the network through the same policy-checked paths as you do and drafts changes for your approval; secrets are redacted before a model sees anything | yes |
+| **Assistant** | Claude, any OpenAI-compatible API, or a local model (Ollama, LM Studio). It reads the network through the same policy-checked paths as you do and drafts changes for your approval; secrets in what it reads from devices are redacted before a model sees it, and what you type to it is sent as you typed it | yes |
 | **Toolbox** | Subnet/VLSM calculators, MAC lookup, converters, ping, traceroute, port scan, DNS, WHOIS, TLS and HTTP checks, TFTP server | yes |
 | **Operations** | Overview, incidents with timelines, shift handover, reports, runbook notes, audit trail | yes |
 

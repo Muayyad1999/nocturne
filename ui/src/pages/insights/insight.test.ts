@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { Device } from '@/api/types/core';
 import type { CheckCoverage, Coverage, Insight } from '@/api/types/insights';
+import { indexDevices } from './data';
 import {
   AGEING_MS,
   checkVerdict,
@@ -69,6 +71,21 @@ function insight(over: Partial<Insight> = {}): Insight {
     ...over,
   };
 }
+
+describe('the devices a scan covers', () => {
+  const device = (id: string, over: Partial<Device>) => ({ id, site: '', transport: 'ssh', ...over }) as Device;
+  const devices = [
+    device('a', {}),
+    device('b', { transport: 'sim', lab: { lab_id: 'l1', node: 'SW1' } }),
+    // Simulated, and of no lab: the engine leaves it out with the others.
+    device('c', { transport: 'sim', lab: null }),
+  ];
+
+  it('are all of them, or the real ones, as the engine counts them', () => {
+    expect(indexDevices(devices, true)).toMatchObject({ scannable: 3, labExcluded: 0 });
+    expect(indexDevices(devices, false)).toMatchObject({ scannable: 1, labExcluded: 2 });
+  });
+});
 
 describe('the verdict of a check', () => {
   it('tells nothing found, nothing evaluated and switched off apart', () => {

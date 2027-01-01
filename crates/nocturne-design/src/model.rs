@@ -218,7 +218,8 @@ pub(crate) fn prepare(req: &Requirements) -> Result<Model, Vec<String>> {
     } else if req.addressing.mgmt_vlan == 1 {
         warnings.push(
             "the management VLAN is VLAN 1, the default VLAN every unconfigured port lands in; \
-             a dedicated id such as 99 keeps a mis-cabled port out of the management network"
+             a dedicated id such as 99 keeps a mis-cabled port out of the management network. \
+             A switch keeps its own name for it, `default`, so the configurations give it none"
                 .to_string(),
         );
     }
@@ -518,7 +519,15 @@ fn site_vlans(
                     i + 1
                 ));
             }
-            drafts.push((*purpose, one_line(name, 30), *hosts, *id));
+            let name = one_line(name, 30);
+            if *id == Some(1) && !name.is_empty() {
+                warnings.push(format!(
+                    "VLAN {} of {site_name} is VLAN 1: a switch keeps its own name for it, \
+                     `default`, so \"{name}\" is its name in this plan and not on the switches",
+                    i + 1
+                ));
+            }
+            drafts.push((*purpose, name, *hosts, *id));
         }
     }
     // Management always exists; its size is worked out once the devices are known.

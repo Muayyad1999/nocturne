@@ -2,6 +2,20 @@
 
 use serde::{Deserialize, Serialize};
 
+/// A lab, as an answer names it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lab {
+    pub lab_id: String,
+    pub name: String,
+}
+
+/// Which network something is in: `None` (`null`) is the real one, else a lab.
+///
+/// A lab is another world. A twin has the names, addresses, MACs and VLANs of
+/// the real devices on purpose, so nothing a device reports is ever matched
+/// with a device of another network; see [`crate::data::Networks`].
+pub type Network = Option<Lab>;
+
 /// Which picture of the network is wanted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -200,7 +214,11 @@ pub struct Node {
     pub profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Part of a lab: a simulated device, or something only one has seen.
     pub lab: bool,
+    /// Which lab, when it is in one; absent for the real network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Network,
     pub status: Status,
     /// Seen by a neighbour protocol (or named in a manual link) but not in the inventory.
     pub unmanaged: bool,
@@ -255,19 +273,22 @@ pub struct Link {
 impl Link {
     /// A stable identity for the link, independent of which end came first.
     pub fn signature(&self) -> String {
-        let one = format!(
-            "{}|{}",
-            self.a.node,
-            self.a.interface.as_deref().unwrap_or("")
-        );
-        let two = format!(
-            "{}|{}",
-            self.b.node,
-            self.b.interface.as_deref().unwrap_or("")
-        );
-        let (first, second) = if one <= two { (one, two) } else { (two, one) };
-        format!("{}::{first}::{second}", self.kind.as_str())
+        signature_of(
+            self.kind.as_str(),
+            (&self.a.node, self.a.interface.as_deref()),
+            (&self.b.node, self.b.interface.as_deref()),
+        )
     }
+}
+
+/// See [`Link::signature`]; a stored snapshot has the same parts as text.
+pub fn signature_of(kind: &str, a: (&str, Option<&str>), b: (&str, Option<&str>)) -> String {
+    let end = |(node, interface): (&str, Option<&str>)| {
+        format!("{node}|{}", interface.unwrap_or_default())
+    };
+    let (one, two) = (end(a), end(b));
+    let (first, second) = if one <= two { (one, two) } else { (two, one) };
+    format!("{kind}::{first}::{second}")
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -379,7 +400,7 @@ impl Filter {
             return false;
         }
         if let Some(lab_id) = &self.lab_id
-            && device.lab.as_ref().map(|lab| lab.lab_id.as_str()) != Some(lab_id.as_str())
+            && device.network().as_deref() != Some(lab_id.as_str())
         {
             return false;
         }
@@ -464,7 +485,8 @@ pub struct Settings {
     pub endpoint_max_macs: u32,
     /// Fold the members of a port-channel into one link when both ends agree.
     pub fold_port_channels: bool,
-    /// How many physical-graph snapshots `topology.changes` keeps.
+    /// How many physical-graph snapshots `topology.changes` keeps, of the real
+    /// network and of each lab.
     pub max_snapshots: u32,
     /// Default arrangement for `topology.autolayout`.
     pub default_algorithm: Algorithm,

@@ -21,6 +21,9 @@
  * `use_lab_links` is turned off on purpose: with it on, the lab's own wiring
  * is authoritative and every link is `confirmed`, which would never exercise
  * the thing this screen exists to get right.
+ *
+ * The last tests have an engine of their own, with a real network beside the
+ * lab that has the same names and addresses.
  */
 
 import { execFile } from 'node:child_process';
@@ -41,10 +44,10 @@ test.describe.configure({ mode: 'serial', timeout: 300_000 });
 let backend: Backend;
 let uiDir: string;
 
-async function rpc<T>(method: string, params?: unknown): Promise<T> {
-  const response = await fetch(`${backend.url}/api/rpc`, {
+async function rpc<T>(method: string, params?: unknown, on: Backend = backend): Promise<T> {
+  const response = await fetch(`${on.url}/api/rpc`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${backend.token}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${on.token}` },
     body: JSON.stringify({ method, params: params ?? null }),
   });
   const envelope = (await response.json()) as
@@ -58,18 +61,18 @@ interface JobRow {
   state: 'running' | 'succeeded' | 'failed' | 'cancelled';
 }
 
-async function waitForJob(id: string): Promise<void> {
+async function waitForJob(id: string, on: Backend = backend): Promise<void> {
   for (let attempt = 0; attempt < 120; attempt += 1) {
-    const job = await rpc<JobRow>('jobs.get', { id });
+    const job = await rpc<JobRow>('jobs.get', { id }, on);
     if (job.state !== 'running') return;
     await new Promise((done) => setTimeout(done, 1_000));
   }
   throw new Error(`job ${id} did not finish`);
 }
 
-async function collectFrom(ids: string[]): Promise<void> {
-  const started = await rpc<{ job_id: string }>('collect.run', { device_ids: ids });
-  await waitForJob(started.job_id);
+async function collectFrom(ids: string[], on: Backend = backend): Promise<void> {
+  const started = await rpc<{ job_id: string }>('collect.run', { device_ids: ids }, on);
+  await waitForJob(started.job_id, on);
 }
 
 /** The campus, collected from, with one cable only one end knows about. */
@@ -224,8 +227,8 @@ function node(page: Page, name: string) {
   return page.getByRole('button', { name: new RegExp(`^${name},`) });
 }
 
-async function openTopology(page: Page): Promise<void> {
-  await openApp(page, '/topology', { backend });
+async function openTopology(page: Page, on: Backend = backend): Promise<void> {
+  await openApp(page, '/topology', { backend: on });
   await expect(node(page, 'Campus/DS1')).toBeVisible({ timeout: 30_000 });
 }
 
@@ -343,10 +346,17 @@ test.describe('the drawing', () => {
     expect(console_.messages).toEqual([]);
   });
 
-  test('a name two devices answer to is a warning, not a guessed link', async ({ page }) => {
+  test('a real device with the name of one in the lab takes no link off the lab', async ({
+    page,
+  }) => {
     const console_ = watchConsole(page);
-    // A second device that answers to "DS1": the neighbour reports now match
-    // two devices, and the backend refuses to choose.
+    await openTopology(page);
+    const kinds = async () =>
+      (await links(page)).map((link) => `${link.confidence} ${link.source}`).sort();
+    const before = await kinds();
+    expect(before.length).toBeGreaterThan(0);
+
+    // The lab's switches still announce a "DS1", and mean the one beside them.
     const created = await rpc<{ id: string }>('devices.create', {
       name: 'DS1',
       address: '10.255.0.99',
@@ -354,11 +364,13 @@ test.describe('the drawing', () => {
     });
     try {
       await openTopology(page);
+      await expect(node(page, 'DS1')).toBeVisible();
+      await expect(node(page, 'DS1')).not.toHaveAttribute('data-lab');
+      expect(await kinds()).toEqual(before);
+
       const band = page.getByRole('region', { name: 'What this drawing cannot tell you' });
       await band.getByRole('button', { name: /cannot tell you/ }).click();
-      await expect(
-        band.getByText(/more than one device answers to that name/).first(),
-      ).toBeVisible();
+      await expect(band.getByText(/more than one device answers to that name/)).toHaveCount(0);
       expect(console_.messages).toEqual([]);
     } finally {
       await rpc('devices.delete', { ids: [created.id] });
@@ -1266,6 +1278,276 @@ test.describe('a session from the map', () => {
       expect(console_.messages, backend.log()).toEqual([]);
     } finally {
       await rpc('labs.node.update', { lab_id: lab.id, node: 'AS3', powered: true });
+    }
+  });
+});
+
+/**
+ * A real network and a lab that has its names, its addresses and its MAC
+ * addresses, on an engine of their own: the tests above count what one campus
+ * shows, and here there are two.
+ *
+ * The real switches are the lab's own consoles, served on this machine by
+ * `labs.expose` and added by hand as devices reached over Telnet. To the
+ * inventory they are as real as any, and what they report is what the lab
+ * reports, to the letter: a network and its twin, made the other way round.
+ */
+test.describe('a lab beside the real network', () => {
+  const REAL = ['EDGE', 'DS1', 'DS2', 'AS1', 'AS2', 'AS3'];
+  /** A host on AS3, which the real switches and the lab's have all heard. */
+  const HOST = '10.10.30.100';
+
+  interface Drawn {
+    nodes: { id: string; name: string; network?: { lab_id: string; name: string } }[];
+    links: { a: { node: string }; b: { node: string } }[];
+    warnings: string[];
+  }
+
+  let beside: Backend;
+
+  test.beforeAll(async () => {
+    test.setTimeout(300_000);
+    beside = await startBackend({ uiDir });
+    const lab = await rpc<{ id: string }>(
+      'labs.create',
+      { name: 'Campus', example: 'demo' },
+      beside,
+    );
+    await rpc('labs.start', { id: lab.id }, beside);
+    for (const name of REAL) {
+      const served = await rpc<{ address: string }>(
+        'labs.expose',
+        { lab_id: lab.id, node: name, protocol: 'telnet' },
+        beside,
+      );
+      const [address, port] = served.address.split(':');
+      await rpc(
+        'devices.create',
+        {
+          name,
+          address,
+          port: Number(port),
+          transport: 'telnet',
+          profile: 'cisco_ios',
+          site: 'Head office',
+        },
+        beside,
+      );
+    }
+    const devices = await rpc<{ id: string }[]>('devices.list', undefined, beside);
+    await collectFrom(devices.map((device) => device.id), beside);
+  });
+
+  test.afterAll(async () => {
+    await beside?.stop();
+  });
+
+  /** The links of the drawing, each as the names of its two ends. */
+  async function ends(): Promise<[string, string][]> {
+    const graph = await rpc<Drawn>('topology.get', {}, beside);
+    const names = new Map(graph.nodes.map((entry) => [entry.id, entry.name]));
+    return graph.links.map((link) => [
+      names.get(link.a.node) ?? link.a.node,
+      names.get(link.b.node) ?? link.b.node,
+    ]);
+  }
+
+  const inTheLab = (name: string) => name.startsWith('Campus/');
+
+  test('both are drawn whole, and no cable joins a real switch to a simulated one', async ({
+    page,
+  }) => {
+    const console_ = watchConsole(page);
+    await openTopology(page, beside);
+
+    for (const name of REAL) {
+      await expect(node(page, name)).toBeVisible();
+      await expect(node(page, name)).not.toHaveAttribute('data-lab');
+      await expect(node(page, `Campus/${name}`)).toHaveAttribute('data-lab', 'true');
+    }
+
+    const drawn = await ends();
+    expect(drawn.filter(([a, b]) => inTheLab(a) !== inTheLab(b))).toEqual([]);
+    // The same switches are joined in both. Once for each pair: two cables
+    // between two real switches are drawn as the port-channel they are, and
+    // the lab says what its own wiring is.
+    const between = (lab: boolean) => {
+      const pairs = drawn
+        .filter((pair) => pair.every((name) => inTheLab(name) === lab))
+        .map((pair) => pair.map((name) => name.replace('Campus/', '')).sort())
+        .filter((pair) => pair.every((name) => REAL.includes(name)))
+        .map((pair) => pair.join(' - '));
+      return [...new Set(pairs)].sort();
+    };
+    expect(between(false)).toEqual([
+      'AS1 - DS1',
+      'AS1 - DS2',
+      'AS2 - DS1',
+      'AS2 - DS2',
+      'AS3 - DS1',
+      'AS3 - DS2',
+      'DS1 - DS2',
+      'DS1 - EDGE',
+      'DS2 - EDGE',
+    ]);
+    expect(between(true)).toEqual(between(false));
+
+    // Nobody has to count which of them a person could walk to.
+    await expect(
+      page.getByText(/^\d+ devices, \d+ of them in the lab Campus · \d+ links/),
+    ).toBeVisible();
+
+    expect(console_.messages).toEqual([]);
+  });
+
+  test('a path is followed between the real devices, and in the lab when asked there', async ({
+    page,
+  }) => {
+    const console_ = watchConsole(page);
+    await openTopology(page, beside);
+
+    await page.getByRole('tab', { name: 'Path' }).click();
+    await page.getByLabel('From', { exact: true }).fill('DS1');
+    await page.getByLabel('To', { exact: true }).fill('8.8.8.8');
+    await page.getByRole('button', { name: 'Trace', exact: true }).click();
+
+    // It gets as far as the real router, and that has the lab's address for
+    // the way out as little as anybody else.
+    const panel = page.getByRole('region', { name: 'Trace a path' });
+    await expect(panel.getByText('DS1', { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(panel.getByText('EDGE', { exact: true })).toBeVisible();
+    await expect(panel.getByText(/Campus\//)).toHaveCount(0);
+
+    // DS2 has the host in its ARP table, and so has the DS2 of the lab.
+    await page.getByLabel('From', { exact: true }).fill('DS2');
+    await page.getByLabel('To', { exact: true }).fill(HOST);
+    await page.getByRole('button', { name: 'Trace', exact: true }).click();
+    await expect(panel.getByText('This is about the real network.')).toBeVisible();
+    await expect(panel.getByText('The lab Campus has both ends too.')).toBeVisible();
+    await expect(panel.getByText('DS2', { exact: true })).toBeVisible();
+    await expect(panel.getByText(/Campus\//)).toHaveCount(0);
+
+    await panel.getByRole('button', { name: 'Look there, in the lab Campus' }).click();
+    await expect(panel.getByText('This is about the lab Campus.')).toBeVisible();
+    await expect(panel.getByText('Campus/DS2', { exact: true })).toBeVisible();
+
+    await panel.getByRole('button', { name: 'Look there, in the real network' }).click();
+    await expect(panel.getByText('This is about the real network.')).toBeVisible();
+    await expect(panel.getByText('Campus/DS2', { exact: true })).toHaveCount(0);
+
+    expect(console_.messages).toEqual([]);
+  });
+
+  test('a host is found on a real port, and on the lab’s when asked there', async ({ page }) => {
+    const console_ = watchConsole(page);
+    await openTopology(page, beside);
+
+    await page
+      .getByRole('searchbox', { name: 'Search for a device, an IP or a MAC address' })
+      .fill(HOST);
+    await page.keyboard.press('Enter');
+
+    const panel = page.getByRole('region', { name: 'Find a host' });
+    const port = (name: string) => panel.getByRole('button', { name, exact: true });
+    await expect(panel.getByText('The port it decided on')).toBeVisible({ timeout: 20_000 });
+    await expect(panel.getByText('This is about the real network.')).toBeVisible();
+    await expect(panel.getByText('The lab Campus has this address too.')).toBeVisible();
+    await expect(port('AS3 FastEthernet0/2')).toBeVisible();
+    // Not among the other sightings either: nobody can walk to a lab.
+    await expect(panel.getByRole('button', { name: /^Campus\// })).toHaveCount(0);
+
+    // With the keyboard: the button goes with the answer it stood under, and
+    // the focus goes on to the sentence that says whose the new one is.
+    await panel.getByRole('button', { name: 'Look there, in the lab Campus' }).press('Enter');
+    await expect(panel.getByText('This is about the lab Campus.')).toBeFocused();
+    await expect(port('Campus/AS3 FastEthernet0/2')).toBeVisible();
+    await expect(port('AS3 FastEthernet0/2')).toHaveCount(0);
+
+    await panel.getByRole('button', { name: 'Look there, in the real network' }).click();
+    await expect(port('AS3 FastEthernet0/2')).toBeVisible();
+
+    expect(console_.messages).toEqual([]);
+  });
+
+  test('a lab moved and arranged by itself leaves the real network where it was', async ({
+    page,
+  }) => {
+    const console_ = watchConsole(page);
+    interface Placed {
+      nodes: { id: string; x: number; y: number; pinned: boolean; lab: boolean }[];
+    }
+    const placed = async (lab: boolean) =>
+      (await rpc<Placed>('topology.get', {}, beside)).nodes
+        .filter((entry) => entry.lab === lab)
+        .map(({ id, x, y, pinned }) => ({ id, x, y, pinned }));
+    const arrange = async () => {
+      await page.getByRole('button', { name: 'Arrange the nodes' }).click();
+      const answered = page.waitForResponse((response) =>
+        Boolean(response.request().postData()?.includes('"topology.autolayout"')),
+      );
+      await page.getByRole('menuitem', { name: 'Layered' }).click();
+      await answered;
+    };
+    await openTopology(page, beside);
+    await arrange();
+    const before = await placed(false);
+
+    // The lab alone. One of its switches is dragged, which pins it, and the
+    // rest is arranged around it.
+    await page.getByLabel('Site', { exact: true }).selectOption('Lab: Campus');
+    await expect(node(page, 'DS1')).toHaveCount(0);
+    const target = node(page, 'Campus/AS3');
+    const at = await target.boundingBox();
+    if (!at) throw new Error('the switch is not on the page');
+    const middle = { x: at.x + at.width / 2, y: at.y + at.height / 2 };
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down();
+    await page.mouse.move(middle.x + 30, middle.y + 25, { steps: 8 });
+    await page.mouse.up();
+    await expect
+      .poll(async () => (await placed(true)).filter((entry) => entry.pinned).length)
+      .toBe(1);
+    await arrange();
+
+    expect(await placed(false)).toEqual(before);
+    const lab = await placed(true);
+    expect(lab.filter((entry) => entry.pinned)).toHaveLength(1);
+    const onTop = lab.filter((one) =>
+      before.some((other) => Math.abs(one.x - other.x) < 184 && Math.abs(one.y - other.y) < 52),
+    );
+    expect(onTop).toEqual([]);
+
+    expect(console_.messages).toEqual([]);
+  });
+
+  test('a name two real devices answer to is a warning, not a guessed link', async ({ page }) => {
+    const console_ = watchConsole(page);
+    const devices = await rpc<{ id: string; name: string }[]>('devices.list', undefined, beside);
+    const ds1 = devices.find((device) => device.name === 'DS1');
+    if (!ds1) throw new Error('the real DS1 is not in the inventory');
+    const lab = (await ends()).filter((pair) => pair.every(inTheLab)).length;
+
+    // The switch still calls itself DS1, and now somebody has given that name
+    // to another device: the backend refuses to choose between the two.
+    await rpc('devices.update', { id: ds1.id, name: 'Distribution' }, beside);
+    const created = await rpc<{ id: string }>(
+      'devices.create',
+      { name: 'DS1', address: '10.255.0.99', profile: 'cisco_ios' },
+      beside,
+    );
+    try {
+      await openTopology(page, beside);
+      const band = page.getByRole('region', { name: 'What this drawing cannot tell you' });
+      await band.getByRole('button', { name: /cannot tell you/ }).click();
+      const unsure = band.getByText(/more than one device answers to that name/);
+      await expect(unsure.first()).toBeVisible();
+      // The lab has one DS1, as before, and loses nothing.
+      await expect(unsure.filter({ hasText: 'Campus' })).toHaveCount(0);
+      expect((await ends()).filter((pair) => pair.every(inTheLab))).toHaveLength(lab);
+      expect(console_.messages).toEqual([]);
+    } finally {
+      await rpc('devices.delete', { ids: [created.id] }, beside);
+      await rpc('devices.update', { id: ds1.id, name: 'DS1' }, beside);
     }
   });
 });
