@@ -1,0 +1,1 @@
+[{"name": "the first scan covers only the device an event named", "file": "crates/nocturne-insights/src/scan.rs", "old": "if batch.everything || first {", "new": "if batch.everything || (first && false) {", "test": "cargo test -p nocturne-insights --test rpc the_first_scan_after"}]
