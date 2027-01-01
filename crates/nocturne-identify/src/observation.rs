@@ -153,6 +153,25 @@ impl Observation {
         }
     }
 
+    /// The same without what no rule looks at: a device may say a megabyte
+    /// where a name belongs, and nobody wants to keep it.
+    pub fn cut(mut self) -> Self {
+        let limit = limit_of(&self.field);
+        let shorten = |value: &mut Value| {
+            if let Value::String(text) = value {
+                text.truncate(cut(text, limit).len());
+            }
+        };
+        match &mut self.value {
+            Value::Array(items) => {
+                items.truncate(LIST_MAX);
+                items.iter_mut().for_each(shorten);
+            }
+            one => shorten(one),
+        }
+        self
+    }
+
     /// The source of the field: `rtsp` of `rtsp.sdp`.
     pub fn source(&self) -> &str {
         self.field.split('.').next().unwrap_or_default()

@@ -44,6 +44,9 @@ const WEB: [u16; 6] = [80, 8080, 8000, 8899, 2020, 85];
 const WEB_TLS: [u16; 2] = [443, 8443];
 const VIDEO: [u16; 2] = [554, 8554];
 
+/// How many of the other ports may be knocked at besides them.
+const KNOCKS_LEFT: usize = manners::KNOCKS as usize - CAREFUL_PORTS.len();
+
 /// What a first look starts from.
 #[derive(Clone)]
 pub struct Look<'a> {
@@ -94,7 +97,7 @@ pub enum Left {
     Reset,
     /// Its answers took longer and longer.
     Slower,
-    /// The connections or the bytes one device gets were used up.
+    /// The ports, the connections or the bytes one device gets were used up.
     Enough,
     /// The time was.
     Time,
@@ -218,14 +221,23 @@ impl Round<'_> {
         if self.is_careful() {
             return Some(Left::Careful);
         }
-        let ports: Vec<u16> = self
+        let mut ports: Vec<u16> = self
             .look
             .ports
             .iter()
             .copied()
             .filter(|port| !CAREFUL_PORTS.contains(port))
             .collect();
+        // A person may have chosen more than a small device is to be knocked at.
+        let more = ports.split_off(ports.len().min(KNOCKS_LEFT));
         self.run(vec![Trace::Ports(ports)]).await;
+        let is_cut = !more.is_empty() && !self.is_off(&Trace::Ports(Vec::new()));
+        if is_cut {
+            self.keep(Told {
+                knocked: Knocked::not_asked(more),
+                ..Told::answered(Vec::new())
+            });
+        }
         if self.is_careful() {
             return Some(Left::Careful);
         }
@@ -239,7 +251,7 @@ impl Round<'_> {
             }
             self.run(vec![question]).await;
         }
-        None
+        is_cut.then_some(Left::Enough)
     }
 
     /// What is worth asking of anything with these ports.
@@ -555,6 +567,20 @@ struct Counted {
     left: Arc<Mutex<Option<Left>>>,
 }
 
+impl Counted {
+    fn look_at<T>(&self, result: &io::Result<T>) {
+        if let Err(error) = result
+            && !self.heard
+            && matches!(
+                error.kind(),
+                io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+            )
+        {
+            leave(&self.left, Left::Reset);
+        }
+    }
+}
+
 impl AsyncRead for Counted {
     fn poll_read(
         mut self: Pin<&mut Self>,
@@ -570,15 +596,7 @@ impl AsyncRead for Counted {
         let came = buf.filled().len() - before;
         self.bytes.fetch_add(came, Ordering::Relaxed);
         self.heard |= came > 0;
-        if let Err(error) = &result
-            && !self.heard
-            && matches!(
-                error.kind(),
-                io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
-            )
-        {
-            leave(&self.left, Left::Reset);
-        }
+        self.look_at(&result);
         Poll::Ready(result)
     }
 }
@@ -589,7 +607,10 @@ impl AsyncWrite for Counted {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.inner).poll_write(cx, buf)
+        // Broken off before the question is out, it is the sending that fails.
+        let result = std::task::ready!(Pin::new(&mut self.inner).poll_write(cx, buf));
+        self.look_at(&result);
+        Poll::Ready(result)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {

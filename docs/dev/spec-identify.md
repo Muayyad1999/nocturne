@@ -313,7 +313,8 @@ their search may be switched off") · really nothing.
   `always: true`: these devices say it by themselves, so it is worth hearing
   even where its question is switched off.
 * **A first look** at one thing: at most 2 connections at once, 15 in all, 30 s,
-  3 s to connect, 5 s an answer, 256 KiB. It knocks at no more than 32 ports; a
+  3 s to connect, 5 s an answer, 256 KiB. It knocks at no more than 32 ports,
+  and names those of a longer list as not asked; a
   knock nobody answers to is no connection, and after six silent ports with no
   answer at all it stops knocking. Windows repeats its question to a closed port
   for two seconds before it says so; the next port does not wait for that, so a
@@ -338,8 +339,10 @@ their search may be switched off") · really nothing.
   `connect::contact::before_signing_in` takes a first look (12 s at most, kept
   for an hour, anew for *Test connection*), and what is *likely* or better such
   a thing gets no login and the answer says so. Choosing its type is enough to
-  be believed. It cannot look through a jump host: there the sign-in comes
-  first, as before.
+  be believed. A look at which nobody answered, or that could not be finished,
+  is not kept: a camera that was starting is looked at again before the next
+  login. It cannot look through a jump host, and does not look at an address in
+  `never_scan`: there the sign-in comes first, as before.
 * `smb` beyond its first answer begins a login and looks like an attack: off,
   and says so beside its switch.
 * **What Nocturne asks** (a page, and `identity.asks`) is made from the finders,
@@ -513,7 +516,9 @@ counts from a private or link-local address, from the networks the cards are in
 and, because new cameras have one, from a factory address nobody's card can
 reach; one from a public address is dropped and counted. The same bytes from
 the same sender are given out once. Asking single addresses opens no port to
-listen on (`hear`): their answer comes back to the socket that asked. The port
+listen on (`hear`): their answer comes back to the socket that asked. One that
+nothing could be sent to, because no route leads there, is named (`LeftOut`) and
+does not pass for silent. The port
 of `hear` is opened shared. On Windows it then works beside the maker's own
 tool, and "held by another program" is said only when that tool forbade it;
 elsewhere every program that did not share the port holds it.

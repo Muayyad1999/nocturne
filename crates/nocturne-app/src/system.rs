@@ -188,6 +188,7 @@ mod tests {
                 .contains(&json!("vault.unlock"))
         );
     }
+
     #[tokio::test]
     async fn everything_taken_from_others_is_shown_with_its_licence() {
         let app = crate::testing::builder().build();

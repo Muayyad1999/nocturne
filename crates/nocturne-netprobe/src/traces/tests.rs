@@ -82,6 +82,27 @@ async fn a_page_tells_its_server_its_title_and_its_cookies_but_not_the_number_of
 }
 
 #[tokio::test]
+async fn the_number_of_a_visit_is_kept_in_no_other_place_either() {
+    // A cookie that is all value, and a way on that carries the number and then leads nowhere.
+    let page = "HTTP/1.1 302 Found\r\nSet-Cookie: 8f2b61aa90cd4e3fb1c2; Path=/\r\n\
+        Location: http://192.0.2.10:81/login?sid=8f2b61aa90cd4e3fb1c2\r\n\r\n";
+    let fake = Fake::new().web(80, &[("/", page)]);
+    let seen = trace(&fake, &PAGE, &Limits::default()).await;
+    let (_, state, why) = one(&seen);
+    assert_eq!(state, State::Closed);
+    assert!(
+        why.contains("http://192.0.2.10:81/login, and there"),
+        "{why}"
+    );
+    assert!(!why.contains("8f2b"), "{why}");
+
+    let stays = page.replace("302 Found", "200 OK");
+    let fake = Fake::new().web(80, &[("/", &stays)]);
+    let seen = trace(&fake, &PAGE, &Limits::default()).await;
+    assert_eq!(field(&seen, "http.cookie"), "…; Path=/");
+}
+
+#[tokio::test]
 async fn a_page_is_cut_at_its_limit_and_a_redirect_leaves_no_host() {
     // A page longer than what is read of one: the title at its front is there, the rest is not.
     let long = format!(
@@ -776,6 +797,16 @@ async fn open_closed_and_silent_ports_are_three_things() {
     );
     let silent = trace(&Fake::new().silent(80), &Trace::Ports(vec![80]), &quick).await;
     assert_eq!(silent[0].state, State::Timeout, "nobody knows");
+}
+
+/// Windows needs two seconds to call a port closed. Nobody waits that long once another port has
+/// answered, and then nobody may say that there was no answer.
+#[tokio::test(start_paused = true)]
+async fn a_port_that_was_not_waited_for_is_not_called_silent() {
+    let mut fake = Fake::new().mute(80);
+    fake.refuses_ms = 2_010;
+    let seen = trace(&fake, &Trace::Ports(vec![80, 443]), &Limits::default()).await;
+    assert_eq!(seen[0].note.as_deref(), Some("closed or no answer: 443"));
 }
 
 #[tokio::test]

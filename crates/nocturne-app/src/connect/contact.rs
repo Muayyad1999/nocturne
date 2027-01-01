@@ -14,14 +14,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use nocturne_identify::{Group, Identity, Kind, Observation, Packs, Question, Word};
-use nocturne_netprobe::traces::{Dial, Direct, Duplex, Look, first_look};
+use ipnet::IpNet;
+use nocturne_identify::{Group, Identity, Kind, Observation, Packs, Question, State, Word};
+use nocturne_netprobe::traces::{Dial, Direct, Duplex, Left, Look, first_look};
 use parking_lot::Mutex;
 use serde_json::json;
 
 use crate::app::App;
 use crate::error::{AppError, AppResult};
 use crate::model::{Device, Transport};
+use crate::settings;
 use crate::util::now_ms;
 
 use super::ConnectState;
@@ -79,6 +81,10 @@ pub(super) fn get_ready() {
     });
 }
 
+/// What was seen of one device. Whoever looks holds it, so that two sign-ins at
+/// once do not look twice at the same time.
+type Place = Arc<tokio::sync::Mutex<Option<Kept>>>;
+
 struct Kept {
     address: String,
     at: Instant,
@@ -88,7 +94,7 @@ struct Kept {
 /// What was seen, by device.
 #[derive(Default)]
 pub(super) struct Contacts {
-    kept: Mutex<HashMap<String, Kept>>,
+    kept: Mutex<HashMap<String, Place>>,
     /// The way to a device in a test, where no device has the ports of one.
     #[cfg(test)]
     pub way: Mutex<Option<Arc<dyn Dial>>>,
@@ -103,28 +109,42 @@ pub async fn before_signing_in(app: &App, device: &Device) -> AppResult<Option<A
         return Ok(None);
     };
     let contacts = &app.state::<ConnectState>().contacts;
-    let kept = contacts
+    let place = contacts
         .kept
         .lock()
-        .get(&device.id)
+        .entry(device.id.clone())
+        .or_default()
+        .clone();
+    let mut kept = place.lock().await;
+    let known = kept
+        .as_ref()
         .filter(|kept| kept.address == device.address && kept.at.elapsed() < KEPT)
         .map(|kept| kept.contact.clone());
-    let contact = match kept {
+    let contact = match known {
         Some(contact) => contact,
         None => {
-            let contact = Arc::new(look(way.as_ref()).await);
-            let kept = Kept {
+            let (contact, is_whole) = look(way.as_ref(), &never_scanned(app)).await;
+            let contact = Arc::new(contact);
+            // A camera that was just starting is still nobody. Kept for an hour,
+            // that would send it a login with every reading.
+            *kept = is_whole.then(|| Kept {
                 address: device.address.clone(),
                 at: Instant::now(),
                 contact: contact.clone(),
-            };
-            let mut all = contacts.kept.lock();
-            // Devices that were deleted leave nothing behind for long.
-            all.retain(|_, kept| kept.at.elapsed() < KEPT);
-            all.insert(device.id.clone(), kept);
+            });
             contact
         }
     };
+    drop(kept);
+    drop(place);
+    // Devices that were deleted leave nothing behind for long. One that is being
+    // looked at is held by somebody, and stays.
+    contacts.kept.lock().retain(|_, place| {
+        Arc::strong_count(place) > 1
+            || place
+                .try_lock()
+                .is_ok_and(|kept| kept.as_ref().is_some_and(|kept| kept.at.elapsed() < KEPT))
+    });
     if contact.has_no_command_line() {
         return Err(refusal(device, &contact.identity));
     }
@@ -177,25 +197,53 @@ async fn way(app: &App, device: &Device) -> Option<Arc<dyn Dial>> {
             .next()?
             .ip(),
     };
-    Some(Arc::new(Chosen(Direct(address))))
+    // `::ffff:10.1.2.3` is 10.1.2.3, and every rule about that address is meant.
+    Some(Arc::new(Chosen(Direct(address.to_canonical()))))
 }
 
-async fn look(way: &dyn Dial) -> Contact {
+/// The addresses a person wrote down never to be scanned. The list is Discovery's;
+/// where that is not built in there is none.
+fn never_scanned(app: &App) -> Vec<IpNet> {
+    let discovery = settings::get_value(app, "discovery").unwrap_or_default();
+    let entries = discovery["never_scan"].as_array();
+    entries
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.as_str())
+        .flat_map(|entry| entry.split(|c: char| c == ',' || c == ';' || c.is_whitespace()))
+        .filter_map(|one| {
+            let one = one.trim();
+            one.parse()
+                .or_else(|_| one.parse::<IpAddr>().map(IpNet::from))
+                .ok()
+        })
+        .collect()
+}
+
+/// What is seen from outside, and whether that is all there is to see: nobody
+/// answered, it broke off, or the time was up, and the next time may show more.
+async fn look(way: &dyn Dial, never: &[IpNet]) -> (Contact, bool) {
     let packs = Packs::built_in();
     let off = NOT_NEEDED.map(str::to_owned);
-    let mut seen = first_look(
+    let looked = first_look(
         way,
         &Look {
             off: &off,
+            never,
             within_ms: WITHIN_MS,
             ..Look::new(&packs)
         },
     )
-    .await
-    .seen;
+    .await;
+    let is_there = looked
+        .seen
+        .iter()
+        .any(|seen| seen.field == "ports.tcp" && matches!(seen.state, State::Value | State::Empty));
+    let is_whole = is_there && matches!(looked.left, None | Some(Left::Enough | Left::Careful));
+    let mut seen = looked.seen;
     seen.extend(registered(way.address()).await);
     let identity = packs.identify(&seen, now_ms());
-    Contact { seen, identity }
+    (Contact { seen, identity }, is_whole)
 }
 
 /// Who its MAC address is registered to. This computer knows the address by
@@ -230,7 +278,7 @@ impl Dial for Chosen {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use serde_json::Value;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -244,12 +292,17 @@ mod tests {
     struct Shows {
         ports: Vec<(u16, &'static str)>,
         looked_at: AtomicUsize,
+        /// It is starting: nothing of it answers yet.
+        is_down: AtomicBool,
     }
 
     #[async_trait]
     impl Dial for Shows {
         async fn tcp(&self, port: u16) -> io::Result<Box<dyn Duplex>> {
             self.looked_at.fetch_add(1, Ordering::SeqCst);
+            if self.is_down.load(Ordering::SeqCst) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
             let mut ports = self.ports.iter().copied();
             let Some((_, answer)) = ports.find(|(open, _)| *open == port) else {
                 return Err(io::ErrorKind::ConnectionRefused.into());
@@ -281,6 +334,7 @@ mod tests {
         let shows = Arc::new(Shows {
             ports: ports.to_vec(),
             looked_at: AtomicUsize::new(0),
+            is_down: AtomicBool::new(false),
         });
         let contacts = &lab.app.state::<ConnectState>().contacts;
         *contacts.way.lock() = Some(shows.clone());
@@ -355,6 +409,53 @@ mod tests {
         before_signing_in(&lab.app, &moved).await.unwrap();
         assert!(router.looked_at.load(Ordering::SeqCst) > looked_at);
         server.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_camera_that_was_starting_is_looked_at_again_before_the_next_login() {
+        let lab = lab(builder(), &[]).await;
+        let camera = shows(&lab, &[(80, CAMERA_PAGE), (554, CAMERA_VIDEO)]);
+        let id = of_no_type(&lab, 22).await;
+        let device = crate::inventory::find(&lab.app, &id).unwrap();
+
+        camera.is_down.store(true, Ordering::SeqCst);
+        let nobody = before_signing_in(&lab.app, &device).await.unwrap().unwrap();
+        assert_eq!(nobody.identity.kind.word, Word::Unknown);
+
+        camera.is_down.store(false, Ordering::SeqCst);
+        let refused = before_signing_in(&lab.app, &device).await.unwrap_err();
+        assert!(refused.message.contains("camera"), "{refused:?}");
+    }
+
+    #[tokio::test]
+    async fn two_sign_ins_at_once_look_once() {
+        let lab = lab(builder(), &[]).await;
+        let router = shows(&lab, &[(22, "SSH-2.0-Cisco-1.25\r\n")]);
+        let id = of_no_type(&lab, 22).await;
+        let device = crate::inventory::find(&lab.app, &id).unwrap();
+        before_signing_in(&lab.app, &device).await.unwrap();
+        let once = router.looked_at.swap(0, Ordering::SeqCst);
+
+        forget(&lab.app, &id);
+        let (one, two) = tokio::join!(
+            before_signing_in(&lab.app, &device),
+            before_signing_in(&lab.app, &device)
+        );
+        assert!(one.is_ok() && two.is_ok());
+        assert_eq!(router.looked_at.load(Ordering::SeqCst), once);
+    }
+
+    #[tokio::test]
+    async fn what_is_never_scanned_is_not_looked_at_either() {
+        let mut builder = builder();
+        let never = json!({"never_scan": ["10.0.0.0/8, 192.0.2.77"]});
+        settings::declare(&mut builder, "discovery", &never);
+        let lab = lab(builder, &[]).await;
+        let camera = shows(&lab, &[(80, CAMERA_PAGE), (554, CAMERA_VIDEO)]);
+        let id = of_no_type(&lab, 22).await;
+        let device = crate::inventory::find(&lab.app, &id).unwrap();
+        before_signing_in(&lab.app, &device).await.unwrap();
+        assert_eq!(camera.looked_at.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

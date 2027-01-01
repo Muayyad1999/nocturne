@@ -31,7 +31,7 @@ pub const ANSWERS_OF_ONE: u32 = 500;
 pub const AT_ONCE: usize = 2;
 /// Connections a first look makes in all. Small web servers have as many places as that.
 pub const CONNECTIONS: u32 = 15;
-/// Ports a first look may knock at without anybody opening. A closed port costs the device one
+/// Ports a first look knocks at, however many it was given. A closed port costs the device one
 /// packet, so it does not count as a connection, but it is not for nothing either.
 pub const KNOCKS: u32 = 32;
 /// How long a first look takes at most, in milliseconds.

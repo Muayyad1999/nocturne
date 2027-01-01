@@ -18,6 +18,7 @@ nocturne-ai.workspace = true
 nocturne-identify.workspace = true
 nocturne-netprobe.workspace = true
 nocturne-tools.workspace = true
+ipnet.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 futures.workspace = true

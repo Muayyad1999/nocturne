@@ -236,6 +236,14 @@ pub async fn trace(dial: &dyn Dial, what: &Trace, limits: &Limits) -> Vec<Observ
 
 /// The same with the questions that follow from the answer: the icon of a page.
 pub async fn ask(dial: &dyn Dial, what: &Trace, limits: &Limits) -> Told {
+    let told = asked(dial, what, limits).await;
+    Told {
+        seen: told.seen.into_iter().map(Observation::cut).collect(),
+        ..told
+    }
+}
+
+async fn asked(dial: &dyn Dial, what: &Trace, limits: &Limits) -> Told {
     let at = util::now_ms();
     let via = what.via(dial.address());
     if let Err(why) = dial.may_be_asked() {
@@ -488,6 +496,11 @@ pub(crate) async fn knock(
         why: why.to_owned(),
     };
     let left = &left;
+    // Ports given up before the whole time was over: another one had answered quicker. Windows would
+    // have called some of them closed a little later, so nobody may say that no answer came.
+    let hurried = std::sync::Mutex::new(Vec::new());
+    let hurried = || hurried.lock().unwrap_or_else(PoisonError::into_inner);
+    let hurried = &hurried;
     let attempt = |port: u16| async move {
         let mut place = places.acquire().await.ok();
         let Ok(waits) = unanswered.acquire().await else {
@@ -520,7 +533,12 @@ pub(crate) async fn knock(
                     break Ok(());
                 }
                 Ok(Err(error)) => break Err(Fail::of(&error)),
-                Err(_) if next == until => break Err(Fail::silent("no connection in time")),
+                Err(_) if next == until => {
+                    if enough < whole {
+                        hurried().push(port);
+                    }
+                    break Err(Fail::silent("no connection in time"));
+                }
                 Err(_) => drop(place.take()),
             }
         };
@@ -557,6 +575,7 @@ pub(crate) async fn knock(
             Err(fail) => match fail.state {
                 State::Closed => knocked.closed.push(port),
                 State::NotAsked => knocked.left.push(port),
+                _ if hurried().contains(&port) => knocked.hurried.push(port),
                 _ => knocked.silent.push(port),
             },
         }
@@ -576,10 +595,19 @@ pub(crate) struct Knocked {
     pub open: Vec<u16>,
     closed: Vec<u16>,
     silent: Vec<u16>,
+    /// Silent for as long as was worth waiting, which is less than it takes to be sure.
+    hurried: Vec<u16>,
     left: Vec<u16>,
 }
 
 impl Knocked {
+    pub fn not_asked(ports: Vec<u16>) -> Knocked {
+        Knocked {
+            left: ports,
+            ..Knocked::default()
+        }
+    }
+
     fn nobody_answered(&self) -> bool {
         self.open.is_empty() && self.closed.is_empty()
     }
@@ -589,6 +617,7 @@ impl Knocked {
         self.open.extend(more.open);
         self.closed.extend(more.closed);
         self.silent.extend(more.silent);
+        self.hurried.extend(more.hurried);
         self.left.extend(more.left);
     }
 
@@ -600,6 +629,7 @@ impl Knocked {
         let note = [
             ("closed", &self.closed),
             ("no answer", &self.silent),
+            ("closed or no answer", &self.hurried),
             ("not asked", &self.left),
         ]
         .into_iter()

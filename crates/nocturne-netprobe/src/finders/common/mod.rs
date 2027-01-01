@@ -139,13 +139,17 @@ impl Question {
     /// What this datagram says about whoever sent it.
     pub fn read(&self, heard: &Heard) -> Result<Read, Unread> {
         let via = heard.from.to_string();
-        match self.common {
+        let read = match self.common {
             Common::Onvif => wsd::read(&self.number, heard, &via),
             Common::Mdns => mdns::read(heard, &via),
             Common::Ssdp => ssdp::read(heard, &via),
             Common::NetBios => netbios::read(&heard.bytes, heard.at, &via).map(Read::only),
             Common::SnmpEngine => engine::read(&heard.bytes, heard.at, &via).map(Read::only),
-        }
+        }?;
+        Ok(Read {
+            seen: read.seen.into_iter().map(Observation::cut).collect(),
+            ..read
+        })
     }
 
     /// The second and last question, where the answers to the first one name things whose details
