@@ -4,6 +4,7 @@
 mod support;
 
 use nocturne_app::jobs::{self, JobState};
+use nocturne_app::testing::Lab;
 use nocturne_drivers::policy::DISRUPTIVE_REFUSAL;
 use serde_json::json;
 use support::{Events, audits, backup, backup_device, lab, load};
