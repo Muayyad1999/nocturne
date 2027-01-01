@@ -1,0 +1,18 @@
+source: LAPI for cameras and recorders, MotionDetectionAreaType
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/Alarm/MotionDetection/AreaType",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Type": 1
+  }
+ }
+}

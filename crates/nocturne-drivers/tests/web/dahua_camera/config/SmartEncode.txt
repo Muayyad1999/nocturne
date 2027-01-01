@@ -1,0 +1,8 @@
+source: HTTP API 3.35, 4.5.16
+mark: doc
+status: 200
+type: text/plain
+
+table.SmartEncode[0].Enable=false
+table.SmartEncode[0].Extra[0]=false
+table.SmartEncode[0].Extra[1]=false

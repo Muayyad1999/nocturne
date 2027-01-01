@@ -22,6 +22,7 @@ Contents:
 8. [Testing a profile](#testing-a-profile)
 9. [Maturity: how far to trust a profile](#maturity-how-far-to-trust-a-profile)
 10. [Checklist for a new profile](#checklist-for-a-new-profile)
+11. [Cameras and recorders: a make is a file](#cameras-and-recorders-a-make-is-a-file)
 
 ---
 
@@ -36,6 +37,9 @@ Contents:
 | `collect` | Fill the common model: interfaces, neighbours, VLANs, MAC table, ARP, routes, health, inventory, per-class QoS statistics, radios and their peers |
 | `radio` | Read radios that sit in menus a device may or may not have, and ask each radio for what its listing does not say |
 | `snmp` | Read CPU, memory and temperature without a login |
+
+A camera or a recorder has no command line, and its file has other blocks:
+see [the last chapter](#cameras-and-recorders-a-make-is-a-file).
 
 Everything is optional. A profile with nothing but a prompt and a read-only
 list already gives you a usable terminal with a safety net; you can add the
@@ -1411,3 +1415,825 @@ anonymise and cite it.
 - [ ] A radio listing asks for the properties it maps and no others, and
       `absent` says how the device answers when it has no such menu.
 - [ ] A read with no recording behind it is listed under `unverified`.
+
+## Cameras and recorders: a make is a file
+
+A camera has no command line. It is asked over HTTP, and every maker asks
+another way: one wants `GET` with the setting in the address, the next a `PUT`
+of a whole JSON document, a third XML. What they say is the same, and Nocturne
+has one word for it (`video.main.fps`, `time.zone.offset_min`). A file with a
+`kind` is the dictionary between the two: how this maker is asked, and what the
+answers mean.
+
+Eleven such files ship: the open standard (`onvif_camera`, `onvif_recorder`
+over `_onvif_device`), Dahua (`dahua_camera`, `dahua_recorder` over `_dahua`),
+Uniview, Hikvision, and `rtsp_camera` for a camera of which nothing is known
+but the address of its picture. **None of them has met a camera in our hands.**
+They were written from what the makers and the standard publish, and every
+request says which.
+
+**What works today:** the files are loaded and checked, their requests are
+written and the answers read, here and in the tests. The part that opens the
+connection to a camera is not in Nocturne yet; until it is, such a
+device is an address with a type, and no request of its file is sent.
+
+You write a twelfth without a line of Rust: 50 to 200 lines of YAML. What you
+get for it:
+
+| You write | Nocturne can |
+|---|---|
+| `streams` | show the picture, and test it |
+| `reads` | say what model it is, what its clock says, what its card holds |
+| `settings` | show a setting, compare it over forty cameras, change it through the change engine with a way back |
+| `operations` | restart it, change its password |
+| `use` | turn it, light its lamp |
+| `events`, `recordings`, `channels` | hear what it reports, find film, know which camera hangs on which channel of a recorder |
+
+Every block but the first lines is optional, and what is missing falls back to
+the open standard if you extend `onvif_camera`.
+
+Before you begin:
+
+* **Write from a document**, from the standard, or from what your own camera
+  answers you. Put the source beside each request: `from: doc`, `std` or
+  `seen`. Do not take a maker's program apart, and do not copy its texts.
+* **No password stands in a file**: no factory login, no list of common ones.
+  `first_login: none` says that the person who installs it sets one.
+* **Say what you do not know.** `assumed: true` beside a number that is a
+  careful guess, `from: seen` beside what no maker publishes.
+
+### Step 1 — the picture
+
+The smallest file that is good for something: where the picture is, and after
+how many wrong logins the camera shuts the door. Without a document for the
+second, guess low and say so.
+
+```yaml
+# profile
+id: acme_cube
+name: Acme Cube
+vendor: Acme
+kind: camera
+description: A make that does not exist, to show how one is written.
+maturity: experimental
+
+detect: {identity: {speaks: rtsp, kind: [camera]}}
+
+api:
+  ports: {rtsp: 554}
+  login: {ways: [digest], lock: {tries: 3, minutes: 30, locks: [account], assumed: true}}
+
+streams:
+  main:  [{rtsp: "/live/1"}]
+  light: [{rtsp: "/live/2"}]
+```
+
+`kind` is `camera`, `recorder`, `encoder` or `intercom`. `detect.identity` says
+when this file is chosen for a device that was found: `builder` names a maker
+of the identification packs, `speaks` a language (`onvif`, `rtsp`) when the
+maker is not known there. A file that names a builder stands before one that
+names a language.
+
+The address is written without a login, always. Nocturne signs in when it
+opens the picture, with the login from the vault.
+
+### Step 2 — asking, and reading the answer
+
+Three things come together. A **request** is a line with a name, a class and a
+source. The **policy** says the class a second time, as a pattern over the
+finished line: the request with its placeholders filled. Both must agree, or
+the file does not load. A **read** says what stands where in the answer.
+
+```yaml
+# profile
+id: acme_cube
+name: Acme Cube
+vendor: Acme
+kind: camera
+description: A make that does not exist, to show how one is written.
+maturity: experimental
+
+detect: {identity: {speaks: rtsp, kind: [camera]}}
+
+values:
+  doc: {is: '^[a-z]{1,20}$', like: about}
+
+policy:
+  read_only: ['^GET /v1/settings\?of=[a-z]+$']
+
+api:
+  schemes: [https, http]
+  ports: {https: 443, http: 80, rtsp: 554}
+  login:
+    ways: [digest]
+    refused: [401]
+    lock: {tries: 5, minutes: 10, locks: [account]}
+  dialect:
+    answers: json
+    done: {ok: true}
+    absent: {status: [404]}
+  requests:
+    ask: {get: "/v1/settings?of={doc}", class: read, from: doc}
+
+reads:
+  facts:
+    - {request: ask, with: {doc: about}, map: {model: type, serial: serial, os_version: software, mac: {at: mac, form: mac}}}
+  clock:
+    - {request: ask, with: {doc: clock}, map: {now: {at: now, form: device_local}}}
+  storage:
+    - {request: ask, with: {doc: card}, rows: "cards[*]", optional: true,
+       map: {name: slot, total_mb: size, state: {at: health, as: {good: ok, bad: failed}}}}
+
+streams:
+  main:  [{rtsp: "/live/1"}]
+  light: [{rtsp: "/live/2"}]
+```
+
+The camera is asked for `about` and answers
+
+```json answer acme_cube.ask.about
+{"ok": true, "type": "Cube 4K", "serial": "AC-000123", "software": "2.1.0", "mac": "00-00-5E-00-53-01"}
+```
+
+and `reads.facts` makes of it
+
+```json gives acme_cube.facts
+{"model": "Cube 4K", "serial": "AC-000123", "os_version": "2.1.0", "mac": "00:00:5e:00:53:01"}
+```
+
+What is not in the answer is left out of the row. A word that is in no row of a
+table (`health: worn`) is shown as the camera said it, in quotes, and is never
+taken for one of ours:
+
+```json answer acme_cube.ask.card
+{"ok": true, "cards": [{"slot": "A", "size": 122880, "health": "ok"}, {"slot": "B", "size": 122880, "health": "worn"}]}
+```
+
+```json gives acme_cube.storage
+[{"name": "A", "total_mb": 122880, "state": "good"}, {"name": "B", "total_mb": 122880, "state": {"says": "worn"}}]
+```
+
+Look twice at three lines of `dialect`. `done` says what a **good** answer
+holds: many cameras send `200 OK` with the error inside. `absent` says how a
+camera tells that it does not have something: only then is the next way tried,
+and never after a refusal or silence. And `login.refused` is the status after
+which Nocturne stops asking: three wrong passwords in a row lock a camera for
+everybody. So a login that was refused once is not offered again until a person
+chooses another one or says *try again*.
+A login page, or an answer in another maker's words, is an error and never an
+empty list, even with status 200.
+Without any `done` the status alone decides whether an order was carried out, so
+leave it out only where you know that this maker never hides an error.
+
+### Step 3 — settings, and what it can do
+
+```yaml
+# profile
+id: acme_cube
+name: Acme Cube
+vendor: Acme
+kind: camera
+description: A make that does not exist, to show how one is written.
+maturity: experimental
+
+detect: {identity: {speaks: rtsp, kind: [camera]}}
+
+new:    {address: 192.0.2.10, dhcp: true, first_login: none, password: {min: 8, max: 20, kinds: 2, of: [letters, digits, signs], never: "&\""}}
+forgot: ["Hold the button beside the card for ten seconds while the lamp is red."]
+page:   {path: /, needs: "Any browser."}
+says:   {video.light: [Second picture], video.main.key_every: [Key distance]}
+
+values:
+  doc:   {is: '^[a-z]{1,20}$', like: about}
+  code:  {is: '^[0-9]$', like: "1", number: true}
+  num:   {is: '^-?[0-9]{1,3}$', like: "5", number: true}
+  user:  {is: '^[A-Za-z0-9_]{1,20}$', like: guard}
+
+policy:
+  read_only: ['^GET /v1/settings\?of=[a-z]+$']
+  use:
+    - {line: '^POST /v1/turn$', field: order, is: [1, 2, 3, 4, 9]}
+    - '^GET /v1/picture\?lens=[0-9]{1,4}$'
+
+api:
+  schemes: [https, http]
+  ports: {https: 443, http: 80, rtsp: 554}
+  login:
+    ways: [digest]
+    onvif_accounts: own
+    refused: [401]
+    not_allowed: [403]
+    lock: {tries: 5, minutes: 10, locks: [account]}
+  pace: {at_once: 1, gap_ms: 100, answer_s: 10, answer_kib: 512}
+  channel: {asks_from: 1, tells_from: 1}
+  dialect:
+    answers: json
+    done: {ok: true}
+    absent: {status: [404]}
+  secrets: ['(?i)(password|key)$']
+  store: {read: ask, write: tell, whole: false}
+  requests:
+    ask:      {get: "/v1/settings?of={doc}", class: read, may_hold_secrets: true, from: doc}
+    tell:     {post: "/v1/settings?{pairs}", class: change, hide: [pairs], from: doc}
+    turn:     {post: /v1/turn, json: {order: "{code}", fast: "{num:pan}"}, class: use, from: doc}
+    picture:  {get: "/v1/picture?lens={channel}", class: use, answer: jpeg, from: doc}
+    restart:  {post: /v1/restart, class: disruptive, from: doc}
+    password: {post: /v1/login, json: {who: "{user}", old: "{secret:old}", new: "{secret:new}"}, class: change, hide: [secret:old, secret:new], from: doc}
+
+reads:
+  facts:
+    - {request: ask, with: {doc: about}, map: {model: type, serial: serial, os_version: software, mac: {at: mac, form: mac}}}
+  clock:
+    - {request: ask, with: {doc: clock}, map: {now: {at: now, form: device_local}}}
+  video_limits:
+    - {request: ask, with: {doc: can}, rows: "pictures[*]", map: {stream: {at: number, as: {main: 1, light: 2}}, codecs: {at: "codecs[*]", as: {h264: avc, h265: hevc}}, sizes: "sizes[*]", fps_max: fps}}
+
+settings:
+  name.device:  [{doc: about, keys: {text: name}}]
+  name.channel: [{doc: lenses, base: "lens[{index}]", keys: {text: name}}]
+  time.zone:    [{doc: clock, keys: {offset_min: zone}}]
+  time.source:
+    - {doc: clock, keys: {kind: {at: sync, as: {ntp: server, manual: none}}, server: server, every_min: {at: every_s, scale: 60}}, then: {answer_may_be_lost: true}}
+  video.main:
+    - doc: pictures
+      base: "lens[{index}].big"
+      keys: {codec: {at: codec, as: {h264: avc, h265: hevc}}, width: w, height: h, fps: fps, kbps: rate}
+      limits: video_limits
+      then: {breaks_streams: true}
+  picture.look: [{doc: look, base: "lens[{index}]", keys: {brightness: {at: light, scale: [0, 255]}, contrast: {at: contrast, scale: [0, 255]}}}]
+  picture.turn: [{doc: look, base: "lens[{index}]", keys: {turn: {at: [mirror, flip], as: {none: [0, 0], mirror: [1, 0], flip: [0, 1], half: [1, 1]}}}}]
+
+operations:
+  restart:  {ways: [{request: restart}], back_within_s: 90, assumed: true, way_back: none_needed}
+  password: {ways: [{request: password}], way_back: old_password, then_try: [web, rtsp]}
+
+streams:
+  main:  [{rtsp: "/live/1"}]
+  light: [{rtsp: "/live/2"}]
+  still: [{request: picture}]
+
+use:
+  move: [{request: turn, codes: {left: 1, right: 2, up: 3, down: 4}, range: [1, 9], stops_itself: false}]
+  stop: [{request: turn, with: {pan: 0}, codes: {move: 9}}]
+
+limits: {streams: 4, films: 1, assumed: true}
+```
+
+One line of it, from both sides. The camera says of its look
+
+```json answer acme_cube.ask.look
+{"ok": true, "lens": [{"light": 128, "contrast": 102, "mirror": 1, "flip": 1, "fog": 7}]}
+```
+
+which is, in our words,
+
+```json gives acme_cube.picture.look
+{"brightness": 50, "contrast": 40}
+```
+
+```json gives acme_cube.picture.turn
+{"turn": "half"}
+```
+
+And what it offers for its first picture, which is what may be chosen for
+`video.main`:
+
+```json answer acme_cube.ask.can
+{"ok": true, "pictures": [{"number": 1, "codecs": ["avc", "hevc"], "sizes": ["1920x1080", "3840x2160"], "fps": 25}]}
+```
+
+```json gives acme_cube.video_limits
+[{"stream": "main", "codecs": ["h264", "h265"], "sizes": ["1920x1080", "3840x2160"], "fps_max": 25}]
+```
+
+When somebody sets the brightness to 60, Nocturne reads the document again,
+sends `lens[0].light=153` and nothing else, and reads it a third time to see
+whether it holds. With `store.whole: true` (Uniview, Hikvision) the whole
+document goes back with that one field changed and `fog` as it was. **A field
+that was not in the answer is never written**, so a camera without `contrast`
+is not sent one.
+
+* **A table must work backwards.** `as` is read from right to left and written
+  from left to right. Two words of ours for one of theirs is refused: nobody
+  could say which was set.
+* **`then` is what the person is told before.** `breaks_streams`: the picture
+  goes away for a moment. `cuts_off`: the camera is afterwards at another
+  address. `needs_restart`: written now, works after a restart, and the restart
+  becomes a step of the same plan.
+* **Every operation says its way back**, also if that is `none`.
+* **A movement that does not end by itself** (`stops_itself: false`) needs a
+  `stop`. It is sent when the button is let go, and nobody is asked anything
+  then: what the order needs, the file says (`with: {pan: 0}`). Without one
+  that goes the same way, by the maker's own requests or by the standard, the
+  file does not load.
+
+### Step 4 — a recorder
+
+A recorder is a file of its own. Most of it is the camera's, so it extends
+that; what differs stands before what the parent has.
+
+```yaml
+# profile
+id: acme_keeper
+name: Acme Keeper
+vendor: Acme
+kind: recorder
+description: The recorder of the make that does not exist.
+maturity: experimental
+
+detect: {identity: {speaks: onvif, kind: [recorder]}}
+
+values:
+  doc:    {is: '^[a-z]{1,20}$', like: about}
+  code:   {is: '^[0-9]$', like: "1", number: true}
+  num:    {is: '^-?[0-9]{1,6}$', like: "5", number: true}
+  path:   {is: '^[A-Za-z0-9/_.-]{1,200}$', like: disk1/0001.mp4}
+  time:   {is: '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$', like: "2026-12-25 08:00:00"}
+
+policy:
+  read_only:
+    - '^GET /v1/settings\?of=[a-z]+$'
+    - '^GET /v1/film\?lens=[0-9]{1,4}&after=[0-9A-F%-]+&before=[0-9A-F%-]+&skip=[0-9]{1,6}$'
+    - '^GET /v1/reports$'
+  use:
+    - '^GET /v1/film/[A-Za-z0-9/_.-]+$'
+
+api:
+  schemes: [https]
+  ports: {https: 443, rtsp: 554}
+  login: {ways: [digest], refused: [401], lock: {tries: 5, minutes: 10, locks: [account], assumed: true}}
+  channel: {asks_from: 1, tells_from: 0}
+  dialect: {answers: json, done: {ok: true}, absent: {status: [404]}}
+  requests:
+    ask:     {get: "/v1/settings?of={doc}", class: read, from: doc}
+    film:    {get: "/v1/film?lens={channel}&after={time:from}&before={time:to}&skip={num:offset}", class: read, from: doc}
+    fetch:   {get: "/v1/film/{path}", class: use, answer: file, from: doc}
+    reports: {get: /v1/reports, class: read, from: seen}
+
+reads:
+  facts:
+    - {request: ask, with: {doc: about}, map: {model: type, serial: serial, os_version: software}}
+
+channels:
+  steps:
+    - {request: ask, with: {doc: cameras}, rows: "cameras[*]", map: {index: number, name: name, address: host, state: status, why: error}}
+  states:  {here: [online], gone: [offline], nothing: [unused]}
+  reasons: {wrong_login: [bad_password], unreachable: [timeout, no_route]}
+  own_network: {addresses: 10.1.1.0/24, says_port: false}
+
+events:
+  - request: reports
+    read: multipart_xml
+    map: {what: kind, state: {at: phase, as: {start: begin, stop: end}}, channel: lens, at: time}
+    beat: {alive: begin}
+    beat_s: 10
+    names: {MotionSeen: motion, CableGone: link_lost}
+
+recordings:
+  - {find: film, rows: "films[*]", clock: device_local, read_until: found_none, map: {from: begins, to: ends, path: file, bytes: size}, fetch: fetch, container: mp4}
+
+streams:
+  main:     [{rtsp: "/lens{channel}/big"}]
+  light:    [{rtsp: "/lens{channel}/small"}]
+  playback: [{rtsp: "/lens{channel}/film?at={from}", clock: device_local, format: "%Y%m%dT%H%M%S", speed: scale}]
+
+limits: {streams: 8, films: 2, assumed: true}
+```
+
+The policy is held against the finished line, where a space is `%20` and a colon
+`%3A`: hence `[0-9A-F%-]+` for a time.
+
+`asks_from` and `tells_from` are where cameras go wrong most often: this one
+wants the first camera as 1 and calls it 0 in its answers. Ours always begin at
+1:
+
+```json answer acme_keeper.ask.cameras
+{"ok": true, "cameras": [{"number": 0, "name": "Gate", "host": "10.1.1.2", "status": "online"}, {"number": 1, "name": "Yard", "host": "10.1.1.3", "status": "offline", "error": "bad_password"}]}
+```
+
+```json gives acme_keeper.channels
+[{"index": 1, "name": "Gate", "address": "10.1.1.2", "state": "here"}, {"index": 2, "name": "Yard", "address": "10.1.1.3", "state": "gone", "why": "wrong_login"}]
+```
+
+### Every key
+
+A key that is not here does not load. `<path>` is a place in the answer:
+`Network.eth0.Address`, `list[*]` for each of a list, `list[0]` for one, `{*}`
+for the number of the row itself. `{index}`, `{channel}`, `{set}` and `{slot}`
+may stand in it. Of XML only the local names count, and the name of the
+outermost element stands before no path.
+
+**At the top**: `id`, `name`, `vendor`, `kind`, `extends`, `maturity`,
+`description` as above and as in every profile, and
+
+| Key | Meaning |
+|---|---|
+| `detect.identity` | `builder` (a maker of the identification packs) or `speaks` (`onvif`, `rtsp`), and `kind`, a list |
+| `proven` | The recordings of real devices that prove lines of this file. Empty in a file of your own. |
+| `new` | `address` and `dhcp` from the works; `first_login` (`none`, `printed`); `password`: `min`, `max`, `kinds` (how many kinds of signs at least), `of` (`letters`, `digits`, `signs`), `never` (signs it does not take); `first_password`: `way` (`page`, `request`), `watch` (`finder` of the packs, its `field`, the value it `becomes` once a password is set), `by_itself` |
+| `forgot` | The maker's own way after a forgotten password, one step a line. `{clock}` is what the device's clock says. |
+| `page` | The `path` of its own page, and what it `needs`. |
+| `says` | For a word of ours the maker's: for the search box and the hints. |
+| `values` | What may stand in a request. `is`: a pattern over the whole text, from `^` to `$`. `like`: an example, tried when the file is loaded. `number: true`: written into JSON as a number. |
+| `policy` | `read_only` and `use`: patterns over the finished line, `GET /path?query`. A `use` may be `{line, field, is}`: the line, a field of the body, and the values it may have. |
+| `limits` | `streams`, `films`, `users` at once; `assumed` |
+
+**`api`**
+
+| Key | Meaning |
+|---|---|
+| `schemes`, `ports` | `https` and `http` in the order they are tried; `http`, `https`, `rtsp` and `maker` (the port of the maker's own protocol) |
+| `login` | `ways`: `digest`, `token`. `basic: ask`: also in clear, after a person agreed. `onvif_accounts`: `same` list for page and standard, or `own`: then nothing of the standard is asked until a login was chosen for it. `refused`, `refused_in_answer`, `not_allowed`, `not_allowed_in_answer`: statuses, or places with values, that mean "wrong login" and "not for this account". `lock`: `tries`, `minutes`, what it `locks` (`account`, `address`), `ask: login.lock` where the device can be asked, `assumed`. `tells_tries_left`: `request`, and in its answer `tries`, `unlock_s`, `locked` (`at`, `as`) |
+| `pace` | `at_once` requests, `gap_ms` between them, `answer_s` to wait, `answer_kib` at most |
+| `channel` | `asks_from`, `tells_from`: 0 or 1, the number of the first camera in a request and in an answer |
+| `dialect` | `answers`: `json`, `xml` or `keys` (`name=value` lines; such a make may answer in the other two as well). `strip`: what stands before every name (`table.`). `inside`: the place under which everything lies. `done`, `refused`: a pattern over the text, or places with values. `absent`: `status`, `codes`, `empty`, `broken`. `restart_needed`: places that say "after a restart". `plain`: signs the maker wants unescaped. `empty_body_needs_length`. `encrypt`: `key` (the request that gives the device's key), `scheme: rsa_pkcs1`, `encoding: base64`, `send_key_as` |
+| `secrets` | Patterns over the **names** of fields. What fits is taken out of everything that is shown, kept or recorded. |
+| `store` | How settings are kept: the requests that `read` and `write` one document, and whether the `whole` one goes back. |
+| `read_only_docs` | Documents known by name only: may be recorded, never written. |
+| `requests` | By name. One of `get`, `post`, `put`, `delete` with the line; one of `json`, `xml`, `file` (the name of the part, or `body`); `class`: `read`, `use`, `change`, `disruptive`, `dangerous`; `from`; `login: none`; `answer`: `jpeg`, `file`; its own `done`; `hide`: placeholders that no log may show; `may_hold_secrets` |
+
+**`reads`** and `channels.steps`, by topic:
+
+| Key | Meaning |
+|---|---|
+| `request` or `onvif` | What is asked; `with` fills its placeholders. A list for `doc` is one request each. |
+| `open`, `next`, `close` | A series, with the `token` of the first answer: read until nothing comes, 1,000 rows at most, always closed. |
+| `rows`, `map` | Where the rows are, and field by field where ours stands in one. |
+| `merge_on` | The field that tells which rows of two reads are the same thing. |
+| `set` | Fields that are the same in every row. |
+| `clock` | `utc` or `device_local`, for the times in it |
+| `login: none` | asked without signing in |
+| `optional: true` | not every model has it: nothing is reported as missing |
+
+A field of `map` is a path, or `{at, form, as, scale, upto, after, nothing_when,
+from}`. `upto` and `after` cut a text (only here, because it is not written
+back); `nothing_when` lists what this maker writes for "nothing".
+
+**`settings`**, by property a list of ways, and `ways` of an operation:
+
+| Key | Meaning |
+|---|---|
+| `doc`, `base` | A document of `api.store`, and the place in it under which the keys lie. |
+| `request`, `read` | Or a request that writes, and the one that reads it back. |
+| `onvif` | Or an operation of the standard. |
+| `steps` | Or several ways, one after the other. |
+| `open`, `task`, `request` | For a firmware: ask for a number, then send the file with it. |
+| `keys` | Our field: theirs. |
+| `with` | Fields of theirs that go along whenever this is written. |
+| `pick` | Which entry of a list: `list`, `inside`, `where`, `where_any`, `nth` |
+| `together` | `all`, or the fields that only work if sent in one request |
+| `limits` | `video_limits`: a size this device does not offer cannot be chosen |
+| `then` | `cuts_off` (`true`, `rtsp`), `needs_restart`, `may_restart`, `breaks_streams`, `answer_may_be_lost` |
+| `check` | `within_s`: how long to wait before it is read back |
+| `clashes` | In words: what cannot be had at the same time. |
+| `when` | `onvif_accounts`, `joins`: this way only for such a device |
+| `only: true` | the parent's ways are dropped |
+
+A field of `keys` is a path, or `{at, as, by, which, scale, grid, form,
+line_break, only, min, max, from}`:
+
+| Key | Meaning |
+|---|---|
+| `at` | A path; several paths, all filled from one row of `as`; or words with a path each, of which `by` (another field of ours) or `which` (`at`, `as`: a field of theirs) chooses one. |
+| `scale: 60` | theirs is ours times 60 |
+| `scale: [0, 255]` | our 0 to 100 laid upon theirs |
+| `grid: 8192` | our 0 to 1 laid upon 0 to that number |
+| `line_break` | the sign this maker writes for a new line |
+| `only: address` | it takes no name there, only an address |
+| `min`, `max` | what the maker allows |
+
+`form` is one of `mask` (`255.255.252.0`), `bit` (0 and 1), `mac`, `epoch`,
+`iso`, `device_local`, `gmt_text` (`GMT+05:45`), `posix_zone` and `posix_summer`
+(one half of one text, there our field is called `all`), `rows_18x22`,
+`packbits_22x18`, `hex_18x22` (where motion is looked for), `week_lines` with
+`line`, `days`, `kinds`, and `week_objects` with `day`, `days`, `slots`, `from`,
+`to`, `count`, `kinds`. In a read also `list`, `sizes` and `range`.
+
+**`operations`**: `ways`, `only`, `by_hand` (what a person does where no request
+is known), `keeps` (`address`, `accounts`), `way_back` (another operation,
+`old_password`, `old_position`, `settings_copy`, `none_needed`, `none`),
+`evidence` (what is not known, in words), `back_within_s`, `takes_min`,
+`assumed`, `becomes: new`, `then_try` (`web`, `rtsp`, `onvif`), and `watch`:
+`request`, `pick`, `state`, `percent`, the states that are `good`, `has_it`,
+`ask_again`, `bad`, and what one of them `says`.
+
+**`streams`**: `main`, `light`, `third`, `still`, `together`, `playback`, each a
+list of ways: `rtsp` with a path; `ask` with the request that gives the address
+`at` a place; `onvif`; or `request` for a picture, which may `needs` a setting.
+`playback` has a `clock`, a `format` (`epoch`, or a pattern like
+`%Y%m%dT%H%M%S`) and a `speed` (`scale`, `reopen`).
+
+**`use`**: `request`, `onvif` or `rtsp_back`; `code`, or `codes` by word; `args`,
+what goes into `{num:1}` to `{num:4}`; `range`, the speeds it knows; `grid`;
+`stops_itself`; `always_send_both`; what is added to `start` and `stop`; `state`
+and `can`, each a `request` and where in its answer (`at`); `ask_each_time`;
+`rows` and `map` for a list; `codec` and `rate` of the sound.
+
+**`events`**: `onvif: PullPoint`, beside it only `names` for topics that this
+maker adds to the standard's (`{RuleEngine/MyRuleDetector/PeopleDetect: person}`,
+with or without prefixes); or a `request` whose answer never ends:
+`read` (`multipart_lines`, `multipart_xml`), `map` (`what`, `state`, `channel`,
+`at`), `names` (theirs: ours), `beat` (what only means "still here") and
+`beat_s`.
+
+**`recordings`**: `find`, or `open`, `start`, `next`, `close` with a `token`;
+`rows`, `map`, `clock`, `sorted`; `read_until` (`found_none`, `first_row_again`,
+or `at` a place while it is `not` a value); `days` (`request`, `at`, `as`);
+`fetch`, `fetch_span`, `container`; `onvif: FindRecordings`; or `search`: `by`
+(`words`, `plate`, `colour`, `text`), `request`, `with`, `rows`, `map`, `clock`.
+
+**`channels`**: `steps`, `states`, `reasons`, `power`, `says_state`, and
+`own_network` (`addresses`, `says_port`) for the cameras on a recorder's own
+ports.
+
+### What the program fills in
+
+| Placeholder | Is |
+|---|---|
+| `{channel}`, `{index}` | the lens, from `asks_from`; the same from 0 |
+| `{set}`, `{slot}` | 0 day, 1 night, 2 normal; which of several texts or masks, from 0 |
+| `{doc}` | the document |
+| `{pairs}` | `name=value` for every field that changes |
+| `{thing}` | the whole document as just read, with the change in it |
+| `{secret:new}`, `{secret:old}`, `{secret:manager}`, `{secret:camera}` | out of the vault, while it is being sent |
+| `{user}`, `{user:manager}`, `{group}`, `{level}` | the account |
+| `{code}`, `{num:1}` … `{num:4}` | from `code`, `codes` and `args` |
+| `{token}`, `{task}`, `{path}` | what an earlier answer said, never what somebody typed |
+| `{uuid}` | a new number for every search |
+| `{host}`, `{port:http}`, `{port:rtsp}`, `{port:maker}` | the camera that joins a recorder |
+| `{typed:main}`, `{typed:light}` | an address a person typed, in `streams` |
+| `{from}`, `{to}` | the span, in `streams.playback`, by its `clock` and `format` |
+| `{<value>:<argument>}` | any other: written as `values.<value>` allows, filled by the caller or by `with`: `{num:pan}`, `{time:from}`, `{num:offset}` (where the next page begins) |
+
+You write each sign as it is. Nocturne encodes it for where it stands, in a
+line, in JSON or in XML: a camera called `Gate & yard` arrives with that name.
+`12345678` stays a text unless the value says `number: true`.
+
+### The common words
+
+A word that is not here does not load either. Numbers are 0 to 100 and places
+on the picture 0 to 1 from the upper left, in every make.
+
+**Settings**, with their fields. A `*`: one for each lens. In brackets the words
+it may be. `DAY` is `sun` to `sat`, `WEEK` is `first`, `second`, `third`,
+`fourth` or `last` of the month.
+
+```
+name.device              text
+name.channel*            text
+text.name*               enabled left top
+text.clock*              enabled left top week_day
+text.own*                enabled text left top
+network.ipv4             dhcp address prefix gateway dns1 dns2
+network.behind*          dhcp address prefix gateway
+network.ports            http https rtsp
+network.https            enabled
+network.ssh              enabled
+network.telnet           enabled
+network.upnp             enabled
+network.cloud            enabled
+network.phone_app        enabled
+network.lldp             enabled
+network.search           enabled
+network.safe_login       enabled
+network.onvif            enabled login
+network.snmp             enabled version(v1|v2c|v3)
+network.allow            enabled kind(only|never) only never
+login.lock               enabled tries minutes forgets_s
+time.source              kind(ntp|manual) server port every_min
+time.zone                offset_min
+time.now                 now
+time.summer              enabled shift_min from_month from_week(WEEK) from_day(DAY) from_hour
+                         to_month to_week(WEEK) to_day(DAY) to_hour
+video.main*              enabled codec(h264|h265|mjpeg|mpeg4) width height fps kbps rate(cbr|vbr)
+                         quality key_every sound
+video.light*             enabled codec(h264|h265|mjpeg|mpeg4) width height fps kbps rate(cbr|vbr)
+                         quality key_every sound
+video.third*             enabled codec(h264|h265|mjpeg|mpeg4) width height fps kbps rate(cbr|vbr)
+                         quality key_every sound
+video.smart*             main light
+video.hz                 hz
+still.allowed*           enabled
+picture.look*            brightness contrast saturation hue gamma
+picture.sharp*           sharpness noise
+picture.white*           mode(auto|indoor|outdoor|natural|street|manual) red blue
+picture.exposure*        mode(auto|manual) shortest_ms longest_ms gain_max
+picture.backlight*       mode(none|blc|wdr|hlc|auto) level
+picture.hz*              hz
+picture.daynight*        mode(auto|colour|bw|by_input) delay_s
+picture.lamps*           enabled kind(white|infrared|laser) mode(auto|none|manual|soft|always) level
+picture.set*             mode(fixed|by_clock|by_light) set(day|night|normal)
+picture.hours*           week
+picture.turn*            turn(none|mirror|flip|half|right|left)
+picture.masks*           enabled left top right bottom
+motion*                  enabled sensitivity area
+motion.week*             enabled week
+motion.smart*            enabled people vehicles sensitivity
+covered*                 enabled sensitivity
+record.week*             week enabled before_s after_s
+record.mode*             mode(by_plan|always|never)
+record.fill_in*          enabled send_later
+record.keep              overwrite days
+upkeep.weekly_restart    day(never|sun|mon|tue|wed|thu|fri|sat|daily) hour minute
+```
+
+An address is an address, `enabled`, `dhcp`, `login`, `sound`, `people`, `vehicles`,
+`send_later` and `overwrite` are yes or no; a zone is minutes from UTC, a rate
+kbit/s. A `week` is a list of pieces, `{day, from, to, kinds}` with `kinds` of
+`always`, `motion`, `alarm`, `motion_and_alarm`, `motion_or_alarm`. An `area` is
+18 rows of 22 signs, `1` where motion is looked for. `text.name`, `text.clock`
+and `text.own` are what is written into the picture.
+
+**Readings**, one row for `facts`, `clock`, `network` and `lens`, else one for
+each thing. A reading names only what is not a setting: those are read by their
+own ways.
+
+```
+facts                    hostname model serial os_version maker mac hardware built type_number
+clock                    now
+network                  mbps up
+video_limits             stream(main|light|third) codecs sizes kbps fps_max
+lens                     motor_focus masks focus zoom
+storage                  name state(good|bad|unformatted|asleep|starting) total_mb used_mb free_mb
+                         maker failed
+accounts                 name group
+sessions                 name from with since
+recording                index recording
+log                      at what who text
+channels                 index name address serial mac model firmware maker by enabled own_port
+                         power state why
+recordings               from to kinds path bytes
+```
+
+**The rest**
+
+```
+operations               restart defaults factory picture_normal format film_lock firmware
+                         camera_firmware password onvif_password account_add account_remove
+                         preset_save preset_remove channel_add channel_remove channel_password
+use                      move stop goto presets centre focus focus_auto iris patrol lamp heater
+                         siren wiper relay talk key_picture
+streams                  main light third still together playback
+events                   motion person vehicle line zone covered turned no_signal input sound
+                         no_disk disk_failed disk_full login_refused link_lost address_twice
+channels.states          here gone trying nothing asleep
+channels.reasons         fine trying wrong_login refused_unknown unreachable new_camera no_stream
+                         no_power too_much weak_password address_twice
+channels.power           good too_little overloaded needs_none
+```
+
+What the caller tells with a use, for `{num:…}` and `args`: `move` `pan`, `tilt`,
+`zoom` (−1 to 1, laid upon `range`) and `seconds`; `goto` `preset`; `centre` `x1`,
+`y1`, `x2`, `y2`; `focus` `focus` and `zoom`; `patrol` `patrol`; `relay` `output`.
+The words of `codes`: for `move` `left`, `right`, `up`, `down`, `up_left`,
+`up_right`, `down_left`, `down_right`, `nearer`, `wider`; for `focus` `near`, `far`;
+for `iris` `open`, `close`, each also with `_stop`; for what is switched `start` and
+`stop`; for `stop` `move`, `nearer`, `wider`; for `key_picture` `main`, `light`, `third`.
+
+Of the standard a file may name these, and the loader says what each one sets:
+`GetServices`, `GetDeviceInformation`, `GetSystemDateAndTime`, `GetHostname`,
+`GetNetworkInterfaces`, `GetNetworkDefaultGateway`, `GetNetworkProtocols`,
+`GetDNS`, `GetNTP`, `GetDiscoveryMode`, `GetIPAddressFilter`, `GetUsers`,
+`GetProfiles`, `GetVideoSources`, `GetVideoSourceConfigurations`,
+`GetVideoEncoderConfigurations`, `GetVideoEncoderConfigurationOptions`,
+`GetOSDs`, `GetMasks`, `GetImagingSettings`, `GetPresets`, `GetStreamUri`,
+`GetSnapshotUri`, `GetReplayUri`, `PullPoint`, `FindRecordings`,
+`ContinuousMove`, `Stop`, `GotoPreset`, `Move`, `SetRelayOutputState`,
+`SetSynchronizationPoint`, `SetHostname`, `SetOSD`, `SetDNS`,
+`SetNetworkDefaultGateway`, `SetNetworkInterfaces`, `SetNetworkProtocols`,
+`SetIPAddressFilter`, `SetDiscoveryMode`, `SetNTP`, `SetSystemDateAndTime`,
+`SetVideoEncoderConfiguration`, `SetImagingSettings`,
+`SetVideoSourceConfiguration`, `SetMask`, `SetUser`, `CreateUsers`,
+`DeleteUsers`, `SetPreset`, `RemovePreset`, `SystemReboot`,
+`SetSystemFactoryDefault`, `StartFirmwareUpgrade`.
+
+### What does not load, and why
+
+Each of these would harm somebody later, so it is refused at once, with the
+place in the file. All of a file's mistakes are told together.
+
+1. A key that is not in this chapter, or one that YAML readers turn into yes or
+   no (`on`, `off`, `y`).
+2. A request that is named and not written, or written and named nowhere; one of
+   the wrong class for its place; a `done` with nothing in it, which would take
+   every answer for success; a `move` that nothing stops.
+3. A `read` or `use` that the policy does not know as one, and a `change` that
+   it would let through.
+4. A placeholder without a pattern or without a source; an example that does not
+   fit its pattern.
+5. A setting that cannot be read back; an operation that does not say its way
+   back.
+6. A table that cannot be read backwards.
+7. A setting on a document known by name only, also where a request that changes
+   something names it in its line or its body, or a field of a setting begins
+   with its name.
+8. A secret that is not on the `hide` list of its request; answers that may hold
+   secrets, in a file without patterns that take them out; a login in an
+   address; a `page` that is not on the device itself.
+9. The standard's calls for accounts without `when: {onvif_accounts: same}` or
+   `own`: with two lists of accounts they change the wrong password and report
+   success.
+10. `limits` that nothing reads; a maker or finder nobody knows.
+11. `proven` without the recording.
+12. A pattern that does not hold the whole text; a `read` or a `use` that does
+    something like `set`, `reboot`, `delete`, `modify`, `clear` or `shutdown`,
+    whether the word stands in the path, behind `action`, `code`, `method`,
+    `cmd`, `command`, `op`, `operation` or `function`, or in the body; a `read`
+    that goes out with `put` or `delete`; the question that makes a
+    recorder answer the password of each of its cameras, in any class, in the
+    line or in the body; a line
+    with a blank, a control sign, `@`, `#` or a backslash in it, and `;` among
+    the signs left `plain`.
+
+The third and the last are there because two makes write with `GET`: the verb
+proves nothing. The last is looked at again when a request is about to go out,
+with everything filled in: a value cannot turn a question into an order, add a
+second argument, or lead to another path with `..`. A text somebody typed goes
+out as it was typed, blanks included, or it does not go out.
+
+### One file over another
+
+For files with a `kind` the rules of `extends` hold, with four differences:
+`detect`, `proven` and `description` are not inherited, like `maturity`; the ways
+of a child (in `settings`, `streams`, `use`, `operations`, `events`,
+`recordings`) stand **before** the parent's and do not replace them, unless one
+says `only: true`; the patterns of `policy` are added to the parent's; and
+`login.lock` replaces the parent's whole. A camera does not inherit from a
+command line, nor the other way round.
+
+To change one thing of a make for your network, extend the file that ships:
+
+```yaml
+# profile
+id: uniview_hall
+name: Uniview camera, hall 3
+kind: camera
+extends: uniview_camera
+maturity: experimental
+description: These have their picture at another path.
+detect: {identity: {builder: uniview, kind: [camera]}}
+streams:
+  main: [{rtsp: "/hall3/video1", only: true}]
+```
+
+### Trying it
+
+A file of your own shows every line it can send, by class, before it is used
+the first time; read that list. Then begin with a camera nobody needs, and with
+the reads.
+
+A file that ships stands in `crates/nocturne-drivers/profiles/` and has one
+**documented answer** for each of its requests under
+`crates/nocturne-drivers/tests/web/<id>/`: `<request>.txt`, and for the request
+of `api.store` one file a document, `<request>/<document>.txt` with `/` written
+as `.` and `{channel}` as `channel`. Above an empty line stands where it comes
+from, below it the answer:
+
+```
+source: LightAPI 3.00, DeviceBasicInfo
+mark: doc
+status: 200
+type: application/json
+
+{"Response": {"ResponseCode": 0, "Data": {}}}
+```
+
+`mark` is `doc`, `std` or `seen`, as in the file; `body: hex` if the answer is no
+text. The tests read each of them, compare what comes out with
+`tests/web/<id>.json`, change every field of every setting on a camera that
+keeps what it is told, and read it back:
+
+```
+cargo test -p nocturne-drivers web::
+```
+
+`NOCTURNE_WRITE_EXPECTED=1` writes `<id>.json` anew. Compare it by eye with the
+answers before you hand it in: otherwise it only proves that the code does what
+it does. Tables of numbers are written down a second time from the document, in
+`src/web/tests/tables.rs`.
+
+### How far to trust a make
+
+| Level | Means | A person reads |
+|---|---|---|
+| nothing | written after a document or a project | "Not checked against a real camera" |
+| worked here | sent, read back and seen to hold on this model with this firmware, in this network | "Worked here", with how many and since when |
+| `proven` | a recording of a real device is among the tests, and one of them reads it | no remark |
+
+`maturity` of such a file is `community` or `experimental`. `verified` needs
+`proven`, and `proven` needs the recording.
+
+### Checklist for a new make
+
+- [ ] Every request has its source, and every guess says `assumed: true`.
+- [ ] The number of wrong logins after which it locks is from a document, or
+      guessed low.
+- [ ] `dialect.done` was held against an answer that is an error with status
+      200.
+- [ ] `asks_from` and `tells_from` were checked on a device with more than one
+      camera.
+- [ ] No class is milder than what the request does, whatever its verb.
+- [ ] Passwords travel in a body where the maker lets you, and stand on `hide`.
+- [ ] Every settings way names what the person has to know before (`then`).
+- [ ] A documented answer for each request; expected values compared by eye.
+- [ ] Nothing says it works with a camera that nobody tried.
