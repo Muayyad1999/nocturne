@@ -1835,7 +1835,9 @@ what goes into `{num:1}` to `{num:4}`; `range`, the speeds it knows; `grid`;
 and `can`, each a `request` and where in its answer (`at`); `ask_each_time`;
 `rows` and `map` for a list; `codec` and `rate` of the sound.
 
-**`events`**: `onvif: PullPoint`, or a `request` whose answer never ends:
+**`events`**: `onvif: PullPoint`, beside it only `names` for topics that this
+maker adds to the standard's (`{RuleEngine/MyRuleDetector/PeopleDetect: person}`,
+with or without prefixes); or a `request` whose answer never ends:
 `read` (`multipart_lines`, `multipart_xml`), `map` (`what`, `state`, `channel`,
 `at`), `names` (theirs: ours), `beat` (what only means "still here") and
 `beat_s`.

@@ -791,7 +791,9 @@ pub enum EventsBy {
         at: Option<String>,
         names: Vec<(String, String)>,
     },
-    PullPoint,
+    /// By the standard, whose engine has the standard's own topics. `names`
+    /// are those this maker adds.
+    PullPoint { names: Vec<(String, String)> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2654,7 +2656,15 @@ fn events(place: &Place<'_>) -> Option<EventsBy> {
                     "onvif: events come by `PullPoint`, not by `{op}`"
                 ));
             }
-            return Some(EventsBy::PullPoint);
+            for key in keys
+                .names()
+                .filter(|key| !["onvif", "names", "only"].contains(key))
+            {
+                keys.say(format_args!("{key}: means nothing beside `onvif`"));
+            }
+            return Some(EventsBy::PullPoint {
+                names: event_names(keys.get("names")),
+            });
         }
         (Some(_), None) => {}
         _ => {
@@ -2711,23 +2721,23 @@ fn events(place: &Place<'_>) -> Option<EventsBy> {
         state,
         channel: at("channel"),
         at: at("at"),
-        names: keys
-            .get("names")
-            .map(|place| {
-                place
-                    .entries()
-                    .into_iter()
-                    .map(|(theirs, place)| {
-                        let ours = place.text();
-                        if !crate::camera::EVENTS.contains(&ours.as_str()) {
-                            place.say(format_args!("`{ours}` is no event of ours"));
-                        }
-                        (theirs, ours)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+        names: event_names(keys.get("names")),
     })
+}
+
+/// A maker's words for what happens, and ours.
+fn event_names(place: Option<&Place<'_>>) -> Vec<(String, String)> {
+    let entries = place.map(Place::entries).unwrap_or_default();
+    entries
+        .into_iter()
+        .map(|(theirs, place)| {
+            let ours = place.text();
+            if !crate::camera::EVENTS.contains(&ours.as_str()) {
+                place.say(format_args!("`{ours}` is no event of ours"));
+            }
+            (theirs, ours)
+        })
+        .collect()
 }
 
 fn recordings(place: &Place<'_>) -> Option<Recordings> {

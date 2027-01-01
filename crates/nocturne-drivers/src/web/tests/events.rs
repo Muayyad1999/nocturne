@@ -2,7 +2,9 @@
 
 use super::super::events::{Listener, MAX_PART, Report, State};
 use super::bench::documented;
-use super::make;
+use super::refused::{eye, mistakes};
+use super::{make, registry};
+use crate::profile::Origin;
 
 fn stream(id: &str) -> Vec<u8> {
     documented(id, "listen", None).expect("a stream").body
@@ -171,4 +173,41 @@ fn a_device_that_dribbles_costs_no_more_than_another() {
     }
     // Looked through from the beginning these are 180 thousand million steps.
     assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
+}
+
+#[test]
+fn a_topic_of_the_makers_own_reaches_the_engine_that_pulls() {
+    let hall = "id: hall\nname: Hall\nvendor: Acme\nkind: camera\nextends: onvif_camera\nmaturity: experimental\ndetect: {identity: {speaks: onvif, kind: [camera]}}\nevents: [{onvif: PullPoint, names: {tns1:RuleEngine/MyRuleDetector/PeopleDetect: person}}]\n";
+    let mut registry = registry();
+    let platform = registry.add(hall, Origin::User).expect("a file");
+    let hall = platform.profile.web.clone().expect("a camera's file");
+    assert_eq!(
+        hall.topics(),
+        [(
+            "tns1:RuleEngine/MyRuleDetector/PeopleDetect".to_string(),
+            "person".to_string()
+        )]
+    );
+    assert!(make("onvif_camera").topics().is_empty());
+
+    let told = |events: &str| {
+        mistakes(&eye(
+            "limits: {streams: 2",
+            &format!("events: [{{onvif: PullPoint, {events}}}]\nlimits: {{streams: 2"),
+        ))
+    };
+    assert_eq!(told("names: {a/b: motion}"), Vec::<String>::new());
+    // A key that is taken and never looked at would be believed.
+    for (events, why) in [
+        ("names: {a/b: burglar}", "no event of ours"),
+        ("beat_s: 5", "means nothing beside `onvif`"),
+        ("map: {what: kind}", "means nothing beside `onvif`"),
+    ] {
+        let told = told(events);
+        assert!(
+            told.iter()
+                .any(|line| line.starts_with("events[0]") && line.contains(why)),
+            "{events}: {told:#?}"
+        );
+    }
 }

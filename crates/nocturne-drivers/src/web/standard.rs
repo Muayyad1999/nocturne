@@ -181,12 +181,7 @@ mod tests {
     /// is a failure: nobody reads why a test was skipped.
     #[test]
     fn the_standards_requests_are_one_list_in_both_engines() {
-        let engine = concat!(env!("CARGO_MANIFEST_DIR"), "/../nocturne-onvif");
-        if !std::path::Path::new(engine).exists() {
-            eprintln!("skipped: crates/nocturne-onvif is not in this tree yet");
-            return;
-        }
-        let there = &format!("{engine}/src/op.rs");
+        let there = concat!(env!("CARGO_MANIFEST_DIR"), "/../nocturne-onvif/src/op.rs");
         let source = std::fs::read_to_string(there).expect(there);
         let mut theirs = Vec::new();
         for line in source.lines().map(str::trim) {

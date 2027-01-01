@@ -172,7 +172,11 @@ impl Make {
                 names.push(op.clone());
             }
         }
-        if self.events.contains(&EventsBy::PullPoint) {
+        if self
+            .events
+            .iter()
+            .any(|way| matches!(way, EventsBy::PullPoint { .. }))
+        {
             names.push("PullPoint".into());
         }
         names.sort_unstable();

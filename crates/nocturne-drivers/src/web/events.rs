@@ -75,15 +75,27 @@ impl Make {
                     lost: false,
                 },
             )),
-            EventsBy::PullPoint => None,
+            EventsBy::PullPoint { .. } => None,
         })
+    }
+
+    /// The topics this maker adds to the standard's, with our words, for the
+    /// engine that pulls them.
+    pub fn topics(&self) -> &[(String, String)] {
+        self.events
+            .iter()
+            .find_map(|way| match way {
+                EventsBy::PullPoint { names } => Some(names.as_slice()),
+                EventsBy::Request { .. } => None,
+            })
+            .unwrap_or_default()
     }
 
     /// After so many seconds without anything the connection is dead.
     pub fn beat_s(&self) -> Option<u32> {
         self.events.iter().find_map(|way| match way {
             EventsBy::Request { beat_s, .. } => *beat_s,
-            EventsBy::PullPoint => None,
+            EventsBy::PullPoint { .. } => None,
         })
     }
 }
