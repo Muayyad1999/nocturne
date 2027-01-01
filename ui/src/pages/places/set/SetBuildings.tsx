@@ -47,12 +47,14 @@ import type { Holder } from './hangsOn';
 import { SaveBar } from './SaveBar';
 import {
   addBox,
+  afterSaving,
   choose,
   changeBox,
   countOf,
   dropBox,
   EMPTY_SHEET,
   fromSites,
+  isBoxKey,
   opsOf,
   placeOf,
   problemsOf,
@@ -73,8 +75,6 @@ import { isNetwork, useThings } from './useThings';
 
 /** Buildings that stand ready for the mouse. */
 const CHIPS = 8;
-
-const isBoxKey = (key: string) => key.startsWith('box:');
 
 function matches(thing: Thing, place: string, words: readonly string[]): boolean {
   if (words.length === 0) return true;
@@ -276,7 +276,7 @@ export function SetBuildings() {
         sheet: without(sheet, new Set([...notSaved.chosen.keys(), ...notSaved.boxes.map((one) => one.key)])),
       };
     }
-    reset(without(sheet, rows));
+    reset((now) => afterSaving(now, sheet, rows));
     setSelected(new Set());
     setFillSite(undefined);
     setSaid(`Saved: ${plural(rows.size, 'thing')}.`);
@@ -300,7 +300,7 @@ export function SetBuildings() {
         confirmLabel: 'Throw away',
         tone: 'danger',
       }));
-    if (yes) reset({ ...EMPTY_SHEET, last: sheet.last });
+    if (yes) reset((now) => ({ ...EMPTY_SHEET, last: now.last }));
   };
 
   // -------------------------------------------------------------- the rows

@@ -4,6 +4,7 @@ import type { Choice } from '../pick/choice';
 import { placesOf } from '../shared/places';
 import { campus } from '../shared/testing';
 import {
+  afterSaving,
   addBox,
   choose,
   countOf,
@@ -113,6 +114,17 @@ describe('the sheet of Set buildings', () => {
     const rest = without(sheet, writtenRows(opsOf(sheet, held).ops));
     expect([countOf(rest), rest.boxes.length]).toEqual([1, 1]);
     expect(countOf(without(sheet, writtenRows(made.ops)))).toBe(0);
+  });
+
+  it('keeps what was chosen while the answer was on its way, and makes nothing a second time', () => {
+    const saved = addBox(choose(EMPTY_SHEET, [free('gear:1'), free('gear:2')], b), { name: 'ATTIC-B', ports: '8', on: '' }, b);
+    const now = choose(choose(saved, [free('gear:2')], d), [free('gear:3'), free('box:1')], d);
+    const rest = afterSaving(now, saved, writtenRows(opsOf(saved).ops));
+    expect([...rest.chosen]).toEqual([
+      ['gear:2', d],
+      ['gear:3', d],
+    ]);
+    expect(rest.boxes).toEqual([]);
   });
 
   it('does not hold back a row that only wants a reason: that is asked once, for all', () => {

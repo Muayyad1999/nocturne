@@ -23,7 +23,7 @@ const TONE_WORDS: Record<Tone, string> = {
   warn: 'Something wants a look',
   bad: 'Something is silent',
   quiet: 'Nothing here is asked',
-  unknown: 'Of something it is not known how it is',
+  unknown: 'The state of something is not known',
 };
 
 /** The sign alone; `label` where no word stands beside it. */

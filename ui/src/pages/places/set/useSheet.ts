@@ -10,7 +10,7 @@ interface State {
   future: readonly Sheet[];
 }
 
-type Action = { do: 'set'; next: (sheet: Sheet) => Sheet } | { do: 'undo' } | { do: 'redo' } | { do: 'reset'; sheet: Sheet };
+type Action = { do: 'set'; next: (sheet: Sheet) => Sheet } | { do: 'undo' } | { do: 'redo' } | { do: 'reset'; next: (sheet: Sheet) => Sheet };
 
 const KEPT = 200;
 
@@ -32,7 +32,7 @@ export function sheetReducer(state: State, action: Action): State {
       return { now: next, past: [...state.past, state.now], future };
     }
     case 'reset':
-      return { now: action.sheet, past: [], future: [] };
+      return { now: action.next(state.now), past: [], future: [] };
   }
 }
 
@@ -56,6 +56,6 @@ export function useSheet() {
     undo: useCallback(() => dispatch({ do: 'undo' }), []),
     redo: useCallback(() => dispatch({ do: 'redo' }), []),
     /** Nothing before it can be taken back: it was saved, or thrown away. */
-    reset: useCallback((next: Sheet) => dispatch({ do: 'reset', sheet: next }), []),
+    reset: useCallback((next: (sheet: Sheet) => Sheet) => dispatch({ do: 'reset', next }), []),
   };
 }

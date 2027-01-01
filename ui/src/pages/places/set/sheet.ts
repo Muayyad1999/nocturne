@@ -48,6 +48,9 @@ export interface Sheet {
   counted: number;
 }
 
+/** The key of one that is not in the inventory and only on this sheet. */
+export const isBoxKey = (key: string) => key.startsWith('box:');
+
 export const EMPTY_SHEET: Sheet = { chosen: new Map(), boxes: [], last: null, counted: 0 };
 
 export interface RowKey {
@@ -102,6 +105,16 @@ export function without(sheet: Sheet, written: ReadonlySet<string>): Sheet {
     chosen: new Map([...sheet.chosen].filter(([key]) => !written.has(key))),
     boxes: sheet.boxes.filter((box) => !written.has(box.key)),
   };
+}
+
+/**
+ * What stays after `saved` was written: also what was chosen while the answer
+ * was on its way, for a row that was among them too. One nobody can read is
+ * there now and has to go: on the sheet it would be made a second time.
+ */
+export function afterSaving(now: Sheet, saved: Sheet, written: ReadonlySet<string>): Sheet {
+  const same = [...written].filter((key) => isBoxKey(key) || sameChoice(now.chosen.get(key) ?? null, saved.chosen.get(key) ?? null));
+  return without(now, new Set(same));
 }
 
 /** `8 ports` is said as well as `8`. */
