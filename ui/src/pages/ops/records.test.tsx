@@ -97,7 +97,20 @@ function Paper() {
   return <button onClick={() => setOpen(!open)}>{open ? 'Close' : 'Export'}</button>;
 }
 
-const settle = (ms = 20) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+const pause = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+/**
+ * Until nothing is being read or sent any more. One answer can ask the next
+ * question, and a busy machine needs longer for the two than any fixed time.
+ * Quiet three times running: the page asks a moment after an answer is there.
+ */
+async function settle(ms = 20): Promise<void> {
+  await pause(ms);
+  for (let round = 0, quiet = 0; round < 200 && quiet < 3; round += 1) {
+    quiet = queryClient.isFetching() + queryClient.isMutating() === 0 ? quiet + 1 : 0;
+    await pause(5);
+  }
+}
 
 /** A page with one record open, until it is left. */
 async function look(what: ReactNode = <NotesTab />): Promise<{ page: HTMLElement; leave: () => void }> {

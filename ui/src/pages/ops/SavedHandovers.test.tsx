@@ -58,7 +58,10 @@ async function rows(): Promise<string[]> {
       </QueryClientProvider>,
     ),
   );
-  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+  // Every test has some; a busy machine only needs longer to show them.
+  for (let round = 0; round < 100 && page.querySelector('li') === null; round += 1) {
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+  }
   return [...page.querySelectorAll('li')].map((row) => row.textContent ?? '');
 }
 
