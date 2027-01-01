@@ -1,0 +1,79 @@
+[
+ {
+  "name": "identify: whatever port 22 says is an SSH banner",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "            && banner.starts_with(\"SSH-\")\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "identify: an interface address takes the place of the one a device is managed at",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "                        scope.entry(address).or_insert_with(|| Match {\n                            device_id: device.id.clone(),\n                            name: device.name.clone(),\n                            interface: Some(interface.name.clone()),\n                        });",
+  "new": "                        scope.insert(address, Match {\n                            device_id: device.id.clone(),\n                            name: device.name.clone(),\n                            interface: Some(interface.name.clone()),\n                        });",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "crawl: a device named twice as a seed counts twice",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": ".filter(|id| named.insert(id))",
+  "new": ".filter(|id| named.insert(id) || true)",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "crawl: a seed that is gone is not counted as unread",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "                Err(error) => {\n                    crawl.failed += 1;\n                    ctx.warn(error.message);",
+  "new": "                Err(error) => {\n                    ctx.warn(error.message);",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "scan: the audit entry of a deletion does not say what was stopped",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "            stopped.push(scan.id.clone());\n",
+  "new": "            let _ = &mut stopped;\n",
+  "test": "cargo test -p nocturne-discovery --lib -- records"
+ },
+ {
+  "name": "scan: a find keeps the device it was matched to after that is deleted",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "        host.device_id = None;\n        host.device_name = None;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "settings: a request may not wait longer than the settings do",
+  "file": "crates/nocturne-discovery/src/settings.rs",
+  "old": "asked => asked.clamp(50, 30_000),",
+  "new": "asked => asked.clamp(50, self.timeout_ms),",
+  "test": "cargo test -p nocturne-discovery --lib -- sweeping"
+ },
+ {
+  "name": "db: a failed scan does not count what it had found",
+  "file": "crates/nocturne-discovery/src/db.rs",
+  "old": "        if let Some(hosts) = &hosts {\n            scan.count(hosts);\n        }\n        scan.state",
+  "new": "        scan.state",
+  "test": "cargo test -p nocturne-discovery --lib -- records"
+ },
+ {
+  "name": "db: deleting a scan leaves its finds in the store",
+  "file": "crates/nocturne-discovery/src/db.rs",
+  "old": "    app.store().delete(HOSTS, scan_id)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- records"
+ },
+ {
+  "name": "FindDrawer: a find inside a lab can be added",
+  "file": "ui/src/pages/discovery/FindDrawer.tsx",
+  "old": "          {where === 'new' && (\n            <>\n              <Button icon={Ban}",
+  "new": "          {where !== 'managed' && (\n            <>\n              <Button icon={Ban}",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "live: a read does not win over what streamed in",
+  "file": "ui/src/pages/discovery/live.ts",
+  "old": "  for (const host of streamed) byKey.set(findKey(host), host);\n  for (const host of read) byKey.set(findKey(host), host);",
+  "new": "  for (const host of read) byKey.set(findKey(host), host);\n  for (const host of streamed) byKey.set(findKey(host), host);",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ }
+]
