@@ -1256,13 +1256,25 @@ fn left_by_another(device: &str, other: &db::ArmedGuard) -> String {
 /// to finish.
 pub(crate) fn left_behind(device: &str, armed: &db::ArmedGuard) -> String {
     let (guard, at) = (&armed.guard, armed.fires_at());
+    let (when, what_now) = if at > now_ms() {
+        (
+            "fires",
+            format!(
+                "Cancel it ({}) only if the device is to stay as it is now.",
+                cancelling(guard)
+            ),
+        )
+    } else {
+        (
+            "was due",
+            "Unless somebody cancelled it there, that has happened by now: look at what the device holds before you do anything else.".to_string(),
+        )
+    };
     format!(
-        "The {} of `{device}` was armed before the change was sent, and nothing has cancelled it since: it {} at about {} by Nocturne's clock ({}). Cancel it ({}) only if the device is to stay as it is now.",
+        "The {} of `{device}` was armed before the change was sent, and Nocturne has not cancelled it: it {when} at about {} by Nocturne's clock ({}). {what_now}",
         guard.name,
-        if at > now_ms() { "fires" } else { "fired" },
         utc(at),
         clause(&guard.effect),
-        cancelling(guard)
     )
 }
 

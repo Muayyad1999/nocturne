@@ -333,19 +333,19 @@ async fn nothing_is_sent_while_it_cannot_be_written_down_that_it_is() {
     let app = &lab.app;
     let change = over(app, &lab.ids(), json!({})).await;
     approve(app, &change).await.expect("approve");
-    let full = app.clone();
-    when_step(app, "snapshot", move || {
-        full.store()
-            .with(|db| {
-                db.execute_batch(
-                    "CREATE TRIGGER full BEFORE UPDATE ON docs
-                     WHEN NEW.collection = 'changes' AND NEW.body LIKE '%\"state\":\"applying\"%backup%'
-                     BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
-                )
-            })
-            .expect("the disk is full");
-    });
-    // The first thing the device hears after that is the end of the session.
+    // From the first time the record of a device being worked on carries the
+    // steps that led there.
+    app.store()
+        .with(|db| {
+            db.execute_batch(
+                "CREATE TRIGGER full BEFORE UPDATE ON docs
+                 WHEN NEW.collection = 'changes'
+                  AND NEW.body LIKE '%\"state\":\"applying\"%'
+                  AND NEW.body LIKE '%\"name\":\"drift check\"%'
+                 BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+            )
+        })
+        .expect("the disk is full");
     lab.fake("SW1").clear_seen();
     run_job(app, "changes.apply", json!({"id": change["id"]})).await;
     let after = get(app, change["id"].as_str().unwrap()).await;

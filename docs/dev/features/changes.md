@@ -587,7 +587,8 @@ keep the others from it):
 * a device nothing had been sent to is `skipped`, and `error` says that this
   change did not touch it: nobody has to go and look;
 * a device that was being worked on is `failed`, or `guard_fired` when this
-  apply had armed its guard (with when it fires, and how to cancel it). `error`
+  apply had armed its guard (with when it fires, and how to cancel it; or, when
+  its time has passed, that the device has probably been through it). `error`
   says to check it, that it may be half-changed, and which version it had
   before; a step `apply` (`ok: false`) says that nothing was written down after
   the change began. It can be undone on demand;
