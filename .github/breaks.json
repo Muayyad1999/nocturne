@@ -1,0 +1,9 @@
+[
+ {
+  "name": "a login that is there is made once more",
+  "file": "crates/nocturne-places/src/read/logins.rs",
+  "old": ".filter(|((username, password), _)| !there.has(username, password))",
+  "new": ".filter(|((username, password), _)| !there.has(password, username))",
+  "test": "cargo test -p nocturne-places --test places -- read::"
+ }
+]
