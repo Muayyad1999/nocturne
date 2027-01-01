@@ -1,0 +1,16 @@
+[
+ {
+  "name": "the coverage goes on counting what was ended between two scans",
+  "file": "crates/nocturne-insights/src/scan.rs",
+  "old": "        row.findings = findings.get(&row.check).copied().unwrap_or(0);",
+  "new": "        row.findings = findings.get(&row.check).copied().unwrap_or(row.findings);",
+  "test": "cargo test -p nocturne-insights --test rpc deleting_a_device"
+ },
+ {
+  "name": "a check that was switched off reads as clear until the next scan",
+  "file": "crates/nocturne-insights/src/scan.rs",
+  "old": "        let marked = mark_switched_off(app, &settings, now)?;",
+  "new": "        let marked = false && mark_switched_off(app, &settings, now)?;",
+  "test": "cargo test -p nocturne-insights --test rpc between_two_scans"
+ }
+]
