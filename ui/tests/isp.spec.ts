@@ -2018,7 +2018,7 @@ test('somebody who pays three months at once gets one receipt, and its split is 
   const bills = dialog.getByRole('region', { name: 'Their unpaid bills' });
   await expect(bills.getByRole('checkbox', { checked: true })).toHaveCount(3);
   const amount = dialog.getByLabel('Amount received');
-  await expect(amount).toHaveValue('75000');
+  await expect(amount).toHaveValue(/^75\s000$/);
 
   // They bring 60,000: the oldest two are paid, and 10,000 of the third.
   await amount.fill('60,000');
@@ -2083,7 +2083,7 @@ test('a payment is taken off a bill from the bill itself, and then the bill can 
     method: 'cash',
   });
   await openApp(page, `/isp/invoices?invoice=${bill.id}`, { backend });
-  const drawer = page.getByRole('dialog', { name: bill.number ?? '' });
+  const drawer = page.getByRole('dialog', { name: bill.number ?? '', exact: true });
   await expect(drawer).toContainText('Take the payment off this invoice first');
   await expect(drawer.getByRole('button', { name: 'Void…' })).toHaveCount(0);
   await drawer.getByRole('button', { name: /^Take R-.* off this invoice$/ }).click();
@@ -2271,7 +2271,7 @@ test('the arrears are a list to work through: ring, write down the day, pay, and
   // And a payment from the row, which takes them off the list.
   await rows.nth(1).getByRole('button', { name: 'Record a payment from Shaho' }).click();
   const paying = page.getByRole('dialog', { name: 'Record a payment' });
-  await expect(paying.getByLabel('Amount received')).toHaveValue('50000');
+  await expect(paying.getByLabel('Amount received')).toHaveValue(/^50\s000$/);
   await paying.getByLabel('How it came in').fill('cash');
   await paying.getByRole('button', { name: 'Record it' }).click();
   await expect(rows).toHaveCount(2);
