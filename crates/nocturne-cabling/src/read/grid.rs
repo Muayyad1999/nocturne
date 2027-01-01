@@ -51,15 +51,6 @@ impl Separator {
             .find(|(separator, _)| *separator == self)
             .map(|(_, letter)| *letter)
     }
-
-    /// What is written between two cells when a list goes out again.
-    pub fn for_csv(self) -> char {
-        match self {
-            Separator::Comma => ',',
-            Separator::Tab => '\t',
-            _ => ';',
-        }
-    }
 }
 
 /// One row with something in it.

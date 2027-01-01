@@ -449,7 +449,10 @@ would do something else by now: one list in two windows is written once.
   is ticked for the row, the column or all. So the same sheet can come every
   week.
 * Near names are offered and never taken: "No switch SW-COER. SW-CORE? Use for
-  all 4 rows". What came in is `how:
+  all 4 rows". The number behind a name nothing has is the port of a new panel,
+  switch, router or firewall that is numbered already (`Panel A 7`), and a part
+  of the name elsewhere (`Patch panel 7`); one answer says otherwise for all
+  rows. What came in is `how:
   import`, by the person who imported, with the original wording beside it
   (`src.quote`), whoever the file says wrote it.
 
