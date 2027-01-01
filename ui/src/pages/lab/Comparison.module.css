@@ -1,0 +1,144 @@
+.comparison {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+  min-width: 0;
+}
+
+.gone,
+.more {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.table {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-8);
+  align-items: center;
+}
+
+.command {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.ages {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.scroll {
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.scroll table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--fs-11);
+}
+
+.scroll th,
+.scroll td {
+  max-width: 180px;
+  padding: 3px 8px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+
+.scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  color: var(--text-3);
+  font-weight: 500;
+  background: var(--bg-2);
+}
+
+/* The second header row sticks under the first, whose height this is. */
+.scroll thead tr:first-child th:not([rowspan]) {
+  height: 22px;
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.scroll thead tr:nth-child(2) th {
+  top: 22px;
+}
+
+.scroll tbody td {
+  font-family: var(--font-mono);
+}
+
+/* The name of the row stays in sight while the two sides scroll. */
+.scroll .key {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  font-family: var(--font-mono);
+  font-weight: 500;
+  color: var(--text-1);
+  background: var(--bg-1);
+}
+
+.scroll thead .key {
+  z-index: 2;
+  font-family: inherit;
+  color: var(--text-3);
+  background: var(--bg-2);
+}
+
+/* A line between the device and its copy. */
+.scroll .side,
+.scroll [data-first] {
+  border-left: 1px solid var(--line-strong);
+}
+
+.scroll td[data-differs] {
+  color: var(--text-1);
+  font-weight: 600;
+  background: var(--warn-soft);
+}
+
+.scroll tr[data-state='explained'] td[data-differs] {
+  background: var(--info-soft);
+}
+
+.scroll .absent {
+  color: var(--text-3);
+  font-family: inherit;
+  font-style: italic;
+}
+
+.scroll .state {
+  max-width: none;
+  font-family: inherit;
+  border-left: 1px solid var(--line-strong);
+}
+
+.why {
+  margin-left: 6px;
+  color: var(--text-2);
+}

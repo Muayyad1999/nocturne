@@ -3,9 +3,9 @@
  * the one you want. The quick way — click one device, click another — is on
  * the canvas; this is the long way, and it is the only place a port is named.
  *
- * Only free ports are offered, because a cabled one is not a choice: the
- * simulator refuses it and saying so after the fact would be a worse way to
- * learn it.
+ * Only free ports are offered (`labs.get {ports}`), because a cabled one is
+ * not a choice, and neither is an interface that is no port: the simulator
+ * refuses both, and saying so after the fact would be a worse way to learn it.
  */
 
 import { useMemo, useState } from 'react';
@@ -14,8 +14,8 @@ import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
 import { Field } from '@/design/Field';
 import { Select } from '@/design/Select';
-import { consoleRefusal, defaultInterface } from './cabling';
-import { freeInterfaces } from './model';
+import { consoleRefusal, defaultInterface, portChoices, portsRefusal } from './cabling';
+import { portsOf } from './model';
 import styles from './CableDialog.module.css';
 
 export interface CableDialogProps {
@@ -49,23 +49,32 @@ export function CableDialog({ open, onClose, lab, from, onConnect, busy, error }
   const [bPort, setBPort] = useState('');
 
   const others = useMemo(
-    () => nodes.filter((node) => node.name !== from?.name && freeInterfaces(node).length > 0),
-    [nodes, from],
+    () =>
+      nodes.filter(
+        (node) => node.name !== from?.name && portChoices(portsOf(lab, node.name), cable).length > 0,
+      ),
+    [nodes, lab, from, cable],
   );
   const to = others.find((node) => node.name === toName) ?? others[0];
 
   if (!open || !from) return null;
 
-  const aPorts = cable === 'console' ? consolePorts(from) : freeInterfaces(from).map((port) => port.name);
-  const bPorts = to ? (cable === 'console' ? consolePorts(to) : freeInterfaces(to).map((port) => port.name)) : [];
-  const aChosen = aPorts.includes(aPort) ? aPort : (defaultInterface(from, cable) ?? aPorts[0] ?? '');
-  const bChosen = to && bPorts.includes(bPort) ? bPort : to ? (defaultInterface(to, cable) ?? bPorts[0] ?? '') : '';
+  const mine = portsOf(lab, from.name);
+  const theirs = to ? portsOf(lab, to.name) : null;
+  const aPorts = portChoices(mine, cable);
+  const bPorts = theirs ? portChoices(theirs, cable) : [];
+  const aChosen = aPorts.includes(aPort) ? aPort : (defaultInterface(mine, cable) ?? '');
+  const bChosen = bPorts.includes(bPort) ? bPort : theirs ? (defaultInterface(theirs, cable) ?? '') : '';
 
   const refusal =
-    cable === 'console'
-      ? (consoleRefusal(from) ?? (to ? consoleRefusal(to) : null))
+    aPorts.length === 0
+      ? cable === 'console'
+        ? consoleRefusal(from, mine)
+        : portsRefusal(from, mine)
       : others.length === 0
-        ? 'Every other device in this lab has all its ports cabled.'
+        ? cable === 'console'
+          ? 'No other device in this lab has a free console port.'
+          : 'No other device in this lab has a free port.'
         : null;
 
   return (
@@ -132,11 +141,4 @@ export function CableDialog({ open, onClose, lab, from, onConnect, busy, error }
       {error && <p className={styles.refusal}>{error}</p>}
     </Dialog>
   );
-}
-
-/** The console pseudo-ports, which are not in the interface list. */
-function consolePorts(node: NodeView): string[] {
-  if (node.cli === 'ios') return ['Console'];
-  if (node.cli === 'host') return ['RS232'];
-  return [];
 }
