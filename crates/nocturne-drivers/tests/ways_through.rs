@@ -655,6 +655,9 @@ fn what_people_type_every_day_is_a_read() {
                     "do show version",
                     "do sh run",
                     "do show run | include ntp",
+                    // The last word is what is shown and not where it goes.
+                    "show ip nhrp redirect",
+                    "show redirect translations | include 10.0.0.1",
                     "sh ver",
                     "wr t",
                 ],

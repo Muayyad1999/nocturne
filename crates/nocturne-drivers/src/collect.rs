@@ -3057,7 +3057,7 @@ collect:
             ("wlan1", "show_radio_interface_status@wlan1"),
             ("0/1", "show_radio_interface_status@0%2F1"),
             ("0_1", "show_radio_interface_status@0_1"),
-            ("Türm A", "show_radio_interface_status@T%C3%BCrm%20A"),
+            ("Turm A", "show_radio_interface_status@Turm%20A"),
         ] {
             assert_eq!(row_slug(status, interface), name);
             assert_eq!(
@@ -3081,6 +3081,11 @@ collect:
             ),
             (
                 "show_radio_interface_status@wlan1%3B",
+                "never asks for this radio",
+            ),
+            // A line with such a letter in it is no read on any platform.
+            (
+                "show_radio_interface_status@T%C3%BCrm%20A",
                 "never asks for this radio",
             ),
             ("show_radio_interface_status@", "never asks for this radio"),

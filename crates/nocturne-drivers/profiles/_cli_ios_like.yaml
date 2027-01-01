@@ -172,7 +172,7 @@ policy:
       says: 'clears the counters it shows; without `clear` it is a read'
     - match: '^(?:adm\w*\s+)?sh(?:o(?:w)?)?\s(?:.*\s)?(?:to-\S*|f(?:i(?:l)?)?\s+[^\s\d]\S*|file|binary|save|outfile|local-file|logto|overwrite|append|redirect)(?:\s|$)'
       # These show a file, or what the device knows of its files.
-      unless: '^(?:adm\w*\s+)?sh(?:o(?:w)?)?\s+(?:fi(?:l(?:e)?)?(?:\s+(?:sys\w*|des\w*|inf\w*|[\w\-]+:\S*).*)?|mon\w*\s+cap\w*\s+file(?:\s+\S+)+|soft\w*\s+auth\w*\s+file\s+\S+)$'
+      unless: '^(?:adm\w*\s+)?sh(?:o(?:w)?)?\s+(?:fi(?:l(?:e)?)?(?:\s+(?:sys\w*|des\w*|inf\w*|[\w\-]+:\S*).*)?|mon\w*\s+cap\w*\s+file(?:\s+\S+)+|soft\w*\s+auth\w*\s+file\s+\S+|ip(?:v6)?\s+nhrp\s+redirect|redirect\s+translations|pnp\s+file(?:\s+\w+)+|parser\s+encrypt\s+file\s+status)$'
       says: 'writes a file; without that it is a read'
     # Any other option that is given the name of a file, whatever it is called.
     - match: '^(?:adm\w*\s+)?sh(?:o(?:w)?)?\s+\S.*\s[\w\-]*(?:flash|disk|nvram|slot|usb|volatile|drive)[\w\-]*\d*:'
