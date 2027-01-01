@@ -370,6 +370,7 @@ pub fn store(
         ));
     }
     let printed = lines.iter().map(|line| line.fingerprint).collect();
+    let one_at_a_time = state.pulling.lock();
     let known = db::known_of(app.store(), device_id, &printed)?;
     let read = lines.len();
     let mut batch: Vec<Prepared> = Vec::new();
@@ -429,6 +430,7 @@ pub fn store(
     // Oldest first, so the ids of a buffer keep the order it was written in.
     batch.sort_by_key(|item| item.entry.ts);
     let stored = db::insert_batch(app.store(), &mut batch)?.stored;
+    drop(one_at_a_time);
     state.syslog.counters.stored(stored as u64);
     crate::tail::offer(app, &batch);
     // Lines a device kept and never sent are lines a log platform has not

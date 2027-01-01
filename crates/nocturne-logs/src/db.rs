@@ -378,24 +378,49 @@ fn delete_oldest(
 /// a pull from the device's own buffer must not store a second time.
 ///
 /// All of its lines are looked at and not the newest few thousand: a device
-/// that also sends its log can send more than that between two pulls.
+/// that also sends its log can send more than that between two pulls. They
+/// are read in pages, because a busy firewall can have a million of them and
+/// nobody else gets at the database while a page is read.
 pub fn known_of(
     store: &Store,
     device_id: &str,
     fingerprints: &HashSet<i64>,
 ) -> AppResult<HashSet<i64>> {
-    store.with(|conn| {
-        let mut statement = conn.prepare(
-            "SELECT s.fp FROM logs l JOIN logs_syslog s ON s.log_id = l.id
-             WHERE l.device_id = ?1 AND l.stream = ?2",
-        )?;
-        let rows = statement.query_map(params![device_id, STREAM], |row| row.get::<_, i64>(0))?;
-        rows.filter(|row| {
-            row.as_ref()
-                .map_or(true, |found| fingerprints.contains(found))
-        })
-        .collect()
-    })
+    known_by_pages(store, device_id, fingerprints, 20_000)
+}
+
+fn known_by_pages(
+    store: &Store,
+    device_id: &str,
+    fingerprints: &HashSet<i64>,
+    page: usize,
+) -> AppResult<HashSet<i64>> {
+    let mut known = HashSet::new();
+    let mut after = (i64::MIN, i64::MIN);
+    loop {
+        let rows: Vec<(i64, i64, i64)> = store.with(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT l.ts, l.id, s.fp FROM logs l JOIN logs_syslog s ON s.log_id = l.id
+                 WHERE l.device_id = ?1 AND l.stream = ?2 AND (l.ts, l.id) > (?3, ?4)
+                 ORDER BY l.ts, l.id LIMIT ?5",
+            )?;
+            statement
+                .query_map(
+                    params![device_id, STREAM, after.0, after.1, page as i64],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?
+                .collect()
+        })?;
+        known.extend(
+            rows.iter()
+                .map(|(_, _, found)| found)
+                .filter(|found| fingerprints.contains(found)),
+        );
+        match rows.last() {
+            Some((ts, id, _)) if rows.len() == page => after = (*ts, *id),
+            _ => return Ok(known),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -585,5 +610,32 @@ mod tests {
             HashSet::from([fingerprint("one")])
         );
         assert!(known_of(&store, "dev2", &asked).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_line_is_known_on_whatever_page_it_stands_and_among_many_of_one_moment() {
+        let store = Store::in_memory().unwrap();
+        init(&store).unwrap();
+        let names: Vec<String> = (0..11).map(|index| format!("line {index}")).collect();
+        // Five in one millisecond, written in no order of time.
+        let times = [50, 10, 30, 30, 30, 30, 30, 20, 60, 40, 70];
+        let mut batch: Vec<Prepared> = names
+            .iter()
+            .zip(times)
+            .map(|(name, at)| {
+                let mut line = prepared(name, at, "10.0.0.1");
+                line.entry.device_id = Some("dev1".into());
+                line
+            })
+            .collect();
+        insert_batch(&store, &mut batch).unwrap();
+        let asked: HashSet<i64> = names.iter().map(|name| fingerprint(name)).collect();
+        for page in 1..=12 {
+            assert_eq!(
+                known_by_pages(&store, "dev1", &asked, page).unwrap(),
+                asked,
+                "pages of {page}"
+            );
+        }
     }
 }

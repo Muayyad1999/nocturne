@@ -334,6 +334,10 @@ pub struct LogsState {
     /// The forwarders that are running, their queues and their counters.
     pub forward: crate::forward::ForwardState,
     pub retention: RetentionCounters,
+    /// Held while the lines of a device's own log are compared with what is
+    /// stored and written: two people who read the same log at once would
+    /// otherwise both find every line new.
+    pub pulling: Mutex<()>,
     /// Entries waiting for the next `logs.appended` event, and how many were
     /// left out because more arrived than an event may carry.
     pub tail: Mutex<(Vec<nocturne_app::store::LogEntry>, u64)>,
@@ -356,6 +360,7 @@ impl Default for LogsState {
             flows: crate::flows::FlowState::default(),
             forward: crate::forward::ForwardState::default(),
             retention: RetentionCounters::default(),
+            pulling: Mutex::new(()),
             tail: Mutex::new((Vec::new(), 0)),
             follows: Mutex::new(HashMap::new()),
             redactor: crate::guard::redactor(),

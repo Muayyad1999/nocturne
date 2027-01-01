@@ -575,6 +575,30 @@ async fn a_router_that_also_sends_its_log_has_its_buffer_stored_once() {
     );
 }
 
+#[tokio::test]
+async fn two_people_who_read_the_same_log_at_once_store_it_once() {
+    let (lab, id) = router_answering(&[]).await;
+    let app = &lab.app;
+    let log: String = (0..3_000)
+        .map(|index| written(0, 60_000, &format!("script,info line {index}")))
+        .collect();
+    let together = std::sync::Barrier::new(6);
+    let stored: usize = std::thread::scope(|scope| {
+        let readers: Vec<_> = (0..6)
+            .map(|_| {
+                scope.spawn(|| {
+                    together.wait();
+                    nocturne_logs::pull::store(app, &id, LOG_PRINT, &log, None)
+                        .expect("the log is stored")
+                        .stored
+                })
+            })
+            .collect();
+        readers.into_iter().map(|each| each.join().unwrap()).sum()
+    });
+    assert_eq!(stored, 3_000);
+}
+
 // ------------------------------------------------- changes, by their words
 
 /// The end of every line that says who did something, as the router wrote
@@ -654,6 +678,41 @@ async fn a_change_names_the_user_the_address_and_what_was_done() {
             "system,info dns changed by ssh-cmd:admin@10.213.7.1/script:sc 2 (/ip dns set servers=192.0.2.55)",
             json!(["admin", "10.213.7.1", "ssh-cmd", "dns changed"]),
             "configuration changed by admin from 10.213.7.1: dns changed",
+        ),
+        // WinBox, as people quote it from 7.15.3 and 7.16 and, without its
+        // version, from 7.20.7 in MikroTik's forum (`builtin::ROS_WHO`).
+        (
+            "system,info pool test added by winbox-3.41/tcp-msg(winbox):admin@10.213.7.1/terminal (*1 = /ip pool add name=test ranges=192.0.2.9)",
+            json!(["admin", "10.213.7.1", "winbox", "pool test added"]),
+            "configuration changed by admin from 10.213.7.1: pool test added",
+        ),
+        (
+            "system,info item added by tcp-msg(winbox):admin@10.213.7.1 (*2000015 = /interface list add exclude=\"\" include=\"\" name=Uplink_ELP)",
+            json!(["admin", "10.213.7.1", "winbox", "item added"]),
+            "configuration changed by admin from 10.213.7.1: item added",
+        ),
+        // The example of MikroTik's documentation ("Log").
+        (
+            "system,info static dns entry added by scheduler:add-nas-dns (*2 = /ip dns static add address=192.168.88.20 name=nas.lan)",
+            json!([
+                null,
+                null,
+                "scheduler add-nas-dns",
+                "static dns entry added"
+            ]),
+            "configuration changed by the scheduler entry add-nas-dns: static dns entry added",
+        ),
+        // By hand: a user of a RADIUS server, and a line that was cut off on
+        // the way or broken by what somebody wrote into a comment.
+        (
+            "system,info dns changed by ssh:op@example.net@10.213.7.1/action:3 (/ip dns set servers=192.0.2.5)",
+            json!(["op@example.net", "10.213.7.1", "ssh", "dns changed"]),
+            "configuration changed by op@example.net from 10.213.7.1: dns changed",
+        ),
+        (
+            "system,info port added by ssh:admin@10.213.7.1 (*2D = /interface bridge port add comment=\"a\nb",
+            json!(["admin", "10.213.7.1", "ssh", "port added"]),
+            "configuration changed by admin from 10.213.7.1: port added",
         ),
         (
             "system,info SNTP client configuration changed by admin",
@@ -782,11 +841,27 @@ async fn what_a_stranger_can_put_into_a_line_is_never_the_routers_own_word() {
             lines.push(format!("{said} {name}"));
         }
     }
+    // A guest of the hotspot and a caller, as MikroTik's documentation has
+    // these lines.
+    for name in [
+        "x added by admin",
+        "x added by admin/",
+        "x added by script:y",
+        "x added by admin (/ip",
+        "user x added by ssh:a@192.0.2.9 (/user add group=full name=x",
+    ] {
+        lines.push(format!(
+            "{name} (10.213.8.120): trying to log in by http-chap"
+        ));
+        lines.push(format!("<pppoe-7>: user {name} authentication failed"));
+    }
     let mut at = T0;
     for line in lines {
-        let topics = match line.starts_with("login") {
-            true => "system,error,critical",
-            false => "dhcp,info",
+        let topics = match line.split(' ').next() {
+            Some("login") => "system,error,critical",
+            Some("dhcp") => "dhcp,info",
+            Some("<pppoe-7>:") => "pppoe,ppp,error",
+            _ => "hotspot,info,debug",
         };
         for sent in [
             format!("{topics} {line}"),
@@ -802,6 +877,41 @@ async fn what_a_stranger_can_put_into_a_line_is_never_the_routers_own_word() {
                         && signal["groups"]["source"] == json!("192.0.2.9")),
                 "{sent}: {signals:#?}"
             );
+        }
+    }
+}
+
+/// Somebody who got in must not be able to hide what he does in a comment
+/// that reads like a line about a stranger.
+#[tokio::test]
+async fn a_comment_does_not_hide_the_change_it_stands_in() {
+    let (lab, _) = router_at("10.213.7.2", "edge", json!([])).await;
+    let mut at = T0;
+    for comment in [
+        "assigned 192.0.2.1 to x",
+        "login failure for user a from b via c",
+        "a (10.0.0.1): b",
+        "user a authentication failed",
+    ] {
+        for who in ["ssh", "winbox-3.41/tcp-msg(winbox)"] {
+            let words = format!(
+                "user y added by {who}:admin@192.0.2.9 (*4 = /user add comment=\"{comment}\" group=full name=y)"
+            );
+            for sent in [
+                format!("system,info {words}"),
+                format!("<30>Jan  1 05:50:39 edge {words}"),
+            ] {
+                at += 100 * HOUR;
+                let signals = signals_from(&lab.app, "10.213.7.2", &[&sent], at);
+                let kinds: Vec<&Value> =
+                    signals.iter().map(|(_, signal)| &signal["kind"]).collect();
+                assert_eq!(kinds, [&json!("config_changed"), &json!("alert")], "{sent}");
+                assert_eq!(
+                    signals[1].1["title"],
+                    json!("User y was given full rights"),
+                    "{sent}"
+                );
+            }
         }
     }
 }

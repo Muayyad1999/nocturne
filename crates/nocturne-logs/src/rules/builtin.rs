@@ -73,17 +73,30 @@ const ROS_SYSTEM: &str = r"^(?:[^,]*[\s>])?system,info ";
 const ROS_INTERFACE: &str = r"^(?:[^,]*[\s>])?interface,info ";
 const ROS_OSPF: &str = r"^(?:[^,]*[\s>])?\S*ospf\S* ";
 
-/// Who did it, at the end of a line about the configuration.
+/// Who did it, in a line about the configuration.
 ///
-/// RouterOS 6 writes the user and nothing else (`by admin`). RouterOS 7
-/// writes the way in, the user and the address, then what was done:
-/// `by ssh-cmd:admin@10.0.0.5/action:16 (/interface set …)`, with the
-/// console's own options behind the user of a terminal session
-/// (`ssh:admin+ct511w4098h@…`), and for a script the scheduler ran its name
-/// alone (`by script:nightly (…)`). A name holds no blank in either version
-/// (`invalid user name`), a script's may. Where the command ends with a
-/// secret, what stands for it has taken the closing bracket along.
-const ROS_BY: &str = r" by (?:script:(?P<script>[^()]*?)|(?:(?P<via>[a-z][\w-]*):)?(?P<by>[^\s()@/:+]+)(?:\+[^\s()@/]*)?(?:@(?P<from>[^\s()/]*))?(?:/[^()]*?)?)(?: \(.*(?:\)|<secret:[^<>]*>))?\s*$";
+/// RouterOS 6 writes the user and nothing else (`admin`). RouterOS 7 writes
+/// the way in, the user and the address, then the kind of session:
+/// `ssh-cmd:admin@10.0.0.5/action:16`, with the console's own options behind
+/// the user of a terminal (`ssh:admin+ct511w4098h@…`). WinBox is named in
+/// brackets, behind its version or without it:
+/// `winbox-3.41/tcp-msg(winbox):admin@10.0.0.5/terminal`. What the scheduler
+/// ran has a name alone (`script:nightly`, in newer versions
+/// `scheduler:nightly`). A name holds no blank in either version (`invalid
+/// user name`), a script's may; a user known to a RADIUS server can hold an
+/// `@`, and the address is behind the last one.
+///
+/// WinBox's forms were not met here (it is a Windows program): they are as
+/// people quote them from 7.15.3 to 7.20.7 in MikroTik's forum
+/// (threads 176494, 177108 and 269855), `scheduler:` is from MikroTik's
+/// documentation ("Log"). The rest is recorded.
+const ROS_WHO: &str = r"(?:script:(?P<script>[^()]*?)|scheduler:(?P<scheduler>[^()]*?)|(?:(?:[^\s:@()]*\()?(?P<via>[a-z][\w-]*)\)?:)?(?P<by>[^\s()/:+]+?)(?:\+[^\s()@/]*)?(?:@(?P<from>[^\s()@/]*))?(?:/[^()]*?)?)";
+
+/// What follows on it: nothing, or the command in brackets (`(/interface set
+/// …)`, `(*4 = /user add …)`, `()`). Its end is not asked for: the line may
+/// have been cut, and where it ends with a secret, what stands for that has
+/// taken the closing bracket along.
+const ROS_COMMAND: &str = r"(?s:\s*| \((?:[/*)].*)?)$";
 
 /// What was done to the configuration. RouterOS has no one wording for it:
 /// `filter rule added`, `changed snmp settings`, `new script scheduled`,
@@ -510,7 +523,7 @@ fn routeros() -> Vec<LogRule> {
         rule(
             "builtin.routeros.config_changed",
             "RouterOS: configuration changed",
-            &format!("{ROS_SYSTEM}{ROS_WHAT}{ROS_BY}"),
+            &format!("{ROS_SYSTEM}{ROS_WHAT} by {ROS_WHO}{ROS_COMMAND}"),
             Signal::ConfigChanged,
             "system,info filter rule moved by ssh-cmd:admin@192.0.2.10 ()",
             ROS_RECORDED,
@@ -522,7 +535,7 @@ fn routeros() -> Vec<LogRule> {
             "builtin.routeros.full_user",
             "RouterOS: a user was given full rights",
             &format!(
-                r"{ROS_SYSTEM}{account} (?:added|changed) by (?:script:[^()]*?|(?:[a-z][\w-]*:)?(?P<by>[^\s()@/:+]+)[^\s()]*) \([^()]*/user (?:add|set) (?:.* )?group=full(?: .*)?(?:\)|<secret:[^<>]*>)\s*$"
+                r"{ROS_SYSTEM}{account} (?:added|changed) by {ROS_WHO} \([^()]*/user (?:add|set) (?s:.* )?group=full(?s:[\s)].*)?$"
             ),
             alert("high", "User {account} was given full rights"),
             "system,info user intruder added by ssh-cmd:admin@192.0.2.10 (*4 = /user add group=full name=intruder)",

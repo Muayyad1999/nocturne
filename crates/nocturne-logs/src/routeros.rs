@@ -358,23 +358,47 @@ pub enum Quotes {
     Nobody,
     /// A user name typed at a login that failed.
     Login,
-    /// The name a DHCP client gives itself.
+    /// The name somebody gave himself who wants to use the network: a DHCP
+    /// client's, a guest's of the hotspot, a caller's.
     Client,
 }
 
 impl Words<'_> {
     pub fn of(text: &str) -> Words<'_> {
+        // Where the router's own words end, each at what tells it. The last
+        // two (`<name> (<address>): trying to log in by …`, `user <name>
+        // authentication failed`) are as MikroTik's pages on the hotspot
+        // and PPP have them; no such line was recorded.
         static QUOTING: LazyLock<Regex> = LazyLock::new(|| {
             regex(
-                r"^(?:.*? )??(?:(?P<login>login failure for user .* from \S+ via \S+\s*$)|(?:de)?assigned \S+ (?:for|to|from) )",
+                r"^(?s:.*? )??(?:(?P<login>login failure for user .* from \S+ via \S+\s*$)|(?P<client>(?:de)?assigned [0-9A-Fa-f.:]\S* (?:for|to|from) |\([0-9A-Fa-f.:]+\): )|user (?s:.*) (?P<caller>authentication failed))",
             )
         });
-        // The first of the two: what comes after it may be the quotation.
-        let quotes = match QUOTING.captures(text) {
-            Some(found) if found.name("login").is_some() => Quotes::Login,
-            Some(_) => Quotes::Client,
-            None => Quotes::Nobody,
+        // RouterOS 7 ends a change with the command in brackets, and what
+        // somebody who may change the configuration wrote in there
+        // (`comment="assigned 1 to x"`) must not hide the change.
+        let command = match text.trim_end().ends_with([')', '>']) {
+            true => [" (/", " (*"]
+                .into_iter()
+                .filter_map(|begins| text.find(begins))
+                .min(),
+            false => None,
         };
+        let quotes = QUOTING.captures(text).map_or(Quotes::Nobody, |found| {
+            // The first of them: what comes after it may be the quotation.
+            let said = |name| {
+                found
+                    .name(name)
+                    .is_some_and(|said| command.is_none_or(|command| said.start() < command))
+            };
+            if said("login") {
+                Quotes::Login
+            } else if said("client") || said("caller") {
+                Quotes::Client
+            } else {
+                Quotes::Nobody
+            }
+        });
         Words { text, quotes }
     }
 }

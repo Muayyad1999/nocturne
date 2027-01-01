@@ -388,13 +388,14 @@ fn instance_of(
     plain(&written, MAX_INSTANCE_CHARS).trim().to_string()
 }
 
-/// Who a configuration line names, in words: the user, or the script that
-/// did it when the router names no user.
+/// Who a configuration line names, in words: the user, or what did it by
+/// itself when the router names no user.
 fn author(groups: &BTreeMap<String, String>) -> Option<String> {
     groups
         .get("by")
         .cloned()
         .or_else(|| Some(format!("the script {}", groups.get("script")?)))
+        .or_else(|| Some(format!("the scheduler entry {}", groups.get("scheduler")?)))
 }
 
 /// Where a line says it was done from. RouterOS writes `::` for a session
@@ -879,11 +880,14 @@ fn publish(app: &App, raised: Raised) {
                 "device_id": raised.device_id,
                 "by": raised.groups.get("by"),
                 "from": origin(&raised.groups),
-                // By what way in (`ssh`, `api`, `winbox`), or which script,
-                // and what was done, in the device's words: RouterOS says.
-                "via": raised.groups.get("via").cloned().or_else(
-                    || Some(format!("script {}", raised.groups.get("script")?))
-                ),
+                // By what way in (`ssh`, `api`, `winbox`), or which script
+                // or scheduler entry, and what was done, in the device's
+                // words: RouterOS says.
+                "via": raised.groups.get("via").cloned().or_else(|| {
+                    ["script", "scheduler"].into_iter().find_map(|what| {
+                        Some(format!("{what} {}", raised.groups.get(what)?))
+                    })
+                }),
                 "what": raised.groups.get("what"),
                 "entry_id": raised.entry_id,
                 "at": raised.at,
