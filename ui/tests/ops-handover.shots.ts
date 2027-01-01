@@ -151,24 +151,27 @@ test.beforeAll(async ({ request }) => {
     await rpc<{ job_id: string }>('config.backup', { device_ids: [id('B-SW05')], kinds: ['running'] }),
   );
 
+  // Only the switches behind it: the break of a moment ago would otherwise be
+  // taken for the beginning of the work, and the pictures would lack one.
+  const scope = { device_ids: ACCESS.map(id), include_lab: true };
   const now = Date.now();
   const window = await rpc<{ id: string }>('maintenance.save', {
     name: 'CampusFibre cleans the fibre',
     note: 'They have the key to the cabinet.',
-    scope: { sites: [SITE], include_lab: true },
+    scope,
     starts_at: now - 1_000,
     ends_at: now + 3_000,
   });
-  await power(building, false);
+  await power(ACCESS, false);
   await rpc('maintenance.save', {
     id: window.id,
     name: 'CampusFibre cleans the fibre',
     note: 'They have the key to the cabinet.',
-    scope: { sites: [SITE], include_lab: true },
+    scope,
     starts_at: now - 1_000,
     ends_at: now + 20 * 60_000,
   });
-  await power(building, true);
+  await power(ACCESS, true);
   await power(['B-SW04'], false);
   const late = (await rpc<{ id: string; device_id: string }[]>('alerts.list', { state: 'open' })).find(
     (alert) => alert.device_id === id('B-SW04'),
