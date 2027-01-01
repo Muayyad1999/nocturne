@@ -587,7 +587,8 @@ keep the others from it):
 * a device nothing had been sent to is `skipped`, and `error` says that this
   change did not touch it: nobody has to go and look;
 * a device that was being worked on is `failed`, or `guard_fired` when this
-  apply had armed its guard (with when it fires, and how to cancel it). `error`
+  apply had armed its guard (with when it fires, and how to cancel it; or, when
+  its time has passed, that the device has probably been through it). `error`
   says to check it, that it may be half-changed, and which version it had
   before; a step `apply` (`ok: false`) says that nothing was written down after
   the change began. It can be undone on demand;
@@ -666,6 +667,11 @@ Decisions:
 * **A device that cannot be reached** when the undo is planned leaves the undo
   in `draft` with the planning error, like any change; plan it again when the
   device answers.
+* **What it put back.** Once the undo is applied, each device it put back reads
+  `rolled_back` in the original, with a step `undone`. What the original's
+  `error` told a person to do about that device (save it by hand, wait for its
+  guard, go and look) is over and goes; the steps still say what happened. An
+  undo that Nocturne did not live to finish counts for the devices it had done.
 * **One at a time.** While an undo of a change is not finished (`draft`,
   `planned`, `approved`, `applying`), asking for another is refused
   (`conflict`, naming it, `details.change_id`). Once it is cancelled, rolled

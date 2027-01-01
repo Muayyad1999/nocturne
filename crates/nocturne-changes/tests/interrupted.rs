@@ -333,19 +333,19 @@ async fn nothing_is_sent_while_it_cannot_be_written_down_that_it_is() {
     let app = &lab.app;
     let change = over(app, &lab.ids(), json!({})).await;
     approve(app, &change).await.expect("approve");
-    let full = app.clone();
-    when_step(app, "snapshot", move || {
-        full.store()
-            .with(|db| {
-                db.execute_batch(
-                    "CREATE TRIGGER full BEFORE UPDATE ON docs
-                     WHEN NEW.collection = 'changes' AND NEW.body LIKE '%\"state\":\"applying\"%backup%'
-                     BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
-                )
-            })
-            .expect("the disk is full");
-    });
-    // The first thing the device hears after that is the end of the session.
+    // From the first time the record of a device being worked on carries the
+    // steps that led there.
+    app.store()
+        .with(|db| {
+            db.execute_batch(
+                "CREATE TRIGGER full BEFORE UPDATE ON docs
+                 WHEN NEW.collection = 'changes'
+                  AND NEW.body LIKE '%\"state\":\"applying\"%'
+                  AND NEW.body LIKE '%\"name\":\"drift check\"%'
+                 BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+            )
+        })
+        .expect("the disk is full");
     lab.fake("SW1").clear_seen();
     run_job(app, "changes.apply", json!({"id": change["id"]})).await;
     let after = get(app, change["id"].as_str().unwrap()).await;
@@ -397,4 +397,68 @@ async fn a_record_that_cannot_be_read_does_not_hide_the_other_interrupted_change
     assert_eq!(state_of(&after, 0), "failed");
     says(&error_at(&after, 0), &["Nocturne was closed", "`SW1`"]);
     assert!(!error_at(&after, 0).contains("reload timer"));
+}
+
+/// The PC's clock was set back an hour during the apply, and then Nocturne
+/// died: the switch reads as armed before the apply began, and it still fires.
+#[tokio::test]
+async fn a_switch_that_still_has_to_fire_is_named_whatever_the_clock_says_of_the_apply() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let change = over(app, &lab.ids(), json!({})).await;
+    let id = change["id"].as_str().unwrap();
+    let now = nocturne_app::now_ms();
+    let mut stored: Value = app.store().get("changes", id).unwrap().unwrap();
+    stored["state"] = json!("applying");
+    stored["targets"][0]["result"] = json!({"state": "applying", "started_at": now + 3_600_000});
+    app.store().put("changes", id, &stored).unwrap();
+    app.store()
+        .put(
+            "changes.guards",
+            &lab.id("SW1"),
+            &json!({"change_id": id, "title": "test change", "armed_at": now - 1_000,
+                    "guard": {"name": "reload timer", "minutes": 10, "arm": ["reload in 10"],
+                              "disarm": ["reload cancel"], "effect": "The device reloads."}}),
+        )
+        .unwrap();
+    nocturne_changes::db::recover_interrupted(app).unwrap();
+    let after = get(app, id).await;
+    assert_eq!(state_of(&after, 0), "guard_fired");
+    says(
+        &error_at(&after, 0),
+        &["The reload timer of `SW1`", "fires at about"],
+    );
+}
+
+/// Nocturne was closed between the last device of an undo and the end of it:
+/// what it put back is put back, and the change it undoes says so.
+#[tokio::test]
+async fn an_undo_that_was_cut_off_after_a_device_still_counts_for_that_device() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    impatient(app).await;
+    let change = over(app, &lab.ids(), json!({})).await;
+    approve(app, &change).await.expect("approve");
+    lab.fake("SW1").with(|state| {
+        state
+            .outputs
+            .insert("write memory".into(), "% Unable to write to NVRAM".into());
+    });
+    run_job(app, "changes.apply", json!({"id": change["id"]})).await;
+    let id = change["id"].as_str().unwrap();
+    assert!(!error_at(&get(app, id).await, 0).is_empty(), "not saved");
+    let undo = undo_of(app, id, json!([])).await;
+    let undo_id = undo["id"].as_str().unwrap();
+    let mut stored: Value = app.store().get("changes", undo_id).unwrap().unwrap();
+    stored["state"] = json!("applying");
+    stored["targets"][0]["result"] = json!({"state": "applied", "started_at": 5_000});
+    app.store().put("changes", undo_id, &stored).unwrap();
+    nocturne_changes::db::recover_interrupted(app).unwrap();
+    let after = get(app, id).await;
+    assert_eq!(after["state"], "rolled_back", "{after:#}");
+    assert_eq!(
+        error_at(&after, 0),
+        "",
+        "nobody has to save a change that is gone"
+    );
 }

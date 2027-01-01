@@ -95,8 +95,8 @@ pub fn may_plan_again(app: &App, change: &Change) -> AppResult<Option<Change>> {
 /// the configuration they had before `original` — every device that can be,
 /// when `device_ids` is empty: one `original` left changed (applied, its own
 /// rollback failed, its dead-man switch left to fire, or given up after sending
-/// had begun) and whose configuration from before can still be read. `original` is not an undo
-/// (`changes.rollback` refuses that first).
+/// had begun) and whose configuration from before can still be read.
+/// `original` is not an undo (`changes.rollback` refuses that first).
 ///
 /// A device asked for by name that cannot be undone is refused with the
 /// reason; one nobody named is left out, and the undo's description says why.
@@ -389,6 +389,9 @@ pub fn undone(app: &App, undo: &Change) {
         };
         kept.state = TargetState::RolledBack;
         kept.finished_at = Some(now_ms());
+        // What a person was told to do about the device (save it, wait for its
+        // switch, go and look) is over. The steps still say what happened.
+        kept.error = None;
         kept.steps.push(Step {
             name: "undone".into(),
             ok: true,

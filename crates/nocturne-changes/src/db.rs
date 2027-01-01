@@ -358,9 +358,12 @@ pub(crate) fn interrupted(app: &App, change_id: &str, target: &mut Target, how: 
     }
     // The apply it died in may have armed the device's switch, and nobody is
     // there to cancel it any more. One from an earlier run of the same change
-    // is not that one.
-    let armed = guard_on_record(app, &target.device_id)
-        .filter(|armed| armed.change_id == change_id && armed.armed_at >= result.started_at);
+    // is not that one, unless it has still to fire: the clock may have been
+    // set back in between, and a switch that runs is never left unsaid.
+    let armed = guard_on_record(app, &target.device_id).filter(|armed| {
+        armed.change_id == change_id
+            && (armed.armed_at >= result.started_at || armed.fires_at() > now_ms())
+    });
     result.steps.push(Step {
         name: "apply".into(),
         ok: false,
@@ -410,6 +413,8 @@ pub(crate) fn abandon(app: &App, change: &mut Change, how: &str) -> AppResult<Ve
     };
     change.job_id = None;
     save(app, change)?;
+    // What an undo had put back by then is put back.
+    crate::rollback::undone(app, change);
     app.audit(
         "changes.interrupted",
         None,

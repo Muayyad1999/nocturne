@@ -1256,13 +1256,25 @@ fn left_by_another(device: &str, other: &db::ArmedGuard) -> String {
 /// to finish.
 pub(crate) fn left_behind(device: &str, armed: &db::ArmedGuard) -> String {
     let (guard, at) = (&armed.guard, armed.fires_at());
+    let (when, what_now) = if at > now_ms() {
+        (
+            "fires",
+            format!(
+                "Cancel it ({}) only if the device is to stay as it is now.",
+                cancelling(guard)
+            ),
+        )
+    } else {
+        (
+            "was due",
+            "Unless somebody cancelled it there, that has happened by now: look at what the device holds before you do anything else.".to_string(),
+        )
+    };
     format!(
-        "The {} of `{device}` was armed before the change was sent, and nothing has cancelled it since: it {} at about {} by Nocturne's clock ({}). Cancel it ({}) only if the device is to stay as it is now.",
+        "The {} of `{device}` was armed before the change was sent, and Nocturne has not cancelled it: it {when} at about {} by Nocturne's clock ({}). {what_now}",
         guard.name,
-        if at > now_ms() { "fires" } else { "fired" },
         utc(at),
         clause(&guard.effect),
-        cancelling(guard)
     )
 }
 
@@ -1927,6 +1939,33 @@ mod tests {
         ] {
             assert_eq!(utc(seconds * 1000 + 999), written, "{seconds}");
         }
+    }
+
+    /// The clock of the PC put an hour on, an hour back, or left alone, since
+    /// the device was told to reload.
+    #[test]
+    fn a_switch_is_timed_by_the_minutes_that_passed_and_not_by_the_clock_of_the_pc() {
+        let guard = GuardPlan {
+            name: "reload timer".into(),
+            minutes: 10,
+            arm: vec!["reload in 10".into()],
+            disarm: vec!["reload cancel".into()],
+            effect: "The device reloads.".into(),
+        };
+        for hours in [-1, 1] {
+            let mut armed = Armed::now(Vec::new());
+            armed.at += hours * 3_600_000;
+            assert!(!armed.is_due(&guard) && !armed.is_gone(&guard), "{hours}");
+            assert!((now_ms() - armed.at_by_the_clock_now()).abs() < 5_000);
+            assert!(fires("SW1", &guard, &armed).starts_with("fires at about "));
+        }
+        let mut armed = Armed::now(Vec::new());
+        armed.at -= 1_500;
+        assert_eq!(
+            armed.at_by_the_clock_now(),
+            armed.at,
+            "what was written down stands"
+        );
     }
 
     #[test]
