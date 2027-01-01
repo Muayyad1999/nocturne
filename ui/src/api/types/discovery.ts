@@ -10,20 +10,26 @@
  * source: `crates/nocturne-discovery`. Specification:
  * `docs/dev/features/discovery.md`.
  *
- * Three things run through the whole surface, and the screens should show
+ * Four things run through the whole surface, and the screens should show
  * them rather than smooth them over:
  *
  * * **A find is what answered, not what is there.** A host that did not
- *   answer is not in the list at all, and `alive: false` happens only for a
- *   crawl candidate another device told us about that then ignored every
- *   probe. "Nothing answered" never means "nothing is there".
+ *   answer a sweep is not in the list at all. `alive: false` happens only in a
+ *   crawl, for an address a managed device's table named: with an `alive`
+ *   evidence line it was probed and ignored every probe; without one, nothing
+ *   was sent to it, and the evidence says why. "Nothing answered" never means
+ *   "nothing is there".
  * * **Every claim carries its evidence.** `Found.evidence` says, field by
- *   field, which probe produced the value (`icmp`, `tcp/22`, `arp`, `dns`,
- *   `snmp`, `oui`, `profile`, `neighbor`, `inventory`, `user`). A field with
- *   no evidence line was not measured. `profile: null` means no device type's
- *   detect rules matched — it is never guessed from open ports, from the MAC
- *   vendor or from a name.
- * * **Nothing is added until someone asks.** `discovery.preview` says exactly
+ *   field, what the value rests on (see `Evidence.source`), and never cites a
+ *   probe that was not sent. A field with no evidence line was not measured.
+ *   `profile: null` means no device type's detect rules matched — it is never
+ *   guessed from open ports, from the MAC vendor or from a name.
+ * * **A lab address is not a real address.** What a simulated device's tables
+ *   name exists only inside its lab (`Found.lab_id`): nothing is sent to it on
+ *   the real network, it is matched only to that lab's own devices, and it
+ *   can never be added.
+ * * **Nothing is added until someone asks**, for finds they name or for every
+ *   new one in so many words (`all: true`). `discovery.preview` says exactly
  *   what `discovery.add` would create, with a reason for every row it would
  *   skip. Neither logs in anywhere: the first login is the user's own act.
  */
@@ -36,7 +42,7 @@ export type FoundVia =
   | 'icmp'
   /** It accepted a TCP connection on that port (`tcp/22`). */
   | `tcp/${number}`
-  /** It answered neighbour discovery on a local segment, nothing else. */
+  /** This machine's neighbour table has it, on a local segment; it answered nothing else. */
   | 'arp'
   /** Only an SNMP agent answered. */
   | 'snmp'
@@ -75,6 +81,8 @@ export interface SnmpFind {
   /** The credential that answered — never the community or passphrase. */
   credential_id: string;
   credential_name: string;
+  /** The UDP port the agent answered on; `null` in a find recorded before it was kept. */
+  port: number | null;
   sys_name: string | null;
   sys_descr: string | null;
   sys_object_id: string | null;
@@ -92,9 +100,18 @@ export interface ProfileFind {
 
 /** Why one field of a find says what it says. */
 export interface Evidence {
-  /** A field of `Found`, or one of `suggested.name`, `suggested.transport`, `suggested.role`. */
+  /**
+   * A field of `Found`, one of `suggested.name`, `suggested.transport` and
+   * `suggested.role`, or `monitor` on a preview row.
+   */
   field: string;
-  /** The probe or record it came from: `icmp`, `snmp`, `dns`, `oui`, … */
+  /**
+   * What the value rests on, never a probe that was not sent. A probe:
+   * `icmp`, `tcp/<port>` (`tcp` for 22 and 23 together), `snmp`. A table:
+   * `arp` (this machine's), `neighbor` (a managed device's). A record: `dns`,
+   * `oui`, `inventory`, `lab`, `settings`. What a person asked for, or did not:
+   * `user`. The address itself: `address`. Nothing measured: `default`.
+   */
   source: string;
   /** One sentence a person can check. */
   detail: string;
@@ -121,10 +138,12 @@ export interface ToldBy {
   protocol: string;
   local_interface: string;
   remote_interface: string;
-  /** The name that device gave it in the table. */
+  /** The name the neighbour gave itself there; empty when the table names nobody (`arp`, `route`). */
   reported_name: string;
   /** The capabilities it reported (`Router Switch IGMP`) — the only source of a role. */
   capabilities: string;
+  /** `route` only: the network it is the next hop to. Empty for every other table. */
+  prefix: string;
 }
 
 /** One address that answered something, or that a managed device knows of. */
@@ -152,17 +171,31 @@ export interface Found {
   /** Managed devices from the seed to the one that told us (crawl only). */
   path: string[];
   told_by: ToldBy | null;
+  /**
+   * Set when a simulated device reported this address (a crawl from a lab
+   * device): it exists only inside that lab. Nothing was sent to it on the
+   * real network, and `device_id`, when set, is a device of the same lab.
+   *
+   * One crawl can report the same address in a lab and on the real network;
+   * they are two finds, told apart by this field.
+   */
+  lab_id: string | null;
   found_at: number;
   evidence: Evidence[];
 }
 
 // -------------------------------------------------------------------- scans
 
-/** A scan as the list shows it. */
+/**
+ * A scan as the list shows it. Its counters are written about once a second
+ * while it runs, and are then what it saw when it ended: the inventory and the
+ * ignore list have moved since, and only `discovery.scan_get` re-reads each
+ * find against them.
+ */
 export interface Scan {
   id: string;
   kind: ScanKind;
-  /** The target expression as typed, or the seed devices of a crawl. */
+  /** The target expression as typed, however long, or the seed devices of a crawl: the first 20, and how many more. */
   targets: string;
   note: string;
   job_id: string;
@@ -170,18 +203,26 @@ export interface Scan {
   finished_at: number | null;
   state: ScanState;
   error: string | null;
-  /** Addresses the scan set out to probe. */
+  /**
+   * Sweep: addresses it set out to probe. Crawl: addresses the devices read
+   * named, which is more than `found` when it may not probe that many.
+   */
   planned: number;
+  /** Addresses something was sent to. */
   probed: number;
   found: number;
   /** Finds the profile registry could put a device type to. */
   identified: number;
-  /** Finds that are neither in the inventory nor ignored. */
+  /** Finds that could be added: not in the inventory, not ignored, not inside a lab. */
   new: number;
   /** Packets actually sent: echo requests, TCP connections, SNMP GETs. */
   probes_sent: number;
-  /** Whether it covered public address space (and said so in the job log). */
+  /** Whether public address space was among what it probed (the job log says so too). */
   allow_public: boolean;
+  /** Crawls only: devices that showed a table the crawl asked for. `null` on a sweep. */
+  devices_read: number | null;
+  /** Crawls only: devices that showed none, or could not be reached — what they know is missing. */
+  devices_failed: number | null;
 }
 
 /**
@@ -204,7 +245,9 @@ export interface ScanRequest {
    */
   ports?: string;
   /**
-   * Credentials holding a community or a v3 user, tried in this order.
+   * Credentials holding a community or a v3 user, tried in this order on
+   * **every** address, whether or not it answered anything else: a host that
+   * filters echo requests and TCP is found by SNMP alone (`via: 'snmp'`).
    * Nothing else is ever offered to anything.
    */
   snmp_credential_ids?: string[];
@@ -218,7 +261,7 @@ export interface ScanRequest {
   rate?: number;
   /** Addresses in flight at once, bounded by the settings' `concurrency`. */
   concurrency?: number;
-  /** Per-probe timeout, bounded by the settings. */
+  /** Per-probe timeout, 50 to 30000. Left out = the settings'; it may be longer than theirs. */
   timeout_ms?: number;
   /** The UDP port SNMP is asked on. Default 161. */
   snmp_port?: number;
@@ -237,13 +280,15 @@ export interface ScanRequest {
  *
  * Reads the neighbour, ARP and (on request) routing tables of devices in the
  * inventory, through the core's read-only command gate and with each
- * device's own credential. A candidate that is not in the inventory is
- * probed exactly like a scan host and never logged into. Without `add` the
- * crawl can only read devices the user already manages, so that is as far as
- * it goes.
+ * device's own credential. A candidate on the real network that is not in the
+ * inventory is probed exactly like a scan host and never logged into; nothing
+ * is sent to one inside a lab, in the settings' `never_scan` list, or in
+ * public space that was not asked for. At most `max_hosts` are probed, as in a
+ * sweep; what is beyond that is not among the finds. Without `add` the crawl
+ * can only read devices the user already manages, so that is as far as it goes.
  */
 export interface CrawlRequest {
-  /** Devices to start from. Empty = every device in the inventory. */
+  /** Devices to start from. Left out = every device in the inventory; an empty list is refused. */
   seed_device_ids?: string[];
   /** Levels out from the seeds. Default 2, bounded by `max_crawl_depth`. */
   depth?: number;
@@ -260,6 +305,11 @@ export interface CrawlRequest {
   use_routes?: boolean;
   /** TCP ports to try on candidates; empty = the settings' ports. */
   ports?: string;
+  /**
+   * Probe candidates outside private, link-local and loopback space too.
+   * Refused with `forbidden` unless `allow_public` is on in the settings.
+   */
+  allow_public?: boolean;
   note?: string;
 }
 
@@ -280,14 +330,19 @@ export interface ScansParams {
  * `discovery.scan_get` — a scan and its finds, while it runs as well as
  * after. Params `ScanGetParams`, result `ScanGetResult`.
  *
- * `device_id` and `ignored` are re-evaluated on every read, so a scan from
- * last week reflects the inventory and the ignore list as they are now.
+ * `device_id`, `ignored` and the name each would get are re-evaluated on
+ * every read, so a scan from last week reflects the inventory and the ignore
+ * list as they are now.
  */
 export interface ScanGetParams {
   scan_id: string;
-  /** Leave out finds that are already in the inventory or ignored. */
+  /** Leave out finds that are in the inventory, ignored, or inside a lab. */
   only_new?: boolean;
-  /** Free text over address, names, vendor, profile, banners and ports. */
+  /**
+   * Words that must all appear in a find: in its address, any of its names
+   * (its own, reverse DNS, the inventory's, its neighbour's), who told us
+   * about it, its hardware, device type, ports or banners.
+   */
   query?: string;
   /** Finds per page. Default 1000, at most 5000. */
   limit?: number;
@@ -325,6 +380,10 @@ export interface AddDefaults {
   credential_id?: string;
   /** Override the transport the finds suggest. */
   transport?: SuggestedTransport;
+  /**
+   * Whether the devices are monitored. Left out = yes. `false`: they join with
+   * monitoring switched off but set up, ready to be switched on.
+   */
   monitor?: boolean;
 }
 
@@ -332,27 +391,40 @@ export interface AddDefaults {
  * `discovery.preview` — what `discovery.add` would create (result
  * `AddPreview`), and `discovery.add` — do it (result `AddResult`). Same
  * params for both, so the preview cannot disagree with the import.
+ *
+ * One of `addresses` and `all` says which finds. Neither, both, or an empty
+ * list is refused as `invalid`: a selection filtered down to nothing must not
+ * become everything.
  */
 export interface AddParams {
   scan_id: string;
-  /** Addresses from that scan. Empty = every find that is new. */
+  /** Addresses from that scan. */
   addresses?: string[];
+  /** Every find of the scan that is new at that moment. */
+  all?: boolean;
   defaults?: AddDefaults;
 }
 
 /** One device that would be created. */
 export interface PreviewRow {
   address: string;
-  /** Unique in the inventory: a clashing name gets the address appended. */
+  /**
+   * Unique in the inventory: one that a device has already gets the address
+   * appended, and so does each of several rows that would join under one name.
+   */
   name: string;
   profile: string;
   transport: SuggestedTransport;
   site: string;
   role: string;
   tags: string[];
-  /** Whether SNMP monitoring would be switched on (an agent answered). */
+  /** Whether the device will be monitored once added. */
+  monitor: boolean;
+  /** Whether its monitoring uses SNMP (an agent answered the scan). */
   monitor_snmp: boolean;
   snmp_credential_id: string | null;
+  /** The UDP port its agent is asked on, when that is not 161. */
+  snmp_port: number | null;
   credential_id: string | null;
   /** `new`, or `skip` — then `reason` says why. */
   status: 'new' | 'skip';
@@ -447,8 +519,10 @@ export interface Suggestions {
 
 /**
  * The `discovery` settings section (`settings.get` / `settings.set`). These
- * are the bounds on what a sweep may touch: a request can ask for less, never
- * more, and every value is clamped when it is read.
+ * are the bounds on what a scan may touch: a request can ask for less, never
+ * more, and every value is clamped when it is read. A write that no scan could
+ * read (`invalid`) is refused: a value of the wrong kind, a block that is
+ * none, ports that are none.
  */
 export interface DiscoverySettings {
   /** The most addresses one scan may cover. Default 4096, at most 65536. */
@@ -459,7 +533,7 @@ export interface DiscoverySettings {
   concurrency: number;
   /** Per-probe timeout. Default 800, clamped to 50…30000. */
   timeout_ms: number;
-  /** Ports tried when a scan does not name its own. */
+  /** Ports tried when a scan does not name its own; `""` for none. */
   ports: string;
   /** Whether a scan may ask for public address space at all. Default false. */
   allow_public: boolean;
@@ -474,8 +548,9 @@ export interface DiscoverySettings {
 // ------------------------------------------------------------------- events
 
 /**
- * `discovery.found` — one host answered. Throttled: a scan streams at most
- * 200 of these and then says so in its job log, after which the finds are in
+ * `discovery.found` — one find was recorded: a host answered, or a crawl met
+ * an address in a table. Throttled: a scan streams at most 200 of these and
+ * then says so in its job log, after which the finds are in
  * `discovery.scan_get` and `discovery.progress` carries the counters.
  */
 export interface DiscoveryFoundEvent {
@@ -504,8 +579,10 @@ export interface DiscoveryFinishedEvent {
     identified: number;
     new: number;
     probes_sent: number;
-    /** Crawls only: devices whose tables were read. */
+    /** Crawls only: devices whose tables were read (not the ones that could not be). */
     seeds_read?: number;
+    /** A scan whose job failed (`state: 'failed'`): why, in the engine's words. */
+    error?: string;
   };
 }
 
@@ -521,9 +598,12 @@ export interface DiscoveryIgnoredChangedEvent {
   unignored?: string[];
 }
 
-/** `discovery.scans_changed` — scans were deleted. */
+/** `discovery.scans_changed` — a scan started, whoever started it, or some were deleted. */
 export interface DiscoveryScansChangedEvent {
-  deleted: number;
+  /** The scan that started. */
+  started?: string;
+  /** How many were deleted. */
+  deleted?: number;
 }
 
 /**
