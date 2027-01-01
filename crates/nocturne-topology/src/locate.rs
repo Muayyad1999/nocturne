@@ -159,14 +159,89 @@ fn resolve(collected: &Collected, query: &str) -> AppResult<Resolved> {
 
 /// Find where a host is.
 pub fn locate(app: &App, params: &Params) -> AppResult<Located> {
-    let config: Settings = settings::get(app, SETTINGS_SECTION)?;
-    let collected = Collected::load(app)?;
-    let query = params.query.trim().to_string();
+    Tables::load(app)?.locate(app, &params.query)
+}
 
+/// The most addresses one call looks for.
+pub const MOST_QUERIES: usize = 1000;
+
+#[derive(Debug, Deserialize)]
+pub struct HostsParams {
+    /// IP or MAC addresses, or device names, [`MOST_QUERIES`] at most.
+    pub queries: Vec<String>,
+}
+
+/// The answer to one query of many.
+#[derive(Debug, Serialize)]
+pub struct HostRow {
+    pub query: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub found: Option<Located>,
+    /// Why there is no answer, as `locate.host` would have refused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<AppError>,
+}
+
+/// Find where many hosts are, reading the tables once. One query that leads
+/// nowhere is that row's answer and not the end of the others.
+pub fn locate_many(app: &App, params: &HostsParams) -> AppResult<Vec<HostRow>> {
+    if params.queries.len() > MOST_QUERIES {
+        return Err(AppError::invalid(format!(
+            "{} addresses at once; ask for {MOST_QUERIES} at most",
+            params.queries.len()
+        )));
+    }
+    let tables = Tables::load(app)?;
+    Ok(params
+        .queries
+        .iter()
+        .map(|query| {
+            let (found, error) = match tables.locate(app, query) {
+                Ok(found) => (Some(found), None),
+                Err(error) => (None, Some(error)),
+            };
+            HostRow {
+                query: query.clone(),
+                found,
+                error,
+            }
+        })
+        .collect())
+}
+
+/// What every answer is worked out from: everything collected, and on which
+/// ports each MAC address was seen.
+struct Tables {
+    collected: Collected,
+    seen: BTreeMap<String, Vec<Sighting>>,
+}
+
+impl Tables {
+    fn load(app: &App) -> AppResult<Tables> {
+        let config: Settings = settings::get(app, SETTINGS_SECTION)?;
+        let collected = Collected::load(app)?;
+        let scope = everything(&collected);
+        let reported = physical::build(&collected, &scope);
+        let seen = endpoints::sightings(
+            &collected,
+            &scope,
+            &reported.network_ports,
+            config.endpoint_max_macs as usize,
+        );
+        Ok(Tables { collected, seen })
+    }
+
+    fn locate(&self, app: &App, query: &str) -> AppResult<Located> {
+        locate_in(app, self, query.trim())
+    }
+}
+
+fn locate_in(app: &App, tables: &Tables, query: &str) -> AppResult<Located> {
+    let Tables { collected, seen } = tables;
     // A device name resolves to the device's own interface MACs.
-    let resolved = match resolve_by_name(app, &collected, &query)? {
+    let resolved = match resolve_by_name(app, collected, query)? {
         Some(resolved) => resolved,
-        None => resolve(&collected, &query)?,
+        None => resolve(collected, query)?,
     };
     let Resolved { mac, ip, mut how } = resolved;
     let Some(mac) = mac else {
@@ -180,14 +255,6 @@ pub fn locate(app: &App, params: &Params) -> AppResult<Located> {
         });
     };
 
-    let scope = everything(&collected);
-    let reported = physical::build(&collected, &scope);
-    let seen = endpoints::sightings(
-        &collected,
-        &scope,
-        &reported.network_ports,
-        config.endpoint_max_macs as usize,
-    );
     let sightings: Vec<Sighting> = seen.get(&mac).cloned().unwrap_or_default();
     if sightings.is_empty() {
         how.push(format!(

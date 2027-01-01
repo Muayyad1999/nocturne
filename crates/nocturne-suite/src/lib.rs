@@ -25,6 +25,9 @@ pub fn init(builder: &mut AppBuilder) {
     nocturne_toolbox::init(builder);
     nocturne_topology::init(builder);
     nocturne_monitor::init(builder);
+    // After the topology and monitoring, which it asks by name where a camera
+    // hangs and whether it answers.
+    nocturne_cameras::init(builder);
     // After everything it watches: the log collector's signals, new
     // configuration versions, the change engine's records, the core's audit
     // trail, and monitoring, through which every hit is raised as an alert.
@@ -188,6 +191,14 @@ mod tests {
             "topology.export",
             "topology.rates",
             "locate.host",
+            "locate.hosts",
+            // cameras
+            "cameras.list",
+            "cameras.get",
+            "cameras.save",
+            "cameras.undo",
+            "cameras.add",
+            "cameras.import.read",
             // the network designer
             "design.examples",
             "design.validate",

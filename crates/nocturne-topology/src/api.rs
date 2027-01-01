@@ -443,6 +443,10 @@ pub fn init(builder: &mut AppBuilder) {
         |app: App, params: locate::Params| async move { locate::locate(&app, &params) },
     );
     router.add(
+        "locate.hosts",
+        |app: App, params: locate::HostsParams| async move { locate::locate_many(&app, &params) },
+    );
+    router.add(
         "topology.changes",
         |app: App, params: ChangesParams| async move { history::changes(&app, params.since) },
     );

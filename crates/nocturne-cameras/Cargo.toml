@@ -1,0 +1,36 @@
+[package]
+name = "nocturne-cameras"
+description = "Every camera and recorder in one list: its number, its name, and the switch, port and building it hangs on."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nocturne-app.workspace = true
+# Interface names: `GigabitEthernet1/0/7` is said as `Gi1/0/7` everywhere.
+nocturne-drivers.workspace = true
+# MAC addresses in any spelling.
+nocturne-tools.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+# Lists come as a spreadsheet pastes or saves them: commas, semicolons, tabs.
+csv.workspace = true
+base64.workspace = true
+regex.workspace = true
+# The record and its steps live in this feature's own tables: a step is found
+# by camera, which a document collection cannot do without reading all of them.
+rusqlite.workspace = true
+
+[dev-dependencies]
+nocturne-app = { workspace = true, features = ["testing"] }
+pretty_assertions.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

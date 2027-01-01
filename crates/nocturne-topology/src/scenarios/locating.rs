@@ -323,3 +323,41 @@ async fn the_vendor_of_the_card_is_reported() {
     // 00:1b:21 is a real IEEE assignment, so the registry has a name for it.
     assert!(found.vendor.is_some(), "{found:#?}");
 }
+
+/// A page that shows forty rows asks once, and one address nobody knows is
+/// that row's answer, not the end of the other thirty-nine.
+#[tokio::test]
+async fn many_hosts_are_found_in_one_call_and_one_unknown_spoils_no_other() {
+    let net = three_switches();
+    let rows = net
+        .app
+        .rpc(
+            "locate.hosts",
+            serde_json::json!({"queries": [HOST_IP, "10.99.0.1", HOST_MAC]}),
+        )
+        .await
+        .unwrap();
+    let one = net
+        .app
+        .rpc("locate.host", serde_json::json!({"query": HOST_IP}))
+        .await
+        .unwrap();
+    assert_eq!(rows[0]["found"], one, "the same rule answers both");
+    assert_eq!(rows[1]["query"], "10.99.0.1");
+    assert_eq!(rows[1]["error"]["code"], "not_found");
+    assert_eq!(rows[1]["error"]["details"]["step"], "arp");
+    assert!(rows[1].get("found").is_none());
+    let best = rows[2]["found"]["best"].as_u64().unwrap() as usize;
+    assert_eq!(
+        rows[2]["found"]["locations"][best]["device_id"], net.acc1,
+        "{rows:#}"
+    );
+
+    let many = vec![HOST_IP; locate::MOST_QUERIES + 1];
+    let refused = net
+        .app
+        .rpc("locate.hosts", serde_json::json!({"queries": many}))
+        .await
+        .unwrap_err();
+    assert!(refused.message.contains("1000 at most"), "{refused:?}");
+}
