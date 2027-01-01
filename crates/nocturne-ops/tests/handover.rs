@@ -1761,6 +1761,27 @@ async fn a_handover_from_before_there_was_a_button_asks_nobody() {
         sections.contains(&"changes"),
         "what it looked for and could not read is still said: {sections:?}"
     );
+    // A word put right in it today writes its line in the list again, and
+    // does not turn it into one that waits for somebody.
+    rpc(
+        app,
+        "handover.save",
+        json!({"id": "old1", "seen_at": read["updated_at"], "notes": "As it was, and more.",
+               "author": "Hasan"}),
+    )
+    .await;
+    let listed = rpc(app, "handover.list", json!({})).await;
+    assert_eq!(
+        (
+            &listed["handovers"][0]["changed_by"],
+            &listed["handovers"][0]["waiting"]
+        ),
+        (&json!("Hasan"), &json!(false))
+    );
+    assert_eq!(
+        rpc(app, "overview.get", json!({})).await["handover"]["waiting"],
+        Value::Null
+    );
     // And can be taken over all the same.
     rpc(
         app,
