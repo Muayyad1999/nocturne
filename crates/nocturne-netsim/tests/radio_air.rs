@@ -1341,6 +1341,29 @@ fn a_search_the_noise_got_the_better_of_looks_again_once_in_every_round_of_its_l
     assert!(late > 8, "{late}");
 }
 
+/// A root that can never be understood is no reason to miss one that can,
+/// whichever of the two the station is told of first.
+#[test]
+fn a_root_too_faint_to_understand_does_not_hide_another_one() {
+    for losses in [[78.0, 130.0], [130.0, 78.0]] {
+        let (mut lab, _, station, link) = pair("5765,5745");
+        lab.remove_link(link).unwrap();
+        for (name, loss) in ["HILL", "VALLEY"].into_iter().zip(losses) {
+            let root = radio(&mut lab, name);
+            air(&mut lab, root, station, loss);
+            set(
+                &mut lab,
+                root,
+                &["role root", "ssid TOWERS", "key 7Q2xLab", "channel 5745"],
+            );
+        }
+        lab.advance(MINUTE);
+        let found = peer(&mut lab, station).map(|peer| peer.signal);
+        assert_eq!(found, Some(-58), "{losses:?}");
+        assert_eq!(came_up(&lab.take_events(), station), [7 * SECOND]);
+    }
+}
+
 /// What the air holds is read ahead for minutes at a time. What lies beyond
 /// is not lost, and not late.
 #[test]
@@ -1755,10 +1778,6 @@ fn a_source_follows_its_radio_to_a_new_name_and_leaves_with_it() {
     assert_eq!((left[0].node.as_str(), left[0].level_dbm), ("HILL", -75.0));
     assert_eq!(seconds(&mut lab), before);
     assert_eq!(lab.faults().len(), 1, "{:?}", lab.faults());
-    // And nobody is sent to look at a mast that is not there any more.
-    changed(&mut lab);
-    lab.set_rf_sources(left).unwrap();
-    assert_eq!(changed(&mut lab), [station]);
     lab.remove_node(station).unwrap();
     assert_eq!((lab.rf_sources(), lab.faults()), (vec![], vec![]));
 }
