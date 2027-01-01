@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ident::{Names, Ref, RefKind, fold};
 use crate::model::PlaceKind;
-use crate::op::{CableOp, ContactOp, GearOp, Op, PortOp, SaveContact, Set};
+use crate::op::{ContactOp, GearOp, Op, SaveContact, Set};
 use crate::rules::{Code, Problem, looks_like_a_secret};
 
 use super::around::{Around, Near};
@@ -746,7 +746,7 @@ impl<'a> Reader<'a> {
                     .rows
                     .iter()
                     .filter_map(|(at, _)| self.grid.lines[*at].cell(column));
-                let order = order_of_days(cells).ok().flatten();
+                let order = order_of_days(cells);
                 self.days.insert(column, order);
                 order
             }
@@ -1023,7 +1023,7 @@ pub(super) fn names_in(op: &Op) -> Vec<String> {
                     .filter_map(|said| said.tmp().map(str::to_owned)),
             );
         }
-        Op::Cable(CableOp::Connect(_)) | Op::Port(PortOp::Write(_)) | _ => {
+        _ => {
             if let Ok(value) = serde_json::to_value(op) {
                 walk(&value, &mut all);
             }

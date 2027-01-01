@@ -1,10 +1,16 @@
 //! The text itself, and what a person said about it.
 
+use std::collections::BTreeMap;
+
 use nocturne_app::{AppError, AppResult};
-use nocturne_cabling::read::{Choices, Decoded, decode};
+use nocturne_cabling::ident::RefKind;
+use nocturne_cabling::read::{Choices, Corrected, Decoded, decode};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
+
+use crate::ops::{one_named, refused};
+use crate::picture::View;
 
 /// More than a list of ten thousand rows comes to. What is longer is no list.
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -84,6 +90,16 @@ impl Said {
     /// Whether it brings a list, or only says something about one.
     pub fn has_list(&self) -> bool {
         self.text.is_some() || self.file.is_some()
+    }
+
+    /// The place of the list may be said by its name, as anywhere else.
+    pub fn find_the_place(&mut self, view: &View<'_>) -> AppResult<()> {
+        if let Some(Value::String(said)) = self.choices.get_mut("in") {
+            *said = one_named(view, said, &[RefKind::Place])
+                .map_err(|problem| refused(&problem))?
+                .to_string();
+        }
+        Ok(())
     }
 
     /// The paper it makes: a new one, or `before` with something else said.
@@ -217,6 +233,19 @@ fn said(before: &Choices, now: Map<String, Value>) -> AppResult<Choices> {
             }
         }
     }
+    // These two hold words of the list, which an error repeats to nobody.
+    let is_clear = |key: &str, holds: fn(&Value) -> bool| match all.get(key) {
+        Some(value) if !holds(value) => Err(AppError::invalid(format!(
+            "`{key}` is not what it has to be"
+        ))),
+        _ => Ok(()),
+    };
+    is_clear("cells", |cells| {
+        Vec::<Corrected>::deserialize(cells).is_ok()
+    })?;
+    is_clear("answers", |all| {
+        BTreeMap::<String, String>::deserialize(all).is_ok()
+    })?;
     Choices::deserialize(Value::Object(all)).map_err(|err| {
         AppError::invalid(format!("what was said about the list is not clear: {err}"))
     })

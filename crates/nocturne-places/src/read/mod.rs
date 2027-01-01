@@ -207,7 +207,7 @@ fn page(params: &mut Map<String, Value>) -> AppResult<Page> {
 
 async fn read(app: &App, caller: &Caller, mut params: Map<String, Value>) -> AppResult<Answer> {
     let page = page(&mut params)?;
-    let said = paper::Said::of(params)?;
+    let mut said = paper::Said::of(params)?;
     let shelf = &app.state::<Door>().shelf;
     // A list and an id together: the same place on the shelf, and everything
     // about the list said anew.
@@ -217,8 +217,9 @@ async fn read(app: &App, caller: &Caller, mut params: Map<String, Value>) -> App
     };
     let old = before.as_ref().and_then(|one| one.sheet.paper.clone());
     let has_list = said.has_list();
-    let paper = said.paper(old.as_deref())?;
     let base = picture::now(app)?;
+    said.find_the_place(&base.view())?;
+    let paper = said.paper(old.as_deref())?;
     let mut reading = make::read_on(app, &base, &caller.who, &paper).await?;
     let (sheet, applied) = make::ask_the_door(app, caller, &mut reading).await?;
     let vault_locked = make::waits_for_the_vault(app, &sheet);

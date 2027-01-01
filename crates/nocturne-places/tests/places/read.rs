@@ -9,6 +9,7 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
 use super::common::{World, names, next, rows, text};
+use super::labs::{lab_and_campus, with_a_lab};
 
 impl World {
     /// Read a text, with what is said about it.
@@ -715,6 +716,12 @@ async fn what_cannot_be_read_is_refused_in_words_and_without_the_list() {
             json!({"text": "a", "columns": {"0": "hunter2"}}),
             "a column",
         ),
+        (json!({"text": "a", "cells": "hunter2"}), "`cells`"),
+        (
+            json!({"text": "a", "answers": {"held:1": ["hunter2"]}}),
+            "`answers`",
+        ),
+        (json!({"text": "a", "in": "Nowhere"}), "Nowhere"),
         (json!({"text": "a", "encoding": "UTF-8"}), "for a file"),
         (json!({"text": "a", "colour": 1}), "colour"),
         (json!({"id": "gone"}), "an hour"),
@@ -723,4 +730,108 @@ async fn what_cannot_be_read_is_refused_in_words_and_without_the_list() {
         assert!(err.message.contains(why), "{params}: {err}");
         assert!(!err.message.contains("hunter2"), "{err}");
     }
+}
+
+#[tokio::test]
+async fn a_step_that_cannot_be_written_leaves_no_login_and_no_code_behind() {
+    let world = World::new();
+    world.campus().await;
+    let id = world.device("SW-1").await;
+    let list = "Name;Building;User;Password;Remarks\n\
+                SW-1;Building B;admin;hunter2;PIN: 4711\n";
+    let reading = world
+        .read(
+            list,
+            json!({"columns": {"3": "credentials"}, "answers": {"held:4": "vault"}}),
+        )
+        .await;
+    let sql = |sql: &'static str| {
+        world
+            .app
+            .store()
+            .with(|conn| conn.execute_batch(sql))
+            .unwrap();
+    };
+    // The disk is full at the last moment.
+    sql("CREATE TRIGGER full BEFORE INSERT ON places_step
+         BEGIN SELECT RAISE(ABORT, 'the disk is full'); END");
+    let write = json!({"reading": {"id": reading["id"]}, "hash": reading["hash"]});
+    let err = world.refused("places.apply", write.clone()).await;
+    assert!(!err.message.contains("hunter2"), "{err}");
+    let logins = async || names(&world.ask("credentials.list", json!({})).await);
+    assert_eq!(logins().await, [""; 0]);
+    assert_eq!(world.site(&id).await, "");
+    world
+        .refused(
+            "places.secret.show",
+            json!({"ref": "SW-1", "name": "Remarks"}),
+        )
+        .await;
+
+    // And there is room again: the list still waits, and is written whole.
+    sql("DROP TRIGGER full");
+    world.ask("places.apply", write).await;
+    assert_eq!(logins().await, ["SW-1"]);
+    assert_eq!(world.site(&id).await, "Building B");
+    let shown = world
+        .ask(
+            "places.secret.show",
+            json!({"ref": "SW-1", "name": "Remarks"}),
+        )
+        .await;
+    assert_eq!(shown["text"], "PIN: 4711");
+}
+
+#[tokio::test]
+async fn a_list_sent_twice_is_answered_twice_and_written_once() {
+    let world = World::new();
+    world.campus().await;
+    let reading = world.read("UM-1;Building B\nUM-2;Annex\n", json!({})).await;
+    let write = json!({"reading": {"id": reading["id"]}, "hash": reading["hash"], "once": "a tap"});
+    let done = world.ask("places.apply", write.clone()).await;
+    let steps = world.history(json!({})).await.len();
+    // The answer got lost on its way, and the page sends it again.
+    let again = world.ask("places.apply", write).await;
+    assert_eq!(again["step"], done["step"]);
+    assert_eq!(world.history(json!({})).await.len(), steps);
+}
+
+#[tokio::test]
+async fn a_list_for_a_lab_stays_in_it() {
+    let (world, _) = with_a_lab();
+    lab_and_campus(&world).await;
+    // `Closet 2A` of the campus is no place for a rack of the lab.
+    let list = "Name;Closet\nUM-L1;Closet 2A\n";
+    let reading = world.read(list, json!({"in": "Demo lab"})).await;
+    assert_eq!(names(&reading["will_make"]["places"]), ["Closet 2A"]);
+    world.write_reading(&reading).await;
+    assert_eq!(world.path("UM-L1").await, "Demo lab / Closet 2A");
+    // And without it, the list is about the campus.
+    let reading = world.read("UM-C1;Closet 2A\n", json!({})).await;
+    assert!(
+        names(&reading["will_make"]["places"]).is_empty(),
+        "{reading}"
+    );
+    world.write_reading(&reading).await;
+    assert_eq!(world.path("UM-C1").await, "Building B / Closet 2A");
+}
+
+#[tokio::test]
+async fn a_site_somebody_wrote_stays_and_is_said() {
+    let world = World::new();
+    world.campus().await;
+    let own = world
+        .device_with(json!({"name": "SW-1", "site": "Old campus"}))
+        .await;
+    let empty = world.device("SW-2").await;
+    let list = "SW-1;Building B\nSW-2;Building B\n";
+    let reading = world.read(list, json!({})).await;
+    assert_eq!(
+        reading["sites"].as_array().unwrap().len(),
+        1,
+        "what would be filled in the inventory is shown before: {reading}"
+    );
+    world.write_reading(&reading).await;
+    assert_eq!(world.site(&own).await, "Old campus");
+    assert_eq!(world.site(&empty).await, "Building B");
 }

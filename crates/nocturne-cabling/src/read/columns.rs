@@ -820,9 +820,7 @@ impl Columns {
 
     fn settle_jacks(&mut self, guesses: &[Option<Guess>]) {
         let mut port_of = None;
-        let has_panel_port = guesses
-            .iter()
-            .any(|guess| *guess == Some(Guess::Is(Plain::PanelPort)));
+        let has_panel_port = guesses.contains(&Some(Guess::Is(Plain::PanelPort)));
         for (index, guess) in guesses.iter().enumerate() {
             let Some(guess) = *guess else { continue };
             let plain = match guess {
@@ -862,9 +860,7 @@ impl Columns {
     }
 
     fn settle_racks(&mut self, guesses: &[Option<Guess>]) {
-        let has_name = guesses
-            .iter()
-            .any(|guess| *guess == Some(Guess::Is(Plain::Name)));
+        let has_name = guesses.contains(&Some(Guess::Is(Plain::Name)));
         for (index, guess) in guesses.iter().enumerate() {
             let Some(guess) = *guess else { continue };
             let plain = match guess {
@@ -888,9 +884,7 @@ impl Columns {
     }
 
     fn settle_contacts(&mut self, guesses: &[Option<Guess>]) {
-        let has_name = guesses
-            .iter()
-            .any(|guess| *guess == Some(Guess::Is(Plain::Name)));
+        let has_name = guesses.contains(&Some(Guess::Is(Plain::Name)));
         for (index, guess) in guesses.iter().enumerate() {
             let Some(guess) = *guess else { continue };
             let plain = match guess {

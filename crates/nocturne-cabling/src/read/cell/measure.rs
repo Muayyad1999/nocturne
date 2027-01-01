@@ -46,7 +46,9 @@ pub fn length_mm(text: &str, unit: Option<&str>) -> Option<u32> {
     };
     let mm = number * factor;
     // A cable of a hundred kilometres is a slip, and so is one of nothing.
-    (mm >= 1.0 && mm <= 100_000_000.0).then(|| mm.round() as u32)
+    (1.0..=100_000_000.0)
+        .contains(&mm)
+        .then(|| mm.round() as u32)
 }
 
 /// Which units of a rack: `42`, `U42`, `42U`, `U41-42`, `HE 12`. The first

@@ -10,7 +10,7 @@ use super::common::{World, names, problems, until};
 
 /// The application with somebody in it who keeps one lab, until it is
 /// deleted.
-fn with_a_lab() -> (World, Arc<AtomicBool>) {
+pub fn with_a_lab() -> (World, Arc<AtomicBool>) {
     let there = Arc::new(AtomicBool::new(true));
     let answer = there.clone();
     let world = World::with(move |builder| {
@@ -28,7 +28,7 @@ fn with_a_lab() -> (World, Arc<AtomicBool>) {
     (world, there)
 }
 
-async fn lab_and_campus(world: &World) {
+pub async fn lab_and_campus(world: &World) {
     world.campus().await;
     world.device("SW-1").await;
     world

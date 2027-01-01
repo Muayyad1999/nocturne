@@ -643,11 +643,12 @@ impl Reader<'_> {
                         let far = cable
                             .ends()
                             .filter(|(_, _, end)| end.port() != port.as_ref())
-                            .find_map(|(_, _, end)| match end {
-                                Written::Port { port } => Some(self.near.name(port)),
-                                Written::Gear { gear } => Some(self.near.name(gear)),
-                                Written::Text { text, .. } => Some(text.clone()),
-                            });
+                            .map(|(_, _, end)| match end {
+                                Written::Port { port } => self.near.name(port),
+                                Written::Gear { gear } => self.near.name(gear),
+                                Written::Text { text, .. } => text.clone(),
+                            })
+                            .next();
                         taken = Some(far.unwrap_or_else(|| "another cable".into()));
                     }
                     Joins::No => {}

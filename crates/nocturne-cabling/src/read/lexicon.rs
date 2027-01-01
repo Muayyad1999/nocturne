@@ -970,10 +970,10 @@ pub fn levels(text: &str) -> Option<Vec<String>> {
     let mut levels = Vec::new();
     let mut at = 0;
     for (word, _) in named {
-        if word == at && tokens.get(at + 1).is_some_and(|next| is_which(next)) {
-            levels.push(format!("{} {}", tokens[at], tokens[at + 1]));
-            at += 2;
-        } else if word == at + 1 && is_which(tokens[at]) {
+        // `Floor 2` and `2 Floor`.
+        if word == at && tokens.get(at + 1).is_some_and(|next| is_which(next))
+            || word == at + 1 && is_which(tokens[at])
+        {
             levels.push(format!("{} {}", tokens[at], tokens[at + 1]));
             at += 2;
         } else {

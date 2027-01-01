@@ -98,7 +98,7 @@ pub fn day(text: &str, order: Option<Order>) -> Option<Day> {
         _ => text.as_str(),
     };
     let parts: Vec<&str> = text
-        .split(|ch: char| matches!(ch, '-' | '/' | '.' | ',' | ' '))
+        .split(['-', '/', '.', ',', ' '])
         .filter(|part| !part.is_empty())
         .collect();
     let numbers: Vec<Option<u32>> = parts.iter().map(|part| part.parse().ok()).collect();
@@ -138,8 +138,8 @@ pub fn day(text: &str, order: Option<Order>) -> Option<Day> {
 }
 
 /// How the dates of a whole column are meant: one of them that can be read
-/// one way only decides for all. `Err`: they contradict each other.
-pub fn order_of_days<'t>(all: impl Iterator<Item = &'t str>) -> Result<Option<Order>, ()> {
+/// one way only decides for all. `None` also where they contradict each other.
+pub fn order_of_days<'t>(all: impl Iterator<Item = &'t str>) -> Option<Order> {
     let mut found = None;
     for text in all {
         let text = plain_digits(text.trim());
@@ -157,11 +157,11 @@ pub fn order_of_days<'t>(all: impl Iterator<Item = &'t str>) -> Result<Option<Or
         };
         match found {
             None => found = Some(order),
-            Some(before) if before != order => return Err(()),
+            Some(before) if before != order => return None,
             Some(_) => {}
         }
     }
-    Ok(found)
+    found
 }
 
 fn whole_year(year: u32, digits: usize) -> Option<u32> {
@@ -284,13 +284,10 @@ mod tests {
     #[test]
     fn one_date_decides_for_its_column() {
         let order = |all: &[&str]| order_of_days(all.iter().copied());
-        assert_eq!(order(&["3/4/2023", "25/4/2023"]), Ok(Some(Order::DayFirst)));
-        assert_eq!(
-            order(&["3/4/2023", "4/25/2023"]),
-            Ok(Some(Order::MonthFirst))
-        );
-        assert_eq!(order(&["3/4/2023"]), Ok(None));
-        assert_eq!(order(&["25/4/2023", "4/25/2023"]), Err(()));
+        assert_eq!(order(&["3/4/2023", "25/4/2023"]), Some(Order::DayFirst));
+        assert_eq!(order(&["3/4/2023", "4/25/2023"]), Some(Order::MonthFirst));
+        assert_eq!(order(&["3/4/2023"]), None);
+        assert_eq!(order(&["25/4/2023", "4/25/2023"]), None);
     }
 
     #[test]

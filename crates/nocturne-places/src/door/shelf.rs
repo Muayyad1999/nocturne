@@ -315,3 +315,50 @@ fn no_row(n: u32) -> AppError {
         "there is no row {n} that would be written in what was read"
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use nocturne_cabling::model::WhoKind;
+
+    use super::*;
+
+    fn who(id: &str) -> Who {
+        Who {
+            kind: WhoKind::Person,
+            id: id.into(),
+            name: id.to_uppercase(),
+        }
+    }
+
+    #[test]
+    fn nobody_reaches_the_list_of_somebody_else() {
+        let shelf = Shelf::default();
+        let (ana, ben) = (who("ana"), who("ben"));
+        let (id, _) = shelf.keep(&ana, Sheet::default());
+        for refused in [
+            shelf.get(&ben, &id).map(|_| ()),
+            shelf.replace(&ben, &id, Sheet::default()).map(|_| ()),
+            shelf.drop(&ben, &id),
+        ] {
+            // In the words of one that is not there: that it is says too much.
+            assert_eq!(refused.unwrap_err().message, gone().message);
+        }
+        shelf.written(&ben, &id, 7);
+        assert!(shelf.waiting(&ben).is_empty());
+        assert_eq!(shelf.get(&ana, &id).unwrap().step, None);
+        assert_eq!(shelf.waiting(&ana).len(), 1);
+    }
+
+    #[test]
+    fn a_shelf_that_is_full_lets_the_oldest_go() {
+        let shelf = Shelf::default();
+        let ana = who("ana");
+        let (first, _) = shelf.keep(&ana, Sheet::default());
+        shelf.age(1_000);
+        for _ in 0..AT_MOST {
+            shelf.keep(&ana, Sheet::default());
+        }
+        assert!(shelf.get(&ana, &first).is_err());
+        assert_eq!(shelf.waiting(&ana).len(), AT_MOST);
+    }
+}
