@@ -54,6 +54,7 @@ test.afterAll(async () => {
 
 const open = (page: Page, query = '') => openApp(page, `/lab/${lab.id}${query}`, { backend });
 const packets = (page: Page) => page.getByRole('region', { name: 'Packets' });
+const lines = (page: Page) => page.getByRole('listbox', { name: 'Recorded packets' });
 const detail = (page: Page) => page.getByRole('region', { name: 'The chosen event' });
 const device = (page: Page, name: string) => page.getByRole('button', { name: new RegExp(`^${name},`) });
 const nodeId = (name: string) => lab.snapshot.nodes.find((node) => node.name === name)?.id;
@@ -141,12 +142,15 @@ test('a dropped packet says where and why', async ({ page }) => {
   await open(page, '?mode=packets');
   await send(page, 'Staff-PC1', '203.0.113.77');
   await expect(packets(page).getByText('It did not arrive')).toBeVisible();
-  await packets(page).getByRole('button', { name: 'Only dropped' }).click();
   const dropped = (await recordedOf(page)).filter((event) => event.kind === 'dropped');
-  const last = dropped.at(-1);
-  expect(last, 'the engine dropped it somewhere').toBeDefined();
-  await expect(packets(page).getByRole('option')).toHaveCount(dropped.length);
-  await packets(page).getByRole('button', { name: 'Last event' }).click();
+  const trace = dropped[0]?.trace;
+  const { traces } = await rpc<PacketPage>('labs.packets', { lab_id: lab.id, limit: 1 });
+  const reason = traces.find((end) => end.trace_id === trace)?.summary ?? '';
+  const last = dropped.findLast((event) => reason.includes(event.decision));
+  expect(last, 'the engine dropped it somewhere, and gives that as the reason').toBeDefined();
+  await packets(page).getByRole('button', { name: 'Only dropped' }).click();
+  await expect(lines(page).getByRole('option')).toHaveCount(dropped.length);
+  await packets(page).getByRole('button', { name: 'Show where' }).click();
   const where = lab.snapshot.nodes.find((node) => node.id === last?.at)?.name;
   await expect(detail(page)).toContainText(`Dropped at ${where}`);
   await expect(detail(page)).toContainText(last?.decision ?? 'a reason');
@@ -160,13 +164,13 @@ test('the list keeps what is chosen, and its filters are in the address', async 
   await packets(page).getByLabel('Device').selectOption('DS1');
   await expect(page).toHaveURL(/device=DS1/);
   await expect
-    .poll(async () => new Set(await packets(page).getByRole('option').locator('span:nth-child(2)').allInnerTexts()))
+    .poll(async () => new Set(await lines(page).getByRole('option').locator('span:nth-child(2)').allInnerTexts()))
     .toEqual(new Set(['DS1']));
-  await packets(page).getByRole('option').first().click();
-  await expect(packets(page).getByRole('option', { selected: true })).toHaveCount(1);
+  await lines(page).getByRole('option').first().click();
+  await expect(lines(page).getByRole('option', { selected: true })).toHaveCount(1);
   await packets(page).getByRole('button', { name: 'Only this packet' }).click();
   await expect(page).toHaveURL(/packet=\d+/);
-  await expect(packets(page).getByRole('option', { selected: true })).toHaveCount(1);
+  await expect(lines(page).getByRole('option', { selected: true })).toHaveCount(1);
   await page.reload();
   await expect(packets(page).getByRole('button', { name: 'Only one packet' })).toBeVisible();
 });
@@ -196,7 +200,7 @@ test('a packet jumps where the system asks for less motion', async ({ page }) =>
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page, '?mode=packets');
   await send(page, 'Staff-PC1', 'SRV1');
-  const crossing = packets(page).getByRole('option').filter({ hasText: 'Came in' }).first();
+  const crossing = lines(page).getByRole('option').filter({ hasText: 'Came in' }).first();
   await crossing.click();
   const packet = page.locator('[data-packet-at] > g');
   const motion = () => packet.evaluate((element) => getComputedStyle(element).animationName);
@@ -233,7 +237,7 @@ test('a fault is seen and repaired', async ({ page }) => {
   await expect(drawer.getByText('A whole number from 1 to 100.')).toBeVisible();
   await drawer.getByLabel('Lost, %').fill('35');
   await drawer.getByRole('button', { name: 'Break it' }).click();
-  await expect(drawer.getByText('35 % of what crosses it is lost')).toBeVisible();
+  await expect(drawer.getByText('35 % of what crosses it is lost', { exact: true })).toBeVisible();
   const broken = await rpc<FaultRow[]>('labs.fault.list', { lab_id: lab.id });
   expect(broken.map((row) => row.fault)).toEqual([
     { power_off: { node: nodeId('AS2') } },
@@ -249,7 +253,8 @@ test('a fault is seen and repaired', async ({ page }) => {
   await page.getByRole('button', { name: 'Break again' }).click();
   await expect(page.locator('[data-fault]')).toHaveCount(2);
   await drawer.getByRole('button', { name: 'Close' }).click();
-  await page.locator(`[data-cable-id="${link.id}"] line`).first().click();
+  // Its mark is in the middle of the cable, and a click there is one on the cable.
+  await page.locator(`[data-cable-id="${link.id}"] [data-fault]`).click();
   await page.getByRole('group', { name: 'Broken on purpose' }).getByRole('button', { name: /^Repair/ }).click();
   await expect(page.locator('[data-fault]')).toHaveCount(1);
   await rpc('labs.fault.clear', { lab_id: lab.id, all: true });

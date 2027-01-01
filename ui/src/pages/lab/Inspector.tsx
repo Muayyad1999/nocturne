@@ -16,7 +16,7 @@ import { Icon } from '@/design/Icon';
 import { StatusDot } from '@/design/StatusDot';
 import { formatRate } from '@/lib/format';
 import type { Selection } from './Canvas';
-import { faultsAt, type FaultTarget } from './faults';
+import { faultsAt, sentence, type FaultTarget } from './faults';
 import styles from './Inspector.module.css';
 import {
   interfaceState,
@@ -104,7 +104,7 @@ function Broken({ faults, onRepair, repairing }: Pick<InspectorProps, 'faults' |
       <ul>
         {faults.map((row) => (
           <li key={row.id}>
-            <span>{row.what}</span>
+            <span>{sentence(row.what)}</span>
             <Button
               size="sm"
               icon={Wrench}

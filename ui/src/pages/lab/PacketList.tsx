@@ -11,7 +11,7 @@ import { ArrowDown } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { PacketEvent } from '@/api/types/lab';
 import { Button } from '@/design/Button';
-import { KIND_WORD, packetTime, placeOf } from './packets';
+import { KIND_WORD, packetTime, placeOf, summaryBeside } from './packets';
 import styles from './Packets.module.css';
 
 /** One event, one line. Must match `.row` in the stylesheet. */
@@ -168,7 +168,7 @@ export function PacketList({ events, current, nameOf, onPick, empty }: PacketLis
                   <span className={styles.device}>{nameOf(event.at)}</span>
                   <span className={styles.protocol}>{event.protocol}</span>
                   <span className={styles.what} title={event.summary}>
-                    <b>{KIND_WORD[event.kind]}</b> {event.summary}
+                    <b>{KIND_WORD[event.kind]}</b> {summaryBeside(event)}
                   </span>
                 </div>
               );

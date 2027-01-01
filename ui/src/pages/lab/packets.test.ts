@@ -3,6 +3,7 @@ import type { PacketEvent, PacketEventKind } from '@/api/types/lab';
 import {
   cablesOf,
   carriesOn,
+  deathOf,
   eventBySeq,
   EVERYTHING,
   filterFrom,
@@ -14,6 +15,7 @@ import {
   recorded,
   shown,
   stepFrom,
+  summaryBeside,
   wayTo,
   withFilter,
   type Recording,
@@ -162,4 +164,21 @@ describe('what the list shows', () => {
 
 it('a packet has a time to the millisecond', () => {
   expect(packetTime(727_204_999)).toBe('0:12:07.204');
+});
+
+it('a packet died where the lab says it did, and not where a copy of it was ignored', () => {
+  const events = [
+    event(1, { trace: 7, kind: 'dropped', at: 2, decision: 'The access list denies it.' }),
+    event(2, { trace: 7, kind: 'dropped', at: 3, decision: 'The frame is not for this device.' }),
+    event(3, { trace: 8, kind: 'dropped', at: 4, decision: 'The access list denies it.' }),
+  ];
+  const end = { trace_id: 7, ok: false, summary: 'Ping from PC1 to PC2 failed at DS1: The access list denies it.' };
+  expect(deathOf(events, end)?.at).toBe(2);
+  expect(deathOf(events, { ...end, summary: 'Ping from PC1 to PC2 failed: no answer.' })).toBeUndefined();
+  expect(deathOf(events, { ...end, ok: true })).toBeUndefined();
+});
+
+it('a line does not name its protocol twice', () => {
+  expect(summaryBeside({ protocol: 'ICMP', summary: 'ICMP echo request' })).toBe('echo request');
+  expect(summaryBeside({ protocol: 'TCP', summary: 'SYN to port 80' })).toBe('SYN to port 80');
 });

@@ -8,6 +8,7 @@ import {
   edgePoint,
   clockNow,
   freeSpot,
+  likelySender,
   nodeAddress,
   nodeNamed,
   nodeIndex,
@@ -150,6 +151,14 @@ it('a device is found by its name in any case, and the one written exactly so fi
   expect(nodeNamed(nodes, ' staff-pc1 ')?.id).toBe(3);
   expect(nodeNamed(nodes, 'SRV1')?.id).toBe(2);
   expect(nodeNamed(nodes, '10.0.0.1')).toBeUndefined();
+});
+
+it('the one who sends, until somebody chooses, is a computer', () => {
+  const cloud = node(1, 'Internet', { kind: 'cloud' });
+  const pc = node(2, 'PC1', { kind: 'pc' });
+  expect(likelySender([cloud, pc])).toBe(pc);
+  expect(likelySender([cloud])).toBe(cloud);
+  expect(likelySender([])).toBeUndefined();
 });
 
 describe('freeSpot', () => {

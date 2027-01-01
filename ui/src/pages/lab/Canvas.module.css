@@ -172,6 +172,10 @@
 /* ----------------------------------------------------------------- faults */
 
 /* Something broken on purpose, on its cable or at the corner of its device. */
+.fault {
+  pointer-events: all;
+}
+
 .fault circle {
   fill: var(--warn);
   stroke: var(--bg-0);

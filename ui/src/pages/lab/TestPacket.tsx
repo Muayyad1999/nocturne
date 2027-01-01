@@ -13,7 +13,7 @@ import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { Destination } from './Destination';
-import { addressableNodes, nodeNamed } from './model';
+import { addressableNodes, likelySender, nodeNamed } from './model';
 import styles from './Packets.module.css';
 
 export interface TestPacketDraft {
@@ -43,7 +43,7 @@ export function TestPacket({ lab, draft, onDraft, onSent }: TestPacketProps) {
   const [refused, setRefused] = useState<{ field: string; message: string } | null>(null);
   const send = useRpcMutation<TraceStarted, LabsTraceParams>('labs.trace', { errorToast: false });
   const senders = addressableNodes(lab.snapshot.nodes);
-  const from = draft.from || senders[0]?.name || '';
+  const from = draft.from || likelySender(senders)?.name || '';
 
   const change = (next: Partial<TestPacketDraft>) => {
     setRefused(null);

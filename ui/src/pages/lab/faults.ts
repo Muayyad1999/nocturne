@@ -160,3 +160,8 @@ export function cablesByName(snapshot: LabSnapshot): { id: number; name: string 
     .map((link) => ({ id: link.id, name: cableName(nodes, link) }))
     .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
 }
+
+/** The lab writes a place and what is wrong as the middle of a sentence: `the cable AS1 … – DS1 …`. */
+export function sentence(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

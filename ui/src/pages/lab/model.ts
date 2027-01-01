@@ -297,6 +297,11 @@ export function addressableNodes(nodes: readonly NodeView[]): NodeView[] {
   return nodes.filter((node) => node.powered && nodeAddress(node) !== null);
 }
 
+/** Who sends when nobody has chosen: somebody's computer, before the cloud and the routers. */
+export function likelySender(senders: readonly NodeView[]): NodeView | undefined {
+  return senders.find((node) => node.kind === 'pc' || node.kind === 'laptop') ?? senders[0];
+}
+
 /** The device somebody meant by typing its name, in whatever case they wrote it. */
 export function nodeNamed(nodes: readonly NodeView[], typed: string): NodeView | undefined {
   const name = typed.trim();

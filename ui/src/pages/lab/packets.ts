@@ -278,6 +278,28 @@ export const KIND_WORD: Record<PacketEventKind, string> = {
   dropped: 'Dropped',
 };
 
+/** What an event is about, without the protocol that the line names already. */
+export function summaryBeside(event: Pick<PacketEvent, 'protocol' | 'summary'>): string {
+  const { protocol, summary } = event;
+  return summary.startsWith(`${protocol} `) ? summary.slice(protocol.length + 1) : summary;
+}
+
+/**
+ * Where the packet of a trace died: the event whose decision is the one the
+ * lab gives as the reason. Others of the trace may be dropped as well, a copy
+ * that a switch sent to everybody for one, and say nothing of the packet.
+ */
+export function deathOf(events: readonly PacketEvent[], end: TraceEnd): PacketEvent | undefined {
+  if (end.ok) return undefined;
+  return events.findLast(
+    (event) =>
+      event.trace === end.trace_id &&
+      event.kind === 'dropped' &&
+      event.decision !== '' &&
+      end.summary.includes(event.decision),
+  );
+}
+
 /** Simulated microseconds to the millisecond: `0:12:07.204`. */
 export function packetTime(microseconds: number): string {
   const total = Math.max(0, Math.floor(microseconds / 1000));

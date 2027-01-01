@@ -27,7 +27,7 @@ const SIZES = {
   phone: { width: 390, height: 844 },
 } as const;
 
-test.describe.configure({ mode: 'serial', timeout: 420_000 });
+test.describe.configure({ mode: 'serial', timeout: 180_000 });
 
 let backend: Backend;
 let uiDir: string;
@@ -79,10 +79,10 @@ for (const theme of ['dark', 'light'] as const) {
     await shoot(page, theme, 'recording');
     await send('SRV1');
     await send('SRV1');
-    await panel.getByRole('option').filter({ hasText: 'Came in' }).nth(3).click();
+    await page.getByRole('listbox', { name: 'Recorded packets' }).getByRole('option').filter({ hasText: 'Came in' }).nth(3).click();
     await shoot(page, theme, 'on-its-way');
     await send('203.0.113.77');
-    await panel.getByRole('button', { name: 'Last event' }).click();
+    await panel.getByRole('button', { name: 'Show where' }).click();
     await shoot(page, theme, 'dropped');
 
     const id = (name: string) => lab.snapshot.nodes.find((node) => node.name === name)?.id;
@@ -95,10 +95,10 @@ for (const theme of ['dark', 'light'] as const) {
     ];
     for (const fault of broken) await rpc('labs.fault.inject', { lab_id: lab.id, fault });
     await openApp(page, `${route}?panel=faults`, { theme, backend });
-    await expect(page.getByText('35 % of what crosses it is lost')).toBeVisible();
+    await expect(page.getByText('35 % of what crosses it is lost', { exact: true })).toBeVisible();
     await shoot(page, theme, 'faults');
     await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
-    await page.locator(`[data-cable-id="${link?.id}"] line`).first().click();
+    await page.locator(`[data-cable-id="${link?.id}"] [data-fault]`).click();
     await shoot(page, theme, 'broken-cable');
     await page.getByRole('button', { name: /^DS2,/ }).click({ button: 'right' });
     await shoot(page, theme, 'menu');

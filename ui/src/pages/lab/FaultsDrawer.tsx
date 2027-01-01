@@ -29,7 +29,7 @@ import { Icon } from '@/design/Icon';
 import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { toast } from '@/design/Toast';
-import { cablesByName, faultOf, FAULTS, faultsFor, type FaultKind, type FaultTarget } from './faults';
+import { cablesByName, faultOf, FAULTS, faultsFor, sentence, type FaultKind, type FaultTarget } from './faults';
 import { portsOf } from './model';
 import styles from './Drawers.module.css';
 
@@ -145,7 +145,7 @@ export function FaultsDrawer({ open, onClose, lab, faults, repair, target, onSta
                   <li key={row.id}>
                     <span className={styles.fault}>
                       <b>{sentence(row.at)}</b>
-                      <span>{row.what}</span>
+                      <span>{sentence(row.what)}</span>
                     </span>
                     <Button
                       size="sm"
@@ -168,11 +168,6 @@ export function FaultsDrawer({ open, onClose, lab, faults, repair, target, onSta
       )}
     </Drawer>
   );
-}
-
-/** The lab writes places as the middle of a sentence: `the cable AS1 … – DS1 …`. */
-function sentence(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function BreakForm({ lab, target }: { lab: LabView; target: FaultTarget | null }) {

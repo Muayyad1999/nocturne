@@ -29,6 +29,7 @@ import { nodeIndex } from './model';
 import { PacketDetail } from './PacketDetail';
 import { PacketList } from './PacketList';
 import {
+  deathOf,
   EVERYTHING,
   hopsOf,
   isFiltered,
@@ -315,6 +316,7 @@ function withChosen(options: { value: string; label: string }[], chosen: string 
 export function TraceVerdict({ lab, store, trace }: { lab: LabView; store: RecorderStore; trace: number }) {
   const end = useStore(store, (recorder) => recorder.recording.ends.get(trace));
   const events = useStore(store, (recorder) => recorder.recording.events);
+  const death = useMemo(() => (end ? deathOf(events, end) : undefined), [end, events]);
   const hops = useMemo(() => (end?.ok ? hopsOf(events, trace) : null), [end, events, trace]);
 
   return (
@@ -337,6 +339,11 @@ export function TraceVerdict({ lab, store, trace }: { lab: LabView; store: Recor
               ? 'The lab is paused. It goes on when the lab does.'
               : 'It is played as it goes.'}
         </p>
+        {death && (
+          <Button size="sm" onClick={() => store.setState({ current: death, playing: false })}>
+            Show where
+          </Button>
+        )}
       </div>
     </div>
   );

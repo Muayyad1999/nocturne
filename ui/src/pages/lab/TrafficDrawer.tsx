@@ -26,7 +26,7 @@ import { Select } from '@/design/Select';
 import { toast } from '@/design/Toast';
 import { formatRate } from '@/lib/format';
 import { Destination } from './Destination';
-import { addressableNodes, nodeAddress, nodeNamed } from './model';
+import { addressableNodes, likelySender, nodeAddress, nodeNamed } from './model';
 import { flowOf, markingName, MARKINGS, patternWords, UNITS, type FlowDraft, type Shape } from './traffic';
 import styles from './Drawers.module.css';
 
@@ -200,7 +200,7 @@ function AddFlow({ lab }: { lab: LabView }) {
     errorToast: false,
   });
   const senders = addressableNodes(lab.snapshot.nodes);
-  const src = draft.src || senders[0]?.name || '';
+  const src = draft.src || likelySender(senders)?.name || '';
   const change = (next: Partial<FlowDraft>) => {
     setRefused(null);
     setDraft({ ...draft, ...next });

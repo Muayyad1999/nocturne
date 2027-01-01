@@ -373,6 +373,12 @@ function Cable({
       data-selected={selected || undefined}
       data-up={link.up || undefined}
       onContextMenu={onContextMenu}
+      // The mark of a fault stands in the middle of it, where everybody clicks.
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.stopPropagation();
+        onSelect();
+      }}
     >
       <title>{title}</title>
       {/* A wide, invisible line: a 1px cable is impossible to hit. */}
@@ -382,11 +388,6 @@ function Cable({
         y1={geometry.a.y}
         x2={geometry.b.x}
         y2={geometry.b.y}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          event.stopPropagation();
-          onSelect();
-        }}
       />
       <line
         className={styles.wire}

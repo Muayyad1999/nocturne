@@ -32,7 +32,8 @@
   gap: 8px;
   height: 100%;
   padding: 10px 12px;
-  overflow: hidden;
+  /* A short window with a long reason in it. */
+  overflow: hidden auto;
   background: var(--bg-1);
   border-left: 1px solid var(--line);
 }
@@ -119,9 +120,7 @@
   display: flex;
   flex: none;
   gap: 8px;
-  max-height: 96px;
   padding: 8px 10px;
-  overflow-y: auto;
   color: var(--text-2);
   font-size: var(--fs-12);
   background: var(--bg-2);
@@ -130,6 +129,10 @@
 
 .verdict b {
   color: var(--text-1);
+}
+
+.verdict button {
+  margin-top: 6px;
 }
 
 .verdict p {
