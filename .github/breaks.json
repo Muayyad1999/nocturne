@@ -1,0 +1,9 @@
+[
+ {
+  "name": "browser: the connections the break killed are used again",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "          if (hasBeenOpen) proveConnections();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/heartbeat.spec.ts --project=e2e --trace off -g 'over a connection that lives'"
+ }
+]
