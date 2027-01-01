@@ -1,0 +1,114 @@
+[
+ {
+  "name": "a name in a corrected cell is not looked for",
+  "file": "crates/nocturne-places/src/door/shelf.rs",
+  "old": "|| said.cells.iter().any(|cell| has_it(&cell.text))",
+  "new": "|| said.cells.iter().any(|cell| cell.text.is_empty() && has_it(&cell.text))",
+  "test": "cargo test -p nocturne-places --test places -- read"
+ },
+ {
+  "name": "a name written small in the list is not found",
+  "file": "crates/nocturne-places/src/door/forget.rs",
+  "old": "let text = text.to_lowercase();\n        let mut texts = forgetting.texts.iter().map(|one| one.to_lowercase());",
+  "new": "let text = text.to_owned();\n        let mut texts = forgetting.texts.iter().map(|one| one.to_owned());",
+  "test": "cargo test -p nocturne-places --test places -- read"
+ },
+ {
+  "name": "anybody hears that a text was forgotten",
+  "file": "crates/nocturne-places/src/door/shelf.rs",
+  "old": "Some((of, _)) if *of == who.id => AppError::conflict(",
+  "new": "Some((of, _)) if !of.is_empty() || *of == who.id => AppError::conflict(",
+  "test": "cargo test -p nocturne-places --lib -- shelf"
+ },
+ {
+  "name": "a switch called SUM-1 is a total",
+  "file": "crates/nocturne-cabling/src/read/layout.rs",
+  "old": "        && !is_called_so\n",
+  "new": "        && (!is_called_so || first.len() > 1)\n",
+  "test": "cargo test -p nocturne-cabling --lib -- read:: rules::"
+ },
+ {
+  "name": "the port of a camera is how many it has",
+  "file": "crates/nocturne-cabling/src/read/columns.rs",
+  "old": "(!counts || behind_uplink || is_no_switch)",
+  "new": "(!counts || behind_uplink && is_no_switch && counts == has_secret)",
+  "test": "cargo test -p nocturne-cabling --lib -- read:: rules::"
+ },
+ {
+  "name": "a row held back as a whole is nothing new",
+  "file": "crates/nocturne-cabling/src/read/reader.rs",
+  "old": "} else if is_held_whole || work",
+  "new": "} else if is_held_whole && work.waits || work",
+  "test": "cargo test -p nocturne-cabling --lib -- read:: rules::"
+ },
+ {
+  "name": "the building behind the ports is dropped",
+  "file": "crates/nocturne-cabling/src/read/line.rs",
+  "old": "            parts.extend(place);\n",
+  "new": "            parts.extend(place.filter(|_| end == 0));\n",
+  "test": "cargo test -p nocturne-cabling --lib -- read:: rules::"
+ },
+ {
+  "name": "the title over a phone's list is a row",
+  "file": "crates/nocturne-cabling/src/read/whole.rs",
+  "old": "layout.are_titles(&grid, &near, behind.titles);",
+  "new": "layout.are_titles(&grid, &near, behind.titles.min(0));",
+  "test": "cargo test -p nocturne-cabling --lib -- read:: rules::"
+ },
+ {
+  "name": "admin admin123 goes into the notes",
+  "file": "crates/nocturne-cabling/src/rules/secret.rs",
+  "old": "is_pair(name) || is_doubled(name)",
+  "new": "is_pair(name) || is_doubled(name) && lower.is_empty()",
+  "test": "cargo test -p nocturne-cabling --lib -- read:: rules::"
+ },
+ {
+  "name": "a cell corrected into a password comes back in the answer",
+  "file": "crates/nocturne-places/src/read/mod.rs",
+  "old": "        !held.contains(&cell.column)\n            && nocturne",
+  "new": "        !held.contains(&cell.column)\n            || nocturne",
+  "test": "cargo test -p nocturne-places --test places -- read"
+ },
+ {
+  "name": "a list that is written is still to be written",
+  "file": "crates/nocturne-places/src/door/mod.rs",
+  "old": "door.shelf.written(&caller.who, &wanted.id, step);",
+  "new": "if step < 0 {\n                    door.shelf.written(&caller.who, &wanted.id, step);\n                }",
+  "test": "cargo test -p nocturne-places --test places -- read"
+ },
+ {
+  "name": "the hour does not begin anew",
+  "file": "crates/nocturne-places/src/door/shelf.rs",
+  "old": "kept.until = now_ms() + KEPT_MS;",
+  "new": "kept.until = kept.until.min(now_ms() + KEPT_MS);",
+  "test": "cargo test -p nocturne-places --test places -- read"
+ },
+ {
+  "name": "a login of a failed step stays",
+  "file": "crates/nocturne-places/src/door/mod.rs",
+  "old": "    logins::unmake(app, &made);\n    Texts",
+  "new": "    logins::unmake(app, &made[made.len()..]);\n    Texts",
+  "test": "cargo test -p nocturne-places --test places -- read"
+ },
+ {
+  "name": "a row is written without the one it hangs on",
+  "file": "crates/nocturne-places/src/door/shelf.rs",
+  "old": "row.rows.iter().find(|needed| leave.contains(needed))",
+  "new": "row.rows.iter().find(|needed| leave.contains(needed) && **needed == 0)",
+  "test": "cargo test -p nocturne-places --test places -- read"
+ },
+ {
+  "name": "UTF-16 without a mark is no text",
+  "file": "crates/nocturne-cabling/src/read/bytes.rs",
+  "old": "odd * 10 >= half * 4 && even * 10 < half",
+  "new": "odd * 10 >= half * 40 && even * 10 < half",
+  "test": "cargo test -p nocturne-cabling --lib -- read:: rules::"
+ },
+ {
+  "name": "who wrote it in a chat is part of the name",
+  "file": "crates/nocturne-cabling/src/read/grid.rs",
+  "old": "        && digits(stamp) >= 6\n",
+  "new": "        && digits(stamp) >= 60\n",
+  "test": "cargo test -p nocturne-cabling --lib -- read:: rules::"
+ }
+]
