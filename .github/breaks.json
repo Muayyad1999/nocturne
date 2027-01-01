@@ -1,0 +1,51 @@
+[
+ {
+  "name": "an undone line and its negation are sent twice",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "if !replaced && !taken_back() {",
+  "new": "if !replaced && !(taken_back() && false) {",
+  "test": "cargo test -p nocturne-drivers --lib -- hier"
+ },
+ {
+  "name": "vtp off does not print the VLANs",
+  "file": "crates/nocturne-netsim/src/device/config.rs",
+  "old": "matches!(self, VtpMode::Transparent | VtpMode::Off)",
+  "new": "matches!(self, VtpMode::Transparent)",
+  "test": "cargo test -p nocturne-netsim --test tier1_l2"
+ },
+ {
+  "name": "VLAN 1 is renamed",
+  "file": "crates/nocturne-netsim/src/device/ios/config_sub.rs",
+  "old": "if ids == [1]",
+  "new": "if ids == [0]",
+  "test": "cargo test -p nocturne-netsim --test tier1_l2"
+ },
+ {
+  "name": "what a colleague added is the last thing said",
+  "file": "crates/nocturne-changes/src/rollback.rs",
+  "old": "plan.warnings.insert(0, format!(",
+  "new": "plan.warnings.insert(plan.warnings.len(), format!(",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "of six new VLANs two are named",
+  "file": "crates/nocturne-changes/src/rollback.rs",
+  "old": "if lines.len() <= 4 {",
+  "new": "if lines.len() <= 400 {",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "a failed rollback explains no alarm",
+  "file": "crates/nocturne-detect/src/planned.rs",
+  "old": "matches!(target_state, Some(\"guard_fired\" | \"rollback_failed\"))",
+  "new": "matches!(target_state, Some(\"guard_fired\"))",
+  "test": "cargo test -p nocturne-detect --lib"
+ },
+ {
+  "name": "a fault on one device says nothing of it",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "                    db::interrupted(\n                        &app,\n                        &change_id,\n                        &mut target,\n                        \"An internal error ended the apply\",\n                    );\n",
+  "new": "                    let _ = (&app, &change_id, &mut target);\n",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ }
+]
