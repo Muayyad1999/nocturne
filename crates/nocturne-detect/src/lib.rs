@@ -65,8 +65,8 @@ pub struct DetectState {
     /// reported for them and when, so the same line arriving twice is one
     /// sighting.
     lines: Mutex<HashMap<String, (u64, i64)>>,
-    /// Automation run → until when entries about its secrets being shown belong
-    /// to a look that was judged by its first.
+    /// Automation run → when the last look at its secrets began that was judged
+    /// by its first entry.
     looks: Mutex<HashMap<String, i64>>,
     /// The switches as last announced, so `detections.changed` is published
     /// once per change however it was made.
@@ -75,14 +75,17 @@ pub struct DetectState {
 
 impl DetectState {
     fn in_a_look_already_judged(&self, run: &str, at: i64) -> bool {
-        self.looks.lock().get(run).is_some_and(|until| at < *until)
+        let looks = self.looks.lock();
+        looks
+            .get(run)
+            .is_some_and(|began| (0..checks::audit::ONE_LOOK_MS).contains(&(at - began)))
     }
 
-    fn judged_look(&self, run: &str, until: i64) {
+    fn judged_look(&self, run: &str, began: i64) {
         let mut looks = self.looks.lock();
         // Those that are over are of no more use.
-        looks.retain(|_, over| until - *over < 60_000);
-        looks.insert(run.to_string(), until);
+        looks.retain(|_, other| (began - *other).abs() < checks::audit::ONE_LOOK_MS);
+        looks.insert(run.to_string(), began);
     }
 
     /// Whether this finding has not been reported within `repeat_ms`; if so

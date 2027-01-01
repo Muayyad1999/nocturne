@@ -141,7 +141,7 @@ fn ids(entries: &[&LogEntry]) -> Vec<i64> {
 /// How long the entries about one automation run are one look at it. Opening a
 /// run writes one for each device whose secrets it shows, and the page asks
 /// for the run and for its comparison.
-const ONE_LOOK_MS: i64 = 60_000;
+pub const ONE_LOOK_MS: i64 = 60_000;
 
 /// The automation run an entry is about, if it is about one.
 fn run_of(view: &LogEntry) -> Option<&str> {
@@ -210,7 +210,7 @@ pub fn unredacted_views(
     if let Some(run) = run_of(entry)
         && let Some(look) = looks.iter().rfind(|look| run_of(look[0]) == Some(run))
     {
-        state.judged_look(run, look[0].ts + ONE_LOOK_MS);
+        state.judged_look(run, look[0].ts);
     }
     let fresh: Vec<Vec<&LogEntry>> = looks
         .into_iter()
