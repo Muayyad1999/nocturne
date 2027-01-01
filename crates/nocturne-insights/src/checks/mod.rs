@@ -23,9 +23,9 @@ pub mod security;
 
 use nocturne_drivers::model::Interface;
 
-use crate::links::{End, Link};
+use crate::links::{self, End, Link};
 use crate::report::CheckReport;
-use crate::world::{DeviceData, World};
+use crate::world::{DeviceData, World, canonical};
 
 /// Both ends of a link, with the collected interface of each.
 pub(crate) type Ends<'a> = (&'a DeviceData, &'a Interface, &'a DeviceData, &'a Interface);
@@ -114,11 +114,40 @@ pub(crate) fn nothing_on_link(
 /// device whose neighbours were read and that has no link is one with nothing
 /// to compare, and a finding about a link it had is over.
 pub(crate) fn no_link_for_the_rest(world: &World, report: &mut CheckReport) {
+    hold_unnamed_links(world, report);
     for data in world.targets() {
         if data.neighbors.is_some() {
             report.nothing(data.id(), NO_LINK);
         } else {
             report.skip(data.id(), NO_LINK);
+        }
+    }
+}
+
+/// A link is left out where nobody can say which device is at its other end:
+/// the far switch was entered a second time, and two entries answer to the
+/// name. The cable is where it was, and so is what was wrong with it. A
+/// finding whose port still has the same neighbour is held, whatever was
+/// decided about the other links of its device.
+fn hold_unnamed_links(world: &World, report: &mut CheckReport) {
+    for data in world.targets() {
+        for held in world.held(report.check, data.id()) {
+            let port = canonical(&held.subject);
+            let linked = world.links.iter().any(|link| {
+                link.ends_from(data.id())
+                    .is_some_and(|(near, _)| canonical(&near.interface) == port)
+            });
+            let same_neighbor = || {
+                data.neighbors_of(&held.subject).any(|neighbor| {
+                    held.related
+                        .iter()
+                        .filter_map(|id| world.device(id))
+                        .any(|far| links::names(neighbor, far))
+                })
+            };
+            if !linked && same_neighbor() {
+                report.undecided(data.id(), &held.subject);
+            }
         }
     }
 }

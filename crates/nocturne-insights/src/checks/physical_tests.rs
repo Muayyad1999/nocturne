@@ -1399,6 +1399,70 @@ fn a_port_that_stopped_answering_is_undecided() {
     );
 }
 
+/// The far switch is entered a second time. Both entries answer to its name,
+/// so nobody can say which of them the cable goes to, and the link is left
+/// out. The duplex at its ends is as wrong as it was.
+#[test]
+fn a_link_that_two_entries_answer_for_does_not_end_what_was_wrong_with_it() {
+    let (near, other) = ("GigabitEthernet0/1", "GigabitEthernet0/2");
+    let network = |neighbors: Vec<(&str, &str)>, twice: bool| {
+        let far = |id: &str| {
+            let mut facts = facts("C2960", "15.0", 1_000);
+            facts.hostname = "SW2".into();
+            device(id, if id == "b" { "SW2" } else { "SW2 again" })
+                .interfaces(vec![port(near, 1_000_000_000, "full")])
+                .facts(facts)
+        };
+        let rows = neighbors
+            .into_iter()
+            .map(|(local, name)| neighbor(local, name, near))
+            .collect();
+        let mut devices = vec![
+            device("a", "SW1")
+                .interfaces(vec![
+                    port(near, 1_000_000_000, "half"),
+                    port(other, 1_000_000_000, "full"),
+                ])
+                .neighbors(rows),
+            far("b"),
+            device("d", "SW4").interfaces(vec![port(near, 1_000_000_000, "full")]),
+        ];
+        if twice {
+            devices.push(far("c"));
+        }
+        let mut world = world(devices);
+        let id = hold(&mut world, "duplex_mismatch", "a", near);
+        for held in world.held.values_mut().flatten() {
+            held.related = vec!["b".into()];
+        }
+        (world, id)
+    };
+
+    let (world, id) = network(vec![(near, "SW2")], false);
+    let report = run("duplex_mismatch", &world);
+    assert_eq!(report.findings.len(), 1);
+    assert!(!report.undecided_ids().contains(&id));
+
+    // Also where the switch has another link that can be judged.
+    for neighbors in [
+        vec![(near, "SW2")],
+        vec![(near, "SW2.example.net"), (other, "SW4")],
+    ] {
+        let (world, id) = network(neighbors, true);
+        let report = run("duplex_mismatch", &world);
+        assert!(report.findings.is_empty(), "{:?}", report.findings);
+        assert!(report.undecided_ids().contains(&id));
+    }
+
+    // Something else is plugged in now, or nothing: that link is no more.
+    for neighbors in [vec![(near, "PRINTER")], vec![]] {
+        let (world, id) = network(neighbors, true);
+        let report = run("duplex_mismatch", &world);
+        assert!(!report.undecided_ids().contains(&id));
+        assert_eq!(report.nothings().filter(|(id, _)| *id == "a").count(), 1);
+    }
+}
+
 #[test]
 fn a_port_two_listings_in_a_row_do_not_have_is_gone_and_one_is_not_enough() {
     const GONE: &str = "TenGigabitEthernet1/1";

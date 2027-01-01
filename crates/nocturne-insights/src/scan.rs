@@ -642,7 +642,7 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
     let settings = settings::load(app)?;
     // Before anything of this scan is written: what is open now has had its
     // alert, and what this scan opens has not.
-    alerts::take_over(app, &settings)?;
+    alerts::take_over(app).await?;
     // What is new about a device can end a finding another one owns.
     let mut device_ids = device_ids;
     if !device_ids.is_empty() {
@@ -911,6 +911,11 @@ async fn watcher(app: App) {
     let mut events = app.subscribe();
     let shutdown = app.shutdown_token();
     let mut waiting = Waiting::default();
+    // At the start and not only at the first scan: what somebody dismisses,
+    // opens again or sets before that is compared with this list too.
+    if let Err(err) = alerts::take_over(&app).await {
+        tracing::warn!(error = %err.message, "the alerts of an earlier version could not be taken over yet");
+    }
 
     loop {
         let settings = settings::load(&app).ok();

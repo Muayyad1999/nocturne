@@ -752,6 +752,8 @@ pub(crate) struct Held {
     /// When the first of the readings was taken that lacked it, if the last
     /// one did.
     pub missing_at: Option<i64>,
+    /// The devices at the other end of it.
+    pub related: Vec<String>,
 }
 
 /// The findings that are not over, by check and device.
@@ -760,7 +762,7 @@ pub(crate) type Holds = HashMap<(String, String), Vec<Held>>;
 pub(crate) fn held(store: &Store) -> AppResult<Holds> {
     let rows: Vec<(String, String, Held)> = store.with(|conn| {
         conn.prepare_cached(
-            "SELECT check_id, device_id, id, subject, missing_at FROM insights
+            "SELECT check_id, device_id, id, subject, missing_at, related FROM insights
              LEFT JOIN insight_unjudged ON insight_id = id
              WHERE state != 'resolved'",
         )?
@@ -772,6 +774,12 @@ pub(crate) fn held(store: &Store) -> AppResult<Holds> {
                     id: row.get(2)?,
                     subject: row.get(3)?,
                     missing_at: row.get(4)?,
+                    related: row
+                        .get::<_, String>(5)?
+                        .split(',')
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string)
+                        .collect(),
                 },
             ))
         })?

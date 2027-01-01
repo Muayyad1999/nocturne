@@ -483,6 +483,63 @@ async fn an_update_raises_nothing_again_that_had_its_alert() {
     app.shutdown();
 }
 
+/// After an update, somebody decides about one finding before the first scan
+/// has run. That compares the alerts with the findings too, and it must not
+/// ring for all the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_decision_before_the_first_scan_after_an_update_raises_nothing_again() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let with = With {
+        alerts: true,
+        ..With::default()
+    };
+    let builder = || builder_at(AppConfig::at(dir.path()), with);
+    let dismissed = {
+        let lab = nocturne_app::testing::lab(builder(), &["SW1", "SW2", "SW3"]).await;
+        setting(
+            &lab.app,
+            json!({"auto_scan": false, "raise_alerts_from": "medium"}),
+        )
+        .await;
+        common::mismatch(&lab);
+        scan(&lab.app, json!({})).await;
+        assert!(
+            raises(&lab.app) >= 2,
+            "the duplex, and SW3 without a backup"
+        );
+        let store = lab.app.store();
+        store
+            .with(|conn| conn.execute("DELETE FROM insight_alerts", []))
+            .unwrap();
+        store
+            .with(|conn| {
+                conn.execute(
+                    "DELETE FROM kv WHERE key = 'insights.alerts_taken_over'",
+                    [],
+                )
+            })
+            .unwrap();
+        let id = finding(&lab.app, "no_recent_backup").await["id"].clone();
+        lab.app.shutdown();
+        id
+    };
+
+    // The alert about the duplex was resolved by hand, the other is open.
+    let app = builder().build();
+    let key = dismissed.as_str().unwrap();
+    app.state::<Board>()
+        .put("insight: no_recent_backup", None, key);
+    app.rpc("insights.dismiss", json!({"id": dismissed}))
+        .await
+        .unwrap();
+    assert_eq!(raises(&app), 0, "{:?}", open(&app));
+    assert!(open(&app).is_empty(), "what was dismissed is silent");
+    scan(&app, json!({})).await;
+    assert_eq!(finding(&app, "duplex_mismatch").await["state"], "open");
+    assert_eq!(raises(&app), 0);
+    app.shutdown();
+}
+
 #[tokio::test]
 async fn a_monitor_that_can_only_raise_is_enough_for_the_scans() {
     let mut builder = common::builder(With::default());

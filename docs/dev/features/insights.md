@@ -106,7 +106,10 @@ or a device that was not part of the scan — nothing.
   port in err-disabled, no VTY line, a device type that prints no configuration
   — has not reached a verdict, and its findings there end like any other that
   is not there, after two scans. In the coverage it counts as not evaluated,
-  with that reason.
+  with that reason. Two absences are not that, and hold the finding: what a
+  configuration lacks that does not close with `end` (one that was cut short has
+  lost its VTY lines first), and a link that is left out because two entries
+  answer to the name of the far device, while the port still has that neighbour.
 * **Still the same with less to show for it.** `down_uplink` and
   `err_disabled` are found by something that ages: the neighbour of an earlier
   collection, a line in the log. A port that is still enabled and still down
@@ -160,7 +163,7 @@ dedup key = insight id, rule `insight: <check>`), what is too much is cleared
 
 Versions before this kept no list and ended nothing. At the first start of this
 one, findings already open count as having had their alert, so an update rings
-for nothing. And once per start, the first scan reads the open alerts to the
+for nothing, whether a scan comes first or somebody's decision. And once per start, the first scan reads the open alerts to the
 end of their pages (`alerts.list`) and ends those under a name `insight: …`
 that no finding stands behind; alerts of an alert rule are never touched,
 whatever their name.

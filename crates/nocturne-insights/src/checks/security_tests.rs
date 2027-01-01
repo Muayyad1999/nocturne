@@ -300,3 +300,28 @@ fn no_configuration_check_calls_an_unreadable_platform_healthy() {
         assert_eq!(report.skips().count(), 1, "{check}");
     }
 }
+
+/// IOS prints its VTY lines last: they are what a listing that was cut short
+/// has lost, and telnet is as open as it was.
+#[test]
+fn a_configuration_that_was_cut_short_ends_no_finding_about_what_it_lacks() {
+    let checks = [
+        "telnet_enabled",
+        "http_server_enabled",
+        "weak_enable_password",
+        "no_vty_acl",
+    ];
+    for check in checks {
+        for (text, whole) in [("hostname SW1\nend\n", true), ("hostname SW1\n", false)] {
+            let world = world(vec![device("a", "SW1").config(text)]);
+            let report = run(check, &world);
+            assert!(report.findings.is_empty(), "{check}");
+            assert_eq!(
+                report.skips().count(),
+                1,
+                "{check}: not a verdict either way"
+            );
+            assert_eq!(report.nothings().count(), usize::from(whole), "{check}");
+        }
+    }
+}

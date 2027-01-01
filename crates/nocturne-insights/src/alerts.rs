@@ -76,11 +76,20 @@ pub(crate) enum After {
 /// What was open and severe enough then has had its alert, whether it is
 /// still firing or somebody resolved it by hand since; raising it again at
 /// the first scan after an upgrade would be the one thing nobody asked for.
-/// Called before the first scan, so that what that scan opens is not meant.
-pub(crate) fn take_over(app: &App, settings: &Settings) -> AppResult<()> {
+/// Called before the first scan, so that what that scan opens is not meant —
+/// and before the first comparison of any kind, which may be because somebody
+/// dismissed a finding or changed a setting before there was a scan.
+pub(crate) async fn take_over(app: &App) -> AppResult<()> {
+    let state = app.state::<Alerts>();
+    let _one_at_a_time = state.settling.lock().await;
+    take_over_now(app)
+}
+
+fn take_over_now(app: &App) -> AppResult<()> {
     if !app.methods().contains(&"alerts.raise") || app.store().kv_get(TAKEN_OVER)? == Some(true) {
         return Ok(());
     }
+    let settings = settings::load(app)?;
     for insight in db::open_from(app.store(), settings.raise_alerts_from)? {
         let told = Told {
             severity: insight.severity,
@@ -105,6 +114,7 @@ pub(crate) async fn settle(app: &App, after: After) {
 }
 
 async fn compare(app: &App, state: &Alerts, after: After) -> AppResult<()> {
+    take_over_now(app)?;
     let settings = settings::load(app)?;
     let devices: BTreeSet<String> = inventory::list(app, &Default::default())?
         .into_iter()
