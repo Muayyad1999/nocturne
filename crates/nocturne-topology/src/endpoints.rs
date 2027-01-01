@@ -4,6 +4,10 @@
 //! device on it and it carries no more MAC addresses than the setting allows.
 //! Everything here is `inferred`: a MAC table says where frames came from, not
 //! what is at the other end of the cable.
+//!
+//! Every function takes the devices of one network. A twin learns the MAC
+//! addresses of the original, and a port of the one says nothing about where
+//! a host of the other is plugged in.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,6 +16,7 @@ use nocturne_drivers::model::Interface;
 
 use crate::data::{Collected, bare_mac, pretty};
 use crate::model::{Confidence, End, Link, LinkKind, Node, NodeKind, Status};
+use crate::warning::Warning;
 
 /// What kind of port a MAC was seen on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -93,7 +98,8 @@ pub fn classify(
     (PortKind::Access, detail.to_string())
 }
 
-/// MAC address → every port it has been seen on, across every device in scope.
+/// MAC address → every port it has been seen on, across the network's devices
+/// in scope.
 pub fn sightings(
     collected: &Collected,
     scope: &BTreeSet<String>,
@@ -101,7 +107,16 @@ pub fn sightings(
     max_access_macs: usize,
 ) -> BTreeMap<String, Vec<Sighting>> {
     let mut found: BTreeMap<String, Vec<Sighting>> = BTreeMap::new();
-    for device_id in scope {
+    // In the order of the inventory, which is by name, and not of the scope,
+    // which is by id. Ids are random: which of two equally likely ports is
+    // named first, and called the best, must not depend on them.
+    let in_scope = |id: &&String| scope.contains(*id);
+    for device_id in collected
+        .devices
+        .iter()
+        .map(|row| &row.device.id)
+        .filter(in_scope)
+    {
         let Some(aged) = collected.mac_table.get(device_id) else {
             continue;
         };
@@ -148,34 +163,26 @@ pub fn sightings(
         }
     }
     for list in found.values_mut() {
-        list.sort_by(|a, b| {
-            (&a.device_id, ifname::sort_key(&a.interface))
-                .cmp(&(&b.device_id, ifname::sort_key(&b.interface)))
-        });
+        for of_one_device in list.chunk_by_mut(|a, b| a.device_id == b.device_id) {
+            of_one_device.sort_by_cached_key(|sighting| ifname::sort_key(&sighting.interface));
+        }
         list.dedup_by(|a, b| a.device_id == b.device_id && a.interface == b.interface);
     }
     found
 }
 
 /// The sighting that is most likely the port the host is actually plugged
-/// into: an access port, then the one that has learnt the fewest MACs.
+/// into: an access port, then the one that has learnt the fewest MACs, then the
+/// first in the list.
 pub fn best_sighting(sightings: &[Sighting]) -> Option<usize> {
     sightings
         .iter()
         .enumerate()
-        .min_by_key(|(index, sighting)| {
-            (
-                sighting.kind,
-                sighting.macs_on_port,
-                sighting.device_id.clone(),
-                ifname::sort_key(&sighting.interface),
-                *index,
-            )
-        })
+        .min_by_key(|(index, sighting)| (sighting.kind, sighting.macs_on_port, *index))
         .map(|(index, _)| index)
 }
 
-/// Every IP address the collected ARP tables have for a MAC address.
+/// Every IP address the network's ARP tables have for a MAC address.
 pub fn arp_index(collected: &Collected) -> BTreeMap<String, BTreeSet<String>> {
     let mut index: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for aged in collected.arp.values() {
@@ -196,7 +203,7 @@ pub fn arp_index(collected: &Collected) -> BTreeMap<String, BTreeSet<String>> {
 pub struct Endpoints {
     pub nodes: Vec<Node>,
     pub links: Vec<Link>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 /// Turn edge-port MAC sightings into host nodes.
@@ -210,7 +217,7 @@ pub fn build(
     let addresses = arp_index(collected);
     let mut nodes = Vec::new();
     let mut links = Vec::new();
-    let mut warnings: BTreeSet<String> = BTreeSet::new();
+    let mut warnings: BTreeSet<Warning> = BTreeSet::new();
 
     for (mac, list) in &seen {
         // A MAC that belongs to a managed device is that device, not a host.
@@ -225,34 +232,39 @@ pub fn build(
             continue;
         };
         if access.len() > 1 {
-            warnings.insert(format!(
-                "{} is learnt on {} access ports ({}); it is drawn on {} {}",
-                pretty(mac),
-                access.len(),
-                access
-                    .iter()
-                    .map(|sighting| format!(
-                        "{} {}",
-                        collected.name_of(&sighting.device_id),
-                        sighting.interface
-                    ))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                collected.name_of(&port.device_id),
-                port.interface
+            warnings.insert(Warning::about(
+                access.iter().map(|sighting| &sighting.device_id),
+                format!(
+                    "{} is learnt on {} access ports ({}); it is drawn on {} {}",
+                    pretty(mac),
+                    access.len(),
+                    access
+                        .iter()
+                        .map(|sighting| format!(
+                            "{} {}",
+                            collected.name_of(&sighting.device_id),
+                            sighting.interface
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    collected.name_of(&port.device_id),
+                    port.interface
+                ),
             ));
         }
         let ip = addresses
             .get(mac)
             .and_then(|ips| ips.iter().next().cloned());
         let vendor = nocturne_tools::mac::vendor(&pretty(mac));
-        let node_id = format!("h:{mac}");
+        let node_id = collected.own_id(&format!("h:{mac}"));
         nodes.push(Node {
             id: node_id.clone(),
             kind: NodeKind::Host,
             name: host_name(mac, ip.as_deref(), vendor.as_deref()),
             address: ip.clone(),
             model: vendor,
+            lab: collected.network.is_some(),
+            network: collected.network.clone(),
             status: Status::Unknown,
             unmanaged: true,
             collected_at: Some(port.seen_at),

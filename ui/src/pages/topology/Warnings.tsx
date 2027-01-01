@@ -18,6 +18,7 @@ import { Button } from '@/design/Button';
 import { Icon } from '@/design/Icon';
 import { plural } from '@/lib/format';
 import { formatRelative, formatTimestamp } from '@/lib/time';
+import { labsNamed, severalNetworks } from './network';
 import styles from './Warnings.module.css';
 
 export interface WarningsProps {
@@ -41,6 +42,13 @@ export function Warnings({ graph, staleAfterHours, now, onRefresh, refreshing }:
   // Against the server's clock, never the browser's: `oldest` is the server's
   // timestamp, and the two clocks need not agree.
   const old = oldest !== undefined && now != null && now - oldest > limit;
+  // A lab that has been off for a week makes nothing old that is in a building,
+  // and this sentence would have somebody collect from the wrong switches.
+  const stale = graph.nodes.filter((node) => node.stale);
+  const staleLabs =
+    severalNetworks(graph.nodes) && stale.length > 0 && stale.every((node) => node.network)
+      ? labsNamed(stale)
+      : null;
 
   if (warnings.length === 0 && !old) return null;
 
@@ -68,7 +76,7 @@ export function Warnings({ graph, staleAfterHours, now, onRefresh, refreshing }:
               <>
                 {' '}
                 — {plural(graph.stats.stale_devices, 'device')} past the {staleAfterHours ?? 24}-hour
-                limit
+                limit{staleLabs !== null && `, ${stale.length > 1 ? 'all ' : ''}in ${staleLabs}`}
               </>
             )}
             .

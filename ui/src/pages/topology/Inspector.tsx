@@ -19,7 +19,7 @@ import { Skeleton } from '@/design/Skeleton';
 import { TimeAgo } from '@/design/TimeAgo';
 import { EMPTY, formatDuration, formatRate, plural } from '@/lib/format';
 import { formatRelative, formatTimestamp } from '@/lib/time';
-import { evidence, nodeKindLabel } from './graph';
+import { canBeAdded, evidence, nodeKindLabel } from './graph';
 import styles from './Inspector.module.css';
 import {
   loadBand,
@@ -144,14 +144,11 @@ function NodePanel({
               ? 'This end of a link was named by a person, not discovered.'
               : node.id.startsWith('h:')
                 ? 'A host found in a MAC table on an access port. It is drawn where it was learnt.'
-                : 'A neighbour protocol reported this device, but Nocturne does not manage it, so nothing was read from it.'}
+                : node.network
+                  ? `A device of the lab ${node.network.name} reported this neighbour. It exists only in the lab, and a lab puts the devices it has into the inventory by itself.`
+                  : 'A neighbour protocol reported this device, but Nocturne does not manage it, so nothing was read from it.'}
           </p>
-          {/*
-            Only a neighbour another device reported. An endpoint learnt from a
-            MAC table is a printer or a laptop, and an end of a drawn link is a
-            name somebody typed: neither is something to try to log in to.
-          */}
-          {node.id.startsWith('u:') && (
+          {canBeAdded(node) && (
             <Button size="sm" icon={Plus} onClick={() => onAddToInventory(node)}>
               Add as a device…
             </Button>
