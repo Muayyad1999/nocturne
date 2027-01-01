@@ -1,0 +1,121 @@
+[
+ {
+  "name": "Nocturne's own sessions get the plain name (collection)",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "open_as(app, &device, &OpenOptions::default(), known.as_deref())",
+  "new": "open_as(app, &device, &OpenOptions::default(), known.as_deref().filter(|_| false))",
+  "test": "cargo test -p nocturne-app --lib connect::login_tests"
+ },
+ {
+  "name": "Nocturne's own sessions get the plain name (change)",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "open_as(app, &device, &OpenOptions::default(), known.as_deref())",
+  "new": "open_as(app, &device, &OpenOptions::default(), known.as_deref().filter(|_| false))",
+  "test": "cargo test -p nocturne-changes --test login_name"
+ },
+ {
+  "name": "a terminal gets the options too",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "open_as(app, device, options, None).await",
+  "new": "open_as(app, device, options, which_platform(app, device)?.as_deref()).await",
+  "test": "cargo test -p nocturne-terminal --test login_name"
+ },
+ {
+  "name": "a raw session gets the options too",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "open_as(app, device, options, None).await",
+  "new": "open_as(app, device, options, which_platform(app, device)?.as_deref()).await",
+  "test": "cargo test -p nocturne-app --lib connect::login_tests"
+ },
+ {
+  "name": "SFTP's endpoint carries the options",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "        username: credential.username,\n        jump_device_id: device.jump_device_id.clone(),",
+  "new": "        username: which_platform(app, device)?.map(|p| p.profile.cli.login.login_name(&credential.username).into_owned()).unwrap_or(credential.username),\n        jump_device_id: device.jump_device_id.clone(),",
+  "test": "cargo test -p nocturne-app --lib connect::login_tests"
+ },
+ {
+  "name": "a jump host gets the options of its type",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "            username: credential.username.clone(),\n            auth",
+  "new": "            username: which_platform(app, &hop)?.map(|p| p.profile.cli.login.login_name(&credential.username).into_owned()).unwrap_or_default(),\n            auth",
+  "test": "cargo test -p nocturne-app --lib connect::login_tests"
+ },
+ {
+  "name": "a refusal does not say which name was sent",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "if refused_here && let Some(platform) = driver {",
+  "new": "if !refused_here && let Some(platform) = driver {",
+  "test": "cargo test -p nocturne-app --lib connect::login_tests"
+ },
+ {
+  "name": "a jump host's refusal is explained with the target's name",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "let refused_here = refused_by_target(&err);",
+  "new": "let refused_here = matches!(err, TransportError::AuthFailed { .. });",
+  "test": "cargo test -p nocturne-app --lib connect::login_tests"
+ },
+ {
+  "name": "a refused login is tried again with the plain name",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "            connect_ssh(&params, verifier(app)).await.map_err(|err| {",
+  "new": "            let mut first = connect_ssh(&params, verifier(app)).await;\n            if matches!(first, Err(TransportError::AuthFailed { .. })) {\n                params.username = username.clone();\n                first = connect_ssh(&params, verifier(app)).await;\n            }\n            first.map_err(|err| {",
+  "test": "cargo test -p nocturne-app --lib connect::login_tests"
+ },
+ {
+  "name": "options are added to a name that has its own",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "username.contains(mark)",
+  "new": "username.is_empty()",
+  "test": "cargo test -p nocturne-app --lib connect::login_tests"
+ },
+ {
+  "name": "the driver types a second set of options on Telnet",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "username.contains(mark)",
+  "new": "username.is_empty()",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "the plain name leaves the error",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "the credential's user name `{username}` with",
+  "new": "the credential's user name with",
+  "test": "cargo test -p nocturne-app --lib connect::login_tests"
+ },
+ {
+  "name": "a redrawn prompt ends the command",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "if echo_unfinished(&lines, command, &prompt)",
+  "new": "if false && echo_unfinished(&lines, command, &prompt)",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "an echo over several rows stays in the output",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "        if drawn == wanted {",
+  "new": "        if index == 0 && drawn == wanted {",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "an echo cut off around the cursor stays in the output",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "if tail >= ECHO_TAIL {",
+  "new": "if tail > wanted.len() {",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "any line that holds the command counts as its echo",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "(index == 0 || after_prompt.is_some()) && line.contains(sent)",
+  "new": "lines[index..].iter().any(|line| line.contains(sent))",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "the credential's audit shows the options",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "    let info = connection.info().clone();\n\n",
+  "new": "    let info = connection.info().clone();\n    if let Some(platform) = &known {\n        app.audit(\"connect.cli\", Some(&device.id), format!(\"signed in as {}\", platform.profile.cli.login.login_name(&credential.username)), json!({}));\n    }\n\n",
+  "test": "cargo test -p nocturne-changes --test login_name"
+ }
+]
