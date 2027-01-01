@@ -1551,6 +1551,9 @@ test.describe('Terminal', () => {
     await expect(sheet).toBeHidden();
     // The first line ran once (the console does not know it); the second is at the prompt.
     await expect.poll(() => engine.device.executed).toEqual(['SW1> say CLIP-ONE']);
+    // And the keyboard is there as well, not on the button that listed the clips.
+    await page.keyboard.press('Enter');
+    await expect.poll(() => engine.device.executed).toEqual(['SW1> say CLIP-ONE', '[CLIP-ONE]']);
 
     // A clip can become a snippet, or evidence that says who supplied it.
     await page.getByRole('button', { name: 'Clips, 1' }).click();
@@ -1631,6 +1634,22 @@ test.describe('Terminal', () => {
     // A clip can still be typed and saved as a snippet; keeping it needs evidence.
     await page.getByRole('button', { name: 'Clips', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Clips' })).toBeVisible();
+
+    // Two lines are worth a question, and after the yes the keyboard is in the
+    // terminal, also when the drawer was opened with a key.
+    await page.keyboard.press('Escape');
+    await typeInTerminal(page, '\r');
+    await engine.rpc('terminal.snippets.save', { name: 'Two lines', text: 'say ROAD-ONE\nsay ROAD' });
+    await page.getByRole('button', { name: 'Snippets' }).focus();
+    await page.keyboard.press('Enter');
+    await drawer.getByRole('button', { name: /Two lines/ }).first().click();
+    const sheet = page.getByRole('dialog', { name: /into SW1-LAB/ });
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(sheet).toBeHidden();
+    await expect.poll(() => engine.device.said).toContain('say ROAD-ONE');
+    await page.keyboard.type(' TWO\r', { delay: 15 });
+    await expect.poll(() => engine.device.said).toContain('say ROAD TWO');
 
     // And none of the withheld methods was so much as tried.
     expect(calls.called.filter(withheld)).toEqual([]);
