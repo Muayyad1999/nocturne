@@ -1088,6 +1088,9 @@ struct Spelled {
     stays: usize,
     /// The place of the longest other one that this one begins with.
     begins_with: Option<usize>,
+    /// The place of a shorter one it begins with, further off: a device can
+    /// print `a`, `aa`, `aaa` and so on, and not every one is looked at.
+    skips_to: Option<usize>,
 }
 
 impl Secrets {
@@ -1165,16 +1168,20 @@ impl Secrets {
             {
                 open.pop();
             }
-            places.push(open.last().copied());
+            // Without its lowest bit, the number of them: from any place in the
+            // longest row, a few dozen steps lead to any other.
+            let far = open.len() & open.len().wrapping_sub(1);
+            places.push((open.last().copied(), open.get(far).copied()));
             open.push(at);
         }
         let spelled = spelled
             .into_iter()
             .zip(places)
-            .map(|((said, stays), begins_with)| Spelled {
+            .map(|((said, stays), (begins_with, skips_to))| Spelled {
                 said,
                 stays,
                 begins_with,
+                skips_to,
             })
             .collect();
         Secrets { spelled }
@@ -1200,20 +1207,34 @@ impl Secrets {
             // is that one, or what it begins with.
             let before = self.spelled.partition_point(|one| *one.said <= *rest);
             let mut next = before.checked_sub(1);
+            // How far that one and the message are alike, once for all it begins
+            // with.
+            let alike = next.map_or(0, |place| {
+                let said = self.spelled[place].said.bytes();
+                said.zip(rest.bytes()).take_while(|(a, b)| a == b).count()
+            });
             while let Some(one) = next.map(|place| &self.spelled[place]) {
-                if rest.starts_with(&one.said) {
-                    let range = at + one.stays..at + one.said.len();
-                    // Each further one is shorter: it only matters where it
-                    // leaves less of the key.
-                    if range.start < range.end.min(cut)
-                        && secret
-                            .last()
-                            .is_none_or(|last| range.start < last.start || last.end < range.end)
-                    {
-                        secret.push(range);
-                    }
+                if one.said.len() > alike {
+                    next = one
+                        .skips_to
+                        .filter(|far| self.spelled[*far].said.len() > alike)
+                        .or(one.begins_with);
+                    continue;
                 }
                 next = one.begins_with;
+                let range = at + one.stays..at + one.said.len();
+                if range.start < range.end.min(cut)
+                    && secret
+                        .last()
+                        .is_none_or(|last| range.start < last.start || last.end < range.end)
+                {
+                    secret.push(range);
+                }
+                // Each further one is shorter: it only matters where it leaves
+                // less of the key.
+                if one.stays == 0 {
+                    break;
+                }
             }
         }
         secret.sort_by_key(|at| at.start);
@@ -3274,6 +3295,62 @@ collect:
                 "é".repeat(MESSAGE_LIMIT - 13)
             )
         );
+    }
+
+    /// Against the plain way of doing it, one secret after another, which a
+    /// device that prints thousands of them would make too slow.
+    #[test]
+    fn what_a_message_shows_is_all_that_no_secret_covers() {
+        let platform = Registry::empty()
+            .add(
+                "id: a\nname: A\nconfig: {secrets: ['k=(?P<secret>\\S+)']}\n",
+                Origin::Builtin,
+            )
+            .unwrap();
+        // The same texts on every run, of few letters: secrets that begin with
+        // one another, overlap, and stand behind their key or without it.
+        let mut state = 0x2545_f491_u32;
+        let mut text = |longest: u32| {
+            let mut next = |below: u32| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state % below
+            };
+            let pieces = ["a", "a", "b", "k=", "\"", "\\", "é", " "];
+            (0..next(longest))
+                .map(|_| pieces[next(8) as usize])
+                .collect::<String>()
+        };
+        for round in 0..2_000 {
+            let row = (1..12).map(|length| "a".repeat(length)).skip(round % 12);
+            let output: String = (0..6)
+                .map(|_| text(9))
+                .chain(row)
+                .map(|secret| format!("k={secret}\n"))
+                .collect();
+            let secrets = Secrets::of(&platform, [output.as_str()]);
+            let message = text(40);
+            let mut covered = vec![false; message.len()];
+            for one in &secrets.spelled {
+                for (at, _) in message.char_indices() {
+                    if message[at..].starts_with(&one.said) {
+                        covered[at + one.stays..at + one.said.len()].fill(true);
+                    }
+                }
+            }
+            let plain: Vec<u8> = message
+                .bytes()
+                .zip(covered)
+                .filter_map(|(byte, covered)| (!covered).then_some(byte))
+                .collect();
+            let shown = secrets.hide(&message);
+            assert_eq!(
+                shown.replace(MASK, "").into_bytes(),
+                plain,
+                "{message:?} became {shown:?} beside {output:?}"
+            );
+        }
     }
 
     /// The built-in profile whose QoS read these tests are about.
