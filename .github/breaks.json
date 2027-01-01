@@ -1,0 +1,23 @@
+[
+ {
+  "name": "profile: RouterOS computes again",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "  computed: false\n",
+  "new": "  computed: true\n",
+  "test": "cargo test -p nocturne-drivers --lib a_device_type_that_refuses"
+ },
+ {
+  "name": "plan: a switch that was asked for is passed over",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "options.guard_minutes.is_some_and(|minutes| minutes > 0)",
+  "new": "options.guard_minutes.is_some_and(|minutes| minutes > 9999)",
+  "test": "cargo test -p nocturne-changes --test by_hand a_dead_man_switch"
+ },
+ {
+  "name": "apply: what the device was left with is not stored",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "run.result.after_version_id = store_after(app, &device_id, &now, run.change_id);",
+  "new": "let _ = (&device_id, &app);",
+  "test": "cargo test -p nocturne-changes --test by_hand a_line_refused"
+ }
+]
