@@ -59,8 +59,9 @@ under which output went missing and Paste and links did nothing.
   In the search field Enter opens the first match, or goes to its session, and
   Down goes into the list.
 * **The keyboard stays in the terminal.** The toolbar's buttons take no focus
-  from a press of the mouse, nor do those that are switched off, and after a paste it is in the session the text
-  went to, whoever had it before the sheet asked.
+  from a press of the mouse, nor do those that are switched off, and after a
+  paste it is in the session the text went to, whoever had it before the sheet
+  asked.
 * **xterm instances live outside React.** `sessions.ts` is a module singleton
   that owns one `Terminal` per session id in a detached `<div>`. Panes adopt
   the element (`appendChild`); navigating away parks it off screen, still
