@@ -145,3 +145,48 @@ pub async fn profile_problems(app: &App) -> Value {
     .await
     .unwrap_or(Value::Null)
 }
+
+/// A builder with a stand-in for the configuration backups, which live in
+/// another feature: `config.backup` is a job that reads each device's running
+/// configuration and keeps it, and names those it could not read.
+pub fn builder_with_backups() -> AppBuilder {
+    use nocturne_app::connect::{self, CliOptions};
+    use nocturne_app::jobs::{self, JobSpec};
+
+    #[derive(serde::Deserialize)]
+    struct Params {
+        device_ids: Vec<String>,
+    }
+
+    async fn back_up(app: &App, id: &str) -> nocturne_app::AppResult<()> {
+        let mut cli = connect::cli(app, id, CliOptions::default()).await?;
+        let read = cli.read("show running-config").await;
+        cli.close().await;
+        let read = read?;
+        // The two lines in front of it are no configuration.
+        let text: Vec<&str> = read.output.lines().collect();
+        let begin = text.iter().position(|line| line.starts_with('!'));
+        let text = text[begin.unwrap_or(0)..].join("\n");
+        app.store()
+            .config_insert(id, "running", &text, "manual", "")?;
+        Ok(())
+    }
+
+    let mut builder = builder();
+    builder
+        .router
+        .add("config.backup", |app: App, params: Params| async move {
+            let spec = JobSpec::new("config.backup", "Back up").devices(&params.device_ids);
+            let job = jobs::start(&app, spec, move |ctx| async move {
+                let mut failed = Vec::new();
+                for id in &params.device_ids {
+                    if let Err(err) = back_up(ctx.app(), id).await {
+                        failed.push(json!({"device_id": id, "error": err.message}));
+                    }
+                }
+                Ok(json!({"failed": failed, "skipped": []}))
+            });
+            Ok(jobs::started(&job))
+        });
+    builder
+}
