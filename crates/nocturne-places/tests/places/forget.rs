@@ -314,3 +314,165 @@ async fn a_merge_that_was_taken_back_gives_no_name_away() {
     let all = whole_history(&world).await + &kept_on_disk(&world);
     assert!(!all.contains("Building B"), "{all}");
 }
+
+/// The line of a step stays when what it changed is not kept any more, and
+/// calls a cable without a number by what it connects.
+#[tokio::test]
+async fn a_name_goes_from_the_line_of_an_old_step_that_was_about_something_else() {
+    let world = World::new();
+    world.campus().await;
+    world
+        .write(json!([
+            {"op": "gear.save", "name": "Ann Miller's PC", "ports": "2", "place": "Closet 2A"},
+            {"op": "gear.save", "name": "SW-1", "kind": "switch", "ports": "8", "place": "Closet 2A"},
+        ]))
+        .await;
+    let tidied = world
+        .ask(
+            "places.apply",
+            json!({"title": "Tidied up", "ops": [
+                {"op": "cable.connect", "a": "SW-1 7", "b": "Ann Miller's PC 1"},
+                {"op": "remark.add", "of": "Ann Miller's PC 2", "text": "Who uses this?"},
+            ]}),
+        )
+        .await;
+    let other = world
+        .write(json!([{"op": "place.save", "ref": "Building C", "number": "3"}]))
+        .await;
+    let lines = || -> Vec<(i64, String, String)> {
+        world
+            .app
+            .store()
+            .with(|conn| {
+                conn.execute("UPDATE places_step SET body = NULL", [])?;
+                conn.prepare("SELECT id, title, head FROM places_step ORDER BY id")?
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                    .collect()
+            })
+            .unwrap()
+    };
+    let line = |lines: &[(i64, String, String)], step: &Value| {
+        let found = lines.iter().find(|line| Some(line.0) == step.as_i64());
+        found.expect("the line").clone()
+    };
+    let before = lines();
+    let was = line(&before, &tidied["step"]);
+    assert!(was.2.matches("Ann Miller's PC").count() >= 2, "{was:?}");
+
+    world
+        .ask(
+            "places.forget",
+            json!({"ref": "Ann Miller's PC", "what": "name"}),
+        )
+        .await;
+    let after = lines();
+    assert!(!format!("{after:?}").contains("Ann Miller"), "{after:?}");
+    let is = line(&after, &tidied["step"]);
+    assert!(is.2.contains("SW-1 7") && is.1 == "Tidied up", "{is:?}");
+    assert_eq!(
+        line(&after, &other["step"]),
+        line(&before, &other["step"]),
+        "what does not have it stays as it was"
+    );
+}
+
+/// What was written over before is as gone as what stands there now.
+#[tokio::test]
+async fn a_forgotten_text_is_not_in_the_files_either() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = World::at(dir.path()).await;
+    world.campus().await;
+    // One that fits beside others in a page, one that has pages of its own,
+    // and one that stands there at the end.
+    let long = "QUARTZ-LONG ".repeat(3_000);
+    for notes in ["QUARTZ-FIRST", long.as_str(), "QUARTZ-LAST"] {
+        world
+            .write(json!([{"op": "place.save", "ref": "Closet 2A", "notes": notes}]))
+            .await;
+        for n in 0..40 {
+            let name = format!("Room {} {n}", notes.len());
+            world
+                .write(json!([{"op": "place.save", "name": name, "parent": "Building C"}]))
+                .await;
+        }
+    }
+    let in_files = |text: &str| {
+        ["nocturne.db", "nocturne.db-wal"].into_iter().any(|file| {
+            let bytes = std::fs::read(dir.path().join(file)).unwrap_or_default();
+            bytes
+                .windows(text.len())
+                .any(|part| part == text.as_bytes())
+        })
+    };
+    assert!(in_files("QUARTZ-LAST"));
+    world
+        .ask(
+            "places.forget",
+            json!({"ref": "Closet 2A", "what": "notes"}),
+        )
+        .await;
+    assert!(!in_files("QUARTZ"));
+    assert!(in_files("Closet 2A"), "these are the files");
+    world.app.shutdown();
+}
+
+/// "On" stands in "removed on 1 Jan 2027" as well.
+#[tokio::test]
+async fn a_short_name_is_not_looked_for_in_what_stands_there_instead() {
+    let world = World::new();
+    world.campus().await;
+    let pc = world
+        .one(json!({"op": "gear.save", "name": "PC of May", "place": "Closet 2A"}))
+        .await;
+    let other = world
+        .one(json!({"op": "gear.save", "name": "Tom", "place": "Closet 2A"}))
+        .await;
+    world
+        .write(json!([{"op": "gear.save", "ref": other, "name": "PC of May and Tom"}]))
+        .await;
+    for name in ["on", "PC on the shelf", "removed"] {
+        world
+            .write(json!([{"op": "gear.save", "ref": pc, "name": name}]))
+            .await;
+    }
+    let forget = json!({"ref": other, "what": "name"});
+    let instead = text(&world.ask("places.forget", forget).await["instead"]);
+    let forget = json!({"ref": pc, "what": "name"});
+    world.ask("places.forget", forget).await;
+    let titles = world.titles(json!({})).await;
+    for title in &titles {
+        let rest = title.replace(&instead, "");
+        assert!(
+            !["removed", "on", "2027", "PC", "shelf"]
+                .iter()
+                .any(|word| rest.split_whitespace().any(|one| one == *word)),
+            "{title}"
+        );
+    }
+    assert!(
+        titles.iter().any(|title| title.contains(&instead)),
+        "{titles:?}"
+    );
+}
+
+/// A place may be called by a word that an answer needs itself.
+#[tokio::test]
+async fn a_step_sent_twice_answers_the_same_when_a_name_in_it_was_forgotten() {
+    let world = World::new();
+    let sent = json!({"once": "one-1", "ops": [
+        {"op": "place.save", "name": "new", "kind": "building"},
+        {"op": "place.save", "name": "place", "kind": "building"},
+    ]});
+    let first = world.ask("places.apply", sent.clone()).await;
+    for i in 0..2 {
+        let of = &first["ops"][i]["ref"];
+        world
+            .ask("places.forget", json!({"ref": of, "what": "name"}))
+            .await;
+    }
+    let again = world.ask("places.apply", sent).await;
+    assert_eq!(again["again"], true);
+    assert_eq!(again["step"], first["step"]);
+    assert_eq!(again["ops"], first["ops"]);
+    assert_eq!(again["counts"], first["counts"]);
+}

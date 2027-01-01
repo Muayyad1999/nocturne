@@ -77,6 +77,8 @@ knows is refused by its number, not read without it.
   more on the rows themselves, and the database has an index for what must not
   happen twice: a cable in a socket, a name under a place, a thing for a device,
   a number of a cable.
+* **What stands on a thing goes along with it**, into another closet as into a
+  store, and a remark about a port goes with the thing the port is of.
 * **Nothing is asked twice.** An edit passes at once and can be taken back;
   removing says what hangs on it.
 
@@ -91,11 +93,13 @@ the event `places.changed {step, refs, device_ids, place_ids, more}`, at most
 changed since, or what something hangs on by now, stays and is named, with the
 rest offered (`only: rest`). What it cannot bring back at all it says before:
 a code that was replaced, a text that was forgotten, and the code it takes away
-again with the step that set it. The line of a step stays for ever, what its rows
-said for `keep_steps_days`.
+again with the step that set it. An `only` that names nothing of the step is
+`not_found`. The line of a step stays for ever, what its rows said for
+`keep_steps_days`.
 
 `places.history` is asked by thing, by place (with everything in it), by person,
-by kind and by time; with `step` it says what each row was before and after.
+by kind and by time; with `step` it says what each row was before and after, of
+2,000 rows at most, and in `cut` how many more there are.
 
 `places.forget` takes a name, a note, who sits somewhere or an own field out of
 the record **and out of every step of the history**, for good; "removed on 25
@@ -107,8 +111,13 @@ place go the names of those that were merged into it. What somebody typed
 themselves, in a note or at the end of a cable of another record, is theirs and
 stays. A pasted list that waits to be written and has the text in it is let go,
 whoever pasted it: `lists` says how many, and whoever asks for theirs is told to
-paste it again without the text. The database does not scrub the pages it frees, so a file that is copied
-away at once can still hold the bytes.
+paste it again without the text.
+
+In the database file it is gone as well: whatever a step replaces is overwritten
+there (`Store::scrubbed`), and after a `places.forget` the write-ahead log is
+emptied. While another program reads the database that waits for the next
+checkpoint. Copies are not touched: a backup, and the copy that is made before
+an upgrade, have it until they are deleted.
 
 ### Forty switches
 
@@ -180,8 +189,11 @@ seconds. A place also answers with those of the places above it, and says whose
 they are. Two that have the same name are asked about when their places are
 merged. What is replaced or taken away is gone for good; whatever is removed
 takes its own along, a device that is deleted from the inventory too. What is
-sent wrongly is refused without being repeated, for a refusal is logged. Logins
-Nocturne itself uses are not among them.
+sent wrongly is refused without being repeated, for a refusal is logged. While
+the vault is locked, showing, writing and moving one (a merge, and taking one
+back) is refused before anything is written, with `details.reason:
+"vault_locked"` like everywhere; the names are still there, and one can be taken
+away. Logins Nocturne itself uses are not among them.
 
 ## Methods
 
@@ -193,7 +205,7 @@ Nocturne itself uses are not among them.
 | `places.readings` | `{drop?}` → `{rows, total}`: the caller's own lists that wait | document | own |
 | `places.undo` | `{step, only?, dry_run?, hash?, once?}` → as `apply`, and `title, kept, rest, for_good` | document | thing |
 | `places.set` | `{things, to, create?, fill_site?, dry_run?, hash?, once?}` → as `apply`, and `made, sites_filled, behind?` | document | thing |
-| `places.history` | `{ref?, step?, by?, since?, kinds?, limit?, cursor?}` → `{rows, next?, changes?}` | see | narrow |
+| `places.history` | `{ref?, step?, by?, since?, kinds?, limit?, cursor?}` → `{rows, next?, changes?, cut?}` | see | narrow |
 | `places.forget` | `{ref, what: 'name' \| 'notes' \| 'sits' \| 'field:…'}` → `{instead, steps, kept_in?, lists?}` | arrange | thing |
 | `places.list` | `{}` → `{places, without_place, nowhere, rev, unreadable?}`, the whole tree in its order | see | narrow |
 | `places.get` | `{ref}` → a place, or anything else that has a name: record, path, children, what holds here, coverage, state | see | thing |
@@ -236,6 +248,8 @@ version does not know. A row that cannot be read is left out of every answer,
 named in `places.list`, and never overwritten. It has its name, its device and
 its sockets all the same: who wants one of them is told so (`unreadable`), in the
 preview already. What stands in a place that cannot be read can be changed.
+Where the tables as a whole could not be read at the start, every method says so
+and tries again; none answers that there is nothing.
 
 ## Limits and times
 

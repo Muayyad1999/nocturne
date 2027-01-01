@@ -93,6 +93,9 @@ async fn labs_that_are_gone(app: &App) -> AppResult<()> {
         Ok(labs) => labs,
         // Without the feature nobody can say that a lab is gone.
         Err(err) if err.code == "unknown_method" => return Ok(()),
+        // One lab that cannot be read fails the whole list, and that is what
+        // is needed here: with that lab left out of it, it would be taken for
+        // deleted, and everything written about it would go for good.
         Err(err) => return Err(err),
     };
     let Some(labs) = labs.as_array() else {
@@ -201,8 +204,8 @@ async fn secrets_of_the_gone(app: &App) -> AppResult<()> {
 fn let_go(app: &App) -> AppResult<()> {
     let days = settings::get(app)?.keep_steps_days;
     let before = now_ms() - i64::from(days) * 86_400_000;
-    app.store().with(|conn| {
-        conn.execute(
+    app.store().scrubbed(|tx| {
+        tx.execute(
             "UPDATE places_step SET body = NULL WHERE stored_at < ?1 AND body IS NOT NULL",
             params![before],
         )

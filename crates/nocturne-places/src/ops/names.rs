@@ -75,7 +75,15 @@ impl Doing<'_> {
                 self.said.extend(others);
                 Ok(found.of)
             }
-            Err(miss) => Err(missed(&view, miss, kinds, wanted)),
+            Err(miss) => {
+                if kinds.contains(&RefKind::Port)
+                    && matches!(miss, Miss::Nothing { .. })
+                    && let Some(port) = one_port(&view, &text, wanted)
+                {
+                    return port;
+                }
+                Err(missed(&view, miss, kinds, wanted))
+            }
         }
     }
 
@@ -209,23 +217,35 @@ pub(crate) fn any_of(view: &View<'_>, text: &str) -> Result<Ref, Box<Problem>> {
         Ok(found) => return Ok(found.of),
         Err(miss) => miss,
     };
-    if matches!(miss, Miss::Nothing { .. }) {
-        let things = Wanted::of(&[RefKind::Gear]);
-        match ident::find_ports(view, text, things) {
-            Ok(all) => {
-                let mut ports = all.iter().flat_map(PortsOf::refs);
-                if let (Some(port), None) = (ports.next(), ports.next()) {
-                    return Ok(port);
-                }
-            }
-            // The thing is there, and what is wrong is its port.
-            Err(miss @ (Miss::NoPort { .. } | Miss::SeveralPorts { .. })) => {
-                return Err(missed(view, miss, things.kinds, things));
-            }
-            Err(_) => {}
-        }
+    if matches!(miss, Miss::Nothing { .. })
+        && let Some(port) = one_port(view, text, wanted)
+    {
+        return port;
     }
     Err(missed(view, miss, KINDS, wanted))
+}
+
+/// What is no name of a record may be "SW-1 7": a port has a record only when
+/// something is written on it, and is there without.
+fn one_port(view: &View<'_>, text: &str, wanted: Wanted<'_>) -> Option<Result<Ref, Box<Problem>>> {
+    let things = Wanted {
+        kinds: &[RefKind::Gear],
+        ..wanted
+    };
+    match ident::find_ports(view, text, things) {
+        Ok(all) => {
+            let mut ports = all.iter().flat_map(PortsOf::refs);
+            match (ports.next(), ports.next()) {
+                (Some(port), None) => Some(Ok(port)),
+                _ => None,
+            }
+        }
+        // The thing is there, and what is wrong is its port.
+        Err(miss @ (Miss::NoPort { .. } | Miss::SeveralPorts { .. })) => {
+            Some(Err(missed(view, miss, things.kinds, things)))
+        }
+        Err(_) => None,
+    }
 }
 
 /// One record of these kinds, for whoever is no operation.

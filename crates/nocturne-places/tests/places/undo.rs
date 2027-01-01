@@ -247,3 +247,38 @@ async fn there_is_no_step_nobody_made() {
     let err = world.refused("places.undo", json!({"step": 7})).await;
     assert_eq!(err.code, "not_found");
 }
+
+#[tokio::test]
+async fn a_part_that_is_not_in_the_step_is_not_taken_back() {
+    let world = World::new();
+    world.campus().await;
+    let number = world
+        .write(json!([{"op": "place.save", "ref": "Building B", "number": "7"}]))
+        .await;
+    let other = world.get("Building C").await["ref"].clone();
+    for only in [json!([other]), json!([])] {
+        let err = world
+            .refused(
+                "places.undo",
+                json!({"step": number["step"], "only": only, "dry_run": true}),
+            )
+            .await;
+        assert_eq!(err.code, "not_found", "{err}");
+        assert!(
+            err.message.contains(&format!("in step {}", number["step"])),
+            "{err}"
+        );
+    }
+    let own = world.get("Building B").await["ref"].clone();
+    world
+        .ask(
+            "places.undo",
+            json!({"step": number["step"], "only": [other, own]}),
+        )
+        .await;
+    assert!(
+        world.get("Building B").await["record"]
+            .get("number")
+            .is_none()
+    );
+}

@@ -646,3 +646,68 @@ async fn a_code_changed_while_the_clock_stands_still_is_changed() {
     assert_eq!(shown["text"], "2223");
     world.app.shutdown();
 }
+
+/// Nothing of it was tried, and the answer is the one that lets a screen ask
+/// for the master password and go on.
+#[tokio::test]
+async fn behind_a_locked_vault_no_code_is_lost_and_nothing_is_half_written() {
+    let world = World::new();
+    world.campus().await;
+    world
+        .write(json!([{"op": "place.save", "name": "Closet 2B", "kind": "closet", "parent": "Building B"}]))
+        .await;
+    set(&world, "Closet 2A", "Door code", "FIRST-1").await;
+    set(&world, "Closet 2B", "Alarm", "ALARM-2").await;
+    world
+        .ask("vault.set_password", json!({"new": "a master password"}))
+        .await;
+    world.ask("vault.lock", json!({})).await;
+
+    let merge = json!({"ops": [{"op": "place.merge", "keep": "Closet 2A", "drop": "Closet 2B"}]});
+    let steps = world.history(json!({})).await;
+    for (method, params) in [
+        (
+            "places.secret.set",
+            json!({"ref": "Closet 2A", "text": "OTHER-3"}),
+        ),
+        ("places.secret.show", json!({"ref": "Closet 2A"})),
+        ("places.apply", merge.clone()),
+    ] {
+        let err = world.refused(method, params).await;
+        assert!(err.is_vault_locked(), "{method}: {err:?}");
+    }
+    assert_eq!(world.history(json!({})).await, steps, "nothing was written");
+    assert_eq!(world.get("Closet 2B").await["name"], "Closet 2B");
+    // That there is one is no secret, and one can be taken away unread.
+    let all = world
+        .ask("places.secret.names", json!({"ref": "Closet 2A"}))
+        .await;
+    assert_eq!(names(&all["rows"]), ["Door code"]);
+
+    let unlock = json!({"password": "a master password"});
+    world.ask("vault.unlock", unlock.clone()).await;
+    let show = async |of: &str, name: &str| {
+        let shown = world
+            .ask("places.secret.show", json!({"ref": of, "name": name}))
+            .await;
+        text(&shown["text"])
+    };
+    assert_eq!(show("Closet 2A", "Door code").await, "FIRST-1");
+    let merged = world.ask("places.apply", merge).await;
+    assert_eq!(show("Closet 2A", "Alarm").await, "ALARM-2");
+
+    // Taking it back moves the text again, and waits for the vault too.
+    world.ask("vault.lock", json!({})).await;
+    let undo = json!({"step": merged["step"]});
+    let err = world.refused("places.undo", undo.clone()).await;
+    assert!(err.is_vault_locked(), "{err:?}");
+    world
+        .ask(
+            "places.secret.set",
+            json!({"ref": "Closet 2A", "text": null}),
+        )
+        .await;
+    assert_eq!(kept_texts(&world).len(), 1);
+    world.ask("vault.unlock", unlock).await;
+    assert_eq!(show("Closet 2A", "Alarm").await, "ALARM-2");
+}

@@ -80,7 +80,9 @@ pub fn write(store: &Store, sheet: &Sheet<'_>) -> AppResult<Result<(), Refused>>
         })
         .collect();
     let mut refused = None;
-    let done = store.transaction(|tx| {
+    // What a step replaces may be a name that somebody wants forgotten one day,
+    // and then it must not be found in the free room of the file.
+    let done = store.scrubbed(|tx| {
         refused = moved(tx, sheet, &records)?;
         if refused.is_none() {
             write_records(tx, sheet.step, &records)?;

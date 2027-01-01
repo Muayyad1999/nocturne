@@ -374,7 +374,9 @@ impl Doing<'_> {
                     match instead {
                         Some(instead) if remark.of == *gone => remark.of.clone_from(instead),
                         // A remark about nothing says nothing.
-                        None if remark.of == *gone => {
+                        None if remark.of == *gone
+                            || remark.of.gear_of_port().as_ref() == Some(gone) =>
+                        {
                             self.draft.remove(&who);
                             continue;
                         }

@@ -232,3 +232,99 @@ async fn a_decision_and_a_remark_are_records_like_any_other() {
         .await;
     assert_eq!(again["counts"]["new"], 1);
 }
+
+/// A port that nothing is written on has no row, and a remark about it is
+/// about its thing.
+#[tokio::test]
+async fn a_remark_about_a_port_goes_with_its_thing() {
+    let world = World::new();
+    world.campus().await;
+    let made = world
+        .write(json!([{"op": "gear.save", "name": "SW-1", "ports": "8", "place": "Closet 2A"}]))
+        .await;
+    world
+        .write(
+            json!([{"op": "remark.add", "of": "SW-1 7", "text": "Nobody knows where it leads."}]),
+        )
+        .await;
+    let err = world
+        .refused("places.undo", json!({"step": made["step"]}))
+        .await;
+    assert!(
+        err.message
+            .contains("a remark about SW-1 7 is on it since then"),
+        "{err}"
+    );
+
+    let gone = world
+        .write(json!([{"op": "gear.remove", "ref": "SW-1"}]))
+        .await;
+    let remarks = || -> i64 {
+        let store = world.app.store();
+        store
+            .with(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM places_record WHERE kind = 'remark'",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap()
+    };
+    assert_eq!(remarks(), 0);
+    // And it comes back with it.
+    world
+        .ask("places.undo", json!({"step": gone["step"]}))
+        .await;
+    assert_eq!(remarks(), 1);
+}
+
+#[tokio::test]
+async fn what_stands_on_a_thing_goes_along_with_it() {
+    let world = World::new();
+    world.campus().await;
+    world
+        .write(json!([
+            {"op": "place.save", "name": "Store", "kind": "store"},
+            {"op": "gear.save", "name": "Shelf", "place": "Closet 2A"},
+        ]))
+        .await;
+    world
+        .write(json!([{"op": "gear.save", "name": "Converter", "at": {"on": "Shelf", "order": 1}}]))
+        .await;
+    world
+        .write(json!([{"op": "gear.save", "name": "Plug", "at": {"on": "Converter", "order": 1}}]))
+        .await;
+    assert_eq!(world.path("Plug").await, "Building B / Closet 2A");
+
+    let moved = world
+        .write(json!([{"op": "gear.put", "ref": "Shelf", "place": "Building C"}]))
+        .await;
+    for thing in ["Shelf", "Converter", "Plug"] {
+        assert_eq!(world.path(thing).await, "Building C", "{thing}");
+    }
+    // It is still on it, and something can still be written about it.
+    world
+        .write(json!([{"op": "gear.save", "ref": "Plug", "notes": "black"}]))
+        .await;
+    assert_eq!(world.get("Plug").await["record"]["at"]["order"], 1);
+    world
+        .write(json!([{"op": "gear.put", "ref": "Shelf", "place": "Store"}]))
+        .await;
+    assert_eq!(world.get("Plug").await["record"]["state"], "spare");
+
+    // The place goes, and all three are without one.
+    world
+        .write(json!([{"op": "place.remove", "ref": "Store", "contents": "lift"}]))
+        .await;
+    for thing in ["Shelf", "Converter", "Plug"] {
+        let page = world.get(thing).await;
+        assert!(page["record"].get("place").is_none(), "{page}");
+        assert!(page["record"].get("at").is_none(), "{page}");
+    }
+    let changes = world
+        .ask("places.history", json!({"step": moved["step"]}))
+        .await["changes"]
+        .clone();
+    assert_eq!(names(&changes).len(), 3, "{changes}");
+}

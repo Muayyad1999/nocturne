@@ -196,3 +196,48 @@ async fn a_lab_made_while_the_list_was_under_way_is_not_taken_for_a_deleted_one(
         "{list}"
     );
 }
+
+/// A list of labs that cannot be read says nothing about which are gone.
+#[tokio::test]
+async fn a_list_of_labs_that_fails_takes_nothing_away() {
+    let fails = Arc::new(AtomicBool::new(false));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (failing, asking) = (fails.clone(), asked.clone());
+    let world = World::with(move |builder| {
+        builder.router.add("labs.list", move |_: App, _: Value| {
+            let fails = failing.load(Ordering::SeqCst);
+            asking.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if fails {
+                    return Err(nocturne_app::AppError::internal("a lab cannot be read"));
+                }
+                Ok(json!([{"id": "lab1", "name": "Demo"}]))
+            }
+        });
+    });
+    until("the first look round", async || {
+        asked.load(Ordering::SeqCst) > 0
+    })
+    .await;
+    lab_and_campus(&world).await;
+    let (before, last) = (
+        world.ask("places.list", json!({})).await,
+        world.history(json!({"limit": 1})).await,
+    );
+    fails.store(true, Ordering::SeqCst);
+    // The second time it is asked, the first is over and done with.
+    for _ in 0..2 {
+        let so_far = asked.load(Ordering::SeqCst);
+        world.app.publish(
+            "labs.changed",
+            &json!({"reason": "deleted", "lab_id": "lab2"}),
+        );
+        until("it was asked", async || {
+            asked.load(Ordering::SeqCst) > so_far
+        })
+        .await;
+    }
+    let after = world.ask("places.list", json!({})).await;
+    assert_eq!(after["places"], before["places"]);
+    assert_eq!(world.history(json!({"limit": 1})).await, last);
+}
