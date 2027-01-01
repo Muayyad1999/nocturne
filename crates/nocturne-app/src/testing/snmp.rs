@@ -80,6 +80,15 @@ fn arcs(octets: &[u8]) -> Vec<u32> {
     octets.iter().map(|octet| u32::from(*octet)).collect()
 }
 
+/// Octets as a recording has them: `"text"`, or `0x` and hexadecimal digits.
+fn recorded_octets(written: &str) -> Vec<u8> {
+    if let Some(digits) = written.strip_prefix("0x") {
+        let octet = |at| u8::from_str_radix(&digits[at..at + 2], 16).expect("hexadecimal digits");
+        return (0..digits.len()).step_by(2).map(octet).collect();
+    }
+    written.trim_matches('"').as_bytes().to_vec()
+}
+
 impl Mib {
     /// An agent that has been up for a day and says who it is.
     pub fn named(name: &str, descr: &str) -> Mib {
@@ -89,6 +98,36 @@ impl Mib {
             .scalar(oids::SYS_UP_TIME, Value::TimeTicks(8_640_000))
             .scalar(oids::SYS_NAME, name)
             .scalar(oids::IP_FORWARDING, 2);
+        mib
+    }
+
+    /// What an agent was recorded to answer: an object, a type and a value on
+    /// each line, as `tests/fixtures/*.snmp` have them.
+    pub fn recorded(answers: &str) -> Mib {
+        let mut mib = Mib::default();
+        for line in answers.lines().filter(|line| !line.starts_with('#')) {
+            let mut parts = line.splitn(3, ' ');
+            let mut part = || parts.next().expect("an object, a type and a value");
+            let (object, kind, value) = (part(), part(), part());
+            let number = || value.parse::<u32>().expect("a number");
+            let value = match kind {
+                "int" => Value::Integer(value.parse().expect("a number")),
+                "str" => Value::OctetString(recorded_octets(value)),
+                "oid" => Value::Oid(column(value)),
+                "ip" => Value::IpAddress(
+                    value
+                        .parse::<std::net::Ipv4Addr>()
+                        .expect("an address")
+                        .octets(),
+                ),
+                "counter" => Value::Counter32(number()),
+                "gauge" => Value::Gauge32(number()),
+                "ticks" => Value::TimeTicks(number()),
+                "counter64" => Value::Counter64(value.parse().expect("a number")),
+                other => panic!("no type of a value: {other}"),
+            };
+            mib.objects.insert(column(object), value);
+        }
         mib
     }
 

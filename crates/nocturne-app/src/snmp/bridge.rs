@@ -9,9 +9,10 @@
 //! what the agent itself says, and otherwise it is said that it is not.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use nocturne_drivers::model::MacEntry;
-use nocturne_drivers::profile::{SnmpMacPerVlan, SnmpMacPort};
+use nocturne_drivers::profile::{SnmpMacDatabase, SnmpMacPerVlan, SnmpMacPort};
 use nocturne_snmp::{Oid, Scope, oids};
 
 use super::ask::{Asked, Row, Trouble};
@@ -24,6 +25,10 @@ const MOST_ADDRESSES: usize = 65_536;
 /// Every VLAN there can be, and room for agents that list some twice.
 pub const MOST_VLANS: usize = 8_192;
 pub const MOST_PORTS: usize = 16_384;
+/// How long an agent is given to fill its address table, and how often: two
+/// and a half times what it has been seen to take.
+const TIME_TO_FILL: Duration = Duration::from_millis(500);
+const TIMES_TO_FILL: usize = 3;
 /// The highest VLAN number there is.
 pub const LAST_VLAN: u32 = 4_094;
 
@@ -333,8 +338,14 @@ impl Reader {
             return Ok(bridge.then(Vec::new));
         }
         let ports = self.ports(None).await?;
+        let numbered_by = match self.spec.mac_port {
+            SnmpMacPort::IfIndex if are_bridge_ports(&plain.learned, &tagged.learned, &ports) => {
+                SnmpMacPort::BridgePort
+            }
+            as_it_says => as_it_says,
+        };
         let mut placed = self.place(tagged.learned, &ports).await?;
-        placed.join(match self.spec.mac_port {
+        placed.join(match numbered_by {
             SnmpMacPort::BridgePort => self.place(plain.learned, &ports).await?,
             SnmpMacPort::IfIndex => self.put(plain.learned, Some),
         });
@@ -356,15 +367,53 @@ impl Reader {
         Ok(Some(self.settled(placed)))
     }
 
+    /// The rows of `dot1qTpFdbTable`, all of them.
+    ///
+    /// Some agents (RouterOS) fill this table when they are asked about it,
+    /// and forget it when nobody has asked for a quarter of a minute. Until
+    /// it is full they answer all the same, with the addresses of one VLAN
+    /// and then the end of the table. So they are given time first, and the
+    /// table is read once it has begun with the same row twice.
+    async fn filtering_rows(&mut self) -> Asked<Vec<Row<2>>> {
+        let columns = [oids::DOT1Q_TP_FDB_PORT, oids::DOT1Q_TP_FDB_STATUS];
+        let mut before = self.first_address().await?;
+        if before == Some(None) {
+            return Ok(Vec::new());
+        }
+        for _ in 0..TIMES_TO_FILL {
+            tokio::time::sleep(TIME_TO_FILL).await;
+            let now = self.first_address().await?;
+            if now.is_some() && now == before {
+                break;
+            }
+            before = now;
+        }
+        let mut rows = self.agent.table(columns, MOST_ADDRESSES).await?;
+        for _ in 0..TIMES_TO_FILL {
+            // An address in front of all that were read: it was learned just
+            // now, or the table was not full yet.
+            let first = self.first_address().await?.flatten();
+            if first.is_none_or(|first| rows.first().is_some_and(|row| row.index <= first)) {
+                break;
+            }
+            rows = self.agent.table(columns, MOST_ADDRESSES).await?;
+        }
+        Ok(rows)
+    }
+
+    /// Which row `dot1qTpFdbTable` begins with, if any. `None` when that
+    /// cannot be told, as of a table that is in no order yet.
+    async fn first_address(&mut self) -> Asked<Option<Option<Vec<u32>>>> {
+        match self.agent.glance([oids::DOT1Q_TP_FDB_PORT]).await {
+            Ok(rows) => Ok(Some(rows.into_iter().next().map(|row| row.index))),
+            Err(silent @ Trouble::Silent(_)) => Err(silent),
+            Err(Trouble::Bad(_)) => Ok(None),
+        }
+    }
+
     /// `dot1qTpFdbTable`: the addresses of every VLAN.
     async fn tagged_addresses(&mut self) -> Asked<Addresses> {
-        let rows = self
-            .agent
-            .table(
-                [oids::DOT1Q_TP_FDB_PORT, oids::DOT1Q_TP_FDB_STATUS],
-                MOST_ADDRESSES,
-            )
-            .await?;
+        let rows = self.filtering_rows().await?;
         let mut addresses = Addresses::default();
         if rows.is_empty() {
             return Ok(addresses);
@@ -529,8 +578,8 @@ impl Reader {
     /// A database number is the agent's own affair. Often it is the VLAN's,
     /// and then again VLAN 30 is database 3, or all VLANs share one. The
     /// table that says so is `dot1qVlanCurrentTable`; where an agent leaves it
-    /// out, the numbers are taken for VLANs only if they turn out to be ones
-    /// the device has. No VLAN is an answer; a wrong one is not.
+    /// out, and the profile does not say it either, the numbers are taken for
+    /// VLANs only if they turn out to be ones the device has. No VLAN is an answer; a wrong one is not.
     async fn vlans_of(&mut self, databases: &BTreeSet<u32>) -> Asked<BTreeMap<u32, u32>> {
         let rows = self
             .agent
@@ -553,6 +602,10 @@ impl Reader {
                 })
                 .filter(|(_, vlan)| (1..=LAST_VLAN).contains(vlan))
                 .collect());
+        }
+        if self.spec.mac_database == Some(SnmpMacDatabase::Vlan) {
+            let vlans = databases.range(1..=LAST_VLAN);
+            return Ok(vlans.map(|vlan| (*vlan, *vlan)).collect());
         }
         let mut known: BTreeSet<u32> = self
             .agent
@@ -754,6 +807,33 @@ impl Placed {
 
 fn ports_of(addresses: &[Learned]) -> BTreeSet<u32> {
     addresses.iter().map(|learned| learned.port).collect()
+}
+
+/// Whether the older table has bridge ports in it although the profile says
+/// that it has ifIndexes. RouterOS has had both, from one version or model to
+/// the next: published recordings have the one, and 6.49.17 and 7.16.2 on a
+/// virtual machine the other.
+///
+/// Going by the numbers that mean something in one of the two ways only, and
+/// by the addresses which the newer table has on its bridge ports too.
+fn are_bridge_ports(plain: &[Learned], tagged: &[Learned], ports: &Ports) -> bool {
+    let members: BTreeSet<u32> = ports.base.values().copied().collect();
+    let known: BTreeMap<&str, u32> = tagged
+        .iter()
+        .filter_map(|learned| Some((learned.mac.as_str(), *ports.base.get(&learned.port)?)))
+        .collect();
+    let (mut port, mut index) = (0, 0);
+    for learned in plain {
+        let number = learned.port;
+        let of_port = ports.base.get(&number).copied();
+        let (as_port, as_index) = match known.get(learned.mac.as_str()) {
+            Some(there) => (of_port == Some(*there), number == *there),
+            None => (of_port.is_some(), members.contains(&number)),
+        };
+        port += usize::from(as_port && !as_index);
+        index += usize::from(as_index && !as_port);
+    }
+    port > index
 }
 
 /// Which of the database numbers are VLAN numbers, going by the VLANs the

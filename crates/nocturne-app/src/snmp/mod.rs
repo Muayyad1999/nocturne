@@ -355,7 +355,9 @@ fn unsupported(kind: Kind) -> &'static str {
             "the agent has no MAC address table: it serves neither Q-BRIDGE-MIB nor BRIDGE-MIB"
         }
         Kind::Arp => "the agent has no ARP table: it does not serve IP-MIB",
-        Kind::Vlans => "the agent has no list of VLANs: it does not serve Q-BRIDGE-MIB",
+        Kind::Vlans => {
+            "the agent has no list of VLANs: it serves neither of the two that Q-BRIDGE-MIB has"
+        }
         Kind::Neighbors => {
             "the agent has no table of neighbours: it serves neither LLDP-MIB nor CISCO-CDP-MIB"
         }

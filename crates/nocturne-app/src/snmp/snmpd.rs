@@ -545,12 +545,13 @@ async fn a_powered_port_served_by_net_snmp_is_one_row_of_the_standard_and_the_ma
     let mut serve = |oid: String, value: i64| {
         let _ = writeln!(tables, "override 1.3.6.1.{oid} integer {value}");
     };
-    // The standard table calls it port 7, as the bridge does: it may give
-    // power, does, and to a device of class 3. Its supply has 120 W.
-    serve("2.1.17.1.4.1.2.7".into(), i64::from(index));
-    serve("2.1.105.1.1.1.3.1.7".into(), 1);
-    serve("2.1.105.1.1.1.6.1.7".into(), 3);
-    serve("2.1.105.1.1.1.10.1.7".into(), 4);
+    // The standard table calls it port 97, as the bridge does (a number that
+    // no name on this machine ends in): it may give power, does, and to a
+    // device of class 3. Its supply has 120 W.
+    serve("2.1.17.1.4.1.2.97".into(), i64::from(index));
+    serve("2.1.105.1.1.1.3.1.97".into(), 1);
+    serve("2.1.105.1.1.1.6.1.97".into(), 3);
+    serve("2.1.105.1.1.1.10.1.97".into(), 4);
     serve("2.1.105.1.3.1.1.2.1".into(), 120);
     serve("2.1.105.1.3.1.1.3.1".into(), 1);
     serve("2.1.105.1.3.1.1.4.1".into(), 7);
@@ -575,7 +576,7 @@ async fn a_powered_port_served_by_net_snmp_is_one_row_of_the_standard_and_the_ma
         [json!({
             "interface": name, "enabled": true, "delivering": true, "class": 3,
             "drawn_w": 6.4, "allotted_w": null, "group": "1", "fault": "",
-            "row": {"group": 1, "port": 7},
+            "row": {"group": 1, "port": 97},
         })]
     );
     assert_eq!(

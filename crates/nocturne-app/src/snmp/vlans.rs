@@ -83,7 +83,10 @@ impl Carried {
 /// What a device says of its VLANs.
 #[derive(Clone, Debug, Default)]
 pub struct Vlans {
-    rows: Vec<Vlan>,
+    /// `None` where the agent lists no VLANs, although it says which one a
+    /// port's untagged frames go into (RouterOS). A list without the others
+    /// would be taken for all there are.
+    rows: Option<Vec<Vlan>>,
     /// By ifIndex.
     carried: BTreeMap<u32, Carried>,
     /// What is known to be missing: of the ports, and of the rows as well.
@@ -251,9 +254,12 @@ impl Reader {
         let Some(vlans) = self.vlan_tables().await? else {
             return Ok(None);
         };
+        let Some(rows) = &vlans.rows else {
+            return Ok(None);
+        };
         self.missing
             .extend(vlans.of_ports.iter().chain(&vlans.of_rows).cloned());
-        Ok(Some(vlans.rows.clone()))
+        Ok(Some(rows.clone()))
     }
 
     /// What each interface carries.
@@ -284,12 +290,13 @@ impl Reader {
             .iter()
             .filter_map(|row| Some((row.one()?, row.number(0)?)))
             .collect();
-        if listed.is_empty() && odd.is_empty() && pvids.is_empty() {
-            let any = self
+        let has_a_list = !(listed.is_empty() && odd.is_empty())
+            || self
                 .agent
                 .has_any([oids::DOT1Q_VLAN_VERSION_NUMBER, oids::DOT1Q_NUM_VLANS])
                 .await?;
-            return Ok(any.then(Arc::default));
+        if !has_a_list && pvids.is_empty() {
+            return Ok(None);
         }
 
         let ports = self.ports(None).await?;
@@ -319,6 +326,7 @@ impl Reader {
             carried,
             ..Vlans::default()
         };
+        let mut rows = Vec::with_capacity(listed.len());
         let named = members.iter().map(Vec::len).sum::<usize>() <= MOST_NAMED;
         if !named {
             vlans.of_rows.push(format!(
@@ -326,7 +334,7 @@ impl Reader {
             ));
         }
         for ((id, vlan), members) in listed.into_iter().zip(members) {
-            vlans.rows.push(Vlan {
+            rows.push(Vlan {
                 id: Some(u64::from(id)),
                 name: vlan.name,
                 status: vlan.status.to_string(),
@@ -338,6 +346,8 @@ impl Reader {
                     .collect(),
             });
         }
+
+        vlans.rows = has_a_list.then_some(rows);
 
         if too_long > 0 {
             vlans.of_ports.push(format!(

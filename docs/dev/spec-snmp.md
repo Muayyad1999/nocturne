@@ -274,6 +274,15 @@ Rules they share:
   `…4.5.1.<column> = noSuchObject` in front of its answer about any column from
   the fourth on, and does not answer a GETBULK at all that asks for such a
   column beside an earlier one. `Agent::stumble_over` does the same, for tests.
+* **An address table is given time to fill.** RouterOS 7.16.2 and 6.49.17 forget
+  `dot1qTpFdbTable` when nobody has asked about it for a quarter of a minute,
+  which is every time the monitor comes round, and for a fifth of a second
+  after the first question they answer from the part that is filled: the
+  addresses of one VLAN and the end of the table, or rows in no order. So its
+  first page is asked for, half a second left, and the table read once it has
+  begun with the same row twice; if it begins earlier when it has been read, it
+  is read again. `Agent::doze_over` does the same, for tests, and
+  `nocturne-app/src/snmp/tests/fixtures/` has what the two answered.
 * **Three answers.** A table with nothing in it is a document without rows; an
   agent without the table is `unsupported`; a read that broke off is `failed`.
   The second is kept with its reason and its time (`collect.absent`) until the
@@ -285,7 +294,8 @@ Rules they share:
   is thrown away if the device restarted meanwhile, because an ifIndex means
   nothing after that. A port number that could mean two interfaces is tied to
   neither.
-* **A database is a VLAN on evidence.** Without `dot1qVlanCurrentTable` its
+* **A database is a VLAN on evidence.** Without `dot1qVlanCurrentTable`, and
+  without a word of the profile (`mac_database`), its
   number is taken for a VLAN's if the device has those VLANs and the numbers
   cannot be a count: they go higher than it has VLANs, or counting gives the
   same one. An address on one port in several VLANs nobody can tell is one

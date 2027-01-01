@@ -467,12 +467,19 @@ snmp:
     - instance: 1.3.6.1.2.1.25.2.3.1.6.65536    # hrStorageUsed.65536
   memory_total:
     - instance: 1.3.6.1.2.1.25.2.3.1.5.65536    # hrStorageSize.65536 (not hrMemorySize.0: one published recording has the two disagree)
-  # In dot1dTpFdbPort RouterOS has the ifIndex of the port, not its bridge
+  # In dot1dTpFdbPort older RouterOS has the ifIndex of the port, not its bridge
   # port number: in published recordings the rows of the bridge itself stand
   # under the bridge's own ifIndex, and addresses that are in dot1qTpFdbTable
   # too, which does have the bridge port, are on the same interface only if
-  # this one is read as an ifIndex.
+  # this one is read as an ifIndex. 6.49.17 and 7.16.2 (read on a virtual
+  # machine on 2027-01-01) have the bridge port in both tables, which the
+  # reader sees by the numbers themselves and then does not go by this.
   mac_port: if_index
+  # Seen on the same two: the addresses of VLAN 10 are in database 10, and
+  # nothing the agent serves says so. It lists no VLANs either, and only
+  # those some port has untagged could be told by themselves. Database 0 is
+  # that of a bridge which filters none.
+  mac_database: vlan
   # In lldpRemTable RouterOS says who its neighbours are and leaves out on
   # which port: published recordings of 6.40 to 7.1 do, those of 7.18 and 7.20
   # have it. Its own neighbour table has the interface, and numbers the

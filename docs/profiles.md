@@ -815,6 +815,8 @@ no login is therefore useful with no type at all, or with `generic`.
 snmp:
   mac_port: if_index     # what a "port" is in its BRIDGE-MIB table, when it
                          #   is not the bridge port the standard says
+  mac_database: vlan     # its Q-BRIDGE table numbers the databases by VLAN,
+                         #   and no table of the agent says so
   mac_per_vlan:          # an agent that keeps one BRIDGE-MIB table per VLAN
                          #   and shows each to who asks in that VLAN's name
     where:               # which rows of its VLAN list to ask about
@@ -826,10 +828,20 @@ snmp:
                          #   lldpRemIndex, where lldpRemTable leaves it out
 ```
 
-`mac_port` is `bridge_port` (the default) or `if_index`: RouterOS numbers the
-ports of `dot1dTpFdbTable` by interface, which where the two numberings
+`mac_port` is `bridge_port` (the default) or `if_index`: older RouterOS numbers
+the ports of `dot1dTpFdbTable` by interface, which where the two numberings
 overlap names the wrong port rather than none. It says nothing about the
-Q-BRIDGE table, where the same agent uses bridge ports.
+Q-BRIDGE table, where the same agent uses bridge ports. `if_index` is for what
+the numbers leave open: where more of them make sense only as bridge ports
+(there is no such interface on the bridge, or the Q-BRIDGE table has the same
+address on that very port), they are read as bridge ports, as RouterOS 6.49 and
+7.16 have them.
+
+`mac_database` is for an agent that serves `dot1qTpFdbTable` and not
+`dot1qVlanCurrentTable`, which is where the standard says what VLAN a database
+is. Without either, a database counts as a VLAN only where the device's own
+VLANs prove it. Say it only when you have seen it on the device: some agents
+count their databases, and then it puts every address in the wrong VLAN.
 
 `mac_per_vlan` is for Cisco's switches, whose plain table holds VLAN 1 alone.
 The columns under `where` belong to a table whose rows are VLANs, a row's

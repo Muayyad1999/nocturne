@@ -18,6 +18,7 @@ mod entities;
 mod interfaces;
 mod neighbors;
 mod poe;
+mod routeros;
 mod routes;
 mod second;
 

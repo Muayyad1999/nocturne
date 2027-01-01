@@ -1138,6 +1138,8 @@ export interface SnmpSpec {
   temperature: (string | SnmpEntry)[];
   /** What a "port" of its BRIDGE-MIB table is; absent = the standard's bridge port. */
   mac_port?: 'if_index';
+  /** Its Q-BRIDGE table numbers the databases by VLAN, and nothing else says so. */
+  mac_database?: 'vlan';
   mac_per_vlan?: SnmpMacPerVlan;
   /** The maker's column with the ifIndex of each LLDP neighbour's port. */
   neighbor_port?: string;

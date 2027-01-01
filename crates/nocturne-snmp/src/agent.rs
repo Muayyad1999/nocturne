@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::ops::Bound;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use tokio::net::UdpSocket;
 use tracing::warn;
@@ -59,6 +60,39 @@ struct Inner {
     views: RwLock<BTreeMap<Vec<u8>, Arc<View>>>,
     max_message_size: AtomicUsize,
     stumbles: RwLock<Option<Stumbles>>,
+    dozes: Mutex<Option<Dozes>>,
+}
+
+/// See [`Agent::doze_over`].
+struct Dozes {
+    table: Oid,
+    after: Duration,
+    takes: Duration,
+    /// When it was last asked about the table, and when it began to fill it.
+    asked: Option<Instant>,
+    began: Option<Instant>,
+}
+
+impl Dozes {
+    /// What can be seen of the view while the table is being filled, if it is.
+    fn seen(&mut self, view: &View, asked: &[VarBind]) -> Option<View> {
+        let of_it = |oid: &Oid| oid.starts_with(&self.table);
+        if !asked.iter().any(|bind| of_it(&bind.oid)) {
+            return None;
+        }
+        let now = Instant::now();
+        if self.asked.is_none_or(|at| now - at >= self.after) {
+            self.began = Some(now);
+        }
+        self.asked = Some(now);
+        self.began.filter(|at| now - *at < self.takes)?;
+        // The column is followed by the number of the filtering database.
+        let database = |oid: &Oid| oid.suffix(&self.table)?.get(2).copied();
+        let last = view.keys().filter_map(database).max();
+        let there = |oid: &Oid| !of_it(oid) || database(oid) == last;
+        let seen = view.iter().filter(|(oid, _)| there(oid));
+        Some(seen.map(|(oid, it)| (oid.clone(), it.clone())).collect())
+    }
 }
 
 /// See [`Agent::stumble_over`].
@@ -106,6 +140,7 @@ impl Agent {
                 )])),
                 max_message_size: AtomicUsize::new(MAX_UDP_PAYLOAD),
                 stumbles: RwLock::new(None),
+                dozes: Mutex::new(None),
             }),
         })
     }
@@ -176,6 +211,28 @@ impl Agent {
             .unwrap_or_else(PoisonError::into_inner) = Some(Stumbles { tables, first });
     }
 
+    /// Forget `table` when nobody has asked about it `after` a while, and fill it again when
+    /// somebody does, which `takes` a while in which questions are answered all the same: the
+    /// way RouterOS 7.16.2 and 6.49.17 keep `dot1qTpFdbTable` (seen on both: after fifteen
+    /// seconds, for up to a fifth of one).
+    ///
+    /// Until then a walk finds the addresses of the highest VLAN, and its end. The real ones
+    /// have their rows in no order meanwhile, so that some walks go round in circles instead.
+    pub fn doze_over(&self, table: Oid, after: Duration, takes: Duration) {
+        let mut dozes = self
+            .inner
+            .dozes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *dozes = Some(Dozes {
+            table,
+            after,
+            takes,
+            asked: None,
+            began: None,
+        });
+    }
+
     /// Serve until dropped/aborted. Only a failure of the socket itself ends the loop with
     /// an error; malformed and unauthorised datagrams are ignored.
     pub async fn run(self) -> Result<(), SnmpError> {
@@ -215,8 +272,14 @@ impl Inner {
         let AnyPdu::Standard(request) = message.pdu else {
             return None;
         };
+        let filling = self
+            .dozes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+            .and_then(|dozes| dozes.seen(&view, &request.varbinds));
         let responder = Responder {
-            view: &view,
+            view: filling.as_ref().unwrap_or(&view),
             version: message.version,
             community: &message.community,
             max_size: self.max_message_size.load(Ordering::Relaxed),

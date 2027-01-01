@@ -476,6 +476,10 @@ pub struct SnmpSpec {
     /// What the agent has in `dot1dTpFdbPort`.
     #[serde(skip_serializing_if = "SnmpMacPort::is_bridge_port")]
     pub mac_port: SnmpMacPort,
+    /// What the agent numbers its filtering databases by, for one that has no
+    /// `dot1qVlanCurrentTable` to say it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mac_database: Option<SnmpMacDatabase>,
     /// For an agent that keeps one MAC address table per VLAN.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mac_per_vlan: Option<SnmpMacPerVlan>,
@@ -662,6 +666,15 @@ impl SnmpMacPort {
     fn is_bridge_port(&self) -> bool {
         *self == SnmpMacPort::BridgePort
     }
+}
+
+/// What the databases of `dot1qTpFdbTable` are numbered by. The standard leaves
+/// it to the agent, so what a platform's profile does not say is not known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnmpMacDatabase {
+    /// The number of the one VLAN whose addresses are in it.
+    Vlan,
 }
 
 /// An agent that keeps its MAC address table (`dot1dTpFdbTable`) once per
@@ -3029,6 +3042,7 @@ id: per_vlan
 name: One table per VLAN
 snmp:
   mac_port: if_index
+  mac_database: vlan
   mac_per_vlan:
     where:
       - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.2, is: 1}
@@ -3040,6 +3054,7 @@ snmp:
         let platform = registry.add(yaml, Origin::User).unwrap();
         let snmp = &platform.profile.snmp;
         assert_eq!(snmp.mac_port, SnmpMacPort::IfIndex);
+        assert_eq!(snmp.mac_database, Some(SnmpMacDatabase::Vlan));
         let per_vlan = snmp.mac_per_vlan.as_ref().expect("the block");
         assert_eq!(per_vlan.community_suffix(30), "@30");
         assert_eq!(per_vlan.context_name(30), "vlan-30");
@@ -3053,11 +3068,13 @@ snmp:
         // it does not say that it says nothing.
         let resolved = serde_json::to_value(snmp).unwrap();
         assert_eq!(resolved["mac_port"], "if_index");
+        assert_eq!(resolved["mac_database"], "vlan");
         assert_eq!(resolved["mac_per_vlan"]["community"], "@{vlan}");
         let again: SnmpSpec = serde_json::from_value(resolved).unwrap();
         assert_eq!(again.mac_per_vlan, snmp.mac_per_vlan);
         let silent = serde_json::to_value(SnmpSpec::default()).unwrap();
         assert_eq!(silent.get("mac_port"), None);
+        assert_eq!(silent.get("mac_database"), None);
         assert_eq!(silent.get("mac_per_vlan"), None);
         assert_eq!(silent.get("neighbor_port"), None);
         assert_eq!(silent.get("poe"), None);
