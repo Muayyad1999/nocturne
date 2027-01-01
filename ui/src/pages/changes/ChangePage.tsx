@@ -245,10 +245,13 @@ export default function ChangePage({ id }: ChangePageProps) {
   }, [hashes, planned]);
 
   const planning = useChangeJob('changes.plan', id, {
-    onFinished: (finished) => {
+    onFinished: (finished, job) => {
       const failed = finished.targets.filter((target) => target.plan == null);
       if (failed.length > 0) {
         toast.warning(`${plural(failed.length, 'device')} could not be planned`);
+      } else if (job.state !== 'succeeded') {
+        // Stopped before it wrote anything down: the plans are the ones from before.
+        toast.warning('Planning was stopped', { description: 'The plan below is the one from before.' });
       } else {
         toast.success('Planned', {
           description: `Read the ${radio ? 'plan' : 'commands'} below before approving.`,

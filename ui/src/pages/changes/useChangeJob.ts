@@ -34,8 +34,8 @@ export interface ChangeJob {
 }
 
 export interface ChangeJobOptions {
-  /** Called once with the change as it was when the job stopped. */
-  onFinished?: (change: Change) => void;
+  /** Called once with the change as it was when the job stopped, and with that job. */
+  onFinished?: (change: Change, job: Job) => void;
   /** Shown in front of the message when the call itself is refused. */
   errorToast?: string | false;
 }
@@ -114,7 +114,7 @@ export function useChangeJob(method: string, id: string, options: ChangeJobOptio
     if (readAfter === undefined || readAfter !== data?.id || reported.current === readAfter) return;
     if (!change.data) return;
     reported.current = readAfter;
-    onFinished.current?.(change.data);
+    onFinished.current?.(change.data, data);
   }, [data, readAfter, change.data]);
 
   return {
