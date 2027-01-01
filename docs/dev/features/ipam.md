@@ -354,3 +354,12 @@ gateway, the NAT pool and the interface that is shut down are never offered;
 several addresses side by side or none; a lab that is deleted, one left behind
 and one nobody can ask about; who answered the re-reading and who was silent,
 not asked, or already being read.
+
+The cases that are easily told wrongly have a test each: a phone whose MAC was
+struck off is *not kept* and never *nobody*; a serial alone does not make two
+devices one; a firewall that answers for a whole network is no second holder; a
+router's own address stays its own although its interface was never read; a
+block that a router serves by DHCP says that nobody read the leases; two
+reservations at the same moment get two addresses, and none asked for is
+refused. The export that is read for claims was recorded from a RouterOS 7.16.2.
+`tests/performance.rs` keeps 5,000 addresses that change hands every day.
