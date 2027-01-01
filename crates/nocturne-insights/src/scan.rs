@@ -25,6 +25,7 @@ use crate::checks;
 use crate::db::{self, Examined};
 use crate::links;
 use crate::model::{Category, Finding, Insight, Severity, State};
+use crate::readings;
 use crate::report::CheckReport;
 use crate::settings::{self, Problem, Settings};
 use crate::words;
@@ -161,6 +162,7 @@ pub(crate) fn to_insight(
         last_seen: now,
         resolved_at: None,
         ended: None,
+        not_found_at: None,
         dismissed_until: None,
         dismissed_at: None,
         dismiss_note: None,
@@ -293,6 +295,7 @@ fn run_checks(world: &World, settings: &Settings, only: &[String]) -> Vec<db::Ou
                 skipped: owned(report.skips()),
                 nothing: owned(report.nothings()),
                 judged: report.judged_ids().clone(),
+                proven: report.proven_ids().clone(),
                 undecided: report.undecided_ids().clone(),
                 standing: report.standing_ids().clone(),
                 over: report.over_ids().clone(),
@@ -719,6 +722,7 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
                 now,
                 targets: &targets,
                 known: &known,
+                read_at: &readings::of(&world),
                 outcomes: &outcomes,
                 void: &void,
             },

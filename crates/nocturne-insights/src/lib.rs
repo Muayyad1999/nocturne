@@ -38,6 +38,7 @@ pub mod metrics;
 pub mod model;
 pub mod net;
 pub mod norm;
+pub mod readings;
 pub mod report;
 pub mod rpc;
 pub mod scan;

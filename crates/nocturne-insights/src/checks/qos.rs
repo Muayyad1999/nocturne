@@ -699,16 +699,21 @@ pub fn qos_class_dropping(world: &World, settings: &Settings, report: &mut Check
                 .iter()
                 .any(|class| subject_of(class) == held.subject)
             {
-                report.over(
-                    &held.id,
-                    format!(
-                        "{} is not on {} any more: the class was not there when its QoS policies \
-                         were last read, at {}",
-                        held.subject,
-                        data.name(),
-                        words::utc(read.at)
+                // One read can be cut short, like any other. The next one
+                // without it is the end.
+                match held.missing_at {
+                    Some(since) if since < read.at => report.over(
+                        &held.id,
+                        format!(
+                            "{} is not on {} any more: the class was not there the last two times \
+                             its QoS policies were read, the second at {}",
+                            held.subject,
+                            data.name(),
+                            words::utc(read.at)
+                        ),
                     ),
-                );
+                    since => report.missing(&held.id, since.unwrap_or(read.at)),
+                }
             }
         }
         // Decided per device, not per class: on a device that separates the

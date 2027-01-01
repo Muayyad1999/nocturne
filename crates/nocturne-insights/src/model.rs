@@ -200,6 +200,10 @@ pub struct Insight {
     /// Absent on one that ended before findings said so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<String>,
+    /// While it waits for the second reading that does not show it: as of when
+    /// the first one was. Absent on one that samples or log lines decide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_found_at: Option<i64>,
     /// When a dismissal ends; absent while dismissed means "for good".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dismissed_until: Option<i64>,
