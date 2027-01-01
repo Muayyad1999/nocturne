@@ -152,6 +152,7 @@ impl World {
         scratch.events.clear();
         scratch.lossless = lossless;
         let mut outcome = ProbeOutcome::failed("the probe could not be sent".to_string());
+        let mut copy_lost = false;
         for _ in 0..MAX_ATTEMPTS {
             scratch.events.clear();
             let trace = match scratch.start_trace(from, dst, kind) {
@@ -192,18 +193,25 @@ impl World {
                     reason: String::new(),
                 };
             }
-            let retry = matches!(state.worst, Some((Why::ArpPending, ..)));
+            let retry = matches!(state.worst, Some((Why::ArpPending | Why::CopyLost, ..)));
             let path = match (&state.worst, state.delivered) {
                 (Some((_, seq, _, _)), None) => scratch.path_to(&events, *seq),
                 (_, Some(seq)) => scratch.path_to(&events, seq),
                 _ => Vec::new(),
             };
-            outcome = ProbeOutcome {
-                ok: false,
-                rtt_micros: 0,
-                path,
-                reason: super::trace_summary(&state, &scratch.nodes),
-            };
+            // A host does not repeat its ARP request with every attempt. One
+            // that only waits for the answer says less than the one whose
+            // request was seen to get lost.
+            let waits = matches!(state.worst, Some((Why::ArpPending, ..)));
+            if !(copy_lost && waits) {
+                outcome = ProbeOutcome {
+                    ok: false,
+                    rtt_micros: 0,
+                    path,
+                    reason: super::trace_summary(&state, &scratch.nodes),
+                };
+            }
+            copy_lost |= matches!(state.worst, Some((Why::CopyLost, ..)));
             scratch.end_trace_procs(trace);
             if !retry {
                 break;

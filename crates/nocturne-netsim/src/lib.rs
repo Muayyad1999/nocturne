@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod air_tables;
 mod api;
 mod catalog;
 pub mod demo;

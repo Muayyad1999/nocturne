@@ -8,7 +8,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { connect } from './api/client';
 import { bindQueryClient, createQueryClient } from './api/queryClient';
-import { captureToken } from './api/token';
+import { captureToken, startAgainOnToken } from './api/token';
 import { App } from './app/App';
 import { createAppRouter } from './app/routes';
 import { bindTheme } from './design/theme';
@@ -16,8 +16,10 @@ import { bindTheme } from './design/theme';
 bindTheme();
 
 // Server mode: take the access token out of the address before the hash
-// router reads the fragment as a route.
+// router reads the fragment as a route, now and whenever such a link is opened
+// in this tab later.
 captureToken();
+startAgainOnToken();
 
 const queryClient = createQueryClient();
 bindQueryClient(queryClient);
