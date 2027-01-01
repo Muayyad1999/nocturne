@@ -32,18 +32,31 @@ impl Schedule {
     }
 }
 
-/// Is this a line `Schedule::export` writes? The stored configuration is
-/// rewritten line by line, and a banner that begins with the same word is not
-/// an entry.
+/// Is this an entry's line of a configuration, and not a banner that begins
+/// with the same word? A lab file is written by hand too, and the device takes
+/// its lines indented, abbreviated or in capitals: one that is not recognised
+/// here stays in the stored configuration when its entry is removed, and the
+/// entry comes back with the next restart.
 pub(crate) fn is_entry(line: &str) -> bool {
-    let mut words = line.splitn(7, ' ');
-    words.next() == Some("schedule")
-        && words.next().is_some_and(name_valid)
-        && words.next() == Some("startup")
-        && words.next() == Some("interval")
-        && words.next().is_some_and(|s| s.parse::<u32>().is_ok())
-        && words.next() == Some("run")
-        && words.next().is_some_and(|text| unquoted(text).is_some())
+    let mut rest = line;
+    let mut word = || {
+        let (word, after) = rest.trim_start().split_once(char::is_whitespace)?;
+        rest = after;
+        Some(word)
+    };
+    word().is_some_and(|w| types(w, "schedule"))
+        && word().is_some_and(name_valid)
+        && word().is_some_and(|w| types(w, "startup"))
+        && word().is_some_and(|w| types(w, "interval"))
+        && word().is_some_and(|w| w.parse::<u32>().is_ok())
+        && word().is_some_and(|w| types(w, "run"))
+        && unquoted(rest.trim()).is_some()
+}
+
+/// Is this what somebody types for a word of a command: the word or how it
+/// begins, in letters of either case?
+pub(crate) fn types(typed: &str, word: &str) -> bool {
+    !typed.is_empty() && word.starts_with(&typed.to_ascii_lowercase())
 }
 
 pub(crate) fn name_valid(name: &str) -> bool {
@@ -141,10 +154,18 @@ mod tests {
         };
         assert!(is_entry(&entry.export("x")));
         for line in [
+            " schedule x startup interval 5 run \"a\"",
+            "schedule x  startup interval 5 run  \"a\" ",
+            "Sched x start INT 5 r \"a b\"",
+        ] {
+            assert!(is_entry(line), "{line}");
+        }
+        for line in [
             "schedule",
             "schedule maintenance window on Sunday",
             "schedule x startup interval 5 run us",
-            " schedule x startup interval 5 run \"a\"",
+            "schedule x startup interval 5 run",
+            "schedules x startup interval 5 run \"a\"",
             "schedule x startup interval five run \"a\"",
         ] {
             assert!(!is_entry(line), "{line}");

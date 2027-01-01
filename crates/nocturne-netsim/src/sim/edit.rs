@@ -87,7 +87,9 @@ impl World {
             ));
         }
         if let Some(site) = &options.site
-            && (site.trim().is_empty() || site.len() > 64 || site.chars().any(char::is_control))
+            && (site.trim().is_empty()
+                || site.chars().count() > 64
+                || site.chars().any(char::is_control))
         {
             return wrong(format!(
                 "a site is a name of 1 to 64 characters, not {site:?}"

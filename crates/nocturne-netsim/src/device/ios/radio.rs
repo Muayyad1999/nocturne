@@ -149,12 +149,18 @@ fn take(cx: &mut Cx, port: IfId, mut next: RadioSettings, named: &[&'static str]
     cx.stored = true;
 }
 
-/// Is this a radio's line of a configuration, and not a banner that begins
-/// with the same word?
-fn is_export(line: &str) -> bool {
-    line.strip_prefix("radio ")
-        .and_then(|rest| rest.split_whitespace().nth(1))
-        .is_some_and(|pair| pair.contains('='))
+/// Is this a radio's line of a configuration, however it was typed, and not a
+/// banner that begins with the same word?
+fn is_export(node: &Node, line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    words
+        .next()
+        .is_some_and(|word| schedule::types(word, "radio"))
+        && words
+            .next()
+            .and_then(IfId::parse)
+            .is_some_and(|port| node.cfg.radios.contains_key(&port))
+        && words.next().is_some_and(|pair| pair.contains('='))
 }
 
 /// Rewrite the radio's and the schedule's lines of the startup configuration
@@ -181,7 +187,7 @@ pub(crate) fn store(node: &mut Node) {
     let mut out: Vec<String> = Vec::new();
     let mut placed = false;
     for line in text.lines() {
-        let ours = is_export(line) || schedule::is_entry(line);
+        let ours = is_export(node, line) || schedule::is_entry(line);
         // Before `end`: a device stops reading its configuration there.
         if !placed && (ours || line.trim() == "end") {
             out.extend(lines.iter().cloned());

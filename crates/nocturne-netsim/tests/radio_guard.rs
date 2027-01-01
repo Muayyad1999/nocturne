@@ -223,6 +223,21 @@ fn a_line_that_is_refused_ends_the_run_and_not_the_entry() {
     lab.advance(5 * SECOND);
     assert!(lab.running_config(node).unwrap().contains("hostname MOVED"));
     assert!(marks(&mut lab, node).ends_with(": done\n"));
+    // One that stops in configuration mode leaves it as a person would, and
+    // whoever shows the node hears that an entry ran.
+    exec(&mut lab, node, "schedule remove e");
+    let entry = "schedule add e startup interval 5 run \"configure terminal; hostname LEFT\"";
+    exec(&mut lab, node, entry);
+    lab.take_events();
+    lab.advance(5 * SECOND);
+    let events = lab.take_events();
+    assert!(events.contains(&LabEvent::NodeChanged { node }));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, LabEvent::Syslog { message, .. }
+        if message == "Configured from console by console"))
+    );
 }
 
 #[test]
@@ -365,6 +380,59 @@ fn an_entry_is_configuration_that_is_stored_at_once_and_types_back() {
     assert!(!lab.startup_config(root).unwrap().contains(GUARD));
     lab.advance(10 * MINUTE);
     assert_eq!(marks(&mut lab, root).lines().count(), 1);
+}
+
+/// A lab file is written by hand too. However a line of it was typed, what the
+/// radio boots from it is what it stores anew: an entry that was removed does
+/// not come back with a restart, and a setting is not undone by the old line.
+#[test]
+fn a_line_of_a_lab_file_written_by_hand_is_rewritten_like_the_radios_own() {
+    for (entry, settings) in [
+        (
+            " schedule g startup interval 50 run \"log mark \\\"g\\\"\"",
+            " radio do0 tx-power=3",
+        ),
+        (
+            "schedule g  startup interval 50 run  \"log mark \\\"g\\\"\" ",
+            "radio  Dot11Radio0  tx-power=3",
+        ),
+        (
+            "Sched g start int 50 r \"log mark \\\"g\\\"\"",
+            "RAD do0 tx-power=3",
+        ),
+    ] {
+        let file = LabSpec {
+            nodes: vec![NodeSpec {
+                name: "R".into(),
+                model: "radio-bridge".into(),
+                startup_config: Some(format!("hostname X\n{settings}\n{entry}\nend\n")),
+                ..NodeSpec::default()
+            }],
+            ..LabSpec::default()
+        };
+        let mut lab = Lab::from_spec(&file).unwrap();
+        let node = lab.node_by_name("R").unwrap();
+        assert_eq!(lab.startup_errors(node), [], "{entry}");
+        let power = |lab: &Lab| {
+            let config = lab.running_config(node).unwrap();
+            config.split_once(" tx-power=").unwrap().1[..1].to_string()
+        };
+        assert_eq!(power(&lab), "3", "{settings}");
+        // It runs, and it stands in the file once after it was stored anew.
+        lab.advance(50 * SECOND);
+        assert_eq!(marks(&mut lab, node), "Jan  1 00:00:50: g\n", "{entry}");
+        set(&mut lab, node, &["tx-power 9"]);
+        let stored = lab.startup_config(node).unwrap();
+        assert_eq!(stored.matches("log mark").count(), 1, "{stored}");
+        assert_eq!(stored.matches("tx-power").count(), 1, "{stored}");
+
+        exec(&mut lab, node, "schedule remove g");
+        restart(&mut lab, node);
+        assert_eq!(exec(&mut lab, node, "show schedule"), "", "{entry}");
+        assert_eq!(power(&lab), "9", "{settings}");
+        lab.advance(10 * MINUTE);
+        assert_eq!(marks(&mut lab, node), "", "{entry}");
+    }
 }
 
 #[test]
@@ -834,6 +902,13 @@ fn a_node_reports_the_software_it_is_given() {
     assert!(version.contains(".1.5-1.R.bin"), "{version}");
     assert!(!version.contains("1.4"), "{version}");
     assert!(exec(&mut lab, station, "show version").contains("1.4(2)R"));
+    // And so it tells its neighbours.
+    for node in [root, station] {
+        cfg(&mut lab, node, "cdp run\ninterface Dot11Radio0\ncdp enable");
+    }
+    lab.advance(2 * MINUTE);
+    let heard = exec(&mut lab, station, "show cdp neighbors detail");
+    assert!(heard.contains(", Version 1.5(1)R, "), "{heard}");
 }
 
 /// The address of a host's card, as the host prints it.
@@ -1039,6 +1114,11 @@ fn an_option_that_cannot_be_is_refused_and_nothing_changes() {
         };
         assert!(Lab::from_spec(&file).is_err());
     }
+    // Characters are counted and not their bytes: a mast has a name in any
+    // script.
+    let mast = site(&"برج".repeat(21));
+    lab.set_node_options(node, mast.clone()).unwrap();
+    assert_eq!(lab.node_options(node).unwrap(), mast);
 }
 
 // ---------------------------------------------------------------- the faults
@@ -1089,6 +1169,18 @@ fn each_fault_does_what_it_says() {
     lab.advance(1);
     assert_eq!(exec(&mut lab, root, "show schedule"), "");
     assert_eq!(marks(&mut lab, root), "Jan  1 00:01:15: g ran\n");
+
+    // Of two such faults the longer wait counts.
+    for by_s in [25, 5] {
+        let node = root;
+        lab.inject(Fault::GuardRunsLate { node, by_s }).unwrap();
+    }
+    let now = lab.now();
+    arm(&mut lab, root, "g", 40, "channel 5745");
+    advance_to(&mut lab, now + 65 * SECOND - 1);
+    assert_eq!(marks(&mut lab, root).lines().count(), 1);
+    lab.advance(1);
+    assert_eq!(marks(&mut lab, root).lines().count(), 2);
 
     // It is printed early, or not at all, and runs on time; and so it is
     // printed again once the fault is cleared.
