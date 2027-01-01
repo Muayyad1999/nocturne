@@ -418,6 +418,39 @@ async fn what_an_earlier_version_stored_is_hidden_when_it_is_read_and_not_rewrit
 }
 
 #[tokio::test]
+async fn a_secret_typed_into_a_command_is_announced_to_nobody() {
+    let lab = network(&[("SW1", COMMUNITY)]).await;
+    let asked = format!("show running-config | include radius-server key 0 {KEY}");
+    lab.fake("SW1").with(|state| {
+        state.outputs.insert(asked.clone(), String::new());
+    });
+    let mut events = lab.app.subscribe();
+    let started = ask(
+        &lab,
+        "runner.run",
+        json!({"filter": {}, "commands": [asked]}),
+    )
+    .await;
+    let job = common::finished(&lab.app, &started).await;
+    shows_no_secret("the job", &serde_json::to_value(&job).expect("a job"));
+    let mut announced = 0;
+    while let Ok(event) = events.try_recv() {
+        shows_no_secret(&event.topic, &event.payload);
+        if event.topic == "automation.runs.changed" {
+            announced += 1;
+            let command = event.payload["commands"][0].as_str().expect("a command");
+            assert!(
+                command.starts_with("show running-config | include radius-server key 0 <"),
+                "{command}"
+            );
+        }
+    }
+    assert_eq!(announced, 2, "when it began and when it ended");
+    let runs = ask(&lab, "runner.runs", json!({})).await;
+    shows_no_secret("runner.runs", &runs);
+}
+
+#[tokio::test]
 async fn an_error_that_quotes_a_secret_is_written_down_without_it() {
     let lab = network(&[("SW1", COMMUNITY)]).await;
     lab.fake("SW1").with(|state| {
