@@ -1,0 +1,107 @@
+[
+ {
+  "name": "every command waits after its prompt",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "            Echo::Unfinished => return true,\n            Echo::Absent => return false,\n        }\n    }\n    false",
+  "new": "            Echo::Unfinished => return true,\n            Echo::Absent => return false,\n        }\n    }\n    true",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "a space lost at the margin breaks the echo",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "text.split_whitespace().collect::<String>()",
+  "new": "text.trim().to_string()",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "a credential without a name gets the options as its name",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "if username.is_empty() || has_options {",
+  "new": "if has_options {",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "the shipped RouterOS type loses its options",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "username_suffix: '+ct511w4098h'",
+  "new": "username_suffix: ''",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ },
+ {
+  "name": "a remembered type gets the plain name",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "&OpenOptions::default(), known.as_deref())",
+  "new": "&OpenOptions::default(), known.as_deref().filter(|_| !device.profile.is_empty()))",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ },
+ {
+  "name": "every failure to connect is explained as a refused login",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "    matches!(err, TransportError::AuthFailed { tried, .. }\n        if !tried.first().is_some_and(|first| first.starts_with('[')))",
+  "new": "    !matches!(err, TransportError::AuthFailed { tried, .. }\n        if tried.first().is_some_and(|first| first.starts_with('[')))",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ },
+ {
+  "name": "the terminal types the plain name on Telnet",
+  "file": "crates/nocturne-terminal/src/autologin.rs",
+  "old": "self.line(&self.dialect.login.login_name(username))",
+  "new": "self.line(username)",
+  "test": "cargo test -p nocturne-terminal --lib -- autologin"
+ },
+ {
+  "name": "the driver types the plain name on Telnet",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "let username = platform.profile.cli.login.login_name(username);",
+  "new": "let username = std::borrow::Cow::Borrowed(username);",
+  "test": "cargo test -p nocturne-drivers"
+ },
+ {
+  "name": "an announced router is greeted with a line feed (SSH)",
+  "file": "crates/nocturne-drivers/src/detect.rs",
+  "old": "        enter_of(&announced),",
+  "new": "        enter_of(&announced).filter(|_| false),",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "what the login screen names is not used for Enter",
+  "file": "crates/nocturne-drivers/src/detect.rs",
+  "old": "    session.set_enter(enter_of(&hinted));",
+  "new": "    let _ = enter_of(&hinted);",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "every unknown device gets a carriage return",
+  "file": "crates/nocturne-drivers/src/detect.rs",
+  "old": "        let platform = registry.get(&hint.as_ref()?.profile_id)?;",
+  "new": "        let Some(hint) = hint.as_ref() else { return Some(\"\\r\".to_string()) };\n        let platform = registry.get(&hint.profile_id)?;",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "a failed rebind forgets the Enter that worked",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "                self.enter = previous_enter;",
+  "new": "                let _ = previous_enter;",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "the prompt's host starts at the first @",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "prompt: '^\\[[^\\[\\]\\s]{1,64}@(",
+  "new": "prompt: '^\\[[^\\[\\]@\\s]{1,64}@(",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a log line ends the echo",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "        if platform.is_unsolicited(line) {\n            continue;\n        }\n        let row",
+  "new": "        let row",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "a line scrolled with backspaces stays in the output",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "(index == 0 && shown.chars().count() <= tail + 1)",
+  "new": "false",
+  "test": "cargo test -p nocturne-drivers --lib"
+ }
+]
