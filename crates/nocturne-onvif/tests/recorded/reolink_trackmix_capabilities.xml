@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Envelope xmlns="http://www.w3.org/2003/05/soap-envelope" xmlns:_xmlns="xmlns" _xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" _xmlns:SOAP-ENC="http://www.w3.org/2003/05/soap-encoding" _xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" _xmlns:xsd="http://www.w3.org/2001/XMLSchema" _xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing" _xmlns:wsdd="http://schemas.xmlsoap.org/ws/2005/04/discovery" _xmlns:xop="http://www.w3.org/2004/08/xop/include" _xmlns:chan="http://schemas.microsoft.com/ws/2005/02/duplex" _xmlns:wsa5="http://www.w3.org/2005/08/addressing" _xmlns:c14n="http://www.w3.org/2001/10/xml-exc-c14n#" _xmlns:ds="http://www.w3.org/2000/09/xmldsig#" _xmlns:saml1="urn:oasis:names:tc:SAML:1.0:assertion" _xmlns:saml2="urn:oasis:names:tc:SAML:2.0:assertion" _xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" _xmlns:xenc="http://www.w3.org/2001/04/xmlenc#" _xmlns:wsc="http://docs.oasis-open.org/ws-sx/ws-secureconversation/200512" _xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" _xmlns:tt="http://www.onvif.org/ver10/schema" _xmlns:wsrfbf="http://docs.oasis-open.org/wsrf/bf-2" _xmlns:wstop="http://docs.oasis-open.org/wsn/t-1" _xmlns:wsrfr="http://docs.oasis-open.org/wsrf/r-2" _xmlns:ns1="http://www.onvif.org/ver20/media/wsdl" _xmlns:tdn="http://www.onvif.org/ver10/network/wsdl" _xmlns:tds="http://www.onvif.org/ver10/device/wsdl" _xmlns:tev="http://www.onvif.org/ver10/events/wsdl" _xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2" _xmlns:timg="http://www.onvif.org/ver20/imaging/wsdl" _xmlns:tmd="http://www.onvif.org/ver10/deviceIO/wsdl" _xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" _xmlns:trc="http://www.onvif.org/ver10/recording/wsdl" _xmlns:trp="http://www.onvif.org/ver10/replay/wsdl" _xmlns:trt="http://www.onvif.org/ver10/media/wsdl" _xmlns:trv="http://www.onvif.org/ver10/receiver/wsdl" _xmlns:tse="http://www.onvif.org/ver10/search/wsdl" _xmlns:ter="http://www.onvif.org/ver10/error" _xmlns:tns1="http://www.onvif.org/ver10/topics" _xmlns:tan="http://www.onvif.org/ver20/analytics/wsdl">
+  <Header xmlns="http://www.w3.org/2003/05/soap-envelope">
+    <Security xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">
+      <UsernameToken xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">
+        <Username xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">operator</Username>
+        <Password xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">AAAAAAAAAAAAAAAAAAAAAAAAAAA=</Password>
+        <Nonce xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">AAAAAAAAAAAAAAAAAAAAAA==</Nonce>
+        <Created xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">2026-01-13T18:40:40Z</Created>
+      </UsernameToken>
+    </Security>
+  </Header>
+  <Body xmlns="http://www.w3.org/2003/05/soap-envelope">
+    <GetCapabilitiesResponse xmlns="http://www.onvif.org/ver10/device/wsdl">
+      <Capabilities xmlns="http://www.onvif.org/ver10/device/wsdl">
+        <Analytics xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.236:8000/onvif/analytics_service</XAddr>
+          <RuleSupport xmlns="http://www.onvif.org/ver10/schema">true</RuleSupport>
+          <AnalyticsModuleSupport xmlns="http://www.onvif.org/ver10/schema">true</AnalyticsModuleSupport>
+        </Analytics>
+        <Device xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.236:8000/onvif/device_service</XAddr>
+          <Network xmlns="http://www.onvif.org/ver10/schema">
+            <IPFilter xmlns="http://www.onvif.org/ver10/schema">false</IPFilter>
+            <ZeroConfiguration xmlns="http://www.onvif.org/ver10/schema">false</ZeroConfiguration>
+            <IPVersion6 xmlns="http://www.onvif.org/ver10/schema">false</IPVersion6>
+            <DynDNS xmlns="http://www.onvif.org/ver10/schema">false</DynDNS>
+          </Network>
+          <System xmlns="http://www.onvif.org/ver10/schema">
+            <DiscoveryResolve xmlns="http://www.onvif.org/ver10/schema">true</DiscoveryResolve>
+            <DiscoveryBye xmlns="http://www.onvif.org/ver10/schema">true</DiscoveryBye>
+            <RemoteDiscovery xmlns="http://www.onvif.org/ver10/schema">false</RemoteDiscovery>
+            <SystemBackup xmlns="http://www.onvif.org/ver10/schema">false</SystemBackup>
+            <SystemLogging xmlns="http://www.onvif.org/ver10/schema">false</SystemLogging>
+            <FirmwareUpgrade xmlns="http://www.onvif.org/ver10/schema">false</FirmwareUpgrade>
+            <SupportedVersions xmlns="http://www.onvif.org/ver10/schema">
+              <Major xmlns="http://www.onvif.org/ver10/schema">21</Major>
+              <Minor xmlns="http://www.onvif.org/ver10/schema">6</Minor>
+            </SupportedVersions>
+          </System>
+          <IO xmlns="http://www.onvif.org/ver10/schema"></IO>
+          <Security xmlns="http://www.onvif.org/ver10/schema">
+            <TLS1.1 xmlns="http://www.onvif.org/ver10/schema">false</TLS1.1>
+            <TLS1.2 xmlns="http://www.onvif.org/ver10/schema">false</TLS1.2>
+            <OnboardKeyGeneration xmlns="http://www.onvif.org/ver10/schema">false</OnboardKeyGeneration>
+            <AccessPolicyConfig xmlns="http://www.onvif.org/ver10/schema">false</AccessPolicyConfig>
+            <X.509Token xmlns="http://www.onvif.org/ver10/schema">false</X.509Token>
+            <SAMLToken xmlns="http://www.onvif.org/ver10/schema">false</SAMLToken>
+            <KerberosToken xmlns="http://www.onvif.org/ver10/schema">false</KerberosToken>
+            <RELToken xmlns="http://www.onvif.org/ver10/schema">false</RELToken>
+          </Security>
+        </Device>
+        <Events xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.236:8000/onvif/event_service</XAddr>
+          <WSSubscriptionPolicySupport xmlns="http://www.onvif.org/ver10/schema">true</WSSubscriptionPolicySupport>
+          <WSPullPointSupport xmlns="http://www.onvif.org/ver10/schema">true</WSPullPointSupport>
+          <WSPausableSubscriptionManagerInterfaceSupport xmlns="http://www.onvif.org/ver10/schema">false</WSPausableSubscriptionManagerInterfaceSupport>
+        </Events>
+        <Imaging xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.236:8000/onvif/imaging_service</XAddr>
+        </Imaging>
+        <Media xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.236:8000/onvif/media_service</XAddr>
+          <StreamingCapabilities xmlns="http://www.onvif.org/ver10/schema">
+            <RTPMulticast xmlns="http://www.onvif.org/ver10/schema">false</RTPMulticast>
+            <RTP_TCP xmlns="http://www.onvif.org/ver10/schema">true</RTP_TCP>
+            <RTP_RTSP_TCP xmlns="http://www.onvif.org/ver10/schema">true</RTP_RTSP_TCP>
+            <Extension xmlns="http://www.onvif.org/ver10/schema"></Extension>
+          </StreamingCapabilities>
+          <Extension xmlns="http://www.onvif.org/ver10/schema">
+            <ProfileCapabilities xmlns="http://www.onvif.org/ver10/schema">
+              <MaximumNumberOfProfiles xmlns="http://www.onvif.org/ver10/schema">10</MaximumNumberOfProfiles>
+            </ProfileCapabilities>
+          </Extension>
+        </Media>
+        <PTZ xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.236:8000/onvif/ptz_service</XAddr>
+        </PTZ>
+        <Extension xmlns="http://www.onvif.org/ver10/schema">
+          <DeviceIO xmlns="http://www.onvif.org/ver10/schema">
+            <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.236:8000/onvif/deviceIO_service</XAddr>
+            <VideoSources xmlns="http://www.onvif.org/ver10/schema">1</VideoSources>
+            <VideoOutputs xmlns="http://www.onvif.org/ver10/schema">0</VideoOutputs>
+            <AudioSources xmlns="http://www.onvif.org/ver10/schema">1</AudioSources>
+            <AudioOutputs xmlns="http://www.onvif.org/ver10/schema">1</AudioOutputs>
+            <RelayOutputs xmlns="http://www.onvif.org/ver10/schema">0</RelayOutputs>
+          </DeviceIO>
+        </Extension>
+      </Capabilities>
+    </GetCapabilitiesResponse>
+  </Body>
+</Envelope>
