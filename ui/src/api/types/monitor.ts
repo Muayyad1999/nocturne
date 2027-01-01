@@ -185,9 +185,9 @@ export interface Alert {
    */
   notified_at: number | null;
   /**
-   * The channel ids `alerts.raise` named for this alert: `null` is the usual
-   * routing (the rule's channels, or every enabled one), an empty list is
-   * nobody.
+   * The channel ids `alerts.raise` named for this alert, or those of its
+   * rule once that has been deleted: `null` is the usual routing (the rule's
+   * channels, or every enabled one), an empty list is nobody.
    */
   notify: string[] | null;
   /**
@@ -200,6 +200,18 @@ export interface Alert {
    * for a rule, whatever the caller passed for `alerts.raise`.
    */
   dedup_key: string;
+  /**
+   * The screen channels its firing notice went to: those of its audience
+   * that were switched on and whose `min_severity` admitted it when it was
+   * announced, the highest `min_severity` first, then by name ignoring case,
+   * then by id. Set once, with `notified_at`, and never changed afterwards
+   * (not by an edit of the rule or a channel, not by a later severity), so
+   * the screens that heard the firing notice are the ones that hear the
+   * resolved one. Always present: `[]` while nobody has been told, for an
+   * alert raised for nobody, and for every alert announced before screen
+   * channels existed. An id may name a channel deleted since: skip it.
+   */
+  screens: string[];
 }
 
 /** What a rule watches for. Tagged by `type`. */
@@ -298,7 +310,69 @@ export type ChannelKind =
   | 'teams'
   | 'discord'
   /** SMTP, with STARTTLS where the server offers it. */
-  | 'email';
+  | 'email'
+  /**
+   * What open Nocturne windows listen to. It sends nothing over the network:
+   * it has no URL, password, mail server or receiver, and nothing of it is in
+   * the vault. See `docs/dev/spec-local-alerts.md`.
+   */
+  | 'screen';
+
+/** A sound a screen makes, as a score of tones; `none` is silence. */
+export type ScreenSound = 'siren' | 'alarm' | 'double' | 'chime' | 'none';
+
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export interface QuietHours {
+  /** `HH:MM`, 24-hour, read on each screen's own clock. */
+  from: string;
+  /** Earlier than `from` means the next morning. */
+  to: string;
+  /** The days a quiet period starts on, in order (`mon` first), once each. */
+  days: Weekday[];
+  /** What still sounds and speaks during it. */
+  keep: 'none' | 'critical';
+}
+
+/**
+ * What a screen does with a notice of a screen channel. Every field is
+ * present in what the engine answers. A `screen` sent to
+ * `notify.channels.save` replaces the stored one whole: a field it leaves out
+ * takes its default (below), not the stored value.
+ *
+ * Defaults (the built-in channel's, and a new screen channel's): sounds
+ * `critical: siren, high: alarm, medium: double, low: chime, info: none`;
+ * `resolved: chime`; repeat every 60 s, 10 times in all, for `critical`;
+ * `speak`, `include_device` and `include_title` off;
+ * `system_notification: away`; no quiet hours.
+ */
+export interface ScreenSettings {
+  /** One sound per severity. */
+  sounds: Record<Severity, ScreenSound>;
+  /** Played once when the alert's resolved notice arrives. */
+  resolved: ScreenSound;
+  /** 0 = never; otherwise 30–3600. */
+  repeat_every_s: number;
+  /** How many times in all, the first included: 1–100. */
+  repeat_max: number;
+  /** Repeats are for this severity and worse. */
+  repeat_min_severity: Severity;
+  /** Say a line when a notice arrives. */
+  speak: boolean;
+  /**
+   * The device's name, in the spoken line and in system notifications. Off
+   * unless asked for: it can be what the device calls itself.
+   */
+  include_device: boolean;
+  /**
+   * The alert's title instead of its rule's name, in the same two places.
+   * Off unless asked for: a title can hold text a device wrote.
+   */
+  include_title: boolean;
+  /** `away`: only while the window is not in front. */
+  system_notification: 'away' | 'always' | 'never';
+  quiet: QuietHours | null;
+}
 
 export interface EmailSettings {
   host: string;
@@ -330,12 +404,28 @@ export interface Channel {
    * sent to; its test says why.
    */
   own_network: boolean;
+  /** Always `false` for a screen channel, which has no secret. */
   has_secret: boolean;
+  /**
+   * When a notice last went to it. For a screen channel: when the engine last
+   * announced a notice to the screens listening to it (or a test).
+   */
   last_sent_at: number | null;
-  /** Why the last attempt failed. Never contains the URL or the password. */
+  /**
+   * Why the last attempt failed. Never contains the URL or the password.
+   * Always `null` for a screen channel: nothing is sent over the network.
+   */
   last_error: string | null;
   created_at: number;
   updated_at: number;
+  /**
+   * Shipped with Nocturne (the screen channel `builtin.screens`, "Nocturne
+   * screens"): it can be edited, renamed and switched off, not deleted.
+   * Not a parameter of `notify.channels.save`.
+   */
+  builtin: boolean;
+  /** A screen channel's settings; `null` for every other kind. */
+  screen: ScreenSettings | null;
 }
 
 /** A channel as `notify.channels.list` answers it. */
@@ -346,11 +436,19 @@ export interface ChannelRow extends Channel {
    * channel saved before a rule existed can have one (an `http://` webhook not
    * marked `own_network`, an e-mail channel set to log in without STARTTLS),
    * since a save refuses what breaks a rule; it is worked out for each answer,
-   * so a list shows it before any alert is lost.
+   * so a list shows it before any alert is lost. Or the vault does not give the
+   * channel's secret, in the vault's own words, for another reason than being
+   * locked (`locked` says that). Always `null` for a screen channel.
    */
   refused: string | null;
+  /**
+   * Nothing is sent to it until the vault is unlocked, because its URL or its
+   * password is in there. Not a fault of the channel: it goes on by itself.
+   */
+  locked: boolean;
+  /** How many notices wait for that and are sent then, if they are still true. */
+  held: number;
 }
-
 
 // ----------------------------------------------------------- service checks
 
@@ -458,6 +556,8 @@ export type CheckCode =
   | 'probe_unavailable'
   /** Something local failed — out of sockets, not the service's doing. */
   | 'local_error'
+  /** The credential is in the vault, and the vault is locked. */
+  | 'vault_locked'
   // Below here: only on a history row whose `status` is `unknown`.
   /**
    * The check went unrun for longer than its cadence allows (the application
@@ -893,10 +993,11 @@ export interface DeviceState {
 /** Something a person should look at in the installation, not on a device. */
 export interface MonitorProblem {
   /**
-   * `unreachable`, `no_probe`, `snmp_credential`, `channel`, `ping_method`,
-   * `maintenance`, `interfaces`, `checks` (service checks that are not
-   * answering) or `checks_blind` (service checks that cannot run — a blind
-   * spot, not a failure).
+   * `vault_locked` (nothing that needs a stored password is asked; `count`
+   * is the devices), `unreachable`, `no_probe`, `snmp_credential`, `channel`,
+   * `ping_method`, `maintenance`, `interfaces`, `checks` (service checks that
+   * are not answering) or `checks_blind` (service checks that cannot run — a
+   * blind spot, not a failure).
    */
   kind: string;
   message: string;
@@ -1199,10 +1300,19 @@ export interface IfIndexMap {
 }
 
 export interface AlertSummary {
+  /** Every open alert, however many there are; `alerts.list` gives at most 2,000. */
   open: number;
   /** Open alerts per severity name. */
   by_severity: Record<string, number>;
   newest: Alert | null;
+  /**
+   * What the desktop's tray and badge show. `firing` counts the open alerts
+   * in state `firing` (snoozed ones included: a snooze silences, it does not
+   * answer) whose `screens` holds at least one screen channel that exists and
+   * is switched on now; `worst` is the highest severity among them, `null`
+   * when there are none. A channel switched off takes its alerts out at once.
+   */
+  on_screens: { firing: number; worst: Severity | null };
 }
 
 /** Fields left out keep what is stored; `condition` is required for a new rule. */
@@ -1254,32 +1364,66 @@ export interface MaintenanceSaveParams {
   note?: string;
 }
 
+/**
+ * `kind` changes only within a family — the URL kinds (`webhook`, `slack`,
+ * `teams`, `discord`), `email`, `screen` — and a change across families is
+ * refused (`kind`). A screen channel takes none of `url`, `password`, `email`
+ * or `own_network: true`: each is refused naming itself, even an empty `url`
+ * or `password`.
+ */
 export interface ChannelSaveParams {
   id?: string;
   name: string;
   kind: ChannelKind;
   enabled?: boolean;
+  /**
+   * Left out: what is stored, or for a new channel `info` — `high` for a new
+   * screen channel.
+   */
   min_severity?: Severity;
+  /** E-mail only. */
   email?: EmailSettings;
   /**
-   * The webhook URL, for every kind but `email`. Stored in the vault and
-   * never returned. Absent leaves what is stored; an empty string clears it.
+   * The webhook URL, for the URL kinds only. Stored in the vault and never
+   * returned. Absent leaves what is stored; an empty string clears it.
    * `https://`, or `http://` with `own_network`; never `http://` with a user
    * name or password in it.
    */
   url?: string;
-  /** The SMTP password, same rules. */
+  /** The SMTP password, e-mail only; same rules. */
   password?: string;
   /**
    * The webhook's receiver is on your own network, which lets its URL be
    * `http://`. Absent leaves what is stored (off for a new channel). Only
-   * `false` is accepted for e-mail, so leave it out there.
+   * `false` is accepted for e-mail and for a screen channel, so leave it out
+   * there.
    */
   own_network?: boolean;
+  /**
+   * A screen channel's settings, and refused on any other kind. Left out or
+   * `null`: what is stored, or for a new screen channel the defaults. Given:
+   * it replaces the stored settings whole, a field it leaves out taking its
+   * default. Quiet `days` are stored in order, once each.
+   */
+  screen?: ScreenSettings | null;
 }
 
 /** The fields of the channel form a refusal of `notify.channels.save` can be about. */
-export type ChannelField = 'name' | 'kind' | 'url' | 'own_network' | 'host' | 'from' | 'to' | 'starttls';
+export type ChannelField =
+  | 'name'
+  | 'kind'
+  | 'url'
+  | 'own_network'
+  | 'host'
+  | 'from'
+  | 'to'
+  | 'starttls'
+  | 'password'
+  | 'email'
+  | 'screen'
+  | 'repeat_every_s'
+  | 'repeat_max'
+  | 'quiet';
 
 /**
  * `details` of an `invalid` from `notify.channels.save`: which field the
@@ -1303,7 +1447,7 @@ export interface JobStarted {
 
 export interface ChannelTestResult {
   sent: boolean;
-  /** How many attempts it took (1–3). */
+  /** How many attempts it took (1–3); always 1 for a screen channel. */
   attempts: number;
 }
 
@@ -1431,7 +1575,9 @@ export interface CheckKindInfo {
  */
 /**
  * `monitor.poll_now` — poll the named devices at once, as a job.
- * `PollNowParams` → `JobStarted`.
+ * `PollNowParams` → `JobStarted`. The job's result counts `{polled, up, down,
+ * unknown, failed}`; `unknown` are the devices that could not be asked,
+ * because the vault with their logins is locked.
  */
 /**
  * `monitor.device` — everything known about one device right now.
@@ -1498,18 +1644,24 @@ export interface CheckKindInfo {
  * `AlertClearResult`. Refuses with `forbidden` when the alert belongs to an
  * alert rule.
  */
-/** `alerts.summary` — open alerts by severity. No params → `AlertSummary`. */
+/**
+ * `alerts.summary` — open alerts by severity, and what rings on screens. No
+ * params → `AlertSummary`.
+ */
 /**
  * `alerts.rules.list` — every rule, most severe first. No params →
  * `AlertRule[]`.
  */
 /**
  * `alerts.rules.save` — create or change a rule. `AlertRuleSaveParams` →
- * `AlertRule`.
+ * `AlertRule`. The alerts it has open where it no longer looks — switched
+ * off, or covering fewer devices — are resolved a moment later, each with an
+ * `alerts.changed`.
  */
 /**
- * `alerts.rules.delete` — delete a rule. `IdParams` → `Deleted`. Built-in
- * rules are refused with `forbidden`: switch them off instead.
+ * `alerts.rules.delete` — delete a rule. `IdParams` → `Deleted`. The alerts
+ * it has open are resolved a moment later, each with an `alerts.changed`.
+ * Built-in rules are refused with `forbidden`: switch them off instead.
  */
 /**
  * `alerts.rules.test` — what a rule would fire on, against stored data,
@@ -1532,7 +1684,9 @@ export interface CheckKindInfo {
  */
 /**
  * `notify.channels.delete` — delete a channel and its secret. `IdParams` →
- * `Deleted`.
+ * `Deleted`. The built-in screen channel (`builtin: true`) is refused with
+ * `forbidden`: switch it off instead. Alerts that rang on a deleted screen
+ * channel keep its id in their `screens`.
  */
 /**
  * `notify.channels.test` — send a clearly marked test message.
@@ -1541,6 +1695,11 @@ export interface CheckKindInfo {
  * with a message that starts `nothing was sent:`, when the channel as stored
  * may not be sent to (an `http://` URL not marked `own_network`, an e-mail
  * channel that would log in without encryption).
+ *
+ * For a screen channel nothing is sent over the network: the engine
+ * publishes one `notify.screen_tested`, which every screen listening to the
+ * channel plays as a test (whether or not the channel is switched on), and
+ * answers `{sent: true, attempts: 1}`.
  */
 
 // ------------------------------------------------------------------- events
@@ -1549,7 +1708,8 @@ export interface CheckKindInfo {
 export interface MonitorPolledEvent {
   device_id: string;
   at: number;
-  ok: boolean;
+  /** `null` when the poll asked nobody, or could not: it says nothing about the device. */
+  ok: boolean | null;
 }
 
 /** `monitor.interfaces` — a device's interface table has changed. */
@@ -1582,7 +1742,9 @@ export interface AlertsChangedEvent {
    * `null` on every other change. Something that shows its own notification
    * goes by this field alone — not by `alert.count`, `muted_by_maintenance`
    * or `lab`: it already accounts for maintenance windows, snoozes, the lab
-   * setting and `notify: []`.
+   * setting and `notify: []`. Which screens the notice went to is
+   * `alert.screens`: an alert raised with its own list of channels can be
+   * announced (`'firing'`) and still name no screen channel.
    */
   notification: 'firing' | 'resolved' | null;
 }
@@ -1613,6 +1775,12 @@ export interface MonitorStatusChangedEvent {
   ok?: boolean;
 }
 
+/** `notify.screen_tested` — a test of a screen channel: every screen listening plays it. */
+export interface NotifyScreenTestedEvent {
+  channel_id: string;
+  name: string;
+}
+
 /**
  * The events this feature publishes. `devices.state` comes from the core
  * (`nocturne_app::model::DeviceState`) and is republished on every poll.
@@ -1625,4 +1793,5 @@ export type MonitorEvent =
   | { topic: 'monitor.radio.updated'; payload: MonitorRadioUpdatedEvent }
   | { topic: 'alerts.changed'; payload: AlertsChangedEvent }
   | { topic: 'checks.ran'; payload: ChecksRanEvent }
-  | { topic: 'monitor.status_changed'; payload: MonitorStatusChangedEvent };
+  | { topic: 'monitor.status_changed'; payload: MonitorStatusChangedEvent }
+  | { topic: 'notify.screen_tested'; payload: NotifyScreenTestedEvent };

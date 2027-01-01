@@ -146,6 +146,7 @@ pub async fn check(
         detail.push_str(UNAUTHENTICATED);
     }
     Ok(Some(Finding {
+        place: None,
         detection: UNPLANNED_RELOAD,
         at,
         device_id: Some(device_id.to_string()),
