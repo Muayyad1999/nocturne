@@ -121,7 +121,7 @@ export function DeviceTypes() {
     const profiles = list.data?.profiles ?? [];
     if (text === '') return profiles;
     return profiles.filter((profile) =>
-      `${profile.id} ${profile.name} ${profile.vendor} ${profile.os} ${profile.description}`
+      `${profile.id} ${profile.name} ${profile.vendor} ${profile.os} ${profile.kind ?? ''} ${profile.description}`
         .toLowerCase()
         .includes(text),
     );
@@ -181,7 +181,9 @@ export function DeviceTypes() {
       header: 'Can read',
       sortValue: (profile) => profile.collects.length,
       cell: (profile) =>
-        profile.collects.length === 0 ? (
+        profile.kind ? (
+          <span className={styles.muted}>{profile.kind}: no command line</span>
+        ) : profile.collects.length === 0 ? (
           <span className={styles.muted}>nothing yet</span>
         ) : (
           <Tooltip content={profile.collects.map((kind) => KIND_SHORT[kind]).join(', ')}>
@@ -197,7 +199,11 @@ export function DeviceTypes() {
       width: 118,
       sortValue: (profile) => Number(profile.can_configure),
       cell: (profile) =>
-        profile.can_configure ? 'Yes' : <span className={styles.muted}>Read only</span>,
+        profile.can_configure ? (
+          'Yes'
+        ) : (
+          <span className={styles.muted}>{profile.kind ? '—' : 'Read only'}</span>
+        ),
     },
     {
       id: 'devices',

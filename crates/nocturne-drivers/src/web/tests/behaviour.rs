@@ -134,6 +134,28 @@ fn every_profile_that_was_there_loads_to_the_same_value() {
 }
 
 #[test]
+fn a_camera_is_never_taken_for_something_with_a_command_line() {
+    let (registry, _) = Registry::builtin();
+    let mut cameras = 0;
+    for platform in registry.platforms() {
+        let profile = &platform.profile;
+        if profile.web.is_none() {
+            continue;
+        }
+        cameras += 1;
+        let id = &profile.id;
+        // Detection walks all types, and so do backup, collection and changes.
+        assert!(profile.detect.sysobjectid.is_empty(), "{id}");
+        assert!(profile.detect.sysdescr.is_empty(), "{id}");
+        assert!(profile.detect.banner.is_empty(), "{id}");
+        assert!(profile.detect.probes.is_empty(), "{id}");
+        assert!(profile.collect.is_empty(), "{id}");
+        assert!(!platform.policy().is_read_only("show version"), "{id}");
+    }
+    assert_eq!(cameras, 11);
+}
+
+#[test]
 fn each_built_in_file_says_what_it_never_met() {
     for id in files() {
         let registry = registry();

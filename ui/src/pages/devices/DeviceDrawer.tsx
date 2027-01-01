@@ -29,6 +29,7 @@ import { Select } from '@/design/Select';
 import { Switch } from '@/design/Switch';
 import { TagInput } from '@/design/TagInput';
 import { toast } from '@/design/Toast';
+import { commandLineTypes } from '@/lib/deviceTypes';
 import { defaultPort, TRANSPORT_OPTIONS } from './device';
 import { TestResult, TestResultPending } from './TestResult';
 import styles from './DeviceDrawer.module.css';
@@ -182,7 +183,7 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
 
   const profileOptions: ComboboxOption[] = [
     { value: '', label: 'Detect automatically', description: 'On the first connection' },
-    ...(profiles.data?.profiles ?? []).map((profile) => ({
+    ...commandLineTypes(profiles.data?.profiles, device?.profile).map((profile) => ({
       value: profile.id,
       label: profile.name,
       description: profile.id,

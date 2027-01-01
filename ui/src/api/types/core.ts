@@ -791,6 +791,8 @@ export interface ProfileSummary {
   collects: Kind[];
   can_configure: boolean;
   syntax: Syntax;
+  /** Only on a camera's or a recorder's type: it has no command line. */
+  kind?: 'camera' | 'recorder' | 'encoder' | 'intercom';
 }
 
 /** A row of `profiles.list`. */
