@@ -19,7 +19,7 @@ use crate::door::day;
 use crate::ops::counted;
 use crate::picture;
 use crate::settings::{Addresses, Use};
-use crate::tree::{self, hangs, written_place};
+use crate::tree::{self, hangs};
 
 /// What was asked for, and what is known of it before anybody looks.
 #[derive(Clone, Debug, Default)]
@@ -130,7 +130,7 @@ impl Judge<'_> {
                 near: None,
                 one_of: Vec::new(),
                 on,
-                place: thing.and_then(|of| self.written(of)),
+                place: thing.and_then(|of| super::written_at(view, of)),
                 state,
                 seen: None,
                 last: None,
@@ -142,19 +142,6 @@ impl Judge<'_> {
     }
 
     // --------------------------------------------------------------- places
-
-    fn written(&self, of: &Ref) -> Option<PlaceAt> {
-        let place = written_place(self.basis.view, of)?;
-        Some(PlaceAt {
-            id: place.id,
-            of: place.of,
-            path: place.path,
-            sure: true,
-            served_by: None,
-            basis: place.basis,
-            from: From::Written,
-        })
-    }
 
     fn at(&self, place: &Ref, sure: bool, basis: How, from: From) -> Option<PlaceAt> {
         let view = self.basis.view;
@@ -574,14 +561,7 @@ impl Judge<'_> {
             return self.on_a_box(draft, target, held);
         }
         let learnt = self.learnt(held);
-        let heard: Vec<rules::Heard> = self
-            .basis
-            .said_by(&held.switch)
-            .map(|said| said.heard_on(&held.key))
-            .unwrap_or_default()
-            .iter()
-            .map(|one| one.heard)
-            .collect();
+        let heard = self.basis.heard(held);
         let used_for = self.used_for(held);
         let explained = rules::explained(&OnPort {
             learnt: &learnt,

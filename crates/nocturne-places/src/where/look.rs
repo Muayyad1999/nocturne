@@ -21,7 +21,6 @@ pub struct Sighting {
 #[derive(Clone, Debug, Deserialize)]
 pub struct InLab {
     pub lab_id: String,
-    pub name: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

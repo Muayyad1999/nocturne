@@ -81,6 +81,9 @@ pub struct Request {
     /// Fill the inventory's Site where it is empty. Missing: where the
     /// settings say so and nothing selects by that text yet.
     pub fill_site: Option<bool>,
+    /// Devices whose Site is written over with that of their place, although a
+    /// person typed it: what somebody chose in Review.
+    pub site_over: Vec<Ref>,
     /// Texts of a list that go to the vault or to Credentials, with the
     /// number of their row.
     pub held: Vec<(u32, Held)>,
@@ -142,6 +145,7 @@ impl ApplyParams {
             once: self.once,
             whys: self.whys,
             fill_site: self.fill_site,
+            site_over: Vec::new(),
             held,
             list,
         })

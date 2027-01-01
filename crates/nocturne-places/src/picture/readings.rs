@@ -31,6 +31,8 @@ pub struct Seen {
     pub transport: Transport,
     /// What the inventory has as its role, as somebody typed it.
     pub role: String,
+    /// Since when it is in the inventory.
+    pub made: i64,
     /// There is a way to ask it for its tables: a login, or SNMP.
     pub readable: bool,
     /// The monitor polls it: a ping counts.
@@ -252,6 +254,7 @@ impl Readings {
             lab: device.lab.as_ref().map(|lab| lab.lab_id.clone()),
             transport: device.transport,
             role: device.role.trim().to_owned(),
+            made: device.created_at,
             readable: device.transport != Transport::None || device.monitor.snmp,
             asked: device.monitor.enabled
                 && (device.monitor.icmp || device.monitor.snmp)
@@ -375,6 +378,7 @@ fn last_seen(app: &App) -> AppResult<Vec<Seen>> {
                 lab: row.get(6)?,
                 transport: Transport::None,
                 role: String::new(),
+                made: 0,
                 readable: false,
                 asked: false,
                 every: 0,

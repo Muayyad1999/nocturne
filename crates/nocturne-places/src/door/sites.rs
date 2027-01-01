@@ -66,6 +66,10 @@ pub struct Fill<'a> {
     /// Devices the list put somewhere. They count as moved when somebody
     /// asked, also where they stood there already.
     pub named: &'a [Ref],
+    /// Devices whose Site follows their place from now on, whatever somebody
+    /// typed there: the one way to write over it, and only as the answer to a
+    /// finding that shows both.
+    pub over: &'a [Ref],
 }
 
 /// Look at every device this list moves, or moves the place of, and write
@@ -85,6 +89,7 @@ pub async fn plan(
     if fill.asked == Some(true) {
         moved.extend(fill.named.iter().cloned());
     }
+    moved.extend(fill.over.iter().cloned());
     for change in draft.changes() {
         match change.row().map(|row| &row.body) {
             Some(Body::Gear(_)) => {
@@ -137,6 +142,11 @@ pub async fn plan(
                 before.view().gear(of).and_then(|gear| gear.site.clone())
             });
         let now = device.site.trim();
+        let wrote = if fill.over.contains(of) && !now.is_empty() {
+            Some(now.to_owned())
+        } else {
+            wrote
+        };
         if moved.contains(of)
             && let Some(text) = &text
         {
@@ -207,8 +217,13 @@ pub async fn plan(
     for ((from, to), count) in follow {
         let to = if to.is_empty() { "nothing" } else { &to };
         sites.touches.push(format!(
-            "The Site of {} goes from {from} to {to}, because it was written here",
-            counted(count, "device")
+            "The Site of {} goes from {from} to {to}{}",
+            counted(count, "device"),
+            if fill.over.is_empty() {
+                ", because it was written here"
+            } else {
+                ""
+            }
         ));
         for other in selects.get(&from).into_iter().flatten() {
             sites.touches.push(format!("{other} by Site {from}"));

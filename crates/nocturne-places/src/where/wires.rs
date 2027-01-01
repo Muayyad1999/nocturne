@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use nocturne_cabling::ident::{Names, Ref};
+use nocturne_cabling::ident::Ref;
 use nocturne_cabling::model::{CableKind, GearKind, GearState};
 use nocturne_cabling::rules::leads_on;
 

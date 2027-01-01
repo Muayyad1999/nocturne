@@ -38,10 +38,11 @@ use crate::out::{self, Assistant, Caller, Mark, Reach, Takes};
 use crate::picture::{self, Picture, Seen, View};
 use crate::settings;
 
-pub use answer::{Answer, NotRead, PlaceAt, Reading, Where, Word};
+pub use answer::{Answer, NotRead, Offer, PlaceAt, Reading, Where, Word};
 use judge::{Judge, Target};
 use look::{Located, Look};
 use ports::Basis;
+pub(crate) use ports::{kind as kind_of, one_line};
 use tables::Said;
 
 /// So many at once.
@@ -111,6 +112,38 @@ async fn find(app: &App, params: &WhereParams) -> AppResult<Answer> {
         all.push(by_text(&view, query, lab));
     }
     answer(app, &picture, all, PATIENCE).await
+}
+
+/// The answers for the first hits of a search, and for an address nothing is
+/// written about.
+pub(crate) async fn in_lines(
+    app: &App,
+    picture: &Picture,
+    refs: &[Ref],
+    bare: Option<&str>,
+) -> AppResult<Vec<Where>> {
+    let mut all: Vec<Asked> = {
+        let view = picture.view();
+        refs.iter()
+            .map(|of| Asked::One(of_thing(&view, None, of.clone())))
+            .collect()
+    };
+    all.extend(bare.map(|bare| by_text(&picture.view(), bare, None)));
+    Ok(answer(app, picture, all, PATIENCE).await?.rows)
+}
+
+/// The place somebody wrote for it, as an answer has it.
+pub(crate) fn written_at(view: &View<'_>, of: &Ref) -> Option<PlaceAt> {
+    let place = crate::tree::written_place(view, of)?;
+    Some(PlaceAt {
+        id: place.id,
+        of: place.of,
+        path: place.path,
+        sure: true,
+        served_by: None,
+        basis: place.basis,
+        from: answer::From::Written,
+    })
 }
 
 /// What somebody asked for, as far as the record and the inventory know it.
@@ -324,7 +357,7 @@ fn reading(
         let at = said
             .get(&device.id)
             .and_then(|said| said.learnt.as_ref().map(|learnt| learnt.at));
-        let kind = view.kind(&view.thing_of(&device.id));
+        let kind = ports::kind(view, &view.thing_of(&device.id));
         // A router with a table of addresses switches too; one without is no
         // switch that was forgotten.
         if at.is_none() && (kind != GearKind::Switch || !device.readable) {
@@ -397,14 +430,39 @@ pub(crate) async fn answer(
             sides.insert(target.lab.clone(), side);
         }
     }
+    let mut rows = said_of_all(app, &view, &looked, &sides, &uses, now);
+    named::name_them(app, &view, &looked, &mut rows).await;
+    // Of several sides the one that was asked about, which the first is.
+    let first = looked.first().and_then(|(asked, _)| {
+        let (Asked::One(target) | Asked::Several(target, _) | Asked::Nobody(target, _)) = asked;
+        sides.remove(&target.lab)
+    });
+    Ok(Answer {
+        at: now,
+        reading: first.map(|side| side.reading).unwrap_or_default(),
+        rows,
+    })
+}
+
+/// What is said of each, in the order they were asked.
+fn said_of_all(
+    app: &App,
+    view: &View<'_>,
+    looked: &[(Asked, Option<Look>)],
+    sides: &BTreeMap<Option<String>, Side>,
+    uses: &[settings::Use],
+    now: i64,
+) -> Vec<Where> {
+    let behind = ports::Behind::default();
     let mut rows = Vec::with_capacity(looked.len());
-    for (asked, look) in &looked {
+    for (asked, look) in looked {
         let (Asked::One(target) | Asked::Several(target, _) | Asked::Nobody(target, _)) = asked;
         let side = &sides[&target.lab];
         let basis = Basis {
-            view: &view,
+            view,
             said: &side.said,
             now,
+            behind: &behind,
         };
         let before = |mac: &str, _: Option<&str>| -> Vec<(String, String, i64)> {
             side.devices
@@ -417,7 +475,7 @@ pub(crate) async fn answer(
         };
         let judge = Judge {
             basis: &basis,
-            uses: &uses,
+            uses,
             reading: &side.reading,
             before: &before,
         };
@@ -429,8 +487,8 @@ pub(crate) async fn answer(
                 let kind = target
                     .thing
                     .as_ref()
-                    .map_or(GearKind::Unknown, |of| ports::kind(&view, of));
-                match (way(&view, kind, target), &target.thing) {
+                    .map_or(GearKind::Unknown, |of| ports::kind(view, of));
+                match (way(view, kind, target), &target.thing) {
                     (Way::Itself, Some(of)) => judge.itself(target, of),
                     (Way::Placed, Some(of)) => judge.placed(target, of),
                     _ => judge.not_looked(target),
@@ -438,15 +496,5 @@ pub(crate) async fn answer(
             }
         });
     }
-    named::name_them(app, &view, &looked, &mut rows).await;
-    // Of several sides the one that was asked about, which the first is.
-    let first = looked.first().and_then(|(asked, _)| {
-        let (Asked::One(target) | Asked::Several(target, _) | Asked::Nobody(target, _)) = asked;
-        sides.remove(&target.lab)
-    });
-    Ok(Answer {
-        at: now,
-        reading: first.map(|side| side.reading).unwrap_or_default(),
-        rows,
-    })
+    rows
 }

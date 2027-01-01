@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock};
 use nocturne_app::{App, AppBuilder, AppResult, Event, collect};
 use nocturne_cabling::ident::{self, port_key};
 use nocturne_cabling::rules::{Heard, Medium, medium};
-use nocturne_drivers::model::{ArpEntry, Interface, Kind, MacEntry, Neighbor};
+use nocturne_drivers::model::{Interface, Kind, MacEntry, Neighbor};
 use parking_lot::Mutex;
 use tokio::sync::broadcast::{self, error::TryRecvError};
 
@@ -39,8 +39,6 @@ pub struct Learnt {
 pub struct Said {
     pub learnt: Option<Learnt>,
     pub heard: HashMap<String, Vec<Neighbour>>,
-    /// Who has which IP address, where it routes.
-    pub arp: Option<(i64, Vec<(String, String)>)>,
     media: HashMap<String, Medium>,
     /// The link group a port is a member of.
     group: HashMap<String, String>,
@@ -127,7 +125,6 @@ fn learnt(at: i64, rows: Vec<MacEntry>, long: bool, group: &HashMap<String, Stri
 struct Raw {
     macs: Option<(i64, Vec<MacEntry>)>,
     heard: Vec<Neighbor>,
-    arp: Option<(i64, Vec<ArpEntry>)>,
     ports: Vec<Interface>,
 }
 
@@ -155,13 +152,6 @@ impl Raw {
         Said {
             learnt: self.macs.map(|(at, rows)| learnt(at, rows, long, &group)),
             heard,
-            arp: self.arp.map(|(at, rows)| {
-                let rows = rows
-                    .into_iter()
-                    .filter_map(|row| Some((row.ip.trim().to_owned(), ident::mac(&row.mac)?)))
-                    .collect();
-                (at, rows)
-            }),
             media,
             group,
             before: OnceLock::new(),
@@ -259,7 +249,6 @@ fn one_of(app: &App, device: &Seen) -> AppResult<Said> {
         heard: of(Kind::Neighbors)?
             .map(|stored| stored.typed())
             .unwrap_or_default(),
-        arp: of(Kind::Arp)?.map(|stored| (stored.collected_at, stored.typed())),
         ports: of(Kind::Interfaces)?
             .map(|stored| stored.typed())
             .unwrap_or_default(),
@@ -276,10 +265,6 @@ fn all_of(app: &App, devices: &[&Arc<Seen>]) -> AppResult<Vec<(String, Said)>> {
     for stored in collect::latest_all(app, Kind::Neighbors)? {
         let rows = stored.typed();
         raw.entry(stored.device_id).or_default().heard = rows;
-    }
-    for stored in collect::latest_all(app, Kind::Arp)? {
-        let rows = stored.typed();
-        raw.entry(stored.device_id).or_default().arp = Some((stored.collected_at, rows));
     }
     for stored in collect::latest_all(app, Kind::Interfaces)? {
         let rows = stored.typed();

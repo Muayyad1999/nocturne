@@ -4,12 +4,14 @@
 //! that are known to lead to another switch are the way there; if one is left
 //! it is the answer, and if several are, nobody can say which.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use nocturne_cabling::ident::{Names, Ref, RefKind, Side, fold, port_key};
 use nocturne_cabling::model::{GearKind, GearState};
-use nocturne_cabling::rules::leads_on;
+use nocturne_cabling::rules::{Heard, leads_on};
 use nocturne_drivers::ifname;
 
 use super::answer::Near;
@@ -18,11 +20,17 @@ use super::tables::Said;
 use super::wires::{self, Wired};
 use crate::picture::{Seen, View};
 
+/// The things that lead on behind a port, by that port.
+pub type Behind = RefCell<HashMap<Ref, Rc<[Ref]>>>;
+
 /// Everything a question is answered from, at one moment.
 pub struct Basis<'a> {
     pub view: &'a View<'a>,
     pub said: &'a BTreeMap<String, Arc<Said>>,
     pub now: i64,
+    /// Whose addresses lead on behind a port: the port to the core has
+    /// thousands, and is asked about with every camera of a list.
+    pub behind: &'a Behind,
 }
 
 /// A port that has the address, and where it leads.
@@ -166,6 +174,28 @@ impl<'a> Basis<'a> {
         Some(held)
     }
 
+    /// What names itself on a port. Of what somebody knows, the kind is what
+    /// it is known to be: an access point calls itself a bridge.
+    pub fn heard(&self, held: &Held) -> Vec<Heard> {
+        let Some(said) = self.said_by(&held.switch) else {
+            return Vec::new();
+        };
+        let lab = held.device.lab.as_deref();
+        said.heard_on(&held.key)
+            .iter()
+            .map(|one| {
+                let known = self
+                    .named(&one.name, &one.address, lab)
+                    .map(|of| self.kind(&of))
+                    .filter(|kind| *kind != GearKind::Unknown);
+                known.map_or(one.heard, |kind| Heard {
+                    kind,
+                    leads: Some(leads_on(kind)),
+                })
+            })
+            .collect()
+    }
+
     /// Whom the port leads to, those first who say so themselves.
     fn where_it_leads(&self, held: &mut Held, said: &Said, thing: Option<&Ref>) {
         let lab = held.device.lab.as_deref();
@@ -191,19 +221,35 @@ impl<'a> Basis<'a> {
             }
         }
         to.append(&mut held.to);
-        for mac in said.on(&held.key) {
-            if let Some(of) = self.owner(mac, lab)
-                && Some(&of) != thing
-                && of != held.switch
-                && leads_on(self.kind(&of))
-                && !wires::is_box(self.view, &of)
-            {
-                to.push(of);
-            }
-        }
+        to.extend(
+            self.leading_on(held, said)
+                .iter()
+                .filter(|of| Some(*of) != thing)
+                .cloned(),
+        );
         let mut met = BTreeSet::new();
         to.retain(|of| met.insert(of.clone()));
         held.to = to;
+    }
+
+    /// Everything with an address on the port that hands on the traffic of
+    /// others.
+    fn leading_on(&self, held: &Held, said: &Said) -> Rc<[Ref]> {
+        if let Some(known) = self.behind.borrow().get(&held.port) {
+            return known.clone();
+        }
+        let lab = held.device.lab.as_deref();
+        let found: Rc<[Ref]> = said
+            .on(&held.key)
+            .filter_map(|mac| self.owner(mac, lab))
+            .filter(|of| {
+                *of != held.switch && leads_on(self.kind(of)) && !wires::is_box(self.view, of)
+            })
+            .collect();
+        self.behind
+            .borrow_mut()
+            .insert(held.port.clone(), found.clone());
+        found
     }
 
     /// The ports of an answer of the map, once each.

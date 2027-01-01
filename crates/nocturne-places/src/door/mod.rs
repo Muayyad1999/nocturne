@@ -37,7 +37,7 @@ pub use types::{
 };
 pub use undo::{UndoParams, Undone};
 
-pub(crate) use hash::of_items as hash_of;
+pub(crate) use hash::{of_items as hash_of, of_text as hash_of_text};
 pub(crate) use prepare::{Inner, Prepared, inner, places_put_into};
 
 use crate::out::{self, Assistant, Caller, Mark, Reach, Takes};

@@ -300,6 +300,7 @@ async fn prepare(
             asked: Some(false),
             ticked: false,
             named: &[],
+            over: &[],
         },
     )
     .await?;
