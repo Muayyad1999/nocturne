@@ -239,6 +239,8 @@ fn nothing_a_real_routeros_answers_shows_a_secret() {
     let all = hides_what_routeros_prints("the built-in rules", |answer| {
         let shown = Redactor::new().redact_line_for_line(answer);
         assert_eq!(shown.lines().count(), answer.lines().count(), "{shown}");
+        let chat = Redactor::new();
+        assert_eq!(chat.restore(&chat.redact(answer)).text, answer);
         shown
     });
     // And what is beside a secret is still there to work with.
@@ -255,6 +257,10 @@ fn nothing_a_real_routeros_answers_shows_a_secret() {
         "u2          pppoe                 <secret:2>  default",
         "profile=default routes= ipv6-routes= limit-bytes-in=0",
         "static-transmit-key=key-0",
+        "\n;;; noc\n1   <secret:2>  10.0.0.0/8      none",
+        " 2   ;;; branch three of the customer with a long comment so that the line b...\n",
+        "a.long.domain.example.net  10.0.0.10",
+        "ospf interface-template add area=a1 auth=md5 auth-id=1 auth-key=<secret:",
     ] {
         assert!(all.contains(kept), "`{kept}` is gone\n{all}");
     }

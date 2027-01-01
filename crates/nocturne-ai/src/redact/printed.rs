@@ -36,14 +36,15 @@ static LINE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// The quote that closes a printed value: the line ends behind it, or the
 /// next property begins.
-static CLOSED: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r#""(?:[,;)}\]]*[ \t\r]*$|,?[ \t]+[a-z.][a-z0-9.-]*=|;[a-z.][a-z0-9.-]*=)"#)
-});
+static CLOSED: LazyLock<Regex> =
+    LazyLock::new(|| regex(r#""(?:[,;)}\]]*[ \t\r]*$|,?[ \t]+(?P<next>[a-z.][a-z0-9.-]*)=)"#));
 
 /// Where a value without quotes ends.
-static NEXT: LazyLock<Regex> = LazyLock::new(|| regex(r"[ \t]+[a-z.][a-z0-9.-]*=|[ \t\r]*$"));
+static NEXT: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"[ \t]+(?P<next>[a-z.][a-z0-9.-]*)=|[ \t\r]*$"));
 /// The same in the list `print as-value` makes.
-static NEXT_OF_LIST: LazyLock<Regex> = LazyLock::new(|| regex(r";[a-z.][a-z0-9.-]*=|[ \t\r]*$"));
+static NEXT_OF_LIST: LazyLock<Regex> =
+    LazyLock::new(|| regex(r";(?P<next>[a-z.][a-z0-9.-]*)=|[ \t\r]*$"));
 
 /// An entry of `/snmp community`, whose name is the secret. What stands
 /// behind the name is in no other menu in this order.
@@ -53,12 +54,25 @@ static COMMUNITY: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+static COMMUNITY_OF_LIST: LazyLock<Regex> =
+    LazyLock::new(|| regex(r";name=(?P<secret>[^\r\n]*?);read-access="));
+
+/// A line of a menu that has one entry, and of `print value-list`: the names
+/// end in one column, and behind them stand the values of every entry.
+static VALUES: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?m)^[ \t]+(?P<name>[a-z][a-z0-9-]*):(?:[ \t]+(?P<values>[^\r\n]*))?\r?$")
+});
+
 /// The titles of a table's columns.
 static TITLES: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?m)^[ \t]*#[ \t]+[A-Z][A-Z0-9.-]*(?:[ \t]+[A-Z][A-Z0-9.-]*)+[ \t]*\r?$")
 });
 static TITLE: LazyLock<Regex> = LazyLock::new(|| regex(r"[A-Z][A-Z0-9.-]*"));
 static ROW: LazyLock<Regex> = LazyLock::new(|| regex(r"^[ \t]*(?:\d+[ \t]|;;;)|^[ \t]{2,}\S"));
+
+/// Somebody's words about the entry, on a line above it and over all columns.
+static REMARK: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"^[ \t]*(?:\d+[ \t]+(?:[A-Z*]+[ \t]+)*)?;;;"));
 
 /// The secrets a column can hold, for a title the device had no room for
 /// (`AUTHENTICATIO...`).
@@ -95,8 +109,12 @@ pub(super) fn may_be_in(text: &str) -> bool {
 
 pub(super) fn find(text: &str, found: &mut Vec<Range<usize>>) {
     properties(text, found);
+    values(text, found);
     if text.contains("security=") {
-        for caps in COMMUNITY.captures_iter(text) {
+        for caps in COMMUNITY
+            .captures_iter(text)
+            .chain(COMMUNITY_OF_LIST.captures_iter(text))
+        {
             if let Some(name) = caps.name("secret") {
                 let quotes = usize::from(name.as_str().starts_with('"'));
                 push(text, name.start() + quotes..name.end() - quotes, found);
@@ -131,15 +149,14 @@ fn properties(text: &str, found: &mut Vec<Range<usize>>) {
         };
         if !text[value..end].starts_with('"') {
             let next = if list { &NEXT_OF_LIST } else { &NEXT };
-            let length = next
-                .find(&text[value..end])
-                .map_or(end - value, |next| next.start());
+            let before = &line[..value - start];
+            let length = ends(next, &text[value..end], before).unwrap_or(end - value);
             push(text, value..value + length, found);
             continue;
         }
         let value = value + 1;
-        if let Some(closed) = CLOSED.find(&text[value..end]) {
-            push(text, value..value + closed.start(), found);
+        if let Some(length) = ends(&CLOSED, &text[value..end], &line[..value - start]) {
+            push(text, value..value + length, found);
             continue;
         }
         // The value was too long for a line, and goes on for as long as the
@@ -151,11 +168,65 @@ fn properties(text: &str, found: &mut Vec<Range<usize>>) {
             if words.trim().is_empty() || line.len() - words.len() <= first {
                 break;
             }
-            if let Some(closed) = CLOSED.find(line) {
-                push(text, value..at + 1 + closed.start(), found);
+            if let Some(length) = ends(&CLOSED, line, "") {
+                push(text, value..at + 1 + length, found);
                 break;
             }
             at += 1 + line.len();
+        }
+    }
+}
+
+/// Where the value at the beginning of `rest` ends. A property is printed once
+/// in an entry, so what looks like one that stood in the line `before` is a
+/// part of the value (`password=a name=b`).
+fn ends(end: &Regex, rest: &str, before: &str) -> Option<usize> {
+    let entry = &before[before.rfind(".id=").unwrap_or(0)..];
+    end.captures_iter(rest)
+        .find(|caps| {
+            caps.name("next").is_none_or(|next| {
+                let next = format!("{}=", next.as_str());
+                next == ".id="
+                    || !entry
+                        .match_indices(&next)
+                        .any(|(at, _)| entry[..at].ends_with([' ', '\t', ';']) || at == 0)
+            })
+        })
+        .and_then(|caps| caps.get(0))
+        .map(|end| end.start())
+}
+
+fn values(text: &str, found: &mut Vec<Range<usize>>) {
+    let lines: Vec<_> = VALUES
+        .captures_iter(text)
+        .filter_map(|caps| {
+            let whole = caps.get(0)?;
+            let name = caps.name("name")?;
+            let column = name.end() - whole.start();
+            Some((whole.range(), column, name.as_str(), caps.name("values")))
+        })
+        .collect();
+    let together =
+        |a: usize, b: usize| lines[a].0.end + 1 == lines[b].0.start && lines[a].1 == lines[b].1;
+    for (at, (_, _, name, values)) in lines.iter().enumerate() {
+        let Some(values) = values else { continue };
+        let secret = [
+            "password",
+            "passphrase",
+            "secret",
+            "psk",
+            "community",
+            "-key",
+        ]
+        .iter()
+        .any(|word| name.ends_with(word))
+            && !NO_SECRET.iter().any(|public| name.ends_with(public));
+        let follows = at + 1 < lines.len() && together(at, at + 1);
+        let community = *name == "name" && follows && lines[at + 1].2 == "addresses";
+        let in_a_list = follows || at > 0 && together(at - 1, at);
+        if community || secret && in_a_list {
+            let length = values.as_str().trim_end().len();
+            push(text, values.start()..values.start() + length, found);
         }
     }
 }
@@ -194,7 +265,7 @@ fn table(text: &str, titles: Range<usize>, found: &mut Vec<Range<usize>>) {
         if !ROW.is_match(row) {
             break;
         }
-        if row.trim_start().starts_with(";;;") {
+        if REMARK.is_match(row) {
             continue;
         }
         for (from, to, cut) in &secret {

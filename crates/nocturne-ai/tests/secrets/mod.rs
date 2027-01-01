@@ -429,8 +429,8 @@ pub fn hides_what_routeros_prints(name: &str, mut redact: impl FnMut(&str) -> St
         "QFAnbWzJZ6vXn0n0b1qk9Yw5Yx1Yt0rJm2zqk3pQZkQ",
         "12345",
         "#x",
-        " x\"",
-        " b\"",
+        "comment\"",
+        "no way",
     ];
     let mut wrong = Vec::new();
     let mut all = String::new();

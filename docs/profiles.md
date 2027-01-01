@@ -449,6 +449,11 @@ prints in front.
 * **Quotes.** Where the platform quotes, a quote inside the value is escaped:
   `"(?P<secret>(?:[^"\\]|\\.)*)"`. A pattern that stops at the first quote
   shows the rest of the password.
+  RouterOS does so in `/export` only: `print` leaves a quote in a value as it
+  is, breaks a long value over two lines, and puts a secret in a table under a
+  title. The engine reads those forms itself
+  (`crates/nocturne-ai/src/redact/printed.rs`, held to answers recorded from a
+  real 6 and 7); a pattern for the exported form is enough.
 * **What must stay readable is half of the work.** `key 2580` is the number of a
   key and `password min-length 8` a rule about passwords. Say which words make it
   a secret; `no`, `show` and a description that talks about a password do not.
