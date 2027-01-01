@@ -24,6 +24,7 @@ import { pageGate } from './gate';
 import { LiveRegions } from './LiveRegions';
 import { ownSoundBuffer } from './ownSound';
 import { getThisScreen } from './prefs';
+import { reachable } from './reach';
 import { createRuntime, type Runtime } from './runtime';
 import { severityWord } from './severity';
 import { browserSpeech, createSpeaker } from './speech';
@@ -136,7 +137,11 @@ function LocalAlertsOn() {
     });
     instance.start(getThisScreen());
     setRuntime(instance);
-    return () => instance.dispose();
+    const unreachable = reachable(instance);
+    return () => {
+      unreachable();
+      instance.dispose();
+    };
   }, [desktop, queryClient]);
 
   useEffect(() => {
