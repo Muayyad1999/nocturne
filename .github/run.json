@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo tree -i aws-lc-rs --target all", "cargo tree -i openssl-sys --target all", "sudo apt-get install -y traceroute >/dev/null", "cargo test -p nocturne-netprobe", "sudo -E env \"PATH=$PATH\" \"CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}\" crates/nocturne-netprobe/tests/lab/run.sh"], "tests": [], "keep": []}
