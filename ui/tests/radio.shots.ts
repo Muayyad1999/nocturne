@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, type Page } from '@playwright/test';
 import { openApp, settle, type Theme } from './support/app';
-import type { LedgerGuard } from '../src/api/types/core';
+import type { LedgerGuard } from '../src/api/types/radio';
 import { channel, evaluation, ladder, link, manyLinks, NOW, proof, RadioWorld, Refusal, SEEN_WITH_MORE, unprepared } from './support/radio';
 
 test.describe.configure({ timeout: 240_000 });
