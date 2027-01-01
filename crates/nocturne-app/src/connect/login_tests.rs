@@ -479,6 +479,85 @@ async fn a_login_refused_over_telnet_says_which_name_was_typed() {
 }
 
 #[tokio::test]
+async fn only_a_line_that_can_be_opened_twice_is_signed_in_to_again() {
+    let app = builder().build();
+    let type_of = |id: &str| profiles::platform(&app, id).unwrap();
+    let router = type_of("mikrotik_routeros");
+    for (transport, again) in [
+        (Transport::Ssh, true),
+        (Transport::Telnet, true),
+        // The port is held until the far end lets go of it.
+        (Transport::Serial, false),
+        // A lab console is as wide as whoever opens it says, options or not.
+        (Transport::Sim, false),
+    ] {
+        assert_eq!(
+            signs_in_again(transport, &router, "admin"),
+            again,
+            "{transport:?}"
+        );
+    }
+    assert!(!signs_in_again(
+        Transport::Ssh,
+        &type_of("cisco_ios"),
+        "admin"
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_login_that_hangs_at_the_console_is_not_explained_as_a_refused_name() {
+    // It takes the name and the password and then says nothing more.
+    let (app, credential) = app_as("admin").await;
+    let id = app
+        .rpc(
+            "devices.create",
+            json!({
+                "name": "mute", "address": "127.0.0.1", "transport": "sim",
+                "credential_id": credential, "profile": "mikrotik_routeros",
+                "lab": {"lab_id": "l", "node": "mute"},
+            }),
+        )
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    app.state::<ConnectState>()
+        .set_sim_connector(Arc::new(Mute));
+    let err = cli(&app, &id, CliOptions::default()).await.err().unwrap();
+    assert!(
+        err.message.contains("check that the device type is right"),
+        "{}",
+        err.message
+    );
+    assert!(
+        !err.message.contains("The name Nocturne gave"),
+        "{}",
+        err.message
+    );
+}
+
+/// A console that asks who is there and has nothing to say to the answer.
+struct Mute;
+
+#[async_trait]
+impl SimConnector for Mute {
+    async fn open(&self, _: &App, _: &LabRef, _: u16, _: u16) -> AppResult<Connection> {
+        let (connection, mut backend) = Connection::pair(ConnectionInfo::default(), 64);
+        tokio::spawn(async move {
+            let data = Output::Data(b"\r\nLogin: ".to_vec().into());
+            let _ = backend.output.send(data).await;
+            while let Some(input) = backend.input.recv().await {
+                if matches!(input, Input::Close) {
+                    return;
+                }
+            }
+        });
+        Ok(connection)
+    }
+}
+
+#[tokio::test]
 async fn a_device_whose_type_does_not_exist_is_not_said_to_have_answered() {
     let router = Router::default();
     let server = router.serve(&["admin", WITH_OPTIONS]).await;

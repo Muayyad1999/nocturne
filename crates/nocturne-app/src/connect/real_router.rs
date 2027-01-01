@@ -7,6 +7,9 @@
 //!   cargo test -p nocturne-app --lib -- --ignored --nocapture real_router
 //! ```
 //!
+//! The test with a key wants `NOCTURNE_ROUTEROS_KEY` too: the path of a private
+//! RSA key without a passphrase, its public half beside it as `<path>.pub`.
+//!
 //! It passed on RouterOS 7.16.2 and 6.49.17 (CHR) on 1 January 2027. The
 //! scripted routers of the other tests behave as these two did.
 
@@ -242,6 +245,55 @@ async fn a_real_router_is_read_whatever_it_and_its_user_are_called() {
         refused.message.contains("`nobody+ct511w4098h`"),
         "{refused:?}"
     );
+}
+
+#[tokio::test]
+#[ignore = "needs a real RouterOS to sign in to, see the head of the file"]
+async fn a_real_router_takes_a_key_with_the_options_too() {
+    let real = Real::from_environment();
+    let path = std::env::var("NOCTURNE_ROUTEROS_KEY")
+        .expect("set NOCTURNE_ROUTEROS_KEY, see the head of this file");
+    let private = std::fs::read_to_string(&path).unwrap();
+    let public = std::fs::read_to_string(format!("{path}.pub")).unwrap();
+
+    let mut admin = real.sign_in("admin").await;
+    // A file of its own is how a key gets into both versions without SFTP.
+    exec(&mut admin, "/file print file=nocturne-key").await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    for command in [
+        format!(
+            "/file set [find name~\"nocturne-key\"] contents=\"{}\"",
+            public.trim()
+        ),
+        "/user add name=keyed group=full password=\"not used: 3Kx\"".into(),
+    ] {
+        quietly(&mut admin, &command).await;
+    }
+    let imported = exec(
+        &mut admin,
+        "/user ssh-keys import user=keyed public-key-file=nocturne-key.txt",
+    )
+    .await;
+    assert_eq!(imported.error, None, "{imported:?}");
+
+    // No password in the credential: only the key can have opened the door.
+    let (app, id) = real.device("keyed", "mikrotik_routeros").await;
+    let credential = app.rpc("credentials.list", json!(null)).await.unwrap()[0]["id"].clone();
+    app.rpc(
+        "credentials.update",
+        json!({"id": credential, "password": "", "private_key": private}),
+    )
+    .await
+    .unwrap();
+    let mut keyed = cli(&app, &id, CliOptions::default()).await.unwrap();
+    let text = "abcdefghij".repeat(20);
+    let answer = exec(&mut keyed, &format!(":put \"{text}\"")).await;
+    assert_eq!(answer.output, text, "the options were taken");
+    keyed.close().await;
+
+    exec(&mut admin, "/user remove keyed").await;
+    exec(&mut admin, "/file remove [find name~\"nocturne-key\"]").await;
+    admin.close().await;
 }
 
 #[tokio::test]

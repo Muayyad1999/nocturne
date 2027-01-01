@@ -2236,7 +2236,8 @@ mod tests {
         let (registry, _) = crate::profile::Registry::builtin();
         let known: std::collections::BTreeSet<&str> = registry
             .platforms()
-            .filter(|platform| !platform.is_abstract())
+            // A camera has no command line, so no prompt either.
+            .filter(|platform| !platform.is_abstract() && platform.profile.web.is_none())
             .map(|platform| platform.id())
             .collect();
         assert_eq!(
@@ -2265,6 +2266,109 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Shows its prompt, answers each line with `answers` in turn, and then
+    /// ends the session or falls silent. Keeps every byte it was sent.
+    struct Terse {
+        outbox: std::collections::VecDeque<&'static str>,
+        answers: std::collections::VecDeque<&'static str>,
+        hangs_up: bool,
+        sent: Arc<std::sync::Mutex<String>>,
+    }
+
+    impl Terse {
+        async fn session(
+            platform: Arc<Platform>,
+            answers: &[&'static str],
+            hangs_up: bool,
+            enter: Option<&str>,
+        ) -> (CliSession, Arc<std::sync::Mutex<String>>) {
+            let sent = Arc::<std::sync::Mutex<String>>::default();
+            let device = Terse {
+                outbox: ["SW1#"].into(),
+                answers: answers.iter().copied().collect(),
+                hangs_up,
+                sent: sent.clone(),
+            };
+            let options = SessionOptions {
+                enable: false,
+                init: false,
+                ..SessionOptions::default()
+            };
+            let session = CliSession::start_with(
+                Box::new(device),
+                platform,
+                &credentials(),
+                &options,
+                None,
+                enter.map(str::to_string),
+            )
+            .await
+            .unwrap();
+            (session, sent)
+        }
+    }
+
+    #[async_trait]
+    impl Channel for Terse {
+        async fn send(&mut self, data: &[u8]) -> Result<(), String> {
+            self.sent
+                .lock()
+                .unwrap()
+                .push_str(&String::from_utf8_lossy(data));
+            self.outbox.extend(self.answers.pop_front());
+            Ok(())
+        }
+
+        async fn recv(&mut self) -> Result<Option<Vec<u8>>, String> {
+            if let Some(text) = self.outbox.pop_front() {
+                return Ok(Some(text.as_bytes().to_vec()));
+            }
+            if self.answers.is_empty() && self.hangs_up {
+                return Ok(None);
+            }
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            Ok(None)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn enter_is_what_the_profile_says_once_the_session_is_bound_to_one() {
+        let (mut session, sent) =
+            Terse::session(permissive(), &["\r\nSW1#"; 2], false, Some("\r")).await;
+        session.exec("one").await.unwrap();
+        // What a banner named was wrong: this is no device that takes only `\r`.
+        let options = SessionOptions {
+            enable: false,
+            init: false,
+            ..SessionOptions::default()
+        };
+        session
+            .rebind(platform(), &credentials(), &options)
+            .await
+            .unwrap();
+        assert_eq!(*sent.lock().unwrap(), "one\r\n");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_that_never_ends_the_session_is_waited_for_no_longer_than_told() {
+        let (session, sent) = Terse::session(platform(), &[], false, None).await;
+        let started = tokio::time::Instant::now();
+        session.close_and_wait(Duration::from_secs(3)).await;
+        assert_eq!(started.elapsed(), Duration::from_secs(3));
+        assert_eq!(*sent.lock().unwrap(), "exit\n", "it was asked to end it");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_that_breaks_after_the_answer_does_not_lose_the_answer() {
+        // Nothing is echoed, so the driver looks once more after the prompt,
+        // and finds the session gone. The command had been answered by then.
+        let (mut session, _) = Terse::session(platform(), &["\r\nSW1#"], true, None).await;
+        let last = session.exec("do nothing").await.unwrap();
+        assert_eq!((last.output.as_str(), last.error), ("", None));
+        let gone = session.exec("show clock").await;
+        assert!(matches!(gone, Err(DriverError::Closed { .. })), "{gone:?}");
     }
 
     #[tokio::test(start_paused = true)]
