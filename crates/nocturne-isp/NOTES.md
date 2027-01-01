@@ -25,9 +25,10 @@ file is the contract as it now stands; this is the log.
   that and the bills that are not void it says which days are on a bill,
   what to bill next (`next`, `own_periods`), what is on no bill by now, and
   what a plan that ended leaves to settle (`Closing`). Nothing in it writes.
-* `db.rs` — five tables of this feature's own (`CREATE TABLE IF NOT EXISTS`
-  via `store.with`; a feature cannot add a core migration), two document
-  collections, paged queries, the shortfall join the arrears report is made
+* `db.rs` — seven tables of this feature's own (`CREATE TABLE IF NOT EXISTS`
+  via `store.with`; a feature cannot add a core migration), three document
+  collections, `adopt` (a payment from before settlements existed is given its
+  one, with the payment's own id, so that doing it again does nothing), paged queries, the shortfall join the arrears report is made
   of and its mirror for invoices settled beyond their total, and
   `atomically`: one transaction around a check and the write it guards. Every
   query takes `&impl Sql` — the store, or the connection of an open
@@ -48,12 +49,24 @@ file is the contract as it now stands; this is the log.
   refuse a period of the same kind that overlaps one already billed, leave
   out days that are on a bill, and round the parts of one amended plan
   together), the line that rounds a bill (`round_and_add_up`, the only place
-  one is written), issue (freezes, numbers, reads the due date as a
+  one is written), what is charged once and waits for a next bill, issue
+  (freezes, numbers, reads the due date as a
   day) and `would_issue`, void (reason required, refused with payments or
-  issued credit notes against it), reissue, lines on drafts, payments with
-  their conversion, credit notes (issue, allocate to an invoice, void), and
+  issued credit notes against it), reissue, lines on drafts, credit notes (issue, allocate to an invoice, void), and
   the derived `InvoiceStatus`/`paid`/`credited`/`outstanding`. Every function
   that writes is one transaction.
+* `payments.rs` — one receipt for several bills. `Split` holds the unpaid bills
+  of one customer, oldest first, and lays money on them; recording, a preview
+  and settling money on account are that one piece of arithmetic. Dividing a
+  sum in another currency over bills is by what each bill comes to and the
+  last one takes the rest, so the parts add up to what was handed over.
+  `takings` is the day's cash.
+* `deposits.rs` — the customer's money in our drawer: take, give back, keep
+  (which writes a payment under the deposit's own number), hold again, void.
+* `charges.rs` — the single charges of the price list, and those that wait for
+  a customer's next bill.
+* `clock.rs` — `believed`: paper dated by a clock more than 31 days from the
+  last entry asks first. `db::note_entry` keeps when that was.
 * `runs.rs` — what `billing.rs` does to one, done to many: the billing run
   over everybody who had a plan in the period, and issuing several drafts.
   Both preview unless told otherwise, write each customer or draft in a
@@ -67,7 +80,7 @@ file is the contract as it now stands; this is the log.
   zero, among them a latest reading older than the usage window
   (`no_recent_reading`) and one direction missing where the basis needs it
   (`no_rate_yet`, with a note naming the direction).
-* `api.rs` — 38 methods, four events, settings. No background task: nothing
+* `api.rs` — 53 methods, five events, settings. No background task: nothing
   here needs a clock, and a watcher would only have invented one.
 * `ui/src/api/types/isp.ts`; `cargo test`, `clippy -D warnings` and `fmt`
   clean.
@@ -128,10 +141,7 @@ file is the contract as it now stands; this is the log.
 
 ## Next, if this is picked up again
 
-* Allocating a payment on account to an invoice afterwards
-  (`isp.payment.allocate`), which the data model already allows for.
-  `isp.credit.allocate` does this for credit notes; a payment needs the rate
-  question answered first when its currency is not the invoice's.
+* A deposit that is given back in part. It ends whole today (decision 29).
 * A statement of account per customer (invoices and payments interleaved), for
   printing.
 * A run over the quarters and years that fall due in a month. Each is named

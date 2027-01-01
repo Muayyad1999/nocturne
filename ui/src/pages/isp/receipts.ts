@@ -3,7 +3,7 @@
  *
  * A receipt is one piece of paper with one number, whatever it settles:
  * three bills, a part of a fourth, and what is left stands on account
- * (`docs/dev/features/isp.md`, decision 22). Which bill gets how much is the
+ * (`docs/dev/features/isp.md`, decision 28). Which bill gets how much is the
  * engine's to work out, before the payment is written and while it is
  * (`isp.payment.record` with `dry_run`), so there is no sum in this file that
  * the engine did not send.

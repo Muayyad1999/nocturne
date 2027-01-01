@@ -36,6 +36,7 @@ async fn opened(books: &Value) -> Lab {
                     let cells = row.values().map(|cell| match cell {
                         Value::Number(number) => Cell::Integer(number.as_i64().expect("whole")),
                         Value::String(text) => Cell::Text(text.clone()),
+                        Value::Null => Cell::Null,
                         other => panic!("{table} holds {other}"),
                     });
                     conn.execute(
@@ -77,7 +78,18 @@ fn same(then: &Value, now: &Value, at: &str) {
         }
         (Value::Array(then), Value::Array(now)) => {
             assert_eq!(then.len(), now.len(), "how many there are in {at}");
-            for (index, (then, now)) in then.iter().zip(now).enumerate() {
+            // The arrears are a list to work through now, in an order of their
+            // own; who is on it and with what is what may not change.
+            let ordered = |rows: &[Value]| {
+                let mut rows = rows.to_vec();
+                if at == "arrears.customers" {
+                    rows.sort_by_key(|row| {
+                        row["customer_id"].to_string() + &row["currency"].to_string()
+                    });
+                }
+                rows
+            };
+            for (index, (then, now)) in ordered(then).iter().zip(&ordered(now)).enumerate() {
                 same(then, now, &format!("{at}[{index}]"));
             }
         }

@@ -81,10 +81,13 @@ enters what they actually got.
 | | |
 |---|---|
 | **Customer** | Who they are, how to reach them, where the service is, what state they are in (`active`, `suspended`, `cancelled`), and — the join to the rest of Nocturne — the device and interface that serves them |
-| **Tariff** | A named plan: how many megabits, the price (per megabit or flat), the currency, the billing period |
+| **Tariff** | A named plan: how many megabits down and, where it is less, up, the price (per megabit or flat), the currency, the billing period |
+| **Single charge** | What is charged once and has a price in the list: an installation, a visit, a router. Chosen, it is copied onto the bill and is that bill's from then on |
 | **Subscription** | A customer on a tariff from a first day to a last one, once it has one, holding **its own copy** of the agreed megabits and price |
 | **Invoice** | A period — or none, for a single charge — its lines, its total, its currency, when it is due, and its state |
-| **Payment** | What was actually received: amount, currency, date, method, reference, which invoice it settles, and a `Conversion` if the currency differs |
+| **Payment** | One act of paying, and one receipt with one `R-` number: amount, currency, date, method, who took it, reference. What no bill uses of it stands on account |
+| **Settlement** | So much of a payment set against one invoice, with a `Conversion` if the currencies differ. It stands until it is taken back, with a reason, and is kept then too |
+| **Deposit** | The customer's money in our drawer, for a router or a dish: its own kind of receipt (`D-`), in no revenue and in no balance, that ends given back or kept (decision 29) |
 | **Credit note** | An amount a customer no longer owes, with a **required reason**, its own `CN-` number, and the invoice it credits — or the account, until it is set against an invoice. Not a payment and not an edit |
 
 A subscription copies the price it was agreed at rather than pointing at the
@@ -175,48 +178,66 @@ nothing here touches a device.
 | `isp.currencies` | — | the accepted codes, their minor digits, their scale, and what 1,000 minor units of each is |
 | `isp.summary` | — | counts, states, per-currency arrears, what was received in the last 30 days (to one millisecond past now, as `isp.revenue`), usage coverage — **and no personal detail**, which makes it the one method fit to put in front of a model |
 | `isp.customers` | `{query?, state?, currency?, tower?, device_id?, limit?, cursor?}` | `{customers, matching, next_cursor}`, by name. `cursor` is the `next_cursor` of the page before (decision 20); the count and the page are read together |
-| `isp.customer.get` | `{id, invoices?}` | the customer (with `state_since`: when the account came into its state, null for one that never left it), their subscriptions, `billing` — `{today, plans, unbilled}`: per plan its first and last day, `billed_to`, the `next` stretch to bill it for and what of it is on no bill (decision 21) — their invoices, their balance per currency (`outstanding`, `on_account`, `credit_on_account`, `overpaid` — none netted against another), and their usage row |
+| `isp.customer.get` | `{id, invoices?}` | the customer (with `state_since`: when the account came into its state, null for one that never left it), their subscriptions, `billing` — `{today, plans, unbilled}`: per plan its first and last day, `billed_to`, the `next` stretch to bill it for and what of it is on no bill (decision 21) — their invoices, their balance per currency (`outstanding`, `on_account`, `credit_on_account`, `overpaid` — none netted against another), `next_bill` — the single charges that wait for their next bill (decision 32) — `deposits`, and their usage row. The customer carries `promise`, the day they said they would pay (decision 31) |
 | `isp.customer.save` | `{id?, code?, name?, currency?, phone?, email?, address?, site?, device_id?, interface?, tower?, location?, tags?, notes?}` | `{customer, created, warnings}` |
 | `isp.customer.state` | `{id, state, reason?, last_day?}` | `{customer, was, ended, device_changed: false, note}`. Cancelling ends the plans that still run, on `last_day` — today when none is given, never a day to come — and `ended` is what each leaves to settle, as `closing` below (decision 22). `last_day` with any other state is refused (`invalid`) |
-| `isp.customer.delete` | `{id}` | refused (`conflict`) once there is one invoice, payment or credit note, void ones included |
+| `isp.customer.promise` | `{id, day?, note?}` | the customer. `day` (`2026-01-08`) is the day they said they would pay, today or later; no `day` takes the promise off (decision 31) |
+| `isp.next_bill.add` | `{customer_id, description, amount}` | `{customer_id, charge, next_bill}`: one charge that goes onto their next bill, once (decision 32). Refused (`conflict`) for a cancelled account, and (`invalid`) in a currency they are not billed in |
+| `isp.next_bill.remove` | `{customer_id, id}` | the same, with what was taken off |
+| `isp.customer.delete` | `{id}` | refused (`conflict`) once there is one invoice, payment, deposit or credit note, void ones included |
 | `isp.tariffs` | — | each tariff with its period price and how many subscriptions were agreed on it |
-| `isp.tariff.save` | `{id?, name?, description?, mbit?, unit?, price?, period?}` | `{tariff, period_price, created, subscriptions_unaffected}` |
+| `isp.tariff.save` | `{id?, name?, description?, mbit?, upload_mbit?, unit?, price?, period?}` | `{tariff, period_price, created, subscriptions_unaffected}` |
 | `isp.tariff.delete` | `{id}` | refused while an active subscription is on it |
+| `isp.charges` | — | the single charges of the price list, by name: `{id, name, price}` |
+| `isp.charge.save` | `{id?, name?, price?}` | `{charge, created}`. What stands on a bill already keeps its own price |
+| `isp.charge.delete` | `{id}` | `{deleted, name}` |
 | `isp.subscriptions` | `{customer_id?, tariff_id?, state?}` | each with its `first_day` and `last_day` (null while it has none, and for terms that never had a day), `end_reason`, its monthly-equivalent price, and whether that division was exact |
-| `isp.subscription.create` | `{customer_id, tariff_id, mbit?, price?, unit?, period?, first_day? \| started_at?, note?}` | `{subscription, ended: null, warnings, note}` — the agreed figures are copied in |
-| `isp.subscription.amend` | `{id, tariff_id?, mbit?, price?, unit?, period?, first_day? \| from_at?, note?}` | `{subscription, ended, warnings, note}` — the old terms end, the new ones start on `first_day`. With `tariff_id` the name, megabits, price, unit and period are that tariff's, except for what is given beside it (decision 23). Refused (`invalid`) for a negative price, like a new subscription, for a day before the subscription started, and for a unit or a period that changes with no price said. With no day: today, or the plan's start if it has not begun (decision 19) |
+| `isp.subscription.create` | `{customer_id, tariff_id, mbit?, upload_mbit?, price?, unit?, period?, first_day? \| started_at?, note?}` | `{subscription, ended: null, warnings, note}` — the agreed figures are copied in |
+| `isp.subscription.amend` | `{id, tariff_id?, mbit?, upload_mbit?, price?, unit?, period?, first_day? \| from_at?, note?}` | `{subscription, ended, warnings, note}` — the old terms end, the new ones start on `first_day`. With `tariff_id` the name, megabits, price, unit and period are that tariff's, except for what is given beside it (decision 23). Refused (`invalid`) for a negative price, like a new subscription, for a day before the subscription started, and for a unit or a period that changes with no price said. With no day: today, or the plan's start if it has not begun (decision 19) |
 | `isp.subscription.end` | `{id, last_day? \| ended_at?, reason?, undo?}` | the subscription, with `closing` — `{subscription_id, tariff_name, first_day, last_day, billed_to, unbilled, beyond}`: the days a final bill is for, and each bill that charges for days after the last one, with what it charged for them — `taken_back` (terms that were to follow it), `between` (`{subscription_id, tariff_name, first_day, last_day, days}` or null: days on no terms, decision 19) and `warnings`. `last_day` may be a day still to come. Refused (`invalid`) for a day before its first. With no day: today, or the plan's start if it has not begun. `undo: true` takes the end back (decision 19) |
 | `isp.links` | — | the upstream links and tower feeds |
 | `isp.link.save` | `{id?, name?, description?, device_id?, interface?, tower?, capacity_mbit?, cost_per_mbit?, clear_cost?, cost_period?}` | `{link, created}`. A field left out keeps what is stored, so taking a figure off again is said outright: `capacity_mbit: 0` for the capacity, `clear_cost: true` for the wholesale cost (refused, `invalid`, together with `cost_per_mbit`). No cost is no margin, not a margin against a cost of nothing |
 | `isp.link.delete` | `{id}` | `{deleted, name}` |
 | `isp.invoices` | `{customer_id?, state?, currency?, since?, until?, limit?, cursor?}` | invoices with their derived settlement, newest period first. `since`/`until` select invoices whose period overlaps `[since, until)`: a period is half-open, so one month's bounds list that month and not the one before. `cursor` is the `id` of the last invoice of the page before (decision 20) |
-| `isp.invoice.get` | `{id}` | the invoice, its status, what is paid, what is outstanding, its payments |
+| `isp.invoice.get` | `{id}` | the invoice, its status, what is paid, what is outstanding, and its `payments`: each with its own `settles`, of which those naming this invoice are what it paid here, what was taken off again included |
 | `isp.invoice.draft` | `{customer_id, month \| first_day + last_day \| period_start + period_end, subscription_id?, charge?, allow_empty?, dry_run?}` | `{invoice, skipped, warnings, earlier, dry_run}`. `month` is `"2025-10"`, a month of the business's calendar (decision 13); `first_day` and `last_day` are both charged. `subscription_id` bills one plan alone, and with no period its next one (decision 21). `charge {description, amount}` is one line beside the plans or, with no period and no plan, a bill of its own for no period; `allow_empty` a draft with no lines. `dry_run` writes nothing and is what the draft would say. A plan that is not charged is in `skipped` with a `code` (`billed`, `own_period`, `currency`), its reason, the quarter or year of its own that would charge it (`own_period`) and the bill its days are on (`on`); `earlier` is the days before the period that are on no bill either. A refusal carries `details {reason, invoice_id, number, skipped, unbilled}`, so that a screen can offer the way on beside it |
-| `isp.invoice.run` | `{month \| first_day + last_day \| period_start + period_end, customer_ids?, suspended_ids?, dry_run?, issue?}` | `{period_start, period_end, first_day, last_day, utc_offset_minutes, dry_run, considered, not_reached, drafted, issued, invoices, skipped, totals, warnings, note}`: a per-customer preview (default) or the invoices it wrote, with what each plan is charged and for which days; everyone left out, by name, with a `code` and why, the plans passed over (`skipped_subscriptions`) and the days no bill has (`unbilled`); and the totals per currency. Everybody who had a plan in the period, and whom a shutdown kept it from (decision 16) |
+| `isp.invoice.run` | `{month \| first_day + last_day \| period_start + period_end, customer_ids?, suspended_ids?, dry_run?, issue?, date_confirmed?}` | `{period_start, period_end, first_day, last_day, utc_offset_minutes, dry_run, considered, not_reached, drafted, issued, invoices, skipped, totals, warnings, note}`: a per-customer preview (default) or the invoices it wrote, with what each plan is charged and for which days, and what is charged `once` (decision 32); everyone left out, by name, with a `code` and why, the plans passed over (`skipped_subscriptions`) and the days no bill has (`unbilled`); and the totals per currency. Everybody who had a plan in the period, and whom a shutdown kept it from (decision 16) |
 | `isp.invoice.line.add` | `{invoice_id, description, amount}` or `{invoice_id, round_to}` | drafts only. `round_to` is the line that rounds this draft, to so many minor units (1 to 10,000), whatever the setting says; it replaces the rounding the draft had (decision 25) |
 | `isp.invoice.line.remove` | `{invoice_id, line_id}` | drafts only |
-| `isp.invoice.issue` | `{id, due_at?, issued_at?}` or `{ids, dry_run?, due_at?, issued_at?}` | the frozen invoice, with its number. `due_at` is read as a day and may be the day of issue (decision 15). Refused (`invalid`) when the lines come to less than nothing (decision 18). With `ids`, several drafts in one go, a preview unless `dry_run` is `false`: `{dry_run, considered, not_reached, issued, invoices, not_issued, totals, warnings, note}` (decision 24) |
+| `isp.invoice.issue` | `{id, due_at?, issued_at?, date_confirmed?}` or `{ids, dry_run?, due_at?, issued_at?, date_confirmed?}` | the frozen invoice, with its number. `due_at` is read as a day and may be the day of issue (decision 15). Refused (`invalid`) when the lines come to less than nothing (decision 18). With `ids`, several drafts in one go, a preview unless `dry_run` is `false`: `{dry_run, considered, not_reached, issued, invoices, not_issued, totals, warnings, note}` (decision 24). Dated by this computer's clock, it may be refused until somebody says the date is right (decision 30) |
 | `isp.invoice.void` | `{id, reason}` | the void invoice; the reason is required. Refused (`conflict`) while a recorded payment or an issued credit note stands against it |
 | `isp.invoice.reissue` | `{id, reason}` | `{voided, draft, note}`; refused whenever the void would be |
-| `isp.payments` | `{customer_id?, invoice_id?, since?, until?, state?, limit?, cursor?}` | the payments, void ones included, newest first. `cursor` is the `id` of the last payment of the page before (decision 20) |
-| `isp.payment.record` | `{customer_id, invoice_id?, amount, method, reference?, note?, at?, conversion?}` | `{payment, invoice, warnings}` |
-| `isp.payment.void` | `{id, reason}` | the void payment; it is never deleted |
+| `isp.payments` | `{customer_id?, invoice_id?, since?, until?, state?, method?, taken_by?, limit?, cursor?}` | the payments, void ones included, newest first, each with its `number`, `taken_by`, its `settles` and what of it is `on_account`. `invoice_id`, `settled`, `settled_exact` and `conversion` say the same of a payment that stands whole against one bill, and are empty otherwise. `invoice_id` as a filter finds what stands or ever stood against that bill. `cursor` is the `id` of the last payment of the page before (decision 20) |
+| `isp.payments.totals` | the filters of `isp.payments` | what all of them come to, whatever page is on screen: `{received, payments, by_method, by_person, kept_deposits, deposits_taken, deposits_given_back, deposits_held}`, each a figure per currency (decision 28). `by_method` and `by_person` are the ways and the people to choose from, each worked out without its own filter |
+| `isp.payment.record` | `{customer_id, settles? \| invoice_id?, amount, currency?, method, reference?, taken_by?, note?, at?, conversion?, date_confirmed?, dry_run?}` | `{dry_run, payment, split, left, pays_all, invoice, warnings}`. `settles` is `"oldest_first"` or a list of `{invoice_id, amount?}`; nothing is money on account (decision 28). `split` is every unpaid bill of theirs with what this pays of it, `left` what no bill takes, `pays_all` what all the bills asked about come to in the currency of this payment. With `dry_run` nothing is written, and `amount` and `method` may be left out |
+| `isp.payment.settle` | `{id? \| customer_id?, currency?, settles?, amount?, conversion?, dry_run?}` | `{dry_run, customer_id, payments, split, on_account, left, pays_all, warnings}`: money that stands on account, of one receipt or of all a customer has in one currency, set against their bills — the oldest first when none is named |
+| `isp.payment.take_back` | `{id, settlement_id?, reason}` | `{payment, settlements, invoices}`: what was set against a bill, or all of it, stands on account again. The reason is required and kept with the settlement |
+| `isp.payment.void` | `{id, reason}` | the void payment, and with it everything it had settled; it is never deleted. The payment a kept deposit became, voided, is a deposit that is held again |
+| `isp.deposits` | `{customer_id?, state?, limit?, cursor?}` | the deposits, newest first; `state` is `held`, `given_back`, `kept` or `void` |
+| `isp.deposit.take` | `{customer_id, amount, held_for?, method, reference?, taken_by?, note?, at?, date_confirmed?}` | the deposit, with its number |
+| `isp.deposit.give_back` | `{id, at?, by?, note?, date_confirmed?}` | the deposit, given back: when, and by whom |
+| `isp.deposit.keep` | `{id, reason, at?, date_confirmed?}` | `{deposit, payment}`: it is ours from now on, and stands on their account |
+| `isp.deposit.reopen` | `{id, reason}` | `{deposit, voided}`: it was not given back, or not kept, after all, and is held again. How it had ended stays in `undone`, with the reason |
+| `isp.deposit.void` | `{id, reason}` | the void deposit: it was never taken. Only one that is held |
 | `isp.credits` | `{customer_id?, invoice_id?, since?, until?, state?, limit?, cursor?}` | the credit notes, newest first. `cursor` is the `id` of the last credit note of the page before (decision 20) |
-| `isp.credit.issue` | `{customer_id, invoice_id?, amount, reason, note?, at?}` | `{credit, invoice?, warnings}` |
+| `isp.credit.issue` | `{customer_id, invoice_id?, amount, reason, note?, at?, date_confirmed?}` | `{credit, invoice?, warnings}`. Dated by the clock, it may ask (decision 30) |
 | `isp.credit.allocate` | `{id, invoice_id}` | `{credit, invoice, warnings}` — a note that was issued on the account, set against one invoice; once only |
 | `isp.credit.void` | `{id, reason}` | the void credit note; the debt it cancelled comes back |
-| `isp.arrears` | `{customer_id?}` | one aged report **per currency**, plus who owes what, and — never netted against it — `overpaid` per currency and `customers_overpaid`, who is in credit |
-| `isp.revenue` | `{since, until?, convert?}` | issued and received per currency, what is outstanding, and a converted figure only if the caller supplied the rates. The window is `[since, until)`; with no `until` it ends one millisecond past now, so what was written this instant is counted (the same for `isp.usage` and `isp.capacity`) |
+| `isp.arrears` | `{customer_id?}` | one aged report **per currency**, plus who owes what — `customers`, in the order to work through (decision 31), each with their `code`, `phone`, `address`, `tower`, the part that is `overdue`, their `promise`, and, beside it, what they have `on_account` and in `deposits` — and — never netted against it — `overpaid` per currency and `customers_overpaid`, who is in credit |
+| `isp.revenue` | `{since, until?, convert?}` | issued and received per currency (a payment once, on the day it came, whatever it settled and when; a deposit never, until it is kept), what is outstanding, and a converted figure only if the caller supplied the rates. The window is `[since, until)`; with no `until` it ends one millisecond past now, so what was written this instant is counted (the same for `isp.usage` and `isp.capacity`) |
 | `isp.usage` | `{customer_id? \| filters, limit?, cursor?, since?, until?}` | used against sold, with coverage per row and counted per reason, for one page of the customers `isp.customers` would list with the same filters and cursor: `customers` is how many are in it, `matching` how many there are in all, and `next_cursor` where the next page begins. Every count is of the page (decision 6) |
 | `isp.capacity` | `{link_id?, tower?, since?, until?}` | sold against capacity as a ratio with both figures, and what is measured |
 | `isp.margin` | `{link_id?, tower?, customer_id?}` | revenue per currency, the wholesale cost, and the margin **in the cost's currency only** |
 
 Events: `isp.changed {kinds}` for the records (`customers`, `tariffs`,
-`subscriptions`, `links`), `isp.invoices.changed {change, ids, customer_ids}`
+`subscriptions`, `links`, `charges`, `credits`), `isp.invoices.changed {change, ids, customer_ids}`
 (`drafted`, `issued`, `voided`, `updated`; the `issued` one also carries
 `currency`, `total_minor` and `due_at`),
 `isp.payments.changed {change, ids, customer_ids, invoice_ids}`
-(`recorded`, `voided`) and
+(`recorded`, `settled`, `taken_back`, `voided`; `invoice_ids` is every bill
+that reads differently for it),
+`isp.deposits.changed {change, ids, customer_ids}` (`taken`, `given_back`,
+`kept`, `reopened`, `voided`) and
 `isp.credits.changed {change, ids, customer_ids, invoice_ids}`
 (`issued`, `allocated`, `voided`). Reads publish nothing.
 
@@ -251,10 +272,12 @@ the interface they are the ISP screen's own Settings tab, where the calendar
 comes first and one button sets it to the offset of the computer the page is
 open on.
 
-Storage: `isp_customer`, `isp_subscription`, `isp_invoice`, `isp_payment` and
-`isp_credit` are this feature's own tables, created with `CREATE TABLE IF NOT
-EXISTS` through `store.with` (a feature cannot add a core migration). Tariffs and
-links are document collections. **No money column is a REAL**, every amount
+Storage: `isp_customer`, `isp_subscription`, `isp_invoice`, `isp_payment`,
+`isp_settlement`, `isp_deposit` and `isp_credit` are this feature's own tables,
+created with `CREATE TABLE IF NOT EXISTS` through `store.with` (a feature cannot
+add a core migration). Tariffs, links and the single charges of the price list
+are document collections. A payment written before settlements existed is given
+its one when the books are opened (decision 28). **No money column is a REAL**, every amount
 is an INTEGER of minor units with its currency in a column beside it, and a
 test reads the schema back to keep it that way. TypeScript:
 `ui/src/api/types/isp.ts`.
@@ -338,9 +361,13 @@ test reads the schema back to keep it that way. TypeScript:
    reason, and every record stays. A credit that should carry over to a
    replacement invoice is issued against the replacement once that is
    issued; nothing moves it there silently.
-5. **A payment with no invoice is money on account**, kept in the currency it
-   arrived in and reported as `on_account` in the customer's balance. A rate
-   on such a payment is refused: there is nothing to convert it towards yet.
+   A payment does not have to be voided for it: taking it off the bill
+   (`isp.payment.take_back`) is enough, and the money stays received.
+5. **What no bill uses of a payment is money on account**, kept in the
+   currency it arrived in and reported as `on_account` in the customer's
+   balance. A rate on a payment that settles nothing is refused: there is
+   nothing to convert it towards yet, and the rate is asked for when it is
+   set against a bill (decision 28).
 6. **Which direction is "usage" is a setting** (`usage_basis`: `greater`,
    `in`, `out`), because it depends on which side of the link the serving
    interface is, and every figure says in `basis` which it used. A usage
@@ -419,14 +446,17 @@ test reads the schema back to keep it that way. TypeScript:
     figures when it is created, so nothing in the ledger depends on one
     afterwards.
 12. **Money in a customer's favour is reported, and never netted.** An issued
-    invoice settled beyond its total — a payment larger than the invoice, or
-    a credit note on one already paid — leaves the difference standing to the
+    invoice settled beyond its total — a credit note on one already paid, or
+    a payment larger than its bill from before decision 28: what is too much
+    for a bill stands on account now — leaves the difference standing to the
     customer's favour. That figure is `overpaid` in the customer's balance
     (with `invoices_overpaid`) and in `isp.arrears` (`overpaid` per currency,
     `customers_overpaid` per customer), in the invoice's currency. It is not
     subtracted from `outstanding` anywhere: nothing has set it against
     another invoice, and a report that netted it off would be asserting an
-    allocation nobody made. The same holds for the two on-account figures.
+    allocation nobody made. The same holds for the two on-account figures,
+    and for the list of who to ring, which shows the money that is here
+    beside what is owed, with "Set against their bills" next to it.
 
 13. **The business has one calendar, and it is a setting.**
     `utc_offset_minutes` is how far the business's clock is ahead of UTC, in
@@ -751,6 +781,105 @@ test reads the schema back to keep it that way. TypeScript:
     (U+202F): at an ordinary thin one a line may break, and "11 / 667 IQD"
     on two lines is read as 11.
 
+28. **One act of paying is one receipt, whatever it settles.** Somebody who
+    brings money for three months gets one number and one piece of paper.
+    What a payment pays is not a field of it but its *settlements*: so much
+    of it against this bill, so much against that one, each with the rate it
+    was worked out at, and what no bill uses stands on account.
+    * **The oldest bill first** is what is offered, and is the default
+      whenever a bill is open, because that is what people mean who just hand
+      over money. Anybody can say otherwise: bills are ticked, and a list of
+      them is paid in the order it is given. `dry_run` answers with the
+      split, so it is on screen before anything is written, and asked
+      without an amount it says what the ticked bills come to.
+    * **A bill takes what is owed on it and no more.** What is over stands on
+      account with a sentence that says so. (A payment used to be able to
+      pay a bill beyond its total. Those that did still read so.)
+    * **Settling is not receiving.** Money on account is set against a bill
+      later, in whole or in part, and taken off again with a reason; no day's
+      cash and no revenue changes by it. Both keep their dates: a settlement
+      that was taken back is kept with its reason, and a bill shows it.
+      Voiding a receipt says the money never came, and takes back everything
+      it had settled.
+    * **The rate belongs to the settlement.** Dollars on account are worth
+      dinars only once they pay for dinars, at the rate of that moment; the
+      same receipt can hold two. With `pays_all` the other way round is
+      answered too: what a bill of 25 dollars comes to in dinars at the rate
+      typed.
+    * **A receipt has a number** (`R-2026-0001`, counted in the year it was
+      written in, as invoices are), and who took the money when somebody
+      says. Payments from before have none: one given out now would be on no
+      paper.
+    * **Everything written before reads the same.** When the books are opened,
+      a payment that names a bill and has no settlement is given one, with
+      the payment's own id and everything the payment says — once, so a
+      settlement that was taken off stays off. `tests/before.rs` opens a
+      database written by the version before and holds every answer against
+      what that version said.
+    * **The day's cash is the engine's sum.** `isp.payments.totals` adds up
+      all that a filter finds, per currency, by way of paying and by person.
+      A void payment is in the list and in no sum. Deposits are figures of
+      their own beside it, because they are in the drawer that is counted.
+29. **A deposit is the customer's money.** Fifty thousand dinars for a router
+    that comes back is no revenue, pays no bill and is in no balance, so it is
+    a receipt of a kind of its own. It ends in one of two ways. *Given back*
+    says when, and by whom if somebody cares to say: that is not a refund,
+    because it was never ours. *Kept* needs a reason, and only then is it
+    money on their account: a payment under the deposit's own number, because
+    nobody hands out a second receipt for money that was taken once, in the
+    revenue of that day and in the day's cash only as `kept_deposits` —
+    nothing was handed over then. A deposit ends whole: who means to keep
+    half of one keeps it, and the rest stands on their account. Either end
+    can be taken back with a reason, and how it had ended stays on record; of
+    a kept one that voids the payment, and takes back whatever it had paid. A
+    customer with a deposit cannot be deleted.
+30. **Paper dated by a clock that may be wrong asks first.** A bill, a
+    receipt, a credit note and a deposit carry today's date unless somebody
+    types another, and a computer with a dead battery has another today. A
+    receipt of 2031 cannot be put right: its number is counted in that year
+    and the customer has it in their hand. Nothing here knows the time
+    better, but the books are written in on most days. So when the clock is
+    more than 31 days from the last entry, either way, writing is refused
+    (`conflict`, `details {reason: "clock", now, last_entry,
+    utc_offset_minutes}`) until it is asked again with `date_confirmed`. The
+    dialog asks once: "This computer's clock says 3 March 2031. The last
+    entry is of 1 January 2027. Is that right?" A date somebody typed is
+    theirs and asks nothing. Books with nothing in them have nothing to hold
+    the clock against.
+31. **Arrears are a list to work through.** Whoever rings forty people needs
+    the telephone number in the row, and must not ring again tomorrow
+    somebody who said Thursday. So a promise is a day, with what they said,
+    on the customer. The order is: promises whose day has come, then who is
+    longest overdue, then who owes and is not late, then whoever has promised
+    a day still to come. It is one promise, and a new one takes its place. A
+    promise is over when they owe nothing that was issued before it was made:
+    it was about those bills. In the interface the list is filtered by tower,
+    by what is overdue and by words, and can be saved as a file (CSV, amounts
+    as plain figures with the currency in a column of its own, because a
+    spreadsheet adds up a column).
+32. **What is charged once waits for the next bill.** An installation is
+    agreed when a plan is sold, and the bill comes at the end of the month.
+    `next_bill` on a customer holds such charges, copied from the price list
+    or typed. The next draft of theirs that charges for anything takes them — one
+    written for them, or a run — and each is on one bill: a
+    line says which charge it was (`charge_id`), and a charge that is on a
+    bill which is not void waits no longer. Voided, it waits again. A preview
+    shows them and takes nothing.
+33. **An amount is read the way people write it, and shown as it was read.**
+    `50,000`, `50 000`, `50.000` of a currency with no hundredths, `٥٠٬٠٠٠`
+    and the same with its currency behind it are fifty thousand. What was
+    understood stands in the field before anything is written, in the writing
+    of every other amount, so a nought too many is seen. The rule is the
+    interface's (`ui/src/pages/isp/money.ts`): a figure that could be read
+    two ways is refused with both, never guessed. The rate somebody typed
+    today and the last way of paying are offered again the same day, from
+    this browser and not from the books: a rate nobody typed is never
+    offered.
+34. **An upload speed, where it is another one.** A tariff and a plan may say
+    how many megabits go up. Empty is the same as down. A bill and a sentence
+    write `10/2 Mbit/s`; what is used is still held against the download
+    figure, as before.
+
 ## Tax, refunds and credit notes
 
 Three gaps were left open deliberately rather than guessed at. Two of them
@@ -768,7 +897,9 @@ with, and an invoice from here is an input to that.
 
 **There are no refunds.** Nothing in this crate says money went back out of
 the business, because it has no way to know whether it did and no business
-asserting it. A payment recorded in error is voided, with a reason.
+asserting it. A payment recorded in error is voided, with a reason. A deposit
+that is given back is no refund: it was never the business's money (decision
+29).
 
 **Credit notes exist** (`isp.credit.*`), and they are a document rather than
 a correction:
@@ -804,7 +935,8 @@ a correction:
   so the note does not read as if the invoice had been credited on the day
   the credit was agreed. It happens once. Moving a note from one invoice to
   another is a void, with its reason, and a new note, so the trail shows
-  both. (Nothing allocates a *payment* on account to an invoice yet.)
+  both. (A payment is another matter: money on account is set against bills
+  and taken off them as often as somebody needs, decision 28.)
 * It is never deleted. Voiding one needs its own reason, and puts the debt
   back.
 * An invoice cannot be voided or reissued while an issued credit note stands
@@ -818,9 +950,13 @@ rest through `App::rpc` (`tests/money.rs`, `tests/ledger.rs`,
 for what a period charges, `tests/plans.rs` for the life of a plan and an
 account, `tests/runs.rs` for the billing run and issuing many,
 `tests/words.rs` for what refusals and audit lines may not say,
+`tests/money_in.rs` for receipts, money on account and deposits,
+`tests/desk.rs` for the day's cash, arrears, single charges and the clock,
+`tests/before.rs` for books of the version before,
 `tests/concurrency.rs`, `tests/network.rs`, `tests/rpc.rs`,
 `tests/boundaries.rs`, `tests/histories.rs`). They build real state through
-the RPC surface, never by writing to the store. `tests/histories.rs` lives
+the RPC surface, never by writing to the store — except `tests/before.rs`, which
+lays down a database that another version wrote, row for row. `tests/histories.rs` lives
 random lives of customers beside a book of its own, kept in dates and sharing
 nothing with the engine: no day is on two bills, none is passed over without
 being named, a whole month is its price, and what was issued never changes.

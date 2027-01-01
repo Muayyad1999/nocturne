@@ -9,9 +9,9 @@ which mirrors the engine's structs and is brought up to them when they move.
 
 | | |
 |---|---|
-| `index.tsx` | the tabbed screen: customers, invoices, payments, credit notes, arrears, reports, tariffs and links, settings |
+| `index.tsx` | the tabbed screen: customers, invoices, payments, deposits, credit notes, arrears, reports, tariffs and links, settings |
 | `CustomerRoute.tsx` | one customer, at `/isp/customer/:id` |
-| `data.ts` | every read and write, the four events that keep them current, the ISP settings and the business's calendar |
+| `data.ts` | every read and write, the five events that keep them current, the ISP settings and the business's calendar |
 | `calendar.ts` | where a day begins: a typed date to an instant and back, months, all in the business's offset and never the browser's zone |
 | `money.ts` | amounts: formatting from `minor` + `digits`, entry as people write it and out as whole minor units, per-currency totals, integer division, sorting within a currency, a typed rate read back |
 | `coverage.ts` | the nine reasons there is no usage figure, in words; used-against-sold; a link's own coverage sentence |
@@ -25,6 +25,12 @@ which mirrors the engine's structs and is brought up to them when they move.
 | `RoundOffer.tsx` | under a sum no notes add up to: round it, alone or with every bill after it |
 | `Refused.tsx` | a refusal of the engine, in the dialog that got it |
 | `bidi.ts` | names written from right to left, kept from turning round the figures beside them |
+| `receipts.ts`, `BillSplit.tsx`, `RateField.tsx`, `PaymentDialog.tsx`, `ReceiptDialogs.tsx` | taking money in: which bills a sum pays and what stays on account, shown before it is written; the rate; money on account set against bills, taken off them, a receipt voided |
+| `remembered.ts` | the last way of paying, and the rate somebody typed today, in this browser |
+| `Payments.tsx`, `days-filter.ts`, `ReceiptPays.tsx`, `PaymentList.tsx` | the payments of a day or of days, by way of paying and by person, with what they come to; what one receipt pays, in words |
+| `deposit-words.ts`, `DepositDialogs.tsx`, `Deposits.tsx`, `DepositList.tsx` | money held for a router: taken, given back, kept, held again |
+| `worklist.ts`, `csv.ts`, `PromiseDialog.tsx`, `Arrears.tsx` | who to ring: the filters, the day somebody named, the list as a file |
+| `ChargeDialog.tsx`, `ChargeChoice.tsx`, `NextBillDialog.tsx` | single charges: the price list, choosing from it, what waits for a next bill |
 | `settled.ts` | what somebody is typing, once they have stopped: a preview is not asked for at every letter |
 | `credit-notes.ts` | what a credit note is, where it stands, how much an invoice can still be credited, what may be done to a note |
 | `records.ts` | account states, units, periods, what marking an account does, what a link save sends, the settings typed as text |
@@ -36,19 +42,21 @@ which mirrors the engine's structs and is brought up to them when they move.
 | `seed-dates.ts` | not part of the application: the dates the end-to-end seed writes, counted from the day it runs, and the months and document numbers the spec and the screenshots then expect (`tests/support/isp.ts`). It is here because unit tests are collected from `src/` only |
 
 The React-free modules (`money`, `calendar`, `coverage`, `ageing`,
-`billing-rows`, `credit-notes`, `records`, `drafting`, `closing`, `bidi`) hold
+`billing-rows`, `credit-notes`, `records`, `drafting`, `closing`, `bidi`,
+`receipts`, `days-filter`, `worklist`, `csv`, `deposit-words`) hold
 every decision that could be got wrong quietly, and each has unit tests. They are named for what they do
 rather than for a component, so that an import of `./Billing` can never
 resolve to `billing-rows.ts` on a case-insensitive filesystem
 (`scripts/check-case-collisions.sh`) — which is also why the settings screen
-is `SettingsTab.tsx` and not `Calendar.tsx`.
+is `SettingsTab.tsx` and not `Calendar.tsx`, and the words of a deposit are in
+`deposit-words.ts` beside `Deposits.tsx`.
 
 ## Decisions
 
-* **Eight flat tabs, not nested ones.** Invoices, payments, credit notes and
-  arrears are one job in the specification's words ("billing"), but they are
-  four different lists with different filters, and a tab bar inside a tab
-  bar is harder to reach than eight tabs are. The run and the payment dialog
+* **Nine flat tabs, not nested ones.** Invoices, payments, deposits, credit
+  notes and arrears are one job in the specification's words ("billing"), but
+  they are five different lists with different filters, and a tab bar inside a
+  tab bar is harder to reach than nine tabs are. The run and the payment dialog
   are reachable from the invoice list, from a customer's page and from the
   command palette.
 * **A day is the business's day.** Every date typed or shown goes through
@@ -121,16 +129,37 @@ is `SettingsTab.tsx` and not `Calendar.tsx`.
   — whenever that read came back before the slowest of the others: the
   credit note or the payment had been written, and the dialog stood open and
   blank, to be filled in a second time. `opening.ts: useOnOpen` prepares on
-  the change from closed to open only; the credit note, payment and customer
-  dialogs use it, being the three that are given something a read replaces.
+  the change from closed to open only; the credit note and customer
+  dialogs use it, being the two that are given something a read replaces.
   The others are given a row their parent holds in state, which does not
   change under them.
 * **A dialog that is new each time prepares nothing.** `DraftDialog`,
   `EndPlanDialog`, `StateDialog`, `SubscriptionDialog`, `RunDialog` and
-  `IssueDraftsDialog` are a wrapper that mounts the dialog when it opens, so
+  `IssueDraftsDialog`, and every dialog about a payment, a deposit, a promise
+  or a single charge, are a wrapper that mounts the dialog when it opens, so
   its form begins from its props and what the last one left behind is gone
   with it. That is the simpler way where nothing has to outlive the opening;
-  `useOnOpen` stays for the three that were built around it.
+  `useOnOpen` stays for the two that were built around it.
+* **What a payment pays is the engine's sum, asked while it is typed.** The
+  dialog sends what is ticked and what is typed as a `dry_run` and draws the
+  split it gets back; nothing here divides an amount over bills or works out
+  what a rate makes of it. All open bills are ticked at first, and with no
+  amount typed the field holds what they come to — until somebody types, and
+  then the field is theirs. "Record it" waits for the answer to what is on
+  screen, so what is written is what was shown.
+* **The clock's question is asked once, in the dialog that got it.** Any
+  method that writes paper may refuse with `details.reason: "clock"`;
+  `Refused` shows the two days and one button, and a dialog passes
+  `onDateRight` to send the same thing again with `date_confirmed`.
+* **The foot of a list is the engine's too.** `isp.payments.totals` takes the
+  filters of the list, so what it comes to is of everything found and not of
+  the page; a filter that cannot be read (a day that is no date) asks for
+  nothing and shows no sum, rather than that of all the payments there are.
+* **Held money stands beside a debt, with the way to use it.** Nothing takes
+  one from the other, in the list, on a customer's page or in the file.
+* **What is remembered is remembered here.** The last way of paying and the
+  rate typed today are kept by this browser: they are habits of whoever sits
+  at it. Tomorrow the rate field is empty again.
 * **What a bill would say is asked of the engine while it is being chosen**
   (`isp.invoice.draft {dry_run}`), and nothing here works out a price for so
   many days. Which bill is proposed comes from `isp.customer.get: billing`:
@@ -186,7 +215,7 @@ is `SettingsTab.tsx` and not `Calendar.tsx`.
   the rates and the moment beside it. There is no code in `money.ts` that adds
   two currencies, so no screen can grow one by accident.
 * **Rates are entered in the direction they were quoted**, with a swap
-  control, and the way they were quoted: 1.08 is typed 1.08. The engine holds
+  control (so many dinars to the dollar first, wherever a dinar is in it), and the way they were quoted: 1.08 is typed 1.08. The engine holds
   a rate as minor units of the second currency for one unit of the first,
   because the other direction does not fit in an integer (0.00076 dollars per
   dinar is zero), and `money.ts` turns the one into the other. The field says
