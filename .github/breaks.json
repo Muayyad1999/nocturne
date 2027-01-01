@@ -1,0 +1,135 @@
+[
+ {
+  "name": "V01 a name from the air keeps its line breaks and control characters",
+  "file": "crates/nocturne-radio/src/text.rs",
+  "old": "        _ if ch.is_control() => Some(' '),\n",
+  "new": "",
+  "test": "cargo test -p nocturne-radio --lib"
+ },
+ {
+  "name": "V02 a name from the air may turn a line around",
+  "file": "crates/nocturne-radio/src/text.rs",
+  "old": "        _ if reorders_a_line(ch) => None,\n",
+  "new": "",
+  "test": "cargo test -p nocturne-radio --lib"
+ },
+ {
+  "name": "V03 a name from the air is as long as it was sent",
+  "file": "crates/nocturne-radio/src/text.rs",
+  "old": "    if line.chars().count() > LONGEST {\n",
+  "new": "    if line.is_empty() {\n",
+  "test": "cargo test -p nocturne-radio --lib"
+ },
+ {
+  "name": "X08 a name is cut before what pads it is taken away",
+  "file": "crates/nocturne-radio/src/text.rs",
+  "old": "    let line: String = text.chars().filter_map(plain).collect();\n",
+  "new": "    let line: String = text.chars().filter_map(plain).take(LONGEST).collect();\n",
+  "test": "cargo test -p nocturne-radio --lib"
+ },
+ {
+  "name": "V27 a channel the slave showed before its master was read is a later one",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "&& elsewhere.last > at\n",
+  "new": "&& elsewhere.last > 0\n",
+  "test": "cargo test -p nocturne-radio --test history"
+ },
+ {
+  "name": "V41 an older good read of the monitor hides a newer one",
+  "file": "crates/nocturne-radio/src/coverage.rs",
+  "old": "ReadState::Ok | ReadState::NoRadio => theirs\n            .at\n            .is_some_and(|at| own.at.is_none_or(|own| at >= own)),",
+  "new": "ReadState::Ok | ReadState::NoRadio => theirs.at.is_some(),",
+  "test": "cargo test -p nocturne-radio --test links"
+ },
+ {
+  "name": "V43 the oldest record says why a rung no longer counts",
+  "file": "crates/nocturne-radio/src/ladder.rs",
+  "old": "found.sort_by_key(|proof| std::cmp::Reverse(proof[\"at\"].as_i64()));\n    found",
+  "new": "found.sort_by_key(|proof| proof[\"at\"].as_i64());\n    found",
+  "test": "cargo test -p nocturne-radio --lib"
+ },
+ {
+  "name": "V50 a failure is dated from when it was told",
+  "file": "crates/nocturne-radio/src/refresh.rs",
+  "old": "if let Some(failure) = device.failure(began) {",
+  "new": "if let Some(failure) = device.failure(now_ms()) {",
+  "test": "cargo test -p nocturne-radio --test refresh"
+ },
+ {
+  "name": "V51 a failed read of one kind is one of both",
+  "file": "crates/nocturne-radio/src/refresh.rs",
+  "old": "problem.code == \"failed\" && problem.kind == kind.as_str()",
+  "new": "problem.code == \"failed\" && !kind.as_str().is_empty()",
+  "test": "cargo test -p nocturne-radio --test refresh"
+ },
+ {
+  "name": "V56 the name the other end gives a radio is never brought up to date",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "if !theirs && let Some(name) = pairing::reported(air, link, end) {",
+  "new": "if !theirs && link.ends[end].seen_as.is_none() && let Some(name) = pairing::reported(air, link, end) {",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V57 what a link was called in the inventory is never brought up to date",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "            record.device_name = Some(device.name.clone());",
+  "new": "            record.device_name.get_or_insert(device.name.clone());",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V58 a masters own word of who it serves needs no date",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "borne_out_since(reads, physical(on.radio), slave, self.enough).or(on.stations.at)?;",
+  "new": "borne_out_since(reads, physical(on.radio), slave, self.enough).or(Some(0))?;",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "X01 a radio that has two rows is two radios",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "            radios.once_each(|radio| Some(radio.interface.clone()));\n",
+  "new": "            radios.once_each(|_| None::<String>);\n",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "X02 a station that has two rows is two stations",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "            peers.once_each(|peer| Some((peer.interface.clone(), Mac::parse(&peer.peer_mac)?)));\n",
+  "new": "            peers.once_each(|_| None::<String>);\n",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "X03 stations whose addresses nobody understood are one",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "            peers.once_each(|peer| Some((peer.interface.clone(), Mac::parse(&peer.peer_mac)?)));\n",
+  "new": "            peers.once_each(|peer| Some((peer.interface.clone(), Mac::parse(&peer.peer_mac))));\n",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "X04 a station that two radios of one device have is on the first of them",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "            peers.once_each(|peer| Some((peer.interface.clone(), Mac::parse(&peer.peer_mac)?)));\n",
+  "new": "            peers.once_each(|peer| Mac::parse(&peer.peer_mac));\n",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "X05 an edit goes by what was there before its turn came",
+  "file": "crates/nocturne-radio/src/edit.rs",
+  "old": "        Some(id) => Some(hub.link(id)?.0.clone()),\n        None => None,\n    };\n",
+  "new": "        Some(id) => Some(hub.link(id)?.0.clone()),\n        None => None,\n    };\n    drop(hub);\n    tokio::task::yield_now().await;\n    let mut hub = state.current(app).await?;\n",
+  "test": "cargo test -p nocturne-radio --test edit"
+ },
+ {
+  "name": "X06 an invisible mark leaves a gap in a name",
+  "file": "crates/nocturne-radio/src/text.rs",
+  "old": "        _ if reorders_a_line(ch) => None,\n",
+  "new": "        _ if reorders_a_line(ch) => Some(' '),\n",
+  "test": "cargo test -p nocturne-radio --lib"
+ },
+ {
+  "name": "X07 what separates two lines stays in a name",
+  "file": "crates/nocturne-radio/src/text.rs",
+  "old": "        '\\u{2028}' | '\\u{2029}' => Some(' '),\n",
+  "new": "",
+  "test": "cargo test -p nocturne-radio --lib"
+ }
+]
