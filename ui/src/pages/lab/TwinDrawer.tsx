@@ -471,7 +471,7 @@ function CopyState({ copy, empty }: { copy: TwinCopy; empty: boolean }) {
   if (copy.not_backed_up) wrong.push(`The copy has no backup yet: ${copy.not_backed_up}`);
 
   if (wrong.length === 0 && empty) {
-    return <p>It was read and backed up as it is: an empty device of this name.</p>;
+    return <p className={styles.lines}>It was read and backed up as it is: an empty device of this name.</p>;
   }
   if (wrong.length === 0) {
     return (
