@@ -79,6 +79,9 @@ pub struct Neighbour {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
+    /// No camera is named without where it hangs.
+    #[serde(rename = "where")]
+    pub place: String,
 }
 
 /// What the inventory keeps of it, as the form edits it.
@@ -236,6 +239,7 @@ pub async fn get(app: &App, device_id: &str) -> AppResult<One> {
             device_id: seen.row.device.id.clone(),
             name: seen.row.device.name.clone(),
             number: seen.camera.number,
+            place: seen.place.shown.line.clone(),
         })
     };
     let (before, after) = (beside(at.checked_sub(1)), beside(at.checked_add(1)));

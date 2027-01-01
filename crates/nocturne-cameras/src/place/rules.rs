@@ -824,7 +824,8 @@ impl Rules<'_> {
             Word::Box
         });
         said.written = Some((on.how, on.by.clone(), on.at));
-        said.shown.on_box = Some(port_of(switch, on.port.as_deref()));
+        // It can be read, so it is the switch, and not a box below one.
+        said.shown.switch = Some(port_of(switch, on.port.as_deref()));
         said.shown.building = building_of(switch, "switch", true);
         said.how
             .push(format!("written by {} on {}", on.by, day(on.at, self.now)));

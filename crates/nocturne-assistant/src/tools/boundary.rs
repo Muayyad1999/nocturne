@@ -89,6 +89,9 @@ methods! {
     TOPOLOGY_NEIGHBORS => "topology.neighbors",
     TOPOLOGY_PATH => "topology.path",
     LOCATE_HOST => "locate.host",
+    // --- cameras: what is known, never a picture ----------------------------
+    CAMERAS_LIST => "cameras.list",
+    CAMERAS_GET => "cameras.get",
     IPAM_SEARCH => "ipam.search",
     IPAM_NEXT_ADDRESS => "ipam.next_address",
     TOOLS_SUBNET => "tools.subnet",
@@ -378,6 +381,11 @@ pub const NEVER: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "Reads a list somebody already has, from a file of theirs: such lists hold passwords, \
+         and what is in one is not for a model before a person has looked at it.",
+        &["cameras.import.read"],
+    ),
+    (
         "Changes the inventory, the address plan, the topology, a lab or another store a person \
          keeps, or stops a person's job. A lab is changed like any network: through a change.",
         &[
@@ -401,6 +409,9 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "ipam.import",
             "ipam.learn",
             "ipam.sync",
+            "cameras.save",
+            "cameras.undo",
+            "cameras.add",
             "topology.layout.save",
             "topology.manual.save",
             "topology.manual.delete",
@@ -624,6 +635,7 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "labs.node.metrics",
             "labs.node.tables",
             "labs.packets",
+            "locate.hosts",
             "logs.device_setup",
             "logs.histogram",
             "logs.rules.list",
@@ -839,6 +851,8 @@ mod tests {
                 "alerts.ack",
                 "alerts.get",
                 "alerts.list",
+                "cameras.get",
+                "cameras.list",
                 "changes.assistant_apply",
                 "changes.create",
                 "changes.get",

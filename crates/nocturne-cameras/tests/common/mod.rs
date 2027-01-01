@@ -145,6 +145,9 @@ impl Net {
     pub async fn switch(&self, name: &str, building: &str) -> String {
         let id = self.unread_switch(name, building).await;
         collect::store(&self.app, &id, Kind::MacTable, Vec::new(), "test").unwrap();
+        // `collect.run` tells everybody; what is stored behind its back is not
+        // told.
+        nocturne_cameras::place::throw_away(&self.app);
         id
     }
 
@@ -248,4 +251,68 @@ pub fn uplink(switch: &str, port: &'static str, macs: usize) -> Learnt {
 
 pub fn mac(n: u8) -> String {
     format!("3c:ef:8c:00:01:{n:02x}")
+}
+
+/// What no answer, event, log line or file may hold.
+pub const PASSWORD: &str = "Zq9-marked-pass";
+pub const USER: &str = "zq9-marked-user";
+
+pub fn no_secret(where_it_stands: &str, text: &str) {
+    for secret in [PASSWORD, USER] {
+        assert!(
+            !text.contains(secret),
+            "{where_it_stands} says `{secret}`: {text}"
+        );
+    }
+}
+
+pub fn files(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(folder)
+        .unwrap()
+        .flat_map(|entry| {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files(&path)
+            } else {
+                vec![path]
+            }
+        })
+        .collect()
+}
+
+/// Everything this program logs from here on, at every level.
+#[derive(Clone, Default)]
+pub struct Logged(Arc<Mutex<Vec<u8>>>);
+
+impl Logged {
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock()).into_owned()
+    }
+}
+
+impl std::io::Write for Logged {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub fn logged() -> Logged {
+    let logged = Logged::default();
+    let writer = logged.clone();
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .try_init();
+    tracing::info!("the log is read");
+    assert!(
+        logged.text().contains("the log is read"),
+        "the log of this test goes elsewhere"
+    );
+    logged
 }

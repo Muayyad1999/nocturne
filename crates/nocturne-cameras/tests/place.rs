@@ -34,11 +34,20 @@ async fn a_camera_nobody_signed_in_to_has_its_switch_port_and_building() {
     );
 
     // One building corrected on the switch is right on the camera.
-    net.rpc("devices.update", json!({"id": switch, "site": "Building C"}))
-        .await;
-    assert_eq!(net.row(&camera).await["where"]["building"]["name"], "Building C");
+    net.rpc(
+        "devices.update",
+        json!({"id": switch, "site": "Building C"}),
+    )
+    .await;
+    assert_eq!(
+        net.row(&camera).await["where"]["building"]["name"],
+        "Building C"
+    );
     let device = net.rpc("devices.get", json!({"id": camera})).await;
-    assert_eq!(device["site"], "", "the building is not copied to the camera");
+    assert_eq!(
+        device["site"], "",
+        "the building is not copied to the camera"
+    );
 }
 
 #[tokio::test]
@@ -104,9 +113,7 @@ async fn the_row_says_where_it_hangs_or_why_that_is_not_known() {
 async fn a_port_with_several_and_no_name_gives_no_building_until_it_is_named() {
     let net = net();
     let core = net.switch("SW-CORE", "Building A").await;
-    let camera = net
-        .camera(json!({"name": "Gate", "mac": mac(14)}))
-        .await;
+    let camera = net.camera(json!({"name": "Gate", "mac": mac(14)})).await;
     net.learn(&mac(14), vec![with(&core, "GigabitEthernet1/0/8", 9)]);
     let row = net.row(&camera).await;
     assert_eq!(
@@ -354,7 +361,10 @@ async fn the_counting_line_adds_up_and_every_number_is_a_filter() {
 
     let list = net.rpc("cameras.list", json!({})).await;
     let coverage = &list["coverage"];
-    assert_eq!(coverage["total"], 10, "a recorder is not counted: {coverage:#}");
+    assert_eq!(
+        coverage["total"], 10,
+        "a recorder is not counted: {coverage:#}"
+    );
     let groups = coverage["groups"].as_array().unwrap();
     let sum: u64 = groups
         .iter()
@@ -364,7 +374,11 @@ async fn the_counting_line_adds_up_and_every_number_is_a_filter() {
     let mut met = std::collections::BTreeSet::new();
     for group in groups {
         let names = net.names(json!({"group": group["group"]})).await;
-        assert_eq!(names.len() as u64, group["count"].as_u64().unwrap(), "{group}");
+        assert_eq!(
+            names.len() as u64,
+            group["count"].as_u64().unwrap(),
+            "{group}"
+        );
         for name in names {
             assert!(met.insert(name.clone()), "{name} is in two groups");
         }

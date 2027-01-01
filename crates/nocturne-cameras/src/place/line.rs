@@ -128,11 +128,12 @@ pub fn finish(said: Said, now: i64) -> Place {
         mut shown, mut how, ..
     } = said.clone();
     let switch = shown.switch.as_ref().map(place_of).unwrap_or_default();
-    let on_box = shown.on_box.as_ref();
-    let hangs = match (&shown.switch, said.assumed_link) {
-        (None, _) => String::new(),
-        (Some(_), false) => format!(" · hangs on {switch}"),
-        (Some(_), true) => format!(" · seen on {switch}"),
+    // Somebody may write the port of a switch that can be read as well.
+    let on_box = shown.on_box.as_ref().or(shown.switch.as_ref());
+    let hangs = match (&shown.on_box, &shown.switch, said.assumed_link) {
+        (None, _, _) | (_, None, _) => String::new(),
+        (_, _, false) => format!(" · hangs on {switch}"),
+        (_, _, true) => format!(" · seen on {switch}"),
     };
     let first = match shown.word {
         Word::Port if shown.exact => switch.clone(),

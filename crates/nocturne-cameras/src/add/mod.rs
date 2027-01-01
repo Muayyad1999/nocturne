@@ -28,6 +28,7 @@ use crate::import::{self, Login};
 use crate::model::{
     Camera, How, Kind, Label, OnBox, Ports, Streams, Through, address, limits, mac, who,
 };
+use crate::place;
 use crate::save;
 
 /// Where a camera is knocked at that does not answer an echo.
@@ -123,6 +124,9 @@ pub struct Joined {
     pub row: usize,
     pub device_id: String,
     pub name: String,
+    /// Where that camera hangs, in one line: no camera is named without it.
+    #[serde(rename = "where", skip_serializing_if = "String::is_empty")]
+    pub place: String,
     /// `serial`, `mac` or `thing`.
     pub by: &'static str,
     /// Where the list says something else than what stands here. Nothing of
@@ -157,9 +161,11 @@ pub struct Refused {
     pub field: Option<&'static str>,
     pub word: Refusal,
     pub why: String,
-    /// The device that is in the way.
+    /// The device that is in the way, and where it hangs if it is a camera.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
+    #[serde(rename = "where", skip_serializing_if = "String::is_empty")]
+    pub place: String,
     /// A name that is free, where the name is all that is in the way.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub propose: Option<String>,
@@ -191,6 +197,8 @@ pub struct New {
     /// Once it is there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
+    #[serde(rename = "where", skip_serializing_if = "String::is_empty")]
+    pub place: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -447,6 +455,7 @@ impl<'a> Planner<'a> {
                         row: line,
                         name: draft.input.name.clone().unwrap_or_default(),
                         device_id: None,
+                        place: String::new(),
                     });
                     plan.outcome.remarks.append(&mut remarks);
                     plan.drafts.push(draft);
@@ -458,6 +467,7 @@ impl<'a> Planner<'a> {
                     word: wrong.word,
                     why: wrong.why,
                     device_id: wrong.device_id,
+                    place: String::new(),
                     propose: wrong.propose,
                 }),
             }
@@ -701,6 +711,7 @@ impl<'a> Planner<'a> {
                 row: line,
                 device_id: id.to_string(),
                 name: device.name.clone(),
+                place: String::new(),
                 by,
                 differs,
             },
@@ -1130,7 +1141,9 @@ async fn add(app: App, mut params: Params) -> AppResult<Value> {
     check_boxes(&world, &params.boxes)?;
     if params.dry_run {
         let mut planner = Planner::new(&world, &params, pattern::of(&app)?, who(&app), now_ms());
-        return Ok(serde_json::to_value(planner.plan(&rows).outcome)?);
+        let mut outcome = planner.plan(&rows).outcome;
+        say_where(&app, &mut outcome).await?;
+        return Ok(serde_json::to_value(outcome)?);
     }
 
     let logins = match params.logins.take() {
@@ -1150,7 +1163,7 @@ async fn add(app: App, mut params: Params) -> AppResult<Value> {
     let job = jobs::start(&app, spec, move |ctx| async move {
         let app = ctx.app().clone();
         let mut links = Vec::new();
-        let outcome = take_in(&app, &ctx, &params, &rows, &logins, &mut links)?;
+        let mut outcome = take_in(&app, &ctx, &params, &rows, &logins, &mut links)?;
         // The passwords are in the vault or unwanted: gone either way.
         drop(logins);
         for (name, link) in links {
@@ -1163,9 +1176,33 @@ async fn add(app: App, mut params: Params) -> AppResult<Value> {
             }
         }
         changed::tell(&app, &[], What::Where);
+        say_where(&app, &mut outcome).await?;
         Ok(serde_json::to_value(outcome)?)
     });
     Ok(jobs::started(&job))
+}
+
+/// Beside every camera of the answer where it hangs, or why that is not known.
+async fn say_where(app: &App, outcome: &mut Outcome) -> AppResult<()> {
+    let world = World::load(app)?;
+    let places = place::of_all(app, &world).await?;
+    let line = |id: &str| {
+        world
+            .device(id)
+            .and_then(Kind::of)
+            .map(|_| places.get(id).shown.line)
+            .unwrap_or_default()
+    };
+    for one in &mut outcome.joined {
+        one.place = line(&one.device_id);
+    }
+    for one in &mut outcome.added {
+        one.place = one.device_id.as_deref().map(line).unwrap_or_default();
+    }
+    for one in &mut outcome.refused {
+        one.place = one.device_id.as_deref().map(line).unwrap_or_default();
+    }
+    Ok(())
 }
 
 fn check_boxes(world: &World, boxes: &[NewBox]) -> AppResult<()> {
@@ -1209,15 +1246,12 @@ fn take_in(
         if !used.contains(&at) {
             continue;
         }
-        let who = if login.user.is_empty() {
-            "no user name".to_string()
-        } else {
-            login.user.clone()
-        };
         let entry = credentials::create(
             app,
             credentials::CredentialInput {
-                name: Some(free_name(app, &format!("Cameras, {who}"))?),
+                // Without the user name: a name is written into the history of
+                // what was done, and the vault shows the user beside it.
+                name: Some(free_name(app, "Cameras out of a list")?),
                 username: Some(login.user.clone()),
                 password: Some(login.password.to_string()),
                 notes: Some("Out of a list of cameras".into()),
@@ -1307,6 +1341,7 @@ fn take_in(
                     row: draft.row,
                     name: row.device.name.clone(),
                     device_id: Some(row.device.id.clone()),
+                    place: String::new(),
                 });
                 added.push(Added {
                     device_id: row.device.id,
@@ -1320,6 +1355,7 @@ fn take_in(
                 word: Refusal::Wrong,
                 why: err.message,
                 device_id: None,
+                place: String::new(),
                 propose: None,
             }),
         }

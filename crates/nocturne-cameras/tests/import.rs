@@ -1,0 +1,356 @@
+//! A list somebody already has.
+
+mod common;
+
+use base64::Engine;
+use common::*;
+use nocturne_app::AppConfig;
+use pretty_assertions::assert_eq;
+use serde_json::{Value, json};
+
+const MARKED: &str = "Zq9-marked-pass";
+
+fn sheet() -> String {
+    format!(
+        "Cameras of the campus\n\
+         No.;Camera Name;IP Address;MAC Address;Model;Switch;Port;Building;User Name;Password\n\
+         1;Gate;192.0.2.14;3C-EF-8C-00-01-0E;X-100;SW-B2;7;Building B;admin;{MARKED}\n\
+         2;Yard;http://admin:{MARKED}@192.0.2.15/;;X-100;ATTIC-B;3;Building B;admin;{MARKED}\n\
+         3;Roof;;3C-EF-8C-00-01-10;X-200;ATTIC-B;4;Building B;viewer;{MARKED}2\n\
+         ;;;;;;;;;\n\
+         x;Door;192.0.2.17;nonsense;;;;;;\n"
+    )
+}
+
+#[tokio::test]
+async fn a_list_from_a_spreadsheet_becomes_cameras_and_its_passwords_do_not() {
+    let net = net();
+    net.switch("SW-B2", "Building B").await;
+    let read = net
+        .rpc("cameras.import.read", json!({"text": sheet()}))
+        .await;
+    assert!(!read.to_string().contains(MARKED), "{read:#}");
+    assert_eq!(read["passwords"], 4, "three cells and one in an address");
+    assert_eq!(read["columns"][5]["field"], "hangs_on");
+    assert_eq!(read["columns"][9]["field"], "password");
+    let rows = read["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["row"], 3, "the line of the spreadsheet");
+    assert_eq!(rows[1]["address"], "http://192.0.2.15/");
+    let problems: Vec<(u64, &str)> = read["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|problem| {
+            (
+                problem["row"].as_u64().unwrap(),
+                problem["field"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(problems, [(7, "number"), (7, "mac")]);
+
+    // What would happen, and which switch nobody knows.
+    let dry = net
+        .rpc(
+            "cameras.add",
+            json!({"rows": rows, "how": "import", "dry_run": true}),
+        )
+        .await;
+    assert_eq!(dry["added"].as_array().unwrap().len(), 4, "{dry:#}");
+    assert_eq!(
+        dry["boxes"],
+        json!([
+            {"name": "ATTIC-B", "rows": 2, "known": false, "building": "Building B"},
+            {"name": "SW-B2", "rows": 1, "known": true},
+        ])
+    );
+    assert_eq!(net.rpc("cameras.list", json!({})).await["total"], 0);
+
+    // Taken in without the passwords: nothing is in the vault.
+    let outcome = net
+        .add(json!({"rows": rows, "how": "import",
+            "boxes": [{"name": "ATTIC-B", "building": "Building B", "hangs_on": "SW-B2 port 12"}]}))
+        .await;
+    assert_eq!(outcome["logins"], 0);
+    assert_eq!(net.rpc("credentials.list", json!({})).await, json!([]));
+    assert_eq!(
+        net.names(json!({"place": "Building B", "sort": "number"}))
+            .await,
+        ["Gate", "Yard", "Roof"]
+    );
+    let yard = net.rpc("cameras.list", json!({"q": "yard"})).await;
+    assert_eq!(
+        yard["rows"][0]["where"]["line"],
+        "ATTIC-B port 3 (list, today) · hangs on SW-B2 port 12 · Building B (written)"
+            .replace(" (written)", "")
+    );
+}
+
+#[tokio::test]
+async fn the_passwords_go_into_the_vault_only_when_somebody_says_so() {
+    let net = net();
+    let read = net
+        .rpc("cameras.import.read", json!({"text": sheet()}))
+        .await;
+    let params = json!({"rows": read["rows"], "how": "import", "logins": read["logins"]});
+    let outcome = net.add(params.clone()).await;
+    assert_eq!(outcome["logins"], 2, "two different ones, each once");
+    let vault = net.rpc("credentials.list", json!({})).await;
+    let names: Vec<&str> = vault
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Cameras out of a list", "Cameras out of a list 2"]);
+    let gate = outcome["added"][0]["device_id"].clone();
+    let yard = outcome["added"][1]["device_id"].clone();
+    let login = async |id: Value| {
+        net.rpc("cameras.get", json!({"device_id": id})).await["device"]["credential_id"].clone()
+    };
+    assert_eq!(login(gate.clone()).await, login(yard).await);
+    assert!(login(gate).await.is_string());
+    for method in [
+        "jobs.list",
+        "audit.list",
+        "credentials.list",
+        "cameras.list",
+    ] {
+        let answer = net.rpc(method, json!({})).await.to_string();
+        assert!(!answer.contains(MARKED), "{method}: {answer}");
+    }
+    // Once only.
+    let err = net.refused("cameras.add", params).await;
+    assert!(err.message.contains("read it again"), "{err:?}");
+}
+
+/// The file goes through this program and stays nowhere: every file of the
+/// data directory is looked through for the password that was in it.
+#[tokio::test]
+async fn a_list_is_gone_from_the_disk_once_it_was_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let theirs = folder.path().join("cameras.csv");
+    std::fs::write(&theirs, sheet()).unwrap();
+    let net = net_in(AppConfig::at(&data));
+
+    let read = net
+        .rpc("cameras.import.read", json!({"path": theirs}))
+        .await;
+    assert!(
+        read["notice"]
+            .as_str()
+            .unwrap()
+            .contains("Your file is where it was"),
+        "{read:#}"
+    );
+    assert!(theirs.exists(), "it is not ours to delete");
+    std::fs::remove_file(&theirs).unwrap();
+
+    // In three pieces, the second of them sent twice.
+    let bytes = sheet().into_bytes();
+    let third = bytes.len() / 3;
+    let piece = |from: usize, to: usize, last: bool| {
+        json!({"piece": {
+            "name": "cameras.csv", "offset": from, "last": last,
+            "data": base64::engine::general_purpose::STANDARD.encode(&bytes[from..to]),
+        }})
+    };
+    assert_eq!(
+        net.rpc("cameras.import.read", piece(0, third, false)).await,
+        json!({"want": third})
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            net.rpc("cameras.import.read", piece(third, 2 * third, false))
+                .await,
+            json!({"want": 2 * third})
+        );
+    }
+    let whole = net
+        .rpc("cameras.import.read", piece(2 * third, bytes.len(), true))
+        .await;
+    assert_eq!(whole["rows"], read["rows"]);
+
+    net.add(json!({"rows": whole["rows"], "how": "import", "logins": whole["logins"]}))
+        .await;
+    let mut looked_at = 0;
+    for entry in files(folder.path()) {
+        let bytes = std::fs::read(&entry).unwrap();
+        looked_at += 1;
+        assert!(
+            !bytes
+                .windows(MARKED.len())
+                .any(|window| window == MARKED.as_bytes()),
+            "the password is in {}",
+            entry.display()
+        );
+    }
+    assert!(looked_at > 0, "the data directory has files");
+}
+
+/// Somebody at a browser elsewhere does not read files of this computer.
+#[tokio::test]
+async fn a_path_is_refused_to_whoever_sits_elsewhere() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("cameras.csv");
+    std::fs::write(&file, sheet()).unwrap();
+    let net = net_in(AppConfig::in_memory().remote_users());
+    net.refused("cameras.import.read", json!({"path": file}))
+        .await;
+}
+
+#[tokio::test]
+async fn what_a_column_is_can_be_corrected() {
+    let net = net();
+    let text = "Front,192.0.2.14,north\nBack,192.0.2.15,south\n";
+    let read = net.rpc("cameras.import.read", json!({"text": text})).await;
+    assert!(read["columns"][2].get("field").is_none());
+    assert_eq!(read["columns"][0]["sure"], false);
+    let read = net
+        .rpc(
+            "cameras.import.read",
+            json!({"text": text, "columns": ["name", "address", "looks_at"]}),
+        )
+        .await;
+    assert_eq!(read["rows"][1]["looks_at"], "south");
+    net.refused(
+        "cameras.import.read",
+        json!({"text": text, "columns": ["name"]}),
+    )
+    .await;
+}
+
+/// A cell may hold anything. In each form it is a text: a tag, a formula, a
+/// quote, a line of a shell.
+#[tokio::test]
+async fn a_name_that_wants_to_be_code_does_no_harm_in_any_form() {
+    let net = net();
+    let names = [
+        "<script>alert(1)</script>",
+        "=HYPERLINK(\"http://192.0.2.1\")",
+        "'; DROP TABLE camera; --",
+        "$(reboot) && `id`",
+        "{{7*7}} ${PATH} %s %n",
+        "Tür 北门 مدخل",
+    ];
+    let rows: Vec<Value> = names
+        .iter()
+        .enumerate()
+        .map(|(n, name)| {
+            json!({"name": name, "looks_at": name, "address": format!("192.0.2.{}", n + 10),
+                   "building": name, "notes": name, "tags": [name]})
+        })
+        .collect();
+    let outcome = net.add(json!({"rows": rows})).await;
+    assert_eq!(outcome["added"].as_array().unwrap().len(), names.len());
+    for (n, name) in names.iter().enumerate() {
+        let id = outcome["added"][n]["device_id"].as_str().unwrap();
+        let one = net.rpc("cameras.get", json!({"device_id": id})).await;
+        assert_eq!(one["row"]["name"], *name);
+        assert_eq!(one["row"]["looks_at"], *name);
+        assert_eq!(one["device"]["notes"], *name);
+        assert_eq!(net.names(json!({"place": name})).await, [*name]);
+        assert_eq!(net.names(json!({"tag": name})).await, [*name]);
+        let found = net.names(json!({"any": [name]})).await;
+        assert_eq!(found, [*name]);
+        // As a search it is words, and no pattern.
+        net.rpc("cameras.list", json!({"q": name})).await;
+    }
+    // What breaks a line of a list or a label is refused.
+    for name in ["Gate\nYard", "Gate\u{0}"] {
+        let outcome = net.add(json!({"rows": [{"name": name}]})).await;
+        assert_eq!(outcome["refused"][0]["field"], "name", "{name:?}");
+    }
+}
+
+#[tokio::test]
+async fn what_stands_there_twice_is_said_with_its_line() {
+    let net = net();
+    net.camera(json!({"name": "Gate", "address": "192.0.2.1"}))
+        .await;
+    let outcome = net
+        .add(json!({"rows": [
+            {"row": 2, "name": "A", "address": "192.0.2.14"},
+            {"row": 3, "name": "B", "address": "192.0.2.14"},
+            {"row": 4, "name": "a"},
+            {"row": 5, "name": "Gate", "address": "192.0.2.15"},
+            {"row": 6, "name": "C", "address": "http://192.0.2.14:8080/"},
+            {"row": 7},
+        ]}))
+        .await;
+    let refused: Vec<(u64, &str, &str)> = outcome["refused"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["row"].as_u64().unwrap(),
+                row["word"].as_str().unwrap(),
+                row["field"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            (3, "twice", "address"),
+            (4, "twice", "name"),
+            (5, "here", "name"),
+            (7, "wrong", "name"),
+        ],
+        "{outcome:#}"
+    );
+    assert_eq!(outcome["refused"][0]["why"], "line 2 has the same address");
+    assert_eq!(outcome["refused"][2]["propose"], "Gate (192.0.2.15)");
+    // Two behind one address on two ports are two cameras.
+    assert_eq!(outcome["added"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_switch_nobody_knows_is_kept_in_the_note_and_not_invented() {
+    let net = net();
+    let outcome = net
+        .add(json!({"rows": [{"name": "Stairs", "hangs_on": "Cupboard 4", "port": "2"}]}))
+        .await;
+    assert_eq!(outcome["remarks"][0]["field"], "hangs_on");
+    let id = outcome["added"][0]["device_id"].as_str().unwrap();
+    let one = net.rpc("cameras.get", json!({"device_id": id})).await;
+    assert_eq!(
+        one["device"]["notes"],
+        "Hangs on, by the list: Cupboard 4 2"
+    );
+    assert!(one["camera"].get("on_box").is_none());
+}
+
+#[tokio::test]
+async fn what_this_build_cannot_do_is_refused_in_words() {
+    let net = net();
+    let err = net
+        .refused("cameras.add", json!({"things": ["gear:1"]}))
+        .await;
+    assert_eq!(err.code, "unavailable");
+    assert!(err.message.contains("paste a list"), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_name_is_made_from_what_is_known_by_the_pattern_of_the_house() {
+    let net = net();
+    net.add(json!({"rows": [
+        {"number": 3, "looks_at": "Gate", "building": "Building B"},
+        {"number": 4},
+        {"address": "192.0.2.14"},
+    ]}))
+    .await;
+    assert_eq!(
+        net.names(json!({"sort": "name"})).await,
+        ["192.0.2.14", "Building B Gate 03", "Camera 4"]
+    );
+    net.refused(
+        "settings.set",
+        json!({"section": "cameras", "value": {"name_pattern": "{floor}"}}),
+    )
+    .await;
+}
