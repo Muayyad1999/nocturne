@@ -135,6 +135,12 @@ async fn a_machine_or_a_patient_is_left_alone_after_the_first_sign() {
             "{port}: {:?}",
             fake.knocked()
         );
+        let before = CAREFUL_PORTS.iter().take_while(|one| **one != port).count();
+        assert!(
+            fake.knocked().len() <= before + manners::AT_ONCE,
+            "{port}: knocked at on though it had opened: {:?}",
+            fake.knocked()
+        );
     }
     // Known before: then not even that.
     let known = [Observation::value("ports.any", vec![502], 0, "a scan")];
