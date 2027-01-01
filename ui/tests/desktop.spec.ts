@@ -107,6 +107,7 @@ async function openDesktop(page: import('@playwright/test').Page) {
 const SCREENS = [
   ['Overview', '/#/'],
   ['Devices', '/#/devices'],
+  ['Discovery', '/#/discovery'],
   ['Terminal', '/#/terminal'],
   ['Topology', '/#/topology'],
   ['Monitoring', '/#/monitoring'],
