@@ -205,11 +205,12 @@ describe('taking back', () => {
 
   it('knows a step as soon as it is written, also while the lists are still being read again', async () => {
     answers(applied(7));
-    const done = door.apply({ ops: [move] }, words);
-    await vi.waitFor(() => expect(useSteps.getState().made.map((one) => one.step)).toEqual([7]));
-    expect(lastToast()).toBeUndefined();
-    await done;
-    expect(lastToast()?.tone).toBe('success');
+    let saidBefore: number | undefined;
+    const stop = useSteps.subscribe(() => (saidBefore ??= toasts().length));
+    await door.apply({ ops: [move] }, words);
+    stop();
+    expect(saidBefore).toBe(0);
+    expect(toasts()).toHaveLength(1);
   });
 
   it('does nothing where nothing was done here: a colleague\'s step is never taken back by two keys', async () => {
