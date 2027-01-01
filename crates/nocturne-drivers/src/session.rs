@@ -182,6 +182,8 @@ pub struct CliSession {
     echoes: bool,
     /// The prompt an empty line was typed at, to ask whether it is one.
     asked_at: Option<String>,
+    /// How many empty lines may still be answered with a prompt.
+    owed: usize,
     prompt_line: String,
     mode: Mode,
     tap: Option<UnboundedSender<Transcript>>,
@@ -229,6 +231,7 @@ impl CliSession {
             user: credentials.username.clone(),
             echoes: false,
             asked_at: None,
+            owed: 0,
             prompt_line: String::new(),
             mode: Mode::Privileged,
             tap,
@@ -335,10 +338,8 @@ impl CliSession {
     }
 
     async fn sync_within(&mut self, wait: Duration) -> Result<(), DriverError> {
-        self.drain().await;
-        self.screen.clear_current_line();
-        let newline = self.newline();
-        self.send_raw(newline.as_bytes()).await?;
+        self.leave_the_prompt().await;
+        self.send_empty_line().await?;
         let seen = self
             .expect(
                 &[Target::Prompt],
@@ -715,8 +716,7 @@ impl CliSession {
                     }
                     // Consoles and some Telnet servers wait for a keypress before showing anything.
                     nudges += 1;
-                    let newline = self.newline();
-                    self.send_raw(newline.as_bytes()).await?;
+                    self.send_empty_line().await?;
                 }
                 Err(DriverError::Closed { partial, .. }) => {
                     everything.push(partial);
@@ -810,6 +810,9 @@ impl CliSession {
     /// goes on after any other within a moment, and when it does not, it is
     /// asked with an empty line: if it was the prompt, it comes once more and
     /// nothing else does. How long a slow line may take is never guessed.
+    /// While the command itself has not been shown, a prompt can also be the
+    /// late answer to an empty line before it (a login knocks with them): the
+    /// device is asked until there are more prompts than that explains.
     ///
     /// The empty line is typed at what looks like a prompt and nowhere else.
     /// If the device turns out to have been about to ask something, it is the
@@ -821,49 +824,58 @@ impl CliSession {
         idle: Duration,
         config_answers: bool,
     ) -> Result<String, DriverError> {
-        self.drain().await;
-        self.screen.clear_current_line();
+        self.leave_the_prompt().await;
         self.send_line(command, config_answers).await?;
         // Kept: the answer to a question of the device is typed after it.
         let echo = echo_rows(command, &self.last_keys);
         let doing = format!("running `{}`", first_line(command));
         let prompt = self.prompt_line.clone();
         let mut lines = Vec::new();
-        // Where the device was asked: the first time, and the last time with
-        // what it showed there.
+        // Where the device was asked first, where last with what it showed
+        // there, and how often.
         let mut first_asked = None;
         let mut asked: Option<(usize, Seen)> = None;
-        let mut unanswered = 0;
+        let mut asks = 0;
+        // How many prompts may still come that answer something older.
+        let older = self.owed;
+        let mut confirmed = 0;
         self.asked_at = None;
         loop {
             let mut seen = self
                 .expect(&[Target::Prompt], idle, &doing, true, config_answers)
                 .await?;
             lines.append(&mut seen.lines);
-            if let Some((at, doubted)) = &asked
-                && (seen.line.as_str(), seen.lead.as_str())
-                    == (doubted.line.as_str(), doubted.lead.as_str())
-                && (lines.len() > *at || seen.repeated)
-                && lines[*at..]
-                    .iter()
-                    .all(|row| self.says_nothing(row, &seen.line))
-            {
-                while lines.len() > first_asked.unwrap_or(*at)
-                    && lines
-                        .last()
-                        .is_some_and(|row| self.says_nothing(row, &seen.line))
-                {
-                    lines.pop();
+            let unfinished = echo_unfinished(&lines, &echo, &prompt, &self.platform);
+            let certain = !unfinished && self.is_certain(&seen);
+            if asks == 0 && certain {
+                self.owed = 0;
+                return Ok(self.finish(seen, lines, &echo, &prompt).await);
+            }
+            if let Some((at, doubted)) = &asked {
+                // Each empty line leaves the prompt it was typed at behind.
+                let (rows, answers) =
+                    self.left_by_empty_lines(&lines, first_asked.unwrap_or(*at), asks, &seen.line);
+                let same = (&seen.line, &seen.lead) == (&doubted.line, &doubted.lead)
+                    && (lines.len() > *at || seen.repeated)
+                    && lines[*at..]
+                        .iter()
+                        .all(|row| self.says_nothing(row, &seen.line));
+                let prompts = lines.iter().filter(|row| **row == seen.line).count();
+                confirmed += usize::from(same);
+                // Output can hold the prompt twice in a row, and the line stop
+                // behind both: drawn like no prompt before, once more is asked.
+                let enough = (!unfinished || prompts > older)
+                    && (confirmed > 1 || self.is_drawn_like_before(&seen));
+                if (same && (enough || seen.repeated)) || (certain && answers == asks) {
+                    lines.truncate(lines.len() - rows);
+                    if same {
+                        self.forget_pieces_of(&seen.line);
+                    }
+                    self.owed = asks - answers.max(usize::from(seen.repeated));
+                    return Ok(self.finish(seen, lines, &echo, &prompt).await);
                 }
-                unanswered -= 1;
-                self.forget_pieces_of(&seen.line);
-                return Ok(self.finish(seen, lines, &echo, &prompt, unanswered).await);
             }
 
-            let unfinished = echo_unfinished(&lines, &echo, &prompt, &self.platform);
-            if !unfinished && self.is_certain(&seen) {
-                return Ok(self.finish(seen, lines, &echo, &prompt, unanswered).await);
-            }
             let mut more = self.more_arrives(SETTLE, &doing).await;
             if let Ok(false) = more {
                 let already = asked
@@ -873,9 +885,8 @@ impl CliSession {
                     self.asked_at = Some(seen.line.clone());
                     first_asked.get_or_insert(lines.len());
                     asked = Some((lines.len(), seen.clone()));
-                    unanswered += 1;
-                    let enter = self.newline();
-                    self.send_raw(enter.as_bytes()).await?;
+                    asks += 1;
+                    self.send_empty_line().await?;
                 }
                 more = self.more_arrives(idle, &doing).await;
             }
@@ -890,28 +901,51 @@ impl CliSession {
                 Err(err) if unfinished && self.echoes => return Err(err),
                 // Otherwise it had been answered, and the broken line is for
                 // the next command to report.
-                Err(_) => return Ok(self.finish(seen, lines, &echo, &prompt, 0).await),
+                Err(_) => {
+                    self.owed = 0;
+                    return Ok(self.finish(seen, lines, &echo, &prompt).await);
+                }
             }
         }
     }
 
-    /// The end of an answer: `seen` was the prompt, and `unanswered` of the
-    /// empty lines typed since the command will each bring another one.
+    /// The end of an answer: `seen` was the prompt.
     async fn finish(
         &mut self,
         seen: Seen,
         lines: Vec<String>,
         echo: &[[String; 3]],
         prompt: &str,
-        unanswered: usize,
     ) -> String {
         self.echoes |= echo_complete(&lines, echo, prompt, &self.platform);
         self.adopt_prompt(&seen, false);
         self.asked_at = None;
         // One that comes later still is known for a prompt before the echo of
         // the next command.
-        while unanswered > 0 && matches!(self.more_arrives(SETTLE, "").await, Ok(true)) {}
+        while self.owed > 0 && matches!(self.more_arrives(SETTLE, "").await, Ok(true)) {}
         strip_echo(lines, echo, prompt, &self.platform)
+    }
+
+    /// How many rows at the end of `lines`, from the row `from` on, are there
+    /// because of `asks` empty lines, and how many of these that accounts for.
+    fn left_by_empty_lines(
+        &self,
+        lines: &[String],
+        from: usize,
+        asks: usize,
+        prompt: &str,
+    ) -> (usize, usize) {
+        let mut answers = 0;
+        let rows = lines[from..]
+            .iter()
+            .rev()
+            .take_while(|row| {
+                let more = answers < asks && self.says_nothing(row, prompt);
+                answers += usize::from(more && row.trim() == prompt.trim());
+                more
+            })
+            .count();
+        (rows, answers)
     }
 
     /// Whether a row between an empty line and the prompt that answers it is
@@ -1033,7 +1067,7 @@ impl CliSession {
                             text: String::from_utf8_lossy(&data).into_owned(),
                         });
                     }
-                    self.screen.feed(&data);
+            self.screen.feed(&data);
                 }
             }
         }
@@ -1092,9 +1126,24 @@ impl CliSession {
                         text: String::from_utf8_lossy(&data).into_owned(),
                     });
                 }
-                self.screen.feed(&data);
+            self.screen.feed(&data);
                 Ok(true)
             }
+        }
+    }
+
+    /// Done with what stands on the line: what comes next belongs to what is
+    /// typed next. Except for a piece of the prompt: the console is about to
+    /// draw the rest of it, which would be taken for output by itself.
+    async fn leave_the_prompt(&mut self) {
+        self.drain().await;
+        let drawn = self.screen.up_to_the_cursor();
+        let is_piece = self
+            .prompt_line
+            .strip_prefix(&drawn)
+            .is_some_and(|rest| !rest.is_empty());
+        if drawn.is_empty() || !is_piece {
+            self.screen.clear_current_line();
         }
     }
 
@@ -1134,14 +1183,16 @@ impl CliSession {
     /// before, drawn the way it drew one before. Output that holds its very
     /// prompt is not drawn like that on a console that moves the cursor first.
     fn is_certain(&self, seen: &Seen) -> bool {
-        let name = self.name_in(&seen.line);
-        self.names.contains(&name)
-            && self.leads.iter().any(|known| {
-                // The first prompt after a login comes behind more than the
-                // later ones do.
-                seen.lead.ends_with(known.as_str())
-                    || (!seen.lead.is_empty() && known.ends_with(&seen.lead))
-            })
+        self.names.contains(&self.name_in(&seen.line)) && self.is_drawn_like_before(seen)
+    }
+
+    fn is_drawn_like_before(&self, seen: &Seen) -> bool {
+        self.leads.iter().any(|known| {
+            // The first prompt after a login comes behind more than the later
+            // ones do.
+            seen.lead.ends_with(known.as_str())
+                || (!seen.lead.is_empty() && known.ends_with(&seen.lead))
+        })
     }
 
     /// What a prompt is known by: the device's name, or all of it where the
@@ -1260,6 +1311,13 @@ impl CliSession {
         let mut payload = keys.replace('\n', &newline);
         payload.push_str(&newline);
         self.send_raw(payload.as_bytes()).await
+    }
+
+    /// An empty line, to see what the device says to it.
+    async fn send_empty_line(&mut self) -> Result<(), DriverError> {
+        self.owed += 1;
+        let enter = self.newline();
+        self.send_raw(enter.as_bytes()).await
     }
 
     async fn send_raw(&mut self, data: &[u8]) -> Result<(), DriverError> {

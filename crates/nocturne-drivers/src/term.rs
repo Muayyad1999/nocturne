@@ -78,6 +78,12 @@ impl Screen {
         self.line.iter().collect::<String>().trim_end().to_string()
     }
 
+    /// The part of that line up to the cursor: all of it, unless the device
+    /// has gone back and is drawing it again.
+    pub fn up_to_the_cursor(&self) -> String {
+        self.line.iter().take(self.column).collect()
+    }
+
     /// The control characters and sequences that came directly before what
     /// stands at the beginning of the current line. A console draws its
     /// prompt the same way every time, and not the way it prints output.
@@ -310,9 +316,13 @@ mod tests {
         screen.feed(b"\r\n\r\r\r\x1b[99");
         screen.feed(b"99B[admin@R1] > ");
         assert_eq!(screen.lead(), "\r\r\r\x1b[9999B");
+        assert_eq!(screen.up_to_the_cursor(), screen.current_line() + " ");
         // Drawn again in front of what is being typed (6.49.17).
         screen.feed(b"/\x1b[Ks\r[admin@R1] > /s\x1b[K");
         assert_eq!(screen.lead(), "\r");
+        screen.feed(b"\r[admin");
+        assert_eq!(screen.up_to_the_cursor(), "[admin");
+        assert_eq!(screen.current_line(), "[admin@R1] > /s");
         screen.feed(b"\r\nplain");
         assert_eq!(screen.lead(), "");
         // Not more of it than a console can mean.
