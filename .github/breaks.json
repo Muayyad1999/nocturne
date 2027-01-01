@@ -1,0 +1,51 @@
+[
+ {
+  "name": "V58 a masters own word of who it serves needs no date",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "borne_out_since(reads, physical(on.radio), slave, self.enough).or(on.stations.at)?;",
+  "new": "borne_out_since(reads, physical(on.radio), slave, self.enough).or(Some(0))?;",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "X04 a station that two radios of one device have is on the first of them",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "            peers.once_each(|peer| Some((peer.interface.clone(), Mac::parse(&peer.peer_mac)?)));\n",
+  "new": "            peers.once_each(|peer| Mac::parse(&peer.peer_mac));\n",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "Z01 where two radios were before a person linked them is in the past of the link",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "        (None, Some(_)) => seen.since.max(link.paired_at),\n",
+  "new": "        (None, Some(_)) => seen.since,\n",
+  "test": "cargo test -p nocturne-radio --test edit"
+ },
+ {
+  "name": "Z02 a link that found itself begins when it was made and not when it was seen",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "        (None, Some(_)) => seen.since.max(link.paired_at),\n",
+  "new": "        (None, _) => seen.since.max(link.paired_at),\n",
+  "test": "cargo test -p nocturne-radio --test history"
+ },
+ {
+  "name": "Z03 a link whose stations were never counted cannot have lost its slave to another master",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "            borne_out_since(reads, physical(on.radio), slave, self.enough).or(on.stations.at)?;\n",
+  "new": "            borne_out_since(reads, physical(on.radio), slave, self.enough)?;\n",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "Z04 another radio of the same device does not count as another master",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "            .find(|(spot, seen)| spot != master && *seen >= at)\n",
+  "new": "            .find(|(spot, seen)| spot.device_id != master.device_id && *seen >= at)\n",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "Z05 a move that is found twice after a stop is two",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "    format!(\"{at:013}\")\n",
+  "new": "    format!(\"{at:013}-{}\", nocturne_app::util::new_id())\n",
+  "test": "cargo test -p nocturne-radio --test history"
+ }
+]
