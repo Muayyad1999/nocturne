@@ -1,0 +1,37 @@
+[
+ {
+  "name": "two passes serve one channel at once",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "if !state.runtime.lock().serving.insert(channel_id.clone())",
+  "new": "if !(state.runtime.lock().serving.insert(channel_id.clone()) || true)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "a failed login tried again is a whole interval in the percentage",
+  "file": "crates/nocturne-ops/src/reach.rs",
+  "old": ".map(|(point, share)| point.avg.clamp(0.0, 1.0) * share)",
+  "new": ".map(|(point, _)| point.avg.clamp(0.0, 1.0))",
+  "test": "cargo test -p nocturne-ops --lib -- reach"
+ },
+ {
+  "name": "a burst is not narrowed to its devices",
+  "file": "crates/nocturne-automation/src/locked.rs",
+  "old": "        selection.device_ids = burst.to_vec();",
+  "new": "",
+  "test": "cargo test -p nocturne-automation --test schedules --test triggers --no-fail-fast"
+ },
+ {
+  "name": "one failure after the night makes a dead device up",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "device_state.reachable.is_none()",
+  "new": "false",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "a locked vault is an empty one to the providers",
+  "file": "crates/nocturne-assistant/src/providers.rs",
+  "old": "if err.is_vault_locked() {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-assistant --test providers_rpc"
+ }
+]
