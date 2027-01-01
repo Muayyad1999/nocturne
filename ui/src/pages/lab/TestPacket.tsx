@@ -13,7 +13,7 @@ import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { Destination } from './Destination';
-import { addressableNodes } from './model';
+import { addressableNodes, nodeNamed } from './model';
 import styles from './Packets.module.css';
 
 export interface TestPacketDraft {
@@ -63,7 +63,7 @@ export function TestPacket({ lab, draft, onDraft, onSent }: TestPacketProps) {
       {
         lab_id: lab.id,
         from,
-        to: draft.to.trim(),
+        to: nodeNamed(lab.snapshot.nodes, draft.to)?.name ?? draft.to.trim(),
         pdu: draft.pdu,
         ...(draft.pdu !== 'icmp' && port !== null ? { port } : {}),
       },

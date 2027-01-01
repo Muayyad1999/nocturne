@@ -26,7 +26,7 @@ import { Select } from '@/design/Select';
 import { toast } from '@/design/Toast';
 import { formatRate } from '@/lib/format';
 import { Destination } from './Destination';
-import { addressableNodes, nodeAddress } from './model';
+import { addressableNodes, nodeAddress, nodeNamed } from './model';
 import { flowOf, markingName, MARKINGS, patternWords, UNITS, type FlowDraft, type Shape } from './traffic';
 import styles from './Drawers.module.css';
 
@@ -217,7 +217,7 @@ function AddFlow({ lab }: { lab: LabView }) {
     // Traffic goes to an address. A device is named for its own, and the line
     // in the list keeps the name.
     const typed = described.flow.dst_ip;
-    const target = lab.snapshot.nodes.find((node) => node.name.toLowerCase() === typed.toLowerCase());
+    const target = nodeNamed(lab.snapshot.nodes, typed);
     const address = target ? nodeAddress(target) : typed;
     if (!address) {
       setRefused({ field: 'dst_ip', message: `${target?.name ?? typed} has no address to send anything to.` });

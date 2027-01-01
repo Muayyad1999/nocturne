@@ -9,6 +9,7 @@ import {
   clockNow,
   freeSpot,
   nodeAddress,
+  nodeNamed,
   nodeIndex,
   portLabel,
   portsOf,
@@ -142,6 +143,13 @@ describe('addresses', () => {
     ];
     expect(addressableNodes(nodes).map((item) => item.name)).toEqual(['R1']);
   });
+});
+
+it('a device is found by its name in any case, and the one written exactly so first', () => {
+  const nodes = [node(1, 'srv1'), node(2, 'SRV1'), node(3, 'Staff-PC1')];
+  expect(nodeNamed(nodes, ' staff-pc1 ')?.id).toBe(3);
+  expect(nodeNamed(nodes, 'SRV1')?.id).toBe(2);
+  expect(nodeNamed(nodes, '10.0.0.1')).toBeUndefined();
 });
 
 describe('freeSpot', () => {

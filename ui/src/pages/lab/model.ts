@@ -297,6 +297,15 @@ export function addressableNodes(nodes: readonly NodeView[]): NodeView[] {
   return nodes.filter((node) => node.powered && nodeAddress(node) !== null);
 }
 
+/** The device somebody meant by typing its name, in whatever case they wrote it. */
+export function nodeNamed(nodes: readonly NodeView[], typed: string): NodeView | undefined {
+  const name = typed.trim();
+  return (
+    nodes.find((node) => node.name === name) ??
+    nodes.find((node) => node.name.toLowerCase() === name.toLowerCase())
+  );
+}
+
 /** The address the simulator would probe this node on, by the same rule the backend uses. */
 export function nodeAddress(node: NodeView): string | null {
   if (node.mgmt_ip) return node.mgmt_ip;

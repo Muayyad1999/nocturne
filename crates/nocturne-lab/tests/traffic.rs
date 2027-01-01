@@ -245,10 +245,15 @@ async fn a_fault_that_cannot_happen_is_refused_with_the_field_it_is_about() {
 async fn traffic_says_what_arrives_of_what_is_offered() {
     let app = app();
     let id = campus(&app).await;
+    // Within the campus: what leaves it is held back by a policy of its edge.
+    let to = node(&view(&app, &id).await, "AS1")["mgmt_ip"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let added = app
         .rpc(
             "labs.flow.add",
-            json!({"lab_id": id, "flow": {"name": " ", "src": "srv1", "dst_ip": "8.8.8.8",
+            json!({"lab_id": id, "flow": {"name": " ", "src": " SRV1 ", "dst_ip": to,
                                           "bps": 2_000_000, "dscp": 46}}),
         )
         .await
@@ -272,7 +277,7 @@ async fn traffic_says_what_arrives_of_what_is_offered() {
     )
     .await;
     let whole = ours(&whole);
-    assert_eq!(whole["flow"]["name"], "SRV1 to 8.8.8.8", "{whole}");
+    assert_eq!(whole["flow"]["name"], format!("SRV1 to {to}"), "{whole}");
     assert_eq!(whole["flow"]["src"], "SRV1", "as the lab writes it");
 
     // Half of what crosses the first cable of its way is lost.
