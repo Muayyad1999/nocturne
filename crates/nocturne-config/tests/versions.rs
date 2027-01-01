@@ -721,6 +721,31 @@ async fn going_back_to_what_an_older_change_had_left_is_news() {
     assert_eq!(kinds, [json!("running"), json!("startup")]);
 }
 
+/// The same, and the clock was a year ahead when the change was made: what it
+/// left is not "since the last backup" because of its date.
+#[tokio::test]
+async fn going_back_is_news_whatever_date_the_change_has() {
+    let (lab, changes) = lab_with_changes(&["SW1"]).await;
+    let device = lab.id("SW1");
+    backup_device(&lab, "SW1").await;
+    let after = apply_change(&lab, "SW1", "c1", &["ntp server 192.0.2.1"], true).await;
+    captured_at(&lab.app, after, now() + 365 * DAY);
+    changes.record("c1", "Time server", &device, &[("save", true)]);
+    let after_c1 = lab.fake("SW1").with(|state| state.startup_config());
+    backup_device(&lab, "SW1").await;
+    configure(&lab, "SW1", &["ntp server 192.0.2.66"], true).await;
+    backup_device(&lab, "SW1").await;
+    load(&lab, "SW1", &after_c1);
+    let mut events = Events::new(&lab.app);
+    backup_device(&lab, "SW1").await;
+    let kinds: Vec<Value> = events
+        .of("config.changed")
+        .iter()
+        .map(|event| event["kind"].clone())
+        .collect();
+    assert_eq!(kinds, [json!("running"), json!("startup")]);
+}
+
 #[tokio::test]
 async fn a_version_keeps_the_id_of_its_change_when_nobody_can_name_it() {
     // This build has no change engine at all.
