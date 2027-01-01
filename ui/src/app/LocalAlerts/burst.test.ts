@@ -43,9 +43,9 @@ describe('bursts', () => {
     expect(composeBurst(spoken).line).toBe('5 new alerts, 2 critical.');
     expect(composeBurst(spoken.slice(0, 2)).line).toBe('critical line. high line.');
     const limit = new RateLimit(12, 60_000);
-    const allowed = Array.from({ length: 14 }, (_, index) => limit.allow(index * 1_000));
+    const allowed = Array.from({ length: 14 }, (_, index) => limit.allow(index * 1_000, 1));
     expect(allowed.filter(Boolean)).toHaveLength(12);
-    expect(limit.allow(61_000)).toBe(true);
+    expect(limit.allow(61_000, 1)).toBe(true);
 
     // As heard: three alerts inside two seconds are one siren, and one spoken line.
     const screen = screenHarness({
@@ -135,14 +135,38 @@ describe('bursts', () => {
     screen.start();
     await vi.advanceTimersByTimeAsync(0);
     for (let index = 0; index < 12; index += 1) {
-      screen.announce(firing({ severity: 'high' }));
-      await vi.advanceTimersByTimeAsync(2_100);
+      const before = firing();
+      screen.announce(before);
+      await vi.advanceTimersByTimeAsync(2_050);
+      screen.change({ ...before, state: 'acknowledged' });
+      await vi.advanceTimersByTimeAsync(50);
     }
     // The minute is full: neither its notice nor its first repeat finds room.
     screen.announce(firing());
     await vi.advanceTimersByTimeAsync(34_000);
-    expect(screen.sirens()).toBe(0);
+    expect(screen.sirens()).toBe(12);
     expect(screen.store.getState().dropped).toBe(1);
+  });
+
+  it('a dozen sounds in a minute do not use up the one for something worse', async () => {
+    const screen = screenHarness({ desktop: true });
+    screen.start();
+    await vi.advanceTimersByTimeAsync(0);
+    // A site comes back, one switch after the other; then the core goes down.
+    for (let index = 0; index < 12; index += 1) {
+      screen.change(firing({ severity: 'high', state: 'resolved', resolved_at: Date.now() }), 'resolved');
+      await vi.advanceTimersByTimeAsync(2_100);
+    }
+    expect(screen.frequencies()).toHaveLength(24);
+    screen.announce(firing());
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(screen.sirens()).toBe(1);
+    // That is one more, not a minute without a limit: what is no worse than it waits.
+    screen.announce(firing());
+    screen.announce(firing({ severity: 'high' }));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(screen.sirens()).toBe(1);
+    expect(screen.store.getState().dropped).toBe(2);
   });
 
   it('a site that comes back is one line, not one for each alert that resolved', async () => {
@@ -168,8 +192,8 @@ describe('bursts', () => {
 
   it("a clock that is set back does not count yesterday's sounds against this minute", () => {
     const limit = new RateLimit(12, 60_000);
-    for (let index = 0; index < 12; index += 1) limit.allow(T0 + index);
-    expect(limit.allow(T0 + 20)).toBe(false);
-    expect(limit.allow(T0 - 3_600_000)).toBe(true);
+    for (let index = 0; index < 12; index += 1) limit.allow(T0 + index, 0);
+    expect(limit.allow(T0 + 20, 0)).toBe(false);
+    expect(limit.allow(T0 - 3_600_000, 0)).toBe(true);
   });
 });

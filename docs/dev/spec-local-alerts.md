@@ -377,8 +377,12 @@ process and the difference is a few milliseconds. When either clock is set —
 an event stamped more than a second before the last one, or a clock here that
 moved otherwise than the time that passed — the differences seen before that
 are thrown away: kept for their ten minutes, they would make a new notice look
-minutes old, and one without repeats would never be heard. Quiet hours and
-"muted until" are times of day on this screen's own clock (Decision 5).
+minutes old, and one without repeats would never be heard. An alert announced
+at a moment still to come — more than five seconds of it — says that this
+screen's clock is behind and no event has told it so yet (the page has just
+opened, or the clock was set back): it is on the strip and makes no sound until
+the engine's next event says what time it is, or every alert open for an hour
+would sound as a new one. Quiet hours and "muted until" are times of day on this screen's own clock (Decision 5).
 
 ### Sounds
 
@@ -429,8 +433,10 @@ scores are unit-tested as data and rendered for real in the end-to-end suite.
   channel's 10 rings; still firing, not acknowledged". The signs stay.
 * **Bursts.** Everything due within 2 s is one sound — the worst severity's
   — and one spoken line, for the alerts as they are when it plays. At most 12
-  sounds start in a minute; what the limit holds back is counted on the strip
-  ("4 alerts made no sound: too many at once"). A person's own sound can
+  sounds start in a minute — and one for something worse than all of those: a
+  dozen chimes for a site that comes back must not use up the siren of the
+  core switch that goes down after it. What the limit holds back is counted on
+  the strip ("4 alerts made no sound: too many at once"). A person's own sound can
   still be playing when the next burst is due: one for something worse goes
   on and stands for both, any other gives way to the new one.
 
@@ -442,7 +448,10 @@ scores are unit-tested as data and rendered for real in the end-to-end suite.
   07:00 on Friday is quiet until Saturday 07:00. On the night the clocks
   change a quiet period can be an hour longer or shorter. During them the
   channel's alerts make no sound and no speech, unless `keep: critical` and
-  the alert is critical; everything visual goes on. The status item says
+  the alert is critical; everything visual goes on. That an alert is over is
+  never heard in quiet hours, a critical one's end included: whoever keeps
+  critical alerts is woken by one once, and not again to hear that it has
+  ended. The status item says
   "Quiet hours until 07:00" when every enabled channel this screen listens
   to is in its quiet hours, and its detail names those that are.
 * **Mute** is this screen's: 15 minutes, an hour, four hours, or until
@@ -489,7 +498,7 @@ the instance, the value and an acknowledgement note are never in either.
 |---|---|---|
 | Firing | "Critical alert: Device down." — with the device: "Critical alert on CORE-SW1: Device down." | "Critical alert" / "Device down" — with the device: "Critical alert on CORE-SW1" / "Device down" |
 | Resolved | "Resolved: Device down." — with the device: "Resolved on CORE-SW1: Device down." | none, as today |
-| More than three due at once | "5 new alerts, 2 critical." — with resolved ones among them: "5 new alerts, 2 critical. 4 alerts resolved." | one each; in the desktop the gap applies (below) |
+| More than three due at once | "5 new alerts, 2 critical." — with resolved ones among them: "5 new alerts, 2 critical. 4 alerts resolved." | one each for the first three, then one count; in the desktop the gap applies (both below) |
 | A test | "This is a test of the screen channel Nocturne screens. No device is in trouble." | "Nocturne test notification" / "A test of the screen channel Nocturne screens. No device is in trouble." |
 
 Speech uses the platform's own synthesis, through the Web Speech API
@@ -561,7 +570,13 @@ Speech uses the platform's own synthesis, through the Web Speech API
   granted permission — from a button in its settings, never on load — and
   only in a secure context (HTTPS, `localhost` or `127.0.0.1`): over plain
   HTTP on a network the browser offers none, and the setting says so. One
-  per alert, tagged with the alert's id so a second tab cannot add another;
+  per alert, tagged with the alert's id so a second tab cannot add another —
+  up to three: a site that loses its uplink raises hundreds, and a critical
+  one stays up until somebody closes it. What comes on top, until ten seconds
+  have passed without another, is one count in the desktop's words
+  ("Nocturne" / "397 more alerts need attention"), brought up to date at most
+  every ten seconds and not shown to somebody who is back at the window; an
+  alert worse than all that were shown one by one is still shown by itself.
   `requireInteraction` for critical; in the words of `notificationWords`; a
   click brings the window forward and opens the alert. In the desktop
   application the page never shows one: the shell does.
@@ -666,6 +681,12 @@ without repeats only if its notice went out in the last two minutes and
 is on the strip in silence, marked "announced at 03:12 while this screen was
 closed". Opening Nocturne never sets off every open alert.
 
+A computer that was asleep (the strip's clock finds more than a minute and a
+half missing, which no browser takes from an open page) reads the alerts again
+before anything it knew from before sounds: somebody else may have had it in
+hand since. What is announced meanwhile sounds as always, and if the engine
+does not answer within ten seconds, what the screen knew stands.
+
 ### A person's own sound
 
 Settings → This screen offers "Use a sound of your own" for the severities
@@ -681,7 +702,9 @@ content-security policy changes (with no `media-src`, `default-src 'self'`
 would refuse a `blob:` address). It never leaves the browser: it is not
 uploaded, exported or seen by the engine. Where IndexedDB is not available
 (some private windows) the option says so; a stored file that no longer
-decodes falls back to the channel's sound, and the setting says why.
+decodes falls back to the channel's sound, and the setting says why; one that
+could not be read this time does too, and is asked for again at the next
+alert.
 
 ### Accessibility
 

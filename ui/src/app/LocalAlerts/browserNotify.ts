@@ -6,7 +6,10 @@
  * button in its settings, never on load — and only in a secure context. One
  * per alert, tagged with the alert's id so a second tab cannot add another;
  * `requireInteraction` for critical; in the words of `notificationWords`; a
- * click brings the window forward and opens the alert.
+ * click brings the window forward and opens the alert. A site that loses its
+ * uplink raises hundreds at once, and a critical one stays up until somebody
+ * closes it: after the first three the rest are one count, until ten seconds
+ * have passed without another.
  *
  * In the desktop application the page never touches `Notification`: the
  * notification plugin puts a stand-in there whose commands the page is not
@@ -16,6 +19,7 @@
 
 import type { Alert } from '@/api/types/monitor';
 import type { ScreenChannel } from './decide';
+import { severityRank } from './severity';
 import { notificationWords, testNotificationWords } from './speech';
 import type { ThisScreenPrefs } from './types';
 
@@ -57,7 +61,43 @@ export function pageNotifier(desktop: boolean, open: (alertId: string | null) =>
   });
 }
 
+/** This many alerts are notified one by one; more that come before a gap of {@link GAP_MS} has passed are counted. */
+const ONE_BY_ONE = 3;
+/** As long as the desktop shell's gap. */
+export const GAP_MS = 10_000;
+
+const NO_MORE = { count: 0, news: false, critical: false, loud: false, always: false };
+
+/** What is counted, in the desktop shell's words: "1 more alert needs attention", "397 more alerts need attention". */
+function moreAlerts(count: number): string {
+  return count === 1 ? '1 more alert needs attention' : `${count} more alerts need attention`;
+}
+
 export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
+  /** The ranks of the alerts shown one by one since the gap began. */
+  let shown: number[] = [];
+  /** What came on top since a gap last passed without one; `news` since the count was last shown. */
+  let more = NO_MORE;
+  let gap: ReturnType<typeof setTimeout> | undefined;
+
+  const away = () => apis.hidden() || !apis.focused();
+
+  const startGap = (prefs: Asked) => {
+    gap ??= setTimeout(() => {
+      gap = undefined;
+      if (!more.news) {
+        shown = [];
+        more = NO_MORE;
+        return;
+      }
+      more = { ...more, news: false };
+      // The storm goes on: one count every ten seconds, in the place of the
+      // one before — and none for somebody who is back at the window.
+      if (more.always || away()) show(prefs, null, { title: 'Nocturne', body: moreAlerts(more.count) }, !more.loud, { tag: 'more', requireInteraction: more.critical });
+      startGap(prefs);
+    }, GAP_MS);
+  };
+
   /** Shows one, where this screen has asked for them and the browser lets it. */
   const show = (prefs: Asked, alertId: string | null, words: { title: string; body: string }, silent: boolean, options: NotificationOptions) => {
     if (!prefs.browser_notifications || !apis.secure()) return;
@@ -79,8 +119,19 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
   return {
     firing(alert, { screen }, prefs, silent) {
       const setting = screen.system_notification;
-      if (setting === 'never' || (setting === 'away' && !apis.hidden() && apis.focused())) return;
-      show(prefs, alert.id, notificationWords(alert, screen), silent, { tag: alert.id, requireInteraction: alert.severity === 'critical' });
+      if (setting === 'never' || (setting === 'away' && !away())) return;
+      if (!prefs.browser_notifications) return;
+      startGap(prefs);
+      const critical = alert.severity === 'critical';
+      const rank = severityRank(alert.severity);
+      // One worse than all of them is told by itself: after three access
+      // points the core switch must not be "1 more alert".
+      if (shown.length >= ONE_BY_ONE && shown.some((other) => other <= rank)) {
+        more = { count: more.count + 1, news: true, critical: more.critical || critical, loud: more.loud || !silent, always: more.always || setting === 'always' };
+        return;
+      }
+      shown.push(rank);
+      show(prefs, alert.id, notificationWords(alert, screen), silent, { tag: alert.id, requireInteraction: critical });
     },
     test(channel, prefs, silent) {
       // Shown with the window in front too: whoever pressed Test is usually looking at it.

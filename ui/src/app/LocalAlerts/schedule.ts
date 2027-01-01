@@ -56,13 +56,25 @@ export function slotMoment(alert: Timing, settings: Rhythm, k: number): number |
 }
 
 /**
+ * Whether the alert went out at a moment that is still to come, which cannot
+ * be: engine time is not known here. This screen's clock is behind and no
+ * event has said so yet — the page has just opened, or the clock was set
+ * back. Taken for slot 0, every alert that had been open for an hour would
+ * sound as if it were new; the engine's next event says what time it is.
+ */
+export function beforeItsNotice(alert: Pick<Alert, 'notified_at'>, now: number): boolean {
+  return alert.notified_at !== null && alert.notified_at - now > AHEAD_MS;
+}
+
+/**
  * The slot engine time `now` is inside, or null: before nothing was
- * announced, after the last slot's time is up, or — without repeats — more
- * than two minutes after the notice.
+ * announced, before the notice itself ({@link beforeItsNotice}), after the
+ * last slot's time is up, or — without repeats — more than two minutes after
+ * the notice.
  */
 export function slotAt(alert: Timing, settings: Rhythm, now: number): number | null {
   const notified = alert.notified_at;
-  if (notified === null) return null;
+  if (notified === null || beforeItsNotice(alert, now)) return null;
   // An event can reach a screen whose estimate of engine time is a hair
   // behind the notice it carries: that is the notice, not a future one.
   const elapsed = Math.max(0, now - notified);
@@ -116,7 +128,7 @@ export function settleHeard(alert: Timing, settings: Rhythm, now: number, heard:
  * alert is still firing and not acknowledged, and its signs stay.
  */
 export function soundStopped(alert: Alert, settings: Rhythm, now: number, heard: Heard | undefined): boolean {
-  if (!repeats(alert, settings) || alert.notified_at === null) return false;
+  if (!repeats(alert, settings) || alert.notified_at === null || beforeItsNotice(alert, now)) return false;
   const last = settings.repeat_max - 1;
   return (heard?.slot ?? -1) >= last || slotAt(alert, settings, now) === null;
 }

@@ -141,6 +141,15 @@ describe('a sound of your own', () => {
       "This browser no longer has “gong.ogg”, so the channel's sound plays instead. Choose the file again.",
     );
 
+    // It could not be read, which does not say that it is gone: it is asked for again the next time.
+    const reloaded = new audio.Context();
+    vi.spyOn(browser.store!, 'get').mockRejectedValueOnce(new DOMException('busy', 'UnknownError'));
+    await keepOwnSound(file('bell.ogg', '2'), ['critical'], browser);
+    expect(await ownSoundBuffer(reloaded, browser)).toBeNull();
+    expect(useOwnSoundProblem.getState().problem).toBe("This browser could not read “bell.ogg” just now, so the channel's sound plays instead.");
+    expect(await ownSoundBuffer(reloaded, browser)).toEqual({ duration: 0.001 });
+    expect(useOwnSoundProblem.getState().problem).toBeNull();
+
     // Another file, or none: nothing is wrong with it any more — also when it was chosen in another tab.
     await keepOwnSound(file('horn.ogg', '2'), ['critical'], browser);
     expect(useOwnSoundProblem.getState().problem).toBeNull();

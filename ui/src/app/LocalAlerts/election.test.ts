@@ -274,6 +274,19 @@ describe('one tab plays', () => {
     expect(a.election.isSpeaker()).toBe(true);
   });
 
+  it('without locks the tab clicked last plays also after the clock was set back an hour', async () => {
+    const Channel = fakeBroadcast();
+    const [a, b] = ['a', 'b'].map((id) => createElection({ desktop: false, locks: undefined, BroadcastChannel: Channel, id, now: () => Date.now() }));
+    for (const tab of [a!, b!]) tab.setCanPlay(true);
+    b!.clicked();
+    vi.setSystemTime(T0 - 3_600_000);
+    a!.clicked();
+    expect([a!.isSpeaker(), b!.isSpeaker()]).toEqual([true, false]);
+    b!.clicked();
+    expect([a!.isSpeaker(), b!.isSpeaker()]).toEqual([false, true]);
+    for (const tab of [a!, b!]) tab.dispose();
+  });
+
   it('a tab that takes over does not replay what another tab played', async () => {
     const { tab } = tabsWithLocks();
     const one = tab('one');
