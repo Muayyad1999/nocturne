@@ -20,8 +20,8 @@ use crate::prefixes::{self, Entry, PrefixInput, SplitRequest};
 use crate::sync::SyncResult;
 use crate::taken::{self, Claims, Missing};
 use crate::{
-    addresses, alerts, collected, conflicts, db, history, holders, identity, labs, portability,
-    reread, sync, vlans,
+    addresses, alerts, clock, collected, conflicts, db, history, holders, identity, labs,
+    portability, reread, sync, vlans,
 };
 
 pub const SETTINGS_SECTION: &str = "ipam";
@@ -320,9 +320,25 @@ struct Summary {
     /// is only as complete as this.
     devices_never_collected: u32,
     devices_total: u32,
+    /// Why the clock of this computer is not believed, when it is not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clock: Option<clock::Doubt>,
+    /// What was moved because somebody said the clock is right, for as long
+    /// as it can be taken back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clock_moved: Option<clock::MovedRow>,
 }
 
 // ----------------------------------------------------------------- helpers
+
+/// Times on record are other ones: work through the tables with them.
+async fn after_the_clock(app: &App) -> AppResult<()> {
+    let settings = config(app)?;
+    let result = sync::sync(app, &settings, &[])?;
+    clock::is_news(app, result.clock.is_some());
+    changed(app, &["clock", "addresses", "prefixes", "conflicts"]);
+    alerts::settle(app, &settings).await
+}
 
 fn matches_prefix(entry: &Entry, query: &str) -> bool {
     let role = entry
@@ -474,6 +490,7 @@ fn rows_for(
 
 pub fn init(builder: &mut AppBuilder) {
     builder.state(sync::SyncState::default());
+    builder.state(clock::ClockState::default());
     builder.state(identity::Ports::default());
     builder.state(alerts::Alerts::default());
     settings::declare(builder, SETTINGS_SECTION, &Settings::default());
@@ -915,6 +932,9 @@ pub fn init(builder: &mut AppBuilder) {
     router.add("ipam.sync", |app: App, params: SyncParams| async move {
         let settings = config(&app)?;
         let result = sync::sync(&app, &settings, &params.device_ids)?;
+        if clock::is_news(&app, result.clock.is_some()) {
+            changed(&app, &["clock"]);
+        }
         tell_sync(&app, &result);
         alerts::settle(&app, &settings).await?;
         Ok(result)
@@ -1174,7 +1194,33 @@ pub fn init(builder: &mut AppBuilder) {
             )
             .unwrap_or(u32::MAX),
             devices_total: u32::try_from(coverage.len()).unwrap_or(u32::MAX),
+            clock: clock::look(&app)?.doubt,
+            clock_moved: clock::moved(&app)?,
         })
+    });
+
+    router.add("ipam.clock.confirm", |app: App, _: NoParams| async move {
+        let moved = clock::confirm(&app)?;
+        app.audit(
+            "ipam.clock.confirm",
+            None,
+            "Said that this computer's clock is right: later times on record were moved back",
+            json!({"by_ms": moved.by_ms, "holders": moved.holders, "readings": moved.readings}),
+        );
+        after_the_clock(&app).await?;
+        Ok(moved)
+    });
+
+    router.add("ipam.clock.undo", |app: App, _: NoParams| async move {
+        let moved = clock::undo(&app)?;
+        app.audit(
+            "ipam.clock.undo",
+            None,
+            "Took back that this computer's clock was right: the moved times are as they were",
+            json!({"by_ms": moved.by_ms, "holders": moved.holders, "readings": moved.readings}),
+        );
+        after_the_clock(&app).await?;
+        Ok(moved)
     });
 
     builder.on_start(|app| {
@@ -1291,6 +1337,9 @@ impl Pending {
         if (self.sync || self.everything) && settings.sync_on_collect {
             match sync::sync(app, &settings, &[]) {
                 Ok(result) => {
+                    if clock::is_news(app, result.clock.is_some()) {
+                        kinds.push("clock");
+                    }
                     if result.tables_new > 0 || result.addresses_aged_out > 0 {
                         kinds.extend(["addresses", "conflicts", "prefixes"]);
                     }

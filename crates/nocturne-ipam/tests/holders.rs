@@ -1281,7 +1281,8 @@ async fn before_anybody_is_kept_is_not_a_time_when_nobody_had_it() {
 }
 
 /// The battery of the computer's clock was empty, and for a day it was a year
-/// ahead. What was written then must not stand in the way of what is true.
+/// ahead. What was written then must not stand in the way of what is true, once
+/// somebody has said which of the two it is.
 #[tokio::test]
 async fn a_clock_that_was_a_year_ahead_does_not_stop_the_history() {
     let network = the_hand_over().await;
@@ -1323,6 +1324,9 @@ async fn a_clock_that_was_a_year_ahead_does_not_stop_the_history() {
     network
         .arp("DS1", minutes_ago(3), &[(ADDRESS, THIRD, "0")])
         .await;
+    let waiting = network.ok("ipam.summary", json!({})).await;
+    assert_eq!(waiting["clock"]["can_confirm"], true, "{waiting:#}");
+    network.ok("ipam.clock.confirm", json!({})).await;
     network.arp("DS1", minutes_ago(1), &[]).await;
     let asked = json!({"address": ADDRESS, "at": minutes_ago(2)});
     let history = network.ok("ipam.address.history", asked).await;

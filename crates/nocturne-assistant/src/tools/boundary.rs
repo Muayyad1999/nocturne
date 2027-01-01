@@ -404,6 +404,8 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "ipam.import",
             "ipam.learn",
             "ipam.reread",
+            "ipam.clock.confirm",
+            "ipam.clock.undo",
             "ipam.sync",
             "topology.layout.save",
             "topology.manual.save",
