@@ -1,0 +1,6 @@
+source: HTTP API 3.35, 4.10.3
+mark: doc
+status: 200
+type: text/plain
+
+table.RecordMode[0].Mode=0

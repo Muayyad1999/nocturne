@@ -1,0 +1,12 @@
+source: HTTP API 3.35, 4.8.11
+mark: doc
+status: 200
+type: text/plain
+
+table.NTP.Address=192.0.2.123
+table.NTP.Enable=true
+table.NTP.Port=123
+table.NTP.TimeZone=1
+table.NTP.UpdatePeriod=60
+table.NTP.Tolerance=5
+table.NTP.TimeZoneDesc=Berlin
