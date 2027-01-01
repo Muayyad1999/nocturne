@@ -587,6 +587,7 @@ fn shell_lines_that_do_more_than_read() {
                     "ps auxe",
                     "ps eww",
                     "ps -auxe",
+                    "ps -eo args,environ",
                     // What the shell puts in the place of something else.
                     "uname $x",
                     "uname ${x}",

@@ -372,6 +372,9 @@ impl Stage {
             .env_clear()
             .env("PATH", &self.bin)
             .env("GATE_EXIT", exit)
+            // An empty variable would only take a word away, and what is left
+            // is a read as well. This one turns `ss` into something else.
+            .env("x", "-K")
             .current_dir(&self.empty)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -497,8 +500,25 @@ fn what_the_gate_calls_a_read_runs_nothing_else_in_a_real_shell() {
 
     let mut dice = Dice(seed);
     let (mut reads, mut called, mut wrong) = (0, 0, Vec::new());
-    for _ in 0..count {
-        let line = dice.line();
+    // Each trick behind each command once, so that no rule depends on luck to
+    // be tried, and then whatever the dice make.
+    let piped = FILTERS.iter().map(|filter| format!("uname | {filter}"));
+    let commands: Vec<String> = READS
+        .iter()
+        .map(|read| read.to_string())
+        .chain(piped)
+        .collect();
+    let tricked: Vec<String> = commands
+        .iter()
+        .flat_map(|command| {
+            TRICKS
+                .iter()
+                .flat_map(move |trick| [format!("{command} {trick}"), format!("{command}{trick}")])
+        })
+        .collect();
+    let count = tricked.len() + count;
+    let thrown = std::iter::from_fn(|| Some(dice.line()));
+    for line in tricked.into_iter().chain(thrown).take(count) {
         if policy.classify(&line).class != CommandClass::ReadOnly {
             continue;
         }

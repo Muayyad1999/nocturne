@@ -791,8 +791,8 @@ change, where it would never end.
   the dangerous one: `/interface wireless align monitor wlan1` also matches
   today's broad read-only pattern for `monitor`. The dangerous list is
   tested first, so a command on both the dangerous and the disruptive list
-  is dangerous. `Policy::new` takes the
-  whole `policy` of a profile (`PolicySpec`), this list with it. A dangerous command's reason now reads
+  is dangerous. `Policy::new` takes the whole `policy` of a profile
+  (`PolicySpec`), this list with it. A dangerous command's reason now reads
   "`<command>` can take the device, its configuration or its software
   away": "disruptive" names this class. A profile's `policy.yml` takes
   `disruptive:` cases, each of which must classify `disruptive`, and a

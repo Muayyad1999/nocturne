@@ -73,6 +73,9 @@ policy:
   # always begins the next one and the programs are listed with what they may
   # be given. `awk`, `sed`, `bash` and the rest run there as they are.
   line:
+    # The manual says nothing about quotation marks. Two `"` are taken to keep a
+    # `|` together (`| grep "up|down"`), as on NX-OS and in the bash the filters
+    # run in; nobody has tried it on an Arista device for this profile.
     quotes: {'"': '$`;&<>'}
     filters:
       begin: {to_end: false}
