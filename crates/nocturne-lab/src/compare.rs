@@ -19,13 +19,16 @@ use nocturne_drivers::model::{Interface, Kind, Route, Vlan};
 use nocturne_netsim::NodeView;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{self, CopyOf};
+use crate::model::{self, CopyOf, LabRecord};
 use crate::{api, devices, vlans};
 
-/// Rows of one table that are handed out: those that differ come first, so
-/// what is left out of a core router's ten thousand routes is always the same
-/// on both sides, and it is counted.
+/// Rows of one table that are handed out, of a core router's ten thousand
+/// routes: those that differ come first, and what is left out is counted, the
+/// rows that are the same and the ones that differ each on their own.
 const ROWS: usize = 1_000;
+
+/// And how many of them may be rows that differ.
+const DIFFERING: usize = 500;
 
 /// The three tables, in the order somebody looks at them.
 const TABLES: [(Kind, &str); 3] = [
@@ -68,6 +71,8 @@ pub struct Table {
     pub counts: Counts,
     /// Rows that are the same on both sides and too many to hand out.
     pub left_out: usize,
+    /// Rows that differ, explained or not, and are too many to hand out.
+    pub left_out_differing: usize,
 }
 
 /// How many rows of a table are what.
@@ -106,8 +111,8 @@ struct Copy<'a> {
     ports: &'a [String],
     /// The VLANs that were read from the copy and are active in it.
     vlans: BTreeSet<u64>,
-    /// The other nodes of the lab, for the routes learned from one of them.
-    others: Vec<Other>,
+    /// The nodes of the lab, for the routes learned from one of the others.
+    nodes: &'a [Other],
 }
 
 /// Another node of the lab, as a neighbour that routes are learned from.
@@ -518,8 +523,9 @@ fn why_not_learned(route: &Route, lab: &Copy) -> Option<String> {
     }
     let from = &route.next_hop;
     let Some(other) = lab
-        .others
+        .nodes
         .iter()
+        .filter(|other| other.name != lab.node.name)
         .find(|other| other.addresses.contains(from))
     else {
         return Some(format!(
@@ -582,11 +588,14 @@ fn table(
     let mut rows = rows;
     // A stable sort: within each state the rows stay in the table's order.
     rows.sort_by_key(|row| row.state);
-    let kept = rows
-        .len()
-        .min(ROWS.max(counts.different + counts.explained));
-    let left_out = rows.len() - kept;
-    rows.truncate(kept);
+    // What differs comes first, and of that the first five hundred: a copy
+    // that took nothing of a device with a full table of routes differs in
+    // all of them, and nobody reads that as a list.
+    let differing = counts.different + counts.explained;
+    let left_out_differing = differing.saturating_sub(DIFFERING);
+    rows.drain(DIFFERING.min(differing)..differing);
+    let left_out = rows.len().saturating_sub(ROWS);
+    rows.truncate(ROWS);
     Table {
         kind,
         command,
@@ -596,6 +605,7 @@ fn table(
         rows,
         counts,
         left_out,
+        left_out_differing,
     }
 }
 
@@ -663,15 +673,14 @@ fn active_vlans(copy: &Read) -> BTreeSet<u64> {
         .collect()
 }
 
-/// The nodes of a lab but one, each with its addresses and where it has
-/// routes to.
+/// The nodes of a lab, each with its addresses and where it has routes to.
 fn others(
     app: &App,
-    nodes: Vec<NodeView>,
+    nodes: &[NodeView],
     device_ids: &BTreeMap<String, String>,
 ) -> AppResult<Vec<Other>> {
     nodes
-        .into_iter()
+        .iter()
         .map(|node| {
             let read = match device_ids.get(&node.name) {
                 Some(id) => collect::latest(app, id, Kind::Routes)?,
@@ -692,60 +701,100 @@ fn others(
                         .filter_map(|route| network(&route.prefix))
                         .collect()
                 }),
-                name: node.name,
+                name: node.name.clone(),
             })
         })
         .collect()
 }
 
-/// A copy beside its device.
-pub fn compare(app: &App, lab_id: &str, node: &str) -> AppResult<Comparison> {
-    let record = model::load(app, lab_id)?;
-    let (view, nodes) = api::node_among_others(app, lab_id, node)?;
-    let Some(of) = record.copies.get(&view.name).cloned() else {
-        return Err(AppError::invalid(format!(
-            "`{}` is not a copy of a real device, so there is nothing to compare it with",
-            view.name
-        )));
-    };
-    let mut device_ids = devices::device_ids(app, lab_id)?;
-    let copy_id = device_ids.remove(&view.name);
-    // It may have been renamed since, or taken out of the inventory.
-    let device = nocturne_app::inventory::get(app, &of.device_id).ok();
-    let sides = (
-        Side {
-            device_id: device.as_ref().map(|device| device.id.clone()),
-            name: device
-                .map(|device| device.name)
-                .unwrap_or_else(|| of.device.clone()),
-        },
-        Side {
-            device_id: copy_id,
-            name: view.name.clone(),
-        },
-    );
-    let device_read = read_of(app, sides.0.device_id.as_deref())?;
-    let copy_read = read_of(app, sides.1.device_id.as_deref())?;
-    let lab = Copy {
-        node: &view,
-        ports: crate::ports::of_model(&view.model),
-        vlans: active_vlans(&copy_read),
-        others: others(app, nodes, &device_ids)?,
-    };
-    let mut tables = tables(&device_read, &copy_read, &lab);
-    // A router has no VLANs to hold side by side, unless its device had some.
-    let had = |read: &Stored| !read.typed::<Vlan>().is_empty();
-    if !devices::is_switch(&view.model) && !device_read.get(&Kind::Vlans).is_some_and(had) {
-        tables.retain(|table| table.kind != Kind::Vlans);
+/// A lab whose copies are held beside their devices. What they have in common
+/// is read once: each node's routes are asked for by the comparison of every
+/// other one.
+pub struct Beside {
+    record: LabRecord,
+    nodes: Vec<NodeView>,
+    device_ids: BTreeMap<String, String>,
+    others: Vec<Other>,
+}
+
+impl Beside {
+    pub fn read(app: &App, lab_id: &str) -> AppResult<Beside> {
+        let nodes = api::read(app, lab_id, |sim| Ok(sim.snapshot().nodes))?;
+        Beside::of(app, lab_id, nodes)
     }
-    Ok(Comparison {
-        lab_id: record.id,
-        node: view.name,
-        of,
-        device: sides.0,
-        copy: sides.1,
-        tables,
-    })
+
+    fn of(app: &App, lab_id: &str, nodes: Vec<NodeView>) -> AppResult<Beside> {
+        let device_ids = devices::device_ids(app, lab_id)?;
+        Ok(Beside {
+            record: model::load(app, lab_id)?,
+            others: others(app, &nodes, &device_ids)?,
+            nodes,
+            device_ids,
+        })
+    }
+
+    /// The copy `name`, as the lab writes it, beside its device.
+    pub fn compare(&self, app: &App, name: &str) -> AppResult<Comparison> {
+        let view = self
+            .nodes
+            .iter()
+            .find(|view| view.name == name)
+            .ok_or_else(|| AppError::not_found(format!("there is no `{name}` in this lab")))?;
+        let Some(of) = self.record.copies.get(&view.name).cloned() else {
+            return Err(AppError::invalid(format!(
+                "`{}` is not a copy of a real device, so there is nothing to compare it with",
+                view.name
+            )));
+        };
+        // It may have been renamed since, or taken out of the inventory.
+        let device = nocturne_app::inventory::get(app, &of.device_id).ok();
+        let sides = (
+            Side {
+                device_id: device.as_ref().map(|device| device.id.clone()),
+                name: device
+                    .map(|device| device.name)
+                    .unwrap_or_else(|| of.device.clone()),
+            },
+            Side {
+                device_id: self.device_ids.get(&view.name).cloned(),
+                name: view.name.clone(),
+            },
+        );
+        let device_read = read_of(app, sides.0.device_id.as_deref())?;
+        let copy_read = read_of(app, sides.1.device_id.as_deref())?;
+        let lab = Copy {
+            node: view,
+            ports: crate::ports::of_model(&view.model),
+            vlans: active_vlans(&copy_read),
+            nodes: &self.others,
+        };
+        let mut tables = tables(&device_read, &copy_read, &lab);
+        // A router has no VLANs to hold side by side, unless its device had some.
+        let had = |read: &Stored| !read.typed::<Vlan>().is_empty();
+        if !devices::is_switch(&view.model) && !device_read.get(&Kind::Vlans).is_some_and(had) {
+            tables.retain(|table| table.kind != Kind::Vlans);
+        }
+        Ok(Comparison {
+            lab_id: self.record.id.clone(),
+            node: view.name.clone(),
+            of,
+            device: sides.0,
+            copy: sides.1,
+            tables,
+        })
+    }
+}
+
+/// One copy beside its device.
+fn compare(app: &App, lab_id: &str, node: &str) -> AppResult<Comparison> {
+    let (name, nodes) = api::read(app, lab_id, |sim| {
+        let id = api::node_of(sim, node)?;
+        let nodes = sim.snapshot().nodes;
+        let name = nodes.iter().find(|view| view.id == id);
+        let name = name.map(|view| view.name.clone()).unwrap_or_default();
+        Ok((name, nodes))
+    })?;
+    Beside::of(app, lab_id, nodes)?.compare(app, &name)
 }
 
 #[derive(Deserialize)]
@@ -846,7 +895,7 @@ mod tests {
             node,
             ports: crate::ports::of_model("switch-l3"),
             vlans: BTreeSet::from([1, 10]),
-            others: Vec::new(),
+            nodes: &[],
         }
     }
 
@@ -964,10 +1013,11 @@ mod tests {
             addresses: vec![address.into()],
             networks: networks.map(|known| known.iter().filter_map(|net| network(net)).collect()),
         };
-        lab.others = vec![
+        let others = [
             other("DIST", "10.0.0.2", Some(&["10.50.0.0/16", "10.70.0.0/16"])),
             other("NEW", "10.0.0.10", None),
         ];
+        lab.nodes = &others;
         let rows = route_rows(&device, &copy, &[], &[], &lab);
         assert_eq!(
             rows_by(&rows, State::Different),
@@ -1072,5 +1122,78 @@ mod tests {
         assert_eq!(long.rows[0].key, "192.0.2.0/24", "what differs comes first");
         assert_eq!((long.counts.same, long.counts.different), (3_000, 1));
         assert_eq!(long.left_out, 3_001 - ROWS);
+        assert_eq!(long.left_out_differing, 0);
+    }
+
+    #[test]
+    fn of_what_differs_five_hundred_rows_are_handed_out_and_the_rest_is_counted() {
+        let only_there = |n: usize, why: Option<&str>| {
+            row(
+                format!("10.{}.{}.0/24", n / 250, n % 250),
+                (Some(vec!["bgp".into()]), None),
+                why.map(str::to_string),
+            )
+        };
+        let mut rows: Vec<Row> = (0..450).map(|n| only_there(n, None)).collect();
+        rows.extend((450..1_200).map(|n| only_there(n, Some("nobody copied it"))));
+        let same = Some(vec!["connected".to_string()]);
+        rows.push(row("192.0.2.0/24".into(), (same.clone(), same), None));
+        let long = table(Kind::Routes, "show ip route", (Some(1), Some(2)), rows);
+        let of = |state| long.rows.iter().filter(|row| row.state == state).count();
+        // What nothing explains comes before what the lab does, and what is
+        // the same is still there.
+        assert_eq!(
+            (of(State::Different), of(State::Explained), of(State::Same)),
+            (450, 50, 1)
+        );
+        assert_eq!((long.left_out_differing, long.left_out), (700, 0));
+        assert_eq!((long.counts.different, long.counts.explained), (450, 750));
+    }
+}
+
+#[cfg(test)]
+mod zz_measure {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[tokio::test]
+    async fn sixty() {
+        let mut builder = nocturne_app::testing::builder();
+        crate::init(&mut builder);
+        let app = builder.build().unwrap();
+        let nodes: Vec<Value> = (1..=60)
+            .map(|n| json!({"name": format!("R{n}"), "model": "router", "x": n * 10, "y": 0}))
+            .collect();
+        let spec: nocturne_netsim::LabSpec =
+            serde_json::from_value(json!({"name": "sixty", "nodes": nodes, "links": []})).unwrap();
+        let mut record = LabRecord {
+            spec,
+            ..LabRecord::default()
+        };
+        model::save(&app, &mut record).unwrap();
+        devices::create(&app, &record, &BTreeMap::new()).unwrap();
+        let ids = devices::device_ids(&app, &record.id).unwrap();
+        assert_eq!(ids.len(), 60);
+        let routes: Vec<Value> = (0..1_000)
+            .map(|n| json!({"prefix": format!("10.{}.{}.0/24", n / 250, n % 250),
+                "protocol": "ospf", "next_hop": "10.255.0.1", "interface": "GigabitEthernet0/0"}))
+            .collect();
+        for (name, id) in &ids {
+            let of = CopyOf { device_id: id.clone(), device: name.clone(), ..CopyOf::default() };
+            record.copies.insert(name.clone(), of);
+            collect::store_many(&app, id, vec![(Kind::Routes, routes.clone()), (Kind::Interfaces, vec![])], "cli").unwrap();
+        }
+        model::save(&app, &mut record).unwrap();
+        let at = std::time::Instant::now();
+        for name in ids.keys() {
+            compare(&app, &record.id, name).unwrap();
+        }
+        let before = at.elapsed();
+        let at = std::time::Instant::now();
+        let beside = Beside::read(&app, &record.id).unwrap();
+        for name in ids.keys() {
+            beside.compare(&app, name).unwrap();
+        }
+        println!("MEASURED before {before:?} now {:?}", at.elapsed());
     }
 }

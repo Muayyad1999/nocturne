@@ -1253,6 +1253,8 @@ export interface CompareTable extends CompareCounts {
   rows: CompareRow[];
   /** Rows that are the same on both sides and too many to hand out. */
   left_out: number;
+  /** Rows that differ beyond the 500 that are handed out. */
+  left_out_differing: number;
 }
 
 export interface LabComparison {

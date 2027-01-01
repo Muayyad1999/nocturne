@@ -888,11 +888,13 @@ async fn try_copies(ctx: &JobCtx, lab_id: &str, nodes: &mut [TwinNode]) -> AppRe
     })?;
 
     ctx.progress(COMPARE, "Comparing each copy with its device");
+    let beside = compare::Beside::read(app, lab_id)?;
     for reading in readings {
         let Some(node) = nodes.iter_mut().find(|node| node.node == reading.node) else {
             continue;
         };
-        let tables = compare::compare(app, lab_id, &node.node)?
+        let tables = beside
+            .compare(app, &node.node)?
             .tables
             .into_iter()
             .map(|table| TwinTable {

@@ -147,6 +147,12 @@ export function Side({ table, device, copy }: { table: CompareTable; device: str
           </table>
         </div>
       )}
+      {table.left_out_differing > 0 && (
+        <p className={styles.more}>
+          {plural(table.left_out_differing, 'more row')}{' '}
+          {table.left_out_differing === 1 ? 'differs and is' : 'differ and are'} not shown.
+        </p>
+      )}
       {table.left_out > 0 && (
         <p className={styles.more}>
           {plural(table.left_out, 'more row')} {table.left_out === 1 ? 'is' : 'are'} the same on both and
