@@ -173,6 +173,27 @@ it('a note typed for one alert is not left for the next one that is opened', asy
   expect(engine.asked('alerts.ack')).toEqual([{ id: 'a1', note: undefined }]);
 });
 
+it('a note goes with the answer it was typed for, and a resolve that was thought better of sends nothing', async () => {
+  const type = (what: string) =>
+    act(() => {
+      const note = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note"]');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(note, what);
+      note?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  engine.answers['alerts.ack'] = () => (alerts = alerts.map((alert) => ({ ...alert, state: 'acknowledged' })))[0];
+  await open('?alert=a1');
+  type(' on my way ');
+  await press(button('Acknowledge'));
+  expect(engine.asked('alerts.ack')).toEqual([{ id: 'a1', note: 'on my way' }]);
+  type('fan replaced');
+  await press(button('Resolve…'));
+  await press(button('Cancel'));
+  expect(engine.asked('alerts.resolve')).toEqual([]);
+  await press(button('Resolve…'));
+  await press(button('Resolve'));
+  expect(engine.asked('alerts.resolve')).toEqual([{ id: 'a1', note: 'fan replaced' }]);
+});
+
 it('closing an alert leaves the rest of the address as it was', async () => {
   await open('?from=mail&alert=a1');
   await key('Escape');
@@ -195,6 +216,15 @@ it('a row that is opened puts its alert in the address, for a link to somebody e
   act(() => void row?.querySelector('td')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
   expect(dialog('The cooling has stopped')).toBeDefined();
   expect(page.address()).toBe('/monitoring/alerts?alert=a1');
+});
+
+it('two quick presses on a device’s link go to the device, and do not open the alert over it', async () => {
+  alerts = [firing({ id: 'a1', device_id: 'd1', device: 'SW1', title: 'The cooling has stopped' })];
+  await open();
+  const link = named('a', 'SW1');
+  await press(link);
+  act(() => void link?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(page.address()).toBe('/monitoring/health?device=d1');
 });
 
 it('a name in Arabic keeps its own direction, so that a narrow column cuts its end', async () => {
@@ -251,6 +281,16 @@ describe('on a screen that rings, with the event stream cut, what is done here s
     engine.answers['alerts.list'] = () => new Promise(() => {});
     await press(button('Acknowledge'));
     await silentFromNow();
+  });
+
+  it('but not an acknowledgement the engine could not take', async () => {
+    await ringing();
+    engine.answers['alerts.ack'] = new RpcError('internal', 'disk full');
+    await press(button('Acknowledge'));
+    const before = audio.notes.length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(strip()).toContain('The cooling has stopped');
+    expect(audio.notes.length, 'nobody has it, so it goes on').toBeGreaterThan(before);
   });
 
   it('a resolve', async () => {

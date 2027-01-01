@@ -255,8 +255,9 @@ export function Table<T>({
   };
 
   const onRowDoubleClick = (event: MouseEvent<HTMLTableRowElement>, row: T) => {
-    // Two quick presses on a switch, a tick or a button are two presses on that, not one on the row.
-    if ((event.target as Element).closest('button, input, label, select')) return;
+    // Two quick presses on a switch, a tick, a button or a link are two presses on that, not one on the row:
+    // the row, opened after a link, would take the page away from where the link goes.
+    if ((event.target as Element).closest('a, button, input, label, select')) return;
     onRowActivate?.(row);
   };
 
