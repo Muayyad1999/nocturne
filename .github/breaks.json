@@ -1,0 +1,23 @@
+[
+ {
+  "name": "in doubt everybody goes on signing",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "state.accepted.is_empty() || state.doubt",
+  "new": "state.accepted.is_empty()",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "what one account may not do is never forgotten",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "        state.barred.clear();\n",
+  "new": "",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "a good login leaves the old count",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "        state.excused = false;\n        state.given_up = 0;\n        if state.proof",
+  "new": "        if state.proof",
+  "test": "cargo test -p nocturne-onvif --test session"
+ }
+]
