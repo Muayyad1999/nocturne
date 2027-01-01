@@ -685,7 +685,8 @@ mod secrets;
 #[cfg(test)]
 mod tests {
     use super::secrets::{
-        PLACES, Place, Wanted, corpus, hold, hold_together, leaves_ordinary_lines,
+        PLACES, Place, Wanted, corpus, hides_what_routeros_prints, hold, hold_together,
+        leaves_ordinary_lines,
     };
     use super::*;
     use pretty_assertions::assert_eq;
@@ -1231,6 +1232,7 @@ mod tests {
             of_every_type().text(text)
         });
         leaves_ordinary_lines("evidence", |text| of_every_type().text(text));
+        hides_what_routeros_prints("evidence", |text| of_every_type().text(text));
     }
 
     #[test]

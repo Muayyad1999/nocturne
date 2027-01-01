@@ -418,7 +418,8 @@ mod secrets;
 #[cfg(test)]
 mod tests {
     use super::secrets::{
-        PLACES, Wanted, corpus, hold, hold_together, leaves_ordinary_lines, survivor,
+        PLACES, Wanted, corpus, hides_what_routeros_prints, hold, hold_together,
+        leaves_ordinary_lines, survivor,
     };
     use super::*;
 
@@ -460,6 +461,7 @@ mod tests {
             of_every_type().scrub(text)
         });
         leaves_ordinary_lines("a chat", |text| of_every_type().scrub(text));
+        hides_what_routeros_prints("a chat", |text| of_every_type().scrub(text));
         // What a tool answers is JSON, a row to a text.
         let chat = of_every_type();
         let rows: Value = corpus().iter().map(|entry| entry.text.clone()).collect();

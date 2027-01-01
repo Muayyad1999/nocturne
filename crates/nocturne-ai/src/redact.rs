@@ -13,9 +13,9 @@
 //! placeholder costs nothing, a leaked credential cannot be taken back.
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, OnceLock};
 
-use regex::{Regex, RegexBuilder};
+use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 use serde::{Deserialize, Serialize};
 
 mod printed;
@@ -98,8 +98,46 @@ pub struct Restored {
     pub unresolved: Vec<String>,
 }
 
+/// The rules of the device types, and all of them as one question.
+///
+/// What a tool answers comes as thousands of short texts, a row each, and
+/// almost none has a secret in it. Sixty rules each reading every row took
+/// longer than all the rest; asked together they read it once. In a long
+/// text some of them always find something, and asking first saves nothing.
+#[derive(Default)]
+struct Extra {
+    rules: Vec<Regex>,
+    together: OnceLock<Option<RegexSet>>,
+}
+
+impl Extra {
+    const SHORT: usize = 4_000;
+
+    fn worth_asking(&self, text: &str) -> Vec<&Regex> {
+        if text.len() > Self::SHORT || self.rules.is_empty() {
+            return self.rules.iter().collect();
+        }
+        let together = self.together.get_or_init(|| {
+            RegexSetBuilder::new(self.rules.iter().map(Regex::as_str))
+                .multi_line(true)
+                .crlf(true)
+                .build()
+                // Too many for one: then each is asked by itself.
+                .ok()
+        });
+        match together {
+            Some(together) => together
+                .matches(text)
+                .iter()
+                .map(|rule| &self.rules[rule])
+                .collect(),
+            None => self.rules.iter().collect(),
+        }
+    }
+}
+
 pub struct Redactor {
-    extra: Vec<Regex>,
+    extra: Extra,
     table: Mutex<Table>,
 }
 
@@ -112,7 +150,7 @@ impl Default for Redactor {
 impl Redactor {
     pub fn new() -> Redactor {
         Redactor {
-            extra: Vec::new(),
+            extra: Extra::default(),
             table: Mutex::new(Table::default()),
         }
     }
@@ -124,9 +162,12 @@ impl Redactor {
         let extra = patterns
             .iter()
             .map(|pattern| per_line(pattern.as_ref()))
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Redactor {
-            extra,
+            extra: Extra {
+                rules: extra,
+                together: OnceLock::new(),
+            },
             table: Mutex::new(Table::default()),
         })
     }
@@ -150,7 +191,7 @@ impl Redactor {
     }
 
     fn replace(&self, text: &str, line_for_line: bool) -> String {
-        let found = spans::find(text, &self.extra);
+        let found = spans::find(text, &self.extra.worth_asking(text));
         if found.is_empty() {
             return text.to_string();
         }

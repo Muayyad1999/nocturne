@@ -14,7 +14,7 @@ use super::printed;
 use super::rules::{BUILTIN, Sure, WORTH_A_LOOK, is_one};
 
 /// The secrets in `text`: ranges in order that do not touch each other.
-pub(super) fn find(text: &str, extra: &[Regex]) -> Vec<Range<usize>> {
+pub(super) fn find(text: &str, extra: &[&Regex]) -> Vec<Range<usize>> {
     let mut found: Vec<Range<usize>> = Vec::new();
     for rule in extra {
         by_rule(rule, Sure::Word, text, &mut |span| found.push(span));

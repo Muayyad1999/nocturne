@@ -52,7 +52,9 @@ mod secrets;
 
 #[cfg(test)]
 mod tests {
-    use super::secrets::{Place, Wanted, corpus, hold, leaves_ordinary_lines};
+    use super::secrets::{
+        Place, Wanted, corpus, hides_what_routeros_prints, hold, leaves_ordinary_lines,
+    };
     use super::*;
 
     /// Lines in the shapes devices really write them, each with something
@@ -134,6 +136,9 @@ mod tests {
             clean(&redactor(), text).into_owned()
         });
         leaves_ordinary_lines("the log store", |text| {
+            clean(&redactor(), text).into_owned()
+        });
+        hides_what_routeros_prints("the log store", |text| {
             clean(&redactor(), text).into_owned()
         });
     }
