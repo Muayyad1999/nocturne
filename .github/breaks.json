@@ -1,0 +1,68 @@
+[
+ {
+  "name": "door: characters nobody sees let through",
+  "test": "cargo test -p nocturne-drivers --lib -- typed:: session::",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/typed.rs",
+    "            if is_hidden(ch) {",
+    "            if false && is_hidden(ch) {"
+   ]
+  ]
+ },
+ {
+  "name": "door: a banner that ends early let through",
+  "test": "cargo test -p nocturne-drivers --lib -- typed:: session::",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/typed.rs",
+    "        if after.contains('\\n') {",
+    "        if false {"
+   ]
+  ]
+ },
+ {
+  "name": "driver: the echo taken for a prompt",
+  "test": "cargo test -p nocturne-drivers --test typed the_echo_of_a_text",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/session.rs",
+    "        (first || self.last_sent.contains('\\n'))",
+    "        (false && first)"
+   ]
+  ]
+ },
+ {
+  "name": "driver: a line break in a password typed",
+  "test": "cargo test -p nocturne-drivers --lib -- typed:: session::",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/session.rs",
+    "        if secret.contains(['\\r', '\\n']) {",
+    "        if false {"
+   ]
+  ]
+ },
+ {
+  "name": "changes: an undo that falls short is not raised",
+  "test": "cargo test -p nocturne-changes --test typed",
+  "edits": [
+   [
+    "crates/nocturne-changes/src/plan.rs",
+    "    typed::falls_short(&mut risk, &lost);",
+    "    let _ = (&mut risk, &lost);"
+   ]
+  ]
+ },
+ {
+  "name": "door: a banner begun with ^C may end with a bare ^",
+  "test": "cargo test -p nocturne-drivers --lib -- typed:: session::",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/typed.rs",
+    "if sign == \"^\" && body.starts_with('C') {",
+    "if false && sign == \"^\" {"
+   ]
+  ]
+ }
+]
