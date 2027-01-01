@@ -18,6 +18,8 @@ export interface PlanDiffProps {
   diff: TextDiff;
   /** Shown in the header: `Predicted configuration of sw-1`. */
   title: string;
+  /** What no lines at all means here. */
+  nothing?: string;
   /** Lines to show before "Show the rest"; 0 shows everything. */
   limit?: number;
 }
@@ -29,7 +31,12 @@ function kindOf(tag: string): 'add' | 'remove' | 'gap' | 'same' {
   return 'same';
 }
 
-export function PlanDiff({ diff, title, limit = 120 }: PlanDiffProps) {
+export function PlanDiff({
+  diff,
+  title,
+  nothing = 'The engine predicts no difference: the device already has what this change asks for.',
+  limit = 120,
+}: PlanDiffProps) {
   const [all, setAll] = useState(false);
   const lines = all || limit === 0 ? diff.lines : diff.lines.slice(0, limit);
   const hidden = diff.lines.length - lines.length;
@@ -40,9 +47,7 @@ export function PlanDiff({ diff, title, limit = 120 }: PlanDiffProps) {
         <div className={styles.header}>
           <span className={styles.title}>{title}</span>
         </div>
-        <p className={styles.nothing}>
-          The engine predicts no difference: the device already has what this change asks for.
-        </p>
+        <p className={styles.nothing}>{nothing}</p>
       </div>
     );
   }

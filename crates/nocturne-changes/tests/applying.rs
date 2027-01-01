@@ -511,7 +511,7 @@ async fn a_check_the_device_type_cannot_run_is_reported_not_assumed() {
     );
 }
 
-/// On a grammar the engine cannot apply commands to (RouterOS here), nothing
+/// On a grammar the engine cannot apply commands to (Junos `set` lines here), nothing
 /// predicts what a change's lines do, so its configuration check used to fail
 /// every time. A change that names the configuration the device must end up
 /// with — a restore, the undo of a change — is checked against that instead.
@@ -519,29 +519,25 @@ async fn a_check_the_device_type_cannot_run_is_reported_not_assumed() {
 async fn an_exact_configuration_nothing_can_predict_is_checked_against_itself() {
     let lab = lab_with(
         &["R1"],
-        &[styled_profile(
-            "test_routeros_style",
-            "routeros",
-            "mikrotik_routeros",
-        )],
+        &[styled_profile("test_junos_style", "set", "juniper_junos")],
     )
     .await;
     let app = &lab.app;
     app.rpc(
         "devices.update",
-        json!({"id": lab.id("R1"), "profile": "test_routeros_style"}),
+        json!({"id": lab.id("R1"), "profile": "test_junos_style"}),
     )
     .await
     .unwrap();
     load(
         &lab,
         "R1",
-        "/interface bridge add name=bridge\n/ip address add address=10.0.0.2/24 interface=bridge\n",
+        "set system host-name R1\nset interfaces ge-0/0/0 unit 0 family inet address 10.0.0.2/24\n",
     );
     // What the device holds, as the engine reads it: a preview stores it.
     app.rpc(
         "changes.preview",
-        json!({"device_id": lab.id("R1"), "intent": {"type": "lines", "lines": ["/ip dns set allow-remote-requests=no"]}}),
+        json!({"device_id": lab.id("R1"), "intent": {"type": "lines", "lines": ["set system services ssh"]}}),
     )
     .await
     .unwrap();
@@ -554,7 +550,7 @@ async fn an_exact_configuration_nothing_can_predict_is_checked_against_itself() 
     let change = planned(
         app,
         &lab.id("R1"),
-        wanted("/ip dns static add name=printer.lab address=10.0.0.40"),
+        wanted("set system static-host-mapping printer.lab inet 10.0.0.40"),
         options.clone(),
     )
     .await;
@@ -589,14 +585,14 @@ async fn an_exact_configuration_nothing_can_predict_is_checked_against_itself() 
     when_step(app, "apply", move || {
         fake.with(|state| {
             state
-                .apply(&["/ip dns static add name=intruder.lab address=10.0.0.66"])
+                .apply(&["set system static-host-mapping intruder.lab inet 10.0.0.66"])
                 .expect("somebody else's line")
         });
     });
     let change = planned(
         app,
         &lab.id("R1"),
-        json!({"type": "intended", "config": format!("{}\n/ip dns static add name=scanner.lab address=10.0.0.41\n", now.trim_end()), "exact": true}),
+        json!({"type": "intended", "config": format!("{}\nset system static-host-mapping scanner.lab inet 10.0.0.41\n", now.trim_end()), "exact": true}),
         options,
     )
     .await;

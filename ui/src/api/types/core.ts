@@ -849,6 +849,18 @@ export interface ConfigSpec {
   commit: string[];
   abort: string[];
   save: string[];
+  /** The device keeps every line (or every commit) by itself: there is nothing to save. */
+  saves_itself?: boolean;
+  /**
+   * Whether commands Nocturne works out itself (an intended configuration, a
+   * restore, an undo) may be sent to this device type. Left out: as far as
+   * its grammar was ever proven.
+   */
+  computed?: boolean;
+  /** With `computed: false`: why, and what a person can do instead. */
+  computed_why?: string;
+  /** Patterns for the start of lines whose order decides what they do. */
+  ordered?: string[];
   /** The command that prints the running configuration. */
   running: string;
   startup?: string | null;

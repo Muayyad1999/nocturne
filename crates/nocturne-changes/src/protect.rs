@@ -657,6 +657,14 @@ pub fn detect(
     hits
 }
 
+/// How many of the hits are about something the change touches: what a list
+/// counts as protected resources. That there is no dead-man switch is not one.
+pub fn touched(hits: &[ProtectedHit]) -> usize {
+    hits.iter()
+        .filter(|hit| hit.kind != NO_DEAD_MAN_SWITCH)
+        .count()
+}
+
 /// Why the name of `device` has to be typed out, as the rest of a sentence
 /// that begins with "this change" or "the change".
 pub fn why_confirm(hits: &[ProtectedHit], device: &str) -> String {

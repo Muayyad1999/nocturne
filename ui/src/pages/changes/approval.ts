@@ -16,6 +16,7 @@
 
 import type { Change, Plan, Target } from '@/api/types/changes';
 import { plural } from '@/lib/format';
+import { touchedHits, withoutSwitch } from './change';
 
 /** A target with its plan and the device's display name. */
 export interface NamedTarget {
@@ -46,9 +47,38 @@ export function typedConfirmationOk(typed: string | undefined, name: string): bo
   return typed !== undefined && typed.trim().toLowerCase() === name.trim().toLowerCase();
 }
 
-/** Devices whose plan touches a protected resource, so the name must be typed. */
+/**
+ * Devices whose name must be typed: the plan touches a protected resource, or
+ * sends typed lines to a device with no dead-man switch.
+ */
 export function needsConfirmation(targets: readonly NamedTarget[]): NamedTarget[] {
   return targets.filter((entry) => (entry.plan?.protected_hits.length ?? 0) > 0);
+}
+
+/** Why these names have to be typed, in the words of what each plan says. */
+export function confirmationReason(entries: readonly NamedTarget[]): string {
+  const why: string[] = [];
+  const touching = entries.filter((entry) => touchedHits(entry.plan).length > 0).length;
+  if (touching > 0) {
+    why.push(
+      entries.length === 1
+        ? 'This change touches a protected resource.'
+        : 'This change touches protected resources.',
+    );
+  }
+  if (entries.some((entry) => withoutSwitch(entry.plan))) {
+    why.push(
+      entries.every((entry) => withoutSwitch(entry.plan))
+        ? 'There is no dead-man switch on this device type: a line that cuts Nocturne off cannot be taken back from here.'
+        : 'Some of these devices have no dead-man switch: a line that cuts Nocturne off from one of them cannot be taken back from here.',
+    );
+  }
+  why.push(
+    entries.length === 1
+      ? 'Type the device’s name to confirm you mean it.'
+      : 'Type each name to confirm you mean it.',
+  );
+  return why.join(' ');
 }
 
 export interface ApprovalRequest {
@@ -125,7 +155,7 @@ export function readiness(
   if (awaiting.length > 0) {
     blockers.push({
       kind: 'confirm',
-      text: `Type the name of ${awaiting.map((entry) => entry.name).join(' and ')} to confirm the protected resources this change touches.`,
+      text: `Type the name of ${awaiting.map((entry) => entry.name).join(' and ')} to confirm this change.`,
     });
   }
 

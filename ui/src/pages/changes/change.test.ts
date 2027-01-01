@@ -5,15 +5,21 @@ import {
   canPlan,
   diffTagLabel,
   hitKindLabel,
+  ifItFails,
   isFinished,
   linkedFrom,
   openUndo,
   predictedLines,
   rollbackCandidates,
+  stateSentence,
   stateTone,
   stepper,
+  targetStateTone,
+  touchedHits,
   undoNotices,
+  withoutSwitch,
 } from './change';
+import { describeOutcome } from './useChangeJob';
 
 function steps(...entries: [string, boolean][]): Step[] {
   return entries.map(([name, ok], index) => ({ name, ok, detail: `${name} detail`, at: index }));
@@ -250,5 +256,110 @@ describe('words', () => {
     expect(diffTagLabel({ tag: '+', text: 'x' })).toBe('added');
     expect(diffTagLabel({ tag: '-', text: 'x' })).toBe('removed');
     expect(diffTagLabel({ tag: ' ', text: 'x' })).toBe('unchanged');
+  });
+});
+
+describe('what the page says a change did', () => {
+  const plan = (more: Partial<Plan> = {}): Plan => ({
+    commands: ['/ip dns set servers=10.0.0.1'],
+    rollback: [],
+    diff: { lines: [], added: 0, removed: 0 },
+    risk: { level: 'high', reasons: [] },
+    protected_hits: [],
+    warnings: [],
+    base_version_id: 1,
+    base_sha256: 'b',
+    predicted_sha256: '',
+    no_way_back: 'Type the lines you want.',
+    plan_hash: 'p',
+    planned_at: 0,
+    profile: 'mikrotik_routeros',
+    maturity: 'verified',
+    ...more,
+  });
+  const change = (state: Change['state'], ...results: TargetResult[]): Change => ({
+    id: 'c',
+    title: 't',
+    description: '',
+    origin: 'user',
+    state,
+    targets: results.map((entry, index) => ({
+      device_id: `d${index}`,
+      intent: { type: 'lines', lines: ['x'] },
+      plan: plan(),
+      result: entry,
+    })),
+    options: {},
+    created_at: 0,
+    updated_at: 0,
+    created_by: 'user',
+  });
+  const checked = (not_run: boolean): TargetResult => ({
+    ...result('applied', ['apply', true]),
+    verification: [{ name: 'configuration', ok: true, detail: '', not_run }],
+  });
+  const same = { lines: [], added: 0, removed: 0 };
+
+  it('calls a change verified only where the configuration was held against something', () => {
+    expect(stateSentence(change('applied', checked(false)))).toContain('verified');
+    for (const open of [change('applied', checked(true)), change('applied', checked(false), checked(true))]) {
+      expect(stateSentence(open)).not.toContain('verified');
+      expect(stateSentence(open)).toContain('what is different is shown');
+      expect(describeOutcome(open).title).not.toContain('verified');
+    }
+    // The check was switched off: nothing was looked at.
+    expect(stateSentence(change('applied', result('applied', ['apply', true])))).toContain('not checked');
+    expect(describeOutcome(change('applied', checked(false))).title).toContain('verified');
+  });
+
+  it('never says nothing was left above a device that kept something, or may have', () => {
+    const kept = result('left_as_is', ['apply', false], ['way back', false]);
+    const gone = result('failed', ['connect', true], ['apply', false]);
+    for (const open of [
+      change('partially_applied', kept),
+      change('failed', gone),
+      change('failed', result('failed', ['connect', false]), result('rollback_failed')),
+      change('failed', result('guard_fired')),
+    ]) {
+      expect(stateSentence(open)).not.toContain('nothing of it was left');
+      expect(stateSentence(open)).toMatch(/still on/);
+    }
+    expect(stateSentence(change('partially_applied', kept))).toContain('nothing was sent to undo it');
+    expect(describeOutcome(change('partially_applied', kept))).toMatchObject({
+      title: 'Did not go through: 1 device keeps what was accepted',
+      tone: 'crit',
+    });
+    expect(targetStateTone('left_as_is')).toBe('crit');
+  });
+
+  it('says nothing was left where nothing was sent, or where the device was read and is the same', () => {
+    const refused = { ...result('failed', ['apply', false]), difference: same };
+    expect(stateSentence(change('failed', result('failed', ['drift check', false])))).toContain('nothing of it was left');
+    expect(stateSentence(change('failed', refused))).toContain('nothing of it was left');
+    expect(
+      stateSentence(change('failed', { ...refused, difference: { lines: [], added: 1, removed: 0 } })),
+    ).not.toContain('nothing of it was left');
+  });
+
+  it('does not call an undo that was itself taken back "undone"', () => {
+    const back = change('rolled_back', result('rolled_back', ['rollback', true]));
+    expect(stateSentence(back)).toMatch(/^Undone/);
+    expect(stateSentence({ ...back, undoes: 'orig' })).toContain('This undo did not go through');
+  });
+
+  it('promises and offers no way back where nothing is worked out', () => {
+    const applied = { ...checked(true), before_version_id: 7 };
+    expect(rollbackCandidates(change('applied', applied))).toEqual([]);
+    expect(ifItFails(change('applying', applied))).toContain('keeps what it took');
+    const rows = stepper(result('applying', ['apply', false]), { noWayBack: true });
+    expect(rows.map((row) => row.name)).toEqual(['apply']);
+  });
+
+  it('counts a missing dead-man switch apart from the protected resources', () => {
+    const hit = (kind: string) => ({ kind, subject: 'r1', command: '', why: '' });
+    const both = plan({ protected_hits: [hit('access_user'), hit('no_dead_man_switch')] });
+    expect(touchedHits(both).map((entry) => entry.kind)).toEqual(['access_user']);
+    expect(withoutSwitch(both)).toBe(true);
+    expect(withoutSwitch(plan())).toBe(false);
   });
 });

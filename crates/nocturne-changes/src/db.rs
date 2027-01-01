@@ -11,6 +11,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 
 use crate::model::{Change, ChangeState, ChangeSummary, DeviceSummary, Origin, RiskLevel};
+use crate::protect;
 
 pub const COLLECTION: &str = "changes";
 
@@ -69,7 +70,7 @@ pub fn summary(app: &App, change: &Change) -> ChangeSummary {
             protected_hits: target
                 .plan
                 .as_ref()
-                .map(|plan| plan.protected_hits.len())
+                .map(|plan| protect::touched(&plan.protected_hits))
                 .unwrap_or(0),
             commands: target
                 .plan

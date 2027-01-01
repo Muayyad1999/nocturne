@@ -266,13 +266,9 @@ fn start_planning(app: &App, change: &mut Change) -> AppResult<Planning> {
                                 "{} commands, {} risk{}",
                                 planned.commands.len(),
                                 planned.risk.level.as_str(),
-                                if planned.protected_hits.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(
-                                        ", {} protected resources",
-                                        planned.protected_hits.len()
-                                    )
+                                match crate::protect::touched(&planned.protected_hits) {
+                                    0 => String::new(),
+                                    touched => format!(", {touched} protected resources"),
                                 }
                             ),
                         );

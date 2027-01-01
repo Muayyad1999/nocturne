@@ -70,7 +70,12 @@ export type TargetState =
   | 'rollback_failed'
   | 'skipped'
   /** Unreachable after the session was lost; its dead-man switch will fire. */
-  | 'guard_fired';
+  | 'guard_fired'
+  /**
+   * It did not go through, what the device took of it is (or may be) still on
+   * it, and nothing was sent to undo it: see {@link Plan.no_way_back}.
+   */
+  | 'left_as_is';
 
 export type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
 
@@ -124,7 +129,9 @@ export interface ProtectedHit {
    * `access_vty`, `access_user`, `access_enable`, `access_aaa`, `access_ssh`,
    * `access_crypto`, `access_http`, `access_acl`, `access_service`,
    * `access_firewall`, `trunk_allowed_replace`, `trunk_allowed`, `uplink`,
-   * `vlan_removal`, `spanning_tree`, `routing_removal`, `hostname`.
+   * `vlan_removal`, `spanning_tree`, `routing_removal`, `hostname`. And
+   * `no_dead_man_switch`, which touches nothing in particular: lines a person
+   * typed, for a device type with nothing that could take them back.
    */
   kind: string;
   /** What is protected: an interface, a VLAN, an address, the device. */
@@ -168,6 +175,12 @@ export interface Plan {
   predicted_sha256: string;
   /** The dead-man switch that will be armed, if any. */
   guard?: GuardPlan;
+  /**
+   * Set where Nocturne sends nothing by itself if the change goes wrong
+   * half-way: why, and what a person can do instead. Empty (or absent, on a
+   * plan from before it existed): a failed change is undone.
+   */
+  no_way_back?: string;
   /** sha256 over device, commands, rollback, base_sha256 and options. */
   plan_hash: string;
   planned_at: number;
@@ -224,7 +237,8 @@ export interface Approval {
 export interface Step {
   /**
    * `connect`, `drift check`, `snapshot`, `backup`, `arm guard`, `apply`,
-   * `verify`, `rollback`, `reconnect`, `guard`, `disarm guard`, `save`.
+   * `verify`, `rollback`, `way back` (nothing was sent to undo it),
+   * `reconnect`, `guard`, `disarm guard`, `save`.
    */
   name: string;
   ok: boolean;
@@ -238,6 +252,8 @@ export interface Check {
   name: string;
   ok: boolean;
   detail: string;
+  /** The check could not be made: it did not pass, and it stopped nothing. */
+  not_run?: boolean;
 }
 
 /** What happened on one device. */
@@ -253,6 +269,11 @@ export interface TargetResult {
   error?: string;
   before_version_id?: number;
   after_version_id?: number;
+  /**
+   * The configuration as the device showed it before and after, where there
+   * was no prediction to hold it against. Null: predicted, or not read.
+   */
+  difference?: TextDiff | null;
   verification: Check[];
   /** Redacted session transcript. */
   transcript: string;
