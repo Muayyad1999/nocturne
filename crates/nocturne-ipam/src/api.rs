@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::addresses::{Reservation, Wanted};
+use crate::dhcp::{self, Servers};
 use crate::model::{
-    Address, Conflict, DhcpServed, OneForMany, PrefixRow, Settings, Source, Taken, VlanRow,
+    Address, Conflict, DhcpServed, Facts, OneForMany, PrefixRow, Settings, Source, Taken, VlanRow,
 };
 use crate::net::{self, Addr};
 use crate::prefixes::{self, Entry, PrefixInput, SplitRequest};
@@ -271,8 +272,12 @@ struct PrefixDetail {
     /// The devices of this block whose configuration could not be asked what
     /// else is.
     not_read: Vec<Missing>,
-    /// The networks in here a router hands out addresses in, whose leases are
-    /// not read.
+    /// The range, the gateway, the VLAN, the name servers, who hands out and
+    /// how full it is: what somebody wrote down, and what the stored
+    /// configurations say.
+    facts: Facts,
+    /// The networks in here a router hands out addresses in without it being
+    /// known which.
     dhcp_not_read: Vec<DhcpServed>,
     /// The MACs that answer for so many addresses that they count as no
     /// holder of any of them.
@@ -338,6 +343,21 @@ async fn after_the_clock(app: &App) -> AppResult<()> {
     clock::is_news(app, result.clock.is_some());
     changed(app, &["clock", "addresses", "prefixes", "conflicts"]);
     alerts::settle(app, &settings).await
+}
+
+/// Have the alerts follow what somebody has just changed, without making them
+/// wait for it.
+fn settle_later(app: &App) {
+    let later = app.clone();
+    app.spawn("ipam.alerts", async move {
+        let settled = match config(&later) {
+            Ok(settings) => alerts::settle(&later, &settings).await,
+            Err(err) => Err(err),
+        };
+        if let Err(err) = settled {
+            tracing::debug!(%err, "ipam: conflicts could not be told");
+        }
+    });
 }
 
 fn matches_prefix(entry: &Entry, query: &str) -> bool {
@@ -579,7 +599,11 @@ pub fn init(builder: &mut AppBuilder) {
             } else {
                 addresses::occupied_values(&app, &settings, &entry.scope, &entry.net)?
             };
-            let runs = taken::inside(&claims.joined(entry.net.family), &entry.net);
+            // What is handed out is not free to be given to a machine for
+            // good.
+            let servers = Servers::load(app.store(), &entry.scope, Some(&entry.net))?;
+            let mut runs = taken::inside(&claims.joined(entry.net.family), &entry.net);
+            runs.extend(dhcp::handed_out(&entries, entry, &servers));
             let grid = entry.net.total() <= u64::from(settings.grid_max_addresses);
             // The devices that could have seen anything in this block: one
             // range query, not one per device in the inventory.
@@ -611,13 +635,14 @@ pub fn init(builder: &mut AppBuilder) {
                 free_child_prefixes: prefixes::free_child_space(entry, &entries)?,
                 grid,
                 note: if grid {
-                    "every address of the block is listed; free means that nobody wrote it down, nothing has answered on it and no stored configuration speaks for it".to_string()
+                    "every address of the block is listed; free means that nobody wrote it down, nothing has answered on it and no stored configuration speaks for it or hands it out".to_string()
                 } else {
                     "the block is too large to list address by address: only addresses with a record, a sighting or a reason to be taken are here".to_string()
                 },
                 taken: claims.list(),
                 not_read: taken::missing(&app, &addresses::devices_in(&app, entry)?)?,
-                dhcp_not_read: taken::dhcp_served(app.store(), &entry.scope, &entry.net)?,
+                facts: dhcp::facts(&app, &settings, &entries, entry)?,
+                dhcp_not_read: servers.unknown(),
                 one_for_many: one_for_many(&app, &settings, entry).await?,
                 coverage,
             })
@@ -646,6 +671,8 @@ pub fn init(builder: &mut AppBuilder) {
                 }),
             );
             changed(&app, &["prefixes"]);
+            // A range, a limit or a gateway may be another one now.
+            settle_later(&app);
             Ok(saved)
         },
     );
@@ -666,6 +693,7 @@ pub fn init(builder: &mut AppBuilder) {
                     }),
                 );
                 changed(&app, &["prefixes", "addresses"]);
+                settle_later(&app);
             }
             Ok(deleted)
         },
@@ -867,7 +895,12 @@ pub fn init(builder: &mut AppBuilder) {
                 record.as_ref(),
             )?;
             find_ports(&app, &mut about).await;
-            Ok(json!({"address": row, "prefix": prefix, "conflicts": about}))
+            Ok(json!({
+                "address": row,
+                "prefix": prefix,
+                "conflicts": about,
+                "handed_out_by": dhcp::handed_out_by(app.store(), &params.scope, &address)?,
+            }))
         },
     );
 

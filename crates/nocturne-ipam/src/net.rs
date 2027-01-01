@@ -90,6 +90,15 @@ impl Addr {
     pub fn key(&self) -> String {
         key_of(self.family, self.value)
     }
+
+    /// The block that holds this address and no other.
+    pub fn alone(&self) -> Net {
+        Net {
+            family: self.family,
+            base: self.value,
+            len: if self.family == 4 { 32 } else { 128 },
+        }
+    }
 }
 
 /// Read an address. A prefix is accepted and its host part taken, because a

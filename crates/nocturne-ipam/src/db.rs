@@ -15,7 +15,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use nocturne_app::store::Store;
-use nocturne_app::{AppResult, util};
+use nocturne_app::{AppError, AppResult, util};
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
 use crate::model::{AddressRecord, Observation, ObservationKind};
@@ -907,6 +907,46 @@ pub fn known_between(
         })
     })?;
     Ok(u32::try_from(count.max(0)).unwrap_or(u32::MAX))
+}
+
+/// The addresses of a run that somebody used at `floor` or later: who answered
+/// last before that is left out, also where the table still has them. What a
+/// device has on an interface is in use however long ago that was read.
+pub fn heard_between(
+    store: &Store,
+    scope: &str,
+    family: u8,
+    (from, to): (u128, u128),
+    floor: i64,
+) -> AppResult<Vec<u128>> {
+    let keys: Vec<String> = store.with(|conn| {
+        // `last_seen` first: it stands in a column, and nobody has answered
+        // after the table that says so was read.
+        let mut statement = conn.prepare_cached(
+            "SELECT DISTINCT ip_key FROM ipam_observation
+              WHERE scope = ?1 AND family = ?2 AND ip_key BETWEEN ?3 AND ?4 AND shut = 0
+                AND (kind = 'interface'
+                     OR (last_seen >= ?5
+                         AND COALESCE(json_extract(body, '$.answered_at'), last_seen) >= ?5))",
+        )?;
+        let rows = statement.query_map(
+            params![
+                scope,
+                family,
+                net::key_of(family, from),
+                net::key_of(family, to),
+                floor
+            ],
+            |row| row.get(0),
+        )?;
+        rows.collect()
+    })?;
+    keys.iter()
+        .map(|key| {
+            u128::from_str_radix(key, 16)
+                .map_err(|_| AppError::internal(format!("`{key}` is not an address key")))
+        })
+        .collect()
 }
 
 pub fn count_observations(store: &Store) -> AppResult<u64> {

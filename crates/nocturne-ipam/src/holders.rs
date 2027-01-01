@@ -995,6 +995,21 @@ pub fn newest_reading_of(
     })
 }
 
+/// The newest reading of one kind of table of every device.
+pub fn newest_readings(
+    store: &Store,
+    kind: ObservationKind,
+) -> AppResult<std::collections::BTreeMap<String, i64>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare_cached(
+            "SELECT device_id, MAX(to_at) FROM ipam_look WHERE kind = ?1 GROUP BY device_id",
+        )?;
+        let rows =
+            statement.query_map(params![kind.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    })
+}
+
 /// The newest reading of anything, by anybody.
 pub fn newest_reading(store: &Store) -> AppResult<Option<i64>> {
     store.with(|conn| conn.query_row("SELECT MAX(to_at) FROM ipam_look", [], |row| row.get(0)))

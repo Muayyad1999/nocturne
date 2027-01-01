@@ -1,4 +1,5 @@
-//! One alert for an address with two holders.
+//! One alert for an address with two holders, and one for a DHCP range that is
+//! running out.
 //!
 //! Insights finds some of these too, from the same tables. Whoever speaks
 //! first speaks: a conflict waits here for a moment, and when Insights has a
@@ -20,7 +21,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::{Conflict, Holder, ObservationKind, Settings};
-use crate::{clock, conflicts, db, identity, prefixes};
+use crate::{clock, conflicts, db, dhcp, identity, prefixes};
+
+/// Which ranges were said to be running out, as a document a range.
+const FULL: &str = "ipam.full";
+
+/// A range that goes back and forth by one telephone is not over and open
+/// again every ten minutes: it has to fall this much below its limit.
+const CLEAR_BELOW: f32 = 5.0;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Running {
+    id: String,
+    scope: String,
+    cidr: String,
+    /// It was said as well that nothing is left at all.
+    empty: bool,
+}
 
 /// What was said about which conflict, as a document a conflict. It outlives
 /// a restart, or every start would tell everything again.
@@ -143,6 +160,115 @@ pub async fn settle(app: &App, settings: &Settings) -> AppResult<()> {
     }
     if let Some(at) = look_again {
         look_later(app, at);
+    }
+    settle_ranges(app, settings, &entries).await
+}
+
+/// Say once that a range is running out, once more when nothing is left of
+/// it, and take it back when there is room again. A range nobody can look at
+/// at the moment is left as it is: not knowing is not "over".
+async fn settle_ranges(
+    app: &App,
+    settings: &Settings,
+    entries: &[prefixes::Entry],
+) -> AppResult<()> {
+    let store = app.store();
+    let ranges: BTreeMap<String, dhcp::Range> = dhcp::ranges(app, settings, entries)?
+        .into_iter()
+        .map(|range| (range.key.clone(), range))
+        .collect();
+    let told: BTreeMap<String, Running> = store
+        .list::<Running>(FULL)?
+        .into_iter()
+        .map(|running| (running.id.clone(), running))
+        .collect();
+
+    for running in told.values() {
+        let over = match ranges.get(&running.id) {
+            None => Some(format!(
+                "No DHCP range of {} is known any more",
+                running.cidr
+            )),
+            Some(range) => match (range.fill.limit_pct, range.fill.pct) {
+                (None, _) => Some(format!(
+                    "Alerts about the DHCP range of {} were switched off",
+                    running.cidr
+                )),
+                (Some(limit), Some(pct)) if pct <= (f32::from(limit) - CLEAR_BELOW).max(0.0) => {
+                    Some(format!("There is room again: {}", range.fill.says))
+                }
+                _ => None,
+            },
+        };
+        let Some(note) = over else { continue };
+        let cleared = app
+            .rpc(
+                "alerts.clear",
+                json!({"dedup_key": running.id, "note": note}),
+            )
+            .await;
+        if let Err(err) = cleared
+            && err.code != "unknown_method"
+        {
+            tracing::warn!(range = %running.id, %err, "ipam: an alert that is over could not be cleared");
+            continue;
+        }
+        store.delete(FULL, &running.id)?;
+    }
+
+    for (id, range) in &ranges {
+        let (Some(limit), Some(pct)) = (range.fill.limit_pct, range.fill.pct) else {
+            continue;
+        };
+        if pct < f32::from(limit) {
+            continue;
+        }
+        let empty = pct >= 100.0;
+        match told.get(id) {
+            Some(running) if running.empty || !empty => continue,
+            _ => {}
+        }
+        let named = if range.name.is_empty() {
+            range.cidr.clone()
+        } else {
+            format!("{} ({})", range.cidr, range.name)
+        };
+        // The device keeps the alert of a lab as quiet as the rest of it.
+        let device_id = range
+            .device_id
+            .as_ref()
+            .filter(|id| inventory::get(app, id).is_ok());
+        let raised = app
+            .rpc(
+                "alerts.raise",
+                json!({
+                    "rule": "ipam: dhcp_full",
+                    "device_id": device_id,
+                    "instance": range.cidr,
+                    "severity": if empty { "high" } else { "medium" },
+                    "title": format!("The DHCP range of {named} is running out"),
+                    "detail": format!("{}\n{}", range.fill.says, range.fill.estimate),
+                    "dedup_key": id,
+                }),
+            )
+            .await;
+        match raised {
+            Ok(_) => store.put(
+                FULL,
+                id,
+                &Running {
+                    id: id.clone(),
+                    scope: range.scope.clone(),
+                    cidr: range.cidr.clone(),
+                    empty,
+                },
+            )?,
+            // Nobody keeps alerts here. The block shows it.
+            Err(err) if err.code == "unknown_method" => {}
+            Err(err) => {
+                tracing::warn!(range = %id, %err, "ipam: an alert could not be raised");
+            }
+        }
     }
     Ok(())
 }
