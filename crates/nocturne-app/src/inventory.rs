@@ -267,6 +267,7 @@ fn save(
     if let Some(name) = input.name {
         device.name = name.trim().to_string();
     }
+    let old_address = device.address.clone();
     if let Some(address) = input.address {
         device.address = address.trim().to_string();
     }
@@ -396,6 +397,14 @@ fn save(
 
     device.updated_at = now_ms();
     app.store().put(DEVICES, &device.id, &device)?;
+    // What answered at the old address says nothing about what stands at the
+    // new one, and a type decides how a device is signed in to. So the type
+    // Nocturne found is found out again; one a person set is theirs to change.
+    if !device.address.eq_ignore_ascii_case(&old_address)
+        && state_of(app, &device.id)?.detected_profile.is_some()
+    {
+        update_state(app, &device.id, |state| state.detected_profile = None)?;
+    }
     Ok(device)
 }
 

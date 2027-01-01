@@ -33,6 +33,9 @@ struct Router {
     inside: Arc<Mutex<bool>>,
     /// Somebody locks the vault of this app while a session is being ended.
     locks: Option<App>,
+    /// Somebody gives every device of this app another address while it is
+    /// being asked what it is.
+    moves: Option<App>,
 }
 
 impl Router {
@@ -123,6 +126,15 @@ impl Router {
                     *self.inside.lock() = false;
                     let _ = backend.output.send(Output::Closed { reason: None }).await;
                     return;
+                }
+                if let Some(app) = &self.moves
+                    && command == "/system resource print"
+                {
+                    let devices = app.rpc("devices.list", json!({})).await.unwrap();
+                    let id = &devices.as_array().unwrap()[0]["id"];
+                    app.rpc("devices.update", json!({"id": id, "address": "localhost"}))
+                        .await
+                        .unwrap();
                 }
                 let answer = Router::answer(command.trim())
                     .lines()
@@ -269,6 +281,55 @@ async fn a_device_is_identified_with_the_plain_name_and_read_with_the_options() 
         session.close().await;
         assert_eq!(router.signed_in(), names);
     }
+}
+
+/// The type Nocturne found for the device by itself, as a screen is told.
+async fn found_type(app: &App, id: &str) -> Value {
+    let device = app.rpc("devices.get", json!({"id": id})).await.unwrap();
+    device["state"]["detected_profile"].clone()
+}
+
+#[tokio::test]
+async fn a_device_at_another_address_is_asked_again_what_it_is() {
+    let router = Router::default();
+    let server = router.serve(&["admin", WITH_OPTIONS]).await;
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({"profile": ""})).await;
+    let tested = app.rpc("devices.test", json!({"id": id})).await.unwrap();
+    assert_eq!(tested["ok"], true, "{tested}");
+    assert_eq!(found_type(&app, &id).await, "mikrotik_routeros");
+
+    // Another name, and the same address sent along by the form: nothing moved.
+    let named = json!({"id": id, "name": "core", "address": "127.0.0.1"});
+    app.rpc("devices.update", named).await.unwrap();
+    assert_eq!(found_type(&app, &id).await, "mikrotik_routeros");
+
+    let moved = json!({"id": id, "address": "localhost"});
+    let answer = app.rpc("devices.update", moved).await.unwrap();
+    assert_eq!(answer["state"]["detected_profile"], Value::Null);
+    assert_eq!(found_type(&app, &id).await, Value::Null);
+
+    // What a person set is not Nocturne's to take back.
+    let set = json!({"id": id, "profile": "mikrotik_routeros"});
+    app.rpc("devices.update", set).await.unwrap();
+    let back = json!({"id": id, "address": "127.0.0.1"});
+    let answer = app.rpc("devices.update", back).await.unwrap();
+    assert_eq!(answer["profile"], "mikrotik_routeros");
+}
+
+#[tokio::test]
+async fn what_stood_at_the_old_address_is_not_remembered_for_the_new_one() {
+    let (app, credential) = app_as("admin").await;
+    let router = Router {
+        moves: Some(app.clone()),
+        ..Router::default()
+    };
+    let server = router.serve(&["admin", WITH_OPTIONS]).await;
+    let id = device(&app, &credential, &server, json!({"profile": ""})).await;
+    let session = cli(&app, &id, CliOptions::default()).await.unwrap();
+    assert!(session.detected);
+    session.close().await;
+    assert_eq!(found_type(&app, &id).await, Value::Null);
 }
 
 #[tokio::test]

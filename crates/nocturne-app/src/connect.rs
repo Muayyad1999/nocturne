@@ -728,7 +728,11 @@ async fn cli_staged(
             .await
             .map_err(|err| logging_in(login_error(&device, err)))?;
             let platform = session.platform().clone();
-            if is_identified(&detection) {
+            // Somebody may have given the device another address meanwhile (or
+            // deleted it): then this is the type of what stood at the old one.
+            let still_there =
+                inventory::get(app, &device.id).is_ok_and(|now| now.address == device.address);
+            if is_identified(&detection) && still_there {
                 let id = platform.profile.id.clone();
                 inventory::update_state(app, &device.id, |state| state.detected_profile = Some(id))
                     .map_err(logging_in)?;
