@@ -11,6 +11,7 @@ import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
 import { RadioGroup } from '@/design/RadioGroup';
 import { useDoor } from '../door/useDoor';
+import { useLate } from '../door/useLate';
 import { type Choice, choiceText, NewPlaces } from '../pick/choice';
 import { PlacePicker } from '../pick/PlacePicker';
 import { PLACE_KINDS } from '../shared/kinds';
@@ -42,6 +43,7 @@ function MoveDialog({ places: moved }: { places: readonly Placed[] }) {
   const door = useDoor();
   const [to, setTo] = useState<Choice | null>(null);
   const [busy, setBusy] = useState(false);
+  const late = useLate(to, close);
   const names = listed(moved.map((placed) => placed.row.name));
   const isAtTop = moved.every((placed) => placed.parent === undefined);
   const lab = moved[0]?.row.lab_id;
@@ -53,7 +55,7 @@ function MoveDialog({ places: moved }: { places: readonly Placed[] }) {
     const said = target ? fresh.said(target) : null;
     const outcome = await door.apply(
       { ops: [...fresh.ops, ...moved.map((placed) => ({ op: 'place.move' as const, ref: placed.row.ref, to: said }))] },
-      { title: `Move ${names} ${target ? `into ${apart(choiceText(target, places, 'last'))}` : 'to the top'}` },
+      { title: `Move ${names} ${target ? `into ${apart(choiceText(target, places, 'last'))}` : 'to the top'}`, late: late() },
     );
     setBusy(false);
     if (outcome.is === 'done') close();
@@ -107,6 +109,7 @@ function MergeDialog({ placed }: { placed: Placed }) {
   const [stays, setStays] = useState<'this' | 'other'>('this');
   const [which, setWhich] = useState<Readonly<Record<string, 'this' | 'other'>>>({});
   const [busy, setBusy] = useState(false);
+  const late = useLate([other, stays, which], close);
   const ref = other?.is === 'place' ? other.ref : null;
   const found = ref === null ? undefined : places.byRef.get(ref);
   const here = useRpc<Rows<SecretName>>('places.secret.names', { ref: placed.row.ref });
@@ -138,6 +141,7 @@ function MergeDialog({ placed }: { placed: Placed }) {
         done: `${apart(drop.row.name)} is ${apart(keep.row.name)} now`,
         more: () => 'What was in both is in one, and both names find it.',
         forGood: both.length > 0,
+        late: late(),
       },
     );
     setBusy(false);
@@ -214,6 +218,8 @@ function KeepOffDialog({ of, name }: { of: Ref; name: string }) {
   const now = record && 'keep_off' in record ? record.keep_off : undefined;
   const shown = { why: why ?? now?.why ?? '', whose: whose ?? now?.whose ?? '' };
 
+  const late = useLate(shown, close);
+
   const save = async (keepOff: { why: string; whose?: string | null } | null) => {
     if (busy) return;
     setBusy(true);
@@ -221,8 +227,8 @@ function KeepOffDialog({ of, name }: { of: Ref; name: string }) {
     const outcome = await door.apply(
       { ops: [isPlace(of) ? { op: 'place.save', ...more } : { op: 'gear.save', ...more }] },
       keepOff
-        ? { title: `Do not touch ${apart(name)}`, done: `${apart(name)} is marked: do not touch` }
-        : { title: `${apart(name)} may be touched again` },
+        ? { title: `Do not touch ${apart(name)}`, done: `${apart(name)} is marked: do not touch`, late: late() }
+        : { title: `${apart(name)} may be touched again`, late: late() },
     );
     setBusy(false);
     if (outcome.is === 'done') close();

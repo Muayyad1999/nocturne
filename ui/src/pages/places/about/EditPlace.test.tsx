@@ -6,6 +6,7 @@ import { RpcError } from '@/api/errors';
 import { createQueryClient } from '@/api/queryClient';
 import type { ApplyParams, Gear, Place } from '@/api/types/places/door';
 import type { ContactRow } from '@/api/types/places/tree';
+import { useToasts } from '@/design/Toast';
 import { Questions } from '../door/Questions';
 import { ThingForm } from '../things/ThingForm';
 import type { OwnField } from '../shared/useSettings';
@@ -113,6 +114,45 @@ describe('the form of a place', () => {
     type(fieldOf('Short'), '2A');
     await save();
     expect(saved()).toEqual([[{ op: 'place.save', ref: 'place:b2a', rev: 3, short: '2A' }]]);
+  });
+});
+
+describe('a form whose write failed', () => {
+  const close = vi.fn();
+  const showAndFail = async () => {
+    close.mockReset();
+    mount(
+      <QueryClientProvider client={client()}>
+        <EditPlace of="place:b2a" name="Closet 2A" own={[]} onClose={close} />
+      </QueryClientProvider>,
+    );
+    await settle();
+    await settle();
+    type(fieldOf('Short'), '2A');
+    broken = 'places.apply';
+    click(byName('button', 'Save'));
+    await settle();
+    expect(close).not.toHaveBeenCalled();
+    broken = null;
+  };
+  const again = async () => {
+    useToasts.getState().toasts.at(-1)?.action?.onSelect();
+    await settle();
+    await settle();
+  };
+
+  it('closes when Try again writes it', async () => {
+    await showAndFail();
+    await again();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays when something was typed since, which is not written yet', async () => {
+    await showAndFail();
+    type(fieldOf('Number'), '2.14');
+    await again();
+    expect(close).not.toHaveBeenCalled();
+    expect(fieldOf('Number').value).toBe('2.14');
   });
 });
 

@@ -30,6 +30,11 @@ export interface Words<A extends Applied = Applied> {
   more?: (applied: A) => string | undefined;
   /** The page shows itself what stopped it, beside what was typed. */
   quiet?: boolean;
+  /**
+   * It failed, which the caller was told, and was written after all by *Try
+   * again* in the message: what the caller does with `done` is still to be done.
+   */
+  late?: (outcome: Extract<Outcome<A>, { is: 'done' }>) => void;
   /** Look first whether something of it cannot be taken back, and say so. */
   forGood?: boolean;
 }
@@ -39,6 +44,25 @@ const useWriting = create<{ count: number }>(() => ({ count: 0 }));
 
 export function useIsWriting(): boolean {
   return useWriting((state) => state.count > 0);
+}
+
+/**
+ * Writes of which nobody knows whether they arrived. Whoever presses *Save*
+ * again means the same one, as with *Try again* in the message: sent as a new
+ * one it would be written twice where only the answer got lost.
+ */
+const unsure = new Map<string, () => Promise<Outcome>>();
+
+async function send<A extends Applied>(method: string, params: { once?: string }): Promise<Outcome<A>> {
+  const key = `${method} ${JSON.stringify(params)}`;
+  const before = unsure.get(key) as (() => Promise<Outcome<A>>) | undefined;
+  const outcome = await (before ? before() : write<A>(method, params));
+  if (outcome.is !== 'failed') {
+    unsure.delete(key);
+    return outcome;
+  }
+  unsure.set(key, outcome.again);
+  return { ...outcome, again: () => send<A>(method, params) };
 }
 
 async function counted<T>(work: () => Promise<T>): Promise<T> {
@@ -54,7 +78,7 @@ export interface Door {
   /** Writes one step. */
   apply: (params: ApplyParams & { ops: Op[] }, words: Words) => Promise<Outcome>;
   /** Puts things into a place, which is made on the way where it is new. */
-  put: (things: readonly { ref: string; name: string }[], to: Choice, toName: string) => Promise<Outcome>;
+  put: (things: readonly { ref: string; name: string }[], to: Choice, toName: string, late?: () => void) => Promise<Outcome>;
   /** Takes a step back, and says so. */
   undo: (step: number, title: string) => Promise<boolean>;
   /** The last step made in this window; nothing where there is none. */
@@ -102,7 +126,11 @@ export function useDoor(): Door {
       });
     };
 
-    const failed = <A extends Applied>(outcome: Extract<Outcome<A>, { is: 'failed' }>, words: Words<A>) => {
+    const failed = <A extends Applied>(
+      outcome: Extract<Outcome<A>, { is: 'failed' }>,
+      words: Words<A>,
+      sent?: readonly Op[],
+    ) => {
       toast.error(`Not saved: ${words.title}`, {
         description: outcome.error.message,
         action: {
@@ -113,7 +141,8 @@ export function useDoor(): Door {
                 note(next.applied, words.title);
                 await refresh();
                 say(next.applied, words);
-              } else if (next.is === 'failed') failed(next, words);
+                words.late?.(sent ? { ...next, sent } : next);
+              } else if (next.is === 'failed') failed(next, words, sent);
               else if (next.is !== 'left') toast.error(`Not saved: ${words.title}`, { description: next.text });
             }),
         },
@@ -141,7 +170,7 @@ export function useDoor(): Door {
         // Only `places.apply` knows reasons and ways out, and it can do what
         // `places.set` can; what differs is what the answer counts.
         outcome = await counted(
-          () => write<Applied>('places.apply', { ...rest, ops: next, whys } as ApplyParams) as Promise<Outcome<A>>,
+          () => send<Applied>('places.apply', { ...rest, ops: next, whys } as ApplyParams) as Promise<Outcome<A>>,
         );
       }
       settled();
@@ -150,7 +179,7 @@ export function useDoor(): Door {
         note(outcome.applied, words.title);
         await refresh();
         say(outcome.applied, words);
-      } else if (outcome.is === 'failed' && !words.quiet) failed(outcome, words);
+      } else if (outcome.is === 'failed' && !words.quiet) failed(outcome, words, sent);
       return outcome;
     };
 
@@ -158,6 +187,8 @@ export function useDoor(): Door {
       const outcome = await counted(() => write<Undone>('places.undo', { step, ...(only ? { only } : {}) } as object));
       if (outcome.is === 'done') {
         const { applied } = outcome;
+        // What is done again after this is meant as a new one.
+        unsure.clear();
         const back: MadeStep = { step: applied.step ?? step, title };
         steps.takenBack(step, back);
         await refresh();
@@ -204,7 +235,7 @@ export function useDoor(): Door {
             // Whether something goes for good is not known: then nothing goes.
             toast.error(`Not saved: ${words.title}`, {
               description: look.error.message,
-              action: { label: 'Try again', onSelect: () => void door.apply(params, words) },
+              action: { label: 'Try again', onSelect: () => void door.apply(params, words).then((next) => next.is === 'done' && words.late?.(next)) },
             });
             return look;
           }
@@ -220,10 +251,10 @@ export function useDoor(): Door {
           }
         }
         const { ops, ...rest } = params;
-        return run(() => write<Applied>('places.apply', params), ops, words, rest);
+        return run(() => send<Applied>('places.apply', params), ops, words, rest);
       },
 
-      async put(things, to, toName) {
+      async put(things, to, toName, late) {
         const made = new NewPlaces();
         const refs = things.map((thing) => thing.ref);
         const target = to.is === 'nowhere' ? { nowhere: to.nowhere } : { place: made.said(to) };
@@ -231,6 +262,7 @@ export function useDoor(): Door {
         const [only] = things;
         const what = things.length === 1 && only ? apart(only.name) : `${things.length} things`;
         const words: Words<SetResult> = {
+          ...(late ? { late } : {}),
           title: to.is === 'nowhere' ? `${what}: ${toName}` : `${what} to ${toName}`,
           done:
             to.is === 'nowhere'
@@ -249,14 +281,14 @@ export function useDoor(): Door {
         // An existing place goes through `places.set`, which also counts what
         // follows; one that is made on the way is exact only as operations.
         if (to.is === 'new') {
-          return run(() => write<SetResult>('places.apply', { ops } as ApplyParams), ops, words);
+          return run(() => send<SetResult>('places.apply', { ops } as ApplyParams), ops, words);
         }
         const params: SetParams = { things: refs, to: to.is === 'place' ? to.ref : { nowhere: to.nowhere } };
-        return run(() => write<SetResult>('places.set', params), ops, words);
+        return run(() => send<SetResult>('places.set', params), ops, words);
       },
 
       async send(method, params, words) {
-        const outcome = await counted(() => write<Applied>(method, params));
+        const outcome = await counted(() => send<Applied>(method, params));
         if (outcome.is === 'done') {
           note(outcome.applied, words.title);
           await refresh();

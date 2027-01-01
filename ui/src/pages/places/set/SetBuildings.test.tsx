@@ -450,7 +450,78 @@ describe('what cannot be saved', () => {
   }, 10_000);
 });
 
+describe('a save whose answer is late', () => {
+  /** The next write of the sheet does as `how` says. */
+  const nextWrite = (how: (write: () => Promise<unknown>) => Promise<unknown>) => {
+    const answer = backend.rpc.getMockImplementation();
+    let isNext = true;
+    backend.rpc.mockImplementation(async (method, params) => {
+      if (isNext && method === 'places.apply' && !(params as ApplyParams).dry_run) {
+        isNext = false;
+        return how(async () => answer?.(method, params));
+      }
+      return answer?.(method, params);
+    });
+  };
+
+  it('leaves nothing on the sheet when Try again in the message writes it', async () => {
+    nextWrite(() => Promise.reject(new RpcError('unavailable', 'Nocturne does not answer')));
+    await open();
+    type(field(), 'building b');
+    press(field(), 'Enter');
+    press(field(), 'Enter', { ctrlKey: true });
+    await settle();
+    await settle();
+    expect(button(/^Save/).textContent).toBe('Save 1');
+    useToasts.getState().toasts.at(-1)?.action?.onSelect();
+    await settle();
+    await settle();
+    expect(saves()).toHaveLength(2);
+    expect(button(/^Save/).textContent).toBe('Save');
+  });
+
+  it('leaves nothing waiting when the page was left before the answer came', async () => {
+    let arrive: () => void = () => undefined;
+    nextWrite((write) => new Promise((done) => (arrive = () => done(write()))));
+    await open();
+    type(box().querySelectorAll('input')[0] as HTMLInputElement, 'ATTIC-B');
+    press(box().querySelectorAll('input')[0] as HTMLInputElement, 'Enter', { ctrlKey: true });
+    click(byName('button', 'Add', box()));
+    press(field(), 'Enter', { ctrlKey: true });
+    await settle();
+    await settle();
+    unmount();
+    // Opened again while it is still on its way: it waits there.
+    await open();
+    expect(button(/^Save/).textContent).toBe('Save 1');
+    arrive();
+    await settle();
+    await settle();
+    expect(button(/^Save/).textContent).toBe('Save');
+    expect(localStorage.length).toBe(0);
+  });
+});
+
 describe('what was chosen and not saved', () => {
+  it('is one sheet for all windows: what was saved next door does not wait here any more', async () => {
+    await open();
+    type(field(), 'building b');
+    press(field(), 'Enter');
+    const key = localStorage.key(0) ?? '';
+    const before = localStorage.getItem(key);
+    const nextDoor = (oldValue: string | null, newValue: string | null) =>
+      act(() => void window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue })));
+    nextDoor(before, null);
+    expect(button(/^Save/).textContent).toBe('Save');
+    // And what is chosen there is seen here, unless something else was chosen here.
+    nextDoor(null, before);
+    expect(placeText('SW-01')).toBe('HQ / Building B');
+    press(field(), 'Enter');
+    expect(button(/^Save/).textContent).toBe('Save 2');
+    nextDoor(before, null);
+    expect(button(/^Save/).textContent).toBe('Save 2');
+  });
+
   it('is there again when the page is opened again, and says so', async () => {
     await open();
     type(field(), 'building b');

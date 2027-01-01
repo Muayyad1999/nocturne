@@ -7,7 +7,7 @@
 
 import { readStored, removeStored, storageKey, writeStored } from '@/lib/storage';
 import type { Choice } from '../pick/choice';
-import { countOf, type Box, EMPTY_SHEET, type Sheet } from './sheet';
+import { afterSaving, countOf, type Box, EMPTY_SHEET, type Sheet } from './sheet';
 
 const KEY = storageKey('places.set');
 
@@ -51,7 +51,56 @@ function isKept(value: unknown): value is Kept {
   );
 }
 
+/** Whether two sheets have the same waiting on them. */
+export function sameDraft(one: Sheet, other: Sheet): boolean {
+  const text = (sheet: Sheet) => JSON.stringify([[...sheet.chosen], sheet.boxes]);
+  return one === other || text(one) === text(other);
+}
+
+type Tell = (before: Sheet, now: Sheet) => void;
+const listeners = new Set<Tell>();
+
+/**
+ * Tells what another window did with the draft: there is one of it, for all
+ * windows. One that went on showing what was saved next door would save it a
+ * second time.
+ */
+export function onDraftElsewhere(tell: Tell): () => void {
+  const sheetIn = (raw: string | null) => {
+    try {
+      const kept: unknown = JSON.parse(raw ?? 'null');
+      return isKept(kept) ? sheetOf(kept) : EMPTY_SHEET;
+    } catch {
+      return EMPTY_SHEET;
+    }
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === KEY) tell(sheetIn(event.oldValue), sheetIn(event.newValue));
+  };
+  window.addEventListener('storage', onStorage);
+  listeners.add(tell);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    listeners.delete(tell);
+  };
+}
+
+/**
+ * Takes what was written off the draft after its page was left, and off the
+ * page of it that was opened meanwhile: that a window does not hear of its own
+ * storage is why it is told here.
+ */
+export function takeOffDraft(saved: Sheet, written: ReadonlySet<string>): void {
+  const before = readDraft()?.sheet ?? EMPTY_SHEET;
+  const next = afterSaving(before, saved, written);
+  keepDraft(next);
+  for (const tell of listeners) tell(before, next);
+}
+
 export function keepDraft(sheet: Sheet, now: number = Date.now()): void {
+  const there = readDraft();
+  // Written again it would be news for every other window.
+  if (sameDraft(there?.sheet ?? EMPTY_SHEET, sheet)) return;
   if (countOf(sheet) === 0) removeStored(KEY);
   else writeStored(KEY, { v: 1, at: now, chosen: [...sheet.chosen], boxes: [...sheet.boxes] } satisfies Kept);
 }
@@ -60,9 +109,10 @@ export function keepDraft(sheet: Sheet, now: number = Date.now()): void {
 export function readDraft(): { sheet: Sheet; at: number } | null {
   const kept = readStored(KEY, isKept);
   if (!kept) return null;
+  return { at: kept.at, sheet: sheetOf(kept) };
+}
+
+function sheetOf(kept: Kept): Sheet {
   const numbers = kept.boxes.map((box) => Number(box.key.slice('box:'.length)) || 0);
-  return {
-    at: kept.at,
-    sheet: { ...EMPTY_SHEET, chosen: new Map(kept.chosen), boxes: kept.boxes, counted: Math.max(0, ...numbers) },
-  };
+  return { ...EMPTY_SHEET, chosen: new Map(kept.chosen), boxes: kept.boxes, counted: Math.max(0, ...numbers) };
 }

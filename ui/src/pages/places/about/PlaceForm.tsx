@@ -14,6 +14,7 @@ import { Skeleton } from '@/design/Skeleton';
 import { Textarea } from '@/design/Textarea';
 import { Plus, X } from 'lucide-react';
 import { useDoor } from '../door/useDoor';
+import { useLate } from '../door/useLate';
 import { NewPeople, nameOf, PersonField, useContacts } from '../people/PersonField';
 import type { ContactRow, PlacePage } from '@/api/types/places/tree';
 import { changed, linesOf, sameList } from '../shared/changes';
@@ -111,6 +112,8 @@ export function PlaceForm({ place, contacts, own, onClose }: PlaceFormProps) {
   const ownValues = { ...ownTexts(own, place.fields), ...ownTyped };
   const [busy, setBusy] = useState(false);
 
+  const late = useLate([fields, way, who, kind, aliases, call, geo, notices, ownTyped], onClose);
+
   const nameWrong = nameProblem(fields.name);
   const where = readGeo(geo);
 
@@ -150,10 +153,11 @@ export function PlaceForm({ place, contacts, own, onClose }: PlaceFormProps) {
       ...(Object.keys(accessNow).length > 0 ? { access: accessNow } : {}),
       ...ownChanges(own, place.fields, ownValues),
     } as Op;
+    const whenWritten = late();
     setBusy(true);
     const outcome = await door.apply(
       { ops: [...fresh.ops, op] },
-      { title: `Write about ${apart(fields.name)}`, done: `${apart(fields.name)} is saved` },
+      { title: `Write about ${apart(fields.name)}`, done: `${apart(fields.name)} is saved`, late: whenWritten },
     );
     setBusy(false);
     if (outcome.is === 'done') onClose();

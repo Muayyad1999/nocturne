@@ -1,7 +1,7 @@
 /** The sheet with its own way back: what is not saved yet is taken back here. */
 
 import { useCallback, useEffect, useReducer, useState } from 'react';
-import { keepDraft, readDraft } from './draft';
+import { keepDraft, onDraftElsewhere, readDraft, sameDraft } from './draft';
 import { countOf, EMPTY_SHEET, type Sheet } from './sheet';
 
 interface State {
@@ -45,6 +45,21 @@ export function useSheet() {
   } satisfies State);
   const { now: sheet } = state;
   useEffect(() => keepDraft(sheet), [sheet]);
+  useEffect(
+    () =>
+      onDraftElsewhere((before, next) =>
+        dispatch({
+          do: 'set',
+          // Only where this window shows what the other one started from: what
+          // somebody chose here and the other did not see is theirs.
+          next: (now) =>
+            sameDraft(now, before) && !sameDraft(now, next)
+              ? { ...next, last: now.last, counted: Math.max(now.counted, next.counted) }
+              : now,
+        }),
+      ),
+    [],
+  );
 
   return {
     sheet,

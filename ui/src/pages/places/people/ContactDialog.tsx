@@ -14,6 +14,7 @@ import { Input } from '@/design/Input';
 import { Skeleton } from '@/design/Skeleton';
 import { plural } from '@/lib/format';
 import { useDoor } from '../door/useDoor';
+import { useLate } from '../door/useLate';
 import { changed } from '../shared/changes';
 import { placePath } from '../shared/doors';
 import { apart } from '../shared/text';
@@ -52,6 +53,7 @@ function ContactForm({ page, contact, onClose }: { page: PlacePage; contact: Con
   const [phone, setPhone] = useState(contact.phone ?? '');
   const [isPrivate, setPrivate] = useState(contact.private === true);
   const [busy, setBusy] = useState(false);
+  const late = useLate([name, phone, isPrivate], onClose);
   const doors = page.doors ?? [];
 
   const save = async (event: FormEvent) => {
@@ -70,7 +72,7 @@ function ContactForm({ page, contact, onClose }: { page: PlacePage; contact: Con
           } as Op,
         ],
       },
-      { title: `Change ${apart(contact.name)}`, done: `${apart(name.trim())} is saved` },
+      { title: `Change ${apart(contact.name)}`, done: `${apart(name.trim())} is saved`, late: late() },
     );
     setBusy(false);
     if (outcome.is === 'done') onClose();
@@ -78,7 +80,7 @@ function ContactForm({ page, contact, onClose }: { page: PlacePage; contact: Con
   const remove = async () => {
     const outcome = await door.apply(
       { ops: [{ op: 'contact.remove', ref: contact.ref, rev: contact.rev }] },
-      { title: `Remove ${apart(contact.name)}`, forGood: true },
+      { title: `Remove ${apart(contact.name)}`, forGood: true, late: late() },
     );
     if (outcome.is === 'done') onClose();
   };

@@ -11,6 +11,7 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { Textarea } from '@/design/Textarea';
 import { useDoor } from '../door/useDoor';
+import { useLate } from '../door/useLate';
 import { type Holder, holderIn, suggestHolders, suggestPorts } from '../set/hangsOn';
 import { portsText } from '../set/sheet';
 import { isNetwork, useThings } from '../set/useThings';
@@ -86,6 +87,7 @@ export function ThingForm({ into, thing: given, places, onClose }: ThingFormProp
   const [busy, setBusy] = useState(false);
   const nameWrong = isDevice ? null : nameProblem(fields.name);
   const [tried, setTried] = useState(false);
+  const late = useLate([fields, kind, spot, macs, on, ownTyped], onClose);
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -122,12 +124,13 @@ export function ThingForm({ into, thing: given, places, onClose }: ThingFormProp
           ...(on.trim() === '' ? [] : [{ op: 'cable.connect', a: on.trim(), b: 'tmp:thing' } as Op]),
         ];
     const called = apart(isDevice ? (thing?.name ?? '') : fields.name.trim());
+    const whenWritten = late();
     setBusy(true);
     const outcome = await door.apply(
       { ops },
       thing
-        ? { title: `Write about ${called}`, done: `${called} is saved` }
-        : { title: `Add ${called}`, done: `${called} is there${into ? `, in ${apart(into.row.name)}` : ''}` },
+        ? { title: `Write about ${called}`, done: `${called} is saved`, late: whenWritten }
+        : { title: `Add ${called}`, done: `${called} is there${into ? `, in ${apart(into.row.name)}` : ''}`, late: whenWritten },
     );
     setBusy(false);
     if (outcome.is === 'done') onClose();

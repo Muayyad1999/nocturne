@@ -99,6 +99,30 @@ describe('a step', () => {
     await door.apply({ ops: [move] }, words);
     expect(sent()[2]?.[1].once).not.toBe(first?.[1].once);
   });
+
+  it('is the same step when Save is pressed again instead of Try again, and another one once it was taken back', async () => {
+    const lost = new RpcError('unavailable', 'Nocturne does not answer');
+    answers(lost, lost, applied(7), applied(8, { title: 'x', kept: [], rest: [], for_good: [] } as object), applied(9));
+    await door.apply({ ops: [move] }, words);
+    await door.apply({ ops: [move] }, words);
+    await door.apply({ ops: [move] }, words);
+    const once = sent().map(([, params]) => params.once);
+    expect(new Set(once).size).toBe(1);
+    await door.undo(7, 'x');
+    await door.apply({ ops: [move] }, words);
+    expect(once).not.toContain(sent().at(-1)?.[1].once);
+  });
+
+  it('that arrives only by Try again is told to whoever waits for it', async () => {
+    const late = vi.fn();
+    answers(new RpcError('unavailable', 'Nocturne does not answer'), applied(7));
+    await door.apply({ ops: [move] }, { ...words, late });
+    expect(late).not.toHaveBeenCalled();
+    lastToast()?.action?.onSelect();
+    await settle();
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(late.mock.calls[0]?.[0]).toMatchObject({ is: 'done', applied: { step: 7 }, sent: [move] });
+  });
 });
 
 describe('a step that is stopped', () => {

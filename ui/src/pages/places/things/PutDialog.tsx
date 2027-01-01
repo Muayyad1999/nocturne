@@ -6,6 +6,7 @@ import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
 import { Field } from '@/design/Field';
 import { useDoor } from '../door/useDoor';
+import { useLate } from '../door/useLate';
 import { type Choice, choiceText } from '../pick/choice';
 import { PlacePicker } from '../pick/PlacePicker';
 import type { Places } from '../shared/places';
@@ -27,11 +28,12 @@ export function PutDialog({ things, places, onClose, onDone, to: first, lab }: P
   const door = useDoor();
   const [to, setTo] = useState<Choice | null>(first ?? null);
   const [busy, setBusy] = useState(false);
+  const late = useLate(to, onDone);
 
   const put = async () => {
     if (!to || busy) return;
     setBusy(true);
-    const outcome = await door.put(things, to, choiceText(to, places, 'last'));
+    const outcome = await door.put(things, to, choiceText(to, places, 'last'), late());
     setBusy(false);
     if (outcome.is === 'done') onDone();
   };

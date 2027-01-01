@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { PlaceKind, Ref } from '@/api/types/places/door';
 import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
+import { useLate } from '../door/useLate';
 import { revOf, usePlaceActions } from '../place/usePlaceActions';
 import { cleanName, nameProblem } from '../shared/fold';
 import { guessKind, PLACE_KIND_ORDER, PLACE_KINDS } from '../shared/kinds';
@@ -46,6 +47,8 @@ export function NewPlace({ under, onClose, onMade }: NewPlaceProps) {
   const shown = kind ?? guessed;
   const isMany = isRange(text) && why === undefined;
 
+  const late = useLate([text, shown], onClose);
+
   const make = async () => {
     if (busy) return;
     if (why) {
@@ -53,7 +56,7 @@ export function NewPlace({ under, onClose, onMade }: NewPlaceProps) {
       return;
     }
     setBusy(true);
-    const outcome = await actions.make(under, names, shown);
+    const outcome = await actions.make(under, names, shown, late());
     setBusy(false);
     if (outcome.is !== 'done') {
       inputRef.current?.focus();
@@ -133,6 +136,8 @@ export function RenamePlace({ placed, onClose }: { placed: Placed; onClose: () =
     inputRef.current?.select();
   }, [placed.row.ref]);
 
+  const late = useLate(text, onClose);
+
   const save = async () => {
     const next = cleanName(text);
     if (done.current) return;
@@ -146,7 +151,7 @@ export function RenamePlace({ placed, onClose }: { placed: Placed; onClose: () =
       return;
     }
     done.current = true;
-    const outcome = await actions.rename(placed, next, await rev.current);
+    const outcome = await actions.rename(placed, next, await rev.current, late());
     if (outcome.is === 'done') onClose();
     else {
       // What was typed stays; the field is where one goes on.

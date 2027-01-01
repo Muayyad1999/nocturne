@@ -30,6 +30,7 @@ import { formatCount, plural } from '@/lib/format';
 import { matchesShortcut } from '@/lib/keyboard';
 import { useSteps } from '../door/steps';
 import { useDoor } from '../door/useDoor';
+import type { Outcome } from '../door/write';
 import { useVerbs } from '../keys/verbs';
 import { type Choice, choiceText, plannedOf } from '../pick/choice';
 import { certain, choiceOfPlace } from '../pick/match';
@@ -43,6 +44,7 @@ import { useMine, usePlaces } from '../shared/usePlaces';
 import { useSteady } from '../shared/useSteady';
 import { Name } from '../shared/Way';
 import { type BoxDraft, BoxLine, type BoxLineHandle, NO_BOX } from './BoxLine';
+import { takeOffDraft } from './draft';
 import type { Holder } from './hangsOn';
 import { SaveBar } from './SaveBar';
 import {
@@ -264,6 +266,35 @@ export function SetBuildings() {
     }
   }, [takenBack, stepsMade, change]);
 
+  const isHere = useRef(false);
+  useEffect(() => {
+    isHere.current = true;
+    return () => {
+      isHere.current = false;
+    };
+  }, []);
+  /** Takes off the sheet what is written, at once or by *Try again* later. */
+  const finish = (outcome: Extract<Outcome, { is: 'done' }>, ops: readonly Op[]) => {
+    const rows = writtenRows(outcome.sent ?? ops);
+    if (!isHere.current) {
+      // Whoever left the page while it was saved finds only the rest here.
+      takeOffDraft(sheet, rows);
+      return;
+    }
+    if (outcome.applied.step !== undefined) {
+      const notSaved = without(sheet, rows);
+      saved.current = {
+        step: outcome.applied.step,
+        sheet: without(sheet, new Set([...notSaved.chosen.keys(), ...notSaved.boxes.map((one) => one.key)])),
+      };
+    }
+    reset((now) => afterSaving(now, sheet, rows));
+    setSelected(new Set());
+    setFillSite(undefined);
+    setSaid(`Saved: ${plural(rows.size, 'thing')}.`);
+    hasBegun.current = false;
+  };
+
   const save = async () => {
     if (saving || count === 0) return;
     setSaving(true);
@@ -284,6 +315,7 @@ export function SetBuildings() {
       { ops, title, ...(fillSite === undefined ? {} : { fill_site: fillSite }) },
       {
         title,
+        late: (after) => finish(after, ops),
         done:
           n === 1 && only?.[1]
             ? `${apart(byRef.get(only[0])?.name ?? boxes.get(only[0])?.name ?? '')} is in ${choiceText(only[1], places)}`
@@ -291,20 +323,7 @@ export function SetBuildings() {
       },
     );
     setSaving(false);
-    if (outcome.is !== 'done') return;
-    const rows = writtenRows(outcome.sent ?? ops);
-    if (outcome.applied.step !== undefined) {
-      const notSaved = without(sheet, rows);
-      saved.current = {
-        step: outcome.applied.step,
-        sheet: without(sheet, new Set([...notSaved.chosen.keys(), ...notSaved.boxes.map((one) => one.key)])),
-      };
-    }
-    reset((now) => afterSaving(now, sheet, rows));
-    setSelected(new Set());
-    setFillSite(undefined);
-    setSaid(`Saved: ${plural(rows.size, 'thing')}.`);
-    hasBegun.current = false;
+    if (outcome.is === 'done') finish(outcome, ops);
   };
   // Saving from a row takes along what was typed in it, which is on the sheet
   // only after the next render.

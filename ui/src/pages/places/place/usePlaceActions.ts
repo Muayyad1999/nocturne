@@ -10,7 +10,7 @@ import type { Op, PlaceKind, Ref } from '@/api/types/places/door';
 import type { PlacePage } from '@/api/types/places/tree';
 import { toast } from '@/design/Toast';
 import { copyText } from '@/lib/clipboard';
-import { useDoor } from '../door/useDoor';
+import { useDoor, type Words } from '../door/useDoor';
 import type { Outcome } from '../door/write';
 import { PLACE_KINDS } from '../shared/kinds';
 import { type Placed, wayTo } from '../shared/places';
@@ -36,11 +36,14 @@ export async function revOf(ref: Ref): Promise<number | undefined> {
   }
 }
 
+/** What is still to be done where it is written only by *Try again* in the message. */
+type Late = NonNullable<Words['late']>;
+
 export interface PlaceActions {
   /** `rev` as it was when the name was opened. */
-  rename: (placed: Placed, name: string, rev?: number) => Promise<Outcome>;
+  rename: (placed: Placed, name: string, rev?: number, late?: Late) => Promise<Outcome>;
   /** Makes places of these names in one step; answers with what was made. */
-  make: (under: Placed | null, names: readonly string[], kind: PlaceKind) => Promise<Outcome>;
+  make: (under: Placed | null, names: readonly string[], kind: PlaceKind, late?: Late) => Promise<Outcome>;
   /** `null` is the top; `before` a sibling it goes in front of. */
   move: (places: readonly Placed[], to: Placed | null, before?: Placed) => Promise<Outcome>;
   close: (places: readonly Placed[], closed: boolean) => Promise<Outcome>;
@@ -55,16 +58,17 @@ export function usePlaceActions(): PlaceActions {
   return useMemo<PlaceActions>(() => {
     const into = (to: Placed | null) => (to ? `into ${apart(to.row.name)}` : 'to the top');
     return {
-      rename: (placed, name, rev) =>
+      rename: (placed, name, rev, late) =>
         door.apply(
           { ops: [{ op: 'place.save', ref: placed.row.ref, name, ...(rev === undefined ? {} : { rev }) }] },
           {
             title: `Rename ${apart(placed.row.name)} to ${apart(name)}`,
             done: `It is called ${apart(name)} now`,
             more: () => `${apart(placed.row.name)} still finds it.`,
+            ...(late ? { late } : {}),
           },
         ),
-      make: (under, names, kind) => {
+      make: (under, names, kind, late) => {
         const what = names.length === 1 ? apart(names[0] ?? '') : `${names.length} ${PLACE_KINDS[kind].many}`;
         return door.apply(
           {
@@ -81,6 +85,7 @@ export function usePlaceActions(): PlaceActions {
           {
             title: `Make ${what}${under ? ` in ${apart(under.row.name)}` : ''}`,
             done: `${what} ${names.length === 1 ? 'is' : 'are'} there${under ? `, in ${apart(under.row.name)}` : ''}`,
+            ...(late ? { late } : {}),
           },
         );
       },
