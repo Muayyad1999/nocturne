@@ -1,0 +1,13 @@
+id: rtsp_camera                    # a stream address a person typed, and nothing else
+name: Picture by address
+kind: camera
+maturity: community
+detect: {identity: {speaks: rtsp, kind: [camera, encoder]}}
+api:
+  ports: {rtsp: 554}
+  login: {ways: [digest], basic: ask, lock: {tries: 3, minutes: 30, locks: [account], assumed: true}}
+  pace: {at_once: 1, gap_ms: 100, answer_s: 10, answer_kib: 1024}
+streams:                           # the address is kept with the camera; a login found in it is taken out and offered to the vault
+  main:  [{rtsp: "{typed:main}"}]
+  light: [{rtsp: "{typed:light}"}]
+limits: {streams: 2, assumed: true}

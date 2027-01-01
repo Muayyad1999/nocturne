@@ -193,12 +193,8 @@ pub fn make(dice: &mut Dice, version: u8) -> Made {
     ports.extend(vlans.iter().cloned());
     ports.extend(bridges.iter().cloned());
     if d.one_in(3) {
-        // Version 7 makes VRRP 3 by itself, which has no passwords.
-        let simple = if seven {
-            " authentication=simple password=vp version=2"
-        } else {
-            " authentication=simple password=vp"
-        };
+        // Both versions make VRRP 3 by themselves, which has no passwords.
+        let simple = " authentication=simple password=vp version=2";
         let passes = ["", simple, " priority=150 preemption-mode=no"];
         let pass = d.pick(&passes);
         out.put(

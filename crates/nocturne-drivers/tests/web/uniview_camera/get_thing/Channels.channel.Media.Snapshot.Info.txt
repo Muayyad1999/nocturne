@@ -1,0 +1,23 @@
+source: LAPI for cameras and recorders, SnapshotInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/Media/Snapshot/Info",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Enabled": 1,
+   "Resolution": {
+    "Width": 2688,
+    "Height": 1520
+   },
+   "PictureMaxSize": 1024
+  }
+ }
+}

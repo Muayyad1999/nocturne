@@ -1,0 +1,216 @@
+id: uniview_camera
+name: Uniview camera
+vendor: Uniview
+kind: camera
+extends: _onvif_device
+description: >-
+  Uniview (UNV) cameras. Found by the open standard's search, read and set over the maker's published HTTP interface
+  (LAPI), over ONVIF where that document is silent. Not checked against a real device yet.
+maturity: community
+
+detect: {identity: {builder: uniview, kind: [camera, encoder]}}
+
+new:
+  address: 192.168.1.13
+  dhcp: true                       # with a DHCP server in the network it has another address at once
+  first_login: printed             # the maker prints it in the manual. Never tried by itself: a person marks the device
+                                   # as new and types it; one try, on that device only, audited
+  password: {min: 9, max: 32, kinds: 3, of: [letters, digits, signs]}
+
+forgot:
+  - "Open the maker's reset form (address in the manual). It asks for serial number, model, the seller, and the date the camera itself shows."
+  - "The date is read here without a login: {clock}."
+  - "Or use the recovery address given at the first login. A locked account is free again after a restart."
+
+page: {path: "/", needs: "The manuals ask for Internet Explorer 10 or later with a plug-in. What newer pages need is not known."}
+
+says:                              # the maker's words for ours, from its manuals: for the search box, the filter and the hints
+  video.light: [Sub Stream]
+  video.smart: [U-Code]
+  video.main.key_every: [I Frame Interval]
+  text.own: [OSD]
+  picture.masks: [Privacy Mask]
+  picture.lamps: [Smart Illumination]
+  picture.daynight: [Day/Night Mode]
+  picture.turn: [Image Rotation]
+  picture.backlight: [WDR]
+  covered: [Tampering Alarm]
+  network.allow: [IP Address Filtering]
+  network.cloud: [EZCloud, P2P]
+
+values:
+  doc:     {is: '^/[A-Za-z0-9/_.-]{1,120}$', like: /System/Time}
+  code:    {is: '^\d{3,4}$', like: "1026", number: true}
+  num:     {is: '^\d{1,4}$', like: "5", number: true}
+  task:    {is: '^[A-Za-z0-9@_-]{1,80}$', like: 2b188bd214ae1e2b@1504663113}
+  user:    {is: '^[A-Za-z0-9_@.-]{1,31}$', like: nocturne}
+  level:   {is: '^[124]$', like: "2", number: true}                # 0 would be an administrator: never made from here
+
+policy:
+  read_only: ['^GET /LAPI/V1\.[01](/[A-Za-z0-9_-]+)+(\?[A-Za-z0-9=&-]+)?$']        # here every GET is a read
+  use:
+    - '^GET /LAPI/V1\.0/Channels/\d{1,4}/Media/Video/Streams/0/Snapshot$'
+    - '^PUT /LAPI/V1\.0/Channels/\d{1,4}/PTZ/Presets/\d{1,4}/Goto$'
+    - '^PUT /LAPI/V1\.0/Channels/\d{1,4}/PTZ/Patrols/\d{1,4}/(Start|Stop)$'
+    - line: '^PUT /LAPI/V1\.0/Channels/\d{1,4}/PTZ/PTZCtrl$'      # one address for everything a dome can do: the code decides
+      field: PTZCmd
+      is: [1026, 1028, 1282, 1284, 1794, 1796, 2050, 2052, 2305,   # turn, and stop
+           770, 769, 772, 771, 514, 513, 516, 515, 260, 259, 258, 257,   # nearer, wider, focus, iris: each with its own stop
+           2817, 2818, 2561, 2562, 3073, 3074]                     # lamp, wiper, heater: on, off
+
+api:
+  schemes: [https, http]
+  ports: {http: 80, https: 443, rtsp: 554}
+  login:
+    ways: [digest]
+    onvif_accounts: same           # one list for the page and for ONVIF
+    refused: [401]
+    refused_in_answer: {Response.StatusCode: [11, 12]}
+    not_allowed_in_answer: {Response.ResponseCode: [3]}            # "not signed in", said to an account without the right too
+    lock: {tries: 5, minutes: 5, locks: [account], assumed: true}  # an older manual says 6 and 10; a restart frees it
+  pace: {at_once: 1, gap_ms: 100, answer_s: 10, answer_kib: 2048}
+  channel: {asks_from: 0, tells_from: 0}
+  dialect:
+    answers: json
+    inside: Response.Data
+    done: {Response.ResponseCode: 0, Response.StatusCode: 0}       # both, or it did not happen
+    absent: {status: [404, 599], codes: {Response.ResponseCode: [4], Response.StatusCode: [8]}, broken: true}
+    empty_body_needs_length: true
+    # every {secret:…} in a body goes out encrypted with the device's own key, read just before; the key changes at a restart
+    encrypt: {key: public_key, scheme: rsa_pkcs1, encoding: base64, send_key_as: RSAPublicKey}
+  secrets: ['(?i)(password|passwd|pin|secret|token)$']
+  store: {read: get_thing, write: put_thing, whole: true}          # read, change, send the whole thing, read back
+  requests:
+    get_thing:   {get: "/LAPI/V1.0{doc}", class: read, may_hold_secrets: true, from: doc}
+    put_thing:   {put: "/LAPI/V1.0{doc}", json: "{thing}", class: change, may_hold_secrets: true, from: doc}
+    who:         {get: "/LAPI/V1.0/System/DeviceInfo",      class: read, from: doc}
+    who_more:    {get: "/LAPI/V1.0/System/DeviceBasicInfo", class: read, from: seen}       # published for door terminals only
+    public_key:  {get: "/LAPI/V1.0/System/Security/RSA",    class: read, login: none, from: seen}
+    accounts:    {get: "/LAPI/V1.1/System/Security/User",   class: read, from: seen}
+    limits:      {get: "/LAPI/V1.0/Channels/{channel}/Media/Video/Capabilities", class: read, from: doc}
+    live_url:    {get: "/LAPI/V1.0/Channels/{channel}/Media/Video/Streams/{num:stream}/LiveStreamURL?TransType=0&TransProtocol=0", class: read, from: doc}
+    presets:     {get: "/LAPI/V1.0/Channels/{channel}/PTZ/Presets",       class: read, from: doc}
+    can_move:    {get: "/LAPI/V1.0/Channels/{channel}/PTZ/Capabilities",  class: read, from: doc}
+    still:       {get: "/LAPI/V1.0/Channels/{channel}/Media/Video/Streams/0/Snapshot", class: use, answer: jpeg, from: doc}
+    ptz:         {put: "/LAPI/V1.0/Channels/{channel}/PTZ/PTZCtrl", json: {PTZCmd: "{code}", Para1: "{num:pan}", Para2: "{num:tilt}", Para3: 0}, class: use, from: doc}
+    goto:        {put: "/LAPI/V1.0/Channels/{channel}/PTZ/Presets/{num:preset}/Goto", class: use, from: doc}
+    patrol_start: {put: "/LAPI/V1.0/Channels/{channel}/PTZ/Patrols/{num:patrol}/Start", class: use, from: doc}
+    patrol_stop: {put: "/LAPI/V1.0/Channels/{channel}/PTZ/Patrols/{num:patrol}/Stop", class: use, from: doc}
+    reboot:      {put: "/LAPI/V1.0/System/Reboot",        class: disruptive, from: doc}
+    upgrade_open: {put: "/LAPI/V1.0/System/Upgrade", json: {UpgradeType: 3}, class: dangerous, from: doc}
+    upgrade:     {post: "/LAPI/V1.0/System/UploadFirmware?UpgradeTaskID={task}", file: UpgradeFile, class: dangerous, from: doc}
+    upgrade_state: {get: "/LAPI/V1.0/System/UpgradeStatus", class: read, from: doc}
+    password:    {put: "/LAPI/V1.1/System/Security/User", json: {UserName: "{user}", OldPIN: "{secret:old}", NewPIN: "{secret:new}"}, class: change, hide: [secret:old, secret:new], from: seen}
+    account_add: {post: "/LAPI/V1.1/System/Security/User", json: {UserName: "{user}", Level: "{level}", PIN: "{secret:new}"}, class: change, hide: [secret:new], from: seen}
+    account_del: {delete: "/LAPI/V1.1/System/Security/User", json: {Num: 1, UserNameList: ["{user}"]}, class: change, from: seen}
+
+reads:
+  facts:
+    - {request: who,      map: {hostname: DeviceName, type_number: DeviceType, model: DeviceModel, serial: SerialNumber, os_version: FirmwareVersion, hardware: HardwareID}}
+    - {request: who_more, map: {maker: Manufacturer, mac: {at: MAC, form: mac}}, optional: true}
+  clock:        [{onvif: GetSystemDateAndTime, login: none}, {request: get_thing, with: {doc: /System/Time}, map: {now: {at: DeviceTime, form: epoch}}}]
+  video_limits: [{request: limits, rows: "StreamCapabilityList[*]", map: {stream: {at: ID, as: {main: 0, light: 1, third: 2}}, fps_max: MaxFrameRate,
+                    sizes: {at: ["ResolutionCapabilityList[*].Width", "ResolutionCapabilityList[*].Height"], form: sizes}, kbps: {at: ["ResolutionCapabilityList[*].MinBitRate", "ResolutionCapabilityList[*].MaxBitRate"], form: range}}}]
+  accounts:     [{request: accounts, rows: "UserInfoList[*]", map: {name: UserName, group: Level}, optional: true}, {onvif: GetUsers, optional: true}]
+
+settings:                          # where a way is missing here, the standard's way of `_onvif_device` stands behind it
+  network.ipv4:
+    - steps:                       # the name servers first: after the second step we are cut off
+        - {doc: /Network/DNS, keys: {dns1: "DNSList[0].IPAddress", dns2: "DNSList[1].IPAddress"}}
+        - doc: /Network/Interfaces
+          base: "NetworkInterfaceList[0].IPv4"
+          keys: {dhcp: {at: IPGetType, as: {"false": 0, "true": 2}}, address: "AddressList[0].Address",
+                 prefix: {at: "AddressList[0].Netmask", form: mask}, gateway: "AddressList[0].Gateway"}
+          then: {cuts_off: true, answer_may_be_lost: true}
+  time.source:
+    - steps:                       # two things, in this order
+        - {doc: /System/Time/SyncMode, keys: {kind: {at: Mode, as: {manual: 0, ntp: 3}}}}
+        - {doc: /System/Time/NTP, base: "NTPServerInfos[0]", with: {Enabled: 1, AddressType: 0}, keys: {server: {at: IPAddress, only: address}, every_min: {at: SynchronizeInterval, scale: 60, min: 1, max: 60}}}
+        # the document: a camera takes an address, not a name, and no port of its own; a recorder takes both
+  time.zone:    [{doc: /System/Time, keys: {offset_min: {at: TimeZone, form: gmt_text}}}]          # GMT+08:00
+  time.summer:
+    - doc: /System/Time/DST
+      keys: {enabled: {at: Enabled, form: bit}, shift_min: DSTBias,
+             from_month: BeginTime.Month, from_week: {at: BeginTime.WeekNum, as: {first: 1, second: 2, third: 3, fourth: 4, last: 5}},
+             from_day: {at: BeginTime.WeekDay, as: {mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7}}, from_hour: BeginTime.Hour,
+             to_month: EndTime.Month, to_week: {at: EndTime.WeekNum, as: {first: 1, second: 2, third: 3, fourth: 4, last: 5}},
+             to_day: {at: EndTime.WeekDay, as: {mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7}}, to_hour: EndTime.Hour}
+  time.now:     [{doc: /System/Time, keys: {now: {at: DeviceTime, form: epoch}}, check: {within_s: 3}}]
+  name.channel:                    # the text of kind 12 on the picture is the channel's name
+    - {doc: "/Channels/{channel}/Media/OSDs/Contents", pick: {list: ContentList, inside: ContentInfo, where: {ContentType: 12}}, keys: {text: Value}}
+  text.name:    [{doc: "/Channels/{channel}/Media/OSDs/Contents", pick: {list: ContentList, where_any: {ContentInfo.ContentType: 12}}, keys: {enabled: {at: Enabled, form: bit}, left: {at: Area.TopLeft.X, grid: 9999}, top: {at: Area.TopLeft.Y, grid: 9999}}}]
+  text.clock:   [{doc: "/Channels/{channel}/Media/OSDs/Contents", pick: {list: ContentList, where_any: {ContentInfo.ContentType: 2}}, keys: {enabled: {at: Enabled, form: bit}, left: {at: Area.TopLeft.X, grid: 9999}, top: {at: Area.TopLeft.Y, grid: 9999}}}]
+  text.own:     [{doc: "/Channels/{channel}/Media/OSDs/Contents", pick: {list: ContentList, where_any: {ContentInfo.ContentType: 1}, nth: "{slot}"}, keys: {enabled: {at: Enabled, form: bit}, text: "ContentInfo[0].Value", left: {at: Area.TopLeft.X, grid: 9999}, top: {at: Area.TopLeft.Y, grid: 9999}}}]
+  video.main:
+    - doc: "/Channels/{channel}/Media/Video/Streams/DetailInfos"
+      base: "VideoStreamInfos[0]"
+      keys: &stream
+        enabled: {at: Enabled, form: bit}
+        codec: {at: VideoEncodeInfo.EncodeFormat, as: {mjpeg: 0, h264: 1, h265: 2}}
+        width: VideoEncodeInfo.Resolution.Width
+        height: VideoEncodeInfo.Resolution.Height
+        fps: VideoEncodeInfo.FrameRate
+        kbps: VideoEncodeInfo.BitRate
+        rate: {at: VideoEncodeInfo.BitRateType, as: {cbr: 0, vbr: 1}}
+        quality: {at: VideoEncodeInfo.ImageQuality, scale: [1, 9]}
+        key_every: VideoEncodeInfo.IFrameInterval
+      limits: video_limits
+      then: {breaks_streams: true}
+  video.light:  [{doc: "/Channels/{channel}/Media/Video/Streams/DetailInfos", base: "VideoStreamInfos[1]", keys: *stream, limits: video_limits, then: {breaks_streams: true}}]
+  video.third:  [{doc: "/Channels/{channel}/Media/Video/Streams/DetailInfos", base: "VideoStreamInfos[2]", keys: *stream, limits: video_limits, then: {breaks_streams: true}}]
+  video.smart:  [{doc: "/Channels/{channel}/Media/Video/Streams/DetailInfos", keys: {main: {at: "VideoStreamInfos[0].VideoEncodeInfo.SmartEncodeMode", as: {"false": 0, "true": 1}}}, then: {breaks_streams: true}}]
+  still.allowed: [{doc: "/Channels/{channel}/Media/Snapshot/Info", keys: {enabled: {at: Enabled, form: bit}}}]      # off: the single picture fails
+  picture.look: [{doc: "/Channels/{channel}/Image/Enhance", keys: {brightness: {at: Brightness, scale: [0, 255]}, contrast: {at: Contrast, scale: [0, 255]}, saturation: {at: Saturation, scale: [0, 255]}}}]
+  picture.sharp: [{doc: "/Channels/{channel}/Image/Enhance", with: {NeedSetEnhanceInfo: 1}, keys: {sharpness: {at: Sharpness, scale: [0, 255]}}}]
+  picture.turn: [{doc: "/Channels/{channel}/Image/Enhance", with: {NeedSetEnhanceInfo: 1}, keys: {turn: {at: ImageRotation, as: {none: 0, flip: 1, mirror: 2, half: 3, right: 4, left: 5}}}}]
+  picture.backlight:               # two spellings of one address: the one that answers is remembered for this model and firmware
+    - {doc: "/Channels/{channel}/Image/Advanced/Exposure", keys: {mode: {at: WideDynamic.Mode, as: {none: 0, wdr: 1, auto: 2}}, level: {at: WideDynamic.Level, scale: [1, 9]}}}
+    - {doc: "/Channels/{channel}/Image/Exposure", keys: {mode: {at: WideDynamic.Mode, as: {none: 0, wdr: 1, auto: 2}}, level: {at: WideDynamic.Level, scale: [1, 9]}}, from: seen}
+  picture.daynight:
+    - {doc: "/Channels/{channel}/Image/Advanced/Exposure", keys: {mode: {at: DayNight.Mode, as: {auto: 0, colour: 1, bw: 2, by_input: 3}}, delay_s: DayNight.Time}}
+    - {doc: "/Channels/{channel}/Image/Exposure", keys: {mode: {at: DayNight.Mode, as: {auto: 0, colour: 1, bw: 2, by_input: 3}}, delay_s: DayNight.Time}, from: seen}
+  picture.lamps:
+    - {doc: "/Channels/{channel}/Image/LampCtrl", keys: {enabled: {at: Enabled, form: bit}, kind: {at: Type, as: {white: 1, infrared: 2, laser: 3}}, mode: {at: Mode, as: {auto: 0, soft: 1, manual: 3, always: 7}}, level: NearLevel}}
+  motion:
+    - steps:
+        - {doc: "/Channels/{channel}/Alarm/MotionDetection/AreaType", keys: {}, with: {Type: 1}}
+        - {doc: "/Channels/{channel}/Alarm/MotionDetection/Areas/Grid", keys: {enabled: {at: Enabled, form: bit}, sensitivity: Sensitivity, area: {at: Grid, form: packbits_22x18}}}
+  motion.week:                     # four pieces a day on a camera, eight on a recorder
+    - {doc: "/Channels/{channel}/Alarm/MotionDetection/WeekPlan", keys: {enabled: {at: Enabled, form: bit}, week: {at: Days, form: week_objects, day: ID, days: {mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7}, slots: TimeSectionInfos, count: Num, from: Begin, to: End, kinds: {at: ArmingType, always: 0}, max: 4}}}
+  covered:      [{doc: "/Channels/{channel}/Alarm/TamperDetection/Rule", keys: {enabled: {at: Enabled, form: bit}, sensitivity: Sensitivity}}]
+
+operations:
+  restart:  {ways: [{request: reboot}], back_within_s: 180, assumed: true, way_back: none_needed}
+  password: {ways: [{request: password}], way_back: old_password, then_try: [web, rtsp, onvif]}
+  account_add:    {ways: [{request: account_add}], way_back: account_remove}
+  account_remove: {ways: [{request: account_del}], way_back: none}
+  firmware:
+    ways: [{open: upgrade_open, task: UpgradeTaskID, request: upgrade}]
+    watch: {request: upgrade_state, state: Status, percent: Percent, good: [8], has_it: [6, 7], ask_again: [9, 12], bad: [5, 10, 11],
+            says: {5: "it reports an error", 6: "it has this one already", 7: "it has a newer one", 10: "wrong version for this model", 11: "it is busy with another"}}
+    takes_min: 10
+    way_back: none
+
+streams:                           # the device is asked for the address; the printed form is the second way
+  main:  [{ask: live_url, with: {stream: 0}, at: URL}, {rtsp: "/media/video1"}]
+  light: [{ask: live_url, with: {stream: 1}, at: URL}, {rtsp: "/media/video2"}]
+  third: [{ask: live_url, with: {stream: 2}, at: URL}, {rtsp: "/media/video3"}]
+  still: [{request: still, needs: still.allowed}]
+
+use:
+  presets: [{request: presets, rows: "PresetInfos[*]", map: {number: ID, name: Name}}]
+  move:                            # goes on until told to stop: the engine sends stop on release, on lost focus and after 2 s
+    - {request: ptz, codes: {up: 1026, down: 1028, right: 1282, left: 1284, up_left: 1794, down_left: 1796, up_right: 2050, down_right: 2052, nearer: 770, wider: 772}, range: [1, 9], stops_itself: false, can: {request: can_move, at: IsSupportPTZ}}
+  stop:    [{request: ptz, with: {pan: 0, tilt: 0}, codes: {move: 2305, nearer: 769, wider: 771}}]
+  goto:    [{request: goto}]
+  focus:   [{request: ptz, with: {pan: 0, tilt: 0}, codes: {near: 514, near_stop: 513, far: 516, far_stop: 515}}]
+  iris:    [{request: ptz, with: {pan: 0, tilt: 0}, codes: {open: 260, open_stop: 259, close: 258, close_stop: 257}}]
+  patrol:  [{request: patrol_start, stop: {request: patrol_stop}}]
+  lamp:    [{request: ptz, with: {pan: 0, tilt: 0}, codes: {start: 2817, stop: 2818}}]
+  wiper:   [{request: ptz, with: {pan: 0, tilt: 0}, codes: {start: 2561, stop: 2562}}]
+  heater:  [{request: ptz, with: {pan: 0, tilt: 0}, codes: {start: 3073, stop: 3074}}]
+
+# events: the standard's pull point, inherited. The maker's own way posts to an address of ours and needs an open port on
+# this computer; it is left out, because asking gives the same events and opens nothing.
+
+limits: {streams: 6, films: 1, users: 32, assumed: true}

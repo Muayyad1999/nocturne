@@ -1,0 +1,16 @@
+source: HTTP API 3.35, 4.8.3
+mark: doc
+status: 200
+type: text/plain
+
+table.Network.DefaultInterface=eth0
+table.Network.Domain=example.net
+table.Network.Hostname=gate-3
+table.Network.eth0.DefaultGateway=192.0.2.1
+table.Network.eth0.DhcpEnable=false
+table.Network.eth0.DnsServers[0]=192.0.2.53
+table.Network.eth0.DnsServers[1]=198.51.100.53
+table.Network.eth0.IPAddress=192.0.2.31
+table.Network.eth0.MTU=1500
+table.Network.eth0.PhysicalAddress=3c:ef:8c:00:2b:04
+table.Network.eth0.SubnetMask=255.255.255.0

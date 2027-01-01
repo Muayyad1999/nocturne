@@ -1,0 +1,20 @@
+source: HTTP API 3.35, 8.9.1
+mark: doc
+status: 200
+type: text/plain
+
+table.VideoInDayNight[0][0].Delay=6
+table.VideoInDayNight[0][0].Mode=Brightness
+table.VideoInDayNight[0][0].Name=Day
+table.VideoInDayNight[0][0].Sensitivity=2
+table.VideoInDayNight[0][0].Type=Mechanism
+table.VideoInDayNight[0][1].Delay=6
+table.VideoInDayNight[0][1].Mode=Brightness
+table.VideoInDayNight[0][1].Name=Day
+table.VideoInDayNight[0][1].Sensitivity=2
+table.VideoInDayNight[0][1].Type=Mechanism
+table.VideoInDayNight[0][2].Delay=6
+table.VideoInDayNight[0][2].Mode=Brightness
+table.VideoInDayNight[0][2].Name=Day
+table.VideoInDayNight[0][2].Sensitivity=2
+table.VideoInDayNight[0][2].Type=Mechanism

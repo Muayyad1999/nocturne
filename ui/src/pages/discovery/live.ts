@@ -207,6 +207,18 @@ export function unreadLine(scan: Scan): string | null {
 }
 
 /**
+ * What is not known because no ping could be sent, or null when they could: a
+ * sweep lacks the hosts that answer nothing else, a crawl lists them all the
+ * same. A scan that failed for it says so itself.
+ */
+export function noEchoLine(scan: Scan): string | null {
+  if (!scan.no_echo || scan.state === 'failed') return null;
+  const lost =
+    scan.kind === 'crawl' ? 'is listed here without an answer' : 'is missing here';
+  return `Echo requests could not be sent, so a host that answers only to ping ${lost}: ${scan.no_echo}.`;
+}
+
+/**
  * What a crawl that ended was told of and did not look at, or null when there
  * is no such address: a crawl probes as many as a scan may cover and no more,
  * and those past that are not among its finds.
