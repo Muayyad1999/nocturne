@@ -1,0 +1,121 @@
+[
+ {
+  "name": "a step cut off is not put back at the next start",
+  "file": "crates/nocturne-cameras/src/save/whole.rs",
+  "old": "                take_back(app, &before)?;\n                app.audit(",
+  "new": "                app.audit(",
+  "test": "cargo test -p nocturne-cameras --test cut_off"
+ },
+ {
+  "name": "half a list leaves its passwords in the vault",
+  "file": "crates/nocturne-cameras/src/save/whole.rs",
+  "old": "        if entry.created_at >= before.at\n            && before.logins",
+  "new": "        if false\n            && before.logins",
+  "test": "cargo test -p nocturne-cameras --test cut_off"
+ },
+ {
+  "name": "what was here before a list is deleted with it",
+  "file": "crates/nocturne-cameras/src/save/whole.rs",
+  "old": "            device.created_at >= before.at\n                && names",
+  "new": "            names",
+  "test": "cargo test -p nocturne-cameras --test cut_off"
+ },
+ {
+  "name": "an undo that was cut off stays half done",
+  "file": "crates/nocturne-cameras/src/db/mod.rs",
+  "old": "INSERT OR REPLACE INTO camera_doing (step, before) VALUES (?1, NULL)",
+  "new": "INSERT OR IGNORE INTO camera_doing (step, before) SELECT ?1, NULL WHERE 0",
+  "test": "cargo test -p nocturne-cameras --test cut_off"
+ },
+ {
+  "name": "a step that is done stays open",
+  "file": "crates/nocturne-cameras/src/db/mod.rs",
+  "old": "        tx.prepare_cached(\"DELETE FROM camera_doing WHERE step = ?1\")?\n            .execute([&step.id])?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-cameras --test cut_off"
+ },
+ {
+  "name": "a login of an undone list stays in silence",
+  "file": "crates/nocturne-cameras/src/save/mod.rs",
+  "old": "            stay.push(entry.name);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-cameras --test import"
+ },
+ {
+  "name": "a login stays in the vault after the undo",
+  "file": "crates/nocturne-cameras/src/add/mod.rs",
+  "old": "            logins: vault.into_values().collect(),\n",
+  "new": "            logins: Vec::new(),\n",
+  "test": "cargo test -p nocturne-cameras --test import"
+ },
+ {
+  "name": "the long reading goes on after the program",
+  "file": "crates/nocturne-cameras/src/place/ask.rs",
+  "old": "            () = stopped.cancelled() => Err",
+  "new": "            () = std::future::pending::<()>() => Err",
+  "test": "cargo test -p nocturne-cameras --test cut_off"
+ },
+ {
+  "name": "a small switch is not offered",
+  "file": "crates/nocturne-cameras/src/place/rules.rs",
+  "old": "                        \"A small switch stands between: name it\",\n                        name_it(switch, &seen.port),",
+  "new": "                        \"A small switch stands between: name it\",\n                        \"/cameras\".to_string(),",
+  "test": "cargo test -p nocturne-cameras --test place"
+ },
+ {
+  "name": "plugged in directly is believed on any port",
+  "file": "crates/nocturne-cameras/src/place/rules.rs",
+  "old": "            .is_some_and(|said| said.switch == switch.id && ifname::same(&said.port, &seen.port));",
+  "new": "            .is_some();",
+  "test": "cargo test -p nocturne-cameras --test no_longer"
+ },
+ {
+  "name": "the word of an old router is believed",
+  "file": "crates/nocturne-cameras/src/place/rules.rs",
+  "old": "        let why = if seen - asked > OLD_MS {",
+  "new": "        let why = if false {",
+  "test": "cargo test -p nocturne-cameras --test no_longer"
+ },
+ {
+  "name": "a box hangs where one of its cameras is",
+  "file": "crates/nocturne-cameras/src/place/rules.rs",
+  "old": "find(|(here, _)| here * 2 > all.len())",
+  "new": "find(|(here, _)| *here > 0)",
+  "test": "cargo test -p nocturne-cameras --test no_longer"
+ },
+ {
+  "name": "a telephone is a switch",
+  "file": "crates/nocturne-cameras/src/place/ends.rs",
+  "old": "            \"t\" if !cdp => return Some(End::Telephone),\n",
+  "new": "",
+  "test": "cargo test -p nocturne-cameras --lib"
+ },
+ {
+  "name": "a camera that speaks is on the way to itself",
+  "file": "crates/nocturne-cameras/src/place/near.rs",
+  "old": "                if camera || (!kept",
+  "new": "                if (!kept",
+  "test": "cargo test -p nocturne-cameras --test no_longer"
+ },
+ {
+  "name": "a place found by a corrected address is kept",
+  "file": "crates/nocturne-cameras/src/place/ask.rs",
+  "old": "        macs.contains(&last.mac)\n",
+  "new": "        true\n",
+  "test": "cargo test -p nocturne-cameras --test no_longer"
+ },
+ {
+  "name": "two routers that disagree are not told apart",
+  "file": "crates/nocturne-topology/src/locate.rs",
+  "old": "        if other != pretty(&mac) && !other_macs",
+  "new": "        if false && !other_macs",
+  "test": "cargo test -p nocturne-topology --lib locating"
+ },
+ {
+  "name": "a list that gave nothing stays open",
+  "file": "crates/nocturne-cameras/src/add/mod.rs",
+  "old": "|outcome| outcome.step.is_none()",
+  "new": "|_| false",
+  "test": "cargo test -p nocturne-cameras --test cut_off"
+ }
+]
