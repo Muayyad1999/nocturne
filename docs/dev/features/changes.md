@@ -571,10 +571,11 @@ Per device (in `options.parallel` lanes, in target order):
 8. Disarm the guard — after a verified change, or a rollback that put the
    device back; save if `options.save` (a verified change only; a device type
    with `config.saves_itself` has nothing to save, and the step says that the
-   device keeps what it accepted by itself); store the post-change version (`after_version_id`); done. A verified change that
-   could not be saved is `applied`, and `error` says that the device loses it
-   when it restarts, why it was not saved, and how to save it by hand (or that
-   the session was lost over the save, and whether it is saved is not known).
+   device keeps what it accepted by itself); store the post-change version
+   (`after_version_id`); done. A verified change that could not be saved is
+   `applied`, and `error` says that the device loses it when it restarts, why
+   it was not saved, and how to save it by hand (or that the session was lost
+   over the save, and whether it is saved is not known).
 
    **A rollback that leaves the device different keeps the guard armed.**
    The guard exists for the device the pipeline cannot put back, and its
