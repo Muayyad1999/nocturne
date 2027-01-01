@@ -44,7 +44,7 @@ specification in `docs/dev/` and tested against something real.
 | Crate | Status | Tests | |
 |---|---|---|---|
 | `nocturne-app` | **done** | 53 | The RPC router and event bus, SQLite store, the encrypted vault, settings, credentials, the device inventory with CSV / SSH-config / Ansible import and export, jobs, the device-type registry, the connection layer (host-key trust, jump hosts, the read-only command gate, probe-based identification) and the collected-data store. |
-| `nocturne-drivers` | **done** | 103 | Collectors, platform detection, hierarchical configuration diff and remediation, the command policy, nine built-in profiles. |
+| `nocturne-drivers` | **done** | 429 | Collectors, platform detection, hierarchical configuration diff and remediation, the command policy, nine built-in profiles. Every line is looked at before it is typed: what a console would take for a key, a help request or another command is refused, not sent. Tried with changes on real RouterOS 6.49.17 and 7.16.2; the other makers' rules come from their documentation and a console that misbehaves on purpose. |
 
 ### Device types
 

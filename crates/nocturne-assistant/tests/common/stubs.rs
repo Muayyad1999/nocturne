@@ -227,6 +227,24 @@ fn changes(builder: &mut AppBuilder) {
             for target in params["targets"].as_array().cloned().unwrap_or_default() {
                 let reference = target["device_id"].as_str().unwrap_or_default();
                 let device = inventory::find(&app, reference)?;
+                // As the change engine does: a key press is not text.
+                for (index, line) in target["intent"]["lines"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .enumerate()
+                {
+                    if let Some(problem) = nocturne_drivers::typed::key_press(line) {
+                        return Err(AppError::invalid(
+                            problem.sentence(&format!("`{}`", device.name)),
+                        )
+                        .with_details(json!({
+                            "index": index,
+                            "line": nocturne_drivers::typed::visible(line),
+                        })));
+                    }
+                }
                 targets.push(json!({
                     "device_id": device.id,
                     "device_name": device.name,

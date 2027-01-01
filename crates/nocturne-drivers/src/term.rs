@@ -16,6 +16,8 @@ pub struct Screen {
     state: State,
     /// Parameter bytes of the escape sequence being read.
     params: String,
+    /// The first bytes of a letter whose others have not arrived.
+    unfinished: Vec<u8>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -38,10 +40,18 @@ impl Screen {
 
     /// Feed more output. Text is decoded as UTF-8, falling back to Latin-1
     /// style replacement for invalid bytes.
+    ///
+    /// Output arrives in pieces of any size: a letter of several bytes whose
+    /// rest is still on its way is kept until it is whole.
     pub fn feed(&mut self, data: &[u8]) {
-        for ch in String::from_utf8_lossy(data).chars() {
-            self.feed_char(ch);
-        }
+        let mut bytes = std::mem::take(&mut self.unfinished);
+        bytes.extend_from_slice(data);
+        let begun = (1..=bytes.len().min(3)).find(|count| {
+            std::str::from_utf8(&bytes[bytes.len() - count..])
+                .is_err_and(|err| err.valid_up_to() == 0 && err.error_len().is_none())
+        });
+        self.unfinished = bytes.split_off(bytes.len() - begun.unwrap_or(0));
+        self.feed_str(&String::from_utf8_lossy(&bytes));
     }
 
     pub fn feed_str(&mut self, text: &str) {
@@ -68,6 +78,8 @@ impl Screen {
 
     /// Finish: completed lines plus whatever is on the current line.
     pub fn finish(mut self) -> Vec<String> {
+        let rest = std::mem::take(&mut self.unfinished);
+        self.feed_str(&String::from_utf8_lossy(&rest));
         if !self.line.is_empty() {
             self.commit_line();
         }
@@ -195,6 +207,23 @@ pub fn clean(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_letter_that_arrives_in_two_pieces_is_that_letter() {
+        let text = "description مكتب café 🏬\r\nnext";
+        for size in 1..6 {
+            let mut screen = Screen::new();
+            for piece in text.as_bytes().chunks(size) {
+                screen.feed(piece);
+            }
+            assert_eq!(screen.finish(), ["description مكتب café 🏬", "next"]);
+        }
+        // One that never becomes whole is still shown as something unreadable.
+        let mut screen = Screen::new();
+        screen.feed(b"caf\xe9");
+        screen.feed(b" open\r\n\xd9");
+        assert_eq!(screen.finish(), ["caf\u{fffd} open", "\u{fffd}"]);
+    }
 
     #[test]
     fn plain_text_passes_through_with_crlf_normalised() {
