@@ -1,0 +1,121 @@
+[
+ {
+  "name": "a colleague's handover of the same night is the last one",
+  "file": "crates/nocturne-ops/src/before.rs",
+  "old": "other.until > this.since && other.since >= this.since - TOGETHER_MS",
+  "new": "other.until > this.since && other.since > this.until",
+  "test": "cargo test -p nocturne-ops --test handover -- two_people_who_write_about_one_night_both_have_all_of_it"
+ },
+ {
+  "name": "a change whose way back failed is called taken back",
+  "file": "crates/nocturne-ops/src/coverage.rs",
+  "old": "matches!(state, \"rolled_back\" | \"guard_fired\")",
+  "new": "state != \"applied\"",
+  "test": "cargo test -p nocturne-ops --lib -- a_change_whose_way_back_failed_is_not_called_taken_back"
+ },
+ {
+  "name": "a change that reached some devices only is called taken back",
+  "file": "crates/nocturne-ops/src/coverage.rs",
+  "old": "undone: by.state.as_deref() == Some(\"rolled_back\"),",
+  "new": "undone: by.state.is_some_and(|state| state != \"applied\"),",
+  "test": "cargo test -p nocturne-ops --test handover -- the_configuration_page_and_the_handover_tell_one_story"
+ },
+ {
+  "name": "hours outside a window are planned work",
+  "file": "crates/nocturne-ops/src/planned.rs",
+  "old": "if !early && !late {",
+  "new": "if !early || !late {",
+  "test": "cargo test -p nocturne-ops --test handover -- an_outage_partly_outside_its_window_is_told_once"
+ },
+ {
+  "name": "the shorter of two windows cuts what the longer one has whole",
+  "file": "crates/nocturne-ops/src/planned.rs",
+  "old": "for cutting in [false, true] {",
+  "new": "for cutting in [true] {",
+  "test": "cargo test -p nocturne-ops --lib -- of_two_windows_the_one_that_has_all_of_it_gets_it"
+ },
+ {
+  "name": "the word on an alert stands at two parts of one outage",
+  "file": "crates/nocturne-ops/src/handover.rs",
+  "old": "true => event.from,\n",
+  "new": "true => event.from - RAISED_AROUND_MS,\n",
+  "test": "cargo test -p nocturne-ops --test handover -- an_outage_partly_outside_its_window_is_told_once"
+ },
+ {
+  "name": "the rest of an outage is news again the next night",
+  "file": "crates/nocturne-ops/src/before.rs",
+  "old": "if part.get(\"to\").is_some_and(Value::is_i64)",
+  "new": "if part.get(\"to\").is_some_and(Value::is_string)",
+  "test": "cargo test -p nocturne-ops --test handover -- an_outage_partly_outside_its_window_is_told_once"
+ },
+ {
+  "name": "a quiet alert that got worse looks as it did last night",
+  "file": "crates/nocturne-ops/src/handover.rs",
+  "old": "alert.worse_than = before.worse_than(&alert);",
+  "new": "alert.worse_than = None;",
+  "test": "cargo test -p nocturne-ops --test handover -- alerts_made_quiet_for_weeks_are_one_line_once_and_come_back_when_they_end"
+ },
+ {
+  "name": "the trail says the writer took his own line out",
+  "file": "crates/nocturne-ops/src/shiftlog.rs",
+  "old": "\"written_by\": line.author",
+  "new": "\"by\": line.author",
+  "test": "cargo test -p nocturne-ops --test shift_log -- the_trail_says_that_a_line_was_written_and_not_what_it_said"
+ },
+ {
+  "name": "the trail says the writer deleted his own handover",
+  "file": "crates/nocturne-ops/src/handover.rs",
+  "old": "\"written_by\": saved.author",
+  "new": "\"by\": saved.author",
+  "test": "cargo test -p nocturne-ops --test handover"
+ },
+ {
+  "name": "what follows a window is not said to come from it",
+  "file": "crates/nocturne-ops/src/sheet.rs",
+  "old": "(_, false) => \", on from the planned work “\",",
+  "new": "(_, false) => \", beside the planned work “\",",
+  "test": "cargo test -p nocturne-ops --lib -- an_outage_that_reaches_out_of_its_window_is_told_once"
+ },
+ {
+  "name": "a line taken out by mistake comes back as of now",
+  "file": "ui/src/pages/ops/logLine.ts",
+  "old": "    at: line.at,\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/ops/logLine.test.ts"
+ },
+ {
+  "name": "a figure nobody could read is nought",
+  "file": "ui/src/pages/ops/SavedHandovers.tsx",
+  "old": "if (value == null) {",
+  "new": "if (value === undefined) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/ops/SavedHandovers.test.tsx"
+ },
+ {
+  "name": "the sheet does not hear of a line written elsewhere",
+  "file": "ui/src/pages/ops/data.ts",
+  "old": "  'ops.log.changed',\n  'incidents.changed',",
+  "new": "  'incidents.changed',",
+  "test": "pnpm --dir ui exec vitest run src/pages/ops/records.test.tsx"
+ },
+ {
+  "name": "every event reads the whole night again",
+  "file": "ui/src/pages/ops/data.ts",
+  "old": "      if (timer) return;\n      timer = setTimeout(",
+  "new": "      timer = setTimeout(",
+  "test": "pnpm --dir ui exec vitest run src/pages/ops/records.test.tsx"
+ },
+ {
+  "name": "two fields on one page show two names",
+  "file": "ui/src/pages/ops/author.ts",
+  "old": "  for (const watcher of watchers) watcher();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/ops/author.test.tsx"
+ },
+ {
+  "name": "an outage on paper and on the page has another beginning",
+  "file": "ui/src/pages/ops/moments.ts",
+  "old": "if (when.since) return `since ${from}`;",
+  "new": "if (when.since) return from;",
+  "test": "pnpm --dir ui exec vitest run src/pages/ops/moments.test.ts"
+ }
+]
