@@ -1,0 +1,37 @@
+[
+ {
+  "name": "two questions lie over each other",
+  "file": "ui/src/app/HostKeyDialog/HostKeyDialog.tsx",
+  "old": "  if (!row || vaultAsks) return null;",
+  "new": "  if (!row || (vaultAsks && false)) return null;",
+  "test": "pnpm --dir ui exec vitest run src/app/HostKeyDialog"
+ },
+ {
+  "name": "a press beside the question closes it",
+  "file": "ui/src/design/Dialog/Dialog.tsx",
+  "old": "    onPressOutside: closeOnPressOutside ? close : undefined,",
+  "new": "    onPressOutside: close ?? (closeOnPressOutside ? close : undefined),",
+  "test": "pnpm --dir ui exec vitest run src/design src/app/VaultGate src/app/HostKeyDialog"
+ },
+ {
+  "name": "the vault in the strip of monitoring has no button",
+  "file": "ui/src/pages/monitoring/StatusStrip.tsx",
+  "old": "problem.kind === 'vault_locked' && (",
+  "new": "problem.kind === 'locked' && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring"
+ },
+ {
+  "name": "every alert leads to whatever key is refused",
+  "file": "ui/src/pages/monitoring/RefusedKeyNote.tsx",
+  "old": "devices.some(({ id }) => id === deviceId)",
+  "new": "devices.some(({ id }) => id !== '' || id === deviceId)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/RefusedKeyNote.test.tsx"
+ },
+ {
+  "name": "a press beside the question about a key answers it",
+  "file": "ui/src/app/HostKeyDialog/HostKeyDialog.tsx",
+  "old": "      closeOnPressOutside={false}\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/HostKeyDialog"
+ }
+]
