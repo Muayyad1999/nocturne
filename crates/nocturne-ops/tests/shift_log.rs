@@ -262,11 +262,11 @@ async fn the_lines_of_a_shift_stand_first_in_its_handover() {
     assert_eq!(read, ["First (SW1) — Sara", "Second (SW1) — Sara"]);
 
     // The next shift reads its own lines, and the ones it has read already
-    // are not repeated.
+    // are not repeated, also where it reaches back into this one.
     let next = rpc(
         app,
         "handover.generate",
-        json!({"since": since, "until": until + 1}),
+        json!({"since": since + HOUR, "until": until + 1}),
     )
     .await;
     let known: Vec<bool> = next["log"]
@@ -275,7 +275,7 @@ async fn the_lines_of_a_shift_stand_first_in_its_handover() {
         .iter()
         .map(|line| line["known"] == json!(true))
         .collect();
-    assert_eq!(known, [true, true, false]);
+    assert_eq!(known, [true, false]);
 }
 
 #[tokio::test]

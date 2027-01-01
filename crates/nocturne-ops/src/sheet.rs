@@ -636,6 +636,15 @@ impl Composer {
                 text::one_line(&planned.name)
             ));
         }
+        if let Some(planned) = &event.beside {
+            say = say
+                .words(match (event.from_before, event.goes_on) {
+                    (_, true) => ", and did not answer yet when the planned work “",
+                    (_, false) => ", on from the planned work “",
+                })
+                .words(text::one_line(&planned.name))
+                .words(if event.goes_on { "” began" } else { "”" });
+        }
         if let Some(incident) = &event.incident {
             say = say
                 .words(". Incident: ")
@@ -697,6 +706,17 @@ impl Composer {
             .moment(self.moment(last))
     }
 
+    /// What several events took down, one after the other.
+    fn all_of(&self, mut say: Say, events: &[&Event]) -> Say {
+        for (index, event) in events.iter().enumerate() {
+            if index > 0 {
+                say = say.words(", ");
+            }
+            say = self.who(say, event);
+        }
+        say
+    }
+
     // -------------------------------------------------------- planned work
 
     fn planned(&mut self, planned: Read<Vec<PlannedWork>>, events: &[Event]) {
@@ -725,14 +745,7 @@ impl Composer {
     }
 
     fn work(&self, work: &PlannedWork, events: &[Event]) -> Line {
-        let mine: Vec<&Event> = events
-            .iter()
-            .filter(|event| {
-                event.planned.as_ref().is_some_and(|planned| {
-                    planned.id == work.id && planned.from == work.agreed_from
-                })
-            })
-            .collect();
+        let mine: Vec<&Event> = events.iter().filter(|event| work.has(event)).collect();
         let mut say = Say::default()
             .link(&work.name, Target::new("maintenance", &work.id))
             .words(", agreed ")
@@ -752,15 +765,9 @@ impl Composer {
         let seen = work.devices.saturating_sub(unseen);
         match (&work.down, work.deleted_at) {
             (Some(down), _) => {
-                say = say.words(". ");
-                for (index, event) in mine.iter().enumerate() {
-                    if index > 0 {
-                        say = say.words(", ");
-                    }
-                    say = self.who(say, event);
-                }
+                say = self.all_of(say.words(". "), &mine);
                 end = down.to;
-                let many = mine.iter().map(|event| event.devices.len()).sum::<usize>() != 1;
+                let many = several(&mine);
                 match down.to {
                     None => {
                         tone = Tone::Bad;
@@ -769,6 +776,20 @@ impl Composer {
                         } else {
                             " is not back"
                         });
+                    }
+                    // What was still down then is told where it ended: this
+                    // is not the time at which it answered again.
+                    Some(_) if down.goes_on => {
+                        tone = Tone::Warn;
+                        let (on, back): (Vec<&Event>, Vec<&Event>) =
+                            mine.iter().partition(|event| work.outlasted_by(event));
+                        if !back.is_empty() {
+                            say = say.words(if many { " were" } else { " was" });
+                            say = self.all_of(say.words(" down. "), &on);
+                        }
+                        say = say
+                            .words(if several(&on) { " were" } else { " was" })
+                            .words(" still down when it ended");
                     }
                     Some(to) => {
                         // Between the two times as they are told, so that
@@ -787,6 +808,19 @@ impl Composer {
                             ));
                         }
                     }
+                }
+                let already: Vec<&Event> = mine
+                    .iter()
+                    .copied()
+                    .filter(|event| work.preceded_by(event))
+                    .collect();
+                if !already.is_empty() {
+                    say = if already.len() == mine.len() {
+                        say.words(", and had been down before it began")
+                    } else {
+                        self.all_of(say.words(". "), &already)
+                            .words(" had been down before it began")
+                    };
                 }
                 if work.also_down > 0 {
                     say = say.words(match work.also_down {
@@ -1065,7 +1099,8 @@ impl Composer {
     /// made quiet together: until the same minute, of one kind, with the same
     /// words.
     fn quiet(&self, alerts: &Alerts, quiet: &[&Told<AlertRef>]) -> Vec<Line> {
-        let mut groups: BTreeMap<(i64, String, Vec<String>), Vec<&AlertRef>> = BTreeMap::new();
+        type Together = (i64, String, Vec<String>, String);
+        let mut groups: BTreeMap<Together, Vec<&AlertRef>> = BTreeMap::new();
         for told in quiet {
             let alert = &told.item;
             let until = alert.snoozed_until.unwrap_or_default();
@@ -1077,14 +1112,27 @@ impl Composer {
                 .filter(|told| told.item.alert_id == alert.id)
                 .map(|told| told.item.note.as_str())
                 .chain(alert.ack_note.as_deref());
+            // Nothing rings for it now, so here is the one place to hear it.
+            let worse = alert.worse_than.map_or_else(String::new, |was| {
+                format!(
+                    ", {} now and {} in the last handover",
+                    alert.severity.as_str(),
+                    was.as_str()
+                )
+            });
             groups
-                .entry((until.div_euclid(MINUTE), kind_of(alert), once_each(written)))
+                .entry((
+                    until.div_euclid(MINUTE),
+                    kind_of(alert),
+                    once_each(written),
+                    worse,
+                ))
                 .or_default()
                 .push(alert);
         }
         groups
             .into_iter()
-            .map(|((_, kind, said), mut alerts)| {
+            .map(|((_, kind, said, worse), mut alerts)| {
                 alerts.sort_by_key(|alert| alert.started_at);
                 let until = alerts[0].snoozed_until.unwrap_or_default();
                 let mut say = Say::default()
@@ -1097,7 +1145,8 @@ impl Composer {
                         self.on_device(say, only)
                     }
                     many => say.words(format!("{} × {kind}{}", many.len(), on_which(many))),
-                };
+                }
+                .words(worse);
                 if !said.is_empty() {
                     say = say.words(format!(": {}", in_quotes(&said)));
                 }
@@ -2015,6 +2064,15 @@ fn quoted<'a>(mut say: Say, notes: impl Iterator<Item = &'a Said>) -> Say {
     say
 }
 
+/// Whether a sentence about them is about more than one device.
+fn several(events: &[&Event]) -> bool {
+    events
+        .iter()
+        .map(|event| event.devices.len())
+        .sum::<usize>()
+        != 1
+}
+
 /// The devices of planned work of which nobody can say how they did.
 fn unseen_of(work: &PlannedWork) -> String {
     let unwatched = match work.unwatched {
@@ -2363,6 +2421,67 @@ mod tests {
             "both times read 00:06, and nothing is left to say"
         );
         assert_eq!(went(None), format!("since 00:00: {slot}. SW1 is not back"));
+    }
+
+    #[test]
+    fn an_outage_that_reaches_out_of_its_window_is_told_once() {
+        let (from, until) = (SINCE + HOUR, SINCE + 2 * HOUR);
+        let slot = json!({"id": "w1", "name": "Clean the fibre", "from": from});
+        let event = |name: &str, at: i64, to: i64, more: Value| {
+            let mut event = json!({"from": at, "to": to, "times": 1, "longest_ms": to - at,
+                                   "devices": [part(name, at, Some(to))]});
+            for (key, value) in more.as_object().unwrap() {
+                event[key] = value.clone();
+            }
+            event
+        };
+        let inside = |more: Value| {
+            let mut inside = event("SW1", from, until, more);
+            inside["planned"] = slot.clone();
+            inside
+        };
+        let sheet = |happened: Value, goes_on: bool| {
+            told(
+                &json!({
+                    "devices": quiet_devices(), "happened": happened,
+                    "planned": [{"id": "w1", "name": "Clean the fibre", "agreed_from": from,
+                        "agreed_until": until, "until": until, "devices": 3,
+                        "down": {"from": from, "to": until, "goes_on": goes_on}}],
+                }),
+                night(),
+                true,
+            )
+        };
+        let whole = sheet(
+            json!([
+                event("SW1", SINCE, from, json!({"beside": slot, "goes_on": true})),
+                inside(json!({"from_before": true, "goes_on": true})),
+                event(
+                    "SW1",
+                    until,
+                    until + HOUR,
+                    json!({"beside": slot, "from_before": true})
+                ),
+            ]),
+            true,
+        );
+        for line in [
+            "22:00–23:00: SW1 was down for 1 h, and did not answer yet when the planned work \
+             “Clean the fibre” began",
+            "00:00–01:00: SW1 was down for 1 h, on from the planned work “Clean the fibre”",
+            "23:00–00:00: Clean the fibre, agreed 23:00 to 00:00. SW1 was still down when it \
+             ended, and had been down before it began",
+        ] {
+            assert!(whole.contains(&line.to_string()), "{line}\n{whole:#?}");
+        }
+
+        // Of two things in one window only one went on after it.
+        let mut other = event("SW2", from, from + MINUTE, json!({}));
+        other["planned"] = slot.clone();
+        let two = sheet(json!([other, inside(json!({"goes_on": true}))]), true);
+        let line = "23:00–00:00: Clean the fibre, agreed 23:00 to 00:00. SW2, SW1 were down. \
+                    SW1 was still down when it ended";
+        assert!(two.contains(&line.to_string()), "{line}\n{two:#?}");
     }
 
     #[test]

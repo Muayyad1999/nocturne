@@ -143,6 +143,9 @@ impl Devices {
 pub struct AlertRef {
     pub id: String,
     pub severity: Severity,
+    /// How bad it was in the handover before this one, when it is worse now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worse_than: Option<Severity>,
     pub title: String,
     /// `firing`, `acknowledged` or `resolved`.
     pub state: String,
@@ -182,6 +185,7 @@ impl AlertRef {
         AlertRef {
             id: alert.id.clone(),
             severity: alert.severity,
+            worse_than: None,
             title: alert.title.clone(),
             state: state.to_string(),
             started_at: alert.started_at,

@@ -1918,6 +1918,85 @@ async fn planned_work_does_not_deny_an_outage_that_took_more_than_it_covers() {
 }
 
 #[tokio::test]
+async fn an_outage_partly_outside_its_window_is_told_once() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let one = lab.id("SW1");
+    let until = now_ms();
+    let since = until - 4 * HOUR;
+    backdate(app, &one, since - HOUR);
+    // Down for three hours, and the work in the middle of it took one.
+    let silent: String = (0..239)
+        .map(|minute| {
+            if (31..211).contains(&minute) {
+                '0'
+            } else {
+                '1'
+            }
+        })
+        .collect();
+    reachability(app, &one, since, &silent);
+    let (starts_at, ends_at) = (since + 90 * MINUTE, since + 150 * MINUTE);
+    fixture(app).maintenance.lock().push(json!({
+        "id": "w1", "name": "New power supply", "recurring": null, "note": "",
+        "scope": {"device_ids": [one]}, "starts_at": starts_at, "ends_at": ends_at,
+    }));
+    // Somebody took its alert, and the word stands at one of the three.
+    fixture(app)
+        .alerts
+        .lock()
+        .push(alert("down", &one, "critical", since + 31 * MINUTE));
+    take_alert(app, "down", since + 40 * MINUTE, "The supply is dead");
+
+    let period = json!({"since": since, "until": until, "author": "Sara"});
+    let saved = rpc(app, "handover.save", period).await;
+    let handover = &saved["data"];
+    let at = |minute: i64| utc().time(since + minute * MINUTE);
+    let happened = told(handover, "happened");
+    let planned = told(handover, "planned");
+    assert_eq!((happened.len(), planned.len()), (2, 1), "{happened:#?}");
+    assert!(
+        happened[0]
+            .contains("and did not answer yet when the planned work “New power supply” began")
+            && happened[0].contains("The supply is dead"),
+        "{happened:#?}"
+    );
+    assert!(
+        happened[1].contains(", on from the planned work “New power supply”")
+            && !happened[1].contains("The supply is dead"),
+        "{happened:#?}"
+    );
+    assert_eq!(
+        planned,
+        [format!(
+            "New power supply, agreed {} to {}. SW1 at Lab was still down when it ended, and had been \
+             down before it began",
+            at(90),
+            at(150)
+        )]
+    );
+    // Every minute of it once.
+    let minutes: i64 = handover["happened"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["longest_ms"].as_i64().unwrap())
+        .sum();
+    assert!((179..=181).contains(&(minutes / MINUTE)), "{minutes}");
+    assert_eq!(handover["planned"][0].get("also_down"), None);
+
+    // And whoever comes after has read all three.
+    let next = rpc(
+        app,
+        "handover.generate",
+        json!({"since": since + 20 * MINUTE, "until": until + MINUTE}),
+    )
+    .await;
+    assert_eq!(told(&next, "happened").len(), 0, "{next:#}");
+    assert_eq!(told(&next, "planned").len(), 0, "{next:#}");
+}
+
+#[tokio::test]
 async fn planned_work_is_not_called_quiet_when_nobody_could_have_seen_it() {
     let lab = lab(&["SW1", "SW2"], With::all()).await;
     let app = &lab.app;
@@ -2225,6 +2304,25 @@ async fn alerts_made_quiet_for_weeks_are_one_line_once_and_come_back_when_they_e
         "{:#?}",
         told(&handover, "known")
     );
+
+    // One that gets worse while it is quiet rings nowhere, so it is told.
+    fixture(app).alerts.lock()[1]["severity"] = json!("critical");
+    let handover = rpc(app, "handover.generate", next.clone()).await;
+    let taken = told(&handover, "taken");
+    assert_eq!(taken.len(), 1, "{taken:#?}");
+    assert!(
+        taken[0].starts_with("Quiet until ")
+            && taken[0].ends_with(" on SW2, critical now and low in the last handover"),
+        "{taken:#?}"
+    );
+    assert!(
+        told(&handover, "known")
+            .iter()
+            .any(|line| line.contains("2 alerts that are quiet")),
+        "{:#?}",
+        told(&handover, "known")
+    );
+    fixture(app).alerts.lock()[1]["severity"] = json!("low");
 
     // And the night before they come back, it stands there again.
     let soon = now + 3 * HOUR;

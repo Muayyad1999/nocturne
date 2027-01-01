@@ -128,7 +128,7 @@ of a line of the shift log is.
 struct Handover {
   period: {since, until},
   alerts: { fired, resolved,
-            still_open: [AlertRef + {ack_note?, snoozed_until?, known?}],   // open as the handover is made, and raised before the period ended
+            still_open: [AlertRef + {ack_note?, snoozed_until?, worse_than?, known?}],   // worse_than: its severity in the last handover; open as the handover is made, and raised before the period ended
             taken: [{alert_id, title, device?, at, note, open, known?}],    // every acknowledgement of the period, one that was overwritten since included
             truncated }?,
   incidents: { opened: [..], resolved: [..], open: [..] },                  // IncidentHead + {cause?, known?}
@@ -154,10 +154,12 @@ struct HandoverHead  { id, period, author, waiting, taken_over?, changed_by?, ha
 
 struct Event { from, to?, ongoing?, times, longest_ms, devices: [DeviceRef + {at, to?, down_ms, ongoing?}],
                head?: DeviceRef, behind?: DeviceRef, site?, lab, incident?: {id, name},
-               planned?: {id, name, from}, partly_planned?, notes: [{at, text, alert_id}], known? }
+               planned?: {id, name, from}, partly_planned?,
+               beside?: {id, name, from}, from_before?, goes_on?,   // planned work that has the other part of this outage, and at which end
+               notes: [{at, text, alert_id}], known? }
                // longest_ms: how long something of it was down, without the minutes in between; of several times, the longest
 struct PlannedWork { id, name, note, agreed_from, agreed_until, until, extended_at?, deleted_at?,
-                     devices, unwatched?, not_measured?, down?: {from, to?}, also_down?, known? }   // unwatched and not_measured are devices of which nobody knows
+                     devices, unwatched?, not_measured?, down?: {from, to?, goes_on?}, also_down?, known? }   // unwatched and not_measured are devices of which nobody knows
 
 struct Sheet { sections: [{ id, heading, lines: [Line], missing?: {reason, message} }] }
 struct Line  { when?: {from: Moment, to?: Moment, since?}, parts: [Part], tone?: bad|warn|good, lab?, more?: [Line] }
@@ -201,7 +203,12 @@ machine or a dispute.
   nobody moved it before it began). The real end is when the last device it
   covered answered again; overrun is counted between the minutes as they are
   written. What went down inside a window that covers it is told there and
-  not among the events. An outage that took more devices along than the
+  not among the events, also when it began up to a quarter of an hour early
+  or ended up to a quarter of an hour late. An outage that reaches further out
+  is cut where the window begins and ends: the part inside is told with the
+  work ("was still down when it ended"), what lies outside as an outage that
+  names the work, and no minute of it twice. An outage that took more devices
+  along than the
   window covers stays an event, and the work says how many of its own were
   down while it ran (`also_down`), never that none was. How many of its
   devices nobody watches is said. A window that was deleted since, in the
@@ -211,13 +218,18 @@ machine or a dispute.
 * **Alerts**: those nobody has, one line per kind; those somebody took, one
   line per note, with the note; those that are quiet beyond the end of the
   shift, with the time they come back, one line for those of one kind that
-  were made quiet until the same minute with the same words.
+  were made quiet until the same minute with the same words. One that got
+  worse while it was quiet rang nowhere, so it is told again and says how bad
+  it was in the last handover.
 * **What the last handover already told**, unchanged since, is folded into
   one line that names it and leads to it. An open incident, an outage that
   goes on, a change that waits for approval and an alert whose quiet ends
   within a day are always told in full. When
   the last handover is deleted, nothing is folded: the line would lead
-  nowhere. What it told is recognised by its content, give or take a minute
+  nowhere. The last handover is the latest that began before this one did: one
+  of the same shift (begun within a quarter of an hour of it, or later) is a
+  colleague's beside it, and both tell the whole night, because only the newest
+  calls for whoever comes in. What it told is recognised by its content, give or take a minute
   for the moments of an outage, never by when it was saved.
 * **The first capture of a configuration is no change**: "18 devices were
   backed up for the first time" is one line. Such a version has `unplanned:
@@ -226,7 +238,9 @@ machine or a dispute.
   of the versions a change wrote down before and after it (`changes.get`,
   `targets[].result`), for that device: a version later than `before` and not
   later than `after` was made by that change, and `made_by` names it. When
-  the change was undone since, `made_by.undone` says so. A version no change
+  the device has back what it had before (`rolled_back`, or its dead-man switch
+  fires), `made_by.undone` says so; a change that failed, or whose way back
+  failed, may still be in force and is not called taken back. A version no change
   wrote is `unplanned`: it was changed by hand after the capture before it.
   "By hand" and not "outside Nocturne": the terminal in here is a hand too.
   Every page of `changes.list` is read, up to 5,000 changes: one applied last

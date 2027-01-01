@@ -333,7 +333,8 @@ async fn gather(app: &App, period: Period, before: &Before) -> AppResult<Value> 
                         .iter()
                         .filter(|alert| alert.is_open() && alert.started_at < period.until)
                         .map(|alert| {
-                            let alert = AlertRef::new(alert, &devices);
+                            let mut alert = AlertRef::new(alert, &devices);
+                            alert.worse_than = before.worse_than(&alert);
                             let known = before.knows_alert(&alert);
                             Told::new(alert, known)
                         })
@@ -627,16 +628,23 @@ async fn events_of(app: &App, devices: &Devices, went_down: &[WentDown]) -> Vec<
 /// What people wrote when they took an alert of an event stands with it.
 fn attach_notes(events: &mut [Event], alerts: &[Alert], taken: &[Taken]) {
     for event in events {
-        let until = event
-            .to
-            .unwrap_or(i64::MAX)
-            .saturating_add(RAISED_AROUND_MS);
+        // Where planned work has the other part of an outage, an alert
+        // belongs to the one part it was raised in.
+        let from = match event.from_before {
+            true => event.from,
+            false => event.from - RAISED_AROUND_MS,
+        };
+        let until = match (event.to, event.goes_on) {
+            (None, _) => i64::MAX,
+            (Some(to), true) => to - 1,
+            (Some(to), false) => to.saturating_add(RAISED_AROUND_MS),
+        };
         for take in taken.iter().filter(|take| !take.note.is_empty()) {
             let of_this_event = alerts
                 .iter()
                 .find(|alert| alert.id == take.alert_id)
                 .is_some_and(|alert| {
-                    (event.from - RAISED_AROUND_MS..=until).contains(&alert.started_at)
+                    (from..=until).contains(&alert.started_at)
                         && event
                             .devices
                             .iter()

@@ -24,6 +24,7 @@ use crate::model::{HandoverHead, SavedHandover};
 use crate::planned::{Down, PlannedWork};
 use crate::records::{self, Kind, Query};
 use crate::refs::{AlertRef, ChangeRef, Period};
+use crate::sources::Severity;
 
 /// Two readings of one outage may put its beginning and its end this far
 /// apart: the store answers in slices whose width depends on the period that
@@ -139,6 +140,18 @@ impl Before {
                 outages.entry(text(row, "id")).or_default().push(at);
             }
         }
+        // What planned work has the first part of begins on the sheet where
+        // its window ends, and nowhere among the outages as they were read.
+        for event in rows("/happened") {
+            let parts = event.get("devices").and_then(Value::as_array);
+            for part in parts.into_iter().flatten() {
+                if part.get("to").is_some_and(Value::is_i64)
+                    && let Some(at) = number(part, "at")
+                {
+                    outages.entry(text(part, "id")).or_default().push(at);
+                }
+            }
+        }
         Before {
             last: Some(Last {
                 id: saved.id.clone(),
@@ -200,6 +213,14 @@ impl Before {
             })
     }
 
+    /// How bad it was called there, when it is worse now.
+    pub fn worse_than(&self, alert: &AlertRef) -> Option<Severity> {
+        let told = self.alerts.get(&alert.id)?.get("severity")?;
+        serde_json::from_value::<Severity>(told.clone())
+            .ok()
+            .filter(|told| *told < alert.severity)
+    }
+
     pub fn knows_take(&self, alert_id: &str, at: i64) -> bool {
         self.takes.contains(&(alert_id.to_string(), at))
     }
@@ -250,6 +271,7 @@ impl Before {
         let same_down = match (&down, &work.down) {
             (Some(told), Some(now)) => {
                 same(told.from, now.from)
+                    && told.goes_on == now.goes_on
                     && match (told.to, now.to) {
                         (Some(told), Some(now)) => same(told, now),
                         (told, now) => told == now,
@@ -294,7 +316,6 @@ mod tests {
     use super::*;
     use crate::happened::Part;
     use crate::refs::DeviceRef;
-    use crate::sources::Severity;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -302,6 +323,7 @@ mod tests {
         AlertRef {
             id: "a1".into(),
             severity: Severity::High,
+            worse_than: None,
             title: "SW1 is down".into(),
             state: state.into(),
             started_at: 1_000,

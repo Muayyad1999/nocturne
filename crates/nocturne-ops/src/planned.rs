@@ -27,8 +27,10 @@ const WEEK_MS: i64 = 7 * 86_400_000;
 /// this close after the window's own beginning still says what was agreed.
 const JUST_AFTER_MS: i64 = 60_000;
 
-/// Work that begins a little before its slot is still that work.
-const EARLY_MS: i64 = 900_000;
+/// Work that begins a little before its slot, or ends a little after it, is
+/// still that work. What lies further out is an outage of its own: nobody had
+/// agreed to it.
+const AROUND_MS: i64 = 900_000;
 
 /// The span in which what the work covered was down.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -38,6 +40,10 @@ pub struct Down {
     /// Absent while something it covered is still down.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<i64>,
+    /// Something of it did not answer again at `to`, where the window ended,
+    /// and is told as an outage from there on.
+    #[serde(skip_serializing_if = "is_false")]
+    pub goes_on: bool,
 }
 
 /// One slot of planned work inside a period.
@@ -70,9 +76,8 @@ pub struct PlannedWork {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub down: Option<Down>,
     /// How many more of them were down while it ran, in something that is
-    /// told by itself: it took devices along that this does not cover, it is
-    /// another window's, or it began long before. Nobody may read here that
-    /// they stayed up.
+    /// told by itself: it took devices along that this does not cover, or it
+    /// is another window's. Nobody may read here that they stayed up.
     #[serde(skip_serializing_if = "is_zero")]
     pub also_down: usize,
     /// The handover before this one told it already.
@@ -108,11 +113,11 @@ pub async fn in_period(
     devices: &Devices,
     unseen: &Unseen,
     period: Period,
-    events: &mut [Event],
+    events: &mut Vec<Event>,
 ) -> Result<Vec<PlannedWork>, Gap> {
     let windows = sources::windows(app).await?;
     let trail = saves(app.store()).map_err(|err| Gap::failed(err.message))?;
-    let mut work: Vec<PlannedWork> = Vec::new();
+    let mut found: Vec<(PlannedWork, Vec<&str>)> = Vec::new();
     for window in &windows {
         let covered: Vec<&str> = devices
             .rows()
@@ -132,11 +137,18 @@ pub async fn in_period(
                 |ids: &HashSet<String>| covered.iter().filter(|id| ids.contains(**id)).count();
             slot.unwatched = among(&unseen.unwatched);
             slot.not_measured = among(&unseen.not_measured);
-            slot.down = claim(&slot, &covered, events);
-            slot.also_down = also_down(&slot, &covered, events);
-            work.push(slot);
+            found.push((slot, covered.clone()));
         }
     }
+    claim(&found, events, period.until);
+    let mut work: Vec<PlannedWork> = found
+        .into_iter()
+        .map(|(slot, covered)| PlannedWork {
+            down: down_in(&slot, events),
+            also_down: also_down(&slot, &covered, events),
+            ..slot
+        })
+        .collect();
     let removed =
         removed(app.store(), &windows, &trail, period).map_err(|err| Gap::failed(err.message))?;
     work.extend(removed);
@@ -235,57 +247,128 @@ fn slot(window: &Window, from: i64, until: i64, history: &[Saved]) -> PlannedWor
     }
 }
 
-/// Give every event that lies in the slot its name, and say from when to when
-/// what the slot covers was down.
-fn claim(slot: &PlannedWork, covered: &[&str], events: &mut [Event]) -> Option<Down> {
-    let mut down: Option<Down> = None;
-    for event in events.iter_mut() {
-        if event.planned.is_some() || event.from >= slot.until {
-            continue;
+/// Give every event the slot it lies in. One that reaches out of it is cut:
+/// its part inside is the work's, and what lies outside stays an outage.
+/// `now` is the last moment that is known of what is still down.
+fn claim(slots: &[(PlannedWork, Vec<&str>)], events: &mut Vec<Event>, now: i64) {
+    // Of two windows over the same hours the one that has all of it, before
+    // the other cuts it.
+    for cutting in [false, true] {
+        for (slot, covered) in slots {
+            let mut outside: Vec<Event> = Vec::new();
+            for event in events.iter_mut() {
+                outside.extend(claim_one(slot, covered, event, now, cutting));
+            }
+            events.extend(outside);
         }
-        let inside = event
-            .devices
-            .iter()
-            .filter(|part| covered.contains(&part.device.id.as_str()))
-            .count();
-        if inside == 0 {
-            continue;
-        }
-        let reference = PlannedRef {
+    }
+    events.sort_by_key(|event| event.from);
+}
+
+/// The same for one of each. What is left over outside the slot is returned.
+fn claim_one(
+    slot: &PlannedWork,
+    covered: &[&str],
+    event: &mut Event,
+    now: i64,
+    cutting: bool,
+) -> Vec<Event> {
+    let end = event.to.unwrap_or(now);
+    if event.planned.is_some() || event.from >= slot.until || end <= slot.agreed_from {
+        return Vec::new();
+    }
+    let inside = event
+        .devices
+        .iter()
+        .filter(|part| covered.contains(&part.device.id.as_str()))
+        .count();
+    let reference = || {
+        Some(PlannedRef {
             id: slot.id.clone(),
             name: slot.name.clone(),
             from: slot.agreed_from,
-        };
-        let ran_into_it = event.to.is_none_or(|to| to > slot.agreed_from);
-        if inside == event.devices.len() && ran_into_it && event.from >= slot.agreed_from - EARLY_MS
-        {
-            event.planned = Some(reference);
-            down = Some(match down {
-                None => Down {
-                    from: event.from,
-                    to: event.to,
-                },
-                Some(so_far) => Down {
-                    from: so_far.from.min(event.from),
-                    to: so_far.to.zip(event.to).map(|(a, b)| a.max(b)),
-                },
-            });
-        } else if event.from >= slot.agreed_from {
-            event.partly_planned = Some(reference);
+        })
+    };
+    if inside < event.devices.len() {
+        if inside > 0 && event.from >= slot.agreed_from {
+            event.partly_planned = reference();
         }
+        return Vec::new();
     }
-    down
+    let early = event.from < slot.agreed_from - AROUND_MS;
+    let late = end > slot.until + AROUND_MS;
+    if !early && !late {
+        event.planned = reference();
+        return Vec::new();
+    }
+    if !cutting {
+        return Vec::new();
+    }
+    let from = if early { slot.agreed_from } else { event.from };
+    let to = if late { slot.until } else { i64::MAX };
+    let Some(mine) = event.between(from, to, now) else {
+        return Vec::new();
+    };
+    let rest = [
+        early.then(|| event.between(i64::MIN, from, now)).flatten(),
+        late.then(|| event.between(to, i64::MAX, now)).flatten(),
+    ];
+    *event = Event {
+        planned: reference(),
+        beside: None,
+        ..mine
+    };
+    rest.into_iter()
+        .flatten()
+        .map(|part| Event {
+            beside: reference(),
+            ..part
+        })
+        .collect()
+}
+
+impl PlannedWork {
+    /// Whether an event is this slot's.
+    pub fn has(&self, event: &Event) -> bool {
+        event
+            .planned
+            .as_ref()
+            .is_some_and(|planned| planned.id == self.id && planned.from == self.agreed_from)
+    }
+
+    /// Whether one of its events did not end with the window.
+    pub fn outlasted_by(&self, event: &Event) -> bool {
+        event.goes_on && event.to == Some(self.until)
+    }
+
+    /// Whether what one of its events took down was down before it began.
+    pub fn preceded_by(&self, event: &Event) -> bool {
+        event.from_before && event.from == self.agreed_from
+    }
+}
+
+/// From when to when what belongs to the slot was down.
+fn down_in(slot: &PlannedWork, events: &[Event]) -> Option<Down> {
+    events
+        .iter()
+        .filter(|event| slot.has(event))
+        .map(|event| Down {
+            from: event.from,
+            to: event.to,
+            goes_on: slot.outlasted_by(event),
+        })
+        .reduce(|so_far, next| Down {
+            from: so_far.from.min(next.from),
+            to: so_far.to.zip(next.to).map(|(a, b)| a.max(b)),
+            goes_on: so_far.goes_on || next.goes_on,
+        })
 }
 
 /// How many devices of a slot were down while it ran, apart from those whose
 /// event [`claim`] gave to it.
 fn also_down(slot: &PlannedWork, covered: &[&str], events: &[Event]) -> usize {
-    let (own, others): (Vec<&Event>, Vec<&Event>) = events.iter().partition(|event| {
-        event
-            .planned
-            .as_ref()
-            .is_some_and(|planned| planned.id == slot.id && planned.from == slot.agreed_from)
-    });
+    let (own, others): (Vec<&Event>, Vec<&Event>) =
+        events.iter().partition(|event| slot.has(event));
     let told: HashSet<&str> = own
         .iter()
         .flat_map(|event| &event.devices)
@@ -511,6 +594,16 @@ mod tests {
         assert_eq!(nearest_slot(&once, 50 * WEEK_MS), (1_000, 2_000));
     }
 
+    /// Every one of these slots against these events, a day later.
+    fn claimed(slot: &PlannedWork, covered: &[&str], events: &mut Vec<Event>) -> Option<Down> {
+        claim(
+            &[(slot.clone(), covered.to_vec())],
+            events,
+            24 * 60 * MINUTE,
+        );
+        down_in(slot, events)
+    }
+
     #[test]
     fn the_work_ends_when_the_last_device_it_covered_answers_again() {
         let mut found = events(
@@ -519,12 +612,13 @@ mod tests {
             SAME_MINUTES_MS,
         );
         let slot = slot(&window(json!({})), 30 * MINUTE, 36 * MINUTE, &[]);
-        let down = claim(&slot, &["agg", "sw1", "sw2"], &mut found);
+        let down = claimed(&slot, &["agg", "sw1", "sw2"], &mut found);
         assert_eq!(
             down,
             Some(Down {
                 from: 31 * MINUTE,
-                to: Some(38 * MINUTE)
+                to: Some(38 * MINUTE),
+                goes_on: false,
             })
         );
         assert_eq!(
@@ -541,7 +635,7 @@ mod tests {
             SAME_MINUTES_MS,
         );
         let slot = slot(&window(json!({})), 30 * MINUTE, 36 * MINUTE, &[]);
-        assert_eq!(claim(&slot, &["agg"], &mut found), None);
+        assert_eq!(claimed(&slot, &["agg"], &mut found), None);
         assert_eq!(found[0].planned, None);
         assert_eq!(
             found[0]
@@ -555,27 +649,99 @@ mod tests {
         assert_eq!(also_down(&slot, &["sw2"], &found), 0);
     }
 
+    /// From, until, whose, and at which ends it is cut, in minutes.
+    fn pieces(events: &[Event]) -> Vec<(i64, Option<i64>, &str, bool, bool)> {
+        events
+            .iter()
+            .map(|event| {
+                (
+                    event.from / MINUTE,
+                    event.to.map(|to| to / MINUTE),
+                    match (&event.planned, &event.beside) {
+                        (Some(_), None) => "the work",
+                        (None, Some(_)) => "an outage beside it",
+                        (None, None) => "an outage",
+                        (Some(_), Some(_)) => "told twice",
+                    },
+                    event.from_before,
+                    event.goes_on,
+                )
+            })
+            .collect()
+    }
+
     #[test]
-    fn what_was_down_long_before_the_window_is_not_its_work() {
-        let mut found = events(&[down("AGG", 1, 60)], &Map::default(), SAME_MINUTES_MS);
+    fn an_outage_partly_outside_its_window_is_cut_where_the_window_begins_and_ends() {
         let slot = slot(&window(json!({})), 30 * MINUTE, 36 * MINUTE, &[]);
-        assert_eq!(claim(&slot, &["agg"], &mut found), None);
+        let beside = "an outage beside it";
+        let one = |at: i64, minutes: i64| {
+            let mut found = events(
+                &[down("AGG", at, minutes)],
+                &Map::default(),
+                SAME_MINUTES_MS,
+            );
+            let work = claimed(&slot, &["agg"], &mut found);
+            // Whoever reads the work is not told of it a second time.
+            assert_eq!(also_down(&slot, &["agg"], &found), 0);
+            (work, found)
+        };
+        let (work, found) = one(1, 60);
         assert_eq!(
-            (
-                found[0].planned.is_none(),
-                found[0].partly_planned.is_none()
-            ),
-            (true, true)
+            pieces(&found),
+            [
+                (1, Some(30), beside, false, true),
+                (30, Some(36), "the work", true, true),
+                (36, Some(61), beside, true, false),
+            ]
         );
-        // But it was down while the work ran.
-        assert_eq!(also_down(&slot, &["agg"], &found), 1);
-        // Begun ten minutes early is still the same work.
-        let mut early = events(&[down("AGG", 20, 12)], &Map::default(), SAME_MINUTES_MS);
-        assert!(claim(&slot, &["agg"], &mut early).is_some());
-        assert_eq!(also_down(&slot, &["agg"], &early), 0, "it is told here");
-        // Over before the slot began: not it.
-        let mut before = events(&[down("AGG", 20, 5)], &Map::default(), SAME_MINUTES_MS);
-        assert_eq!(claim(&slot, &["agg"], &mut before), None);
-        assert_eq!(also_down(&slot, &["agg"], &before), 0);
+        // Every minute of it is told, and none of them twice.
+        assert_eq!(
+            found.iter().map(|event| event.longest_ms).sum::<i64>(),
+            60 * MINUTE
+        );
+        assert_eq!(
+            work,
+            Some(Down {
+                from: 30 * MINUTE,
+                to: Some(36 * MINUTE),
+                goes_on: true,
+            })
+        );
+        // A few minutes before and after belong to the work itself.
+        assert_eq!(
+            pieces(&one(20, 30).1),
+            [(20, Some(50), "the work", false, false)]
+        );
+        // Over before the slot began, or begun after it: not its work.
+        assert_eq!(pieces(&one(20, 5).1)[0].2, "an outage");
+        assert_eq!(pieces(&one(36, 5).1)[0].2, "an outage");
+
+        // Still down a day later: the work is over, and the outage is not.
+        let mut still = [down("AGG", 31, 24 * 60 - 31)];
+        still[0].ongoing = true;
+        let mut found = events(&still, &Map::default(), SAME_MINUTES_MS);
+        claimed(&slot, &["agg"], &mut found);
+        assert_eq!(
+            pieces(&found),
+            [
+                (31, Some(36), "the work", false, true),
+                (36, None, beside, true, false),
+            ]
+        );
+        assert!(found[1].ongoing && found[1].devices[0].ongoing);
+    }
+
+    #[test]
+    fn of_two_windows_the_one_that_has_all_of_it_gets_it() {
+        let slots = [(30, 36), (30, 90)].map(|(from, until)| {
+            let slot = slot(&window(json!({})), from * MINUTE, until * MINUTE, &[]);
+            (slot, vec!["agg"])
+        });
+        let mut found = events(&[down("AGG", 31, 55)], &Map::default(), SAME_MINUTES_MS);
+        let mut slots = slots.to_vec();
+        slots[1].0.id = "long".into();
+        claim(&slots, &mut found, 24 * 60 * MINUTE);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].planned.as_ref().unwrap().id, "long");
     }
 }

@@ -168,6 +168,17 @@ written over. `tests/night.rs` is that night with the sheet it makes now.
   window's own line then counts its devices in that event (`also_down`): "none
   of the devices it covers went down" beside the outage of eight of them stood
   on the sheet until somebody looked at a picture of it.
+- **An outage that reaches out of its window is cut there.** Told whole among
+  the outages and counted again under the work it stood on the sheet twice;
+  told whole under the work, hours that nobody had agreed to read as planned.
+  A quarter of an hour at either end is the work itself: people pull the cable
+  a little early and plug it in a little late. Of two windows over the same
+  hours the one that has all of it gets it, before the other cuts it.
+- **A colleague's handover of the same night is not "the last one".** Two
+  people who write about one night once folded it in the second of the two, and
+  the second is the one the Overview calls for: a sheet that said "known from
+  the last handover" and nothing else. What tells them apart is when the period
+  begins, because shifts overlap at their ends.
 - **Taking over is not an edit.** It has its own field, is written once, and
   does not move `updated_at`: a colleague who is adding a word meanwhile gets
   no conflict for it.

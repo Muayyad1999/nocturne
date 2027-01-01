@@ -119,6 +119,16 @@ pub struct Event {
     /// all of them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partly_planned: Option<PlannedRef>,
+    /// Planned work that has the other part of the same outage, which reached
+    /// out of its window: `from_before` and `goes_on` say at which end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beside: Option<PlannedRef>,
+    /// They were down before `from` already, and that is told apart.
+    #[serde(skip_serializing_if = "is_false")]
+    pub from_before: bool,
+    /// They did not answer again at `to`, and what followed is told apart.
+    #[serde(skip_serializing_if = "is_false")]
+    pub goes_on: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<Said>,
     /// The handover before this one told it already.
@@ -413,11 +423,63 @@ fn close(open: Open, map: &Map) -> Event {
     }
 }
 
+impl Event {
+    /// What of it lies between two moments, or `None` when nothing does.
+    /// `now` is the last moment that is known of what is still down.
+    pub fn between(&self, from: i64, to: i64, now: i64) -> Option<Event> {
+        let devices: Vec<Part> = self
+            .devices
+            .iter()
+            .filter_map(|part| {
+                let end = part.to.unwrap_or(now);
+                let (at, until) = (part.at.max(from), end.min(to));
+                let ongoing = part.ongoing && end <= to;
+                (at < until).then(|| Part {
+                    device: part.device.clone(),
+                    at,
+                    to: (!ongoing).then_some(until),
+                    down_ms: part.down_ms.min(until - at),
+                    ongoing,
+                })
+            })
+            .collect();
+        let at = devices.iter().map(|part| part.at).min()?;
+        let until = devices
+            .iter()
+            .map(|part| part.to.unwrap_or(now))
+            .max()
+            .unwrap_or(at);
+        let ongoing = devices.iter().any(|part| part.ongoing);
+        Some(Event {
+            from: at,
+            to: (!ongoing).then_some(until),
+            ongoing,
+            longest_ms: self.longest_ms.min(until - at),
+            head: self
+                .head
+                .clone()
+                .filter(|head| devices.iter().any(|part| part.device.id == head.id)),
+            from_before: self.from_before || self.from < from,
+            goes_on: self.goes_on || self.to.unwrap_or(now) > to,
+            devices,
+            ..self.clone()
+        })
+    }
+}
+
 /// The same devices going down again and again, on one line. Events that
 /// belong to different incidents, to planned work, or that the last handover
-/// told already, are not the same story and stay apart.
+/// told already, are not the same story and stay apart. Neither is the rest
+/// of one that planned work has the other part of.
 pub fn fold_repeats(events: Vec<Event>) -> Vec<Event> {
-    let story = |event: &Event| -> (Vec<String>, Option<String>, Option<(String, i64)>, bool) {
+    type Story = (
+        Vec<String>,
+        Option<String>,
+        Option<(String, i64)>,
+        bool,
+        Option<i64>,
+    );
+    let story = |event: &Event| -> Story {
         (
             event
                 .devices
@@ -430,6 +492,7 @@ pub fn fold_repeats(events: Vec<Event>) -> Vec<Event> {
                 .as_ref()
                 .map(|planned| (planned.id.clone(), planned.from)),
             event.known,
+            event.beside.is_some().then_some(event.from),
         )
     };
     let mut counts: HashMap<_, usize> = HashMap::new();

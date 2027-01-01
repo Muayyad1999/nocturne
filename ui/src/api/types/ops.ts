@@ -95,6 +95,8 @@ export interface Period {
 export interface AlertRef {
   id: string;
   severity: 'info' | 'low' | 'medium' | 'high' | 'critical';
+  /** How bad it was in the handover before this one, when it is worse now. */
+  worse_than?: 'info' | 'low' | 'medium' | 'high' | 'critical';
   title: string;
   /** `firing`, `acknowledged` or `resolved`. */
   state: string;
@@ -697,6 +699,12 @@ export interface HandoverEvent extends Known {
   incident?: { id: string; name: string };
   planned?: { id: string; name: string; from: number };
   partly_planned?: { id: string; name: string; from: number };
+  /** Planned work that has the other part of this outage, which reached out of its window. */
+  beside?: { id: string; name: string; from: number };
+  /** They were down before `from` already; that part is told apart. */
+  from_before?: boolean;
+  /** They did not answer again at `to`; what followed is told apart. */
+  goes_on?: boolean;
   /** What people wrote as they took its alerts. */
   notes?: { at: number; text: string; alert_id: string }[];
 }
@@ -721,7 +729,12 @@ export interface PlannedWork extends Known {
   /** How many of them are past what one handover measures: unknown as well. */
   not_measured?: number;
   /** From when to when something it covers was down. */
-  down?: { from: number; to?: number };
+  down?: {
+    from: number;
+    to?: number;
+    /** It did not end at `to`, with the window: the rest is an outage beside it. */
+    goes_on?: boolean;
+  };
   /** How many more of them were down while it ran, in something told by itself. */
   also_down?: number;
 }
