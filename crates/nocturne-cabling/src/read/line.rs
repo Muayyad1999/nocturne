@@ -5,7 +5,7 @@ use crate::ident::fold;
 use crate::model::{FrameForm, GearKind};
 
 use super::cell::{cable_type, colour, length_mm, number, one_line, sockets, unit};
-use super::lexicon::{place_name, thing_kind};
+use super::lexicon::{kind_by_name, levels, place_name, thing_kind};
 
 /// `SW-B2 1-24 to Panel A 1-24 blue 1m`, and longer ways: `SW-B2 7 → Panel A 7
 /// → jack 204-2 → Camera 14`.
@@ -333,12 +333,24 @@ pub(super) fn part(text: &str, is_a_place: impl Fn(&str) -> bool) -> Option<Part
         .map(Part::Kind)
 }
 
+/// `SW-1`, `Camera 12`, or what something is called: no beginning of the name
+/// of a place, as `UPS room 2` is.
+fn is_a_name(text: &str, is_there: impl Fn(&str) -> bool) -> bool {
+    if is_there(text) {
+        return true;
+    }
+    text.contains(|ch: char| ch.is_ascii_digit() || matches!(ch, '-' | '_'))
+        && kind_by_name(text).is_some()
+        && place_name(text).is_none()
+}
+
 /// A whole sentence about one thing, `ATTIC-B 8 ports in Building C hangs on
 /// SW-CORE Gi1/0/5`: its name, and what else it says. Nothing where there is
-/// only a name.
+/// only a name. `is_there`: whether something is called so.
 pub(super) fn sentence(
     text: &str,
     is_a_place: impl Fn(&str) -> bool + Copy,
+    is_there: impl Fn(&str) -> bool + Copy,
 ) -> Option<(String, Vec<Part>)> {
     let text = one_line(text);
     let starts: Vec<usize> = text
@@ -362,6 +374,18 @@ pub(super) fn sentence(
             parts.push(part);
             end = *at;
         }
+    }
+    // `SW-1 Building B`: one blank is all that is left between two columns
+    // once a table went through a chat.
+    let is_placed = parts.iter().any(|part| matches!(part, Part::In(_)));
+    let blank = starts.iter().copied().filter(|at| *at < end).find(|at| {
+        let (name, place) = (text[..*at].trim(), text[*at..end].trim_matches([' ', ',']));
+        !is_placed && is_a_name(name, is_there) && (is_a_place(place) || levels(place).is_some())
+    });
+    if let Some(at) = blank {
+        let place = text[at..end].trim_matches([' ', ',']).to_owned();
+        parts.push(Part::In(place));
+        end = at;
     }
     let name = text[..end].trim_matches([' ', ',', ':', '-']).to_owned();
     if parts.is_empty() || name.is_empty() {
@@ -441,9 +465,11 @@ mod tests {
     #[test]
     fn a_box_nobody_can_read_in_one_sentence() {
         let is_a_place = |text: &str| place_name(text).is_some();
+        let nobody = |_: &str| false;
         let (name, parts) = sentence(
             "ATTIC-B, 8 ports, in Building C, hangs on SW-CORE Gi1/0/5",
             is_a_place,
+            nobody,
         )
         .unwrap();
         assert_eq!(name, "ATTIC-B");
@@ -455,8 +481,35 @@ mod tests {
                 Part::HangsOn("SW-CORE Gi1/0/5".into()),
             ]
         );
-        let (name, parts) = sentence("SW-B2 in building b", is_a_place).unwrap();
+        let (name, parts) = sentence("SW-B2 in building b", is_a_place, nobody).unwrap();
         assert_eq!((name.as_str(), parts.len()), ("SW-B2", 1));
-        assert_eq!(sentence("Switch in the hallway", is_a_place), None);
+        assert_eq!(sentence("Switch in the hallway", is_a_place, nobody), None);
+    }
+
+    #[test]
+    fn one_blank_between_a_name_and_its_building_is_enough() {
+        let is_a_place = |text: &str| place_name(text).is_some();
+        let is_there = |text: &str| text == "ATTIC B";
+        for (text, what) in [
+            ("SW-1 Building B", Some(("SW-1", "Building B"))),
+            (
+                "Camera 12 Library building",
+                Some(("Camera 12", "Library building")),
+            ),
+            (
+                "SW-1 Building B Floor 2",
+                Some(("SW-1", "Building B Floor 2")),
+            ),
+            ("ATTIC B Building C", Some(("ATTIC B", "Building C"))),
+            // Names of places, whatever they begin with.
+            ("B-204 Server room", None),
+            ("UPS room 2 Building B", None),
+            ("Switch room", None),
+            ("SW-1", None),
+        ] {
+            let said = sentence(text, is_a_place, is_there);
+            let what = what.map(|(name, place)| (name.to_owned(), vec![Part::In(place.into())]));
+            assert_eq!(said, what, "{text}");
+        }
     }
 }

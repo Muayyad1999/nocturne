@@ -513,7 +513,7 @@ impl<'a> Reader<'a> {
             if known(value) {
                 return false;
             }
-            let Some((name, parts)) = line::sentence(value, is_a_place) else {
+            let Some((name, parts)) = line::sentence(value, is_a_place, known) else {
                 return false;
             };
             work.items.push(Item {

@@ -108,7 +108,11 @@ impl Profile {
         add(&mut self.thing, is_thing);
         let is_path = split_path(text).len() > 1;
         add(&mut self.path, is_path);
-        let kind = kind.or_else(|| (!is_path).then(|| place_name(text).map(|name| name.kind))?);
+        let by_word = || {
+            let name = place_name(text).filter(|_| !is_path)?;
+            (!super::layout::is_a_thing_in_a_place(names, text)).then_some(name.kind)
+        };
+        let kind = kind.or_else(by_word);
         if let Some(kind) = kind {
             *self.kinds.entry(kind).or_default() += 1;
         }

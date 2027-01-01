@@ -260,8 +260,17 @@ pub(super) fn is_a_place(names: &dyn Names, text: &str) -> bool {
     // and `CAM-7 in Building A` is about the camera.
     place_name(text).is_some()
         && text.split_whitespace().count() <= 5
-        && super::line::sentence(text, |rest| place_name(rest).is_some())
-            .is_none_or(|(name, _)| place_name(&name).is_some())
+        && !is_a_thing_in_a_place(names, text)
+}
+
+/// `CAM-7 in Building A`, `SW-1 Building B`: about the thing.
+pub(super) fn is_a_thing_in_a_place(names: &dyn Names, text: &str) -> bool {
+    let is_there = |name: &str| {
+        let has = |key: &str| names.called(key).iter().any(|it| it.of.is(RefKind::Gear));
+        fold(name).keys().any(has)
+    };
+    super::line::sentence(text, |rest| place_name(rest).is_some(), is_there)
+        .is_some_and(|(name, _)| place_name(&name).is_none())
 }
 
 const TOTALS: &str = "total totals grandtotal subtotal sum summe gesamt gesamtsumme insgesamt \

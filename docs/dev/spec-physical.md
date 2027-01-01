@@ -427,7 +427,7 @@ would do something else by now: one list in two windows is written once.
   said of the columns is remembered, for each person, when the list is written,
   for the next table with that header. One row may make several things. A row
   that is left out takes along what stands in it; one that hangs on a row left
-  out is named. 37 lists and what becomes of each are kept in
+  out is named. 38 lists and what becomes of each are kept in
   `crates/nocturne-cabling/fixtures/lists`. From D10 on a workbook is read
   whole: each sheet is a table, a sheet named like a place is the place of its
   rows, a merged cell counts for every row it covers, and a front drawn in
