@@ -62,7 +62,7 @@
  */
 
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,6 +77,8 @@ import type {
   IspSettings,
   Link as IspLink,
   Margin,
+  Payment,
+  PaymentTotals,
   RunResult,
   SubscriptionRow,
 } from '../src/api/types/isp';
@@ -525,10 +527,17 @@ test('a payment taken in another currency keeps the rate it was taken at', async
   await expect(cross).toContainText(/25\.00\s*USD/);
   await expect(cross).toContainText(/1 USD = 1\s*320\s*IQD/);
 
-  // The dinar payment on the dinar invoice needed no rate, and says so rather
-  // than showing an empty cell.
+  // The dinar payment on the dinar invoice needed no rate, and shows none.
   const same = table.getByRole('row').filter({ hasText: 'R-1001' });
-  await expect(same).toContainText('same currency');
+  await expect(same).toContainText(
+    new RegExp(`1\\s*000\\s*IQD of ${seeded.dates.overdue.number}`),
+  );
+  await expect(same).not.toContainText('at 1');
+
+  // The sums at the foot are per currency and of everything the list finds.
+  const sums = page.getByRole('group', { name: 'What they come to' });
+  await expect(sums).toContainText(/34\s*000\s*IQD/);
+  await expect(sums).toContainText('2 payments');
 
   expect(console.messages).toEqual([]);
 });
@@ -553,20 +562,33 @@ test('an amount is entered as people write it, and a dinar has no halves', async
   await amount.fill('5000');
   // What was understood, as an amount: whoever takes the money thinks in
   // dinars, and "minor units" is a word of the ledger's.
-  await expect(dialog).toContainText(/That is 5\s*000\s*IQD/);
+  await expect(dialog.getByText(/^5\s000\sIQD$/)).toBeVisible();
   await expect(dialog).not.toContainText('minor units');
+  // With a separator, and from an Arabic keyboard, it is the same figure.
+  for (const typed of ['5,000', '٥٠٠٠', '5 000 IQD']) {
+    await amount.fill('');
+    await amount.fill(typed);
+    await expect(dialog.getByText(/^5\s000\sIQD$/)).toBeVisible();
+  }
+  // Their open bill is ticked and would take it: that is the default. Here
+  // the money is for no bill, and somebody says so by taking the tick out.
+  const bills = dialog.getByRole('region', { name: 'Their unpaid bills' });
+  await expect(bills.getByRole('checkbox')).toBeChecked();
+  await expect(bills.getByRole('row').nth(1)).toContainText(/5\s*000\s*IQD/);
+  await bills.getByRole('checkbox').uncheck();
+  await expect(dialog).toContainText('stands on account: no bill is paid by it');
   await dialog.getByLabel('How it came in').fill('cash');
   await dialog.getByRole('button', { name: 'Record it' }).click();
-  await expect(page.getByText(/5\s*000\s*IQD received, on account/)).toBeVisible();
+  await expect(page.getByText(/^R-\d{4}-\d{4}: 5\s000\sIQD received$/)).toBeVisible();
 
   // It is on account: real money, in the currency it arrived in, not against
   // an invoice.
-  const payments = await rpc<{ amount: { minor: number }; invoice_id: string | null }[]>(
-    'isp.payments',
-    { customer_id: seeded.zagros, limit: 10 },
-  );
-  const onAccount = payments.find((payment) => payment.invoice_id === null);
-  expect(onAccount?.amount.minor).toBe(5000);
+  const payments = await rpc<Payment[]>('isp.payments', {
+    customer_id: seeded.zagros,
+    limit: 10,
+  });
+  const onAccount = payments.find((payment) => payment.settles.length === 0);
+  expect(onAccount?.on_account.minor).toBe(5000);
 
   expect(console.messages).toEqual([]);
 });
@@ -836,14 +858,20 @@ test('what stands in a customer’s favour is shown beside what is owed, and tak
   page,
 }) => {
   const console = watchConsole(page);
-  // 130.00 arrives against the 125.00 that is left on the dollar invoice:
-  // 5.00 more than it asks for.
+  // The 125.00 that is left on the dollar invoice is paid, and then 5.00 more
+  // is written off than anybody still owed on it.
   await rpc('isp.payment.record', {
     customer_id: seeded.tigris,
     invoice_id: seeded.openInvoice,
-    amount: { currency: 'USD', text: '130.00' },
+    amount: { currency: 'USD', text: '125.00' },
     method: 'bank transfer',
     reference: 'R-1003',
+  });
+  await rpc('isp.credit.issue', {
+    customer_id: seeded.tigris,
+    invoice_id: seeded.openInvoice,
+    amount: { currency: 'USD', text: '5.00' },
+    reason: 'One more day without service',
   });
 
   // The report somebody chases debts from says so, in its own card — and
@@ -862,12 +890,12 @@ test('what stands in a customer’s favour is shown beside what is owed, and tak
   const drawer = page.getByRole('dialog', { name: seeded.dates.open.number });
   const figures = drawer.getByRole('group', { name: 'Settlement' });
   await expect(figures).toContainText(/Total\s*250\.00\s*USD/);
-  await expect(figures).toContainText(/Paid\s*155\.00\s*USD/);
-  await expect(figures).toContainText(/Credited\s*100\.00\s*USD/);
+  await expect(figures).toContainText(/Paid\s*150\.00\s*USD/);
+  await expect(figures).toContainText(/Credited\s*105\.00\s*USD/);
   await expect(figures).toContainText(/In their favour\s*5\.00\s*USD/);
   await expect(figures).not.toContainText('Outstanding');
   await expect(figures).not.toContainText('−');
-  // Payments alone did not cover it — 155.00 of 250.00 — so it is credited.
+  // Payments alone did not cover it — 150.00 of 250.00 — so it is credited.
   await expect(drawer).toContainText('Credited');
   await expect(drawer.getByRole('button', { name: 'Record a payment…' })).toHaveCount(0);
 
@@ -893,7 +921,7 @@ test('a credit note on the account reduces nothing until it is set against an in
 }) => {
   const console = watchConsole(page);
   const { overdue, open } = seeded.dates;
-  const third = creditNote(3);
+  const third = creditNote(4);
   await openIsp(page, 'credits');
   const table = page.getByRole('table', { name: 'Credit notes' });
 
@@ -1035,7 +1063,7 @@ test('a credit note, a payment and an edit are each confirmed once, however slow
   await paying.getByLabel('How it came in').fill('cash');
   slow.add('isp.summary');
   await paying.getByRole('button', { name: 'Record it' }).click();
-  await expect(page.getByText(/1\s*000\s*IQD received, settling 1\s*000\s*IQD/)).toBeVisible({
+  await expect(page.getByText(/^R-\d{4}-\d{4}: 1\s000\sIQD received$/)).toBeVisible({
     timeout: 15_000,
   });
   await expect(paying).toHaveCount(0);
@@ -1940,6 +1968,361 @@ test('a customer list that could not read what is owed says so, and not that not
   );
 });
 
+/** A customer of their own, with so many unpaid bills of 25 000 dinars, the oldest first. */
+async function owing(
+  name: string,
+  bills: number,
+  tower = 'Tower A',
+): Promise<{ id: string; bills: InvoiceView[] }> {
+  const { customer } = await rpc<{ customer: { id: string } }>('isp.customer.save', {
+    name,
+    currency: 'IQD',
+    phone: '0770 123 4567',
+    address: 'Salim Street 4',
+    tower,
+  });
+  const offset = (await rpc<IspSettings>('settings.get', { section: 'isp' })).utc_offset_minutes;
+  const issued: InvoiceView[] = [];
+  const thisMonth = dayIn(Date.now(), offset).slice(0, 7);
+  for (let back = bills; back > 0; back -= 1) {
+    const month = monthsBefore(thisMonth, back);
+    const { invoice } = await rpc<{ invoice: { id: string } }>('isp.invoice.draft', {
+      customer_id: customer.id,
+      charge: { description: `Line, ${month}`, amount: { currency: 'IQD', minor: 25_000 } },
+    });
+    const day = monthIn(month, offset).start + 86_400_000;
+    await rpc('isp.invoice.issue', { id: invoice.id, issued_at: day, due_at: day });
+    issued.push(await rpc<InvoiceView>('isp.invoice.get', { id: invoice.id }));
+  }
+  return { id: customer.id, bills: issued };
+}
+
+const payments = (customer: string) =>
+  rpc<Payment[]>('isp.payments', { customer_id: customer, limit: 50 });
+
+test('somebody who pays three months at once gets one receipt, and its split is on screen before it is written', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const shirin = await owing('شیرین قادر', 3);
+  await openApp(page, `/isp/customer/${shirin.id}`, { backend });
+  await page.getByRole('button', { name: 'Record a payment…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Record a payment' });
+  // All three are ticked, and the amount is what they come to.
+  const bills = dialog.getByRole('region', { name: 'Their unpaid bills' });
+  await expect(bills.getByRole('checkbox', { checked: true })).toHaveCount(3);
+  const amount = dialog.getByLabel('Amount received');
+  await expect(amount).toHaveValue('75000');
+
+  // They bring 60,000: the oldest two are paid, and 10,000 of the third.
+  await amount.fill('60,000');
+  const rows = bills.getByRole('row');
+  await expect(rows.nth(1)).toContainText(shirin.bills[0]?.number ?? '');
+  await expect(rows.nth(1)).toContainText('paid in full');
+  await expect(rows.nth(2)).toContainText('paid in full');
+  await expect(rows.nth(3)).toContainText(/10\s000\sIQD/);
+  await expect(rows.nth(3)).toContainText(/leaves 15\s000\sIQD/);
+  expect(await payments(shirin.id)).toHaveLength(0);
+  await dialog.getByLabel('How it came in').fill('cash');
+  await dialog.getByLabel('Taken by').fill('Dara');
+  await dialog.getByRole('button', { name: 'Record it' }).click();
+  await expect(page.getByText(/^R-\d{4}-\d{4}: 60\s000\sIQD received$/)).toBeVisible();
+
+  const [receipt, ...more] = await payments(shirin.id);
+  expect(more).toEqual([]);
+  expect(receipt?.settles.map((one) => one.settled.minor)).toEqual([25_000, 25_000, 10_000]);
+  expect(receipt?.on_account.minor).toBe(0);
+
+  // On their page it is one receipt, with the three bills it pays.
+  const list = page.getByRole('region', { name: 'Payments' });
+  const row = list.getByRole('row').filter({ hasText: receipt?.number ?? '' });
+  for (const bill of shirin.bills) await expect(row).toContainText(bill.number ?? '');
+  await expect(row).toContainText('taken by Dara');
+
+  // One of them was the wrong month: it is taken off that bill alone, the
+  // money stays, and it is set against the bill that is still short.
+  await row.getByRole('button', { name: /^Take R-.* off a bill$/ }).click();
+  const taking = page.getByRole('dialog', { name: /^Take .* off/ });
+  await taking.getByRole('radio', { name: new RegExp(shirin.bills[1]?.number ?? '') }).check({ force: true });
+  await taking.getByLabel('Reason').fill('That month was paid by their brother');
+  await taking.getByRole('button', { name: 'Take it off' }).click();
+  await expect(row).toContainText(/25\s000\sIQD on account/);
+  await expect(row).toContainText('That month was paid by their brother');
+  const owed = page.getByRole('region', { name: 'What they owe' });
+  await expect(owed).toContainText(/On account\s*25\s000\sIQD/);
+  await owed.getByRole('button', { name: 'Set against their bills…' }).click();
+  const settling = page.getByRole('dialog', { name: /against their bills|against a bill/ });
+  await expect(settling.getByRole('region', { name: 'Their unpaid bills' })).toBeVisible();
+  await settling.getByRole('button', { name: /^Set it against/ }).click();
+  await expect(owed).toContainText('nothing held on account');
+  // Nothing was received by that: the day's cash is what it was.
+  const after = await payments(shirin.id);
+  expect(after).toHaveLength(1);
+  const totals = await rpc<PaymentTotals>('isp.payments.totals', { customer_id: shirin.id });
+  expect(totals.received.map((money) => money.minor)).toEqual([60_000]);
+
+  expect(console.messages).toEqual([]);
+});
+
+test('a payment is taken off a bill from the bill itself, and then the bill can be voided', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const rebin = await owing('Rebin', 1);
+  const bill = rebin.bills[0]!;
+  await rpc('isp.payment.record', {
+    customer_id: rebin.id,
+    invoice_id: bill.id,
+    amount: { currency: 'IQD', minor: 25_000 },
+    method: 'cash',
+  });
+  await openApp(page, `/isp/invoices?invoice=${bill.id}`, { backend });
+  const drawer = page.getByRole('dialog', { name: bill.number ?? '' });
+  await expect(drawer).toContainText('Take the payment off this invoice first');
+  await expect(drawer.getByRole('button', { name: 'Void…' })).toHaveCount(0);
+  await drawer.getByRole('button', { name: /^Take R-.* off this invoice$/ }).click();
+  const taking = page.getByRole('dialog', { name: /^Take .* off/ });
+  await taking.getByLabel('Reason').fill('The bill is wrong');
+  await taking.getByRole('button', { name: 'Take it off' }).click();
+  await expect(drawer).toContainText('The bill is wrong');
+  await expect(drawer.getByRole('button', { name: 'Void…' })).toBeVisible();
+  const [receipt] = await payments(rebin.id);
+  expect(receipt?.on_account.minor).toBe(25_000);
+
+  expect(console.messages).toEqual([]);
+});
+
+test('the day’s cash is what was received today, by way of paying, with the deposits beside it', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const hemin = await owing('Hemin', 1);
+  await rpc('isp.payment.record', {
+    customer_id: hemin.id,
+    settles: 'oldest_first',
+    amount: { currency: 'IQD', minor: 7_250 },
+    method: 'Evening drawer',
+    taken_by: 'Dara',
+  });
+  await rpc('isp.payment.record', {
+    customer_id: hemin.id,
+    amount: { currency: 'USD', text: '3.50' },
+    method: 'Evening drawer',
+  });
+  const wrong = await rpc<{ payment: Payment }>('isp.payment.record', {
+    customer_id: hemin.id,
+    amount: { currency: 'IQD', minor: 9_000 },
+    method: 'Evening drawer',
+  });
+  await rpc('isp.payment.void', { id: wrong.payment.id, reason: 'never came, it was Hiwa' });
+
+  await openIsp(page, 'payments');
+  await page.getByLabel('Which days').selectOption('today');
+  await page.getByLabel('Way of paying').selectOption('Evening drawer');
+  const table = page.getByRole('table', { name: 'Payments' });
+  await expect(table.getByRole('row')).toHaveCount(4);
+  const sums = page.getByRole('group', { name: 'What they come to' });
+  // The void one is in the list, with why, and in no sum.
+  await expect(table).toContainText('never came, it was Hiwa');
+  await expect(sums).toContainText('2 payments');
+  await expect(sums).toContainText(/7\s250\sIQD/);
+  await expect(sums).toContainText(/3\.50\sUSD/);
+  await expect(sums).not.toContainText(/16\s250/);
+
+  await page.getByLabel('Who took it').selectOption('Dara');
+  await expect(sums).toContainText('1 payment');
+  await expect(sums).not.toContainText('USD');
+  await page.getByLabel('Who took it').selectOption('Taken by anybody');
+
+  // Yesterday nothing came in that way, and the page says so.
+  await page.getByLabel('Which days').selectOption('yesterday');
+  await expect(page.getByText('No payment like that')).toBeVisible();
+  // A date that is not one filters nothing, and shows nothing as if it did.
+  await page.getByLabel('Which days').selectOption('days');
+  await expect(page.getByText('Choose a day.')).toBeVisible();
+  await expect(sums).toHaveCount(0);
+
+  expect(console.messages).toEqual([]);
+});
+
+test('a deposit is their money until it is given back, or kept with a reason', async ({ page }) => {
+  const console = watchConsole(page);
+  const nali = await owing('Nali', 1);
+  const before = await rpc<PaymentTotals>('isp.payments.totals', {});
+  await openApp(page, `/isp/customer/${nali.id}`, { backend });
+  const region = page.getByRole('region', { name: 'Deposits' });
+  await region.getByRole('button', { name: 'Take a deposit' }).click();
+  const taking = page.getByRole('dialog', { name: 'Take a deposit from Nali' });
+  await taking.getByLabel('Amount left').fill('50,000');
+  await taking.getByLabel('Held for').fill('Router');
+  await taking.getByLabel('How it came in').fill('cash');
+  await taking.getByRole('button', { name: 'Take it' }).click();
+  await expect(region).toContainText(/50\s000\sIQD/);
+  await expect(region).toContainText('for: Router');
+  // It pays nothing and is in no sum of payments.
+  const held = await rpc<PaymentTotals>('isp.payments.totals', {});
+  expect(held.received).toEqual(before.received);
+  const owed = page.getByRole('region', { name: 'What they owe' });
+  await expect(owed).toContainText(/Outstanding\s*25\s000\sIQD/);
+
+  await openIsp(page, 'deposits');
+  const table = page.getByRole('table', { name: 'Deposits' });
+  const row = table.getByRole('row').filter({ hasText: 'Nali' });
+  await expect(row).toContainText('Held');
+  await expect(page.getByRole('group', { name: 'What they come to' })).toContainText(
+    /50\s000\sIQD/,
+  );
+  await row.getByRole('button', { name: /actions/i }).click();
+  await page.getByRole('menuitem', { name: 'Keep…' }).click();
+  const keeping = page.getByRole('dialog', { name: /^Keep D-/ });
+  await expect(keeping.getByRole('button', { name: 'Keep it' })).toBeDisabled();
+  await keeping.getByLabel('Reason').fill('The router was lost');
+  await keeping.getByRole('button', { name: 'Keep it' }).click();
+  await expect(page.getByText('No deposit is held')).toBeVisible();
+
+  // Ours from now on: on their account, and a figure of its own in the cash.
+  await openApp(page, `/isp/customer/${nali.id}`, { backend });
+  await expect(region).toContainText('The router was lost');
+  await expect(owed).toContainText(/On account\s*50\s000\sIQD/);
+  const kept = await rpc<PaymentTotals>('isp.payments.totals', { customer_id: nali.id });
+  expect(kept.received).toEqual([]);
+  expect(kept.kept_deposits.map((money) => money.minor)).toEqual([50_000]);
+
+  // Pressed on the wrong one: held again, and off their account.
+  await region.getByRole('button', { name: /^Hold it again/ }).click();
+  const undoing = page.getByRole('dialog', { name: /was not kept$/ });
+  await undoing.getByLabel('Reason').fill('It was Nazdar’s router');
+  await undoing.getByRole('button', { name: 'Hold it again' }).click();
+  await expect(owed).toContainText('nothing held on account');
+  await region.getByRole('button', { name: /^Give back/ }).click();
+  const giving = page.getByRole('dialog', { name: /^Give back D-/ });
+  await giving.getByLabel('Given back by').fill('Dara');
+  await giving.getByRole('button', { name: 'It was given back' }).click();
+  await expect(region).toContainText(/given back on \d{4}-\d{2}-\d{2} by Dara/);
+
+  expect(console.messages).toEqual([]);
+});
+
+test('the arrears are a list to work through: ring, write down the day, pay, and save it as a file', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const late = await owing('بەرزان ئەحمەد', 3, 'Tower Q');
+  const other = await owing('Shaho', 2, 'Tower Q');
+  await rpc('isp.payment.record', {
+    customer_id: late.id,
+    amount: { currency: 'IQD', minor: 10_000 },
+    method: 'cash',
+  });
+  await openIsp(page, 'arrears');
+  await page.getByLabel('Tower', { exact: true }).selectOption('Tower Q');
+  const table = page.getByRole('table', { name: 'Who to ring' });
+  const rows = table.getByRole('row');
+  await expect(rows).toHaveCount(3);
+  // Longest overdue first, with all that ringing them takes.
+  await expect(rows.nth(1)).toContainText('بەرزان ئەحمەد');
+  await expect(rows.nth(1)).toContainText('0770 123 4567');
+  await expect(rows.nth(1)).toContainText('Salim Street 4 · Tower Q');
+  await expect(rows.nth(1)).toContainText(/75\s000\sIQD/);
+  // The money of theirs that is here stands beside it, and is not taken off.
+  await expect(rows.nth(1)).toContainText(/10\s000\sIQD on account/);
+
+  // They say Thursday, or whichever day is the day after tomorrow.
+  await rows.nth(1).getByRole('button', { name: /^Write down the day/ }).click();
+  const promising = page.getByRole('dialog', { name: /^When will .* pay\?$/ });
+  await promising.getByRole('group', { name: 'This week' }).getByRole('button').nth(2).click();
+  await promising.getByLabel('What they said').fill('after the salary');
+  await promising.getByRole('button', { name: 'Write it down' }).click();
+  // So there is nobody to ring there before then, and they go to the end.
+  await expect(rows.nth(1)).toContainText('Shaho');
+  await expect(rows.nth(2)).toContainText('after the salary');
+
+  // Their money on account goes against their bills, from the row.
+  await rows.nth(2).getByRole('button', { name: /money against their bills$/ }).click();
+  const settling = page.getByRole('dialog', { name: /against their bills/ });
+  await settling.getByRole('button', { name: /^Set it against/ }).click();
+  await expect(rows.nth(2)).toContainText(/65\s000\sIQD/);
+
+  const saving = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save as a file' }).click();
+  const file = await saving;
+  expect(file.suggestedFilename()).toMatch(/^arrears-\d{4}-\d{2}-\d{2}\.csv$/);
+  const lines = (await readFile((await file.path()) ?? '', 'utf8')).trim().split('\r\n');
+  expect(lines).toHaveLength(3);
+  expect(lines[1]).toContain('Shaho');
+  expect(lines[2]).toContain('بەرزان ئەحمەد');
+  expect(lines[2]).toContain(',IQD,65000,65000,');
+  expect(lines[2]).toContain('after the salary');
+
+  // Somebody decides about the account, which touches no router.
+  await rows.nth(1).getByRole('button', { name: /actions/i }).click();
+  await page.getByRole('menuitem', { name: 'Mark suspended…' }).click();
+  const suspending = page.getByRole('dialog', { name: /Mark Shaho suspended\?/ });
+  await expect(suspending).toContainText('records a decision about the account');
+  await suspending.getByRole('button', { name: /^Mark suspended/ }).click();
+  await expect(rows.nth(1)).toContainText('Suspended');
+
+  // And a payment from the row, which takes them off the list.
+  await rows.nth(1).getByRole('button', { name: 'Record a payment from Shaho' }).click();
+  const paying = page.getByRole('dialog', { name: 'Record a payment' });
+  await expect(paying.getByLabel('Amount received')).toHaveValue('50000');
+  await paying.getByLabel('How it came in').fill('cash');
+  await paying.getByRole('button', { name: 'Record it' }).click();
+  await expect(rows).toHaveCount(2);
+  const left = await rpc<Arrears>('isp.arrears', { customer_id: other.id });
+  expect(left.customers).toEqual([]);
+
+  expect(console.messages).toEqual([]);
+});
+
+test('an installation is in the price list, is sold with a plan, and is on the next bill once', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const { customer } = await rpc<{ customer: { id: string } }>('isp.customer.save', {
+    name: 'Zhyan',
+    currency: 'IQD',
+  });
+  await openIsp(page, 'plans');
+  const prices = page.getByRole('region', { name: 'Single charges' });
+  await prices.getByRole('button', { name: 'Add a charge' }).first().click();
+  const adding = page.getByRole('dialog', { name: 'Add a single charge' });
+  await adding.getByLabel('What for').fill('Installation');
+  await adding.getByRole('combobox', { name: 'Currency' }).selectOption('IQD');
+  await adding.getByLabel('Price', { exact: true }).fill('30.000');
+  await adding.getByRole('button', { name: 'Add the charge' }).click();
+  await expect(prices.getByRole('table')).toContainText(/Installation\s*30\s000\sIQD/);
+
+  await openApp(page, `/isp/customer/${customer.id}`, { backend });
+  await page.getByRole('button', { name: 'Sell a plan…' }).click();
+  const selling = page.getByRole('dialog', { name: 'Sell a plan' });
+  await selling.getByLabel('Tariff').selectOption(seeded.homeTariff);
+  await selling.getByLabel('Upload, Mbit/s').fill('2');
+  const offset = (await rpc<IspSettings>('settings.get', { section: 'isp' })).utc_offset_minutes;
+  const last = monthsBefore(dayIn(Date.now(), offset).slice(0, 7), 1);
+  await selling.getByLabel('Starts', { exact: true }).fill(`${last}-01`);
+  await selling
+    .getByRole('group', { name: 'Charged once with it' })
+    .getByRole('button', { name: /^Installation/ })
+    .click();
+  await expect(selling).toContainText(/Installation, 30\s000\sIQD, on their next bill/);
+  await selling.getByRole('button', { name: 'Sell it' }).click();
+  await expect(page.getByRole('region', { name: 'What they were sold' })).toContainText(
+    '10/2 Mbit/s',
+  );
+  const waiting = page.getByRole('region', { name: 'On their next bill, once' });
+  await expect(waiting).toContainText('Installation');
+
+  const first = await rpc<{ invoice: InvoiceView }>('isp.invoice.draft', {
+    customer_id: customer.id,
+    month: last,
+  });
+  expect(first.invoice.lines.map((line) => line.amount.minor)).toEqual([150_000, 30_000]);
+  await expect(waiting).toContainText('nothing waits for it besides their plans');
+
+  expect(console.messages).toEqual([]);
+});
+
 test('at the smallest window the billing columns are on screen, not off to the side', async ({
   page,
 }) => {
@@ -1948,6 +2331,8 @@ test('at the smallest window the billing columns are on screen, not off to the s
   const screens: [string, string[]][] = [
     ['invoices', ['Invoices']],
     ['payments', ['Payments']],
+    ['deposits', ['Deposits']],
+    ['arrears', ['Who to ring']],
     ['credits', ['Credit notes']],
     [
       'reports',
