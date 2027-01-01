@@ -4234,6 +4234,7 @@ dependencies = [
  "nocturne-logs",
  "nocturne-monitor",
  "nocturne-ops",
+ "nocturne-radio",
  "nocturne-terminal",
  "nocturne-toolbox",
  "nocturne-topology",

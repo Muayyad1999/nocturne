@@ -25,6 +25,10 @@ pub fn init(builder: &mut AppBuilder) {
     nocturne_toolbox::init(builder);
     nocturne_topology::init(builder);
     nocturne_monitor::init(builder);
+    // After the change engine and monitoring: the one says how a radio is
+    // reached and who moved it, the other why it was not read lately. It asks
+    // both by name and says what it does not know where one has no answer.
+    nocturne_radio::init(builder);
     // After everything it watches: the log collector's signals, new
     // configuration versions, the change engine's records, the core's audit
     // trail, and monitoring, through which every hit is raised as an alert.
@@ -128,6 +132,13 @@ mod tests {
             "alerts.rules.save",
             "maintenance.save",
             "notify.channels.save",
+            // radio links
+            "radio.links",
+            "radio.link.get",
+            "radio.link.save",
+            "radio.link.delete",
+            "radio.links.refresh",
+            "radio.history",
             // discovery
             "discovery.suggest",
             "discovery.scan",
