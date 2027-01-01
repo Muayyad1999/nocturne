@@ -1,0 +1,107 @@
+[
+ {
+  "name": "a spare address is looked for from the first place on",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "let mut spare = (sources.len() + 1..)",
+  "new": "let mut spare = (1..)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a penalty of a source too weak to be heard counts for nothing",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "let matters = level_cdb > quiet_cdb || source.penalty_cdb > 0;",
+  "new": "let matters = level_cdb > quiet_cdb;",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the signal-to-noise is the difference of two rounded figures",
+  "file": "crates/nocturne-netsim/src/device/ios/show/radio.rs",
+  "old": "whole_db(signal - noise),",
+  "new": "whole_db(signal) - whole_db(noise),",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a source that does not say is no network",
+  "file": "crates/nocturne-netsim/src/api.rs",
+  "old": "fn default_true() -> bool {\n    true",
+  "new": "fn default_true() -> bool {\n    false",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "an empty air is written into the file",
+  "file": "crates/nocturne-netsim/src/api.rs",
+  "old": "#[serde(skip_serializing_if = \"Vec::is_empty\")]\n    pub rf:",
+  "new": "pub rf:",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "an interferer outlives the node it is heard at",
+  "file": "crates/nocturne-netsim/src/sim/edit.rs",
+  "old": "Fault::Interferer { source } => Some(&source.node) != name.as_ref(),",
+  "new": "Fault::Interferer { .. } => name.as_ref() != None,",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "exec leaves the radio it scanned with off the air",
+  "file": "crates/nocturne-netsim/src/lab.rs",
+  "old": "        self.world.stop_job(node, proc);\n        let Some(n) = self.world.nodes.get_mut(&node) else {\n            return String::new();\n        };\n",
+  "new": "        let Some(n) = self.world.nodes.get_mut(&node) else {\n            return String::new();\n        };\n        n.proc_abort(proc);\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a busy share is cut down to whole percents",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "Ok((value * f64::from(WHOLE)).round() as u32)",
+  "new": "Ok((value * 100.0) as u32 * 100)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a wide source is found on the highest of its channels",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "None => centre - width / 2 + 10,",
+  "new": "None => centre + width / 2 - 10,",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a link that is held for room by nobody: a full root never opens",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "            if run.full && !full {\n                run.open_since = now;\n            }\n            run.full = full;",
+  "new": "            run.full |= full;",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the country's power limit is that of the station's own channel list for both",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "at_root: end(root.0, s),",
+  "new": "at_root: end(root.0, r),",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a refused interferer is refused for the node only",
+  "file": "crates/nocturne-netsim/src/sim/faults.rs",
+  "old": "Fault::Interferer { source } => self.check_interferer(source)?,",
+  "new": "Fault::Interferer { source } => { let _ = self.check_interferer(source); }",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a console is closed and its command's output kept on the node",
+  "file": "crates/nocturne-netsim/src/device/cli/mod.rs",
+  "old": "            world.stop_job(self.node, proc);\n        }\n        if let Some(node)",
+  "new": "            let _ = proc;\n        }\n        if let Some(node)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a wrong air in a lab file is left out without a word",
+  "file": "crates/nocturne-netsim/src/lab.rs",
+  "old": "lab.world.set_rf_sources(spec.rf.clone())?;",
+  "new": "let _ = lab.world.set_rf_sources(spec.rf.clone());",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the wait for radar is told by the shape of the log",
+  "file": "crates/nocturne-netsim/src/device/radio.rs",
+  "old": "Mark::Radar | Mark::RadarLong => \"radar\",",
+  "new": "Mark::Radar => \"radar\",\n            Mark::RadarLong => \"radar-long\",",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ }
+]
