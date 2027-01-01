@@ -227,23 +227,51 @@ impl Kept {
                 }
                 Err(TryRecvError::Empty | TryRecvError::Closed) => return,
             };
-            match event.topic.as_str() {
+            // The monitor collects something every few seconds, and the map
+            // takes its time with every address: its answers are dropped only
+            // for what they are made from.
+            let moved = match event.topic.as_str() {
                 "collect.updated" => {
-                    if let Some(id) = event.payload["device_id"].as_str() {
+                    let (here, elsewhere) = kinds_of(&event);
+                    if let Some(id) = event.payload["device_id"].as_str()
+                        && here
+                    {
                         self.devices.remove(id);
                     }
+                    elsewhere
                 }
                 "devices.changed" => {
                     for id in event.payload["ids"].as_array().into_iter().flatten() {
                         self.devices.remove(id.as_str().unwrap_or_default());
                     }
+                    event.payload["change"] != "created"
                 }
-                _ => continue,
+                _ => false,
+            };
+            if moved {
+                self.looked.clear();
+                self.turn += 1;
             }
-            self.looked.clear();
-            self.turn += 1;
         }
     }
+}
+
+/// Whether something was collected that is read here, and whether it is
+/// something the map finds an address by.
+fn kinds_of(event: &Event) -> (bool, bool) {
+    let Some(kinds) = event.payload["kinds"].as_array() else {
+        return (true, true);
+    };
+    let has = |wanted: &[Kind]| {
+        kinds
+            .iter()
+            .filter_map(|kind| kind.as_str())
+            .any(|kind| wanted.iter().any(|wanted| wanted.as_str() == kind))
+    };
+    (
+        has(&[Kind::MacTable, Kind::Neighbors, Kind::Interfaces]),
+        has(&[Kind::MacTable, Kind::Arp]),
+    )
 }
 
 pub fn init(builder: &mut AppBuilder) {

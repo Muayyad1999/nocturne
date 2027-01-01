@@ -11,7 +11,7 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
 use super::common::{World, rows, text};
-use super::net::{Switch, offers, place, router};
+use super::net::{self, Switch, offers, place, router};
 
 const CAM: &str = "00:1b:21:00:00:01";
 const PC: &str = "00:1b:21:00:00:02";
@@ -839,6 +839,58 @@ async fn without_a_map_it_says_so_and_keeps_what_is_written() {
     let row = failing.whereis(CAM).await;
     assert_eq!(row["word"], "not_looked", "nobody looked into a table");
     assert_eq!(row["text"], "The map could not say: the tables are locked.");
+}
+
+/// The map reads every table for every address, and the monitor collects
+/// something every few seconds.
+#[tokio::test]
+async fn the_map_is_asked_again_only_when_an_address_may_have_moved() {
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    let world = World::with(|builder| {
+        builder.router.add(
+            "locate.host",
+            move |app: nocturne_app::App, params: Value| {
+                *count.lock().unwrap() += 1;
+                async move { net::locate(&app, &params) }
+            },
+        );
+    });
+    two_buildings(&world).await;
+    let switch = Switch::new(&world, "SW-X").await.read();
+    let times = || *asked.lock().unwrap();
+    world.whereis(CAM).await;
+    assert_eq!(times(), 1);
+    let health = vec![json!({"cpu_pct": 3.0})];
+    nocturne_app::collect::store(
+        &world.app,
+        &switch.id,
+        nocturne_drivers::model::Kind::Health,
+        health,
+        "snmp",
+    )
+    .unwrap();
+    world.device("SW-NEW").await;
+    world.whereis(CAM).await;
+    assert_eq!(times(), 1, "nothing of that moves an address");
+    switch.read();
+    world.whereis(CAM).await;
+    assert_eq!(times(), 2, "a table was read anew");
+}
+
+#[tokio::test]
+async fn a_lab_nobody_has_is_no_empty_table() {
+    let world = World::with(|builder| {
+        builder
+            .router
+            .add("locate.host", |_: nocturne_app::App, _: Value| async {
+                Err::<Value, _>(AppError::new("not_found", "no lab with the id `gone`"))
+            });
+    });
+    let answer = world
+        .ask("places.where", json!({"queries": [CAM], "lab_id": "gone"}))
+        .await;
+    assert_eq!(rows(&answer)[0]["word"], "not_looked", "{answer}");
 }
 
 #[tokio::test]

@@ -64,7 +64,9 @@ impl Look {
                     .and_then(|details| details["step"].as_str());
                 match step {
                     Some("arp") => Look::NoMac,
-                    _ => Look::NoAddress,
+                    Some(_) => Look::NoAddress,
+                    // It looked nowhere: there is no such lab.
+                    None => Look::Failed(err.message),
                 }
             }
             Err(err) => Look::Failed(err.message),

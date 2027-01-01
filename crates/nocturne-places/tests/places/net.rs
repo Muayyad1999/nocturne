@@ -30,7 +30,7 @@ fn lab_of(app: &App, id: &str) -> Option<String> {
     inventory::get(app, id).unwrap().lab.map(|lab| lab.lab_id)
 }
 
-fn locate(app: &App, params: &Value) -> AppResult<Value> {
+pub fn locate(app: &App, params: &Value) -> AppResult<Value> {
     let query = params["query"].as_str().unwrap();
     let asked = params["lab_id"].as_str();
     let on = |kind: Kind, lab: Option<&str>| -> Vec<Stored> {
