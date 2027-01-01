@@ -69,6 +69,8 @@ fn no_forbidden_method_is_reachable() {
             !name.starts_with("credentials.")
                 && !name.starts_with("vault.")
                 && !name.starts_with("hostkeys.")
+                && !name.starts_with("logins.")
+                && !name.starts_with("certificates.")
                 && !name.starts_with("sftp.")
                 && !name.starts_with("tftp.")
                 && !name.starts_with("schedules.")

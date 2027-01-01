@@ -5,7 +5,7 @@ mod common;
 use std::time::Instant;
 
 use common::*;
-use nocturne_onvif::{Address, Kind, Op, Reached, Zone, answer, tree, xml};
+use nocturne_onvif::{Address, Kind, Op, Reached, Secrets, Zone, answer, tree, xml};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use xml::{Element, Unreadable};
@@ -499,4 +499,13 @@ fn what_is_read_can_be_written_again() {
             "{wrong}"
         );
     }
+}
+
+#[test]
+fn the_secrets_of_two_questions_are_both_taken_out() {
+    let (first, second) = (Secrets::none().with("one"), Secrets::none().with("two"));
+    let both = first.and(&second);
+    assert_eq!(both.out_of("one and two"), "*** and ***");
+    assert_eq!(first.out_of("one and two"), "*** and two");
+    assert!(Secrets::none().and(&Secrets::none()).is_empty());
 }

@@ -214,6 +214,28 @@ async fn a_wrong_password_is_tried_once_and_locks_nobody() {
     assert_eq!(camera.wrong_tries("operator"), 0);
 }
 
+/// The address of a camera can pass to another one. The login of the first is
+/// not given to it, and a wrong try is not counted there.
+#[tokio::test(start_paused = true)]
+async fn a_login_for_one_camera_is_not_given_to_another() {
+    let camera = guarded(Guard::default());
+    let only_for = |realm: &str| Ask {
+        login: Some(Login::new("operator", "Winter 26").only_for(realm)),
+        ..ask()
+    };
+    let error = open(connect(&camera), only_for("The one before")).await;
+    let realm = Some("Lab camera".to_owned());
+    assert_eq!(error.err().unwrap(), Error::OtherRealm { realm });
+    assert_eq!(camera.wrong_tries("operator"), 0);
+    let session = open(connect(&camera), only_for("Lab camera"))
+        .await
+        .unwrap();
+    assert_eq!(session.realm().as_deref(), Some("Lab camera"));
+    let open_to_all = self::camera(H264);
+    let session = open(connect(&open_to_all), ask()).await.unwrap();
+    assert_eq!(session.realm(), None);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_password_in_the_open_needs_a_yes() {
     let camera = guarded(Guard {
