@@ -1,5 +1,7 @@
 name: Release
 
+# Windows only, for now. The steps for Linux and macOS are kept and run for the
+# systems the two matrices below name; what to add to them is written there.
 on:
   push:
     tags: ["v*"]
@@ -16,7 +18,7 @@ permissions:
   contents: write
 
 jobs:
-  # Three desktop jobs run at once and each used to create the release for
+  # Several desktop jobs run at once and each used to create the release for
   # the tag. One wins and the others are meant to find what it made — but
   # they raced, and the Ubuntu one was refused with "Resource not accessible
   # by integration" on create-a-release, so a tag shipped without its Linux
@@ -87,7 +89,7 @@ jobs:
             echo "id=$existing" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          body=$'Which file to take, and how to get past the warnings on first start: `docs/TRYING-IT.md`. What is built and how it has been checked: `docs/STATUS.md`.\n\nNone of these files is signed by a certificate authority. Windows SmartScreen warns about the installers; macOS opens the app only once it has been allowed in System Settings → Privacy & Security.'
+          body=$'Which file to take, and how to get past the warnings on first start: `docs/TRYING-IT.md`. What is built and how it has been checked: `docs/STATUS.md`.\n\nThis release is for Windows. None of its files is signed by a certificate authority, so Windows SmartScreen warns about the installers.'
           # A draft, published by hand once its files are all there. A tag
           # with a pre-release part (`v0.2.0-alpha.1`) is marked as one, so
           # that publishing it does not make it the repository's latest.
@@ -106,13 +108,16 @@ jobs:
     needs: release
     strategy:
       fail-fast: false
-      # Both editions, on every platform. The ISP build is the same
+      # Both editions, on every system built for. The ISP build is the same
       # application with `nocturne-isp` compiled in, and it is a *separate
       # product*: its own name and its own identifier, so the two install
       # side by side and neither upgrades over the other. That also keeps
       # their installer filenames apart, which is what lets both live in one
       # release.
       #
+      # For the other systems, add for each edition
+      #     {os: ubuntu-22.04, target: ""}
+      #     {os: macos-latest, target: universal-apple-darwin}
       # Linux builds on the oldest Ubuntu that docs/TRYING-IT.md names, not
       # the newest: a program asks for every glibc symbol by the version it
       # was linked against, and one linked on 24.04 asked for 2.39 and would
@@ -121,23 +126,11 @@ jobs:
       # refuses one that needs anything newer than 22.04's 2.35.
       matrix:
         include:
-          - os: ubuntu-22.04
-            target: ""
-            edition: free
-          - os: ubuntu-22.04
-            target: ""
-            edition: isp
           - os: windows-latest
             target: ""
             edition: free
           - os: windows-latest
             target: ""
-            edition: isp
-          - os: macos-latest
-            target: universal-apple-darwin
-            edition: free
-          - os: macos-latest
-            target: universal-apple-darwin
             edition: isp
     runs-on: ${{ matrix.os }}
     env:
@@ -243,9 +236,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Ubuntu 22.04 for the reason the desktop job gives: built on 24.04
-        # the server asked for glibc 2.39, which Debian 12 does not have.
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        # For the other systems, add ubuntu-22.04 and macos-latest. Ubuntu
+        # 22.04 for the reason the desktop job gives: built on 24.04 the
+        # server asked for glibc 2.39, which Debian 12 does not have.
+        os: [windows-latest]
         # The ISP edition ships as the server; the free edition ships as the
         # desktop application and as a server for anyone who wants one. Two
         # artefacts rather than one binary with a switch in it, which is the

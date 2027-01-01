@@ -5,7 +5,7 @@
 //! llama.cpp, LiteLLM and more. Servers differ in the details, so the request
 //! is kept minimal and the response parser is forgiving.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
@@ -477,14 +477,24 @@ impl StreamState {
 
         let mut text = self.text;
         let mut tool_blocks = Vec::new();
-        for call in self.calls.into_values() {
+        // An id names one call of a conversation: its result goes by it, and so does the answer
+        // of a person who is asked whether it may run. Some servers give every call the same
+        // one, or number them from nought in each reply, and a yes to one call must not be
+        // there to be taken for the next.
+        let mut taken: HashSet<&str> = request
+            .messages
+            .iter()
+            .flat_map(Message::tool_uses)
+            .map(|(id, ..)| id)
+            .collect();
+        for call in self.calls.values() {
             if call.name.is_empty() {
                 continue;
             }
-            let id = if call.id.is_empty() {
+            let id = if call.id.is_empty() || !taken.insert(&call.id) {
                 next_call_id()
             } else {
-                call.id
+                call.id.clone()
             };
             let input = if call.arguments.trim().is_empty() {
                 json!({})
@@ -492,14 +502,14 @@ impl StreamState {
                 match serde_json::from_str::<Value>(&call.arguments) {
                     Ok(parsed @ Value::Object(_)) => parsed,
                     _ => {
-                        invalid.push((id.clone(), call.arguments));
+                        invalid.push((id.clone(), call.arguments.clone()));
                         json!({})
                     }
                 }
             };
             tool_blocks.push(Block::ToolUse {
                 id,
-                name: call.name,
+                name: call.name.clone(),
                 input,
             });
         }
@@ -684,6 +694,11 @@ mod tests {
     }
 
     fn run(chunks: &[Value]) -> (ChatResponse, Vec<StreamEvent>) {
+        run_after(&[], chunks)
+    }
+
+    /// The reply to a conversation that already holds `messages`.
+    fn run_after(messages: &[Message], chunks: &[Value]) -> (ChatResponse, Vec<StreamEvent>) {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let mut state = StreamState::default();
         for chunk in chunks {
@@ -701,7 +716,7 @@ mod tests {
                 "test-model",
                 &ChatRequest {
                     system: "",
-                    messages: &[],
+                    messages,
                     tools: &tools,
                     allow_tools: true,
                 },
@@ -779,6 +794,33 @@ mod tests {
         assert_eq!(
             response.invalid_tool_inputs,
             vec![("c2".to_string(), "{broken".to_string())]
+        );
+    }
+
+    #[test]
+    fn an_id_names_one_call_of_a_conversation_though_the_server_gives_it_again() {
+        // `history()` holds call_a, answered. Here the server gives that id to two calls of
+        // its next reply, and only the second of them has broken arguments.
+        let (response, _) = run_after(
+            &history(),
+            &[json!({"choices": [{"delta": {"tool_calls": [
+                    {"index": 0, "id": "call_a", "function": {"name": "run_command", "arguments": "{\"command\": \"show users\"}"}},
+                    {"index": 1, "id": "call_a", "function": {"name": "run_command", "arguments": "{broken"}},
+                    {"index": 2, "id": "call_b", "function": {"name": "run_command", "arguments": "{}"}},
+                ]}, "finish_reason": "tool_calls"}]})],
+        );
+        let ids: Vec<&str> = response.message.tool_uses().map(|(id, ..)| id).collect();
+        assert_eq!(ids.len(), 3);
+        assert!(!ids[..2].contains(&"call_a"), "{ids:?}");
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(
+            ids[2], "call_b",
+            "an id that names one call already is kept"
+        );
+        assert_eq!(
+            response.invalid_tool_inputs,
+            vec![(ids[1].to_string(), "{broken".to_string())],
+            "the broken arguments are those of the second call"
         );
     }
 

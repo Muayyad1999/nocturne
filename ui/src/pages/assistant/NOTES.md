@@ -10,8 +10,9 @@ corrections in `ui/src/api/types/ai.ts`.
 index.tsx        the screen at /assistant: tabs (Conversation · Models · Usage)
 Dock.tsx         what the shell's dock frame renders — the same Conversation
 Conversation.tsx the body both of them share: transcript, approvals, composer
-chat.ts          useCurrentChat (one selected chat for both) + useLiveChat
-stream.ts        the attach protocol: subscribe → read → drop by `seq`  (unit tested)
+chat.ts          useCurrentChat (one selected chat for both), followChat (when a
+                 chat is read) and useLiveChat, its hook               (property tested)
+stream.ts        what was heard of a running turn, beside what was read  (unit tested)
 markup.ts        the little formatting a model's prose needs              (unit tested)
 context.ts       what the screen offers the model, as removable chips     (unit tested)
 useChats.ts      the chat list, and getting hold of a chat to talk in
@@ -34,7 +35,7 @@ Usage.tsx        what the conversations cost, from ai.usage
 Backend: all 19 `ai.*` methods, the `ai.event` stream, and the two extra
 topics the crate added (`ai.chats.changed`, `ai.providers.changed`).
 
-Tests: `ui/tests/assistant.spec.ts` (24, against a real `nocturne-server` —
+Tests: `ui/tests/assistant.spec.ts` (28, against a real `nocturne-server` —
 the free edition, and the ISP edition for the ledger switch — and a real
 OpenAI-compatible endpoint served by the test process) and
 `ui/tests/assistant.shots.ts` (`pnpm shots`, 21 PNGs a theme into
@@ -67,13 +68,35 @@ interface, the way `NOCTURNE_SERVER_BIN` skips cargo.
   it; this is the screen's half of that distinction. The step also names the
   RPC methods that tool may reach at all (`ai.tools`), which is what makes an
   answer auditable rather than merely plausible.
-* **Attach, then read, then drop.** `stream.ts` holds events that arrive
-  before `ai.chats.get` answers, ignores anything the snapshot already covers,
-  raises `gap` on a jump in `seq` rather than rendering a hole, and throws the
-  live turn away the moment the stored message for it arrives — which the
-  backend appends *before* it sends `done`, so the full answer lands exactly
-  once. A turn that was already running when this window attached is marked
-  and says so on screen; it is replaced in full when it ends.
+* **A read never decides what becomes of an event.** The history has a turn
+  once it has ended, and the events are all there is of it until then, so
+  neither can stand in for the other. `stream.ts` used to ignore an event
+  whose number the last read already covered: a read that overtook the socket
+  swallowed the question the turn was waiting on, and so did every number a
+  restarted engine used again (it stores its count only when a turn ends).
+  Now everything heard of the running turn is kept, by number, and thrown away
+  when the history holds that turn's message, so the full answer lands exactly
+  once. What is kept is as long as what is on the screen, however long nothing
+  is read.
+* **What is missing is drawn as missing.** A jump in `seq` asks for a read,
+  and the hole stays marked until the turn ends: "The port is" and "down" are
+  not joined over a lost "not". A turn that was already running when this
+  window attached says so instead; both are replaced in full when it ends.
+* **A question is asked by two ways.** By its event, and by `approvals` in
+  `ai.chats.get`, which has what the running turn is waiting on. Up to the
+  number a read was answered at, that list decides which are open; after it,
+  the events do. So a reload, a look at another screen, a dock opened again,
+  a dropped socket and `events.lagged` all bring the card back, and a
+  question answered in another window goes.
+* **Any order, not the likely one.** `chat.test.ts` plays the engine, which
+  writes and publishes in the order the real one does, and draws the order of
+  events, reads, losses and restarts at random from fixed seeds
+  (`VITE_SEEDS=20` looks twenty times as far). It holds at every moment that
+  nothing is shown twice, that the running turn is on the screen exactly as
+  far as it has arrived, with a mark where some of it is missing, and that a
+  question stays for as long as it waits and goes when its end arrives; and at
+  the end, that the screen says what the engine does. A change to when the
+  engine stores what belongs in there too.
 * **The composer is never remounted when the chat changes.** It used to be
   keyed on the chat id; the list refreshing underneath a half-typed message
   threw the message away (and made the end-to-end suite flaky in a way that
@@ -91,21 +114,6 @@ interface, the way `NOCTURNE_SERVER_BIN` skips cargo.
 
 ## What the backend made awkward
 
-* **`ai.chats.get` can answer with a `seq` newer than its `messages`.** The
-  handler reads the stored messages and then the sequence number, so a turn
-  that finishes between the two is reported with a `seq` that covers events
-  whose message is not in the answer. A client that trusts the contract
-  ("anything above this is yet to come") then treats that whole turn as
-  already seen and shows nothing, for ever. `useLiveChat` carries a watchdog
-  for it: while the chat says a turn is running and nothing has arrived for
-  two seconds, it reads again. Taking the sequence number first, or taking
-  both under one lock, would remove the need.
-* **A pending approval is only ever an event.** If the window reloads while a
-  tool is waiting for `ai.approve`, nothing in `ai.chats.get` says so: the
-  turn sits in the gate until `approval_timeout_s` and the user cannot answer
-  it. `ai.chats.get` returning the pending `{call_id, name, title, detail}`
-  would make approvals survive a reload — which, for the one feature that
-  stops to ask a human, is worth more than it costs.
 * **A tool result is a 120-character summary and nothing else.** The step can
   say *what* ran and *what came back in one line*, but an engineer auditing an
   answer wants the rows. The full result exists (it is what went to the
@@ -219,11 +227,22 @@ What the backend (or the shell) made awkward this time:
   conversation in consecutive frames, which fails every time without the
   change. The card also measures before its first paint (`useLayoutEffect`)
   so it appears at its final size.
+  There was one more order, met once in some thousand cards: one card goes,
+  the browser moves the view up into what is left, and the next card is there
+  before a frame has reported either. The browser's own scroll then came first
+  and passed for the reader's. `DockTranscript` now finds the end again at
+  every change of what is in it, before anything else can happen, and when the
+  room for it changes (the message field grows as one types). The third card
+  only overflowed because of a second mistake: when the chat was slow to be
+  read, the window that had sent the message was told that the answer "was
+  already being written", which took the room.
+  And whoever had scrolled up to read was not told at all that a question
+  waited below, until the turn gave up on it: `waiting` now puts a line
+  between the transcript and the message field, "The assistant is waiting for
+  you", with a button that goes there.
 * A step's summary in a narrow step was cut mid-word ("flow collector not
   lister"): a flex container draws no ellipsis for its own text. It is in a
   box of its own now and ends in one.
-* An approval is still only an event (see above): a reload loses the card
-  until `approval_timeout_s` answers it with "nobody answered".
 
 ## What was changed after looking at the screenshots
 

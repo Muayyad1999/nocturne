@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-monitor", "cargo test -p nocturne-monitor --lib -- --test-threads 64", "cargo test -p nocturne-monitor --lib", "cargo clippy -p nocturne-monitor -p nocturne-suite --all-targets -- -D warnings", "cargo test -p nocturne-suite", "pnpm --dir ui run typecheck", "pnpm --dir ui test"], "tests": [], "keep": []}

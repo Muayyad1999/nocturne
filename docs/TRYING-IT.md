@@ -7,8 +7,12 @@ is"), and does nothing to a device you have not given it.
 
 ## Which file
 
-The files are on the release page. There are two editions and three
-platforms; take one row. `<version>` is the release's version, the same in
+**For now Nocturne is built for Windows only.** The macOS and Linux files
+below are those of the releases up to `v0.1.0-alpha.4`; newer ones will have
+them again when the turn of those systems comes.
+
+The files are on the release page. There are two editions; take one row.
+`<version>` is the release's version, the same in
 every file name — for the release tagged `v0.1.0` it is `0.1.0`, and
 `Nocturne_0.1.0_x64-setup.exe` is the Windows file.
 
@@ -129,21 +133,26 @@ nobody has paid to have vouched for, not something to work around quietly.
 
 Launch it. There is no sign-in and nothing to configure.
 
-**Go to Lab and create one from an example.** The demo campus is the most
-interesting; "basic switching" is the easiest to follow. This is the point
-of the first ten minutes, and here is why: a simulated device in Nocturne is
-an ordinary inventory device with `transport: sim`, and **every other part of
-the application treats it exactly as hardware**. So the moment a lab is
-running:
+**Press *Start the demo network* on the first page.** It makes the *Campus*
+lab and starts it. The other examples are under **Lab → New lab**
+(*Basic switching* is the easiest to follow): there, press **Start** once the
+lab is open, because a lab that is not running answers nothing. This is the
+point of the first ten minutes, and here is why: a simulated device in
+Nocturne is an ordinary inventory device with `transport: sim`, and **every
+other part of the application treats it exactly as hardware**. So while a
+lab is running:
 
-* **Devices** lists them with what they actually reported.
+* **Devices** lists them. Open one and press **Collect** to read what it
+  reports.
 * **Terminal** gives you a console. Type `show ip interface brief`.
 * **Monitoring** polls them and draws real interface rates.
 * **Topology** finds the links and draws the map, with load on the lines.
-* **Config** backs them up and shows you what changed between versions.
+* **Config** backs them up when you ask it to (**Back up all**, or a
+  schedule) and shows you what changed between versions.
 * **Changes** will plan an edit, show you the predicted configuration and the
   commands, and refuse to apply anything until you approve *that exact plan*.
-* **Assistant** can use all of it, if you put an API key in Settings. It can
+* **Assistant** can use all of it, once you have added a model under
+  **Assistant → Models**: an API key, or a model on your own machine. It can
   draft and plan a change; whether one may be applied is decided by the
   change engine, never by the model.
 
@@ -162,9 +171,11 @@ Nocturne again is the way back.
 
 ## Pointing it at something real
 
-**Devices → add a device.** It needs an address and a credential; the
-credential is encrypted at rest and never appears in a log, an event, a job
-output or anything a model is shown.
+**Devices → add a device.** It needs an address, and a credential when
+Nocturne is to log in; something you only want to see up or down (a camera,
+a small switch without a login) needs none. The credential is encrypted at
+rest and never appears in a log, an event, a job output or anything a model
+is shown.
 
 Two things worth knowing before you do:
 
@@ -226,7 +237,7 @@ This has been run by very few people. The useful things to say are:
 With a report, say which version and edition **Settings → About** shows
 (or what `nocturne --version` printed), and send `logs/nocturne.log` from the
 data folder above if something went wrong; nothing in it is a password or a
-configuration.
+configuration. The server writes no such file: send what it printed.
 
 `docs/STATUS.md` says what is built and how each part was checked, including
 what has only ever been tested against a simulator. It is written to be read

@@ -73,6 +73,8 @@ describe('originSentence', () => {
   it('says how a version came to be stored', () => {
     expect(originSentence('scheduled')).toContain('schedule');
     expect(originSentence('pre-change')).toContain('before a change');
+    expect(originSentence('playbook')).toContain('step of a playbook');
+    expect(originSentence('trigger')).toContain('a trigger fired');
   });
 
   it('quotes an origin it has never seen rather than inventing one', () => {
