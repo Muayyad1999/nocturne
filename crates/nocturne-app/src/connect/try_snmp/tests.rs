@@ -485,6 +485,21 @@ async fn an_agent_without_a_name_has_answered_all_the_same() {
 }
 
 #[tokio::test]
+async fn an_agent_that_never_stops_describing_itself_is_cut_short() {
+    let bench = bench().await;
+    let app = &bench.app;
+    let endless = "x".repeat(20_000);
+    let switch = switch(with_ports(&endless, &endless)).await;
+    let login = community(app).await;
+    let id = monitored(app, "talker", Some(&login), switch.port).await;
+    let answer = test(app, &id).await;
+    assert_eq!(answer["snmp"]["ok"], true, "{}", answer["snmp"]["error"]);
+    for said in ["sys_name", "sys_descr"] {
+        assert_eq!(answer["snmp"][said].as_str().unwrap().len(), 255, "{said}");
+    }
+}
+
+#[tokio::test]
 async fn an_agent_that_tells_its_name_and_nothing_else_is_not_called_fine() {
     let bench = bench().await;
     let app = &bench.app;
