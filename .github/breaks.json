@@ -1,0 +1,44 @@
+[
+ {
+  "name": "the card speaks for channels this screen does not listen to",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "  const ringing = mine.filter((channel) => channel.enabled);\n  switch",
+  "new": "  const ringing = channels.filter((channel) => channel.enabled);\n  switch",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "speech and the sample's name take channels this screen does not listen to",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "const ringing = channels && listened(channels, prefs, desktop).filter((channel) => channel.enabled);",
+  "new": "const ringing = channels && channels.filter((channel) => channel.enabled);",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "only the channels in quiet hours now: the card speaks of quiet hours of a silent channel",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "const quietAtTimes = audible.some(",
+  "new": "const quietAtTimes = channels.some(",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "removing the sound says nothing when the browser would not delete it",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "if (sure) await attempt(removeOwnSound());",
+  "new": "if (sure) await removeOwnSound().catch(() => undefined);",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "the notification's click does not bring the window forward",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "        window.focus();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "a list read again stays in its error's place: nothing says when it was read",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "They are shown as they were at ${formatTime(query.dataUpdatedAt)}",
+  "new": "They are shown as they were",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ }
+]
