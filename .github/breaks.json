@@ -1,0 +1,51 @@
+[
+ {
+  "name": "dav: the shortest frame ends the program",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "let content = frame.get(HEAD..frame.len() - TAIL_SIZE);",
+  "new": "let content = Some(&frame[HEAD..frame.len() - TAIL_SIZE]);",
+  "test": "cargo test -p nocturne-video --lib -- a_frame_with_no_room"
+ },
+ {
+  "name": "dav: false beginnings are followed for ever",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "if none > MAX_FALSE {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-video --lib -- a_file_of_false_beginnings"
+ },
+ {
+  "name": "AAC heads without a bit are read",
+  "file": "crates/nocturne-video/src/sound.rs",
+  "old": "if size == 0 {\n                    return",
+  "new": "if false {\n                    return",
+  "test": "cargo test -p nocturne-video --lib -- sound_that_lies"
+ },
+ {
+  "name": "invented names fill the camera",
+  "file": "crates/nocturne-video/src/camera/door.rs",
+  "old": "if self.wrong.len() >= MAX_WRONG && !self.wrong.contains_key(&whom) {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-video --lib -- invented_names"
+ },
+ {
+  "name": "the lock is forgotten for room",
+  "file": "crates/nocturne-video/src/camera/door.rs",
+  "old": "wrong.until.is_some_and(|until| until > now)",
+  "new": "wrong.until.is_some_and(|until| until < now)",
+  "test": "cargo test -p nocturne-video --lib -- invented_names"
+ },
+ {
+  "name": "a viewer who never reads fills the camera",
+  "file": "crates/nocturne-video/src/camera/server.rs",
+  "old": "let room = one.out.len() < MAX_OUT;",
+  "new": "let room = true;",
+  "test": "cargo test -p nocturne-video --lib -- a_viewer_who_asks_and_never_reads"
+ },
+ {
+  "name": "any distance between pictures is multiplied",
+  "file": "crates/nocturne-video/src/camera/film.rs",
+  "old": "ms.saturating_mul(fps) / 1000",
+  "new": "ms * fps / 1000",
+  "test": "cargo test -p nocturne-video --lib -- a_viewer_can_want_whole_pictures"
+ }
+]
