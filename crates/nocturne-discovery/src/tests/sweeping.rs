@@ -1090,18 +1090,22 @@ async fn a_resolver_is_not_asked_for_hundreds_of_names_at_once() {
         );
     }
     probes.slow_resolver(Duration::from_millis(1_500));
+    // What Windows starts with; a request alone may only ask for less.
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"concurrency": 400}}),
+        )
+        .await
+        .unwrap();
     let (scan_id, _) = support::scan(
         &lab.app,
-        json!({"targets": "10.0.0.1-10.0.0.200", "ports": "", "concurrency": 400}),
+        json!({"targets": "10.0.0.1-10.0.0.200", "ports": ""}),
     )
     .await
     .unwrap();
     assert_eq!(support::hosts(&lab.app, &scan_id).await.len(), 200);
-    assert!(
-        probes.most_lookups_at_once() <= 64,
-        "{} at once",
-        probes.most_lookups_at_once()
-    );
+    assert_eq!(probes.most_lookups_at_once(), 64);
 }
 
 #[tokio::test(start_paused = true)]
