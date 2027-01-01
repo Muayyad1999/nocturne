@@ -171,7 +171,8 @@ function AlertRules() {
                   onSelect: async () => {
                     const ok = await confirm({
                       title: `Delete the rule “${rule.name}”?`,
-                      description: 'Nothing it has already raised is removed; it simply stops being evaluated.',
+                      description:
+                        'Its open alerts are resolved, and whoever was told of them is told so. Everything it raised stays in the list of resolved alerts.',
                       confirmLabel: 'Delete',
                       tone: 'danger',
                     });
