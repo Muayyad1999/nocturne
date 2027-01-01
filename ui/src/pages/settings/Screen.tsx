@@ -417,32 +417,31 @@ function Now({ now, desktop }: { now: Moment; desktop: boolean }) {
           {offline && ' The engine is offline: no new alert reaches this screen until it is back.'}
         </p>
       </div>
-      {(mutable || muted) && (
-        <div className={styles.actions}>
-          {waiting && (
-            <Button variant="primary" icon={Volume2} loading={turningOn} onClick={() => void turnOn()}>
-              Turn on sound here
-            </Button>
-          )}
-          {muted && (
-            <Button icon={Volume2} onClick={unmuteThisScreen}>
-              Unmute
-            </Button>
-          )}
-          {mutable && (
-            <DropdownMenu
-              aria-label="Mute this screen"
-              placement="bottom-end"
-              items={MUTE_CHOICES.map((choice) => ({ label: choice.label, onSelect: () => muteThisScreen(choice.ms) }))}
-              trigger={
-                <Button icon={VolumeX} trailingIcon={ChevronDown}>
-                  Mute here
-                </Button>
-              }
-            />
-          )}
-        </div>
-      )}
+      {/* There also without a button: its row stays, and the switch that took the button away stays under the pointer. */}
+      <div className={styles.actions}>
+        {waiting && (
+          <Button variant="primary" icon={Volume2} loading={turningOn} onClick={() => void turnOn()}>
+            Turn on sound here
+          </Button>
+        )}
+        {muted && (
+          <Button icon={Volume2} onClick={unmuteThisScreen}>
+            Unmute
+          </Button>
+        )}
+        {mutable && (
+          <DropdownMenu
+            aria-label="Mute this screen"
+            placement="bottom-end"
+            items={MUTE_CHOICES.map((choice) => ({ label: choice.label, onSelect: () => muteThisScreen(choice.ms) }))}
+            trigger={
+              <Button icon={VolumeX} trailingIcon={ChevronDown}>
+                Mute here
+              </Button>
+            }
+          />
+        )}
+      </div>
     </Place>
   );
 }
@@ -535,15 +534,6 @@ function Listening({ prefs, change, saved, channels }: Part & { channels: readon
           in <RulesLink />.
         </>
       }
-      actions={
-        <span className={cx(shared.saved, styles.savedInHead)} data-show={saved === 'listen' || undefined} aria-live="polite">
-          {saved === 'listen' && (
-            <>
-              <Icon icon={Check} size={12} /> Saved
-            </>
-          )}
-        </span>
-      }
     >
       <div className={shared.stack}>
         <RadioGroup
@@ -589,6 +579,14 @@ function Listening({ prefs, change, saved, channels }: Part & { channels: readon
           </p>
         )}
       </div>
+      {/* Under the choice, as in every row, where its line is kept free: beside the heading it would narrow the text above the ticks. */}
+      <span className={shared.saved} data-show={saved === 'listen' || undefined} aria-live="polite">
+        {saved === 'listen' && (
+          <>
+            <Icon icon={Check} size={12} /> Saved
+          </>
+        )}
+      </span>
     </Group>
   );
 }

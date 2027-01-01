@@ -467,7 +467,7 @@ describe('Settings → This screen', () => {
     const saved = () =>
       [...main().querySelectorAll('[aria-live="polite"][data-show]')]
         .filter((el) => words(el) === 'Saved')
-        .map((el) => words(el.closest('header')?.querySelector('h3') ?? el.parentElement?.previousElementSibling?.querySelector('span')));
+        .map((el) => words(el.parentElement?.previousElementSibling?.querySelector('h3, span')));
     expect(saved()).toEqual([]);
     const choices: [string, () => Promise<void>][] = [
       ['What this screen listens to', () => click(radio('Only those ticked here'))],
@@ -680,6 +680,8 @@ describe('Settings → This screen', () => {
       // What keeps sound back can be undone from here, and only what would sound can be muted.
       expect(Boolean(button('Unmute')), label).toBe(/^Muted|also muted/.test(`${label}${text}`));
       expect(Boolean(button('Mute here')), label).toBe(/^(Sound on|Muted|Quiet hours)/.test(label));
+      // The row of the buttons stays without one, or what is below would move from under the pointer that switched sound off.
+      expect(card()?.children, label).toHaveLength(2);
       // A list of no channels is not an empty box.
       expect(Boolean(main().querySelector('[aria-label="Screen channels"]')), label).toBe(rows.length > 0);
       // Whatever has to be put right in Monitoring is one press away.

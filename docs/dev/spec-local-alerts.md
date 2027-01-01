@@ -996,7 +996,10 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
     with **Turn on sound here**, which says what to do where the browser still
     refuses. The first press anywhere on the page turns sound on at its very
     start, so the card keeps still until the press has become a click: nothing
-    moves away from under it;
+    moves away from under it. Nor does a tick or a switch move itself: the
+    card keeps the place of its buttons and of a second line (a third where it
+    is narrow) while it has neither, and "Saved" stands under the list of
+    channels, on a line kept for it;
   * in a browser only: which channels this screen listens to — every one,
     also those added later, or those ticked, each with its floor, whether it
     speaks, that it makes no sound or only for resolved alerts, its quiet

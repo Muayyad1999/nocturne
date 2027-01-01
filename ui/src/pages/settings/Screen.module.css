@@ -17,8 +17,6 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--sp-12) var(--sp-16);
   align-items: center;
-  /* As high without its button as with it, or switching sound off moves the switch itself. */
-  min-height: 54px;
   padding: var(--sp-12) var(--sp-16);
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
@@ -42,6 +40,16 @@
   color: var(--text-2);
 }
 
+/* As high without a button, or with a line less to say: a switch or a tick below changes both, and would move from under the pointer. */
+.nowText p {
+  align-content: center;
+  min-height: 2lh;
+}
+
+.now > .actions {
+  min-height: var(--control-md);
+}
+
 /* The state's name, on as many lines as a phone needs. */
 .nowText > span {
   flex-shrink: 1;
@@ -50,9 +58,15 @@
   white-space: normal;
 }
 
-@container settings (max-width: 600px) {
+@container settings (max-width: 680px) {
   .now {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container settings (max-width: 480px) {
+  .nowText p {
+    min-height: 3lh;
   }
 }
 
@@ -73,12 +87,6 @@
   white-space: normal;
   overflow-wrap: normal;
   text-align: start;
-}
-
-/* "Saved" has its place before it is there: taking it from the text beside it, it broke a line, and the ticks jumped from under the pointer. */
-.savedInHead {
-  justify-content: flex-end;
-  min-width: 52px;
 }
 
 /* The channels to listen to: a list of its own height, however many there are. */
