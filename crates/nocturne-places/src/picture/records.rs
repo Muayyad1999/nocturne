@@ -98,6 +98,9 @@ pub struct Records {
     given: Shards<Entry, Given>,
     /// `place:<id>` and why it cannot be read.
     unreadable: Arc<BTreeMap<String, String>>,
+    /// What those rows have that only one may have, a slot ([`slot_of`]) or a
+    /// socket by its `Ref`, and which of them has it.
+    held: Arc<BTreeMap<String, String>>,
 }
 
 /// What a row hangs on. Two versions of a row with the same threads are in the
@@ -415,6 +418,25 @@ impl Records {
 
     pub fn unreadable(&self) -> &BTreeMap<String, String> {
         &self.unreadable
+    }
+
+    /// Whether this is written down in a form this version cannot read: it is
+    /// there, and nothing can be said about it.
+    pub fn is_unreadable(&self, of: &Ref) -> bool {
+        !self.unreadable.is_empty()
+            && (self.unreadable.contains_key(of.as_str())
+                || of
+                    .gear_of_port()
+                    .is_some_and(|gear| self.unreadable.contains_key(gear.as_str())))
+    }
+
+    /// The unreadable row that has this slot or socket.
+    pub fn held(&self, what: &str) -> Option<&str> {
+        self.held.get(what).map(String::as_str)
+    }
+
+    pub fn holds(&mut self, of: &str, what: String) {
+        Arc::make_mut(&mut self.held).insert(what, of.to_owned());
     }
 
     /// A row that stays where it is, unread and untouched.

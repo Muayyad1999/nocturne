@@ -413,7 +413,13 @@ fn kept(prepared: &Prepared, answer: Option<Answer>) -> (Detail, Head) {
             prepared.changes.iter().map(StepRow::of).collect()
         },
         names,
-        sites: prepared.sites.writes.clone(),
+        // Nothing of a step that forgets is ever taken back, and the Site it
+        // goes from has the name that was forgotten.
+        sites: if prepared.forgetting.is_some() {
+            Vec::new()
+        } else {
+            prepared.sites.writes.clone()
+        },
         whys: prepared.whys.clone(),
         sent: prepared.sent,
         answer,

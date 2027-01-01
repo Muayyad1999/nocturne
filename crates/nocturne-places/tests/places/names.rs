@@ -146,3 +146,26 @@ async fn a_name_that_leads_nowhere_offers_what_is_nearly_like_it() {
         None
     );
 }
+
+/// The core's own `not_found` puts "was not found" behind the name of a thing.
+/// Behind a whole sentence it reads as if two people spoke at once.
+#[tokio::test]
+async fn what_is_not_there_is_said_in_one_sentence() {
+    let world = World::new();
+    world.campus().await;
+    for (method, params, said) in [
+        (
+            "places.secret.show",
+            json!({"ref": "Building B"}),
+            "Building B has nothing called “Door code”",
+        ),
+        ("places.history", json!({"step": 77}), "There is no step 77"),
+        ("places.undo", json!({"step": 77}), "There is no step 77"),
+    ] {
+        let err = world.refused(method, params).await;
+        assert_eq!((err.code, err.message.as_str()), ("not_found", said));
+    }
+    let err = world.refused("places.get", json!({"ref": "Nowhere"})).await;
+    assert_eq!(err.code, "not_found");
+    assert!(!err.message.ends_with("was not found"), "{err}");
+}

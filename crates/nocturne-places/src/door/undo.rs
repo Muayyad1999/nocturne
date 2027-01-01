@@ -19,7 +19,7 @@ use super::prepare::{Prepared, moment};
 use super::step::{self, Detail, SiteWrite};
 use super::types::{Applied, AppliedOp, Status, day};
 use super::{Make, hash, through};
-use crate::ops::{self, SecretMove, counted};
+use crate::ops::{self, SecretMove, counted, not_there};
 use crate::out::Caller;
 use crate::picture::{self, Draft, Picture};
 use crate::settings;
@@ -156,7 +156,7 @@ fn prepare(
 ) -> AppResult<(Prepared, Found)> {
     let store = app.store();
     let line = step::line(store, params.step)?
-        .ok_or_else(|| AppError::not_found(format!("There is no step {}", params.step)))?;
+        .ok_or_else(|| not_there(format!("There is no step {}", params.step)))?;
     if let Some(why) = why_not(&line) {
         return Err(AppError::invalid(why));
     }
@@ -469,6 +469,22 @@ impl TextsBack {
                     });
                 named.extend(later.cloned());
             }
+        }
+        // One the step brought goes again, and its text with it.
+        for (of, _) in open {
+            let stays = back.named.get(of).map(Vec::as_slice).unwrap_or_default();
+            let goes = now(of).iter().filter(|now| {
+                !stays.contains(now)
+                    && !back
+                        .moves
+                        .iter()
+                        .any(|step| step.from == *of && step.from_name == now.name)
+            });
+            let lost: Vec<String> = goes
+                .map(|secret| format!("“{}” of {}", secret.name, base.view().name(of)))
+                .filter(|text| !back.lost.contains(text))
+                .collect();
+            back.lost.extend(lost);
         }
         back
     }

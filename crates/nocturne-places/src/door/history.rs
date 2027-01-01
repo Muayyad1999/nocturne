@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use super::step::{self, COLUMNS, Line, Named, StepRow};
 use super::undo::why_not;
-use crate::ops::{any_of, fields_that_differ, refused};
+use crate::ops::{any_of, fields_that_differ, not_there, refused};
 use crate::picture;
 use crate::tree::Page;
 
@@ -196,7 +196,7 @@ pub(super) fn whose(app: &App, said: &Said) -> AppResult<Ref> {
 
 fn one(app: &App, step: i64) -> AppResult<HistoryPage> {
     let line = step::line(app.store(), step)?
-        .ok_or_else(|| AppError::not_found(format!("There is no step {step}")))?;
+        .ok_or_else(|| not_there(format!("There is no step {step}")))?;
     let changes = step::detail(app.store(), step)?.map(|detail| {
         let names = detail.names;
         detail

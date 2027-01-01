@@ -1,5 +1,7 @@
 //! `places.forget`: a text that is gone from the record and from the history.
 
+use std::io::Read;
+
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -114,4 +116,59 @@ async fn forgetting_survives_a_restart() {
     assert!(!whole_history(&world).await.contains("Bob Stone"));
     assert!(text(&world.get("Closet 2A").await["record"]["notes"]).starts_with("removed on "));
     world.app.shutdown();
+}
+
+/// The name of a building stands in the Site of what is in it, and the
+/// history keeps which Site was written when.
+#[tokio::test]
+async fn a_forgotten_name_is_not_left_in_the_sites_that_were_written() {
+    let world = World::new();
+    world
+        .write(json!([
+            {"op": "place.save", "tmp": "b", "name": "Stone House", "kind": "building"},
+            {"op": "place.save", "name": "Closet 1", "kind": "closet", "parent": "tmp:b"},
+        ]))
+        .await;
+    let id = world.device("SW-1").await;
+    world
+        .ask(
+            "places.set",
+            json!({"things": ["SW-1"], "to": "Closet 1", "fill_site": true}),
+        )
+        .await;
+    assert_eq!(world.site(&id).await, "Stone House");
+    world
+        .write(json!([{"op": "gear.save", "ref": "SW-1", "notes": "the left one"}]))
+        .await;
+
+    world
+        .ask(
+            "places.forget",
+            json!({"ref": "Stone House", "what": "name"}),
+        )
+        .await;
+    let history = whole_history(&world).await;
+    assert!(!history.contains("Stone House"), "{history}");
+    // Neither is it in what no method answers with: the rows as they are kept
+    // to be taken back.
+    let steps = world.history(json!({})).await;
+    for step in steps {
+        let packed: Vec<u8> = world
+            .app
+            .store()
+            .with(|conn| {
+                conn.query_row(
+                    "SELECT body FROM places_step WHERE id = ?1",
+                    [step["step"].as_i64()],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap();
+        let mut kept = String::new();
+        flate2::read::ZlibDecoder::new(packed.as_slice())
+            .read_to_string(&mut kept)
+            .unwrap();
+        assert!(!kept.contains("Stone House"), "{}: {kept}", step["title"]);
+    }
+    assert!(world.site(&id).await.starts_with("removed on "));
 }
