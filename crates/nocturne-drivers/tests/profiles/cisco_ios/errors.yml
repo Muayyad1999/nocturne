@@ -81,6 +81,8 @@ config:
     - output: "service-policy output parent\nConfigured Percent results in out of range kbps. Allowed range is 8-1000000. The present CIR value is 4.\n"
       error: "Configured Percent results in out of range kbps. Allowed range is 8-1000000. The present CIR value is 4."
     - "CBWFQ: Not supported on ATM interfaces with UBR configuration.\n"
+    # Seen only on Cisco's community forum (IOS 12.4(24)T2).
+    - "Sum total of class bandwidths exceeds 99 percent\n"
   clean:
     # Notes about a side effect of a command that was accepted.
     - "% Access VLAN does not exist. Creating vlan 30\n"
