@@ -442,7 +442,8 @@ for it; two starts of one lab make one running lab; a lab being loaded
 counts against the limit; what is drawn while a lab is being started is in
 the lab that runs and in its record; a lab that is only tidied meanwhile is
 loaded once; a start ends although somebody goes on drawing; a lab deleted
-while it is being started does not run and leaves no device; the campus reset twice, side by side, ends in
+while it is being started does not run and leaves no device; a start gives up
+when the application closes; the campus reset twice, side by side, ends in
 the same state (clock, canvas, every device's tables). The sliced settle
 against one long settle, from six phases of a slice, loaded and rebooted
 with a console on every device. Capture across the sequence-number wrap

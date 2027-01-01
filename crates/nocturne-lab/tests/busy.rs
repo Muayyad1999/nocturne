@@ -719,3 +719,18 @@ async fn a_start_ends_although_somebody_goes_on_drawing() {
         RING + drawn
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_gives_up_when_the_application_closes() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    std::thread::sleep(HEAD_START);
+    app.shutdown();
+    let answer = start.await.unwrap().result;
+    let err = answer.expect_err("nothing starts while it closes");
+    assert_eq!(err.code, "unavailable", "{err:?}");
+    let view = app.rpc("labs.get", json!({ "id": ring })).await.unwrap();
+    assert_eq!(view["running"], false);
+}
