@@ -230,7 +230,7 @@ test('says where the data lives', async ({ page }) => {
 
   const licences = page.getByRole('list', { name: 'Licences' });
   await licences.getByText('the open collection Recog').click();
-  await expect(licences.getByText('Rapid7')).toBeVisible();
+  await expect(licences.getByText('Copyright (c) 2014-2015, Rapid7')).toBeVisible();
 
   expect(console.messages, backend.log()).toEqual([]);
 });

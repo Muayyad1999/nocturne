@@ -21,8 +21,8 @@ pub mod syslog;
 pub mod tcp;
 pub mod tftp;
 pub mod tls;
-pub mod traces;
 pub mod traceroute;
+pub mod traces;
 pub mod whois;
 
 mod error;
