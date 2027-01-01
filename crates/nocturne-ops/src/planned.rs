@@ -707,6 +707,21 @@ mod tests {
                 goes_on: true,
             })
         );
+        // Out at one end only: long before it, or long after it.
+        assert_eq!(
+            pieces(&one(1, 33).1),
+            [
+                (1, Some(30), beside, false, true),
+                (30, Some(34), "the work", true, false),
+            ]
+        );
+        assert_eq!(
+            pieces(&one(31, 60).1),
+            [
+                (31, Some(36), "the work", false, true),
+                (36, Some(91), beside, true, false),
+            ]
+        );
         // A few minutes before and after belong to the work itself.
         assert_eq!(
             pieces(&one(20, 30).1),
