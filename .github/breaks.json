@@ -1,0 +1,149 @@
+[
+ {
+  "name": "the press that turns sound on is swallowed",
+  "file": "ui/src/app/LocalAlerts/Strip.tsx",
+  "old": "[place, line.key, line.kind, line.silenced]",
+  "new": "[place, line.key, line.kind, line.heldBack, line.silenced]",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts/LocalAlerts.test.tsx"
+ },
+ {
+  "name": "the strip's buttons do not say which alert",
+  "file": "ui/src/app/LocalAlerts/Strip.tsx",
+  "old": "<Button size=\"sm\" aria-describedby={describedBy} onClick={() => askToAcknowledge(alert)}>",
+  "new": "<Button size=\"sm\" onClick={() => askToAcknowledge(alert)}>",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "the note is not described by its alert",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "<Textarea data-autofocus aria-describedby={alertId} value",
+  "new": "<Textarea data-autofocus value",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "a conflict is shown as an error",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "if (error?.code !== 'conflict') return null;",
+  "new": "if (error?.code !== 'not_found') return null;",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "the day of an older answer is left out",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "day === formatDate(Date.now())",
+  "new": "day.length > 0",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "the focus is dropped when somebody else answers",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "if (answered) outcome.current?.focus();",
+  "new": "if (!answered) outcome.current?.focus();",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "what was announced stays on the page",
+  "file": "ui/src/app/LocalAlerts/LiveRegions.tsx",
+  "old": "return over ? null : <span>{text}</span>;",
+  "new": "return <span data-over={over}>{text}</span>;",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts"
+ },
+ {
+  "name": "a lost connection is said at once",
+  "file": "ui/src/app/LocalAlerts/LiveRegions.tsx",
+  "old": "export const LOST_MS = 30_000;",
+  "new": "export const LOST_MS = 300;",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts/LocalAlerts.test.tsx"
+ },
+ {
+  "name": "a page that is only opening says it lost the connection",
+  "file": "ui/src/app/LocalAlerts/LiveRegions.tsx",
+  "old": "if (!stood) return;",
+  "new": "",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts/LocalAlerts.test.tsx"
+ },
+ {
+  "name": "only a lost connection is not connected, one being made is",
+  "file": "ui/src/app/LocalAlerts/statusItem.ts",
+  "old": "connection.state === 'online'",
+  "new": "connection.state !== 'offline'",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts"
+ },
+ {
+  "name": "not connected has no warning tone",
+  "file": "ui/src/app/LocalAlerts/statusItem.ts",
+  "old": "      label: NOT_CONNECTED,\n      tone: 'warn',",
+  "new": "      label: NOT_CONNECTED,",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts/statusItem.test.ts"
+ },
+ {
+  "name": "not connected takes the click for one that turns sound on",
+  "file": "ui/src/app/LocalAlerts/statusItem.ts",
+  "old": "useAskedAtPress(connected && state",
+  "new": "useAskedAtPress(state",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts/LocalAlerts.test.tsx"
+ },
+ {
+  "name": "a name in Arabic is cut at its beginning",
+  "file": "ui/src/app/LocalAlerts/Strip.tsx",
+  "old": "<span className={styles.device} dir=\"auto\"",
+  "new": "<span className={styles.device}",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "the title mark is dropped when the page changes",
+  "file": "ui/src/app/Header/pageHeader.ts",
+  "old": "usePageHeaderStore.setState({ pageTitle: title });",
+  "new": "usePageHeaderStore.setState({ pageTitle: title, mark: null });",
+  "test": "cd ui && pnpm exec vitest run src/app/Header"
+ },
+ {
+  "name": "the dialog asks about the alert on the strip, not the one of the row",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "  const alert = useAckTarget((state) => state.alert);",
+  "new": "  const asked = useAckTarget((state) => state.alert);\n  const named = useStrip((state) => state.lines[0]?.alert ?? null);\n  const alert = asked && named;",
+  "test": "cd ui && pnpm exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "the bell's unread count is not raised by a recorded line",
+  "file": "ui/src/design/Toast/toasts.ts",
+  "old": "      history: [item, ...state.history].slice(0, HISTORY_LIMIT),\n      unread: state.unread + 1,\n    }));\n    return item.id;\n  },\n  markAllRead",
+  "new": "      history: [item, ...state.history].slice(0, HISTORY_LIMIT),\n      unread: state.unread,\n    }));\n    return item.id;\n  },\n  markAllRead",
+  "test": "cd ui && pnpm exec vitest run src/design/Toast"
+ },
+ {
+  "name": "the strip stays one line on a phone",
+  "file": "ui/src/app/LocalAlerts/Strip.module.css",
+  "old": "  .strip > .line .what {\n    flex: 1 0 100%;\n  }",
+  "new": "  .strip > .line .what {\n    flex: 1 1 0;\n  }",
+  "test": "cd ui && pnpm exec playwright test tests/alert-strip.spec.ts --project=e2e --trace off"
+ },
+ {
+  "name": "the buttons of a list row stay beside its words on a phone",
+  "file": "ui/src/app/LocalAlerts/Strip.module.css",
+  "old": "    flex-direction: column;\n    align-items: stretch;\n    gap: var(--sp-6);",
+  "new": "    gap: var(--sp-6);",
+  "test": "cd ui && pnpm exec playwright test tests/alert-strip.spec.ts --project=e2e --trace off"
+ },
+ {
+  "name": "a long name runs out of the dialog",
+  "file": "ui/src/app/LocalAlerts/Strip.module.css",
+  "old": "  overflow-wrap: anywhere;\n}\n\n.ackTitle,",
+  "new": "}\n\n.ackTitle,",
+  "test": "cd ui && pnpm exec playwright test tests/alert-strip.spec.ts --project=e2e --trace off"
+ },
+ {
+  "name": "the header's search keeps its width on a phone",
+  "file": "ui/src/app/Header/Header.module.css",
+  "old": "  flex: 0 1 auto;",
+  "new": "  flex: none;",
+  "test": "cd ui && pnpm exec playwright test tests/alert-strip.spec.ts --project=e2e --trace off"
+ },
+ {
+  "name": "the button that turns sound on stands first on a phone",
+  "file": "ui/src/app/LocalAlerts/Strip.module.css",
+  "old": "    order: 1;",
+  "new": "    order: 0;",
+  "test": "cd ui && pnpm exec playwright test tests/alert-strip.spec.ts --project=e2e --trace off"
+ }
+]
