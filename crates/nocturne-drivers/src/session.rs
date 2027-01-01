@@ -1582,6 +1582,7 @@ cli:
     - {prompt: 'Destination filename \[[^\]]*\]\?\s*$', answer: ""}
   unsolicited: ['%[A-Z0-9_]+-[0-7]-[A-Z0-9_]+: ']
   timeout_s: 2
+  typing: {banners: [motd]}
 config:
   syntax: ios
   enter: [configure terminal]
