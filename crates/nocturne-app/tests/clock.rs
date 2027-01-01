@@ -1,8 +1,9 @@
 //! The clock of a whole application, which is one per process: this file
-//! holds one test, and everything in it happens one after the other.
+//! holds one test, and everything in it happens one after the other. It does
+//! without `nocturne_app::testing`, which is not there when this crate is
+//! tested alone.
 
-use nocturne_app::store::LogQuery;
-use nocturne_app::testing::{builder_closed_for, confirm_clock};
+use nocturne_app::store::{LogQuery, Store};
 use nocturne_app::{App, AppBuilder, AppConfig, clock, util};
 use serde_json::{Value, json};
 
@@ -21,8 +22,8 @@ fn said(app: &App, source: &str) -> Vec<String> {
         .collect()
 }
 
-/// The application in `dir` again, once the one before has let go of it.
-async fn reopened(dir: &std::path::Path) -> App {
+/// The application in `dir`, once the one before has let go of it.
+async fn opened(dir: &std::path::Path) -> App {
     for _ in 0..200 {
         if let Ok(mut builder) = AppBuilder::new(AppConfig::at(dir)) {
             nocturne_app::init(&mut builder);
@@ -36,17 +37,27 @@ async fn reopened(dir: &std::path::Path) -> App {
 #[tokio::test]
 async fn a_computer_that_says_a_year_has_gone_by_is_asked_about_once_and_believed_when_confirmed() {
     let dir = tempfile::tempdir().unwrap();
-    let app = builder_closed_for(dir.path(), 400).build();
     let computer = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as i64;
+    let closed = computer - 400 * DAY;
+    // What a run writes down that ends with a clock it believes.
+    Store::open(&dir.path().join("nocturne.db"))
+        .unwrap()
+        .kv_set(
+            "clock",
+            &json!({"now": closed, "sure": closed, "limit": 60 * DAY, "after_pause": true,
+                    "doubt": null, "steady": 0, "seen": 0}),
+        )
+        .unwrap();
+    let app = opened(dir.path()).await;
 
     let status = app.rpc("clock.status", Value::Null).await.unwrap();
     assert_eq!(status["doubt"], "ahead");
     assert_eq!(status["can_confirm"], true);
     assert!((status["computer"].as_i64().unwrap() - computer).abs() < 60_000);
-    let counted = computer - 400 * DAY;
+    let counted = closed;
     assert!((status["counted"].as_i64().unwrap() - counted).abs() < 60_000);
     assert!(
         (util::now_ms() - counted).abs() < 60_000,
@@ -69,7 +80,7 @@ async fn a_computer_that_says_a_year_has_gone_by_is_asked_about_once_and_believe
     // The task that keeps an eye on the clock does not keep the application:
     // one that is dropped without being shut down lets go of its directory.
     drop(app);
-    let app = reopened(dir.path()).await;
+    let app = opened(dir.path()).await;
     let status = app.rpc("clock.status", Value::Null).await.unwrap();
     assert_eq!(status["doubt"], "ahead", "still, after a start");
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -89,7 +100,10 @@ async fn a_computer_that_says_a_year_has_gone_by_is_asked_about_once_and_believe
     assert_eq!(clock::status().doubt, Some(clock::Doubt::Ahead));
 
     let mut events = app.subscribe();
-    confirm_clock(&app).await;
+    let seen = app.rpc("clock.status", Value::Null).await.unwrap();
+    app.rpc("clock.confirm", json!({"computer": seen["computer"]}))
+        .await
+        .unwrap();
     assert!((util::now_ms() - computer).abs() < 60_000);
     assert!(clock::believed().is_ok());
     assert_eq!(said(&app, "clock.confirm").len(), 1);
@@ -102,7 +116,7 @@ async fn a_computer_that_says_a_year_has_gone_by_is_asked_about_once_and_believe
     assert_eq!(changed.payload["doubt"], Value::Null);
 
     drop(app);
-    let app = reopened(dir.path()).await;
+    let app = opened(dir.path()).await;
     let status = app.rpc("clock.status", Value::Null).await.unwrap();
     assert_eq!(status["doubt"], Value::Null);
     assert_eq!(status["kept_longer_ms"], 0);
