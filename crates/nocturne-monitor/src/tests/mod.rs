@@ -24,3 +24,4 @@ mod rpc;
 mod scheduling;
 mod screens;
 mod snmpd;
+mod zz_probe;
