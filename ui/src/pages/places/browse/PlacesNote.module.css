@@ -1,0 +1,13 @@
+.notes {
+  flex: none;
+  padding: var(--sp-6) var(--sp-20);
+  border-bottom: 1px solid var(--line);
+  background: var(--warn-soft);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
+.notes svg {
+  color: var(--warn);
+  vertical-align: -2px;
+}

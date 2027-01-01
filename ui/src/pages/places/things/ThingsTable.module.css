@@ -1,0 +1,74 @@
+.things {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-12);
+  min-width: 0;
+  min-height: 280px;
+}
+
+.table {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.search {
+  width: 240px;
+}
+
+.select {
+  width: 130px;
+}
+
+.count,
+.chosen {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chosen {
+  color: var(--text-1);
+  font-weight: var(--fw-medium);
+}
+
+.stale {
+  color: var(--warn);
+}
+
+.name,
+.way {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.name > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.name a {
+  overflow: hidden;
+  color: var(--text-1);
+  text-decoration: none;
+  text-overflow: ellipsis;
+}
+
+.name a:hover {
+  text-decoration: underline;
+}
+
+.none {
+  color: var(--text-3);
+}
+
+@media (max-width: 600px) {
+  .search {
+    width: 100%;
+  }
+}

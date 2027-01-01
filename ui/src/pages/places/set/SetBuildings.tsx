@@ -433,6 +433,17 @@ export function SetBuildings() {
     );
   }
 
+  // "Use the 3 names in Site" on the first page leads here with every row
+  // filled in already; nothing is saved by it.
+  const usesSites = params.get('from') === 'site';
+  useEffect(() => {
+    if (!usesSites || loading || query.isPending) return;
+    change((now) => fromSites(now, inScope, places));
+    say('from', null);
+    // Once, when the rows are there: what is chosen after that is the person's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [usesSites, loading, query.isPending]);
+
   const sites = sitesToUse(inScope.filter((thing) => !sheet.chosen.has(thing.ref)));
   const chips = buildingsAtHand(places, recent);
   const put = (choice: Choice | null) => {

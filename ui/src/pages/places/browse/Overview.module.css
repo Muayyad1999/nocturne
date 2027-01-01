@@ -1,0 +1,161 @@
+.overview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-20);
+  padding: var(--sp-16) var(--sp-20) var(--sp-24);
+}
+
+.title {
+  margin-bottom: var(--sp-8);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+}
+
+.free {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8) var(--sp-16);
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-2);
+}
+
+.stars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+}
+
+.star {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  max-width: 280px;
+  min-height: 30px;
+  padding: 0 var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  color: var(--text-1);
+  text-decoration: none;
+}
+
+.star bdi,
+.name bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.star > svg:first-child {
+  flex: none;
+  color: var(--warn);
+}
+
+.star:hover {
+  border-color: var(--line-strong);
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: var(--sp-12);
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  min-width: 0;
+  padding: var(--sp-12) var(--sp-16);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-2);
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+}
+
+.name > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.name a {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  color: var(--text-1);
+  text-decoration: none;
+}
+
+.name a:hover {
+  text-decoration: underline;
+}
+
+.way {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lines {
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-12);
+  margin-top: auto;
+}
+
+.count {
+  color: var(--text-2);
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.count:hover {
+  color: var(--text-1);
+  text-decoration: underline;
+}
+
+.count[data-tone='bad'] {
+  color: var(--crit);
+  font-weight: var(--fw-medium);
+}
+
+.none {
+  color: var(--text-3);
+}
+
+@media (pointer: coarse) {
+  .star,
+  .name a {
+    min-height: 44px;
+    align-items: center;
+  }
+
+  .count {
+    padding: var(--sp-8) 0;
+  }
+}
+
+@media (max-width: 600px) {
+  .overview {
+    padding: var(--sp-12);
+  }
+}

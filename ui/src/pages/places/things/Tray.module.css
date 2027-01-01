@@ -1,0 +1,18 @@
+.tray {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-12);
+  min-height: 0;
+  padding: var(--sp-16) var(--sp-20);
+}
+
+.says {
+  color: var(--text-2);
+}
+
+@media (max-width: 600px) {
+  .tray {
+    padding: var(--sp-12);
+  }
+}

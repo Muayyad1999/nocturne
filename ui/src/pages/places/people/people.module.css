@@ -1,0 +1,30 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+}
+
+.title {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+}
+
+.doors {
+  max-height: 160px;
+  overflow: auto;
+}
+
+.role {
+  color: var(--text-3);
+}
+
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-8);
+}
+
+.buttons > :first-child {
+  margin-inline-end: auto;
+}
