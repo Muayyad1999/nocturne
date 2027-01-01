@@ -27,6 +27,7 @@ import { Field } from '@/design/Field';
 import { Icon } from '@/design/Icon';
 import { LabPill } from '@/design/StatusPill';
 import { Textarea } from '@/design/Textarea';
+import { toast } from '@/design/Toast';
 import { formatDate, formatTime } from '@/lib/time';
 import { useStrip, type Runtime } from './runtime';
 import { SeverityMark } from './SeverityMark';
@@ -101,7 +102,7 @@ export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' |
 
   const acknowledge = () => {
     if (!alert) return;
-    const { id } = alert;
+    const { id, title } = alert;
     const text = note.trim();
     // Not `mutate`'s own callbacks: they are not called once the dialog has
     // been closed, and the screen has to be told all the same. Nor after the
@@ -114,7 +115,13 @@ export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' |
       },
       (error: RpcError) => {
         // It is not firing any more, and this screen has not heard of it.
-        if (error.code === 'conflict') runtime.readAgain();
+        if (error.code === 'conflict') {
+          runtime.readAgain();
+          return;
+        }
+        // Closed meanwhile, the dialog has nowhere to say it, and whoever pressed
+        // Acknowledge would go on believing that everybody knows they have it.
+        if (useAckTarget.getState().alert?.id !== id) toast.error(`Not acknowledged: ${title}`, { description: error.message });
       },
     );
   };

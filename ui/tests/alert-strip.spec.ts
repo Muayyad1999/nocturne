@@ -103,7 +103,7 @@ function overlapping(boxes: Box[]): string[] {
   );
 }
 
-for (const width of [360, 390, 640, 1366]) {
+for (const width of [360, 390, 640, 800, 1366]) {
   test(`at ${width} pixels the strip and its list say what is wrong, and their buttons are beside each other`, async ({ page }) => {
     const console = watchConsole(page);
     await page.setViewportSize({ width, height: 768 });
