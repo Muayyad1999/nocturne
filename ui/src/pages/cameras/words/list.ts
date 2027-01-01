@@ -200,6 +200,7 @@ export const SAVED = {
   nothingToUndo: 'Nothing is left to take back.',
   failed: 'It was not saved',
   undoFailed: 'It could not be taken back',
+  again: 'Try again',
   conflicts: (count: number) =>
     count === 1 ? 'One field was not changed' : `${formatCount(count)} fields were not changed`,
   conflict: (name: string, field: string, by: string) => `${name}: ${field} was written by ${by} meanwhile.`,

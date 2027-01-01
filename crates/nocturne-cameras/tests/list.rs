@@ -470,3 +470,40 @@ async fn more_cameras_than_one_inventory_holds_are_refused_in_words() {
     let err = net.refused("cameras.add", json!({"rows": rows})).await;
     assert!(err.message.contains("2000 cameras"), "{err:?}");
 }
+
+/// Monitoring reads the ports of two hundred switches every five minutes: one
+/// reading every second and a half. An open page that asked for a thousand
+/// cameras after each of them would do nothing else.
+#[tokio::test(start_paused = true)]
+async fn monitoring_that_reads_ports_all_day_does_not_ask_for_the_list_all_day() {
+    let net = net();
+    let switch = net.switch("SW-B2", "Building B").await;
+    net.camera(json!({"name": "Gate", "mac": mac(14)})).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let mut events = net.app.subscribe();
+    let mut told = || {
+        let mut told = 0;
+        while let Ok(event) = events.try_recv() {
+            told += usize::from(event.topic == "cameras.changed");
+        }
+        told
+    };
+    let ports = vec![json!({"name": "Gi1/0/7"})];
+    for _ in 0..200 {
+        net.read(
+            &switch,
+            nocturne_drivers::model::Kind::Interfaces,
+            ports.clone(),
+        );
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    let times = told();
+    assert!((10..=22).contains(&times), "told {times} times in 320 s");
+
+    // A table of addresses is what somebody waits for.
+    net.read(&switch, nocturne_drivers::model::Kind::Interfaces, ports);
+    net.read(&switch, nocturne_drivers::model::Kind::MacTable, vec![]);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(told(), 1);
+}

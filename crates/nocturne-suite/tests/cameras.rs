@@ -337,3 +337,76 @@ async fn the_assistant_reads_the_real_list_of_cameras() {
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn measure_me() {
+    for flat in [false, true] {
+        measure(flat).await;
+    }
+}
+
+async fn measure(flat: bool) {
+    eprintln!("flat {flat}");
+    use std::time::Instant;
+    let campus = Campus::new();
+    let core = campus.switch("CORE", "198.51.100.1", "Building A").await;
+    let mut switches = Vec::new();
+    for n in 0..200 {
+        switches.push(
+            campus
+                .switch(&format!("SW-{n:03}"), &format!("198.51.{}.{}", 101 + n / 250, 1 + n % 250), &format!("Building {}", n % 20))
+                .await,
+        );
+    }
+    let rows: Vec<Value> = (0..1000)
+        .map(|n| json!({"name": format!("Camera {n}"), "number": n + 1, "mac": mac(n), "address": format!("10.9.{}.{}", n / 250, 1 + n % 250)}))
+        .collect();
+    campus.add(json!({"rows": rows})).await;
+    let client = |n: usize| format!("3c:ef:8d:{:02x}:{:02x}:{:02x}", n / 65536, (n / 256) % 256, n % 256);
+    let ports: Vec<String> = (0..4).map(|n| format!("TenGigabitEthernet1/0/{n}")).collect();
+    // Each switch: its 5 cameras, 45 clients, and everything else on the uplink.
+    for (at, switch) in switches.iter().enumerate() {
+        let mut rows: Vec<Value> = Vec::new();
+        for n in 0..1000 {
+            if !flat && n % 200 != at { continue; }
+            let port = if n % 200 == at { format!("GigabitEthernet1/0/{}", n / 200 + 1) } else { ports[0].clone() };
+            rows.push(json!({"vlan": 30, "mac": mac(n), "interface": port, "kind": "dynamic"}));
+        }
+        for n in 0..if flat { 2000 } else { 100 } {
+            rows.push(json!({"vlan": 10, "mac": client(n), "interface": ports[0], "kind": "dynamic"}));
+        }
+        let ifs: Vec<Value> = (1..=52).map(|n| json!({"name": format!("GigabitEthernet1/0/{n}"), "mac": format!("3c:ef:8e:{:02x}:00:{:02x}", at, n), "oper_up": true, "mode": "access"})).collect();
+        for (kind, rows) in [("mac_table", rows), ("interfaces", ifs), ("neighbors", vec![json!({"local_interface": ports[0], "device": "CORE", "remote_interface": format!("Te1/0/{at}"), "protocol": "lldp"})])] {
+            collect::store(&campus.app, switch, serde_json::from_value(json!(kind)).unwrap(), rows, "test").unwrap();
+        }
+    }
+    let on_core: Vec<Value> = (0..1000).map(|n| json!({"vlan": 30, "mac": mac(n), "interface": format!("TwentyFiveGigE1/0/{}", n % 200), "kind": "dynamic"})).collect();
+    collect::store(&campus.app, &core, serde_json::from_value(json!("mac_table")).unwrap(), on_core, "test").unwrap();
+    let arp = (0..1000).map(|n| json!({"ip": format!("10.9.{}.{}", n / 250, 1 + n % 250), "mac": mac(n), "interface": "Vlan30"})).collect();
+    collect::store(&campus.app, &core, serde_json::from_value(json!("arp")).unwrap(), arp, "test").unwrap();
+    for _ in 0..3 {
+        nocturne_suite_throw(&campus.app).await;
+        let started = Instant::now();
+        let list = campus.rpc("cameras.list", json!({"limit": 200})).await;
+        eprintln!("fresh {:?} asking {}", started.elapsed(), list["reading"]["asking"]);
+        loop {
+            let list = campus.rpc("cameras.list", json!({"limit": 200})).await;
+            if list["reading"]["asking"] != true { eprintln!("settled after {:?} {}", started.elapsed(), list["rows"][0]["where"]); break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let started = Instant::now();
+        campus.rpc("cameras.list", json!({"limit": 200})).await;
+        eprintln!("kept {:?}", started.elapsed());
+        let queries: Vec<String> = (0..1000).map(mac).collect();
+        let started = Instant::now();
+        campus.rpc("locate.hosts", json!({"queries": queries})).await;
+        eprintln!("locate.hosts 1000 {:?}", started.elapsed());
+    }
+}
+
+async fn nocturne_suite_throw(app: &App) {
+    // As an interface read by monitoring does.
+    let id = app.rpc("devices.list", json!({})).await.unwrap()[0]["id"].as_str().unwrap().to_string();
+    collect::store(app, &id, serde_json::from_value(json!("interfaces")).unwrap(), vec![json!({"name": "Gi1/0/1"})], "snmp").unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+}
