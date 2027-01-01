@@ -1529,6 +1529,27 @@ async fn a_snapshot_from_before_the_networks_were_apart_is_taken_apart() {
             }),
         )
         .unwrap();
+    // The application may end between any two writes of it. What is not
+    // written yet is then still in the drawing of everything.
+    for refused in ["NEW.id <> 'old'", "NEW.id = 'old'"] {
+        let sql = |sql: String| {
+            app.store()
+                .with(|conn| conn.execute_batch(&sql))
+                .expect("the statement runs")
+        };
+        sql(format!(
+            "CREATE TRIGGER stopped BEFORE INSERT ON docs
+             WHEN NEW.collection = 'topology.snapshots' AND {refused}
+             BEGIN SELECT RAISE(ABORT, 'stopped'); END"
+        ));
+        assert!(history::snapshots(&app).is_err(), "{refused}");
+        sql("DROP TRIGGER stopped".to_string());
+    }
+    assert_eq!(
+        history::snapshots(&app).unwrap().len(),
+        2,
+        "one of the real network and one of the lab"
+    );
     history::record(&app).await.unwrap();
 
     let names = |changes: &Value, field: &str| -> BTreeSet<String> {
@@ -1692,31 +1713,32 @@ async fn a_lab_arranged_in_a_view_of_it_alone_takes_no_place_from_the_real_netwo
             "u:ap-lobby": {"x": 1700.0, "y": 40.0},
         }});
         call(&app, "topology.layout.save", chosen).await;
-        small_campus(&app, TWIN);
+        let campus = small_campus(&app, TWIN);
         let branch = small_campus(&app, BRANCH);
-        let (before, labs) = whole_map(&app).await;
-        let of_branch = |labs: &BTreeMap<String, Position>| labs[&branch.sw1];
+        let (before, _) = whole_map(&app).await;
 
         // Somebody chose the lab in the list of sites and had it arranged.
         let only_the_lab = json!({"filter": {"lab_id": "campus"}, "algorithm": algorithm});
         call(&app, "topology.autolayout", only_the_lab).await;
         let (after, arranged) = whole_map(&app).await;
         assert_eq!(after, before, "{algorithm}");
+        let mut of_campus = arranged.clone();
+        of_campus.retain(|id, _| campus.ids().contains(&**id) || id.ends_with("@campus"));
+        assert_eq!(of_campus.len(), 5);
         assert!(
-            beside(extent(&after), extent(&arranged)),
-            "{algorithm}: {arranged:#?} is on {after:#?}"
+            beside(extent(&after), extent(&of_campus)),
+            "{algorithm}: {of_campus:#?} is on {after:#?}"
         );
-        assert_eq!(labs.len(), arranged.len());
 
         // The same of a lab that stands there by now: it is not moved either.
-        let standing = of_branch(&arranged);
+        let standing = arranged[&branch.sw1];
         let places = json!({branch.sw1.as_str(): {"x": standing.x, "y": standing.y}});
         call(&app, "topology.layout.save", json!({"positions": places})).await;
         let only_the_lab = json!({"filter": {"lab_id": "campus"}, "algorithm": algorithm});
         call(&app, "topology.autolayout", only_the_lab).await;
         let (last, labs) = whole_map(&app).await;
         assert_eq!(last, before, "{algorithm}");
-        assert_eq!(of_branch(&labs), standing, "{algorithm}");
+        assert_eq!(labs[&branch.sw1], standing, "{algorithm}");
         let everything: BTreeMap<String, Position> = last.into_iter().chain(labs).collect();
         assert_eq!(layout::overlapping(&everything), None, "{algorithm}");
     }
@@ -1732,7 +1754,15 @@ async fn a_lab_moved_in_a_view_of_it_alone_does_not_end_on_the_real_network() {
     // The screen stores every place it shows with the one that was moved.
     let filter = json!({"filter": {"site": "Lab: Campus"}});
     let shown = places(&call(&app, "topology.get", filter).await, true);
-    assert!(!shown.is_empty());
+    assert_eq!(shown.len(), 5);
+    let alone = with_labs(CAMPUS).build();
+    small_campus(&alone, TWIN);
+    let (_, as_ever) = whole_map(&alone).await;
+    let size = |places: &BTreeMap<String, Position>| {
+        let [left, top, right, bottom] = extent(places);
+        (right - left, bottom - top)
+    };
+    assert_eq!(size(&shown), size(&as_ever), "a drawing, not leftovers");
     call(&app, "topology.layout.save", json!({"positions": shown})).await;
     let (after, lab) = whole_map(&app).await;
     assert_eq!(after, before);

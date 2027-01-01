@@ -383,7 +383,7 @@ pub fn init(builder: &mut AppBuilder) {
                 .transpose()?;
             let mut positions = layout::run(&graph, algorithm, &pinned, root.as_deref());
             if !positions.values().any(|position| position.pinned) {
-                positions = layout::beside(positions, &unseen.standing);
+                positions = layout::clear_of(positions, &unseen.standing);
             }
             if params.save.unwrap_or(true) {
                 let mut places = unseen.places;

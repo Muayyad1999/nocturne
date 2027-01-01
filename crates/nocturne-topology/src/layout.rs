@@ -94,7 +94,7 @@ pub fn complete(
         .collect();
     if placed.is_empty() {
         let drawing = run(graph, algorithm, &Positions::new(), None);
-        return beside(drawing, others);
+        return clear_of(drawing, others);
     }
     placed.extend(others.iter().map(|(id, at)| (id.clone(), *at)));
     for (index, part) in networks_of(graph).iter().enumerate() {
@@ -113,8 +113,8 @@ pub fn complete(
             let block = arrange(part, algorithm, &Positions::new(), None);
             // Somebody has only placed something in a lab. The real network
             // stays where it was drawn until then, if that is still free.
-            if index == 0 && !Extent::overlap(&block, &placed) {
-                block
+            if index == 0 {
+                clear_of(block, &placed)
             } else {
                 beside(block, &placed)
             }
@@ -173,8 +173,17 @@ fn arrange(
     positions
 }
 
-/// Move a drawing clear of everything placed; of nothing, it stays.
-pub fn beside(mut block: Positions, placed: &Positions) -> Positions {
+/// A drawing where it is, or beside what is placed there already.
+pub fn clear_of(drawing: Positions, placed: &Positions) -> Positions {
+    if Extent::overlap(&drawing, placed) {
+        beside(drawing, placed)
+    } else {
+        drawing
+    }
+}
+
+/// Move the block of one network clear of everything placed.
+fn beside(mut block: Positions, placed: &Positions) -> Positions {
     let (Some(drawing), Some(new)) = (Extent::of(placed), Extent::of(&block)) else {
         return block;
     };

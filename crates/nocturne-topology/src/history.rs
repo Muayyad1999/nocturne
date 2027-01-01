@@ -174,10 +174,11 @@ fn take_apart(app: &App, stored: Vec<Snapshot>) -> AppResult<Vec<Snapshot>> {
             }
         }
     }
-    let mut apart = Vec::new();
+    // By id: a part may be stored from a time that was cut off.
+    let mut apart = BTreeMap::new();
     for snapshot in stored {
         if snapshot.apart {
-            apart.push(snapshot);
+            apart.insert(snapshot.id.clone(), snapshot);
             continue;
         }
         let mut present: BTreeSet<Option<String>> = BTreeSet::from([None]);
@@ -193,10 +194,10 @@ fn take_apart(app: &App, stored: Vec<Snapshot>) -> AppResult<Vec<Snapshot>> {
         for lab_id in present.into_iter().rev() {
             let part = part_of(&snapshot, lab_id, &networks);
             app.store().put(COLLECTION, &part.id, &part)?;
-            apart.push(part);
+            apart.insert(part.id.clone(), part);
         }
     }
-    Ok(apart)
+    Ok(apart.into_values().collect())
 }
 
 /// What one network has of a snapshot of all of them.
