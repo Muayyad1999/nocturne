@@ -1,0 +1,114 @@
+[
+ {
+  "name": "one policy in two places is judged by the first rate only",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "seen.insert((policy, given.as_ref().map(|(kbps, _)| *kbps)))",
+  "new": "seen.insert((policy, given.as_ref().map(|_| 0)))",
+  "test": "cargo test -p nocturne-drivers --lib -- hier"
+ },
+ {
+  "name": "what was looked at is looked at again",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "if depth > NESTED || !seen.insert(policy) {",
+  "new": "seen.insert(policy);\n        if depth > NESTED {",
+  "test": "cargo test -p nocturne-drivers --lib -- hier"
+ },
+ {
+  "name": "shares that are too many wrap round to few",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "sum.saturating_add(*percent)",
+  "new": "sum.wrapping_add(*percent)",
+  "test": "cargo test -p nocturne-drivers --lib -- hier"
+ },
+ {
+  "name": "a forum wording is not known",
+  "file": "crates/nocturne-drivers/profiles/cisco_ios.yaml",
+  "old": "    - '^Sum total of class bandwidths exceeds\\b'\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a share given twice is not said",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "if line_by_line && let Some(why) = hier::qos_over_on_the_way",
+  "new": "if !line_by_line && let Some(why) = hier::qos_over_on_the_way",
+  "test": "cargo test -p nocturne-changes --test failed_rollback"
+ },
+ {
+  "name": "the version after a change that was undone is kept",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    run.result.after_version_id = None;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "a switch whose time is over is still the way back",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": ".filter(|(armed, guard)| !armed.is_gone(guard))",
+  "new": ".filter(|_| true)",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "an earlier change whose version is gone needs no switch",
+  "file": "crates/nocturne-changes/src/db.rs",
+  "old": "needed: before.is_none_or(",
+  "new": "needed: before.is_some_and(",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "a switch the device refused is on record",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "None => db::guard_cancelled(app, device_id),",
+  "new": "None => {}",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "a session lost while VLANs are read is not one",
+  "file": "crates/nocturne-changes/src/apart.rs",
+  "old": "if let Some(lost) = session.lost {",
+  "new": "if let Some(lost) = session.lost.filter(|_| false) {",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "VLANs are kept with the secrets in them",
+  "file": "crates/nocturne-changes/src/redact.rs",
+  "old": "        plan.apart = plan.apart.as_deref().map(|text| self.text(text));\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes"
+ },
+ {
+  "name": "an apply whose end cannot be written stays applying",
+  "file": "crates/nocturne-changes/src/rpc.rs",
+  "old": "if outcome.is_err()",
+  "new": "if outcome.is_ok()",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ },
+ {
+  "name": "the switch another change left is not mentioned at the end",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "        other: other.as_ref(),",
+  "new": "        other: None,",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "the policy inside a class goes after the class has lost its rate",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        (Some(inside), None) => out.remove(path, inside),\n",
+  "new": "        (Some(_), None) => {}\n",
+  "test": "cargo test -p nocturne-changes --test qos_order"
+ },
+ {
+  "name": "a port loses its bandwidth first",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "order.sort_by_key(|line| first_word(&line.text) == \"bandwidth\");",
+  "new": "order.sort_by_key(|line| first_word(&line.text) != \"bandwidth\");",
+  "test": "cargo test -p nocturne-drivers --lib -- hier"
+ },
+ {
+  "name": "low risk without a switch is worse too",
+  "file": "crates/nocturne-changes/src/risk.rs",
+  "old": "if risk.level < RiskLevel::High {",
+  "new": "if risk.level < RiskLevel::Medium {",
+  "test": "cargo test -p nocturne-changes --lib -- risk"
+ }
+]
