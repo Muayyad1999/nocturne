@@ -12,7 +12,8 @@
 //! say) is reported as not run. It never passes by default, and it never
 //! fails the change by itself.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use nocturne_app::App;
 use nocturne_app::collect;
@@ -20,12 +21,15 @@ use nocturne_app::connect::Cli;
 use nocturne_drivers::hier::{ConfigTree, Syntax};
 use nocturne_drivers::ifname;
 use nocturne_drivers::model::{Direction, Interface, Kind, Neighbor, QosClass, Route};
+use nocturne_drivers::policy::CommandClass;
+use nocturne_drivers::profile::Platform;
 use regex::Regex;
 use std::sync::LazyLock;
 
 use crate::apart;
-use crate::compare;
-use crate::model::{Check, Intent, Plan, Verify};
+use crate::compare::{self, Ask, Shown};
+use crate::model::{Check, Intent, Plan, Said, Verify};
+use crate::plan;
 use crate::redact::Hider;
 
 /// What the device looked like before the change.
@@ -137,7 +141,11 @@ pub async fn run_checks(
     let mut checks = Vec::new();
 
     if verify.config {
-        checks.push(config_check(plan, exact, before, after, syntax, hide));
+        let mut against = against_the_plan(plan, before, after, &cli.platform);
+        if let Some(Against { differences, .. }) = &mut against {
+            confirm(cli, differences, syntax).await;
+        }
+        checks.push(config_check(against, exact, after, syntax, hide));
     }
     if let Some(check) = qos_check(app, cli, plan, before, syntax).await {
         checks.push(check);
@@ -158,6 +166,7 @@ pub async fn run_checks(
                         err.message
                     ),
                     not_run: false,
+                    notes: Vec::new(),
                 });
                 None
             }
@@ -183,17 +192,51 @@ pub async fn run_checks(
     checks.into_iter().map(|check| hide.check(check)).collect()
 }
 
+/// A device held against what the plan said it would be.
+struct Against {
+    differences: Vec<compare::Difference>,
+    /// Lines whose effect the plan could not tell.
+    unpredicted: Vec<String>,
+}
+
+/// `None` where nothing was predicted: on a grammar the engine cannot apply
+/// commands to.
+fn against_the_plan(
+    plan: &Plan,
+    before: &str,
+    after: &str,
+    platform: &Platform,
+) -> Option<Against> {
+    let syntax = platform.profile.config.syntax;
+    let (predicted, report) = plan::predicted(before, plan, platform);
+    (report.supported && !plan.commands.is_empty() || !plan.predicted_sha256.is_empty()).then(
+        || Against {
+            differences: compare::explain(
+                &plan::in_its_words(platform, ConfigTree::parse(before, syntax)),
+                &predicted,
+                &plan::in_its_words(platform, ConfigTree::parse(after, syntax)),
+                &plan.commands,
+                syntax,
+            ),
+            unpredicted: report.unmodelled,
+        },
+    )
+}
+
 /// The one check that makes a change honest: is the device what the plan said
 /// it would be?
 fn config_check(
-    plan: &Plan,
+    against: Option<Against>,
     exact: Option<&str>,
-    before: &str,
     after: &str,
     syntax: Syntax,
     hide: &Hider,
 ) -> Check {
-    if plan.predicted_sha256.is_empty() {
+    let Some(Against {
+        differences,
+        unpredicted,
+    }) = against
+    else {
         // On a grammar the engine cannot apply commands to (RouterOS, Junos
         // `set`) nothing predicts what the lines do. A change that names the
         // configuration the device must end up with is checked against that
@@ -207,6 +250,7 @@ fn config_check(
                     ok: true,
                     detail: "the running configuration is exactly the intended configuration (the result of the commands could not be predicted, so the device was compared with that)".into(),
                     not_run: false,
+                    notes: Vec::new(),
                 }
             } else {
                 Check {
@@ -217,6 +261,7 @@ fn config_check(
                         differences.describe(6, hide)
                     ),
                     not_run: false,
+                    notes: Vec::new(),
                 }
             };
         }
@@ -225,26 +270,184 @@ fn config_check(
             ok: false,
             detail: "the result of this change could not be predicted, so the configuration cannot be checked against it".into(),
             not_run: false,
+            notes: Vec::new(),
+        };
+    };
+    let notes = compare::notes(&differences, hide);
+    let said = compare::said(&notes, 6).join("; ");
+    // One line of which nobody knows what it does may have taken anything away
+    // or changed it. What was sent besides it has to be there all the same.
+    if !unpredicted.is_empty() {
+        let ok = !notes.iter().any(|note| note.said == Said::Missing);
+        let lines: Vec<String> = unpredicted
+            .iter()
+            .map(|line| format!("`{}`", hide.line(line)))
+            .collect();
+        let found = if said.is_empty() {
+            "nothing else is different".to_string()
+        } else {
+            said
+        };
+        return Check {
+            name: "configuration".into(),
+            ok,
+            detail: format!(
+                "what {} changes could not be predicted, so look at it on the device: {found}",
+                lines.join(", ")
+            ),
+            not_run: ok,
+            notes,
         };
     }
-    let (predicted, _) = crate::plan::predict(before, &plan.commands, syntax);
-    let differences = compare::differences(&predicted, &ConfigTree::parse(after, syntax));
-    if differences.is_empty() {
-        Check {
-            name: "configuration".into(),
-            ok: true,
-            detail: "the running configuration is exactly what the plan predicted".into(),
-            not_run: false,
+    let ok = !notes.iter().any(|note| note.said.fails());
+    Check {
+        name: "configuration".into(),
+        ok,
+        detail: match (ok, said.is_empty()) {
+            (true, true) => {
+                "the running configuration is exactly what the plan predicted".to_string()
+            }
+            (true, false) => {
+                format!("the running configuration is what the plan predicted; {said}")
+            }
+            (false, _) => {
+                format!("the running configuration is not what the plan predicted — {said}")
+            }
+        },
+        not_run: false,
+        notes,
+    }
+}
+
+/// Lines that are nowhere in the configuration the device prints: ask it for
+/// everything it runs with, and call those it has the default.
+async fn confirm(cli: &mut Cli, differences: &mut [compare::Difference], syntax: Syntax) {
+    let asks: Vec<Ask> = differences
+        .iter()
+        .filter_map(|difference| difference.ask.clone())
+        .collect();
+    if asks.is_empty() {
+        return;
+    }
+    let answers = ask(cli, &asks, syntax).await;
+    let mut answers = answers.into_iter();
+    for difference in differences
+        .iter_mut()
+        .filter(|difference| difference.ask.is_some())
+    {
+        match answers.next().unwrap_or(Answer::Unknown) {
+            Answer::Has => {
+                difference.said = Said::Default;
+                difference.why = Some("it is the default, and the device has it".into());
+            }
+            Answer::HasNot => {
+                difference.said = Said::Missing;
+                difference.why =
+                    Some("asked for its defaults too, the device does not have it".into());
+            }
+            Answer::Unknown if difference.said == Said::Default => {
+                difference.why = Some("nothing says that it is on".into());
+            }
+            Answer::Unknown => {}
         }
-    } else {
-        Check {
-            name: "configuration".into(),
-            ok: false,
-            detail: format!(
-                "the running configuration is not what the plan predicted — {}",
-                differences.describe(6, hide)
-            ),
-            not_run: false,
+    }
+}
+
+/// What a device says of a line when it is asked for its defaults too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    Has,
+    HasNot,
+    /// This device type cannot be asked, or it did not answer that.
+    Unknown,
+}
+
+/// Ask the device for a part of its configuration with the defaults in it
+/// (`config.running_all` of its profile), for each of these lines. Nothing is
+/// said of the values: the questions name sections and the first words.
+pub(crate) async fn ask(cli: &mut Cli, asks: &[Ask], syntax: Syntax) -> Vec<Answer> {
+    /// Sections of a kind that are asked for one by one. Every port of a switch
+    /// is one answer then, and not one each.
+    const ONE_BY_ONE: usize = 4;
+    let first = |text: &str| text.split_whitespace().next().unwrap_or("").to_string();
+    let platform = cli.platform.clone();
+    let mut sections: Vec<&str> = asks
+        .iter()
+        .map(|ask| ask.section.as_str())
+        .filter(|section| !section.is_empty())
+        .collect();
+    sections.sort_unstable();
+    sections.dedup();
+    let many = |section: &str| {
+        sections
+            .iter()
+            .filter(|other| first(other) == first(section))
+            .count()
+            > ONE_BY_ONE
+    };
+    let mut shown: BTreeMap<String, Option<Shown>> = BTreeMap::new();
+    let mut refused = false;
+    let mut out = Vec::with_capacity(asks.len());
+    for ask in asks {
+        let question = if ask.section.is_empty() {
+            let line = ask.line.strip_prefix("no ").unwrap_or(&ask.line);
+            let words: Vec<&str> = line.split_whitespace().take(2).collect();
+            platform.lines_with_defaults(&words.join(" "))
+        } else if many(&ask.section) {
+            platform.section_with_defaults(&format!("{} ", first(&ask.section)), true)
+        } else {
+            platform.section_with_defaults(&ask.section, false)
+        };
+        let Some(question) = question else {
+            out.push(Answer::Unknown);
+            continue;
+        };
+        if !shown.contains_key(&question) {
+            let answer = if refused {
+                None
+            } else {
+                shown_by(cli, &question, syntax).await
+            };
+            // A device that does not know the command, or does not answer, is
+            // not asked again.
+            refused |= answer.is_none();
+            shown.insert(question.clone(), answer);
+        }
+        out.push(match shown.get(&question) {
+            Some(Some(shown)) => match ask.is_in(shown) {
+                Some(true) => Answer::Has,
+                Some(false) => Answer::HasNot,
+                // It answered with the section and not with the line.
+                None if !shown.is_empty() && !ask.line.starts_with("no ") => Answer::HasNot,
+                None => Answer::Unknown,
+            },
+            _ => Answer::Unknown,
+        });
+    }
+    out
+}
+
+/// The answer to such a question, `None` where there is none.
+async fn shown_by(cli: &mut Cli, question: &str, syntax: Syntax) -> Option<Shown> {
+    // Read like everything else, but for the time it may take: the device
+    // writes its whole configuration to show one section of it.
+    if cli.classify(question).class != CommandClass::ReadOnly
+        || cli.platform.keys_for(question, false).is_err()
+    {
+        return None;
+    }
+    match cli
+        .session()
+        .exec_with_timeout(question, Duration::from_secs(120))
+        .await
+    {
+        Ok(output) if output.error.is_none() => Some(Shown::of(&output.output, syntax)),
+        Ok(_) => None,
+        Err(err) => {
+            tracing::debug!(%err, "a device did not show its defaults");
+            // What is read next must not get this answer.
+            let _ = cli.session().sync().await;
+            None
         }
     }
 }
@@ -347,7 +550,7 @@ async fn qos_check(
     if syntax != Syntax::Ios || plan.predicted_sha256.is_empty() {
         return None;
     }
-    let (predicted, _) = crate::plan::predict(before, &plan.commands, syntax);
+    let (predicted, _) = crate::plan::predict(before, &plan.commands, &cli.platform);
     let slots = qos_slots(&ConfigTree::parse(before, syntax), &predicted);
     if slots.is_empty() {
         return None;
@@ -371,6 +574,7 @@ async fn qos_check(
                     .join(", ")
             ),
             not_run: true,
+            notes: Vec::new(),
         });
     }
     // A read that came back with a problem of its own may leave interfaces
@@ -399,6 +603,7 @@ async fn qos_check(
                         "not checked: the policies attached to the interfaces could not be read after the change ({why})"
                     ),
                     not_run: true,
+                    notes: Vec::new(),
                 });
             }
         },
@@ -411,6 +616,7 @@ async fn qos_check(
                     err.message
                 ),
                 not_run: true,
+                notes: Vec::new(),
             });
         }
     };
@@ -512,6 +718,7 @@ async fn qos_check(
                 wrong.join("; ")
             ),
             not_run: false,
+            notes: Vec::new(),
         }
     } else if let (false, Some(why)) = (unknown.is_empty(), &partial) {
         let shown = if right.is_empty() {
@@ -527,6 +734,7 @@ async fn qos_check(
                 unknown.join(", ")
             ),
             not_run: true,
+            notes: Vec::new(),
         }
     } else {
         Check {
@@ -537,6 +745,7 @@ async fn qos_check(
                 right.join("; ")
             ),
             not_run: false,
+            notes: Vec::new(),
         }
     })
 }
@@ -552,6 +761,7 @@ fn neighbor_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check
             ok: true,
             detail: not_run("neighbours", baseline),
             not_run: true,
+            notes: Vec::new(),
         };
     };
     let key = |neighbor: &Neighbor| {
@@ -572,6 +782,7 @@ fn neighbor_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check
             ok: true,
             detail: format!("all {} neighbours are still there", before.len()),
             not_run: false,
+            notes: Vec::new(),
         }
     } else {
         Check {
@@ -582,6 +793,7 @@ fn neighbor_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check
                 lost.join(", ")
             ),
             not_run: false,
+            notes: Vec::new(),
         }
     }
 }
@@ -601,6 +813,7 @@ fn interface_check(
             ok: true,
             detail: not_run("interfaces", baseline),
             not_run: true,
+            notes: Vec::new(),
         };
     };
     let state_now: std::collections::HashMap<String, Option<bool>> = after
@@ -636,6 +849,7 @@ fn interface_check(
                 ),
             },
             not_run: false,
+            notes: Vec::new(),
         }
     } else {
         Check {
@@ -643,6 +857,7 @@ fn interface_check(
             ok: false,
             detail: format!("interfaces that were up are now down: {}", down.join(", ")),
             not_run: false,
+            notes: Vec::new(),
         }
     }
 }
@@ -656,6 +871,7 @@ fn route_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check {
             ok: true,
             detail: not_run("routes", baseline),
             not_run: true,
+            notes: Vec::new(),
         };
     };
     let key = |route: &Route| {
@@ -682,6 +898,7 @@ fn route_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check {
             ok: true,
             detail: format!("all {} routes are still there", before.len()),
             not_run: false,
+            notes: Vec::new(),
         }
     } else {
         Check {
@@ -697,6 +914,7 @@ fn route_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check {
                 }
             ),
             not_run: false,
+            notes: Vec::new(),
         }
     }
 }
@@ -733,6 +951,7 @@ async fn ping_check(cli: &mut Cli, address: &str) -> Check {
                 ok: false,
                 detail: format!("the ping could not be run: {}", err.message),
                 not_run: false,
+                notes: Vec::new(),
             };
         }
     };
@@ -742,6 +961,7 @@ async fn ping_check(cli: &mut Cli, address: &str) -> Check {
             ok: false,
             detail: format!("the device refused the ping: {error}"),
             not_run: false,
+            notes: Vec::new(),
         };
     }
     let text = output.output;
@@ -761,6 +981,7 @@ async fn ping_check(cli: &mut Cli, address: &str) -> Check {
             ok,
             detail,
             not_run: false,
+            notes: Vec::new(),
         },
         // Not being able to tell is not the same as success.
         None => Check {
@@ -774,6 +995,7 @@ async fn ping_check(cli: &mut Cli, address: &str) -> Check {
                     .trim()
             ),
             not_run: false,
+            notes: Vec::new(),
         },
     }
 }
@@ -783,6 +1005,26 @@ mod tests {
     use super::*;
 
     const BEFORE: &str = "/interface bridge add name=bridge\n";
+
+    /// What is said of a device that prints all it is asked about: nothing is
+    /// put down to a default here.
+    fn checked(
+        plan: &Plan,
+        exact: Option<&str>,
+        before: &str,
+        after: &str,
+        profile: &str,
+    ) -> Check {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        let platform = registry.get(profile).unwrap();
+        config_check(
+            against_the_plan(plan, before, after, &platform),
+            exact,
+            after,
+            platform.profile.config.syntax,
+            &Hider::for_patterns(&[]),
+        )
+    }
 
     fn unpredicted() -> Plan {
         Plan {
@@ -794,24 +1036,16 @@ mod tests {
 
     #[test]
     fn what_nothing_predicts_is_checked_against_the_configuration_the_change_names() {
-        let hide = Hider::for_patterns(&[]);
         let wanted = "/interface bridge add name=bridge\n/ip dns static add name=printer.lab address=10.0.0.40\n";
         let plan = unpredicted();
 
         // The order a device prints its lines in is not a difference.
         let reached = "/ip dns static add name=printer.lab address=10.0.0.40\n/interface bridge add name=bridge\n";
-        let check = config_check(
-            &plan,
-            Some(wanted),
-            BEFORE,
-            reached,
-            Syntax::Routeros,
-            &hide,
-        );
+        let check = checked(&plan, Some(wanted), BEFORE, reached, "mikrotik_routeros");
         assert!(check.ok, "{}", check.detail);
 
         let missed = "/interface bridge add name=bridge\n/ip dns static add name=other.lab address=10.0.0.9\n";
-        let check = config_check(&plan, Some(wanted), BEFORE, missed, Syntax::Routeros, &hide);
+        let check = checked(&plan, Some(wanted), BEFORE, missed, "mikrotik_routeros");
         assert!(!check.ok);
         assert!(
             check.detail.contains("printer.lab") && check.detail.contains("other.lab"),
@@ -820,7 +1054,7 @@ mod tests {
         );
 
         // A change that only says what to send still cannot be checked.
-        let check = config_check(&plan, None, BEFORE, reached, Syntax::Routeros, &hide);
+        let check = checked(&plan, None, BEFORE, reached, "mikrotik_routeros");
         assert!(!check.ok);
         assert!(
             check.detail.contains("could not be predicted"),
@@ -834,7 +1068,6 @@ mod tests {
         // Every line is there, so a check that compared lines only would
         // pass it; but the device would now give video the first look at
         // every packet, and voice what is left.
-        let hide = Hider::for_patterns(&[]);
         let before = "hostname R1\nclass-map match-any VOICE\n match dscp ef\nclass-map match-any VIDEO\n match dscp af41\n";
         let commands: Vec<String> = [
             "policy-map WAN",
@@ -855,12 +1088,12 @@ mod tests {
         let as_predicted = format!(
             "{before}policy-map WAN\n class VOICE\n  priority percent 10\n class VIDEO\n  bandwidth percent 20\n"
         );
-        let check = config_check(&plan, None, before, &as_predicted, Syntax::Ios, &hide);
+        let check = checked(&plan, None, before, &as_predicted, "cisco_ios");
         assert!(check.ok, "{}", check.detail);
         let swapped = format!(
             "{before}policy-map WAN\n class VIDEO\n  bandwidth percent 20\n class VOICE\n  priority percent 10\n"
         );
-        let check = config_check(&plan, None, before, &swapped, Syntax::Ios, &hide);
+        let check = checked(&plan, None, before, &swapped, "cisco_ios");
         assert!(!check.ok);
         assert!(
             check
@@ -901,7 +1134,8 @@ mod tests {
         );
         assert_eq!(
             exact_configuration(&Intent::Lines {
-                lines: vec!["hostname SW1".into()]
+                lines: vec!["hostname SW1".into()],
+                as_typed: Vec::new(),
             }),
             None
         );

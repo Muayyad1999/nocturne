@@ -14,7 +14,7 @@ use nocturne_app::connect::Cli;
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::model::Device;
 use nocturne_app::util::now_ms;
-use nocturne_drivers::hier::{self, ApplyReport, ConfigTree, Syntax};
+use nocturne_drivers::hier::{self, ApplyReport, ConfigTree, Node, Place, Syntax};
 use nocturne_drivers::model::{Interface, Kind, Neighbor};
 use nocturne_drivers::policy::CommandClass;
 use nocturne_drivers::profile::Platform;
@@ -36,11 +36,74 @@ use crate::rollback::named;
 use crate::settings::Settings;
 use crate::typed;
 
-/// Apply `commands` to `running` and give back the predicted configuration.
-pub fn predict(running: &str, commands: &[String], syntax: Syntax) -> (ConfigTree, ApplyReport) {
+/// Apply `commands` to `running` and give back the predicted configuration, in
+/// the words this platform prints it in.
+pub fn predict(
+    running: &str,
+    commands: &[String],
+    platform: &Platform,
+) -> (ConfigTree, ApplyReport) {
+    let syntax = platform.profile.config.syntax;
+    let mut place = Place::default();
+    let printed: Vec<String> = commands
+        .iter()
+        .map(|command| {
+            place.end_by_itself(command, syntax);
+            let section = place.open().last().map_or("", String::as_str);
+            let printed = platform.prints_for(section, command.trim());
+            place.follow(command, syntax);
+            printed.unwrap_or_else(|| command.clone())
+        })
+        .collect();
     let mut tree = ConfigTree::parse(running, syntax);
-    let report = tree.apply(commands, syntax);
+    let report = tree.apply(&printed, syntax);
+    (in_its_words(platform, tree), report)
+}
+
+/// The same where some of the commands are not known (`as_typed`): they are
+/// left out, and named among what could not be predicted.
+pub fn predict_but(
+    running: &str,
+    commands: &[String],
+    as_typed: &[String],
+    platform: &Platform,
+) -> (ConfigTree, ApplyReport) {
+    if as_typed.is_empty() {
+        return predict(running, commands, platform);
+    }
+    let (unknown, known): (Vec<String>, Vec<String>) = commands
+        .iter()
+        .cloned()
+        .partition(|command| as_typed.contains(command));
+    let (tree, mut report) = predict(running, &known, platform);
+    for command in unknown {
+        if !report.unmodelled.contains(&command) {
+            report.unmodelled.push(command);
+        }
+    }
     (tree, report)
+}
+
+/// What a plan predicts of a device that has this configuration.
+pub fn predicted(running: &str, plan: &Plan, platform: &Platform) -> (ConfigTree, ApplyReport) {
+    predict_but(running, &plan.commands, &plan.as_typed, platform)
+}
+
+/// A configuration with the words of `config.equal_words` in it: what an older
+/// release still prints the way it was typed is no difference to a prediction.
+pub fn in_its_words(platform: &Platform, mut tree: ConfigTree) -> ConfigTree {
+    fn each(nodes: &mut [Node], section: &str, platform: &Platform) {
+        for node in nodes {
+            if let Some(printed) = platform.prints_for(section, &node.text) {
+                node.text = printed;
+            }
+            each(&mut node.children, &node.text, platform);
+        }
+    }
+    if !platform.profile.config.equal_words.is_empty() {
+        each(&mut tree.roots, "", platform);
+    }
+    tree
 }
 
 /// Drop the commands that remove configuration, keeping the sections that
@@ -143,8 +206,14 @@ fn strip_removals(
 /// a device that has it prints nothing: `state active` in a VLAN is the same
 /// as no such line, and still makes a suspended one active again. Asked for
 /// and not so yet, it is sent as it was written.
-fn asked_anyway(running: &str, config: &str, commands: &[String], syntax: Syntax) -> Vec<String> {
-    let (mut tree, _) = predict(running, commands, syntax);
+fn asked_anyway(
+    running: &str,
+    config: &str,
+    commands: &[String],
+    platform: &Platform,
+) -> Vec<String> {
+    let syntax = platform.profile.config.syntax;
+    let (mut tree, _) = predict(running, commands, platform);
     let mut section: Option<&str> = None;
     let mut out = Vec::new();
     for raw in config.lines() {
@@ -212,7 +281,7 @@ pub async fn plan_on(
     let keeps_apart = platform.profile.config.apart.as_ref();
     hide.learn(&running);
     match intent {
-        Intent::Lines { lines } => hide.learn_lines(lines),
+        Intent::Lines { lines, .. } => hide.learn_lines(lines),
         Intent::Intended { config, .. } => hide.learn(config),
     }
     let (version, _) = app.store().config_insert(
@@ -238,11 +307,11 @@ pub async fn plan_on(
     let tree = ConfigTree::parse(&running, syntax);
     let mut names = meant::Device::of(&tree, &platform, &device.name);
     let asked = match intent {
-        Intent::Lines { lines } => {
+        Intent::Lines { lines, as_typed } => {
             // First whether the lines mean something here, then whether they
             // can be typed: of `desc Zürich` a person learns both in turn.
             let typing = &platform.profile.cli.typing;
-            let asked = meant::lines(lines, typing, &mut names, &hide)?;
+            let asked = meant::lines(lines, as_typed, typing, &mut names, &hide)?;
             typed::check_lines(lines, Some(&platform), &device.name, &hide)?;
             asked
         }
@@ -309,7 +378,7 @@ pub async fn plan_on(
                     &ConfigTree::parse(&config, syntax),
                     syntax,
                 );
-                let asked = asked_anyway(&running, &config, &commands, syntax);
+                let asked = asked_anyway(&running, &config, &commands, &platform);
                 commands.extend(asked);
                 commands
             };
@@ -326,6 +395,7 @@ pub async fn plan_on(
             Typed {
                 commands,
                 written,
+                as_typed: Vec::new(),
                 doubts,
                 unknown: Vec::new(),
             }
@@ -334,10 +404,23 @@ pub async fn plan_on(
     let Typed {
         mut commands,
         written,
+        as_typed,
         unknown,
         mut doubts,
     } = asked;
     doubts.extend(names.doubts(&commands));
+    // What a line nobody knows could touch is judged by all it may mean.
+    let judged = |commands: &[String]| -> Vec<String> {
+        commands
+            .iter()
+            .flat_map(
+                |command| match as_typed.iter().find(|typed| typed.line == *command) {
+                    Some(typed) => typed.readings.clone(),
+                    None => vec![command.clone()],
+                },
+            )
+            .collect()
+    };
     let (said, doubts): (Vec<String>, Vec<String>) = doubts
         .into_iter()
         .map(|Doubt { warning, reason }| (warning, reason))
@@ -358,6 +441,7 @@ pub async fn plan_on(
     // The pipeline configures; it does not operate the device.
     if let Some((command, verdict)) = commands
         .iter()
+        .chain(&judged(&commands))
         .map(|command| (command, platform.policy().classify(command)))
         .find(|(_, verdict)| verdict.class == CommandClass::Dangerous)
     {
@@ -464,13 +548,23 @@ pub async fn plan_on(
             .with_details(json!({"index": refusal.index, "line": line})));
     }
 
+    let sent_as_typed: Vec<String> = as_typed.iter().map(|typed| typed.line.clone()).collect();
     // What the device will look like afterwards.
     let base = ConfigTree::parse(&running, syntax);
-    let base_render = base.render();
-    let (predicted_tree, report) = predict(&running, &commands, syntax);
+    let base_render = in_its_words(&platform, base.clone()).render();
+    let (predicted_tree, report) = predict_but(&running, &commands, &sent_as_typed, &platform);
     let predicted = predicted_tree.render();
     warnings.extend(report.warnings.clone());
-    for line in &report.unmodelled {
+    for line in &sent_as_typed {
+        warnings.push(format!(
+            "`{line}` is sent as typed: Nocturne does not know this line. What it does is not predicted, and whether it did it is for you to look at afterwards."
+        ));
+    }
+    for line in report
+        .unmodelled
+        .iter()
+        .filter(|line| !sent_as_typed.contains(line))
+    {
         warnings.push(format!(
             "Nocturne cannot predict what `{line}` changes, so the configuration after this change cannot be fully checked."
         ));
@@ -531,7 +625,7 @@ pub async fn plan_on(
                     .into(),
             );
         } else {
-            let (restored, _) = predict(&predicted, &rollback, syntax);
+            let (restored, _) = predict(&predicted, &rollback, &platform);
             let differences = compare::differences(&base, &restored);
             if differences.is_empty() {
                 rollback_ok = true;
@@ -584,17 +678,19 @@ pub async fn plan_on(
             .retain(|note| !note.starts_with(protect::NO_NEIGHBORS_NOTE));
     }
     warnings.extend(survey.notes.clone());
-    let protected_hits = protect::detect(&device, &survey, &commands, syntax);
+    let judged = judged(&commands);
+    let protected_hits = protect::detect(&device, &survey, &judged, syntax);
 
     let guard_spec = platform.profile.config.guard.clone();
     let mut risk = risk::assess(&risk::Inputs {
-        commands: &commands,
+        commands: &judged,
         syntax,
         protected_hits: &protected_hits,
         rollback_ok,
         maturity: platform.profile.maturity,
         has_guard: guard_spec.is_some(),
         unknown_keywords: &unknown,
+        as_typed: &sent_as_typed,
         doubts: &doubts,
         prediction_supported,
     });
@@ -722,10 +818,12 @@ pub async fn plan_on(
             &rollback,
             &version.sha256,
             apart.as_deref(),
+            &sent_as_typed,
             options,
         ),
         commands,
         written,
+        as_typed: sent_as_typed,
         rollback,
         diff,
         risk,
@@ -892,6 +990,7 @@ pub(crate) fn plan_hash(
     rollback: &[String],
     base_sha256: &str,
     apart: Option<&str>,
+    as_typed: &[String],
     options: &Options,
 ) -> String {
     let mut hasher = Sha256::new();
@@ -914,6 +1013,13 @@ pub(crate) fn plan_hash(
     if let Some(apart) = apart {
         field("--apart--");
         field(apart);
+    }
+    // Nor did they have lines sent against Nocturne's reading of them.
+    if !as_typed.is_empty() {
+        field("--as typed--");
+        for command in as_typed {
+            field(command);
+        }
     }
     field(&serde_json::to_string(options).unwrap_or_default());
     hex::encode(hasher.finalize())
@@ -952,6 +1058,7 @@ mod tests {
                 &lines(rollback),
                 "the-base",
                 None,
+                &[],
                 &options,
             )
         };
@@ -987,6 +1094,7 @@ mod tests {
                 &lines(&["no vlan 40"]),
                 "the-base",
                 apart,
+                &[],
                 &Options::default(),
             )
         };

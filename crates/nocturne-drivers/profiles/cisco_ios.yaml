@@ -121,6 +121,15 @@ config:
     effect: >-
       The device reloads and comes back with its saved (startup)
       configuration, undoing every change that was not saved.
+  # What is the default is not printed, so a line that was sent and is nowhere
+  # is looked for here. "`show running-config all` displays complete
+  # configuration information, including the default settings and values" (Cisco
+  # IOS Configuration Fundamentals Command Reference; in releases since
+  # 12.2(33)SXH and 12.4T). An older one refuses it, and the line counts as
+  # missing. Seen on no device yet.
+  running_all:
+    section: 'show running-config all | section ^{section}'
+    global: 'show running-config all | include {words}'
   # A switch keeps its VLANs in a file of their own: "Configurations for VLAN
   # IDs 1 to 1005 are written to the vlan.dat file (VLAN database)", and only
   # "if the VTP mode is transparent, they are also saved in the device running

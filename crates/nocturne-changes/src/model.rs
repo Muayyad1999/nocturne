@@ -119,7 +119,14 @@ pub struct Target {
 pub enum Intent {
     /// Configuration-mode lines exactly as they would be typed (section
     /// headers included).
-    Lines { lines: Vec<String> },
+    Lines {
+        lines: Vec<String>,
+        /// Those of the lines that are sent as they are typed although
+        /// Nocturne takes a word in them for one cut short: a person says so,
+        /// who knows the line. Each is one of `lines`, letter for letter.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        as_typed: Vec<String>,
+    },
     /// Desired configuration (whole file or fragment): the commands are
     /// computed by a hierarchical diff against the running configuration.
     Intended {
@@ -138,7 +145,10 @@ pub enum Intent {
 
 impl Default for Intent {
     fn default() -> Self {
-        Intent::Lines { lines: Vec::new() }
+        Intent::Lines {
+            lines: Vec::new(),
+            as_typed: Vec::new(),
+        }
     }
 }
 
@@ -157,6 +167,10 @@ pub struct Plan {
     /// order they were given and each once. Empty where every line is sent as
     /// it was given.
     pub written: Vec<Written>,
+    /// Those of the commands that are sent as somebody typed them, and that
+    /// Nocturne does not know: what they do is not predicted.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub as_typed: Vec<String>,
     /// What undoes it, computed from the same diff (empty = it could not be
     /// computed; see `warnings`).
     pub rollback: Vec<String>,
@@ -437,6 +451,56 @@ pub struct Check {
     /// needs, or the read failed. `ok` then only says that this did not stop
     /// the change; nothing counts it as passed.
     pub not_run: bool,
+    /// Every line in which the device differs from what was predicted, with
+    /// what the difference is: on a check that passed what the device wrote in
+    /// its own words, on one that failed also what is wrong.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
+}
+
+/// What a difference between a device and the prediction is called.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Said {
+    /// It is there in other words.
+    Worded,
+    /// It is not printed, because the device has it by default.
+    Default,
+    /// Nobody sent it and nobody predicted it.
+    Added,
+    /// It was there before and is gone, and was not to go.
+    Lost,
+    /// It was sent and is nowhere.
+    #[default]
+    Missing,
+    /// It was to go and is still there.
+    Kept,
+}
+
+impl Said {
+    /// Whether the change did not do what it was to do.
+    pub fn fails(self) -> bool {
+        matches!(self, Said::Lost | Said::Missing | Said::Kept)
+    }
+}
+
+/// One difference between a device and what was predicted of it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Note {
+    pub said: Said,
+    /// The line with the sections it sits in, as it was sent or predicted; for
+    /// `added` and `kept` as the device has it. Secret values are hidden.
+    pub line: String,
+    /// What the device has instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now: Option<String>,
+    /// Why it is called so, where that says more than the name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// `added` in a part of the configuration the change was not about.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub elsewhere: bool,
 }
 
 // ------------------------------------------------------------------ summary

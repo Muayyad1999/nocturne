@@ -20,6 +20,7 @@
 //!   makes the whole difference: a list that is in force is not taken away to
 //!   take one entry out of it.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -27,6 +28,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::ifname;
+use crate::wording;
 
 /// Configuration grammar family.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,7 +232,10 @@ pub fn remediate(running: &str, intended: &str, syntax: Syntax) -> Remediation {
         Syntax::Ios | Syntax::Vrp => {
             let grammar = Grammar::for_syntax(syntax);
             let mut running = ConfigTree::parse(running, syntax);
-            let intended = ConfigTree::parse(intended, syntax);
+            let mut intended = ConfigTree::parse(intended, syntax);
+            if syntax == Syntax::Ios {
+                align(&mut intended.roots, &running.roots, "");
+            }
             let mut out = Output { grammar: &grammar, commands: Vec::new(), warnings: Vec::new(), open: Vec::new() };
             if syntax == Syntax::Ios {
                 // What the device refuses to remove while it is in use is
@@ -275,6 +280,9 @@ enum Negation {
     Command(String),
     /// The line cannot (or must not) be removed; say why.
     Skip(String),
+    /// The line says that there is nothing, and no command says the contrary:
+    /// `ip address` without one is refused.
+    Nothing,
 }
 
 struct Grammar {
@@ -359,6 +367,8 @@ impl Grammar {
                     (r"^(snmp-server community \S+)\b.*", "no $1"),
                     (r"^description\b.*", "no description"),
                     (r"^(spanning-tree vlan \S+ priority) .*", "no $1"),
+                    // Kept as the priority it was worked out to be.
+                    (r"^(spanning-tree vlan \S+) root .*", "no $1 priority"),
                     (r"^switchport trunk allowed vlan .*", "no switchport trunk allowed vlan"),
                     (r"^(switchport access vlan) .*", "no $1"),
                     (r"^(switchport trunk native vlan) .*", "no $1"),
@@ -410,7 +420,7 @@ impl Grammar {
                     r"^ip ospf dead-interval ",
                     r"^ip ospf network ",
                     r"^spanning-tree mode ",
-                    r"^spanning-tree vlan \S+ priority ",
+                    r"^(spanning-tree vlan \S+) (?:priority|root) ",
                     r"^spanning-tree cost ",
                     r"^spanning-tree port-priority ",
                     r"^standby \d+ priority ",
@@ -464,6 +474,9 @@ impl Grammar {
     }
 
     fn negate(&self, line: &str) -> Negation {
+        if self.syntax == Syntax::Ios && line == NO_ADDRESS {
+            return Negation::Nothing;
+        }
         if let Some(positive) = line
             .strip_prefix(self.negate_word)
             .and_then(|rest| rest.strip_prefix(' '))
@@ -500,7 +513,22 @@ impl Grammar {
     /// group if it has one, otherwise everything it matched) — so that
     /// `spanning-tree vlan 10 priority …` and `spanning-tree vlan 20 priority …`
     /// are different slots, while two `ip address` lines are the same one.
-    fn slot<'a>(&self, line: &'a str) -> Option<(usize, &'a str)> {
+    fn slot<'a>(&self, section: &str, line: &'a str) -> Option<(usize, Cow<'a, str>)> {
+        // `ip domain-name x` and `ip domain name y` are one setting.
+        match wording::plain(section, line) {
+            Cow::Borrowed(line) if self.syntax == Syntax::Ios => self
+                .slot_as_written(line)
+                .map(|(index, key)| (index, Cow::Borrowed(key))),
+            Cow::Owned(line) if self.syntax == Syntax::Ios => self
+                .slot_as_written(&line)
+                .map(|(index, key)| (index, Cow::Owned(key.to_string()))),
+            _ => self
+                .slot_as_written(line)
+                .map(|(index, key)| (index, Cow::Borrowed(key))),
+        }
+    }
+
+    fn slot_as_written<'a>(&self, line: &'a str) -> Option<(usize, &'a str)> {
         self.replace_style
             .iter()
             .enumerate()
@@ -585,6 +613,7 @@ impl Output<'_> {
         match self.grammar.negate(&node.text) {
             Negation::Command(command) => self.emit(path, command),
             Negation::Skip(reason) => self.warnings.push(reason),
+            Negation::Nothing => {}
         }
     }
 }
@@ -612,6 +641,13 @@ fn diff_level(running: &[Node], intended: &[Node], path: &mut Vec<String>, out: 
         );
         return;
     }
+    let moved;
+    let running = if ios && is_port(path) {
+        moved = other_layer(running, intended, path, out);
+        moved.as_deref().unwrap_or(running)
+    } else {
+        running
+    };
     // Everywhere but in a policy map additions come first — make before
     // break: replacing a default route, a logging host or an admin user by
     // removing the old entry first leaves a window with neither, and if that
@@ -637,6 +673,44 @@ fn diff_level(running: &[Node], intended: &[Node], path: &mut Vec<String>, out: 
     add_level(running, &order[..policies], path, out, trunk_handled);
     remove_level(running, intended, path, out, trunk_handled);
     add_level(running, &order[policies..], path, out, trunk_handled);
+}
+
+/// Make a routed port one of the switch again, or the other way round, before
+/// anything else is done to it: until `switchport` was typed the switch
+/// refuses `switchport mode access` ("Command rejected: Gi1/0/1 not a
+/// switching port"), and after `no switchport` every removal of such a line.
+/// What belongs to the layer it leaves goes first. Gives what the port has
+/// then, or nothing where it stays what it is.
+fn other_layer(
+    running: &[Node],
+    intended: &[Node],
+    path: &[String],
+    out: &mut Output<'_>,
+) -> Option<Vec<Node>> {
+    let routed = |nodes: &[Node]| nodes.iter().any(|node| node.text == ROUTED);
+    let (leaves, turns) = match (routed(running), routed(intended)) {
+        (true, false) => (["ip address ", "ipv6 address "], SWITCHED),
+        (false, true) => (["switchport ", "switchport "], ROUTED),
+        _ => return None,
+    };
+    let goes = |node: &&Node| {
+        leaves.iter().any(|start| node.text.starts_with(start))
+            && !intended.iter().any(|other| other.text == node.text)
+    };
+    let (gone, mut stays): (Vec<&Node>, Vec<&Node>) = running.iter().partition(goes);
+    for node in gone {
+        out.remove(path, node);
+    }
+    out.emit(path, turns.to_string());
+    stays.retain(|node| node.text != ROUTED);
+    let mut now: Vec<Node> = stays.into_iter().cloned().collect();
+    if turns == ROUTED {
+        now.push(Node {
+            text: ROUTED.into(),
+            children: Vec::new(),
+        });
+    }
+    Some(now)
 }
 
 /// The edit of a class that stays in its policy map. Its actions exclude each
@@ -793,23 +867,24 @@ fn remove_level(
             }
             continue;
         }
-        let replaced = out.grammar.slot(&node.text).is_some_and(|slot| {
+        let section = path.last().map_or("", String::as_str);
+        let replaced = out.grammar.slot(section, &node.text).is_some_and(|slot| {
             intended
                 .iter()
-                .any(|other| out.grammar.slot(&other.text) == Some(slot))
+                .any(|other| out.grammar.slot(section, &other.text).as_ref() == Some(&slot))
         });
-        // `no ip http server` is taken back by `ip http server`, and `no ip
-        // address` by the address, because `ip address` by itself is no
-        // command at all. Where that is wanted, it is among what is added.
-        // Any other longer line is a command of its own: `switchport mode
-        // access` leaves a port with `no switchport` a routed one.
+        // `no ip http server` is taken back by `ip http server`, and `no
+        // logging console` by the level it is to log at: what is wanted there
+        // is among what is added. (`no ip address` needs nothing to take it
+        // back: no command does.)
         let taken_back = || {
             matches!(
                 out.grammar.negate(&node.text),
                 Negation::Command(command)
                     if intended.iter().any(|other| {
                         (other.text == command
-                            || command == "ip address" && other.text.starts_with("ip address "))
+                            || ios && node.text.starts_with("no ")
+                                && wording::takes_back(section, &other.text, &command))
                             && !running.iter().any(|now| now.text == other.text)
                     })
             )
@@ -858,6 +933,12 @@ fn is_patchable_in_place(existing: &Node, intended: &Node) -> bool {
 }
 
 const TRUNK_ALLOWED: &str = "switchport trunk allowed vlan ";
+/// What an interface without an address says. No command takes it away.
+const NO_ADDRESS: &str = "no ip address";
+/// What makes a port of a switch a routed one, and what makes it one of the
+/// switch again. It refuses every other `switchport …` line in between.
+const ROUTED: &str = "no switchport";
+const SWITCHED: &str = "switchport";
 
 /// Patch `switchport trunk allowed vlan` with `add`/`remove` instead of
 /// restating the list. Restating it on a live trunk drops every VLAN that is
@@ -1039,6 +1120,9 @@ pub struct ApplyReport {
     /// Lines whose effect on the configuration could not be modelled; the
     /// prediction is incomplete where they appear.
     pub unmodelled: Vec<String>,
+    /// Lines about something a device never shows in its configuration, so that
+    /// neither what they did nor whether they were undone can be seen there.
+    pub unseen: Vec<String>,
     /// False when the grammar has no block structure to apply lines to.
     pub supported: bool,
 }
@@ -1083,7 +1167,7 @@ pub fn opens_nested(line: &str, syntax: Syntax) -> bool {
 
 static IOS_SECTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^(?:interface \S|router \S|line (?:con|vty|aux|console)\b|vlan \d|ip(?:v6)? access-list \S|class-map \S|policy-map \S|route-map \S|vrf definition \S|vrf context \S|ip vrf \S|key chain \S|ip dhcp pool \S|crypto map \S+ \d|archive$|spanning-tree mst configuration$|control-plane(?: host)?$|monitor session \d+(?: type \S.*)?$|(?:radius|tacacs) server \S|aaa group server \S+ \S|crypto isakmp (?:policy \d|profile \S)|crypto ipsec profile \S|crypto keyring \S|crypto ikev2 (?:proposal|policy|keyring|profile) \S|crypto pki trustpoint \S|ip sla \d+$|event manager applet \S|time-range \S|object-group \S|flow (?:record|exporter|monitor) \S|ipv6 router \S|mac access-list extended \S|vpc domain \d|vlan configuration \d|aaa server radius dynamic-author$|controller \S|dial-peer voice \S|l2vpn \S|parameter-map type \S|pseudowire-class \S|redundancy$|telephony-service$|voice service \S|zone security \S|zone-pair security \S|management (?:api|ssh|telnet|console|security)\b)",
+        r"(?i)^(?:interface \S|router \S|line (?:con|vty|aux|console)\b|vlan \d|ip(?:v6)? access-list \S|class-map \S|policy-map \S|route-map \S|vrf definition \S|vrf context \S|ip vrf \S|key chain \S|ip dhcp pool \S|crypto map \S+ \d|archive$|spanning-tree mst configuration$|control-plane(?: host)?$|monitor session \d+(?: type \S.*)?$|(?:radius|tacacs) server \S|aaa group server \S+ \S|crypto isakmp (?:policy \d|profile \S)|crypto ipsec profile \S|crypto keyring \S|crypto ikev2 (?:proposal|policy|keyring|profile) \S|crypto pki trustpoint \S|ip sla \d+$|event manager applet \S|time-range \S|object-group \S|track \d+ \S|flow (?:record|exporter|monitor) \S|ipv6 router \S|mac access-list extended \S|vpc domain \d|vlan configuration \d|aaa server radius dynamic-author$|controller \S|dial-peer voice \S|l2vpn \S|parameter-map type \S|pseudowire-class \S|redundancy$|telephony-service$|voice service \S|zone security \S|zone-pair security \S|management (?:api|ssh|telnet|console|security)\b)",
     )
     .expect("ios section pattern")
 });
@@ -1125,6 +1209,45 @@ fn closed_by(line: &str) -> Option<&'static str> {
         .iter()
         .find(|(closes, _)| *closes == line)
         .map(|(_, opened)| *opened)
+}
+
+/// The sections of the IOS family that a line leaves by itself, with no `exit`
+/// in front of it: how the section starts, and the lines that are its own. They
+/// hold a line or two about the one thing their header says, people type the
+/// next command right behind it, and the device takes that in the mode above.
+const LEFT_BY_ITSELF: &[(&str, &str)] = &[
+    (
+        r"^track \d+ \S",
+        r"^(?:no )?(?:default-state|delay|ip vrf|object|resolution|threshold)\b",
+    ),
+    // The policer of a class, whose actions may stand on lines of their own.
+    (
+        r"^police\b",
+        r"^(?:no )?(?:conform-action|exceed-action|violate-action)\b",
+    ),
+];
+
+static LEFT: LazyLock<Vec<(Regex, Regex)>> = LazyLock::new(|| {
+    LEFT_BY_ITSELF
+        .iter()
+        .map(|(header, own)| {
+            let compile = |pattern| Regex::new(pattern).expect("section that ends by itself");
+            (compile(header), compile(own))
+        })
+        .collect()
+});
+
+/// Whether `line`, typed while the section `open` is the innermost one, ends it
+/// by itself. Other sections are left with an `exit`, or the line is refused.
+pub fn leaves_by_itself(open: &str, line: &str) -> bool {
+    LEFT.iter()
+        .find(|(header, _)| header.is_match(open))
+        .is_some_and(|(_, own)| !own.is_match(line.trim()))
+}
+
+/// Whether this is an action of a policer, on a line of its own.
+pub fn is_action(line: &str) -> bool {
+    LEFT[1].1.is_match(line)
 }
 
 /// Commands that unambiguously belong at the top level: none of them is also
@@ -1174,28 +1297,193 @@ fn children_at<'a>(roots: &'a mut Vec<Node>, path: &[String]) -> &'a mut Vec<Nod
     nodes
 }
 
-/// Add or replace one line among `nodes`, the way a device would: a
-/// replace-style command takes over the line that holds the same setting,
-/// anything else is appended unless it is already there.
-fn set_line(nodes: &mut Vec<Node>, line: &str, grammar: &Grammar) -> bool {
+/// Add or replace one line among `nodes` (the lines of `section`), the way a
+/// device would: a replace-style command takes over the line that holds the
+/// same setting, one that says what a printed `no …` denies takes that away,
+/// and anything else is appended unless it is already there, in whatever
+/// words.
+fn set_line(nodes: &mut Vec<Node>, section: &str, line: &str, grammar: &Grammar) -> bool {
     if let Some(rest) = line.strip_prefix(TRUNK_ALLOWED) {
         return set_allowed_vlans(nodes, rest.trim());
     }
-    if let Some(slot) = grammar.slot(line)
-        && let Some(position) = nodes
-            .iter()
-            .position(|node| grammar.slot(&node.text) == Some(slot))
-    {
-        nodes[position].text = line.to_string();
+    if grammar.syntax == Syntax::Ios && take_back(nodes, section, line) {
         return true;
     }
-    if !nodes.iter().any(|node| node.text == line) && !says(nodes, line) {
+    if let Some(slot) = grammar.slot(section, line)
+        && let Some(position) = nodes
+            .iter()
+            .position(|node| grammar.slot(section, &node.text).as_ref() == Some(&slot))
+    {
+        if grammar.syntax != Syntax::Ios || !wording::same(section, &nodes[position].text, line) {
+            nodes[position].text = line.to_string();
+            nodes[position].children.clear();
+        }
+        return true;
+    }
+    if !nodes.iter().any(|node| node.text == line)
+        && !says(nodes, line)
+        && !(grammar.syntax == Syntax::Ios && says_otherwise(nodes, section, line))
+    {
         nodes.push(Node {
             text: line.to_string(),
             children: Vec::new(),
         });
     }
     true
+}
+
+/// Take away the `no …` that `line` takes back. Whether that is all there is
+/// to it: a device that printed `no ip proxy-arp` prints nothing where it is
+/// on, and some lines it prints either way.
+fn take_back(nodes: &mut Vec<Node>, section: &str, line: &str) -> bool {
+    const EITHER_WAY: &[&str] = &[
+        "aaa new-model",
+        "ip cef",
+        "ip http server",
+        "ip http secure-server",
+        "service config",
+        "service password-encryption",
+    ];
+    let denies = |node: &Node| {
+        node.text
+            .strip_prefix("no ")
+            .is_some_and(|positive| wording::takes_back(section, line, positive))
+    };
+    let Some(at) = nodes.iter().position(denies) else {
+        return false;
+    };
+    let positive = nodes.remove(at).text["no ".len()..].to_string();
+    wording::same(section, line, &positive)
+        && wording::prints_negative(section, &positive)
+        && !EITHER_WAY.contains(&line)
+}
+
+/// Whether one of these lines says what `line` does in other words. Every way
+/// to write a line begins with the same word, which spares reading the rest of
+/// a configuration for each line that is typed.
+fn says_otherwise(nodes: &[Node], section: &str, line: &str) -> bool {
+    let word =
+        |text: &str| -> String { first_word(text.strip_prefix("no ").unwrap_or(text)).into() };
+    let first = word(line);
+    let mut meant = None;
+    nodes
+        .iter()
+        .filter(|node| word(&node.text) == first)
+        .any(|node| {
+            let meant = meant.get_or_insert_with(|| wording::plain(section, line));
+            wording::plain(section, &node.text) == *meant
+        })
+}
+
+/// Write the lines of `intended` that say what a line of `running` says the
+/// way `running` has them: no two words for one thing are a difference.
+fn align(intended: &mut [Node], running: &[Node], section: &str) {
+    if wording::list_of(section).is_some() {
+        align_entries(intended, running, section);
+        return;
+    }
+    let there: HashMap<&str, &Node> = running
+        .iter()
+        .map(|node| (node.text.as_str(), node))
+        .collect();
+    let taken: HashSet<String> = intended.iter().map(|node| node.text.clone()).collect();
+    // Only what is not there word for word is worth reading.
+    let mut others: HashMap<Cow<'_, str>, &Node> = HashMap::new();
+    if intended
+        .iter()
+        .any(|node| !there.contains_key(node.text.as_str()))
+    {
+        for node in running.iter().filter(|node| !taken.contains(&node.text)) {
+            others
+                .entry(wording::plain(section, &node.text))
+                .or_insert(node);
+        }
+    }
+    for node in intended {
+        let now = match there.get(node.text.as_str()) {
+            Some(now) => Some(*now),
+            None => others.remove(wording::plain(section, &node.text).as_ref()),
+        };
+        if let Some(now) = now {
+            node.text.clone_from(&now.text);
+            align(&mut node.children, &now.children, &now.text);
+        }
+    }
+}
+
+/// The same for the entries of an access list, which one side may print with
+/// their numbers and the other without.
+fn align_entries(intended: &mut [Node], running: &[Node], section: &str) {
+    let says = |entry: &str| wording::plain(section, wording::numbered(entry).1).into_owned();
+    let is_numbered = |nodes: &[Node]| {
+        let mut entries = nodes
+            .iter()
+            .filter(|node| !wording::numbered(&node.text).1.starts_with("remark"))
+            .peekable();
+        entries.peek().is_some() && entries.all(|node| wording::numbered(&node.text).0.is_some())
+    };
+    let (ours, theirs) = (is_numbered(intended), is_numbered(running));
+    if ours && theirs {
+        // Two numbers are two places: only the words are the device's.
+        for node in intended.iter_mut() {
+            let (number, entry) = (wording::numbered(&node.text).0, says(&node.text));
+            if let Some(now) = running
+                .iter()
+                .find(|now| wording::numbered(&now.text).0 == number && says(&now.text) == entry)
+            {
+                node.text = now.text.clone();
+            }
+        }
+        return;
+    }
+    if ours {
+        // The numbers say the order, and that is the one they stand in.
+        let order: Vec<u32> = intended
+            .iter()
+            .filter_map(|node| wording::numbered(&node.text).0)
+            .collect();
+        if order.is_sorted() {
+            for node in intended.iter_mut() {
+                node.text = wording::numbered(&node.text).1.to_string();
+            }
+        }
+    }
+    // One after the other, so that an entry is not taken for one that stands
+    // before those it was found behind.
+    let mut from = 0;
+    let mut found: Vec<Option<usize>> = Vec::with_capacity(intended.len());
+    for node in intended.iter() {
+        let entry = says(&node.text);
+        let at = running[from..]
+            .iter()
+            .position(|now| says(&now.text) == entry)
+            .map(|at| from + at);
+        from = at.map_or(from, |at| at + 1);
+        found.push(at);
+    }
+    let last = running
+        .iter()
+        .filter_map(|node| wording::numbered(&node.text).0)
+        .max()
+        .unwrap_or(0);
+    // What is new behind everything that is there gets the numbers a device
+    // gives it, and the list is patched in place.
+    let behind = found
+        .iter()
+        .rposition(Option::is_some)
+        .map_or(0, |at| at + 1);
+    let all_behind = found[..behind].iter().all(Option::is_some);
+    let mut next = last + 10;
+    for (node, at) in intended.iter_mut().zip(found) {
+        match at {
+            Some(at) => node.text = running[at].text.clone(),
+            None if theirs && all_behind && !node.text.starts_with("remark") => {
+                node.text = format!("{next} {}", node.text);
+                next += 10;
+            }
+            None => {}
+        }
+    }
 }
 
 /// Whether one of these lines says the same with an interface in it spelled
@@ -1324,6 +1612,17 @@ impl ConfigTree {
             return;
         }
         if syntax == Syntax::Ios {
+            if wording::never_shown(line) {
+                report.unseen.push(line.to_string());
+                return;
+            }
+            if path.last().is_some_and(|open| leaves_by_itself(open, line)) {
+                path.pop();
+            }
+            if is_action(line) {
+                self.give_action(path, line, report);
+                return;
+            }
             if let Some(opened) = closed_by(line) {
                 if let Some(at) = path.iter().rposition(|open| first_word(open) == opened) {
                     path.truncate(at);
@@ -1367,7 +1666,21 @@ impl ConfigTree {
                 }
                 return;
             }
+            if syntax == Syntax::Ios
+                && path.first().is_some_and(|open| is_access_list(open))
+                && target.parse::<u32>().is_ok()
+                && children_at(&mut self.roots, path)
+                    .iter()
+                    .all(|node| wording::numbered(&node.text).0.is_none())
+            {
+                // Which entry has which number this device does not print.
+                report.unmodelled.push(line.to_string());
+                return;
+            }
             remove_line(&mut self.roots, path, target, syntax);
+            if syntax == Syntax::Ios {
+                self.print_negative(path, target);
+            }
             return;
         }
         if let Some(name) = line.strip_prefix("default interface ") {
@@ -1401,7 +1714,16 @@ impl ConfigTree {
             return;
         }
         let line = if syntax == Syntax::Ios {
-            spelled_in(path, line)
+            let roots = &self.roots;
+            let section = path.last().map_or("", String::as_str);
+            wording::printed(section, &spelled_in(path, line), &mut |pattern| {
+                fn any(nodes: &[Node], pattern: &Regex) -> bool {
+                    nodes
+                        .iter()
+                        .any(|node| pattern.is_match(&node.text) || any(&node.children, pattern))
+                }
+                any(roots, pattern)
+            })
         } else {
             line.to_string()
         };
@@ -1416,8 +1738,69 @@ impl ConfigTree {
             nodes.retain(|node| first_word(&node.text) != setting);
             return;
         }
-        if !set_line(nodes, &line, grammar) {
+        if syntax == Syntax::Ios && path.first().is_some_and(|open| is_access_list(open)) {
+            set_entry(nodes, &path[0], &line);
+            return;
+        }
+        let section = path.last().map_or("", String::as_str);
+        if syntax == Syntax::Ios
+            && path.len() == 1
+            && is_port(path)
+            && takes_addresses(nodes, &line)
+        {
+            nodes.retain(|node| !is_address(&node.text));
+            report.warnings.push(format!(
+                "`{line}` takes the addresses of `{}` away, as the device does when it puts an interface into another VRF: an address has to be given again after it.",
+                path[0]
+            ));
+        }
+        if !set_line(nodes, section, &line, grammar) {
             report.unmodelled.push(raw.trim().to_string());
+        }
+    }
+
+    /// `exceed-action drop` on a line of its own, behind `police …` in a class
+    /// of a policy map.
+    fn give_action(&mut self, path: &mut Vec<String>, line: &str, report: &mut ApplyReport) {
+        if path.last().is_some_and(|open| open.starts_with("police")) {
+            path.pop();
+        }
+        let given = is_policy_class(path)
+            .then(|| {
+                let class = children_at(&mut self.roots, path);
+                let policer = class
+                    .iter_mut()
+                    .find(|node| first_word(&node.text) == "police")?;
+                policer.text = wording::with_action(&policer.text, line)?;
+                Some(policer.text.clone())
+            })
+            .flatten();
+        match given {
+            // What follows is still about this policer, and an `exit` ends it
+            // and not the class.
+            Some(policer) => path.push(policer),
+            None => report.unmodelled.push(line.to_string()),
+        }
+    }
+
+    /// What is left where something was switched off that is on by default: the
+    /// device prints the `no …` itself.
+    fn print_negative(&mut self, path: &mut Vec<String>, target: &str) {
+        let section = path.last().cloned().unwrap_or_default();
+        if !wording::prints_negative(&section, target) {
+            if section.is_empty() || !wording::prints_negative("", target) {
+                return;
+            }
+            path.clear();
+        }
+        let nodes = children_at(&mut self.roots, path);
+        let text = format!("no {target}");
+        let section = path.last().map_or("", String::as_str);
+        if !says_otherwise(nodes, section, &text) {
+            nodes.push(Node {
+                text,
+                children: Vec::new(),
+            });
         }
     }
 
@@ -1440,8 +1823,9 @@ impl ConfigTree {
         }
         let text = format!("access-list {number} {entry}");
         if removes {
-            self.roots.retain(|node| node.text != text);
-        } else if !self.roots.iter().any(|node| node.text == text) {
+            self.roots
+                .retain(|node| !wording::same("", &node.text, &text));
+        } else if !says_otherwise(&self.roots, "", &text) {
             let after = self
                 .roots
                 .iter()
@@ -1464,9 +1848,29 @@ impl ConfigTree {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Place {
     open: Vec<String>,
+    /// The policer that was typed last in the class that is open.
+    policer: Option<String>,
 }
 
 impl Place {
+    /// Leave the section that `line` ends by itself ([`leaves_by_itself`]).
+    pub fn end_by_itself(&mut self, line: &str, syntax: Syntax) {
+        let leaves = if syntax == Syntax::Vrp {
+            "quit"
+        } else {
+            "exit"
+        };
+        if syntax == Syntax::Ios
+            && line.trim() != leaves
+            && self
+                .open
+                .last()
+                .is_some_and(|open| leaves_by_itself(open, line))
+        {
+            self.open.pop();
+        }
+    }
+
     pub fn open(&self) -> &[String] {
         &self.open
     }
@@ -1475,6 +1879,14 @@ impl Place {
     /// leaves, or nowhere.
     pub fn follow(&mut self, line: &str, syntax: Syntax) {
         let line = line.trim();
+        self.end_by_itself(line, syntax);
+        if syntax == Syntax::Ios && is_policy_class(&self.open) {
+            if is_action(line) {
+                self.open.extend(self.policer.take());
+                return;
+            }
+            self.policer = (first_word(line) == "police").then(|| line.to_string());
+        }
         let leaves = if syntax == Syntax::Vrp {
             "quit"
         } else {
@@ -1789,13 +2201,81 @@ fn is_access_list(header: &str) -> bool {
     header.starts_with("ip access-list ") || header.starts_with("ipv6 access-list ")
 }
 
+fn is_address(line: &str) -> bool {
+    line.starts_with("ip address ") || line.starts_with("ipv6 address ")
+}
+
+/// Whether `line` puts an interface that has an address into another VRF: "%
+/// Interface GigabitEthernet0/1 IPv4 disabled and address(es) removed due to
+/// enabling VRF RED".
+fn takes_addresses(nodes: &[Node], line: &str) -> bool {
+    (line.starts_with("vrf forwarding ") || line.starts_with("ip vrf forwarding "))
+        && !nodes.iter().any(|node| node.text == line)
+        && nodes.iter().any(|node| is_address(&node.text))
+}
+
+/// Put an entry into an access list where the device puts it: one with a number
+/// in its place, one without behind the others. A list that prints its numbers
+/// gives the new one ten more than the last has.
+fn set_entry(nodes: &mut Vec<Node>, list: &str, line: &str) {
+    let (number, entry) = wording::numbered(line);
+    let is_remark = |text: &str| wording::numbered(text).1.starts_with("remark");
+    let numbers: Vec<Option<u32>> = nodes
+        .iter()
+        .map(|node| wording::numbered(&node.text).0)
+        .collect();
+    let prints = nodes.iter().any(|node| !is_remark(&node.text))
+        && nodes
+            .iter()
+            .zip(&numbers)
+            .all(|(node, number)| number.is_some() || is_remark(&node.text));
+    let there = nodes.iter().zip(&numbers).any(|(node, other)| {
+        wording::same(list, wording::numbered(&node.text).1, entry)
+            && (number.is_none() || other.is_none() || *other == number)
+    });
+    // The same remark may stand in a list twice; the same entry is not taken
+    // again.
+    if there && !(is_remark(line) && number.is_none()) {
+        return;
+    }
+    let (at, text) = match number {
+        None if prints && !is_remark(line) => {
+            let last = numbers.iter().flatten().max().copied().unwrap_or(0);
+            (nodes.len(), format!("{} {entry}", last + 10))
+        }
+        None => (nodes.len(), line.to_string()),
+        Some(number) => {
+            // Not printed, the numbers are those a device gives: ten, twenty.
+            let mut given = 0;
+            let at = nodes.iter().zip(&numbers).position(|(node, other)| {
+                let own = other.unwrap_or_else(|| {
+                    given += if is_remark(&node.text) { 0 } else { 10 };
+                    given
+                });
+                own > number
+            });
+            (at.unwrap_or(nodes.len()), line.to_string())
+        }
+    };
+    nodes.insert(
+        at,
+        Node {
+            text,
+            children: Vec::new(),
+        },
+    );
+}
+
 /// Whether `no permit ip any any` takes this entry out of an access list: that
 /// one, by its number where it has one, and not `permit ip any any log`.
-fn entry_is(entry: &str, target: &str) -> bool {
+fn entry_is(list: &str, entry: &str, target: &str) -> bool {
+    let (number, says) = wording::numbered(entry);
     entry == target
-        || entry.split_once(' ').is_some_and(|(number, rest)| {
-            number.parse::<u32>().is_ok() && (number == target || rest == target)
-        })
+        || number.is_some_and(|number| target.parse() == Ok(number))
+        || match wording::numbered(target) {
+            (None, target) => wording::same(list, says, target),
+            (wanted, target) => number == wanted && wording::same(list, says, target),
+        }
 }
 
 /// Whether what `old` loses, and what `new` has after everything that stays,
@@ -1941,6 +2421,21 @@ fn remove_line(roots: &mut Vec<Node>, path: &mut Vec<String>, target: &str, synt
     // Spelled another way than the device has it (see `says`).
     let meant = ifname::Meant::by(target);
     let means = |text: &str| meant.as_ref().is_some_and(|meant| meant.begins(text));
+    // In other words than the device has: `no logging 10.1.1.1` where it has
+    // `logging host 10.1.1.1`.
+    let in_other_words = |section: &str, text: &str| {
+        if syntax != Syntax::Ios || first_word(text) != first_word(target) {
+            return false;
+        }
+        let (text, target) = (
+            wording::plain(section, text),
+            wording::plain(section, target),
+        );
+        text == target
+            || text
+                .strip_prefix(target.as_ref())
+                .is_some_and(|rest| rest.starts_with(' '))
+    };
     // `no class VIDEO` typed in class VOICE of a policy map takes VIDEO out of
     // the policy: like `class VIDEO` (`enter_section`) it is read in the mode
     // above, and that is where the device is after it.
@@ -1954,7 +2449,8 @@ fn remove_line(roots: &mut Vec<Node>, path: &mut Vec<String>, target: &str, synt
         return;
     }
     if !path.is_empty() {
-        let in_list = is_access_list(&path[0]);
+        let list = is_access_list(&path[0]).then(|| path[0].clone());
+        let section = path[path.len() - 1].clone();
         let nodes = children_at(roots, path);
         if target.starts_with(TRUNK_ALLOWED.trim_end()) {
             nodes.retain(|node| !node.text.starts_with(TRUNK_ALLOWED));
@@ -1962,14 +2458,14 @@ fn remove_line(roots: &mut Vec<Node>, path: &mut Vec<String>, target: &str, synt
         }
         let before = nodes.len();
         nodes.retain(|node| {
-            !if in_list {
-                entry_is(&node.text, target)
+            !if let Some(list) = &list {
+                entry_is(list, &node.text, target)
             } else {
                 matches(&node.text)
             }
         });
         if nodes.len() == before {
-            nodes.retain(|node| !means(&node.text));
+            nodes.retain(|node| !(means(&node.text) || in_other_words(&section, &node.text)));
         }
         if nodes.len() != before || target == "shutdown" {
             return;
@@ -1978,7 +2474,7 @@ fn remove_line(roots: &mut Vec<Node>, path: &mut Vec<String>, target: &str, synt
     let before = roots.len();
     roots.retain(|node| !matches(&node.text));
     if roots.len() == before {
-        roots.retain(|node| !means(&node.text));
+        roots.retain(|node| !(means(&node.text) || in_other_words("", &node.text)));
     }
     if roots.len() != before {
         path.clear();
@@ -3276,6 +3772,19 @@ fn canonical_qos(roots: &mut [Node]) {
                 for action in &mut class.children {
                     if let Some(text) = canonical_set(&action.text) {
                         action.text = text;
+                    }
+                    // Newer releases print the actions of a policer below it.
+                    if first_word(&action.text) == "police" && !action.children.is_empty() {
+                        let whole = action
+                            .children
+                            .iter()
+                            .try_fold(action.text.clone(), |policer, line| {
+                                wording::with_action(&policer, &line.text)
+                            });
+                        if let Some(whole) = whole {
+                            action.text = whole;
+                            action.children.clear();
+                        }
                     }
                 }
             }

@@ -98,9 +98,20 @@ pub(crate) struct Doubt {
 pub(crate) struct Typed {
     pub(crate) commands: Vec<String>,
     pub(crate) written: Vec<Written>,
+    /// Those of the commands a person has said to send as they are typed.
+    pub(crate) as_typed: Vec<AsTyped>,
     /// Words in the lines Nocturne does not know.
     pub(crate) unknown: Vec<String>,
     pub(crate) doubts: Vec<Doubt>,
+}
+
+/// A line that is sent as it was typed, on the word of a person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AsTyped {
+    pub(crate) line: String,
+    /// What it may mean to the device after all, every word written out: what
+    /// it could touch is judged by these.
+    pub(crate) readings: Vec<String>,
 }
 
 /// A line that cannot be planned as it is written.
@@ -117,6 +128,10 @@ struct Refused {
     /// The words to replace, for whoever has the line: `full` can hold
     /// `<hidden>`.
     words: Vec<Word>,
+    /// A person may say that the line is written out in full, and have it sent
+    /// as it is (`as_typed` of the intent): nothing else is wrong with it, and
+    /// no secret stands behind a word nobody knows.
+    may_be_sent: bool,
     /// Only its words are cut short; nothing else is wrong with it.
     #[serde(skip)]
     only_short: bool,
@@ -148,8 +163,8 @@ struct Word {
 struct Read {
     text: String,
     words: Vec<Word>,
-    /// The word that can stand for several, where one can.
-    stuck: Option<(usize, String)>,
+    /// The word that can stand for several, where one can, and which.
+    stuck: Option<(usize, String, Vec<&'static str>)>,
     unknown: Option<String>,
 }
 
@@ -162,6 +177,7 @@ struct Together {
 struct Reader<'r, 'a> {
     device: &'r mut Device<'a>,
     hide: &'r Hider,
+    as_typed: &'r [String],
     place: Place,
     /// The last header was not understood, so what the lines after it belong
     /// to is not known.
@@ -367,8 +383,12 @@ impl<'a> Device<'a> {
 ///
 /// Whether the device's console takes their letters is another question
 /// ([`typed`]); `typing` says here which lines are the text of a banner.
+///
+/// `as_typed`: lines a person has said to send as they are although a word in
+/// them looks cut short.
 pub(crate) fn lines(
     given: &[String],
+    as_typed: &[String],
     typing: &Typing,
     device: &mut Device,
     hide: &Hider,
@@ -376,6 +396,7 @@ pub(crate) fn lines(
     let mut reader = Reader {
         device,
         hide,
+        as_typed,
         place: Place::default(),
         lost: false,
         ended: None,
@@ -429,6 +450,7 @@ impl Reader<'_, '_> {
                 given,
                 full: None,
                 words: Vec::new(),
+                may_be_sent: false,
                 only_short: false,
                 section,
             });
@@ -441,6 +463,7 @@ impl Reader<'_, '_> {
                 full: None,
                 why: "`end` leaves the configuration, and the lines after it would not be configured; leave it out".into(),
                 words: Vec::new(),
+                may_be_sent: false,
                 only_short: false,
                 section: None,
             });
@@ -454,13 +477,22 @@ impl Reader<'_, '_> {
                 given,
                 full: None,
                 words: Vec::new(),
+                may_be_sent: false,
                 only_short: false,
                 section,
             });
             return;
         }
         let read = self.written_out(line);
-        if let Some((at, why)) = read.stuck {
+        if let Some((at, why, several)) = &read.stuck {
+            let (at, why) = (*at, why.clone());
+            let readings = self.readings(&read.text, at, several);
+            if let Some(readings) = &readings
+                && self.says_so(line)
+            {
+                self.send_as_typed(line, readings.clone());
+                return;
+            }
             // The rules know a secret by the keywords in front of it, and
             // these are the keywords that were not understood: the line is
             // quoted as far as it was.
@@ -483,6 +515,7 @@ impl Reader<'_, '_> {
                 full: None,
                 why,
                 words: Vec::new(),
+                may_be_sent: readings.is_some(),
                 only_short: true,
                 section,
             });
@@ -495,6 +528,15 @@ impl Reader<'_, '_> {
             self.hide.learn_lines(std::slice::from_ref(&read.text));
         }
         let (given, full) = self.quotable(line, &read.text);
+        let readings = (!read.words.is_empty())
+            .then(|| self.readings(&read.text, 0, &[]))
+            .flatten();
+        if let Some(readings) = &readings
+            && self.says_so(line)
+        {
+            self.send_as_typed(line, readings.clone());
+            return;
+        }
         let mut why: Vec<String> = Vec::new();
         if !read.words.is_empty() {
             why.push(short_words(&read.words));
@@ -529,8 +571,52 @@ impl Reader<'_, '_> {
                 full: (!read.words.is_empty()).then_some(full),
                 why: why.join(", and "),
                 words: read.words,
+                may_be_sent: readings.is_some() && only_short,
                 only_short,
                 section,
+            });
+        }
+    }
+
+    /// Whether a person has said that this line is to be sent as it is.
+    fn says_so(&self, line: &str) -> bool {
+        self.as_typed
+            .iter()
+            .any(|typed| typed.trim() == line || ifname::tidy(typed) == line)
+    }
+
+    /// Everything a line may mean with the word at `at` written out as each of
+    /// `several`. `None` for one that is not sent as it is, whoever says so:
+    /// where it holds a secret nobody would know that it does, and where it
+    /// opens a section the lines after it would be typed into another than the
+    /// plan says.
+    fn readings(&self, text: &str, at: usize, several: &[&str]) -> Option<Vec<String>> {
+        let words = words_of(text);
+        let mut readings: Vec<String> = several
+            .iter()
+            .map(|word| {
+                let mut words = words.clone();
+                words[at] = word;
+                words.join(" ")
+            })
+            .collect();
+        if readings.is_empty() {
+            readings.push(text.to_string());
+        }
+        let fits = readings.iter().all(|reading| {
+            let target = reading.strip_prefix("no ").unwrap_or(reading);
+            self.hide.text(reading) == *reading
+                && !hier::opens_section(target, self.device.syntax())
+        });
+        fits.then_some(readings)
+    }
+
+    fn send_as_typed(&mut self, line: &str, readings: Vec<String>) {
+        self.send(line.to_string());
+        if !self.out.as_typed.iter().any(|typed| typed.line == line) {
+            self.out.as_typed.push(AsTyped {
+                line: line.to_string(),
+                readings,
             });
         }
     }
@@ -582,7 +668,11 @@ impl Reader<'_, '_> {
                 match word.stands_for.as_slice() {
                     [one] => full.push((word.at, one)),
                     several => {
-                        read.stuck = Some((word.at, abbrev::why(words[word.at], several)));
+                        read.stuck = Some((
+                            word.at,
+                            abbrev::why(words[word.at], several),
+                            several.to_vec(),
+                        ));
                         return read;
                     }
                 }
@@ -638,6 +728,7 @@ impl Reader<'_, '_> {
     /// why it cannot be there. `shown` is the line as it may be quoted.
     fn place(&mut self, line: &str, shown: &str) -> Result<(), String> {
         let syntax = self.device.syntax();
+        self.place.end_by_itself(line, syntax);
         let mut next = self.place.clone();
         next.follow(line, syntax);
         let lower = line.to_ascii_lowercase();
@@ -671,8 +762,8 @@ impl Reader<'_, '_> {
         let sent = self.in_its_words(line)?;
         if line.starts_with("default interface ") {
             self.set_apart();
-            self.place = next;
         }
+        self.place = next;
         self.say(line, &sent);
         for line in sent {
             self.send(line);
@@ -1204,7 +1295,7 @@ mod tests {
             syntax: Some(syntax),
             ..Device::default()
         };
-        super::lines(lines, &Typing::default(), &mut device, &hide)
+        super::lines(lines, &[], &Typing::default(), &mut device, &hide)
             .map(|typed| (typed.commands, typed.unknown))
     }
 
@@ -1312,7 +1403,7 @@ mod tests {
             syntax: Some(Syntax::Ios),
             ..Device::default()
         };
-        if let Err(refused) = super::lines(&printed, &Typing::default(), &mut device, &hide) {
+        if let Err(refused) = super::lines(&printed, &[], &Typing::default(), &mut device, &hide) {
             panic!("{:#}", refused.details.unwrap()["lines"]);
         }
     }

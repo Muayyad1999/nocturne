@@ -19,7 +19,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use nocturne_app::model::Device;
-use nocturne_drivers::hier::{ConfigTree, Node, Syntax, parse_vlan_ranges};
+use nocturne_drivers::hier::{self, ConfigTree, Node, Syntax, parse_vlan_ranges};
 use nocturne_drivers::ifname;
 use nocturne_drivers::model::{Interface, Neighbor};
 
@@ -469,6 +469,22 @@ pub fn locate(commands: &[String], syntax: Syntax) -> Vec<Located> {
         if line.is_empty() || line.starts_with('!') {
             continue;
         }
+        if syntax == Syntax::Ios && line != "exit" {
+            if sections
+                .last()
+                .is_some_and(|open| hier::leaves_by_itself(open, &line))
+            {
+                sections.pop();
+            }
+            // The actions of a policer are a level of their own to leave.
+            if hier::is_action(&line)
+                && sections
+                    .last()
+                    .is_some_and(|open| open.starts_with("class "))
+            {
+                sections.push("police".into());
+            }
+        }
         if line == "exit" || line == "quit" || line == "end" || line == "return" {
             // `exit` leaves one level, as the device does (from a class of a
             // policy map back to the policy map), `end` all of them.
@@ -517,14 +533,13 @@ pub fn locate(commands: &[String], syntax: Syntax) -> Vec<Located> {
             });
             continue;
         }
-        if nocturne_drivers::hier::opens_section(&line, syntax) {
+        if hier::opens_section(&line, syntax) {
             // A nested section (`address-family` under `router bgp`, `class`
             // in a policy map) is added to the stack — in place of an open
             // one of the same kind, which the device leaves for it; anything
             // else starts a new one. Either way the rules below run for every
             // section the line is inside.
-            if nocturne_drivers::hier::opens_nested(&line, syntax) && !sections.is_empty() && !range
-            {
+            if hier::opens_nested(&line, syntax) && !sections.is_empty() && !range {
                 let kind = line.split_whitespace().next();
                 if sections.len() > 1
                     && sections

@@ -144,7 +144,7 @@ pub fn without(platform: &Platform, printed: &str) -> String {
 /// Whether a change is about something the device may keep apart.
 pub fn intended(platform: &Platform, intent: &Intent) -> bool {
     match intent {
-        Intent::Lines { lines } => lines.iter().any(|line| platform.is_apart(line.trim())),
+        Intent::Lines { lines, .. } => lines.iter().any(|line| platform.is_apart(line.trim())),
         // A section's own lines are indented: only what opens one counts.
         Intent::Intended { config, apart, .. } => {
             apart.is_some() || config.lines().any(|line| platform.is_apart(line))
@@ -191,7 +191,7 @@ pub fn left_by(platform: &Platform, printed: String, plan: &Plan) -> String {
     let Some(before) = before.filter(|_| !platform.prints_apart(&printed)) else {
         return printed;
     };
-    let (mut left, _) = predict(before, &plan.commands, platform.profile.config.syntax);
+    let (mut left, _) = predict(before, &plan.commands, platform);
     left.roots
         .retain(|section| platform.prints_apart(&section.text));
     whole(&printed, Some(&left.render()))

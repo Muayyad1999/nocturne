@@ -568,7 +568,10 @@ impl Shown {
 
     fn intent(&self, intent: &mut Intent) {
         match intent {
-            Intent::Lines { lines } => self.lines(lines),
+            Intent::Lines { lines, as_typed } => {
+                self.lines(lines);
+                self.lines(as_typed);
+            }
             Intent::Intended { config, apart, .. } => {
                 *config = self.text(config);
                 *apart = apart.as_deref().map(|text| self.text(text));
@@ -588,6 +591,7 @@ impl Shown {
             *given = self.text(given);
             self.lines(sent);
         }
+        self.lines(&mut plan.as_typed);
         self.lines(&mut plan.rollback);
         self.diff(&mut plan.diff);
         for hit in &mut plan.protected_hits {
@@ -615,7 +619,7 @@ fn plan_lines(plan: &Plan) -> impl Iterator<Item = &str> {
 
 fn intent_lines(intent: &Intent) -> Vec<&str> {
     match intent {
-        Intent::Lines { lines } => lines.iter().map(String::as_str).collect(),
+        Intent::Lines { lines, .. } => lines.iter().map(String::as_str).collect(),
         Intent::Intended { config, apart, .. } => config
             .lines()
             .chain(apart.iter().flat_map(|text| text.lines()))
@@ -628,7 +632,7 @@ fn intent_lines(intent: &Intent) -> Vec<&str> {
 /// whole, and in twenty thousand line by line.
 fn target_texts(target: &Target) -> Vec<&str> {
     let mut texts: Vec<&str> = match &target.intent {
-        Intent::Lines { lines } => lines.iter().map(String::as_str).collect(),
+        Intent::Lines { lines, .. } => lines.iter().map(String::as_str).collect(),
         Intent::Intended { config, apart, .. } => std::iter::once(config)
             .chain(apart)
             .map(String::as_str)
@@ -1156,6 +1160,7 @@ mod tests {
                 &plan.rollback,
                 &plan.base_sha256,
                 plan.apart.as_deref(),
+                &plan.as_typed,
                 &options,
             )
         };

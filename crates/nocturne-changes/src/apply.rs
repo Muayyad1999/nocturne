@@ -29,6 +29,7 @@ use nocturne_app::{App, inventory};
 use nocturne_drivers::hier::{self, ConfigTree, Syntax};
 use nocturne_drivers::profile::Platform;
 use nocturne_drivers::session::DriverError;
+use nocturne_drivers::wording;
 use parking_lot::Mutex;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -43,7 +44,7 @@ use crate::model::{
     TargetState,
 };
 use crate::names;
-use crate::plan::predict;
+use crate::plan::{in_its_words, predict};
 use crate::redact::Hider;
 use crate::settings::Settings;
 use crate::typed;
@@ -931,7 +932,10 @@ async fn apply_device(
             Err(err) => Some((err.to_string(), session_lost(&err))),
         };
         match refused {
-            None => run.step("save", true, "written to the startup configuration"),
+            None => {
+                run.step("save", true, "written to the startup configuration");
+                store_saved(&mut run, &mut cli).await;
+            }
             Some((why, lost)) => {
                 let save = by_hand(&cli.platform);
                 unsaved = Some(if lost {
@@ -986,11 +990,21 @@ fn verified(checks: &[Check]) -> String {
         .filter(|check| check.not_run)
         .map(|check| check.name.as_str())
         .collect();
-    if not_run.is_empty() {
+    let mut said = if not_run.is_empty() {
         format!("{passed} checks passed")
     } else {
         format!("{passed} checks passed; not run: {}", not_run.join(", "))
+    };
+    // What a person sees of the change first: that the device looks other than
+    // the plan is no fault, and is not hidden either.
+    for clause in checks
+        .iter()
+        .flat_map(|check| compare::said(&check.notes, 4))
+    {
+        said.push_str("; ");
+        said.push_str(&clause);
     }
+    said
 }
 
 /// Keep the configuration as it is after a verified change.
@@ -1008,6 +1022,45 @@ fn store_after(app: &App, device_id: &str, after: &str, change_id: &str) -> Opti
             None
         }
     }
+}
+
+/// Keep what the device has saved now as its saved configuration, so that
+/// nobody is told of unsaved lines that were saved with the change. Only where
+/// the device has a saved configuration beside the running one; a read that
+/// fails is said and changes nothing about the change.
+async fn store_saved(run: &mut Run<'_>, cli: &mut Cli) {
+    if cli.platform.profile.config.startup.is_none() {
+        return;
+    }
+    let change_id = run.change_id;
+    let why = match cli.session().fetch_config(true).await {
+        Ok(text) if cli.platform.nothing_saved(&text) || text.trim().is_empty() => {
+            "the device says that nothing is saved".to_string()
+        }
+        Ok(text) => match run.app.store().config_insert(
+            &run.device_id,
+            "startup",
+            &text,
+            "post-change",
+            &format!("saved with change {change_id}"),
+        ) {
+            Ok((version, _)) => {
+                run.step(
+                    "saved backup",
+                    true,
+                    format!("kept the saved configuration as version {}", version.id),
+                );
+                return;
+            }
+            Err(err) => err.message,
+        },
+        Err(err) => err.to_string(),
+    };
+    run.step(
+        "saved backup",
+        false,
+        format!("the saved configuration could not be read back and kept: {why}"),
+    );
 }
 
 /// Ask the configuration feature to keep this version, if it is in the build.
@@ -1662,17 +1715,38 @@ async fn roll_back(
             run.hide.learn(now);
             compare::differences_of(before, now, syntax)
         });
-        if remaining
-            .as_ref()
-            .is_some_and(compare::Differences::is_empty)
+        // Everything that was there is there again, and nothing of what was
+        // sent is left: the lines beside it are the device's own doing, or
+        // somebody else's, and no reason to call the device broken.
+        let beside = match (&remaining, now.as_deref()) {
+            (Some(left), Some(now))
+                if left.missing.is_empty()
+                    && compare::nothing_left_of(&plan.commands, before, now, syntax) =>
+            {
+                Some(&left.unexpected)
+            }
+            _ => None,
+        };
+        let is_back = |beside: &[String], hide: &Hider| {
+            let mut said =
+                "the running configuration is back to what it was before the change".to_string();
+            if !beside.is_empty() {
+                said.push_str(&format!(
+                    "; still there, and sent by no line of this change: {}",
+                    compare::quoted(beside, 4, hide)
+                ));
+            }
+            said
+        };
+        // A certificate the device made for itself is not worth a try.
+        if let Some(beside) = beside
+            && (pass == PASSES || beside.iter().all(|line| wording::stays_behind(line)))
         {
-            run.step(
-                "rollback",
-                true,
-                "the running configuration is back to what it was before the change",
-            );
+            let said = is_back(beside, &run.hide);
+            run.step("rollback", true, said);
             return Ok(());
         }
+        let beside = beside.cloned();
         let remaining = remaining
             .map(|differences| differences.describe(8, &run.hide))
             .unwrap_or_default();
@@ -1689,11 +1763,12 @@ async fn roll_back(
         let fits = from_the_plan
             && now
                 .as_deref()
-                .is_none_or(|now| holds_what_was_predicted(plan, before, now, syntax));
+                .is_none_or(|now| holds_what_was_predicted(plan, before, now, &cli.platform));
         from_the_plan = false;
         let commands = match now.as_deref() {
             Some(now) if !fits => {
-                let to = names::with_the_ports_of(&ConfigTree::parse(now, syntax), before);
+                let holds = ConfigTree::parse(now, syntax);
+                let to = with_what_stays(&holds, names::with_the_ports_of(&holds, before), syntax);
                 let way = hier::remediate(now, &to, syntax);
                 run.hide.learn_lines(&way.commands);
                 // The session types all of a list or nothing. One line of it
@@ -1704,6 +1779,13 @@ async fn roll_back(
                     run.step("rollback", false, said);
                 }
                 // The same lines again would do the same again.
+                if let Some(beside) = &beside
+                    && (commands.is_empty() || commands == sent)
+                {
+                    let said = is_back(beside, &run.hide);
+                    run.step("rollback", true, said);
+                    return Ok(());
+                }
                 if !way.supported || commands.is_empty() || commands == sent {
                     run.step(
                         "rollback",
@@ -1769,14 +1851,34 @@ async fn roll_back(
     )))
 }
 
+/// The configuration a device goes back to, with what it made for itself since
+/// and keeps anyway.
+fn with_what_stays(now: &ConfigTree, to: String, syntax: Syntax) -> String {
+    let before = ConfigTree::parse(&to, syntax);
+    let roots: Vec<_> = now
+        .roots
+        .iter()
+        .filter(|node| {
+            wording::stays_behind(&node.text)
+                && !before.roots.iter().any(|old| old.text == node.text)
+        })
+        .cloned()
+        .collect();
+    if roots.is_empty() {
+        return to;
+    }
+    format!("{}\n{}", to.trim_end(), ConfigTree { roots }.render())
+}
+
 /// Whether the device holds what the plan said it would after the change,
 /// which is what the plan's own way back starts from.
-fn holds_what_was_predicted(plan: &Plan, before: &str, now: &str, syntax: Syntax) -> bool {
+fn holds_what_was_predicted(plan: &Plan, before: &str, now: &str, platform: &Platform) -> bool {
     if plan.predicted_sha256.is_empty() {
         return true;
     }
-    let (predicted, _) = predict(before, &plan.commands, syntax);
-    compare::differences(&predicted, &ConfigTree::parse(now, syntax)).is_empty()
+    let (predicted, _) = predict(before, &plan.commands, platform);
+    let now = ConfigTree::parse(now, platform.profile.config.syntax);
+    compare::differences(&predicted, &in_its_words(platform, now)).is_empty()
 }
 
 /// A session that died before the change was over.

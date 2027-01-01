@@ -80,6 +80,17 @@ config:
   # `Port-channel1`. All but `Management` and `Tunnel` are in the recorded
   # `show` output; those two are from Arista's manual.
   interface_kinds: [Ethernet, Port-Channel, Loopback, Management, Vlan, Vxlan, Tunnel]
+  # `all` adds the defaults (the `defaults` option of Ansible's eos_config
+  # module, which asks for exactly this). Seen on no device yet.
+  running_all:
+    section: 'show running-config all | section ^{section}'
+    global: 'show running-config all | include {words}'
+  # Arista's manual has `dns domain` where older releases printed
+  # `ip domain-name`; that the old words are still taken is from the output of
+  # Ansible's eos_system module for both, not from a device.
+  equal_words:
+    - line: '^ip domain[- ]name (\S+)$'
+      printed: 'dns domain $1'
   # No `guard`: EOS's dead-man switch is `configure session` with
   # `commit timer <hh:mm:ss>`, which is not a command that can be sent at the
   # exec prompt around an ordinary line-by-line change — it needs the whole

@@ -3772,6 +3772,7 @@ dependencies = [
  "nocturne-app",
  "nocturne-drivers",
  "nocturne-netsim",
+ "nocturne-tools",
  "nocturne-transport",
  "parking_lot",
  "pretty_assertions",

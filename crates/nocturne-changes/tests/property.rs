@@ -130,6 +130,7 @@ fn equals(actual: &str, wanted: &str) -> Result<(), Vec<String>> {
 async fn planning_an_intended_configuration_reaches_it_and_rolling_back_undoes_it() {
     let lab = lab(&["SW1"]).await;
     let app = &lab.app;
+    let platform = nocturne_app::profiles::platform(app, "cisco_ios").unwrap();
     let mut rng = Rng(0x5eed_1234_abcd_0001);
 
     for round in 0..12u32 {
@@ -155,7 +156,7 @@ async fn planning_an_intended_configuration_reaches_it_and_rolling_back_undoes_i
                     .iter()
                     .map(String::to_string)
                     .collect::<Vec<_>>(),
-                Syntax::Ios,
+                &platform,
             );
             assert!(
                 report.supported && report.unmodelled.is_empty(),
@@ -167,7 +168,7 @@ async fn planning_an_intended_configuration_reaches_it_and_rolling_back_undoes_i
             panic!("the prediction is not B ({left:?})\n{context}");
         });
         let (undone, _) =
-            nocturne_changes::plan::predict(&predicted, &rollback(&change), Syntax::Ios);
+            nocturne_changes::plan::predict(&predicted, &rollback(&change), &platform);
         equals(&undone.render(), &a).unwrap_or_else(|left| {
             panic!("the plan's rollback does not restore A ({left:?})\n{context}");
         });

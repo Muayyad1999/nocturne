@@ -329,6 +329,37 @@ pub struct ConfigSpec {
     pub lists_every_port: bool,
     /// Extra secret patterns for redaction (named group `secret`).
     pub secrets: Vec<String>,
+    /// How to ask for everything the device runs with, the defaults it does
+    /// not print included.
+    pub running_all: Option<RunningAll>,
+    /// Lines this platform prints in other words than they are typed, and that
+    /// the family it is of does not have ([`crate::wording`] knows those).
+    pub equal_words: Vec<EqualWords>,
+}
+
+/// The commands that show a part of the configuration with what is not printed
+/// because it is the default. Always a part: with the defaults of every port
+/// the whole of it is some ten thousand lines on a large switch.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RunningAll {
+    /// For one section; `{section}` is a pattern for its header.
+    pub section: String,
+    /// For the lines at the top level; `{words}` is how they begin.
+    pub global: String,
+}
+
+/// One line in two ways of writing it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct EqualWords {
+    /// Pattern for the header of the section it stands in; left out: the top
+    /// level.
+    pub within: Option<String>,
+    /// Pattern for the line as it is typed.
+    pub line: String,
+    /// The line as it is printed, with `$1` and so on for the groups.
+    pub printed: String,
 }
 
 impl Default for ConfigSpec {
@@ -353,6 +384,8 @@ impl Default for ConfigSpec {
             // says that its configuration leaves ports out.
             lists_every_port: true,
             secrets: Vec::new(),
+            running_all: None,
+            equal_words: Vec::new(),
         }
     }
 }
@@ -1160,6 +1193,8 @@ pub struct Platform {
     /// One pattern per entry of `detect.probes`, in the same order.
     pub(crate) probes: Vec<Regex>,
     pub(crate) secrets: Vec<Regex>,
+    /// `config.equal_words`: the section, the line, what is printed.
+    pub(crate) equal_words: Vec<(Option<Regex>, Regex, String)>,
 }
 
 impl std::fmt::Debug for Platform {
@@ -1248,6 +1283,35 @@ impl Platform {
         answer
             .lines()
             .any(|line| self.no_startup.iter().any(|pattern| pattern.is_match(line)))
+    }
+
+    /// What this platform prints for a line typed in `section`, where the
+    /// profile says that it is something else (`config.equal_words`).
+    pub fn prints_for(&self, section: &str, line: &str) -> Option<String> {
+        self.equal_words
+            .iter()
+            .filter(|(within, ..)| match within {
+                Some(within) => within.is_match(section),
+                None => section.is_empty(),
+            })
+            .find(|(_, typed, _)| typed.is_match(line))
+            .map(|(_, typed, printed)| typed.replace(line, printed.as_str()).into_owned())
+    }
+
+    /// The command that shows one section with its defaults, `None` where the
+    /// platform has none. `header` is the start of a header where `several`.
+    pub fn section_with_defaults(&self, header: &str, several: bool) -> Option<String> {
+        let all = self.profile.config.running_all.as_ref()?;
+        let end = if several { "" } else { "$" };
+        let pattern = format!("{}{end}", as_pattern(header));
+        Some(all.section.replace("{section}", &pattern))
+    }
+
+    /// The command that shows the lines of the top level that begin like this
+    /// one, with the defaults.
+    pub fn lines_with_defaults(&self, words: &str) -> Option<String> {
+        let all = self.profile.config.running_all.as_ref()?;
+        Some(all.global.replace("{words}", &as_pattern(words)))
     }
 
     /// Whether a running configuration has what the device otherwise keeps
@@ -1601,6 +1665,37 @@ impl Platform {
             }
         }
         radio::check_section(&mut problems, &profile.radio);
+        if let Some(all) = &profile.config.running_all {
+            for (field, command, place) in [
+                ("section", &all.section, "{section}"),
+                ("global", &all.global, "{words}"),
+            ] {
+                let at = format!("config.running_all.{field}");
+                let example = command.replace(place, "interface");
+                if !command.contains(place) {
+                    problems.push(format!("{at}: must have `{place}` in it"));
+                } else if policy.classify(&example).class != crate::policy::CommandClass::ReadOnly {
+                    problems.push(format!(
+                        "{at}: `{example}` is not a command that only reads by this profile's `policy`"
+                    ));
+                }
+            }
+        }
+        let mut equal_words = Vec::new();
+        for (index, words) in profile.config.equal_words.iter().enumerate() {
+            let at = format!("config.equal_words[{index}]");
+            let within = words
+                .within
+                .as_ref()
+                .map(|within| compile_one(&mut problems, &format!("{at}.within"), within));
+            let line = compile_one(&mut problems, &format!("{at}.line"), &words.line);
+            if words.line.is_empty() || words.printed.is_empty() {
+                problems.push(format!("{at}: needs both `line` and `printed`"));
+            }
+            if let (Some(line), false) = (line, matches!(within, Some(None))) {
+                equal_words.push((within.flatten(), line, words.printed.clone()));
+            }
+        }
         check_snmp(&mut problems, &profile.snmp);
 
         if !problems.is_empty() {
@@ -1636,11 +1731,26 @@ impl Platform {
             sysdescr,
             probes,
             secrets,
+            equal_words,
             profile,
             origin,
             source,
         })
     }
+}
+
+/// Words of a configuration as a pattern for `| section` and `| include`. What
+/// could mean something else there stands for any sign: these expressions have
+/// no common way to quote one, and `_` and `.` mean other things on IOS.
+fn as_pattern(words: &str) -> String {
+    words
+        .chars()
+        .map(|sign| match sign {
+            ' ' | '/' | '-' | ':' => sign,
+            sign if sign.is_ascii_alphanumeric() => sign,
+            _ => '.',
+        })
+        .collect()
 }
 
 /// A configuration line without the word that takes it back, or back to what
@@ -1710,6 +1820,10 @@ fn check_typed(problems: &mut Vec<String>, profile: &Profile) {
     }
     if let Some(startup) = &config.startup {
         commands.push(("config.startup".into(), startup));
+    }
+    if let Some(all) = &config.running_all {
+        commands.push(("config.running_all.section".into(), &all.section));
+        commands.push(("config.running_all.global".into(), &all.global));
     }
     let guard = config.guard.as_ref();
     for (at, list) in [

@@ -32,7 +32,16 @@ pub fn accept(app: &App, intent: &mut Intent, device: &Device) -> AppResult<()> 
         .filter(|platform| platform.id() != GENERIC);
     let hide = Hider::for_device(app, &device.id);
     match intent {
-        Intent::Lines { lines } => check_lines(lines, platform.as_deref(), &device.name, &hide),
+        Intent::Lines { lines, as_typed } => {
+            if let Some(line) = as_typed.iter().find(|line| !lines.contains(line)) {
+                return Err(AppError::invalid(format!(
+                    "`{}` is to be sent as it is typed, and is not one of the lines for `{}`",
+                    hide.line(line),
+                    device.name
+                )));
+            }
+            check_lines(lines, platform.as_deref(), &device.name, &hide)
+        }
         // Most of a whole configuration is there already and is never typed:
         // its letters are looked at once it is known which lines are. A key
         // press belongs in no configuration.
@@ -58,8 +67,8 @@ pub fn accept(app: &App, intent: &mut Intent, device: &Device) -> AppResult<()> 
 fn tidy(intent: &mut Intent) {
     let clean = |line: &str| typed::without_tabs(line.trim_end_matches(['\r', '\n'])).into_owned();
     match intent {
-        Intent::Lines { lines } => {
-            for line in lines {
+        Intent::Lines { lines, as_typed } => {
+            for line in lines.iter_mut().chain(as_typed) {
                 *line = clean(line);
             }
         }

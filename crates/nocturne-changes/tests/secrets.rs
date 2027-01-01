@@ -1338,6 +1338,7 @@ async fn a_record_written_before_values_were_hidden_is_read_without_them() {
                     ok: false,
                     detail: differed.clone(),
                     not_run: false,
+                    notes: Vec::new(),
                 }],
                 transcript: format!(
                     "SW1(config)#{command}\r\nSW1(config)#line con 0\r\nSW1(config-line)#password {NEW_CONSOLE_PASSWORD}\r\n"

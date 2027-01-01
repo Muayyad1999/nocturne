@@ -31,6 +31,8 @@ pub struct Inputs<'a> {
     pub has_guard: bool,
     /// Words in the commands that Nocturne does not recognise.
     pub unknown_keywords: &'a [String],
+    /// Commands a person has said to send although Nocturne does not know them.
+    pub as_typed: &'a [String],
     /// What may turn out otherwise than the commands say, each a clause: a
     /// port the device does not seem to have.
     pub doubts: &'a [String],
@@ -193,6 +195,21 @@ pub fn assess(inputs: &Inputs<'_>) -> Risk {
                 .join(", ")
         ));
     }
+    if !inputs.as_typed.is_empty() {
+        level = level.max(RiskLevel::Medium);
+        reasons.push(format!(
+            "{} sent as typed, on the word of whoever asked for this: Nocturne does not know {}",
+            match inputs.as_typed {
+                [line] => format!("`{line}` is"),
+                lines => format!("{} lines are", lines.len()),
+            },
+            if inputs.as_typed.len() == 1 {
+                "it"
+            } else {
+                "them"
+            }
+        ));
+    }
     if !inputs.doubts.is_empty() {
         level = level.max(RiskLevel::Medium);
         reasons.extend(inputs.doubts.iter().cloned());
@@ -253,6 +270,7 @@ mod tests {
             maturity: Maturity::Verified,
             has_guard: true,
             unknown_keywords: &[],
+            as_typed: &[],
             doubts: &[],
             prediction_supported: true,
         }

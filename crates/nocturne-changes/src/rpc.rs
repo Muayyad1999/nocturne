@@ -23,7 +23,7 @@ use crate::{apply, autonomy, db, plan, rollback, typed};
 
 fn check_intent(intent: &Intent, device: &str) -> AppResult<()> {
     match intent {
-        Intent::Lines { lines } if lines.iter().all(|line| line.trim().is_empty()) => {
+        Intent::Lines { lines, .. } if lines.iter().all(|line| line.trim().is_empty()) => {
             Err(AppError::invalid(format!(
                 "the change for `{device}` has no configuration lines"
             )))
@@ -47,7 +47,7 @@ fn check_intent(intent: &Intent, device: &str) -> AppResult<()> {
 /// it would actually send.
 fn refuse_placeholders(intent: &Intent, device: &str) -> AppResult<()> {
     let copied = match intent {
-        Intent::Lines { lines } => lines.iter().any(|line| redact::has_placeholder(line)),
+        Intent::Lines { lines, .. } => lines.iter().any(|line| redact::has_placeholder(line)),
         Intent::Intended { config, apart, .. } => {
             redact::has_numbered_placeholder(config)
                 || apart
@@ -386,6 +386,16 @@ pub fn register(builder: &mut AppBuilder) {
             }
             let targets = resolve_targets(&app, params.targets)?;
             let origin = params.origin.unwrap_or(Origin::User);
+            // That a line Nocturne does not know is right is for somebody to
+            // say who knows the device.
+            let says_so = |target: &Target| {
+                matches!(&target.intent, Intent::Lines { as_typed, .. } if !as_typed.is_empty())
+            };
+            if origin == Origin::Assistant && targets.iter().any(says_so) {
+                return Err(AppError::forbidden(
+                    "the assistant cannot have a line sent that Nocturne does not know (`as_typed`): a person decides that, in the change",
+                ));
+            }
             let now = now_ms();
             let mut change = Change {
                 id: new_id(),

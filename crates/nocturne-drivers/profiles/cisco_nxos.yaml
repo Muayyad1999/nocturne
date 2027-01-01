@@ -119,6 +119,19 @@ config:
   # recorded `show` output; no running configuration of a Nexus is recorded
   # here.
   interface_kinds: [Ethernet, port-channel, loopback, mgmt, Vlan, Tunnel, nve]
+  # `all` adds the defaults (the `defaults` option of Ansible's nxos_config
+  # module, which asks for exactly this). Seen on no device yet.
+  running_all:
+    section: 'show running-config all | section ^{section}'
+    global: 'show running-config all | include {words}'
+  # "Configuring `snmp-server community <string> ro` results in the switch
+  # translating this to the new syntax using the 'network-operator' group" (CIS
+  # Cisco NX-OS Benchmark 1.1.0, 1.5.6).
+  equal_words:
+    - line: '^snmp-server community (\S+) (?:ro|RO)$'
+      printed: 'snmp-server community $1 group network-operator'
+    - line: '^snmp-server community (\S+) (?:rw|RW)$'
+      printed: 'snmp-server community $1 group network-admin'
   # No `guard`: NX-OS has no scheduled reload to arm from the exec prompt
   # (there is no `reload in`), and its rollback is a checkpoint plus
   # `rollback running-config`, which is a change pipeline of its own rather

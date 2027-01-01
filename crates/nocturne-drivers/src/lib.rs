@@ -22,6 +22,8 @@
 //!   anything is typed.
 //! * [`hier`] — parses configuration into a tree and computes the exact
 //!   commands that turn one configuration into another.
+//! * [`wording`] — one setting in two ways of writing it: what a device makes
+//!   of a line that was typed.
 //! * [`policy`] — classifies a command as read-only, state-changing,
 //!   disruptive (it interrupts service while it runs) or dangerous before
 //!   anything is sent.
@@ -43,3 +45,4 @@ pub mod session;
 pub mod term;
 pub mod typed;
 pub mod web;
+pub mod wording;

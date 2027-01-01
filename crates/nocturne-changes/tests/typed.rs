@@ -102,6 +102,7 @@ async fn a_change_stored_with_a_key_press_in_it_is_not_planned() {
     let mut change = nocturne_changes::db::get(&lab.app, id).unwrap();
     change.targets[0].intent = nocturne_changes::Intent::Lines {
         lines: HIDDEN.map(String::from).to_vec(),
+        as_typed: Vec::new(),
     };
     nocturne_changes::db::save(&lab.app, &mut change).unwrap();
 
