@@ -397,9 +397,8 @@ mod tests {
         let reads = "policy:\n  read_only: ['^ping\\s+\\S', '^echo\\b']\n";
         // Its own word, with and without a number in it, and what it has from
         // the type it is built on.
-        let own =
-            format!("extends: cisco_ios\ncli:\n  ping: ping {{address}} times {{count}}\n{reads}");
-        assert_eq!(line(&own).unwrap(), "ping 192.0.2.7 times 3");
+        let own = "extends: cisco_ios\ncli:\n  ping: ping {address} repeat {count} timeout 1\n";
+        assert_eq!(line(own).unwrap(), "ping 192.0.2.7 repeat 3 timeout 1");
         let once = format!("cli:\n  ping: echo {{address}} once\n{reads}");
         assert_eq!(line(&once).unwrap(), "echo 192.0.2.7 once");
         assert_eq!(

@@ -860,14 +860,15 @@ pub async fn exec(
     }
     let mut session = cli(app, device_id, CliOptions::default()).await?;
     // Refuse the whole batch up front rather than stopping half-way.
-    if let Some(refused) = commands
-        .iter()
-        .find(|command| session.classify(command.trim()).class != CommandClass::ReadOnly)
-    {
+    if let Some(refused) = commands.iter().find(|command| {
+        let command = command.trim();
+        session.classify(command).class != CommandClass::ReadOnly
+            || session.platform.keys_for(command, false).is_err()
+    }) {
         let err = session
             .read(refused)
             .await
-            .expect_err("classified as not read-only");
+            .expect_err("no read, or nothing that can be typed");
         session.close().await;
         return Err(err);
     }
@@ -1212,11 +1213,20 @@ mod tests {
             "show version | r flash:x",
             "show version ; show clock",
             "show version > flash:x",
-            "show version\u{15}reload",
-            "show version\u{2028}reload",
         ] {
             let err = session.read(command).await.unwrap_err();
             assert_eq!(err.code, "forbidden", "{command:?}: {err:?}");
+        }
+        // What the console would take for a key is told as that, and not as a
+        // command somebody might have approved.
+        let keys = [
+            "show version\u{15}reload",
+            "show version\u{2028}reload",
+            "show\tversion",
+        ];
+        for command in keys {
+            let err = session.read(command).await.unwrap_err();
+            assert!(err.message.starts_with("nothing was sent"), "{err:?}");
         }
         for (given, judged) in [
             ("show clock", "show clock"),
@@ -1236,6 +1246,16 @@ mod tests {
             fake.seen()[..3],
             ["show clock", "show clock", "show  version | include  x"]
         );
+
+        // Of several commands none is sent when one of them cannot be.
+        fake.clear_seen();
+        for command in keys {
+            let batch = json!({"id": id, "commands": ["show clock", command]});
+            let err = lab.app.rpc("devices.exec", batch).await.unwrap_err();
+            assert!(err.message.starts_with("nothing was sent"), "{err:?}");
+        }
+        let seen = fake.seen();
+        assert!(!seen.iter().any(|line| line.contains("show")), "{seen:?}");
     }
 
     /// Add a device whose type nobody set, on the fake IOS device `R1`.

@@ -300,6 +300,30 @@ async fn each_platform_family_gets_its_own_command_on_the_wire() {
     );
 }
 
+/// A device type is data: what it says about a ping counts before what its
+/// family is known by, and a type of no family can say it too.
+#[tokio::test]
+async fn a_device_type_with_a_ping_of_its_own_is_asked_in_those_words() {
+    let lab = support::lab(&["SW1"]).await;
+    let profile = profile_as("test_own", "Nobody Knows", "Acme", "'^echo '")
+        .replace("\ncli:\n", "\ncli:\n  ping: echo {address} times {count}\n");
+    nocturne_app::profiles::save(&lab.app, &profile).expect("the profile loads");
+    let id = device_with_profile(&lab, "ACME1", "test_own").await;
+    let said = "echo 10.0.0.9 times 3";
+    lab.fake("SW1")
+        .with(|state| state.outputs.insert(said.into(), IOS_PING.into()));
+
+    let asked = json!({"device_id": id, "target": "10.0.0.9", "count": 3});
+    let result = lab.app.rpc("probe.device.ping", asked).await.unwrap();
+    assert_eq!(result["command"], said);
+    assert!(lab.fake("SW1").seen().contains(&said.to_string()));
+
+    // From which interface is a word only a family has, and none is guessed.
+    let from = json!({"device_id": id, "target": "10.0.0.9", "source": "Vlan10"});
+    let refused = lab.app.rpc("probe.device.ping", from).await.unwrap_err();
+    assert_eq!(refused.code, "unsupported", "{}", refused.message);
+}
+
 #[tokio::test]
 async fn the_read_only_gate_still_decides_what_may_be_sent() {
     let lab = support::lab(&["SW1"]).await;
@@ -352,7 +376,7 @@ async fn a_platform_nobody_has_taught_it_is_unsupported_rather_than_guessed_at()
         .unwrap_err();
     assert_eq!(refused.code, "unsupported");
     assert!(
-        refused.message.contains("generic") && refused.message.contains("RouterOS"),
+        refused.message.contains("generic") && refused.message.contains("`cli.ping`"),
         "{}",
         refused.message
     );
