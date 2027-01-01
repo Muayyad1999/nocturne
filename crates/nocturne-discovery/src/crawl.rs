@@ -235,6 +235,7 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
         no_echo: NoEcho::default(),
         identify_ssh: true,
         resolve_names: true,
+        lookups: Semaphore::new(identify::LOOKUPS),
         snmp: credentials,
         snmp_port: SNMP_PORT,
     };
@@ -703,6 +704,11 @@ async fn walk(
                 ));
             } else if plan.add && found.identified() {
                 identified.push(candidate);
+            } else if plan.add && !context.asks(candidate.address) {
+                ctx.info(format!(
+                    "nothing could be sent to `{}`, so no device type could be matched and it was neither added nor crawled",
+                    found.address
+                ));
             } else if plan.add && !found.alive {
                 ctx.info(format!(
                     "`{}` did not answer, so no device type could be matched and it was neither added nor crawled",

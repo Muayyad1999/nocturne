@@ -34,10 +34,6 @@ pub(crate) const FOUND_EVENTS: u64 = 200;
 /// How often a scan writes what it has found so far, and how often it
 /// publishes progress once it has stopped streaming finds.
 pub(crate) const FLUSH_EVERY: Duration = Duration::from_millis(750);
-/// How many names are asked of the resolver at once for hosts that only the
-/// neighbour table knows. No rate holds these back, and a resolver is one
-/// machine, however many a scan may probe together.
-const LOOKUPS: usize = 64;
 /// The UDP port SNMP is asked on unless a scan says otherwise.
 pub(crate) const SNMP_PORT: u16 = 161;
 
@@ -134,6 +130,7 @@ pub async fn start(app: &App, request: ScanRequest) -> AppResult<Value> {
         no_echo: NoEcho::default(),
         identify_ssh: request.identify_ssh,
         resolve_names: request.resolve_names,
+        lookups: Semaphore::new(identify::LOOKUPS),
         snmp: credentials,
         snmp_port: match request.snmp_port {
             0 => SNMP_PORT,
@@ -418,7 +415,7 @@ async fn run(
 pub(crate) fn tell_no_echo(ctx: &JobCtx, context: &Context) {
     while let Some(reason) = context.no_echo.untold() {
         ctx.warn(format!(
-            "echo requests could not be sent, so a host that answers nothing else is not found: {reason}"
+            "echo requests could not be sent, so nothing shows whether a host that answers nothing else is there: {reason}"
         ));
     }
 }
@@ -490,7 +487,7 @@ async fn read_neighbours(
     }
     let mut named = futures::stream::iter(silent)
         .map(|(address, neighbour)| silent_host(context, &neighbours, address, neighbour))
-        .buffered(concurrency.clamp(1, LOOKUPS));
+        .buffered(concurrency.max(1));
     while let Some(mut found) = ctx.race(async { Ok(named.next().await) }).await? {
         let (known, ignored) = (sweep.known, sweep.ignored);
         finish_find(

@@ -92,7 +92,8 @@ was stopped; `devices_read` and `devices_failed` are a crawl's coverage — what
 a device that could not be read knows is missing from the finds. A device that
 showed none of the tables asked for was not read, though a login worked.
 `no_echo` is why this machine could not send the echo requests that were asked
-for, to some or all of the addresses: what answers nothing else is missing.
+for, to some or all of the addresses: what answers nothing else is missing from
+a sweep's finds, and stands among a crawl's without an answer.
 
 ## Behaviour
 
@@ -265,9 +266,9 @@ the same as none. At 500 probes a second that each wait 800 ms, 400 are out at
 any moment: that is as many addresses at a time as the rate can use, and on
 Windows no more than that holds a search back. Elsewhere each probe is a socket
 of this process, of which a system may allow as few as 256. A `concurrency`
-somebody has set stays, on every system. Of names, at most 64 are asked of the
-resolver at a time for the hosts only the neighbour table knows: no rate
-holds those back.
+somebody has set stays, on every system. Of names, one scan asks the resolver
+for at most 64 at a time, however many addresses it probes together: that is
+one machine, and no rate holds these questions back.
 
 ## Tests
 

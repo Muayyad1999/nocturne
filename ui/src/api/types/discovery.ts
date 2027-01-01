@@ -220,7 +220,8 @@ export interface Scan {
   /**
    * Why the engine's machine could not send the echo requests that were asked
    * for, to some or all of the addresses: what answers nothing else is missing
-   * from the finds. Absent on a scan recorded before this was.
+   * from a sweep's finds, and among a crawl's without an answer. Absent on a
+   * scan recorded before this was.
    */
   no_echo?: string | null;
   /** Whether public address space was among what it probed (the job log says so too). */

@@ -263,7 +263,7 @@ pub struct Scan {
     pub probes_sent: u64,
     /// Why this machine could not send the echo requests that were asked for,
     /// to some or all of the addresses. What answers nothing else is then
-    /// missing from the finds.
+    /// missing from a sweep's finds, and among a crawl's without an answer.
     pub no_echo: Option<String>,
     /// Whether anything was sent to public address space, which the job log
     /// says too.

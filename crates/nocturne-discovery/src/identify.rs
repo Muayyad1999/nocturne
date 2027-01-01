@@ -40,6 +40,7 @@ use nocturne_drivers::detect;
 use nocturne_drivers::model::{Interface, Kind};
 use nocturne_netprobe::local::Neighbour;
 use serde_json::json;
+use tokio::sync::Semaphore;
 
 use crate::db;
 use crate::model::{Evidence, Found, OpenPort, ProfileFind, SnmpFind, Suggested};
@@ -58,6 +59,8 @@ pub struct Context {
     pub no_echo: NoEcho,
     pub identify_ssh: bool,
     pub resolve_names: bool,
+    /// Held by every name that is being asked of the resolver.
+    pub lookups: Semaphore,
     pub snmp: Arc<Vec<Credential>>,
     pub snmp_port: u16,
 }
@@ -119,6 +122,9 @@ const PORTS_TOGETHER: usize = 32;
 const PORT_GROUPS: usize = 8;
 /// How long a reverse lookup may take.
 const DNS_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How many names one scan asks of the resolver at once. That is one machine,
+/// however many a scan may probe together.
+pub const LOOKUPS: usize = 64;
 
 /// Probe one address: an echo request, the ports, and SNMP with every
 /// credential the request named. `alive` is false when nothing answered.
@@ -288,6 +294,8 @@ pub async fn resolve_name(context: &Context, address: IpAddr, found: &mut Found)
     if !context.resolve_names {
         return;
     }
+    // Waited for before the resolver's time starts to run.
+    let _permit = context.lookups.acquire().await;
     found.hostname = context.probes.reverse_dns(address, DNS_TIMEOUT).await;
     if let Some(name) = &found.hostname {
         found.say("hostname", "dns", format!("reverse DNS says `{name}`"));
