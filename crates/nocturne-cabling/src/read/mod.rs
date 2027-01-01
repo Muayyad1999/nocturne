@@ -9,9 +9,13 @@ mod around;
 mod asks;
 pub mod bytes;
 pub mod cell;
+mod columns;
 pub mod grid;
 mod layout;
 mod lexicon;
+mod line;
+mod outline;
+mod profile;
 mod role;
 mod types;
 
