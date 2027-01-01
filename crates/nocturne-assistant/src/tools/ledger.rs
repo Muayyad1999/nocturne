@@ -250,7 +250,9 @@ impl Shown {
 }
 
 /// The plan a customer is on, from their active subscriptions: what was
-/// agreed, as the ledger recorded it.
+/// agreed, as the ledger recorded it. Terms agreed for a day still to come are
+/// active in the ledger too, so they are given after the ones in force and
+/// with their first day: without it they read as a second plan.
 async fn plan_of(ctx: &ToolCtx, customer_id: &str) -> String {
     if !ctx.has(boundary::ISP_SUBSCRIPTIONS) {
         return "unknown (not in this build)".to_string();
@@ -264,13 +266,20 @@ async fn plan_of(ctx: &ToolCtx, customer_id: &str) -> String {
     {
         Err(_) => "unknown (could not be read)".to_string(),
         Ok(plans) => {
+            let now = now_ms();
+            let begins = |plan: &Value| plan["started_at"].as_i64().filter(|at| *at > now);
+            let mut plans: Vec<&Value> = plans.as_array().into_iter().flatten().collect();
+            plans.sort_by_key(|plan| begins(plan));
             let plans: Vec<String> = plans
-                .as_array()
                 .into_iter()
-                .flatten()
                 .map(|plan| {
+                    let from = match (begins(plan), plan["first_day"].as_str()) {
+                        (None, _) => String::new(),
+                        (Some(_), Some(first)) => format!("from {first}: "),
+                        (Some(_), None) => "not begun yet: ".to_string(),
+                    };
                     format!(
-                        "{} {} Mbit, {} {}",
+                        "{from}{} {} Mbit, {} {}",
                         shape::text_of(plan, "tariff_name"),
                         shape::text_of(plan, "mbit"),
                         money(&plan["price"]),

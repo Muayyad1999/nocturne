@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{DAY_MS, Isp, last_month, list};
+use common::{DAY_MS, Isp, START_OF_2025, last_month, list};
 use serde_json::{Value, json};
 
 /// Every `isp.*` event published so far, oldest first. Nothing waits on a
@@ -300,7 +300,7 @@ async fn the_trail_names_a_customer_by_id_and_keeps_what_was_typed_about_them_ou
     let tariff = isp
         .tariff("Home 10", 10, "flat", 2_500, "USD", "monthly")
         .await;
-    isp.subscribe(&jane, &tariff, None).await;
+    isp.subscribe(&jane, &tariff, Some(START_OF_2025)).await;
     isp.ok(
         "isp.customer.state",
         json!({"id": jane, "state": "suspended", "reason": STATE_REASON}),
@@ -797,7 +797,7 @@ async fn a_page_of_invoices_continues_after_the_last_one_received_whatever_was_d
         let customer = isp
             .customer(&format!("Paged {index}"), "USD", json!({}))
             .await;
-        isp.subscribe(&customer, &tariff, None).await;
+        isp.subscribe(&customer, &tariff, Some(START_OF_2025)).await;
         isp.ok(
             "isp.invoice.draft",
             json!({"customer_id": customer, "month": "2026-08"}),
@@ -866,7 +866,7 @@ async fn a_page_of_payments_or_credit_notes_continues_after_the_last_one_receive
     let tariff = isp
         .tariff("Plan", 10, "flat", 10_000, "USD", "monthly")
         .await;
-    isp.subscribe(&customer, &tariff, None).await;
+    isp.subscribe(&customer, &tariff, Some(START_OF_2025)).await;
     let invoice = isp
         .ok(
             "isp.invoice.draft",

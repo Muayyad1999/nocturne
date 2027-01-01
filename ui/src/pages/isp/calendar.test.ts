@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   computerOffsetMinutes,
+  dayBefore,
   dayNumber,
   dayStart,
   dayText,
@@ -83,6 +84,16 @@ describe('a date somebody types', () => {
     // Without the business's calendar there is no instant to give: not the
     // browser's midnight, and not UTC's.
     expect(dayStart('2026-10-02', null)).toBeNull();
+  });
+
+  it('has a day before it, over the ends of months and years too', () => {
+    expect(dayBefore('2026-12-25')).toBe('2026-12-24');
+    expect(dayBefore('2027-01-01')).toBe('2026-12-31');
+    expect(dayBefore('2028-03-01')).toBe('2028-02-29');
+    expect(dayBefore('2027-03-01')).toBe('2027-02-28');
+    // Half typed: nothing is made of it.
+    expect(dayBefore('2026-13-01')).toBe('2026-13-01');
+    expect(dayBefore('')).toBe('');
   });
 });
 

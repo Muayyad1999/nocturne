@@ -32,7 +32,7 @@ specification in `docs/dev/` and tested against something real.
 | `nocturne-transport` | **done** | 217 | Live against OpenSSH 9.6 (password, keyboard-interactive, public key, exec, SFTP, jump hosts, keepalives) and against legacy-only algorithm sets, plus GNU telnetd. Back-pressure tests verified to fail when the pump is made naive. |
 | `nocturne-tools` | **done** | 181 | Cross-checked against Python's `ipaddress` and the system tools. |
 | `nocturne-netprobe` | **done** | 289 | A network-namespace lab (client–router–router–target), cross-checks against nmap and the system tools. Certificate validity is judged from the moment the caller asked about, in both the inspecting and the verifying path, because the platform verifiers on macOS and Windows judge against the *system* clock and cannot be told otherwise. On Windows an echo is asked of the system itself (its ICMP call, no administrator's rights; `winping-rs`, pinned), then a raw socket, then `ping.exe`: 500 loopback echoes took 46 ms instead of 3.1 s on Windows Server 2025, GitHub's machine. Not tried on Windows 10 or 11, on ARM, or against a real firewall rule that refuses echoes. |
-| `nocturne-netsim` | **done** | 94 | The demo campus converges, survives the loss of a distribution switch, and all five teaching labs behave as documented. |
+| `nocturne-netsim` | **done** | 286 | The demo campus converges, survives the loss of a distribution switch, and all five teaching labs behave as documented. A lab can hold point-to-point radios with neighbours on the air, radar, a schedule that takes a change back, and the ways a radio can fail. No figure comes from a real radio, and no screen offers any of it yet. |
 | `nocturne-ai` | **done** | 71 | Provider wire formats against local HTTP fixtures; the agent loop and the secret redactor against fixed scripts, including a configuration with one line per rule that must redact identically twice over, and a proof that a careless pattern from any one device type changes nothing. |
 | `nocturne-design` | **done** | 70 | Every design in the suite is booted in the simulator and every check it declares is probed. A 240-case matrix of sites × redundancy × WAN × routing, head-counts from 5 to 2,000. Redundancy proved by removing a core. |
 | `nocturne-identify` | **done** | 141 | What a thing on the network is, how sure, and why: 324 makers, some 1,680 rules with their examples, 80 whole devices, among them 38 from answers others published and a RouterOS asked here, and evidence thrown together by chance. Nothing of it has been checked against a real camera yet. |
@@ -120,7 +120,7 @@ is a distribution decision rather than a licence check in the code.
 
 | Crate | Status | Tests | How it was checked |
 |---|---|---|---|
-| `nocturne-isp` | **done** | 58 | Subscribers, tariffs, subscriptions, invoices, payments, credit notes, arrears ageing, revenue, usage against what was sold, oversubscription and margin per megabit. 38 of the tests go through `App::rpc`. |
+| `nocturne-isp` | **done** | 208 | Subscribers, tariffs, subscriptions, invoices, payments, credit notes, arrears ageing, revenue, usage against what was sold, oversubscription and margin per megabit. Plans are counted in whole days of the business's calendar; no day is on two bills; a run names everybody it leaves out; bills can be rounded per currency. Held against a separate reckoning over 10,000 random histories in the past and 10,000 around today, and against books of the version before. |
 
 What has been checked about it, specifically:
 
