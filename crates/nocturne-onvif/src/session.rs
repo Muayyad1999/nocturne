@@ -406,7 +406,8 @@ impl Device {
                 state
                     .proof
                     .clone()
-                    // What was just refused proves nothing about itself.
+                    // Refused for what it was let in for until now: that is a
+                    // changed password, and asking again a second wrong try.
                     .filter(|_| !state.accepted.contains(&about)),
                 state.clock.told,
             )
