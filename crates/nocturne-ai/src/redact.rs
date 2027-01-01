@@ -105,7 +105,7 @@ pub struct Restored {
 /// almost none has a secret in it. Sixty rules each reading every row took
 /// longer than all the rest; asked together they read it once. In a long
 /// text some of them always find something, and asking first saves nothing.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Extra {
     rules: Vec<Regex>,
     together: OnceLock<Option<RegexSet>>,
@@ -171,6 +171,18 @@ impl Redactor {
             },
             table: Mutex::new(Table::default()),
         })
+    }
+
+    /// The same rules with an empty table: for the next answer, whose
+    /// placeholders have nothing to do with those of the one before.
+    ///
+    /// The rules of every device type take longer to compile than most texts
+    /// take to read, so whoever answers often keeps one and asks it for these.
+    pub fn anew(&self) -> Redactor {
+        Redactor {
+            extra: self.extra.clone(),
+            table: Mutex::new(Table::default()),
+        }
     }
 
     /// Replace every secret in `text` with its placeholder.
@@ -375,6 +387,23 @@ fn in_a_name(text: &str, start: usize, end: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_redactor_made_anew_has_the_rules_and_none_of_the_values() {
+        let first = Redactor::with_rules(&["squeak (?P<secret>\\S+)"]).unwrap();
+        let text = "squeak Wh1skers\nsnmp-server community S3cr3tOne RO\n";
+        assert_eq!(
+            first.redact(text),
+            "squeak <secret:1>\nsnmp-server community <secret:2> RO\n"
+        );
+        let next = first.anew();
+        assert!(next.export().entries.is_empty());
+        assert_eq!(
+            next.redact("snmp-server community S3cr3tOne RO\nsqueak Wh1skers\n"),
+            "snmp-server community <secret:1> RO\nsqueak <secret:2>\n"
+        );
+        assert_eq!(first.export().entries.len(), 2);
+    }
+
     /// A careless pattern in one device type must not shift the placeholders
     /// of another.
     ///

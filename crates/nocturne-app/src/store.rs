@@ -16,6 +16,8 @@
 //! about to upgrade is first copied beside the database
 //! (`nocturne.db.schema-<n>`), so the build that wrote it can still be
 //! pointed at it; the copy an upgrade makes replaces the earlier ones.
+//!
+//! On Unix only the owner can read any of these files ([`private`]).
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -30,6 +32,8 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{AppError, AppResult};
 use crate::util::now_ms;
+
+mod private;
 
 const SCHEMA: &[&str] = &[
     // v1
@@ -195,6 +199,7 @@ impl Store {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        private::before_open(path);
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         // FULL syncs the log at every commit. Under NORMAL it is synced only
@@ -900,9 +905,14 @@ fn keep_copy(conn: &Connection, path: &Path, version: i64) -> AppResult<PathBuf>
         to = SCHEMA.len(),
         "keeping a copy of the data before upgrading it"
     );
-    let copied = conn
-        .execute("VACUUM INTO ?1", params![target])
+    // SQLite writes the copy into an empty file as readily as into none, and
+    // one it makes itself is anybody's to read.
+    let copied = private::create(&partial)
         .map_err(|err| err.to_string())
+        .and_then(|_| {
+            conn.execute("VACUUM INTO ?1", params![target])
+                .map_err(|err| err.to_string())
+        })
         .and_then(|_| {
             // Through a handle that may write: Windows flushes a file only
             // for one (FlushFileBuffers needs write access) and refuses a
@@ -1371,6 +1381,13 @@ mod tests {
         // The copy is the data as the earlier build knew it, and that build
         // opens it: its schema, its last write, nothing written since.
         let copy = dir.path().join("nocturne.db.schema-1");
+        // And it is as much its owner's alone as what it is a copy of.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         assert_eq!(schema_of(&copy), 1);
         let kept: String = Connection::open(&copy)
             .unwrap()

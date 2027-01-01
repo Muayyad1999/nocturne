@@ -31,7 +31,7 @@ use crate::model::{
 };
 use crate::runner::{AfterRun, DeviceWork, Fanout};
 use crate::settings::Settings;
-use crate::{db, render, runner, select, templates};
+use crate::{db, redact, render, runner, select, templates};
 
 // ------------------------------------------------------------------- model
 
@@ -770,12 +770,9 @@ struct RunsParams {
 #[derive(Debug, Deserialize)]
 struct RunGetParams {
     run_id: String,
-}
-
-#[derive(Serialize)]
-struct RunDetail {
-    run: crate::model::Run,
-    results: Vec<DeviceResult>,
+    /// Hide passwords, keys and communities. On unless it is asked not to be.
+    #[serde(default = "runner::hidden_by_default")]
+    redact: bool,
 }
 
 pub fn start(app: &App, params: RunParams) -> AppResult<Value> {
@@ -1034,6 +1031,10 @@ pub fn register(builder: &mut AppBuilder) {
         |app: App, params: RunsParams| async move {
             let mut runs = db::runs(&app, params.limit.unwrap_or(50))?;
             runs.retain(|run| run.kind == RunKind::Playbook);
+            let hidden = redact::Hidden::everywhere(&app);
+            for run in &mut runs {
+                hidden.run(run);
+            }
             Ok(runs)
         },
     );
@@ -1041,10 +1042,14 @@ pub fn register(builder: &mut AppBuilder) {
     router.add(
         "playbooks.run_get",
         |app: App, params: RunGetParams| async move {
-            Ok(RunDetail {
-                run: db::get_run(&app, &params.run_id)?,
-                results: db::results(&app, &params.run_id)?,
-            })
+            runner::detail(
+                &app,
+                "playbooks.run_get",
+                params.run_id,
+                None,
+                params.redact,
+            )
+            .await
         },
     );
 }

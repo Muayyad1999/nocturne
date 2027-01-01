@@ -10,6 +10,9 @@ publish.workspace = true
 [dependencies]
 nocturne-app.workspace = true
 nocturne-drivers.workspace = true
+# Engine, not feature: it holds the secret redaction this feature shares with
+# the configurations (`src/redact.rs`).
+nocturne-ai.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 futures.workspace = true

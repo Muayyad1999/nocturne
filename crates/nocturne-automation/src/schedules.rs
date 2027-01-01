@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::model::{ActionCall, Schedule, When};
 use crate::settings::Settings;
 use crate::state::AutomationState;
-use crate::{cron, db, locked};
+use crate::{cron, db, locked, redact};
 
 /// Methods a schedule or a trigger may call.
 ///
@@ -115,6 +115,7 @@ async fn fire(app: App, id: String, origin: &'static str, by_hand: bool) -> AppR
         app.store().put(db::SCHEDULES, &schedule.id, &schedule)?;
         schedule
     };
+    // Its last error was just cleared: there is nothing in it to hide.
     app.publish("schedules.changed", &schedule);
 
     let mut params = match schedule.action.params.clone() {
@@ -162,7 +163,9 @@ async fn fire(app: App, id: String, origin: &'static str, by_hand: bool) -> AppR
                 stored.last_run_at = Some(started);
                 stored.last_job_id = job_id;
                 stored.last_ok = Some(outcome.0);
-                stored.last_error = outcome.1;
+                // Kept and shown to everybody, whatever method it was that
+                // failed and whoever's words it quotes.
+                stored.last_error = outcome.1.map(|error| redact::written_down(&app, &error));
                 // Counted from now, not from the slot that was missed: a laptop
                 // that was shut for a week does not owe seven backups.
                 stored.next_run_at = next_run(&stored, state.now_ms());
@@ -231,7 +234,7 @@ async fn scheduler(app: App) {
                     }
                 };
                 if let Some(moved) = moved {
-                    app.publish("schedules.changed", &moved);
+                    app.publish("schedules.changed", &without_secrets(&app, moved));
                 }
                 continue;
             }
@@ -278,8 +281,17 @@ struct Listed {
     waits_for_vault: bool,
 }
 
+/// An error an earlier version kept as it came may quote what a device said.
+fn without_secrets(app: &App, mut schedule: Schedule) -> Schedule {
+    schedule.last_error = schedule
+        .last_error
+        .map(|error| redact::written_down(app, &error));
+    schedule
+}
+
 impl Listed {
     fn now(app: &App, schedule: Schedule) -> Listed {
+        let schedule = without_secrets(app, schedule);
         let now = app.state::<AutomationState>().now_ms();
         Listed {
             waits_for_vault: schedule.enabled
@@ -344,7 +356,7 @@ pub fn register(builder: &mut AppBuilder) {
                 .as_ref()
                 .filter(|id| !id.trim().is_empty())
                 .and_then(|id| db::schedule(&app, id.trim()).ok());
-            let mut schedule = Schedule {
+            let schedule = Schedule {
                 id: existing
                     .as_ref()
                     .map(|schedule| schedule.id.clone())
@@ -368,6 +380,7 @@ pub fn register(builder: &mut AppBuilder) {
                 next_run_at: None,
             };
             validated(&app, &schedule)?;
+            let mut schedule = without_secrets(&app, schedule);
             schedule.next_run_at = next_run(&schedule, state.now_ms());
             app.store().put(db::SCHEDULES, &schedule.id, &schedule)?;
             drop(records);
