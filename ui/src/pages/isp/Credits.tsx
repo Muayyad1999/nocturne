@@ -10,8 +10,9 @@
  *
  * `isp.credits` carries the customer's and the invoice's ids and not their
  * name or number. The names come from a page of customers, as on the
- * payments list; an invoice's number is read for the rows on screen
- * ({@link InvoiceRef}), which is at most one page of them (see `NOTES.md`).
+ * payments list (`data.ts: useCustomerNamer`); an invoice's number is read
+ * for the rows on screen ({@link InvoiceRef}), which is at most one page of
+ * them (see `NOTES.md`). Neither id is ever written out.
  *
  * The list mixes currencies, so the amount sorts within a currency and never
  * across them.
@@ -38,7 +39,7 @@ import { formatCount } from '@/lib/format';
 import { dayText } from './calendar';
 import { AllocateCreditDialog, CreditDialog, VoidCreditDialog } from './CreditDialogs';
 import { CREDIT_NOTE_MEANING, creditActions, creditStateWords, standingText } from './credit-notes';
-import { useCalendar, useCredits, useCustomers, useInvoice } from './data';
+import { useCalendar, useCredits, useCustomerNamer, useInvoice } from './data';
 import { Amount, Words } from './Figures';
 import { InvoiceDrawer } from './InvoiceDrawer';
 import { moneySortKey } from './money';
@@ -46,8 +47,6 @@ import { cursorAfter, cursorParam, usePages } from './paging';
 import styles from './isp.module.css';
 
 const PAGE = 50;
-/** How many customers are read to put names on the rows. */
-const NAMES = 2_000;
 
 export function Credits() {
   const [state, setState] = useState('');
@@ -67,16 +66,10 @@ export function Credits() {
   );
 
   const credits = useCredits(params);
-  const customers = useCustomers({ limit: NAMES });
+  const nameOf = useCustomerNamer();
   const calendar = useCalendar();
   const rows = credits.data ?? [];
   const after = cursorAfter(rows, PAGE);
-
-  const names = useMemo(() => {
-    const index = new Map<string, string>();
-    for (const customer of customers.data?.customers ?? []) index.set(customer.id, customer.name);
-    return index;
-  }, [customers.data]);
 
   const columns: readonly TableColumn<CreditNote>[] = [
     {
@@ -98,11 +91,9 @@ export function Credits() {
       id: 'customer',
       header: 'Customer',
       width: 140,
-      sortValue: (row) => names.get(row.customer_id) ?? row.customer_id,
+      sortValue: (row) => nameOf(row.customer_id).toLowerCase(),
       cell: (row) => (
-        <Link to={`/isp/customer/${row.customer_id}`}>
-          {names.get(row.customer_id) ?? row.customer_id}
-        </Link>
+        <Link to={`/isp/customer/${row.customer_id}`}>{nameOf(row.customer_id)}</Link>
       ),
     },
     {
@@ -252,7 +243,11 @@ export function Credits() {
       <CreditDialog open={issuing} onClose={() => setIssuing(false)} />
       <VoidCreditDialog credit={voiding} onClose={() => setVoiding(null)} />
       <AllocateCreditDialog credit={allocating} onClose={() => setAllocating(null)} />
-      <InvoiceDrawer invoiceId={openInvoice} onClose={() => setOpenInvoice(null)} />
+      <InvoiceDrawer
+        invoiceId={openInvoice}
+        onClose={() => setOpenInvoice(null)}
+        onOpenInvoice={setOpenInvoice}
+      />
     </div>
   );
 }

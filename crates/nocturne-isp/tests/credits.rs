@@ -717,8 +717,8 @@ async fn a_credit_on_the_account_can_be_set_against_an_invoice_and_then_reduces_
     assert!(
         list(&issued["warnings"]).iter().any(|warning| warning
             .as_str()
-            .is_some_and(|text| text.contains("isp.credit.allocate"))),
-        "the warning does not say how it is set against an invoice: {issued:#}"
+            .is_some_and(|text| text.contains("sets it against one"))),
+        "the warning does not say that it waits to be set against an invoice: {issued:#}"
     );
     // Until then the debt stands, as the warning said.
     let before = isp.ok("isp.customer.get", json!({"id": customer})).await["balance"].clone();

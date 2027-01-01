@@ -47,6 +47,8 @@ nocturne-identify = { path = "crates/nocturne-identify" }
 nocturne-rf = { path = "crates/nocturne-rf" }
 nocturne-radio = { path = "crates/nocturne-radio" }
 nocturne-cameras = { path = "crates/nocturne-cameras" }
+nocturne-cabling = { path = "crates/nocturne-cabling" }
+nocturne-places = { path = "crates/nocturne-places" }
 nocturne-onvif = { path = "crates/nocturne-onvif" }
 nocturne-suite = { path = "crates/nocturne-suite" }
 nocturne-server = { path = "crates/nocturne-server" }
@@ -79,6 +81,11 @@ regex = "1"
 fancy-regex = "0.20"
 minijinja = { version = "3", features = ["json", "loop_controls", "preserve_order", "serde"] }
 similar = "3"
+# Names are compared without case and accents, and lists arrive in the
+# encodings people's programs write. Both are in every build already (`url`
+# and `reqwest` bring them).
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+encoding_rs = "0.8"
 
 # --- errors / logging ------------------------------------------------------
 thiserror = "2"

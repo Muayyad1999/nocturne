@@ -1,0 +1,29 @@
+about things | cells parted by comma | headings in row 1
+column "Name" is name
+column "Building" is building
+column "Remarks" is notes
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [4, 5] taken: kind:switch
+takes [held:2] Some cells read like a password. They are not written into the record, where everybody reads them. What is to become of them? (Leave these cells out | Keep them in the vault | They are no secrets, write them down) rows [5] taken: none
+rows: 2 new, 2 changed, 1 skipped
+makes 2 x switch
+
+1 skipped: The headings
+
+2 changed: Writes notes
+    "SW-A1" is gear:a1sw
+    "Building A" is place:a
+  > gear.save notes="on top of the cabinet, next to the \"old\" UPS" ref="gear:a1sw"
+
+3 changed: Goes to Building B, writes notes
+    "SW-B2" is gear:b2
+    "Building B" is place:b
+  > gear.save place="place:b" ref="gear:b2" notes="two lines\nin one cell"
+
+4 new: New switch in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g1" name="SW-NEW-7" kind="switch" notes="hangs on a nail"
+
+5 new: New switch in Building B
+    "Building B" is place:b
+    (held back) 
+  > gear.save place="place:b" tmp="g2" name="SW-NEW-8" kind="switch"

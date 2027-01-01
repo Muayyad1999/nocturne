@@ -28,6 +28,10 @@ pub fn init(builder: &mut AppBuilder) {
     // After the topology and monitoring, which it asks by name where a camera
     // hangs and whether it answers.
     nocturne_cameras::init(builder);
+    // After the map and monitoring, which it asks by name what a device is
+    // and what selects by a Site; before the features that ask it where
+    // something is.
+    nocturne_places::init(builder);
     // After everything it watches: the log collector's signals, new
     // configuration versions, the change engine's records, the core's audit
     // trail, and monitoring, through which every hit is raised as an alert.
@@ -204,6 +208,25 @@ mod tests {
             "cameras.undo",
             "cameras.add",
             "cameras.import.read",
+            // places, things, ports and cables
+            "places.apply",
+            "places.undo",
+            "places.set",
+            "places.history",
+            "places.forget",
+            "places.list",
+            "places.get",
+            "places.of",
+            "places.contents",
+            "places.summary",
+            "places.mine",
+            "places.contacts",
+            "places.secret.set",
+            "places.secret.names",
+            "places.secret.show",
+            "places.read",
+            "places.read.rest",
+            "places.readings",
             // the network designer
             "design.examples",
             "design.validate",
