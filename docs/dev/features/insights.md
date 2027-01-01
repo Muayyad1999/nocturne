@@ -97,11 +97,11 @@ or a device that was not part of the scan — nothing.
 * **Gone.** A finding about something that is not there any more is over at the
   first scan that knows it, and says so: a port that two readings of its
   device's interfaces in a row do not have (one can be cut short, and however
-  often that one is scanned, the finding is held until the next), a class monitoring no longer lists on its port
-  (`monitor.qos`, where the last read of the device worked and placed every
-  class), a change made outside Nocturne that is older than it is reported for.
-  A list that came back empty is no news: a device that answered with no
-  interfaces at all has not lost them.
+  often that one is scanned, the finding is held until the next), a class
+  monitoring no longer lists on its port (`monitor.qos`, where the last read of
+  the device worked and placed every class), a change made outside Nocturne
+  that is older than it is reported for. A list that came back empty is no
+  news: a device that answered with no interfaces at all has not lost them.
 * **Nothing to judge.** A check that has nothing to look at on a device — no
   port in err-disabled, no VTY line, a device type that prints no configuration
   — has not reached a verdict, and its findings there end like any other that
