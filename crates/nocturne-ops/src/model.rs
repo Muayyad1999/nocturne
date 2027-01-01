@@ -357,7 +357,11 @@ impl Incident {
         }
         crate::timeline::tell_once(self);
         self.sort_timeline();
-        let left: HashSet<&str> = self.timeline.iter().map(|entry| entry.id.as_str()).collect();
+        let left: HashSet<&str> = self
+            .timeline
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect();
         added.iter().filter(|id| left.contains(id.as_str())).count()
     }
 
