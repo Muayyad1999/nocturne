@@ -447,7 +447,6 @@ export function RuleDrawer({ rule, rules, capabilities, onClose }: RuleDrawerPro
               </Badge>{' '}
               {source.text}
             </p>
-            <p className={styles.muted}>No built-in rule’s line was recorded from a device.</p>
           </section>
         ) : (
           <fieldset className={styles.group}>
@@ -538,6 +537,9 @@ function Definition({
       <CodeBlock code={rule.pattern} title="Pattern" copyable wrap />
       {rule.clear_pattern != null && rule.clear_pattern !== '' && (
         <CodeBlock code={rule.clear_pattern} title="Its opposite event" copyable wrap />
+      )}
+      {rule.clear_unless_pattern != null && rule.clear_unless_pattern !== '' && (
+        <CodeBlock code={rule.clear_unless_pattern} title="But not a line that says" copyable wrap />
       )}
       <KeyValue
         items={[

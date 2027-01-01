@@ -10,6 +10,7 @@
 //! What is written here was read from RouterOS 7.16.2 and 6.49.17 (CHR) on
 //! 1 January 2027; the recordings are in `tests/fixtures/routeros`.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -155,13 +156,52 @@ pub struct Buffer {
     pub unread: usize,
 }
 
+/// How wide the console prints for a terminal that does not say how wide it
+/// is: 80 columns, and one more in the first row of an entry.
+const CONSOLE_COLUMNS: usize = 80;
+/// The blanks at the end of a row that may have been lost on the way. A
+/// row shorter than that was not broken off.
+const LOST_BLANKS: usize = 8;
+
+/// The entries of a printed log, each in one piece.
+///
+/// On a console the router breaks an entry after the last column, in the
+/// middle of a word and of an address. The rest stands in the next row
+/// without a time in front. Blanks at the end of a row do not survive the
+/// way here, and are put back.
+fn unbroken<'a>(output: &'a str, begins: &Regex) -> Vec<Cow<'a, str>> {
+    let mut entries: Vec<Cow<str>> = Vec::new();
+    // What the row before had room for, and how much of it was used.
+    let mut room: Option<(usize, usize)> = None;
+    for row in output.lines().map(str::trim_end) {
+        let used = row.chars().count();
+        if begins.is_match(row) {
+            entries.push(row.into());
+            room = Some((CONSOLE_COLUMNS + 1, used));
+        } else if let (Some(entry), Some((columns, before)), false) =
+            (entries.last_mut(), room, row.is_empty())
+            && (columns - LOST_BLANKS..=columns).contains(&before)
+        {
+            let entry = entry.to_mut();
+            entry.extend(std::iter::repeat_n(' ', columns - before));
+            entry.push_str(row);
+            room = Some((CONSOLE_COLUMNS, used));
+        } else {
+            entries.push(row.into());
+            room = None;
+        }
+    }
+    entries
+}
+
 /// Read what `/log print without-paging` printed.
 ///
 /// A line is `[date] time topics message`; there is no column header and no
 /// number in front. RouterOS 7 puts one blank in front of every line and
 /// RouterOS 6 one behind it. A line written today (by the router's clock)
 /// carries the time alone, one of another day of this year the day as well,
-/// and only one of another year the year.
+/// and only one of another year the year. An entry may go on in the next
+/// row ([`unbroken`]).
 pub fn read_buffer(output: &str, clock: Option<&Clock>, now: i64) -> Buffer {
     static LINE: LazyLock<Regex> = LazyLock::new(|| {
         regex(
@@ -170,8 +210,8 @@ pub fn read_buffer(output: &str, clock: Option<&Clock>, now: i64) -> Buffer {
     });
     let mut buffer = Buffer::default();
     let mut times_seen: HashMap<String, usize> = HashMap::new();
-    for line in output.lines() {
-        let line = line.trim_end();
+    for line in unbroken(output, &LINE) {
+        let line = line.as_ref();
         if line.trim().is_empty() {
             continue;
         }

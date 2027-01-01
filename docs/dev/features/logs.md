@@ -31,12 +31,29 @@ Receivers restart when their settings change.
 
 * Each datagram/line is parsed (RFC 3164, RFC 5424, and the Cisco
   `%FACILITY-SEV-MNEMONIC:` and RouterOS `topic,topic message` shapes inside
-  them), attributed to a device by source address (match `device.address`,
+  them; the RouterOS `bsd-syslog=yes` shape, without topics, below), attributed to a device by source address (match `device.address`,
   then collected interface IPs via `collect::latest`), and appended to
   the `syslog` stream (`store.log_append`) with `body` = `{facility, app,
   mnemonic?, host, raw}`. Unattributed sources are kept with `device_id:
   null` (or dropped, per setting) and listed in `logs.sources` so the user
   can add them.
+* **The interface a line is about** is one of the device's own, in its own
+  spelling. Ordinarily a name ends at a blank. RouterOS lets an interface be
+  called anything — `vlan test 3`, `sfp "مر" a`, `x link up y` — so the
+  collected names that a pattern would cut short are looked for whole, the
+  longest first, and a line that says `<name> link down` is about the
+  interface of exactly that name or about none that is known.
+* **RouterOS without topics.** A router set to `bsd-syslog=yes` sends the
+  priority, the time, its own name and the words, and not the topics
+  (`system,info`) its rules go by. The words alone could be anybody's, so
+  they are only taken for RouterOS's on a line of a device whose profile is
+  a RouterOS one (`LogRule.topics`). Where the router's own name ends cannot
+  be seen in the line when it holds a blank (`Core Router filter rule
+  added`): it is looked up in what was collected, else the name ends at the
+  first blank, as RFC 3164 has it. In this form RouterOS writes a `?` for
+  each byte of a message that is not ASCII. A name written so is the
+  interface whose name it can only be, and stays as written when two would
+  fit.
 * Every line taken off a syslog socket (`received`) ends in `stored` or
   `dropped`: a full queue, an unknown source under `unknown_sources:
   "drop"`, and a batch the database would not take are all `dropped`. Also
@@ -64,7 +81,10 @@ Receivers restart when their settings change.
     inform?: true, enterprise?, generic?, specific?, agent_addr? (v1 only),
     varbinds: [{oid, name: text | null, value: text, interface?}],
     varbinds_omitted?, if_index?, interface?}`. `name` is null when the
-    dictionary does not know the object. At most 64 bindings, 1,000
+    dictionary does not know the object. An object that holds an address
+    (`…Address`, `…Addr`) and arrives as sixteen bytes reads as the address
+    (RouterOS 7 writes `snmpTrapAddress` that way, an IPv4 one as
+    `::ffff:a.b.c.d`). At most 64 bindings, 1,000
     characters of each value and 16 KiB of bindings in all (OIDs, names
     and values); what did not fit is counted in `varbinds_omitted`. The
     body takes bindings in the order they were sent and is closed by the
@@ -167,7 +187,7 @@ Receivers restart when their settings change.
   device lines or of traps cannot push the audit trail out. `store.rows` in
   the status is that count. The `event` stream is not aged; it can be
   cleared.
-* Flows: NetFlow v5, v9 and IPFIX (no sFlow), one UDP socket, decoded by
+* Flows: NetFlow v1, v5, v9 and IPFIX (no sFlow), one UDP socket, decoded by
   the engine. Aggregated in memory per exporter into 1-minute buckets of
   the top talkers, kept 24 h. No per-flow storage — no flow is written to
   the database, the tail, an event, a forwarder, a rule or a log line — so
@@ -185,6 +205,22 @@ Receivers restart when their settings change.
     by — so the interface rows add up to twice `total`; ifIndex 0 is "the
     exporter did not say". `dscp` is the upper six bits of the ToS /
     Traffic Class byte as the exporter saw it.
+  * **Counted once.** An exporter may send the same flows in several
+    versions at the same time: RouterOS 7.16.2 goes on with the old one
+    after the version of its target was changed, one stream more with every
+    change, until traffic-flow is switched off and on. Every datagram of one
+    flush carries the same export time, the same uptime and comes from the
+    same port, and that is what tells it: of what is sent in one such moment
+    one version is counted, for IPv4 and IPv6 apart, and the rest are
+    *repeats* (`drops.repeated`, and the exporter's `repeated`). From an
+    exporter known to do it, records of another version wait up to two
+    seconds (at most 2,048 of them, counted as `queued`) for the one that is
+    followed, and are counted when it does not come; and a record of the
+    same version that is equal in every field, flow times included, to one
+    just counted is a repeat too. An exporter that merely changes its
+    version, and two behind one address, send at different moments, and
+    nothing of theirs is left out. It is forgotten ten minutes after the
+    last repeat.
   * **Time.** Buckets are keyed by the time of receipt (a v5 or v9
     timestamp is relative to the exporter's boot). A flow's bytes are
     therefore in the minute its record arrived, which is when the
@@ -198,6 +234,13 @@ Receivers restart when their settings change.
     header, from v9 options (`samplingInterval`, `samplerRandomInterval`)
     and from IPFIX options the PSAMP way (`samplingPacketInterval` and
     `samplingPacketSpace`, or `samplingSize` and `samplingPopulation`).
+    RouterOS 6 writes the v9 rate with its four bytes in reverse: 2 arrives
+    as 33,554,432. A rate of 16,777,216 or more whose reverse is smaller is
+    read in reverse, for nobody samples one packet in sixteen million; from
+    an exporter that was caught at it, one of 65,536 or more is too, as long
+    as the application runs. The exporter's `notes` say it. IPFIX
+    from either RouterOS, and v5 from it, carries no rate, and none is made
+    up.
   * **Memory is bounded whatever arrives** — a flow export is a UDP
     datagram anybody who can reach the port can write. The minute that is
     running holds at most 512 keys per way of looking; one key more and the
@@ -289,23 +332,49 @@ Receivers restart when their settings change.
 | `logs.query` | `{stream?: syslog|trap|audit|event, device_id?, max_severity?, text?, since?, until?, before_id?, limit?: 200}` → `{entries: [LogEntry], has_more}` newest first (`before_id` pages back) |
 | `logs.histogram` | `{stream?, device_id?, text?, since, until, buckets?: 60}` → `[{t, count, by_severity: [8]}]` |
 | `logs.top` | `{since, until, by: device|mnemonic|severity, limit?}` → `[{key, count}]` |
-| `logs.status` | → `{syslog: {enabled, listening: [..], error?, received, stored, dropped, queued, queued_bytes, max_queued_bytes, rate_per_minute, last_at, from_lab}, traps: {enabled, implemented: true, listening: [..], error?, received, stored, dropped, queued, queued_bytes, max_queued_bytes, rate_per_minute, last_at, rejected, unauthenticated, malformed, duplicates, acknowledged, require_known_community, rejections: [{address, device_id?, reason, count, last_at}], lab}, flows: {enabled, implemented: true, listening: [..], error?, received, malformed, records, counted, dropped, drops: {queue_full, no_room, unclaimed, unreadable}, queued, queued_bytes, max_queued_bytes, rate_per_minute, last_at, sets_without_template, exporters, unattributed_exporters, memory: {minutes, keys, max_keys, evicted_minutes, oldest_at?}, lab}, rules: {tracked, forgotten, max_per_rule, held_back, open_alerts, undelivered}, forwarders: [{id, name, state, sent, dropped, queued, queued_bytes, max_queued_bytes, last_error?, last_at?}], store: {rows, oldest_at?, retention_days, max_rows, last_prune_at?, pruned_by_age, pruned_by_rows}, unattributed_sources}` — `queued_bytes` is what a queue holds now, in bytes, and `max_queued_bytes` what it may hold (`queue_limit_bytes` for a receiver, 16 MiB for a forwarder); for syslog, traps and forwarders it counts the batch being written or sent too, for flows only what waits. `rules` is what the pattern rules hold in memory (below). `forwarders` is every forwarder by name, with what it has done since the application started: `state` is `disabled`, `idle` (on, nothing sent or tried yet), `ok` (the last send worked) or `failing` (it did not, and `last_error` says how); `last_at` is when something was last sent (below). `traps.lab` is a sentence: a simulated device sends no traps; `flows.lab` likewise. `flows` counts in two units: `received` and `malformed` are datagrams (`rate_per_minute`: datagrams from followed exporters in the last minute), everything else is flow records. Every record decoded (`records`) ends in exactly one of `counted` (it is in the buckets) and `dropped` (the sum of `drops`: the queue was full; there was no room to follow one more exporter; no device claims the exporter and `unknown_sources` is `drop`; the inventory could not be read), or is still `queued`. `sets_without_template` is data sets that arrived before their template: what they held is in no number. `memory` is what the buckets hold: one-minute buckets over all exporters, the keys in them, the ceiling on keys, buckets let go early to stay under it, and the start of the oldest bucket |
+| `logs.status` | → `{syslog: {enabled, listening: [..], error?, received, stored, dropped, queued, queued_bytes, max_queued_bytes, rate_per_minute, last_at, from_lab}, traps: {enabled, implemented: true, listening: [..], error?, received, stored, dropped, queued, queued_bytes, max_queued_bytes, rate_per_minute, last_at, rejected, unauthenticated, malformed, duplicates, acknowledged, require_known_community, rejections: [{address, device_id?, reason, count, last_at}], lab}, flows: {enabled, implemented: true, listening: [..], error?, received, malformed, records, counted, dropped, drops: {queue_full, no_room, unclaimed, repeated, unreadable}, queued, queued_bytes, max_queued_bytes, rate_per_minute, last_at, sets_without_template, exporters, unattributed_exporters, memory: {minutes, keys, max_keys, evicted_minutes, oldest_at?}, lab}, rules: {tracked, forgotten, max_per_rule, held_back, open_alerts, undelivered}, forwarders: [{id, name, state, sent, dropped, queued, queued_bytes, max_queued_bytes, last_error?, last_at?}], store: {rows, oldest_at?, retention_days, max_rows, last_prune_at?, pruned_by_age, pruned_by_rows}, unattributed_sources}` — `queued_bytes` is what a queue holds now, in bytes, and `max_queued_bytes` what it may hold (`queue_limit_bytes` for a receiver, 16 MiB for a forwarder); for syslog, traps and forwarders it counts the batch being written or sent too, for flows only what waits. `rules` is what the pattern rules hold in memory (below). `forwarders` is every forwarder by name, with what it has done since the application started: `state` is `disabled`, `idle` (on, nothing sent or tried yet), `ok` (the last send worked) or `failing` (it did not, and `last_error` says how); `last_at` is when something was last sent (below). `traps.lab` is a sentence: a simulated device sends no traps; `flows.lab` likewise. `flows` counts in two units: `received` and `malformed` are datagrams (`rate_per_minute`: datagrams from followed exporters in the last minute), everything else is flow records. Every record decoded (`records`) ends in exactly one of `counted` (it is in the buckets) and `dropped` (the sum of `drops`: the queue was full; there was no room to follow one more exporter; no device claims the exporter and `unknown_sources` is `drop`; the exporter sent them again in another version; the inventory could not be read), or is still `queued`. `sets_without_template` is data sets that arrived before their template: what they held is in no number. `memory` is what the buckets hold: one-minute buckets over all exporters, the keys in them, the ceiling on keys, buckets let go early to stay under it, and the start of the oldest bucket |
 | `logs.restart` | → the status, after re-applying the receiver settings. A trap receiver or a flow collector that could not bind is tried again (whatever held the port may have gone); one that is running is left alone |
 | `logs.bursts` | `{..filter, min_count?: 5, limit?: 50}` → `[Burst]` — the same message from the same device many times, folded into one row with its count, first and last time |
 | `logs.around` | `{entry_id? \| at, device_id?, window_s?: 300, limit?: 100}` → what else happened around one moment: log lines, alerts and changes on that device, in time order |
 | `logs.follow` / `logs.unfollow` | `{filter, follow_id?}` → `{id}` / `{id}` → `{closed}` — a live tail with a filter applied on the server |
-| `logs.pull` | `{device_id}` → reads the device's own log buffer over the CLI (read-only) and stores the lines it has not seen |
+| `logs.pull` | `{device_id}` → `{device_id, command, read, stored, duplicates, unread, dated_by_device, oldest_at?, newest_at?, note}` — reads the device's own log buffer over the CLI (read-only) and stores the lines it has not seen (below) |
 | `logs.ingest` | `{device_id, lines: [String]}` → `{stored}` — for `nocturne-lab` only: refused (`forbidden`) unless the device is a lab device, so it is never a way to write log lines for hardware. `device_id` may be a device's id or name (or address: it is looked up as everywhere else, and it is the device that is found that is checked and written for — nothing else in the parameters can make a device pass for a lab's; an empty reference is `invalid`). At most 10,000 lines a call (`invalid` beyond, nothing stored); empty lines are skipped; a line may carry a `<PRI>` or not. Audited once per device per run of the application, not per call, and never with the lines |
 | `logs.sources` | → `[{address, device_id?, last_at, count}]` |
 | `logs.rules.list` / `.save` / `.delete` / `.test` | pattern rules, below. `.list` → `[LogRule]`; `.save` `LogRule` → `LogRule` (`invalid` with the reason when the rule cannot work: a `group_by` the pattern does not capture, a clearing pattern that does not capture it either, `after` naming no rule, an alert with no title); `.delete` `{id}` → `{deleted}`; `.test` `{rule, line}` → `{matched, reason, groups, signal?: {kind, title, severity?, interface?}, parsed, instance, note, clears}` |
 | `logs.clear` | `{stream?: syslog, before?}` → `{removed, stream}` — refused (`forbidden`) for `audit`: the audit trail is evidence, and the API that is audited does not get to erase it. It ages out by retention only |
 | `flows.top` | `{device_id?, exporter?, minutes?: 15, by: source\|destination\|conversation\|application\|interface\|dscp, limit?: 20}` → `{rows: [{key, label, bytes, packets, flows, interface?: {exporter, device_id?, if_index, name?, direction: in\|out}}], total: {bytes, packets, flows}, other: {bytes, packets, flows}, coverage: {collecting, window_start, until, since?, records, sets_without_template, sampling: [u32], sampled_records, exporters}}` — the biggest talkers by bytes over the last `minutes` whole minutes and the running one (1 to 1,440, `invalid` beyond: a day is what is kept), added up over every exporter, or over those of one device (`device_id`: id, name or address; `not_found` when there is no such device) or one exporter by its address (`exporter`, which is how an exporter no device claims is looked at). `by` is required (`invalid` with the list when it is missing or something else); `limit` is brought into 1 to 500. **Rows.** `key` is stable text — an address, `a <-> b`, `tcp/443`, `tcp` (no service port), `ip/1`, a DSCP number, `<exporter> <ifIndex> <in\|out>` — and `label` is the same for a person: `tcp/443 (https)`, `ICMP (IP protocol 1)`, `EF (46)`, `GigabitEthernet0/3 in`. A label is derived from numbers and carries them: flow export says port 443, never HTTPS. An interface is named through `monitor.ifindex` when that method is there and knows the index (in the device's own collected spelling when it has that interface), `ifIndex N` otherwise and `no interface reported` for index 0; over more than one exporter the label says whose (`SW1 ifIndex 3 in`), and the row's `interface` carries the parts. `bytes` and `packets` are as exported and are a floor (see Flows above). **`total`** is everything the exporters reported in the window, exact; **`other`** is the part of it under no key. **Coverage.** `collecting`: whether the collector is listening now — when it is not, an empty answer means "not collecting", not "no traffic". `window_start` and `until`: what was asked about. `since`: the start of the first minute in the window that holds anything, `null` when none does. `records`: flow records added up. `sets_without_template`: data sets that arrived in the window before their template — traffic the exporters reported that is in no row and not in `total`. `sampling`: the 1-in-N rates the exporters said (ascending, at most eight; empty when none said one) and `sampled_records` how many of `records` came with one; nothing is multiplied. `exporters`: how many exporters have something in the window |
-| `flows.exporters` | → `[{address, device_id?, device?, reason, version, first_at, last_at, datagrams, records, dropped, templates, sets_without_template, sampling: [u32]}]`, most recently heard first — every exporter followed (at most 256; one goes when it has been silent for a day). `device` is the device's name; `reason` says why no device claims the address (empty when one does). `version` is what it last spoke (5, 9, 10 for IPFIX). `records` is flow records counted from it, `dropped` those not counted because it is unclaimed and `unknown_sources` is `drop`; `templates` the templates known for it now — the decoder's, which outlives a rebind and a switch-off, so they stay known until withdrawn, pushed out by a full table, or the application restarts (data that arrives with none known is counted under `sets_without_template`); `sampling` the rates it has said |
+| `flows.exporters` | → `[{address, device_id?, device?, reason, version, first_at, last_at, datagrams, records, dropped, repeated, templates, sets_without_template, sampling: [u32], notes: [text]}]`, most recently heard first — every exporter followed (at most 256; one goes when it has been silent for a day). `device` is the device's name; `reason` says why no device claims the address (empty when one does). `version` is the one its flows are counted from (1, 5, 9, 10 for IPFIX). `records` is flow records counted from it, `dropped` those not counted because it is unclaimed and `unknown_sources` is `drop`; `templates` the templates known for it now — the decoder's, which outlives a rebind and a switch-off, so they stay known until withdrawn, pushed out by a full table, or the application restarts (data that arrives with none known is counted under `sets_without_template`); `sampling` the rates it has said. `repeated` is records it sent again in another version and that were counted once. `notes` says in words what is wrong with what it sends and was put right here: several versions at once, a sampling rate with its bytes in reverse; empty for an exporter that has nothing wrong |
 | `logs.forward.list` | → `[Forwarder]`, by name. Never a URL or a token: `has_secret` says whether an `https_json` forwarder has its destination |
 | `logs.forward.save` | `{id?, name, kind, enabled?, host?, port?, format?, streams?, min_severity?, lab?, ca_pem?, url?, token?}` → `Forwarder` — the document is replaced by what is sent, and what is left out takes its default (below). Two things are kept when left out: `enabled`, and the secret. `url` and `token` are accepted here and returned nowhere. `invalid` with the reason for a forwarder that cannot work, and nothing is written; `not_found` for an `id` that is not there; at most 16 forwarders |
 | `logs.forward.delete` | `{id}` → `{deleted}` — stops it, and removes its secret from the vault |
 | `logs.forward.test` | `{id}` → `{sent: true}`, or `unavailable` with why it could not be sent — one event that says it is a test, sent at once on a connection of its own, whether the forwarder is switched on or not. It is not stored and not counted in the forwarder's `sent` |
 | `logs.device_setup` | `{device_id}` → `{device_id, profile, lines: [..], address, address_note, udp_port, note, trap_lines: [..], trap_port, trap_note}` — the configuration lines that would point this device's syslog (`lines`) and its SNMP notifications (`trap_lines`) at this Nocturne instance, for the profile's platform; it does not apply them. `lines` are ready to hand to `changes.create`. `trap_lines` are not: where the community goes they say `<snmp-community>`, because a community is a secret and is not returned, and `trap_note` says to put the device's own there, whether the receiver would keep what the device then sends (and why not, when not), and that a platform which cannot be told a port (RouterOS) sends to UDP 162 whatever the receiver listens on. Known platforms: `syntax: ios` and `syntax: routeros`, `unsupported` otherwise — this is a table in the feature and belongs in the profiles |
+
+**`logs.pull`** sends `show logging` or `/log print without-paging`, and to
+RouterOS `/system clock print` in the same session, which says the router's
+day and how far its zone is from UTC.
+
+* RouterOS numbers nothing and writes three kinds of time: `hh:mm:ss` for
+  today, the day in front of it for an earlier day (`01-01 …`, `jan/01 …`),
+  and the year too for an earlier year. They are read against the router's
+  own clock. When that could not be read, the time is taken to be in this
+  machine's zone and `note` says so; when it is more than two minutes wrong,
+  the lines keep the times the router wrote and `note` says by how much.
+  Blanks at either end and CR LF are the terminal's.
+* A console breaks a long entry into rows, in the middle of a word or an
+  address, after 80 columns (81 in the first row) unless the session told
+  the router otherwise. A row without a time behind a row that is full is
+  the rest of the entry before it. One that is not, is not.
+* An interface whose name is not plain ASCII is printed in hexadecimal
+  (`D985D8B1` by version 7, `\D9\85\D8\B1` by version 6); the message keeps
+  that, and the entry is found under the interface.
+* **Not understood is never empty.** `unread` counts the lines with
+  something in them that could not be read as log lines (they are not
+  stored; `note` says so). When there are such lines and *nothing* was read,
+  the call fails (`device_error`, recorded as a failed read) and stores
+  nothing. `note` says "no log lines" only of a buffer that printed none.
+* The same line twice in one second is two lines, as the device had it, and
+  reading the buffer again stores neither a second time.
 
 Events (contract): `logs.appended {entries: [LogEntry]}` — batched, at most
 4 per second, capped at 200 entries per event with a `dropped` count (the
@@ -324,10 +393,12 @@ struct LogRule { id, name, enabled, builtin,
     platform,                           // "Cisco IOS / IOS-XE", "MikroTik RouterOS", "Any SNMP agent (SNMPv2-MIB, IF-MIB)"; "" for a rule of one's own
     stream,                             // "syslog" | "trap"
     pattern: regex (named groups allowed),  // over the line as sent; for a trap, over the message written for it
+    topics,                             // the RouterOS topics `pattern` begins with; "" for every other rule, and for one of the user's own
     min_severity?, scope: {device_ids, sites, roles, tags, profiles},
     threshold?: { count, window_s, group_by: [capture group] },   // below
     after?: rule id,                    // only counts while that rule's alert is open for the same device and instance
     clear_pattern?: regex,              // the opposite event: a line matching it clears the alert
+    clear_unless_pattern?: regex,       // and one that matches this too does not (a linkUp that says the port is still down)
     clear_after_s?,                     // raise through alerts.raise, clear it after this long with no match
     emit: Signal,                       // what to raise
     throttle_s: 60,                     // at most one signal per (rule, device, instance) per window; count the rest
@@ -338,8 +409,10 @@ enum Signal { ConfigChanged, InterfaceDown { interface_group }, InterfaceUp { ..
 ```
 
 Signals are published as events other features subscribe to:
-`logs.config_changed {device_id, by?, from?, entry_id, at}` (the config
-feature backs the device up), `logs.signal {rule_id, rule, kind, device_id,
+`logs.config_changed {device_id, by?, from?, via?, what?, entry_id, at}`
+(the config feature backs the device up; `via` is the way in — `ssh`,
+`api`, `winbox`, `script <name>` — and `what` what was done, `filter rule
+moved`, both as the device says it, null when it does not), `logs.signal {rule_id, rule, kind, device_id,
 device, severity, title, interface, instance, groups, entry_id, count, at}`;
 and `Alert` signals also call `alerts.raise {rule, device_id, instance,
 severity, title, detail, dedup_key}` when that method is registered
@@ -349,9 +422,25 @@ Built-in rules for IOS/IOS-XE
 `%SEC_LOGIN-4-LOGIN_FAILED`, `%SYS-5-RESTART`, `%SPANTREE-2-*`,
 `%CDP-4-NATIVE_VLAN_MISMATCH`, `%CDP-4-DUPLEX_MISMATCH`, `%PM-4-ERR_DISABLE`,
 `%DUAL-5-NBRCHANGE`, `%OSPF-5-ADJCHG`, `%BGP-5-ADJCHANGE`, `%SW_MATM-4-MACFLAP_NOTIF`,
-`%ENVMON-*`/`%PLATFORM_ENV-*`) and RouterOS (`system,info ... changed by`,
-`login failure`, `link down`/`link up`, `ospf ... state change`), each with a
-test line taken from vendor documentation. `logs.rules.test {rule, line}`
+`%ENVMON-*`/`%PLATFORM_ENV-*`) and RouterOS (below), each with a test line
+and where it came from.
+
+RouterOS has no one wording for a change. `filter rule added by …`,
+`changed snmp settings by …`, `new script scheduled by …`, `script removed
+from scheduler by …`, `monitoring new host by …` are all one: the topic
+`system,info`, one of the verbs *added, removed, changed, moved, scheduled,
+monitoring*, and `by` somebody at the end. `router rebooted by …` is none.
+Who it was is written in three ways: version 6 says the user and nothing
+else (`by admin`); version 7 the way in, the user and the address, then the
+command in brackets (`by ssh-cmd:admin@10.0.0.5/action:16 (/interface set
+…)`, for a terminal `ssh:admin+ct511w4098h@…`); and for a script its name
+(`by script:nightly`). `by`, `from`, `via` and `what` of
+`logs.config_changed` come from there.
+
+A failed login from one of the device's own addresses, or from its
+127.0.0.1, to a router is the router's own `/tool fetch` signing in at
+itself: it is stored like any line, raises no `login_failure` and is not
+counted towards a burst. `logs.rules.test {rule, line}`
 shows what a rule would do with a pasted line (for a rule on the `trap`
 stream, a trap's message; `parsed` then has the notification's name as
 `mnemonic` and no severity): whether it matches, what it
@@ -428,9 +517,15 @@ stream, and are labelled `Any SNMP agent (SNMPv2-MIB, IF-MIB)`.
 | `builtin.ios.dhcp_snooping` | a dropped DHCP message, per kind of drop (medium) | 1,800 s quiet |
 | `builtin.ios.arp_inspection` | invalid ARP packets, per port (high) | 1,800 s quiet |
 | `builtin.ios.flap_storm`, `builtin.routeros.flap_storm` | one port goes down 5 times in 300 s (high) | 900 s quiet |
-| `builtin.trap.link_down` | a `linkDown` trap, per ifIndex (low): `Link down: ifIndex 3 (GigabitEthernet0/3)`, or `Link down: ifIndex 3` when the interface has no name here | a `linkUp` trap for the same ifIndex |
+| `builtin.routeros.full_user` | a user is added, or changed, to the group `full` (RouterOS 7 prints the command) (high) | by hand |
+| `builtin.routeros.user_added` | RouterOS 6 says `user … added by …` and not with which rights, and the title says that (medium) | by hand |
+| `builtin.trap.link_down` | a `linkDown` trap, per ifIndex (low): `Link down: ifIndex 3 (GigabitEthernet0/3)`, or `Link down: ifIndex 3` when the interface has no name here | a `linkUp` trap for the same ifIndex that does not itself say `ifOperStatus=down(2)` |
 | `builtin.trap.auth_failure_burst` | 8 `authenticationFailure` traps from one device in 60 s (high) | 600 s quiet |
 | `builtin.trap.cold_start`, `builtin.trap.warm_start` | — a `reload` signal, not an alert | — |
+
+RouterOS sends `linkUp` when a port is switched *on*, with
+`ifOperStatus=down(2)`, and again when it has a link, with `up(1)`. Only the
+second is the opposite of a `linkDown`, and so for any other agent.
 
 The link rule is keyed by the ifIndex — the number, which is in every such
 trap — and not by the interface's name, which is only there once the
@@ -453,7 +548,8 @@ sender's choosing and keep a burst from adding up.
 
 A test line's source says
 whether it is **quoted** from the vendor's documentation (with the page) or
-**synthetic** — written by hand to a format the documentation gives. A trap
+**synthetic** — written by hand to a format the documentation gives, or
+**recorded** from a device, with its version. A trap
 rule's line is synthetic in another way and says so: it is the message this
 receiver writes for a datagram net-snmp's `snmptrap` sent (captured, and
 replayed in the tests, which check the message is that line) — not a
@@ -461,7 +557,8 @@ device's words, since a trap is numbers and the words are ours. For
 IOS the failed-login and ARP-inspection lines are synthetic (Cisco
 publishes their formats, not an example); for RouterOS the flap line is
 (MikroTik's page gives the message `<interface> link down`, not the topics
-in front of it). None is a line recorded from a device.
+in front of it). The RouterOS lines about the configuration, users, failed
+logins and links are recorded ones, from 7.16.2 and 6.49.17.
 
 An `Alert` raised by a rule is cleared again — `alerts.clear {dedup_key,
 note}` with the same dedup key — when its opposite arrives (`linkUp` after
@@ -725,7 +822,30 @@ again, and given back after;
 retention; query paging and filters; histogram bucketing; rule matching,
 throttling and each signal; `logs.appended` batching; receiver restart on
 settings change and a clear error when the port is taken; flows top-N from
-real and crafted NetFlow v5/v9/IPFIX datagrams (below).
+real and crafted NetFlow v1/v5/v9/IPFIX datagrams (below).
+
+**A real router.** `tests/fixtures/routeros` (and the engine's
+`flow/tests/routeros`) holds what RouterOS 7.16.2 and 6.49.17 printed and
+sent, recorded on 1 January 2027 from virtual routers; `SOURCE.md` beside it
+says how. The tests read all of it: every line of both log buffers, with its
+day and time, by the router's own clock; the same entries as a console of 80
+columns breaks them, put together as they were; a buffer nothing of which is
+understood failing the call, and one line of it that is not being counted;
+every wording of a change with who, from where, by what way in and what,
+with topics and without; a wording of a change on a device that is not
+RouterOS meaning nothing; interfaces with blanks, quotes, Arabic and `link
+up` in their names, and as `?` where the router writes them so; a new user
+with full rights; the router's own fetch counted towards no burst while a
+stranger's attempts are; `linkUp` with the port still down clearing nothing
+and the next one clearing; the address of sixteen bytes; flows sent in up
+to six streams at once adding up to what one stream adds up to (worked out
+from the recording by a program that shares nothing with this one); an
+exporter that changes its version losing nothing; the reversed rate; v1.
+
+Every receiver a test starts is given its ports by the system, TCP included
+(`syslog::take_any_tcp_port`: in the settings a TCP port of 0 means "not
+over TCP"): a port looked for first and named afterwards may be somebody
+else's by then.
 
 Traps: real datagrams on port 0 — datagrams captured from net-snmp's
 `snmptrap` and `snmpinform` and replayed (so the receiver is tested where
@@ -826,18 +946,21 @@ calls a monitor that has stopped answering cannot take are dropped and
 counted. `logs.clear` refuses `audit`, and an audit entry goes when it is
 older than the retention and not before.
 
-**Not verified:** the flow collector has met two software exporters on
-this machine — softflowd 1.1.0 (NetFlow v5, v9 and IPFIX, with and without
-sampling) and nfdump 1.7.3's `nfreplay` (v5 and v9) — reporting traffic
-written by hand as a capture file. It has never met a router or a switch:
-Cisco Flexible NetFlow, MikroTik Traffic Flow, Juniper inline J-Flow and
-whatever fields and option templates they send (sampler tables, VRF and
-interface-name options, enterprise fields) are untested, and so is an
-exporter that reports interface numbers (softflowd reports 0 when it reads
-a file). The rate of a real router's export has not been measured against
-the queue. `docs/STATUS.md` should say so. The trap receiver has only met
-net-snmp's `snmptrap` and `snmpinform` (5.9.4), never a switch or a router:
-what a device puts in its traps beyond the standard bindings, and how it
-repeats an inform, is untested. The trap lines of `logs.device_setup` are
-written from Cisco's and MikroTik's documentation and have not been applied
-to a device.
+**Not verified:** the flow collector has met MikroTik Traffic Flow as
+RouterOS 7.16.2 and 6.49.17 send it (v1, v5, v9, IPFIX, v9 with sampling)
+from *virtual* routers, and two software exporters — softflowd 1.1.0
+(NetFlow v5, v9 and IPFIX, with and without sampling) and nfdump 1.7.3's
+`nfreplay` (v5 and v9). It has never met hardware, nor any other maker's:
+Cisco Flexible NetFlow, Juniper inline J-Flow and whatever fields and option
+templates they send (sampler tables, VRF and interface-name options,
+enterprise fields) are untested. A reversed sampling rate that is a multiple
+of 256 is read as written when it is the first an exporter ever says (256
+arrives as 65,536, which somebody else may mean). NetFlow v7 and v8 and sFlow are `malformed`. The
+rate of a busy router's export has not been measured against the queue.
+The trap receiver has met net-snmp's `snmptrap` and `snmpinform` (5.9.4)
+and the same two virtual routers (v2c: link, start and authentication
+traps), never a switch and no device's informs. Of RouterOS's log lines the
+OSPF ones are still from documentation, and a link that changes its speed
+was not seen: a virtual port has none. The `logs.device_setup` lines for
+RouterOS were typed at both versions; Cisco's are written from
+documentation and have not been applied to a device.

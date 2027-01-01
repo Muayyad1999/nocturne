@@ -1137,7 +1137,6 @@ test('the rules say which platform each is for, how many in how long, and what c
   // Written by hand to a documented format, and said to be: never "recorded".
   await expect(tested).toContainText('Synthetic');
   await expect(tested).toContainText('it is not a line a device sent');
-  await expect(tested).toContainText('No built-in rule’s line was recorded from a device');
 
   // One such line matches and raises nothing: the rule wants eight.
   await drawer.getByRole('button', { name: 'Test the rule' }).click();
@@ -1438,8 +1437,8 @@ test('the flows pane shows the top talkers with what the answer covers, and mult
   const port = await listeningPort(rpc, 'flows');
 
   await openApp(page, '/monitoring/logs?pane=flows', { backend });
-  // Nothing here has met a real exporter, and the pane says so.
-  await expect(page.getByTestId('flows-not-verified')).toContainText('never met a router or a switch');
+  // What the collector has not met, the pane says.
+  await expect(page.getByTestId('flows-not-verified')).toContainText('Not verified against hardware');
   // Listening, and nothing sent yet: a quiet period, not a broken collector.
   await expect(page.getByRole('heading', { name: 'No flow record in this period' })).toBeVisible();
 

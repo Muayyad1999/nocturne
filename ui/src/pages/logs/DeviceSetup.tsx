@@ -25,10 +25,10 @@ import { CodeBlock } from '@/design/CodeBlock';
 import { Combobox } from '@/design/Combobox';
 import { ErrorState } from '@/design/ErrorState';
 import { Skeleton } from '@/design/Skeleton';
-import { formatCount, plural } from '@/lib/format';
 import { useDeviceSetup, usePull } from './data';
 import styles from './Logs.module.css';
 import type { Capabilities } from './panes';
+import { pullResult } from './receivers';
 
 /** What stands in a trap line where the community goes (the engine's own text). */
 export const COMMUNITY_PLACEHOLDER = '<snmp-community>';
@@ -154,9 +154,7 @@ export function DeviceSetup({ devices, deviceId = null, show, capabilities, id }
 
       {pull.data && (
         <p className={styles.hintDetail} data-testid="pull-result">
-          {pull.data.note === ''
-            ? `${pull.data.command}: ${plural(pull.data.read, 'line')} read, ${formatCount(pull.data.stored)} stored, ${formatCount(pull.data.duplicates)} already known, ${formatCount(pull.data.dated_by_device)} dated by the device’s own clock.`
-            : pull.data.note}
+          {pullResult(pull.data)}
         </p>
       )}
     </div>

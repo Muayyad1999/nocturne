@@ -6,6 +6,7 @@ import {
   draftOf,
   enablePatch,
   parsePort,
+  pullResult,
   queueBytes,
   receiverCards,
   settingChange,
@@ -83,7 +84,13 @@ describe('each receiver in its own units', () => {
 
   it('breaks the flow collector’s drops down by reason and reports what its memory holds', () => {
     const flows = card(STATUS, 'flows');
-    expect(flows.drops.map((entry) => entry.id)).toEqual(['queue_full', 'no_room', 'unclaimed', 'unreadable']);
+    expect(flows.drops.map((entry) => entry.id)).toEqual([
+      'queue_full',
+      'no_room',
+      'unclaimed',
+      'repeated',
+      'unreadable',
+    ]);
     expect(flows.memory.map((entry) => entry.id)).toEqual(['minutes', 'keys', 'max_keys', 'evicted_minutes']);
     expect(value(flows, 'max_keys')).toBe(2_000_000);
     expect(flows.oldestAt).toBe(1795404480000);
@@ -239,5 +246,31 @@ describe('the port and the address', () => {
     expect(wouldBind('traps', SETTINGS)).toBe('UDP 1162 on 0.0.0.0');
     expect(wouldBind('flows', SETTINGS)).toBe('UDP 2055 on 0.0.0.0');
     expect(wouldBind('flows', undefined)).toBeNull();
+  });
+});
+
+describe('what reading a device’s own log buffer brought', () => {
+  const pulled = {
+    device_id: 'd1',
+    command: '/log print without-paging',
+    read: 30,
+    stored: 12,
+    duplicates: 18,
+    unread: 0,
+    dated_by_device: 30,
+    note: '',
+  };
+
+  it('is told in numbers, and a note stands beside them and not in their place', () => {
+    const numbers =
+      '/log print without-paging: 30 lines read, 12 stored, 18 already known, 30 dated by the device’s own clock.';
+    expect(pullResult(pulled)).toBe(numbers);
+    const note = '1 more line could not be read as a log line and is not stored.';
+    expect(pullResult({ ...pulled, unread: 1, note })).toBe(`${numbers} ${note}`);
+  });
+
+  it('is the engine’s sentence alone when the buffer held nothing', () => {
+    const note = '`show logging` returned no log lines: the device’s buffer is empty or logging to it is off';
+    expect(pullResult({ ...pulled, read: 0, stored: 0, duplicates: 0, dated_by_device: 0, note })).toBe(note);
   });
 });

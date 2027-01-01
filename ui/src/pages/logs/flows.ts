@@ -286,8 +286,37 @@ export function hasOther(other: FlowCounts): boolean {
   return other.bytes > 0 || other.packets > 0 || other.flows > 0;
 }
 
+export interface ExporterNote {
+  address: string;
+  /** The device's name, or the address when no device claims it. */
+  name: string;
+  /** What is wrong with what it sends and was put right here, as one text. */
+  text: string;
+}
+
+/**
+ * What the collector had to put right in what an exporter sends, one entry
+ * per exporter it is true of. The numbers beside it are right; the exporter
+ * is what wants attention, and a table cell is no place for a sentence.
+ */
+export function exporterNotes(exporters: readonly FlowExporter[]): ExporterNote[] {
+  return exporters
+    .filter((exporter) => exporter.notes.length > 0)
+    .map((exporter) => ({
+      address: exporter.address,
+      name: exporter.device ?? exporter.address,
+      text: [
+        ...exporter.notes,
+        ...(exporter.repeated > 0
+          ? [`${plural(exporter.repeated, 'repeated record')} left out so far.`]
+          : []),
+      ].join(' '),
+    }));
+}
+
 /** `5` → `NetFlow v5`, `10` → `IPFIX`. An unknown number is shown as the number it is. */
 export function versionLabel(version: number): string {
+  if (version === 1) return 'NetFlow v1';
   if (version === 5) return 'NetFlow v5';
   if (version === 9) return 'NetFlow v9';
   if (version === 10) return 'IPFIX';
@@ -300,4 +329,4 @@ export function versionLabel(version: number): string {
  * sentence so the pane cannot quietly outgrow it.
  */
 export const NOT_VERIFIED =
-  'Not verified against a real exporter: this collector has only met two software exporters (softflowd 1.1.0 and nfdump 1.7.3’s nfreplay) reporting traffic written by hand as a capture file. It has never met a router or a switch — Cisco Flexible NetFlow, MikroTik Traffic Flow, Juniper inline J-Flow and the fields and option templates they send are untested, and so is an exporter that reports interface numbers.';
+  'Verified against MikroTik Traffic Flow as RouterOS 6.49.17 and 7.16.2 send it from a virtual router, and against two software exporters (softflowd 1.1.0 and nfdump 1.7.3’s nfreplay). Not verified against hardware, nor against any other maker’s: Cisco Flexible NetFlow, Juniper inline J-Flow and the fields and option templates they send are untested.';

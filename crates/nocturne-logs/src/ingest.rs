@@ -125,8 +125,10 @@ pub fn prepare(
             .interface_named(&device.id, name)
             .map(|canonical| (canonical, name.to_string()))
             .or_else(|| {
-                bare?;
-                let found = index.interface_behind(&device.id, name)?;
+                let found = match bare {
+                    Some(_) => index.interface_behind(&device.id, name)?,
+                    None => index.interface_written(&device.id, name)?,
+                };
                 Some((found, name.to_string()))
             }),
         None => index.interface_in(attribution.device_id.as_deref(), &kept),

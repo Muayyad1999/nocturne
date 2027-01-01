@@ -208,6 +208,75 @@ async fn a_routers_own_log_is_read_whole_and_dated_by_the_routers_clock() {
     }
 }
 
+/// What the application's own session on the router shows, which is a
+/// terminal of eighty columns, and the same entries printed without one.
+#[tokio::test]
+async fn an_entry_the_console_breaks_into_rows_is_read_in_one_piece() {
+    for (version, broken, whole) in [
+        (
+            &VERSIONS[0],
+            include_str!("fixtures/routeros/v7-log-console.txt"),
+            include_str!("fixtures/routeros/v7-log-console-unbroken.txt"),
+        ),
+        (
+            &VERSIONS[1],
+            include_str!("fixtures/routeros/v6-log-console.txt"),
+            include_str!("fixtures/routeros/v6-log-console-unbroken.txt"),
+        ),
+    ] {
+        let clock = version.clock.replace("2027-01-05", "2027-01-01");
+        let clock = clock.replace("jan/05/2027", "jan/01/2027");
+        let (lab, id) = router_answering(&[(LOG_PRINT, broken), (CLOCK_PRINT, &clock)]).await;
+        let app = &lab.app;
+        nocturne_app::collect::store(
+            app,
+            &id,
+            Kind::Interfaces,
+            strange_names().as_array().unwrap().clone(),
+            "test",
+        )
+        .unwrap();
+        let pulled = pull(app, &id).await.unwrap();
+        assert_eq!(
+            (&pulled["read"], &pulled["unread"]),
+            (&json!(30), &json!(0)),
+            "{}: {pulled:#}",
+            version.name
+        );
+        let entries = query(app, json!({"device_id": id, "limit": 100})).await;
+        let read: Vec<&str> = entries
+            .iter()
+            .rev()
+            .map(|entry| entry["body"]["raw"].as_str().unwrap())
+            .collect();
+        let printed: Vec<&str> = whole.lines().map(str::trim).collect();
+        assert_eq!(read, printed, "{}", version.name);
+
+        // And the names the console cannot write are still the interfaces'.
+        let of = |name: &str| {
+            entries
+                .iter()
+                .filter(|entry| entry["body"]["interface"] == json!(name))
+                .count()
+        };
+        assert_eq!(
+            (of("مرحبا 1"), of("qu\"ote\" \\ x")),
+            (2, 2),
+            "{entries:#?}"
+        );
+
+        // Read again without the rows being broken, nothing is news.
+        answer(&lab, &[(LOG_PRINT, whole)]);
+        let again = pull(app, &id).await.unwrap();
+        assert_eq!(
+            (&again["stored"], &again["duplicates"]),
+            (&json!(0), &json!(30)),
+            "{}: {again:#}",
+            version.name
+        );
+    }
+}
+
 #[tokio::test]
 async fn the_same_log_read_again_tomorrow_stores_nothing_twice() {
     for version in &VERSIONS {
@@ -288,7 +357,7 @@ async fn what_cannot_be_read_is_a_failure_and_never_an_empty_log() {
         pulled["note"]
             .as_str()
             .unwrap()
-            .contains("1 more lines could not be read"),
+            .contains("1 more line could not be read"),
         "{pulled:#}"
     );
 

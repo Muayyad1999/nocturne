@@ -98,6 +98,7 @@ export const STATUS = {
       "queue_full": 0,
       "no_room": 0,
       "unclaimed": 0,
+      "repeated": 0,
       "unreadable": 0
     },
     "queued": 0,
@@ -223,6 +224,7 @@ export const STATUS_WITH_QUEUE_BYTES = {
       "queue_full": 0,
       "no_room": 0,
       "unclaimed": 0,
+      "repeated": 0,
       "unreadable": 0
     },
     "queued": 0,
@@ -665,9 +667,11 @@ export const EXPORTERS = [
     "datagrams": 1,
     "records": 1,
     "dropped": 0,
+    "repeated": 0,
     "templates": 0,
     "sets_without_template": 0,
-    "sampling": []
+    "sampling": [],
+    "notes": []
   },
   {
     "address": "127.0.0.1",
@@ -680,11 +684,13 @@ export const EXPORTERS = [
     "datagrams": 2,
     "records": 3,
     "dropped": 0,
+    "repeated": 0,
     "templates": 0,
     "sets_without_template": 1,
     "sampling": [
       100
-    ]
+    ],
+    "notes": []
   }
 ] satisfies FlowExporter[];
 
@@ -738,6 +744,7 @@ export const RULE_LOGIN_BURST = {
   "platform": "Cisco IOS / IOS-XE",
   "stream": "syslog",
   "pattern": "%SEC_LOGIN-4-LOGIN_FAILED: ?Login failed \\[user: ?(?P<user>.*)\\] \\[Source: ?(?P<source>[^\\]]*)\\] \\[localport: ?\\d+\\] \\[Reason:",
+  "topics": "",
   "min_severity": null,
   "scope": {
     "device_ids": [],
@@ -755,6 +762,7 @@ export const RULE_LOGIN_BURST = {
   },
   "after": null,
   "clear_pattern": null,
+  "clear_unless_pattern": null,
   "clear_after_s": 600,
   "emit": {
     "kind": "alert",
@@ -774,6 +782,7 @@ export const RULE_BGP = {
   "platform": "Cisco IOS / IOS-XE",
   "stream": "syslog",
   "pattern": "%BGP-5-ADJCHANGE: neighbor (?P<neighbor>\\S+)(?: \\S+)*? Down\\b",
+  "topics": "",
   "min_severity": null,
   "scope": {
     "device_ids": [],
@@ -791,6 +800,7 @@ export const RULE_BGP = {
   },
   "after": null,
   "clear_pattern": "%BGP-5-ADJCHANGE: neighbor (?P<neighbor>\\S+)(?: \\S+)*? Up\\b",
+  "clear_unless_pattern": null,
   "clear_after_s": null,
   "emit": {
     "kind": "alert",
@@ -810,6 +820,7 @@ export const RULE_TRAP_LINK_DOWN = {
   "platform": "Any SNMP agent (SNMPv2-MIB, IF-MIB)",
   "stream": "trap",
   "pattern": "^linkDown\\b.*?\\bifIndex=(?P<ifindex>\\d+)(?P<name>(?: \\([^)]*\\))?)",
+  "topics": "",
   "min_severity": null,
   "scope": {
     "device_ids": [],
@@ -827,6 +838,7 @@ export const RULE_TRAP_LINK_DOWN = {
   },
   "after": null,
   "clear_pattern": "^linkUp\\b.*?\\bifIndex=(?P<ifindex>\\d+)",
+  "clear_unless_pattern": null,
   "clear_after_s": null,
   "emit": {
     "kind": "alert",
@@ -846,6 +858,7 @@ export const RULE_COLD_START = {
   "platform": "Any SNMP agent (SNMPv2-MIB, IF-MIB)",
   "stream": "trap",
   "pattern": "^coldStart\\b",
+  "topics": "",
   "min_severity": null,
   "scope": {
     "device_ids": [],
@@ -857,6 +870,7 @@ export const RULE_COLD_START = {
   "threshold": null,
   "after": null,
   "clear_pattern": null,
+  "clear_unless_pattern": null,
   "clear_after_s": null,
   "emit": {
     "kind": "reload"
@@ -876,6 +890,7 @@ export const RULE_OWN = {
   "platform": "",
   "stream": "syslog",
   "pattern": "%SEC-6-IPACCESSLOGP: list (?P<acl>\\S+) denied",
+  "topics": "",
   "min_severity": null,
   "scope": {
     "device_ids": [],
@@ -893,6 +908,7 @@ export const RULE_OWN = {
   },
   "after": null,
   "clear_pattern": null,
+  "clear_unless_pattern": null,
   "clear_after_s": 300,
   "emit": {
     "kind": "alert",

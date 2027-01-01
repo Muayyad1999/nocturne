@@ -66,6 +66,12 @@ export interface RuleDraft {
   platform: string;
   stream: string;
   pattern: string;
+  /**
+   * Of the rule as it is stored, and sent back as it is: the form has no box
+   * for either, and a rule tried or saved without them would work differently.
+   */
+  topics: string;
+  clearUnlessPattern: string;
   /** `''` is "any severity". */
   minSeverity: string;
   scope: RuleScope;
@@ -103,6 +109,8 @@ export function draftOfRule(rule?: LogRule): RuleDraft {
     platform: rule?.platform ?? '',
     stream: rule?.stream ?? 'syslog',
     pattern: rule?.pattern ?? '',
+    topics: rule?.topics ?? '',
+    clearUnlessPattern: rule?.clear_unless_pattern ?? '',
     minSeverity: rule?.min_severity == null ? '' : String(rule.min_severity),
     scope: { ...EMPTY_SCOPE, ...(rule?.scope ?? {}) },
     emitKind: emit.kind,
@@ -222,12 +230,19 @@ export function ruleParams(draft: RuleDraft): { params: RuleSaveParams; errors: 
       platform: draft.platform,
       stream: draft.stream,
       pattern: draft.pattern,
+      // The engine refuses topics the pattern does not begin with; once a
+      // person has rewritten the pattern they stand for nothing.
+      topics: draft.pattern.startsWith(draft.topics) ? draft.topics : '',
       // A trap has no severity, so a floor on one would match nothing.
       min_severity: draft.stream === 'trap' || draft.minSeverity === '' ? null : Number(draft.minSeverity),
       scope: draft.scope,
       threshold,
       after: draft.after === '' ? null : draft.after,
       clear_pattern: !raisesAlert || draft.clearPattern.trim() === '' ? null : draft.clearPattern,
+      clear_unless_pattern:
+        !raisesAlert || draft.clearPattern.trim() === '' || draft.clearUnlessPattern === ''
+          ? null
+          : draft.clearUnlessPattern,
       clear_after_s: clearAfter,
       emit: emitOf(draft),
       throttle_s: throttle.value ?? 60,
@@ -365,13 +380,14 @@ export function alertTone(severity: string | null | undefined): StatusTone {
 
 export interface LineSource {
   /**
+   * `recorded`: the rule says a device sent the line.
    * `quoted`: the rule says the line is quoted from documentation.
    * `synthetic`: written by hand to a documented format, or (a trap rule)
    * the receiver's own message for a datagram a tool sent.
    * `stated`: the rule names where it came from and claims neither.
    * `none`: the rule gives no line, or does not say where it is from.
    */
-  kind: 'quoted' | 'synthetic' | 'stated' | 'none';
+  kind: 'recorded' | 'quoted' | 'synthetic' | 'stated' | 'none';
   /** The badge. */
   label: string;
   /** The engine's own sentence, unchanged. */
@@ -380,13 +396,14 @@ export interface LineSource {
 
 /**
  * Where a rule's test line came from, read from the rule's own statement.
- * The engine marks a hand-written line `Synthetic: …`; this never upgrades
- * one to "recorded" — no built-in line was recorded from a device.
+ * The engine marks a hand-written line `Synthetic: …` and one a device sent
+ * `Recorded from …`; only its own word makes a line "recorded".
  */
 export function lineSource(source: string): LineSource {
   const text = source.trim();
   if (text === '') return { kind: 'none', label: 'Source not stated', text };
   if (/^synthetic\b/i.test(text)) return { kind: 'synthetic', label: 'Synthetic', text };
+  if (/^recorded from\b/i.test(text)) return { kind: 'recorded', label: 'Recorded from a device', text };
   if (/^quoted\b/i.test(text)) return { kind: 'quoted', label: 'Quoted from documentation', text };
   return { kind: 'stated', label: 'From documentation', text };
 }

@@ -26,8 +26,9 @@
  * falls back to its defaults — every receiver would silently switch off.
  */
 
-import type { LogsSettings, LogsStatus } from '@/api/types/logs';
+import type { LogsSettings, LogsStatus, Pulled } from '@/api/types/logs';
 import type { StatusTone } from '@/design/tone';
+import { formatCount, plural } from '@/lib/format';
 
 export type ReceiverId = 'syslog' | 'traps' | 'flows';
 
@@ -261,7 +262,7 @@ export function receiverCards(status: LogsStatus): ReceiverCard[] {
   const flowCard: ReceiverCard = {
     id: 'flows',
     title: 'Flows',
-    what: 'NetFlow v5, v9 and IPFIX over UDP (no sFlow)',
+    what: 'NetFlow v1, v5, v9 and IPFIX over UDP (no sFlow)',
     ...flowState,
     counters: present([
       counter(flows, 'received', 'Received', { unit: 'datagrams' }),
@@ -291,6 +292,7 @@ export function receiverCards(status: LogsStatus): ReceiverCard[] {
       counter(flowRecord.drops, 'queue_full', 'The queue was full'),
       counter(flowRecord.drops, 'no_room', 'No room to follow one more exporter'),
       counter(flowRecord.drops, 'unclaimed', 'No device claims the exporter'),
+      counter(flowRecord.drops, 'repeated', 'Sent again in another version'),
       counter(flowRecord.drops, 'unreadable', 'The inventory could not be read'),
     ]),
     memory: present([
@@ -431,4 +433,16 @@ export function wouldBind(id: ReceiverId, settings: LogsSettings | undefined): s
   }
   const { port, bind } = settings[id];
   return `UDP ${port} on ${bind}`;
+}
+
+/**
+ * What reading a device's own log buffer brought, in one text. The engine's
+ * note never stands in for the numbers, except where there are none: a
+ * buffer that is read but for one line, or from a device whose clock is
+ * wrong, was read all the same.
+ */
+export function pullResult(pulled: Pulled): string {
+  if (pulled.read === 0 && pulled.note !== '') return pulled.note;
+  const numbers = `${pulled.command}: ${plural(pulled.read, 'line')} read, ${formatCount(pulled.stored)} stored, ${formatCount(pulled.duplicates)} already known, ${formatCount(pulled.dated_by_device)} dated by the device’s own clock.`;
+  return pulled.note === '' ? numbers : `${numbers} ${pulled.note}`;
 }

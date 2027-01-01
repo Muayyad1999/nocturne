@@ -305,32 +305,30 @@ impl Index {
             .cloned()
     }
 
+    /// The interface whose name RouterOS wrote as `written`. It does not
+    /// write one that is not plain ASCII as it is ([`as_written`]). Two
+    /// names that would be written alike are nobody's.
+    pub fn interface_written(&self, device_id: &str, written: &str) -> Option<String> {
+        let names = &self.devices.get(device_id)?.names;
+        if names.contains(written) {
+            return Some(written.to_string());
+        }
+        let mut fits = names.iter().filter(|known| {
+            (!known.is_ascii() || known.contains('\\'))
+                && as_written(known).iter().any(|form| form == written)
+        });
+        let only = fits.next()?;
+        fits.next().is_none().then(|| only.clone())
+    }
+
     /// The interface a line sent with `bsd-syslog=yes` means by `text`.
     ///
-    /// Two things stand between the two. RouterOS writes `?` there for every
-    /// byte outside ASCII, so `مرحبا 1` arrives as `?????????? 1`. And where
-    /// the router's own name was not known, what is left of it still stands
-    /// in front, so the interface is the longest name `text` ends with.
-    /// Two names that become the same question marks are nobody's.
+    /// Where the router's own name was not known, what is left of it still
+    /// stands in front: the interface is the longest name `text` ends with.
     pub fn interface_behind(&self, device_id: &str, text: &str) -> Option<String> {
-        let info = self.devices.get(device_id)?;
         std::iter::once(0)
             .chain(text.match_indices(' ').map(|(at, _)| at + 1))
-            .map(|start| &text[start..])
-            .find_map(|name| {
-                if info.names.contains(name) {
-                    return Some(name.to_string());
-                }
-                if !name.contains('?') {
-                    return None;
-                }
-                let mut fits = info
-                    .names
-                    .iter()
-                    .filter(|known| !known.is_ascii() && as_question_marks(known) == name);
-                let only = fits.next()?;
-                fits.next().is_none().then(|| only.clone())
-            })
+            .find_map(|start| self.interface_written(device_id, &text[start..]))
     }
 
     /// The interface of `device_id` that `message` is about, if it names one.
@@ -362,12 +360,25 @@ impl Index {
     }
 }
 
-/// Text as RouterOS 7.16.2 and 6.49.17 send it with `bsd-syslog=yes`: one
-/// question mark for each byte that is not ASCII.
-fn as_question_marks(text: &str) -> String {
-    text.bytes()
-        .map(|byte| if byte.is_ascii() { byte as char } else { '?' })
-        .collect()
+/// The ways RouterOS 7.16.2 and 6.49.17 write a name that is not plain
+/// ASCII: in a line sent with `bsd-syslog=yes` a question mark for each byte
+/// that is none; on the console version 7 the bytes in hexadecimal
+/// (`D985D8B1`), and version 6 the same with a backslash before each
+/// (`\D9\85`), and so before a backslash too.
+fn as_written(name: &str) -> [String; 3] {
+    let mut written = [String::new(), String::new(), String::new()];
+    for byte in name.bytes() {
+        let plain = (byte as char).to_string();
+        let forms = match byte {
+            b'\\' => [plain.clone(), plain, "\\\\".into()],
+            _ if byte.is_ascii() => [plain.clone(), plain.clone(), plain],
+            _ => ["?".into(), format!("{byte:02X}"), format!("\\{byte:02X}")],
+        };
+        for (text, form) in written.iter_mut().zip(forms) {
+            text.push_str(&form);
+        }
+    }
+    written
 }
 
 /// A character an interface name that is one plain word is made of.

@@ -283,8 +283,9 @@ export function RulesPane({ capabilities, status }: RulesPaneProps) {
 
       <p className={styles.muted}>
         The built-in rules cover Cisco IOS / IOS-XE, MikroTik RouterOS and the notifications SNMPv2-MIB
-        and IF-MIB define. Other platforms are not covered. No built-in rule’s test line was recorded
-        from a device: each rule says where its line came from.
+        and IF-MIB define. Other platforms are not covered. Most test lines are quoted from
+        documentation or written by hand, and some were recorded from a device: each rule says where
+        its line came from.
       </p>
 
       {open !== null && (

@@ -5,6 +5,7 @@ import {
   DEFAULT_PERIOD,
   coverageLines,
   emptyKind,
+  exporterNotes,
   hasOther,
   isFlowBy,
   parseScope,
@@ -187,7 +188,18 @@ describe('whose traffic', () => {
     expect(periodOf(null)).toBe(DEFAULT_PERIOD);
   });
 
+  it('says what had to be put right in an exporter’s records, by name, and nothing of the others', () => {
+    expect(exporterNotes(EXPORTERS)).toEqual([]);
+    const [stranger, core] = EXPORTERS;
+    const twice = 'Sends the same flows as NetFlow v5 and NetFlow v9 at once; each is counted once.';
+    expect(exporterNotes([{ ...stranger, notes: [twice], repeated: 204 }, core])).toEqual([
+      { address: '127.0.0.2', name: '127.0.0.2', text: `${twice} 204 repeated records left out so far.` },
+    ]);
+    expect(exporterNotes([{ ...core, notes: [twice] }])).toMatchObject([{ name: core.device, text: twice }]);
+  });
+
   it('names what an exporter speaks, and shows a number it does not know as the number', () => {
+    expect(versionLabel(1)).toBe('NetFlow v1');
     expect(versionLabel(5)).toBe('NetFlow v5');
     expect(versionLabel(9)).toBe('NetFlow v9');
     expect(versionLabel(10)).toBe('IPFIX');

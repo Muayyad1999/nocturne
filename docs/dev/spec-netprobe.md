@@ -224,7 +224,7 @@ pub mod syslog {
 // ---------------------------------------------------------------------- flow
 pub mod flow {
     pub struct FlowRecord {
-        pub exporter: String, pub version: u8,                    // 5, 9, 10 (IPFIX)
+        pub exporter: String, pub version: u8,                    // 1, 5, 9, 10 (IPFIX)
         pub src: String, pub dst: String, pub src_port: u16, pub dst_port: u16, pub protocol: u8,
         pub bytes: u64, pub packets: u64, pub tos: u8, pub tcp_flags: u8,
         pub input_if: u32, pub output_if: u32, pub src_as: u32, pub dst_as: u32,
@@ -236,12 +236,17 @@ pub mod flow {
     pub struct Decoder { /* … */ }
     impl Decoder {
         pub fn new() -> Decoder;
-        /// Decode one export datagram: NetFlow v5, v9 (templates; options templates read for the sampling
+        /// Decode one export datagram: NetFlow v1 (records of 52 bytes, Cisco's, or 48, RouterOS's: what
+        /// the datagram's length says), v5, v9 (templates; options templates read for the sampling
         /// rate only) and IPFIX (enterprise fields skipped, variable-length fields handled). Data sets for
         /// unknown templates are counted and dropped until the template arrives. `sampling` is read from the
         /// v5 header, from v9 options (fields 34, 50) and from IPFIX options the PSAMP way (305 + 306:
         /// take `interval`, skip `space`; 309 + 310: `size` out of `population`).
         pub fn decode(&mut self, datagram: &[u8], exporter: std::net::SocketAddr) -> Result<Vec<FlowRecord>, ProbeError>;
+        /// The rate as the last datagram wrote it, when it was read the other way round. RouterOS 6 writes
+        /// field 34 with its bytes in reverse: 2 as `02 00 00 00`. At 16,777,216 and above, with a reverse
+        /// that is smaller, the reverse is meant; of an exporter caught at it, from 65,536 on too.
+        pub fn reversed_rate(&self) -> Option<u32>;
         pub fn stats(&self) -> DecoderStats;        // packets, records, templates, missing-template sets, errors
         /// Templates known for one exporter address, over all its source ports and source ids.
         pub fn templates_of(&self, exporter: std::net::IpAddr) -> u32;
@@ -268,10 +273,15 @@ pub mod flow {
     /// (templates only, or data whose template has not arrived): it still says an exporter is there.
     pub struct FlowBatch {
         pub exporter: std::net::IpAddr,             // canonical: an IPv4 sender is IPv4 also on a socket bound to ::
-        pub version: u8, pub records: Vec<FlowRecord>,
+        pub version: u8, pub sent: ExportClock, pub records: Vec<FlowRecord>,
         pub sets_without_template: u32,             // in this datagram
         pub templates: u32,                         // known for this exporter address after it
+        pub reversed_rate: Option<u32>,             // `Decoder::reversed_rate` for this datagram
     }
+    /// When the exporter says it sent a datagram, by its own clocks, and from which port: tells one flush of
+    /// a flow cache from the next, and so the same flows in several versions at once from two exporters.
+    pub struct ExportClock { pub port: u16, pub seconds: u32, pub uptime: Option<u32> /* IPFIX has none */ }
+    impl ExportClock { pub fn same_moment(&self, other: &ExportClock) -> bool; }
     impl FlowBatch {
         /// What it takes up: itself, its records and the addresses they hold as text — an estimate
         /// from what it owns. A datagram of 64 KiB can be sixty thousand one-byte records, each a

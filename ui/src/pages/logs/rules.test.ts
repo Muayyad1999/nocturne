@@ -30,6 +30,25 @@ import {
 const RULES: LogRule[] = [RULE_LOGIN_BURST, RULE_BGP, RULE_TRAP_LINK_DOWN, RULE_COLD_START, RULE_OWN];
 
 describe('what is typed and what is sent', () => {
+  it('sends back what the form has no box for, so that a rule is tried and kept as it is stored', () => {
+    const stored = {
+      ...RULE_OWN,
+      emit: { kind: 'alert', severity: 'high', title: '{interface} is down' },
+      pattern: '(?:^|\\s)interface,info (?P<interface>\\S+) link down',
+      topics: '(?:^|\\s)interface,info ',
+      clear_pattern: '(?P<interface>\\S+) link up',
+      clear_unless_pattern: 'down$',
+    } satisfies LogRule;
+    expect(ruleParams(draftOfRule(stored)).params).toMatchObject({
+      topics: stored.topics,
+      clear_unless_pattern: 'down$',
+    });
+    // A pattern that was rewritten no longer begins with those topics, and
+    // what keeps a clearing line from clearing goes with the clearing line.
+    const rewritten = ruleParams({ ...draftOfRule(stored), pattern: 'link down', clearPattern: '' }).params;
+    expect(rewritten).toMatchObject({ topics: '', clear_pattern: null, clear_unless_pattern: null });
+  });
+
   it('sends a rule of one’s own back exactly as the engine stored it when nothing was changed', () => {
     const { params, errors } = ruleParams(draftOfRule(RULE_OWN));
     expect(errors).toEqual({});
@@ -231,6 +250,13 @@ describe('where a rule’s test line came from', () => {
     // A trap rule's line is synthetic in another way, and says so itself.
     expect(lineSource(RULE_TRAP_LINK_DOWN.test_line_source).kind).toBe('synthetic');
     expect(RULE_TRAP_LINK_DOWN.test_line_source).toContain('net-snmp sent it, not a device');
+  });
+
+  it('says "recorded" of a line only when the rule does', () => {
+    expect(
+      lineSource('Recorded from MikroTik RouterOS 7.16.2 or 6.49.17 (CHR, a virtual router) on 1 January 2027'),
+    ).toMatchObject({ kind: 'recorded', label: 'Recorded from a device' });
+    expect(lineSource('Synthetic: written to what was recorded from a device').kind).toBe('synthetic');
   });
 
   it('tells a quoted line from one that only names its documentation', () => {

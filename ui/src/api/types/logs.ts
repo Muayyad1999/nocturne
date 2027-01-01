@@ -353,6 +353,8 @@ export interface FlowDrops {
   no_room: number;
   /** No device claims the exporter and `unknown_sources` is `drop`. */
   unclaimed: number;
+  /** Sent again in another version by an exporter that sends several at once, and counted already. */
+  repeated: number;
   /** The inventory could not be read. */
   unreadable: number;
 }
@@ -666,6 +668,13 @@ export interface LogRule {
    * over the message the receiver wrote for it (`linkDown ifIndex=3 …`).
    */
   pattern: string;
+  /**
+   * The part of `pattern` that stands for the topics RouterOS puts in front
+   * of a line; `pattern` begins with it. On a line a RouterOS device sent
+   * without topics (`bsd-syslog=yes`) the rest is looked for in the words
+   * alone. Empty for every other rule.
+   */
+  topics: string;
   /** Only lines at least this severe (numerically ≤). */
   min_severity?: number | null;
   scope: RuleScope;
@@ -678,6 +687,8 @@ export interface LogRule {
   after?: string | null;
   /** The opposite event: a line matching it clears the alert. */
   clear_pattern?: string | null;
+  /** A line that matches this too clears nothing (a `linkUp` that says the port is still down). */
+  clear_unless_pattern?: string | null;
   /** Clear the alert after this long (1 s to 30 days) with no match. */
   clear_after_s?: number | null;
   emit: Signal;
@@ -688,8 +699,8 @@ export interface LogRule {
   /**
    * Where that line came from: quoted from the vendor's documentation, or
    * `Synthetic: …` — written by hand to a documented format, or (a trap
-   * rule) the message this receiver writes for a datagram net-snmp sent.
-   * None is a line recorded from a device.
+   * rule) the message this receiver writes for a datagram net-snmp sent, or
+   * `Recorded from …`: a line a device sent.
    */
   test_line_source: string;
   updated_at: number;
@@ -769,11 +780,20 @@ export interface Pulled {
   stored: number;
   /** Lines already stored by an earlier pull. */
   duplicates: number;
+  /**
+   * Lines with something in them that could not be read as log lines, and are
+   * not stored. When *nothing* could be read the pull fails instead.
+   */
+  unread: number;
   /** Lines whose time came from the device rather than from the pull. */
   dated_by_device: number;
   oldest_at?: number | null;
   newest_at?: number | null;
-  /** Set when there was nothing to read, and why. */
+  /**
+   * What the numbers alone would hide: that there was nothing to read, that
+   * some lines were not understood, that the device's clock could not be
+   * read or is not right. Empty when there is nothing to add.
+   */
   note: string;
 }
 
@@ -1001,7 +1021,7 @@ export interface FlowExporter {
   device?: string | null;
   /** Why no device claims the address; empty when one does. */
   reason: string;
-  /** What it last spoke: 5, 9, or 10 for IPFIX. */
+  /** The version its flows are counted from: 1, 5, 9, or 10 for IPFIX. */
   version: number;
   first_at: number;
   last_at: number;
@@ -1010,6 +1030,8 @@ export interface FlowExporter {
   records: number;
   /** Records not counted because it is unclaimed and `unknown_sources` is `drop`. */
   dropped: number;
+  /** Records it sent again in another version, counted once. */
+  repeated: number;
   /**
    * Templates known for it now. Whether they outlive the collector being
    * rebound is the engine's to say (`docs/dev/features/logs.md`).
@@ -1018,6 +1040,8 @@ export interface FlowExporter {
   sets_without_template: number;
   /** The sampling rates it has said. */
   sampling: number[];
+  /** What is wrong with what it sends and was put right here, in sentences. */
+  notes: string[];
 }
 
 /** `flows.top` {@link FlowTopParams} → {@link FlowTop} */
@@ -1073,6 +1097,10 @@ export interface LogsConfigChanged {
   by?: string | null;
   /** From where (`console`, `vty0`, an address), when the line says. */
   from?: string | null;
+  /** By what way in (`ssh`, `api`, `winbox`) or by which script, when the line says. */
+  via?: string | null;
+  /** What was done, in the device's words, when the line says. */
+  what?: string | null;
   entry_id: number;
   at: number;
 }

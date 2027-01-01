@@ -9,6 +9,8 @@ was made up for the recording; the routers no longer exist.
 | File | What it is |
 |---|---|
 | `v?-log-print.txt` | `/log print without-paging` over SSH, byte for byte (the line ends are CR LF, version 7 puts a blank in front of every line, version 6 one behind it), with lines of another year, of another day and of today, an entry of three lines, one with nothing in it, and the same entry twice in one second |
+| `v?-log-console.txt` | The last entries of the same command as this application's own session shows them (`devices.exec`): a console the router takes to be 80 columns wide, where it breaks an entry into rows |
+| `v?-log-console-unbroken.txt` | The same entries, printed a moment before without a console |
 | `v?-clock-print.txt` | `/system clock print`, typed right after it |
 | `v?-syslog.txt` | What the same routers sent to a syslog target with the default settings, one datagram a line, each kind of line once. Most follow a command typed for the purpose: one of every kind of change, interfaces whose names hold blanks, quotes, Arabic and the words `link up`, failed logins, and the router's own `/tool fetch` signing in at itself |
 | `v?-syslog-bsd.txt` | The same with `bsd-syslog=yes`: priority, time and the router's own name, and **no topics**. The names were `Core Router`, `مر x`, `edge-r6` and `edge-r7`. RouterOS writes a `?` here for each byte of the message that is not ASCII |

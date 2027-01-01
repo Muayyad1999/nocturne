@@ -17,8 +17,8 @@
  *   each row a floor, `other` what is under no key.
  *
  * The collector publishes nothing per flow, so the pane asks again every
- * thirty seconds and on demand. Nothing here has met a router or a switch,
- * and the pane says that too.
+ * thirty seconds and on demand. What it has been tried against, and what
+ * not, the pane says too.
  */
 
 import { RefreshCw, Waves } from 'lucide-react';
@@ -43,6 +43,7 @@ import {
   NOT_VERIFIED,
   coverageLines,
   emptyKind,
+  exporterNotes,
   hasOther,
   isFlowBy,
   parseScope,
@@ -414,6 +415,11 @@ function Exporters({
         collector knows for it now; a data set that arrives before its template cannot be read, and is
         counted instead. Open a row to look at that exporter alone.
       </p>
+      {exporterNotes(exporters.data ?? []).map((note) => (
+        <p key={note.address} className={styles.caution} data-testid="exporter-note">
+          <strong>{note.name}</strong> {note.text}
+        </p>
+      ))}
       {exporters.isError ? (
         <ErrorState
           size="compact"

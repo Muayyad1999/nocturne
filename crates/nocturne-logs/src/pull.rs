@@ -447,9 +447,10 @@ fn notes(
     }
     let mut notes = Vec::new();
     if unread > 0 {
-        notes.push(format!(
-            "{unread} more lines could not be read as log lines and are not stored."
-        ));
+        notes.push(match unread {
+            1 => "1 more line could not be read as a log line and is not stored.".to_string(),
+            _ => format!("{unread} more lines could not be read as log lines and are not stored."),
+        });
     }
     match clock {
         Some(Err(why)) => notes.push(format!(
