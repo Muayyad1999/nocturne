@@ -1,0 +1,30 @@
+[
+ {
+  "name": "an echo that was not sent is a failed poll",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "        || echo_unsent\n",
+  "new": "        || (echo_unsent && between_logins)\n",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::polling"
+ },
+ {
+  "name": "a management port that fell silent is not news",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "before.port || (before.snmp && !snmp_locked)",
+  "new": "before.snmp && !snmp_locked",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::polling"
+ },
+ {
+  "name": "an agent behind the locked vault has fallen silent",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "before.port || (before.snmp && !snmp_locked)",
+  "new": "before.port || before.snmp",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "the reason is not said as this machine's",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "    if echo_unsent {",
+  "new": "    if echo_unsent && between_logins {",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::polling"
+ }
+]
