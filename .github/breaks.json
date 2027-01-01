@@ -1,0 +1,16 @@
+[
+ {
+  "name": "8 a single metric of a port waits for ever",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "only(\"if.\") && is_pattern(metric) && poll.interfaces_read",
+  "new": "only(\"if.\") && poll.interfaces_read",
+  "test": "cargo test -p nocturne-monitor --lib"
+ },
+ {
+  "name": "2 Enter takes the first of the list",
+  "file": "ui/src/pages/terminal/SessionList.tsx",
+  "old": "go(entered);",
+  "new": "go(matches[1] ?? entered);",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --trace off --retries=0 -g \"a name and Enter\""
+ }
+]
