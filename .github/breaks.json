@@ -1,0 +1,135 @@
+[
+ {
+  "name": "a notice somebody took on is let go and its end is told",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "        Late::Drop => Fate::Unsaid,",
+  "new": "        Late::Drop => Fate::Moot,",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "a failing device only SNMP proves is judged by its silence",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "            Some(answered) => answered.echoes,",
+  "new": "            Some(answered) => answered.echoes || record.failures > 0 || record.down,",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "an agent that never answered counts against a switch logged in to",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "record.answered.is_some_and(|answered| !answered.snmp)",
+  "new": "false",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "everybody is let in at one moment",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "(waiting as i64 * LET_IN_EACH_MS).clamp(TICK_MS as i64, LET_IN_MAX_MS)",
+  "new": "(waiting as i64 * LET_IN_EACH_MS).clamp(1, 1)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "a check behind the lock is not let in at the opening",
+  "file": "crates/nocturne-monitor/src/checks/mod.rs",
+  "old": "runtime.locked_out = found.code == run::VAULT_LOCKED;",
+  "new": "runtime.locked_out = false;",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "each check behind the lock is an alert",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "if current.code == VAULT_LOCKED",
+  "new": "if current.code == \"nothing\"",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "two passes serve one channel at once",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "if !state.runtime.lock().serving.insert(channel_id.clone())",
+  "new": "if !(state.runtime.lock().serving.insert(channel_id.clone()) || true)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "the newest notice goes first",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "waiting.sort_by_key(|held| held.at);",
+  "new": "waiting.sort_by_key(|held| -held.at);",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "a failed login tried again is a whole interval in the percentage",
+  "file": "crates/nocturne-ops/src/reach.rs",
+  "old": ".map(|(point, share)| point.avg.clamp(0.0, 1.0) * share)",
+  "new": ".map(|(point, _)| point.avg.clamp(0.0, 1.0))",
+  "test": "cargo test -p nocturne-ops --lib -- reach"
+ },
+ {
+  "name": "more logins are expected than there are polls for",
+  "file": "crates/nocturne-ops/src/reach.rs",
+  "old": "poll_ms * ((login_ms + poll_ms - 1) / poll_ms).max(1)",
+  "new": "poll_ms.max(login_ms)",
+  "test": "cargo test -p nocturne-ops --test reports"
+ },
+ {
+  "name": "a forwarder that was sending goes on behind the lock",
+  "file": "crates/nocturne-logs/src/forward/deliver.rs",
+  "old": "if needs_the_vault(forwarder) && app.vault().is_locked() {",
+  "new": "if outlet.is_none() && needs_the_vault(forwarder) && app.vault().is_locked() {",
+  "test": "cargo test -p nocturne-logs --test forwarding -- vault"
+ },
+ {
+  "name": "a turn begins without the passwords it was to hide",
+  "file": "crates/nocturne-assistant/src/turn.rs",
+  "old": "    if app.vault().is_locked() {\n        return Err(AppError::vault_locked());\n    }\n\n    let provider",
+  "new": "\n    let provider",
+  "test": "cargo test -p nocturne-assistant --test secrets -- vault"
+ },
+ {
+  "name": "the stand-ins of a turn the vault was locked in are lost",
+  "file": "crates/nocturne-assistant/src/redact.rs",
+  "old": "waiting.vault().opened().await;",
+  "new": "std::future::pending::<()>().await;",
+  "test": "cargo test -p nocturne-assistant --test secrets"
+ },
+ {
+  "name": "a burst of last month is fired",
+  "file": "crates/nocturne-automation/src/triggers.rs",
+  "old": "if entry.held && now - entry.fire_at >",
+  "new": "if false && now - entry.fire_at >",
+  "test": "cargo test -p nocturne-automation --test schedules --test triggers --no-fail-fast"
+ },
+ {
+  "name": "a held schedule is not looked at again",
+  "file": "crates/nocturne-automation/src/schedules.rs",
+  "old": "        if !locked {\n            held.clear();\n        }",
+  "new": "",
+  "test": "cargo test -p nocturne-automation --test schedules --test triggers --no-fail-fast"
+ },
+ {
+  "name": "a burst is not narrowed to its devices",
+  "file": "crates/nocturne-automation/src/locked.rs",
+  "old": "        selection.device_ids = burst.to_vec();",
+  "new": "",
+  "test": "cargo test -p nocturne-automation --test schedules --test triggers --no-fail-fast"
+ },
+ {
+  "name": "the setting is not asked again after the night",
+  "file": "crates/nocturne-config/src/backup.rs",
+  "old": "if ConfigSettings::load(&app).backup_on_change_event {",
+  "new": "if true {",
+  "test": "cargo test -p nocturne-config --test backups -- vault"
+ },
+ {
+  "name": "one failure after the night makes a dead device up",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "(false, false) if !poll.ok && device_state.reachable.is_none() => None,",
+  "new": "",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "a locked vault is an empty one to the providers",
+  "file": "crates/nocturne-assistant/src/providers.rs",
+  "old": "if err.is_vault_locked() {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-assistant"
+ }
+]
