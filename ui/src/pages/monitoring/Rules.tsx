@@ -249,8 +249,8 @@ function MaintenanceWindows() {
       id: 'scope',
       header: 'Covering',
       width: 220,
-      sortValue: (window) => scopeText(window.scope),
-      cell: (window) => <span className={styles.cellText}>{scopeText(window.scope)}</span>,
+      sortValue: (window) => scopeText(window.scope, 'always'),
+      cell: (window) => <span className={styles.cellText}>{scopeText(window.scope, 'always')}</span>,
     },
   ];
 

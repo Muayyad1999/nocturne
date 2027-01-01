@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-automation -p nocturne-config -p nocturne-changes -p nocturne-assistant -p nocturne-ai --no-fail-fast", "cargo clippy -p nocturne-ai -p nocturne-automation --all-targets -- -D warnings"], "tests": [], "keep": []}

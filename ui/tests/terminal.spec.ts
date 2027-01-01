@@ -541,6 +541,85 @@ test.describe('Terminal', () => {
     expect(console.messages, engine.backend.log()).toEqual([]);
   });
 
+  test('a double click opens one session', async ({ page }) => {
+    const console = watchConsole(page);
+    await openApp(page, '/terminal', { backend: engine.backend });
+    await page.getByTitle(/^SW1-LAB — /).dblclick();
+    await expectOnScreen(page, 'FakeOS 1.0 console');
+    await expect(page.getByRole('tab', { name: /SW1-LAB/ })).toHaveCount(1);
+    expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(1);
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  test('a device that is being dialled is not dialled again, and can be later', async ({ page }) => {
+    const console = watchConsole(page);
+    const second = await engine.rpc<{ id: string }>('devices.create', {
+      name: 'SW2-LAB',
+      address: '127.0.0.1',
+      port: engine.device.port,
+      transport: 'telnet',
+    });
+    const sessions = () => engine.rpc<{ id: string }[]>('terminal.list');
+    try {
+      await openApp(page, '/terminal', { backend: engine.backend });
+      const rows = [page.getByTitle(/^SW1-LAB — /), page.getByTitle(/^SW2-LAB — /)] as const;
+      await expect(rows[1]).toBeVisible();
+      // Single clicks, all before a device has answered: a browser counts
+      // these as no double click. The second device is dialled meanwhile.
+      await page.evaluate(() => {
+        const row = (name: string) => document.querySelector<HTMLElement>(`button[title^="${name} — "]`);
+        for (const name of ['SW1-LAB', 'SW1-LAB', 'SW2-LAB', 'SW1-LAB']) row(name)?.click();
+      });
+      for (const row of rows) await expect(row.getByText('open', { exact: true })).toBeVisible();
+      expect(await sessions()).toHaveLength(2);
+
+      for (const session of await sessions()) await engine.rpc('terminal.close', { session_id: session.id });
+      for (const row of rows) await expect(row.getByText('open', { exact: true })).toHaveCount(0);
+      await rows[0].click();
+      await expect(rows[0].getByText('open', { exact: true })).toBeVisible();
+      expect(await sessions()).toHaveLength(1);
+    } finally {
+      await engine.rpc('devices.delete', { ids: [second.id] });
+    }
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  test('a name and Enter open a session, or go to the one there is', async ({ page }) => {
+    const console = watchConsole(page);
+    await openApp(page, '/terminal', { backend: engine.backend });
+    const search = page.getByLabel('Search devices');
+    const row = page.getByTitle(/^SW1-LAB — /);
+    await expect(row).toBeVisible();
+
+    // Enter in the empty field names no device, and opens none.
+    await search.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('sw1-l', { delay: 15 });
+    expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(0);
+
+    await page.keyboard.press('Enter');
+    await expectOnScreen(page, 'FakeOS 1.0 console');
+    await expect(page.getByRole('tab', { name: /SW1-LAB/ })).toHaveCount(1);
+    await page.keyboard.type('say FROM-SEARCH\r', { delay: 15 });
+    await expectOnScreen(page, '[FROM-SEARCH]');
+
+    // The same again goes to that session.
+    await search.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('say SAME-ONE\r', { delay: 15 });
+    await expectOnScreen(page, '[SAME-ONE]');
+    expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(1);
+
+    // Down goes into the list, and up out of it again.
+    await search.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(row).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(search).toBeFocused();
+
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
   test('splits into panes and can type into both at once', async ({ page }) => {
     const console = watchConsole(page);
     await openApp(page, '/terminal', { backend: engine.backend });

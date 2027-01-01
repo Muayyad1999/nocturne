@@ -254,16 +254,26 @@ export default function TerminalPage() {
     useTerminalLayout.getState().open(info.id);
   };
 
+  /** The devices being dialled, until their session is there or refused. */
+  const dialling = useRef(new Set<string>());
+
   const openDevice = (device: InventoryDevice) => {
-    open.mutate(
-      { device_id: device.id },
-      {
-        onSuccess: (info) => {
-          landSession(info);
-          setRecents(rememberRecent({ kind: 'device', id: device.id, label: device.name }));
+    if (dialling.current.has(device.id)) return;
+    dialling.current.add(device.id);
+    open
+      .mutateAsync(
+        { device_id: device.id },
+        {
+          onSuccess: (info) => {
+            landSession(info);
+            setRecents(rememberRecent({ kind: 'device', id: device.id, label: device.name }));
+          },
         },
-      },
-    );
+      )
+      .catch(() => undefined) // A toast has said so.
+      // Not in `onSettled`, which is called for the newest of two calls only:
+      // the first of two devices could never be dialled again.
+      .finally(() => dialling.current.delete(device.id));
   };
 
   const openAdhoc = (adhoc: Adhoc, label: string) => {

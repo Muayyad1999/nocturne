@@ -151,6 +151,40 @@ const ELSEWHERE: &[&str] = &[
 ];
 
 #[tokio::test]
+async fn a_collection_that_failed_for_every_device_still_says_why_for_each() {
+    let harness = Harness::new().await;
+    for name in ["GHOST1", "GHOST2"] {
+        harness
+            .app()
+            .rpc(
+                "devices.create",
+                json!({"name": name, "address": "192.0.2.9", "transport": "none"}),
+            )
+            .await
+            .expect("a device nobody can reach");
+    }
+    harness.script(vec![
+        Step::Tools(
+            None,
+            vec![(
+                "collect_data".into(),
+                json!({"devices": ["GHOST1", "GHOST2"], "kinds": ["facts"]}),
+            )],
+        ),
+        Step::text("Neither could be read."),
+    ]);
+    harness.send("read both").await;
+    let (read, _) = harness.results_sent_to_model().remove(0);
+    for name in ["GHOST1", "GHOST2"] {
+        let row = read.lines().find(|line| line.contains(name));
+        assert!(
+            row.is_some_and(|row| row.contains("failed: ") && row.contains("monitor-only")),
+            "{read}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn every_tool_answers_with_something_shaped_for_a_model() {
     let harness = Harness::with(Options {
         devices: vec!["SW1", "SW2"],

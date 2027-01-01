@@ -7,11 +7,15 @@
  * it, and the screen opens it): live progress from `jobs.changed` and
  * `changes.progress`, and the outcome reported once, when it stops — taken
  * from the change record, because that is where the truth about the devices
- * is. (`ui/src/pages/devices/useCollect.ts` is the same pattern for
- * collections.)
+ * is, and read again for it once the job has ended: the record on the screen
+ * can still be the one from before. (`ui/src/pages/devices/useCollect.ts` is
+ * the same pattern for collections.)
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { rpc } from '@/api/client';
+import { toRpcError } from '@/api/errors';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type { Change, ChangeIdParams, JobStarted } from '@/api/types/changes';
 import type { Job, JobCancelled } from '@/api/types/core';
@@ -33,8 +37,8 @@ export interface ChangeJob {
 }
 
 export interface ChangeJobOptions {
-  /** Called once with the change as it was when the job stopped. */
-  onFinished?: (change: Change) => void;
+  /** Called once with the change as the job left it, and what opens its page. */
+  onFinished?: (change: Change, open: () => void) => void;
   /** Shown in front of the message when the call itself is refused. */
   errorToast?: string | false;
 }
@@ -60,18 +64,24 @@ export function useChangeJob(method: string, id: string, options: ChangeJobOptio
     { id: jobId },
     { enabled: jobId !== null, invalidateOn: ['jobs.changed', 'changes.progress'] },
   );
-  // The change record is the outcome; the job only says the work has stopped.
-  const change = useRpc<Change>('changes.get', { id }, { invalidateOn: ['changes.changed'] });
+  const navigate = useNavigate();
 
   const data = job.data;
   const running = data?.state === 'running';
 
+  // The change record is the outcome; the job only says the work has stopped.
+  // It is asked for here and not taken from the cache: the events that refresh
+  // the two come side by side, and a plan that was made was announced as one
+  // that could not be whenever the job's was answered first.
   useEffect(() => {
     if (!data || data.state === 'running' || reported.current === data.id) return;
-    if (!change.data) return;
     reported.current = data.id;
-    onFinished.current?.(change.data);
-  }, [data, change.data]);
+    rpc<Change>('changes.get', { id }).then(
+      (change) => onFinished.current?.(change, () => void navigate(`/changes/${id}`)),
+      (error: unknown) =>
+        toast.error('How the change ended could not be read', { description: toRpcError(error).message }),
+    );
+  }, [data, id, navigate]);
 
   return {
     job: data,
@@ -79,16 +89,12 @@ export function useChangeJob(method: string, id: string, options: ChangeJobOptio
     starting: run.isPending,
     error: run.error,
     start: (params) => {
-      reported.current = null;
       run.mutate({ id, ...params }, { onSuccess: (started) => setJobId(started.job_id) });
     },
     cancel: () => {
       if (jobId) cancelJob.mutate({ id: jobId });
     },
-    dismiss: () => {
-      setJobId(null);
-      reported.current = null;
-    },
+    dismiss: () => setJobId(null),
   };
 }
 
@@ -129,10 +135,16 @@ export function describeOutcome(change: Change): { title: string; detail?: strin
   };
 }
 
-/** Reports a finished plan or apply (an undo's included) as a toast. */
-export function reportOutcome(change: Change): void {
+/**
+ * Reports a finished apply (an undo's included) as a toast. It names the
+ * change and leads to it: it is still on the screen, and in the bell, when
+ * the person has gone on to something else.
+ */
+export function reportOutcome(change: Change, open: () => void): void {
   const outcome = describeOutcome(change);
-  if (outcome.tone === 'ok') toast.success(outcome.title, { description: outcome.detail });
-  else if (outcome.tone === 'warn') toast.warning(outcome.title, { description: outcome.detail });
-  else toast.error(outcome.title, { description: outcome.detail });
+  const say = { ok: toast.success, warn: toast.warning, crit: toast.error }[outcome.tone];
+  say(`${outcome.title}: ${change.title}`, {
+    description: outcome.detail,
+    action: { label: 'Open the change', onSelect: open },
+  });
 }

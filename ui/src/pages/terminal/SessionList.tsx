@@ -7,7 +7,7 @@
  */
 
 import { Cable, MonitorCog, Plug, Server, TerminalSquare, X } from 'lucide-react';
-import { useMemo, useState, type RefObject } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
 import type { RpcError } from '@/api/errors';
 import type { Adhoc, SerialPortInfo, SessionInfo } from '@/api/types/terminal';
 import { Button } from '@/design/Button';
@@ -55,6 +55,17 @@ export interface SessionListProps {
   onOpenAdhoc: (adhoc: Adhoc, label: string) => void;
   onSelectSession: (sessionId: string) => void;
   onCloseSession: (sessionId: string) => void;
+}
+
+/**
+ * A row that opens a session opens one for a double click as well, which is
+ * how a row is opened in every other list: its second click, which finds the
+ * first one's session not there yet, does nothing.
+ */
+function onePress(open: () => void) {
+  return (event: MouseEvent) => {
+    if (event.detail <= 1) open();
+  };
 }
 
 function sessionTone(session: SessionInfo): 'ok' | 'warn' | 'crit' {
@@ -115,6 +126,39 @@ export function SessionList({
     if (session.device_id && session.state !== 'closed') liveByDevice.set(session.device_id, session);
   }
 
+  /** Opens the device, or goes to the session it already has. */
+  const go = (device: InventoryDevice) => {
+    const live = liveByDevice.get(device.id);
+    if (live) onSelectSession(live.id);
+    else onOpenDevice(device);
+  };
+
+  const deviceRows = useRef<HTMLDivElement>(null);
+  const rowButtons = () => [...(deviceRows.current?.querySelectorAll('button') ?? [])];
+
+  // A name and Enter, which is all somebody does who has a caller waiting.
+  // Not without a name: an Enter in the empty field asks for no device.
+  const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    const first = matches[0];
+    if (event.key === 'Enter' && query.trim() !== '' && first) {
+      event.preventDefault();
+      go(first);
+    } else if (event.key === 'ArrowDown' && first) {
+      event.preventDefault();
+      rowButtons()[0]?.focus();
+    }
+  };
+  const onRowKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const rows = rowButtons();
+    const at = rows.findIndex((row) => row === document.activeElement);
+    if (event.key === 'ArrowDown') rows[at + 1]?.focus();
+    else if (at > 0) rows[at - 1]?.focus();
+    else searchRef.current?.focus();
+  };
+
   const connect = () => {
     setTouched(true);
     if (!parsed.ok) return;
@@ -132,6 +176,7 @@ export function SessionList({
           placeholder="Search devices"
           value={query}
           onChange={onQuery}
+          onKeyDown={onSearchKeyDown}
         />
       </div>
 
@@ -208,33 +253,35 @@ export function SessionList({
               }
             />
           ) : (
-            matches.map((device) => {
-              const live = liveByDevice.get(device.id);
-              return (
-                <button
-                  key={device.id}
-                  type="button"
-                  className={styles.row}
-                  data-active={live && live.id === activeSessionId ? true : undefined}
-                  onClick={() => (live ? onSelectSession(live.id) : onOpenDevice(device))}
-                  title={`${device.name} — ${deviceStateLabel(device)}`}
-                >
-                  <StatusDot tone={deviceTone(device)} size={8} label={deviceStateLabel(device)} />
-                  <span className={styles.rowText}>
-                    <span className={styles.rowTitle}>{device.name}</span>
-                    <span className={styles.rowDetail}>{device.address || device.transport}</span>
-                  </span>
-                  <span className={styles.rowAside}>
-                    {device.lab && <span className={styles.pill}>LAB</span>}
-                    {connectingDeviceId === device.id ? (
-                      <Spinner size={12} label={`Connecting to ${device.name}`} />
-                    ) : (
-                      live && <span className={styles.open}>open</span>
-                    )}
-                  </span>
-                </button>
-              );
-            })
+            <div ref={deviceRows} className={styles.rows} onKeyDown={onRowKeyDown}>
+              {matches.map((device) => {
+                const live = liveByDevice.get(device.id);
+                return (
+                  <button
+                    key={device.id}
+                    type="button"
+                    className={styles.row}
+                    data-active={live && live.id === activeSessionId ? true : undefined}
+                    onClick={onePress(() => go(device))}
+                    title={`${device.name} — ${deviceStateLabel(device)}`}
+                  >
+                    <StatusDot tone={deviceTone(device)} size={8} label={deviceStateLabel(device)} />
+                    <span className={styles.rowText}>
+                      <span className={styles.rowTitle}>{device.name}</span>
+                      <span className={styles.rowDetail}>{device.address || device.transport}</span>
+                    </span>
+                    <span className={styles.rowAside}>
+                      {device.lab && <span className={styles.pill}>LAB</span>}
+                      {connectingDeviceId === device.id ? (
+                        <Spinner size={12} label={`Connecting to ${device.name}`} />
+                      ) : (
+                        live && <span className={styles.open}>open</span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           )}
         </Section>
 
@@ -245,7 +292,7 @@ export function SessionList({
                 key={`${recent.kind}:${recent.kind === 'device' ? recent.id : recent.target}`}
                 type="button"
                 className={styles.row}
-                onClick={() => {
+                onClick={onePress(() => {
                   if (recent.kind === 'device') {
                     const device = devices?.find((entry) => entry.id === recent.id);
                     if (device) onOpenDevice(device);
@@ -253,7 +300,7 @@ export function SessionList({
                   }
                   const parsedRecent = parseQuickConnect(recent.target, recent.transport === 'telnet' ? 'telnet' : 'ssh');
                   if (parsedRecent.ok) onOpenAdhoc(adhocFor(parsedRecent.target), recent.label);
-                }}
+                })}
               >
                 <Icon icon={recent.kind === 'device' ? Server : Plug} size={14} />
                 <span className={styles.rowText}>
@@ -349,9 +396,9 @@ function LocalRow({ icon, title, detail, disabled, reason, onOpen }: LocalRowPro
       className={styles.row}
       data-disabled={disabled || undefined}
       aria-disabled={disabled || undefined}
-      onClick={() => {
+      onClick={onePress(() => {
         if (!disabled) onOpen();
-      }}
+      })}
     >
       <Icon icon={icon} size={14} />
       <span className={styles.rowText}>

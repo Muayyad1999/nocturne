@@ -25,7 +25,7 @@ pub enum AiError {
 
 fn api_message(status: u16, kind: &str, message: &str) -> String {
     let hint = match status {
-        401 => " — the API key was rejected; check it in Settings → AI",
+        401 => " — the API key was rejected; check it under Assistant → Models",
         402 => " — the provider reports a billing problem on this account",
         403 => " — this key is not allowed to use that model or feature",
         404 => " — the model name is unknown to this provider (or not enabled for this key)",
@@ -98,5 +98,26 @@ impl From<reqwest::Error> for AiError {
             }
             AiError::Network(text)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every hint a status can add, in one text.
+    fn sentences() -> String {
+        (400..=599)
+            .map(|status| api_message(status, "", "") + "\n")
+            .collect()
+    }
+
+    #[test]
+    fn no_sentence_sends_people_to_a_place_that_is_not_there() {
+        // The models are a tab of the assistant; Settings has no section for
+        // them, under any name.
+        let all = sentences();
+        assert!(all.contains("Assistant → Models"), "{all}");
+        assert!(!all.contains("Settings"), "{all}");
     }
 }

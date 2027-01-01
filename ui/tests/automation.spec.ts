@@ -386,6 +386,73 @@ test.describe('templates', () => {
 
     expect(console.messages).toEqual([]);
   });
+
+  test('saving twice makes one template, and the first save leaves everything where it was', async ({ page, request }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    await openApp(page, '/automation/templates', { backend });
+
+    await page.getByRole('button', { name: 'New template' }).first().click();
+    const name = page.getByRole('textbox', { name: 'Name', exact: true });
+    await name.fill('Saved twice');
+    await page.getByRole('textbox', { name: 'Template body' }).fill('ntp server {{ server }}');
+    await page.getByRole('button', { name: 'Declare server as a variable' }).click();
+    const value = page.getByRole('textbox', { name: 'server', exact: true });
+    await value.fill('192.0.2.9');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+
+    // A new template can be applied after its first save, with the value
+    // that was typed for it.
+    await expect(page.getByText('This drafts a change and touches nothing')).toBeVisible();
+    await expect(value).toHaveValue('192.0.2.9');
+
+    await name.fill('Saved a second time');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const own = async () =>
+      (await rpc<{ name: string; builtin: boolean }[]>('templates.list')).filter((entry) => entry.name.startsWith('Saved '));
+    await expect.poll(async () => (await own()).map((entry) => entry.name)).toEqual(['Saved a second time']);
+
+    await page.getByRole('textbox', { name: 'Name, address or tag contains' }).fill('AS1');
+    await page.getByRole('button', { name: 'Draft a change…' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Draft the change' }).click();
+    await expect(page.getByText('A change was drafted').first()).toBeVisible({ timeout: 20_000 });
+
+    expect(console.messages).toEqual([]);
+  });
+
+  test('New template starts an empty one while another is open, and asks when something is unsaved', async ({ page }) => {
+    const console = watchConsole(page);
+    await openApp(page, '/automation/templates', { backend });
+    const name = page.getByRole('textbox', { name: 'Name', exact: true });
+    const create = page.getByRole('button', { name: 'New template' }).first();
+    const question = page.getByRole('dialog');
+
+    // A built-in one holds nothing that could be lost.
+    await page.getByRole('cell', { name: 'NTP servers (IOS)' }).dblclick();
+    await expect(name).toHaveValue('NTP servers (IOS)');
+    await create.click();
+    await expect(name).toHaveValue('');
+    await expect(name).toBeEnabled();
+    await expect(question).toHaveCount(0);
+
+    await name.fill('Half written');
+    await page.getByRole('textbox', { name: 'Template body' }).fill('snmp-server location Hall');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('This drafts a change and touches nothing')).toBeVisible();
+    await name.fill('Half written, and more');
+
+    await create.click();
+    await expect(question).toContainText('without saving?');
+    await question.getByRole('button', { name: 'Cancel' }).click();
+    await expect(name).toHaveValue('Half written, and more');
+
+    await create.click();
+    await question.getByRole('button', { name: 'Leave it' }).click();
+    await expect(name).toHaveValue('');
+    await expect(page.getByRole('textbox', { name: 'Template body' })).not.toContainText('snmp-server');
+
+    expect(console.messages).toEqual([]);
+  });
 });
 
 // ------------------------------------------------------ schedules, triggers
