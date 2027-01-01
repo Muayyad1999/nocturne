@@ -1,0 +1,17 @@
+description: >-
+  A credential whose user name already carries login options of its own
+  (`+ct80w`). The driver types it as it stands: a second set of options
+  behind the first is a name the device does not know. Scripted, not
+  recorded.
+credentials: {username: nocturne-ro+ct80w, password: secret}
+greeting: "\r\n\r\nMikroTik v7.15.1 (stable)\r\nLogin: "
+dialogue:
+  - recv: nocturne-ro+ct80w
+    send: "nocturne-ro+ct80w\r\nPassword: "
+  - recv: secret
+    send: "\r\n\r\n[nocturne-ro@core-rtr] > "
+actions:
+  - start:
+      hostname: core-rtr
+      prompt: "[nocturne-ro@core-rtr] >"
+    mode: privileged

@@ -562,8 +562,7 @@ impl CliSession {
                                         .into(),
                                 ));
                             };
-                            let username =
-                                format!("{username}{}", platform.profile.cli.login.username_suffix);
+                            let username = platform.profile.cli.login.login_name(username);
                             self.screen.clear_current_line();
                             self.send_line(&username, false).await?;
                             usernames_sent += 1;
@@ -712,17 +711,37 @@ impl CliSession {
         self.drain().await;
         self.screen.clear_current_line();
         self.send_line(command, false).await?;
-        let seen = self
-            .expect(
-                &[Target::Prompt],
-                idle,
-                &format!("running `{}`", first_line(command)),
-                true,
-                config_answers,
-            )
-            .await?;
-        self.adopt_prompt(&seen.line, false);
-        Ok(strip_echo(seen.lines, command))
+        let prompt = self.prompt_line.clone();
+        let mut lines = Vec::new();
+        loop {
+            let seen = self
+                .expect(
+                    &[Target::Prompt],
+                    idle,
+                    &format!("running `{}`", first_line(command)),
+                    true,
+                    config_answers,
+                )
+                .await?;
+            lines.extend(seen.lines);
+            // A line editor that draws the command itself starts with the
+            // prompt, and again at every redraw (RouterOS, unless it was told
+            // at login what the terminal is). Read at that moment, the prompt
+            // looks like the end of a command that has not even begun. So a
+            // prompt that comes before the command's echo is complete counts
+            // only once the device has nothing to add; a session that breaks
+            // just then is for the next command to report.
+            if echo_unfinished(&lines, command, &prompt)
+                && matches!(
+                    self.more_arrives(SETTLE, "running a command").await,
+                    Ok(true)
+                )
+            {
+                continue;
+            }
+            self.adopt_prompt(&seen.line, false);
+            return Ok(strip_echo(lines, command, &prompt));
+        }
     }
 
     /// Read until the line being drawn satisfies one of `targets`.
@@ -956,8 +975,83 @@ fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or(text)
 }
 
+/// How much of a command's end must be on the line for it to be the command,
+/// when the device shows only the part around the cursor.
+const ECHO_TAIL: usize = 16;
+
+/// How far the echo of one command line has got at the head of some output.
+#[derive(Debug, PartialEq, Eq)]
+enum Echo {
+    /// All of it is there, on this many lines.
+    Complete(usize),
+    /// Every line so far is the beginning of it, and the rest is missing.
+    Unfinished,
+    /// The output begins with something else.
+    Absent,
+}
+
+/// Find the echo of `sent` at the head of `lines`, over as many lines as the
+/// device took for it.
+///
+/// A terminal as wide as the command shows it on one line. On a narrower one
+/// it depends on the device: some break it at the margin, and RouterOS has an
+/// editor that shows all of it over several rows and another that shows only
+/// what is around the cursor, which after the last character is the end.
+/// White space is left out of the comparison because a space at the margin is
+/// lost when the row is trimmed.
+fn find_echo(lines: &[String], sent: &str, prompt: &str) -> Echo {
+    let squeeze = |text: &str| text.split_whitespace().collect::<String>();
+    let (wanted, prompt) = (squeeze(sent), squeeze(prompt));
+    let mut drawn = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        let row = squeeze(line);
+        // The prompt in front means the device began to draw the line anew.
+        let after_prompt = Some(prompt.as_str())
+            .filter(|prompt| !prompt.is_empty())
+            .and_then(|prompt| row.strip_prefix(prompt));
+        // Further down, a line that merely holds the command can be output.
+        if (index == 0 || after_prompt.is_some()) && line.contains(sent) {
+            return Echo::Complete(index + 1);
+        }
+        if let Some(rest) = after_prompt {
+            drawn.clear();
+            let tail = rest
+                .chars()
+                .rev()
+                .zip(wanted.chars().rev())
+                .take_while(|(shown, typed)| shown == typed)
+                .count();
+            if tail >= ECHO_TAIL {
+                return Echo::Complete(index + 1);
+            }
+        }
+        drawn.push_str(after_prompt.unwrap_or(&row));
+        if drawn == wanted {
+            return Echo::Complete(index + 1);
+        }
+        if !wanted.starts_with(&drawn) {
+            return Echo::Absent;
+        }
+    }
+    Echo::Unfinished
+}
+
+/// Whether the device may still be drawing the command it was sent.
+fn echo_unfinished(lines: &[String], command: &str, prompt: &str) -> bool {
+    let mut at = 0;
+    for sent in command.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        match find_echo(&lines[at..], sent, prompt) {
+            Echo::Complete(rows) => at += rows,
+            Echo::Unfinished => return true,
+            Echo::Absent => return false,
+        }
+    }
+    false
+}
+
 /// Remove the device's echo of the command from the head of the output.
-fn strip_echo(mut lines: Vec<String>, command: &str) -> String {
+/// `prompt` is the one the command was typed at.
+fn strip_echo(mut lines: Vec<String>, command: &str, prompt: &str) -> String {
     let sent: Vec<&str> = command
         .lines()
         .map(str::trim)
@@ -965,11 +1059,9 @@ fn strip_echo(mut lines: Vec<String>, command: &str) -> String {
         .collect();
     let mut drop = 0;
     for expected in &sent {
-        match lines.get(drop) {
-            Some(line) if line.trim_end().ends_with(expected) || line.contains(expected) => {
-                drop += 1
-            }
-            _ => break,
+        match find_echo(&lines[drop..], expected, prompt) {
+            Echo::Complete(rows) => drop += rows,
+            Echo::Unfinished | Echo::Absent => break,
         }
     }
     lines.drain(..drop);
@@ -1723,14 +1815,199 @@ mod tests {
         assert_eq!(session.mode(), Mode::User);
     }
 
+    /// How a RouterOS line editor shows the command being typed.
+    ///
+    /// Written by hand from what MikroTik's manual says of the two editors,
+    /// not recorded: one shows all of a long line over several rows, the
+    /// other one row, cut off around the cursor. Which of them a session gets
+    /// depends on the terminal the device found.
+    #[derive(Clone, Copy, Debug)]
+    enum Editor {
+        /// The line goes on past the margin; breaking it is the terminal's affair.
+        Plain,
+        /// Broken at the margin.
+        Rows,
+        /// One row, drawn anew from the prompt every few characters.
+        Cut,
+    }
+
+    struct RouterTerminal {
+        width: usize,
+        editor: Editor,
+        line: String,
+        outbox: std::collections::VecDeque<String>,
+    }
+
+    const ROUTER_PROMPT: &str = "[admin@core-rtr] > ";
+
+    impl RouterTerminal {
+        async fn session(width: usize, editor: Editor) -> CliSession {
+            let platform = crate::profile::Registry::builtin()
+                .0
+                .get("mikrotik_routeros")
+                .unwrap();
+            let device = RouterTerminal {
+                width,
+                editor,
+                line: String::new(),
+                outbox: [format!("\r\nMikroTik RouterOS\r\n\r\n{ROUTER_PROMPT}")].into(),
+            };
+            CliSession::start(
+                Box::new(device),
+                platform,
+                &credentials(),
+                &SessionOptions::default(),
+                None,
+            )
+            .await
+            .unwrap()
+        }
+
+        fn draw(&mut self) {
+            let shown: Vec<char> = format!("{ROUTER_PROMPT}{}", self.line).chars().collect();
+            match self.editor {
+                // The prompt stands there already.
+                Editor::Plain => self.outbox.push_back(self.line.clone()),
+                Editor::Rows => {
+                    for (row, chars) in shown.chunks(self.width).enumerate() {
+                        let text: String = chars.iter().collect();
+                        if row > 0 {
+                            self.outbox.push_back("\r\n".into());
+                            self.outbox.push_back(text);
+                        } else {
+                            // The prompt in a packet of its own, which is
+                            // when it looks like the end of the command.
+                            self.outbox.push_back(format!("\r{ROUTER_PROMPT}"));
+                            self.outbox
+                                .push_back(text[ROUTER_PROMPT.len()..].to_string());
+                        }
+                    }
+                }
+                Editor::Cut => {
+                    let room = self.width - ROUTER_PROMPT.len() - 1;
+                    let typed: Vec<char> = self.line.chars().collect();
+                    for end in (40..typed.len()).step_by(40).chain([typed.len()]) {
+                        let start = end.saturating_sub(room);
+                        let mark = if start > 0 { "<" } else { "" };
+                        let text: String = typed[start..end].iter().collect();
+                        self.outbox.push_back(format!("\r{ROUTER_PROMPT}"));
+                        self.outbox.push_back(format!("{mark}{text}"));
+                    }
+                }
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Channel for RouterTerminal {
+        async fn send(&mut self, data: &[u8]) -> Result<(), String> {
+            for ch in String::from_utf8_lossy(data).chars() {
+                if ch != '\r' {
+                    self.line.push(ch);
+                    continue;
+                }
+                self.draw();
+                let heard = self.line.len();
+                self.line.clear();
+                self.outbox.push_back(format!(
+                    "\r\n  heard: {heard}\r\n  name: core-rtr\r\n\r\n{ROUTER_PROMPT}"
+                ));
+            }
+            Ok(())
+        }
+
+        async fn recv(&mut self) -> Result<Option<Vec<u8>>, String> {
+            let wait = if self.outbox.is_empty() {
+                Duration::from_secs(3600)
+            } else {
+                Duration::from_millis(5)
+            };
+            tokio::time::sleep(wait).await;
+            Ok(self.outbox.pop_front().map(String::into_bytes))
+        }
+    }
+
+    /// A RouterOS line of exactly `length` characters, no stretch of it like another.
+    fn long_line(length: usize) -> String {
+        let mut line = String::from("/ip firewall address-list add list=blocked comment=\"");
+        let mut number = 1000;
+        while line.len() < length - 1 {
+            line.push_str(&format!("{number} "));
+            number += 7;
+        }
+        line.truncate(length - 1);
+        line.push('"');
+        line
+    }
+
+    #[tokio::test]
+    async fn the_echo_of_a_long_command_is_no_output_however_it_is_drawn() {
+        // 511 columns are what the login options ask for; 200 what the SSH
+        // session asks for without them; 80 what a console cable has.
+        for (width, editor) in [
+            (511, Editor::Plain),
+            (511, Editor::Rows),
+            (511, Editor::Cut),
+            (200, Editor::Plain),
+            (200, Editor::Rows),
+            (200, Editor::Cut),
+            (80, Editor::Plain),
+            (80, Editor::Rows),
+            (80, Editor::Cut),
+        ] {
+            let mut session = RouterTerminal::session(width, editor).await;
+            for length in [300, 490, 600, 300] {
+                let result = session.exec(&long_line(length)).await.unwrap();
+                assert_eq!(
+                    result.output,
+                    format!("  heard: {length}\n  name: core-rtr"),
+                    "{editor:?} at {width} columns, {length} characters"
+                );
+                // The session is in step: the next command gets its own answer.
+                let short = session.exec("/system identity print").await.unwrap();
+                assert_eq!(
+                    short.output, "  heard: 22\n  name: core-rtr",
+                    "{editor:?} at {width} columns, after {length} characters"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn output_that_only_resembles_the_command_is_kept() {
+        let lines = |text: &str| text.lines().map(str::to_string).collect::<Vec<_>>();
+        // A device that does not echo: what it says is all output.
+        for output in [
+            "",
+            "show",
+            "show\nversion 15",
+            "\nlast command: show clock",
+            "SW1# is the prompt",
+        ] {
+            assert_eq!(
+                strip_echo(lines(output), "show clock", "SW1#"),
+                output.trim_start_matches('\n'),
+            );
+        }
+        // Two lines sent in one go, each echoed behind its own prompt.
+        assert_eq!(
+            strip_echo(
+                lines("ntp server 192.0.2.1\nSW1#ntp server 192.0.2.2\n% Ambiguous"),
+                "ntp server 192.0.2.1\nntp server 192.0.2.2",
+                "SW1#"
+            ),
+            "% Ambiguous"
+        );
+    }
+
     #[test]
     fn echo_stripping_and_host_matching() {
         let lines = ["show clock", "*12:00", ""].map(String::from).to_vec();
-        assert_eq!(strip_echo(lines, "show clock"), "*12:00");
+        assert_eq!(strip_echo(lines, "show clock", "SW1#"), "*12:00");
         let wrapped = ["SW1#show clock", "", "12:00"].map(String::from).to_vec();
-        assert_eq!(strip_echo(wrapped, "show clock"), "12:00");
+        assert_eq!(strip_echo(wrapped, "show clock", "SW1#"), "12:00");
         assert_eq!(
-            strip_echo(vec!["unrelated".into()], "show clock"),
+            strip_echo(vec!["unrelated".into()], "show clock", "SW1#"),
             "unrelated"
         );
         assert!(same_host("SW1", "SW1"));
