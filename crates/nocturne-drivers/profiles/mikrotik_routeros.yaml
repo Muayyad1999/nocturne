@@ -284,6 +284,10 @@ collect:
         ipv4: "[address] if address and 'X' not in flags and 'I' not in flags else []"
         addresses_off: &address_off "[address] if address and ('X' in flags or 'I' in flags) else []"
       merge_on: name
+      # The interface is printed without quotes here, and a name with a blank and
+      # `word=` in it is cut there. One of a session (D) may have come between
+      # the two listings.
+      must_match: &configured "'D' not in flags"
       optional: true
     # RouterOS 6 without the ipv6 package does not know the menu.
     - command: /ipv6 address print detail
@@ -294,6 +298,7 @@ collect:
         ipv6: "[address] if address and 'X' not in flags and 'I' not in flags else []"
         addresses_off: *address_off
       merge_on: name
+      must_match: *configured
       optional: true
     # A VLAN is an interface of its own on RouterOS; this is its tag.
     - command: /interface vlan print detail

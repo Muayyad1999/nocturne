@@ -528,6 +528,7 @@ A map from kind to a list of steps. The kinds are `facts`, `interfaces`,
 | `when` | Keep a row only when this expression is true. |
 | `merge_on` | Merge this step's rows into earlier rows matched on this model field, instead of adding rows. Several fields, when it takes more than one to know a row again: `id, parent`. |
 | `or_add` | With `merge_on`: a row that matches none is added instead of left out. |
+| `must_match` | With `merge_on`: an expression that is true of a row the earlier list must have, such as a configured address and its interface. One that matches nothing is named as a problem; without this it is left out without a word. |
 | `each` | An expression that gives a list. The row is read once for each item, which is `item` in `map` and `when`, and `at` its place from 0. Where the list is empty the row is read once, without an `item`. For a line that says several things at once: `vlan-ids=100-103,110`, a route with two next hops. |
 | `with` | Other listings to look something up in, by a name of your own: `servers: {command: …, parser: kv, by: name}` makes `servers[x]` the row whose `name` is `x`. If such a listing fails, so does the step. |
 | `none_if` | Patterns for the answer that means the device has no such list: the package is not installed, the model has no such part. See below. |
@@ -1043,7 +1044,9 @@ one. Wrapped lines, comments that run over several lines and read like items,
 RouterOS 7's lower-case flags and items without an index are all handled. Bytes
 outside ASCII, which RouterOS prints in hex inside a property (`\D9\83`), are
 letters again; a name that holds a real backslash keeps it, unless what follows
-it happens to spell a letter: the listing looks the same then. A listing that has items but none in `key=value` form — a table,
+it happens to spell a letter: the listing looks the same then. RouterOS prints
+some names without quotes (`interface=`, `gateway=`); one that holds a blank and
+`word=` itself is read up to there, because nothing says where it ends. A listing that has items but none in `key=value` form — a table,
 which is what RouterOS prints where `detail` or `terse` is left out — fails
 the step: it is not an empty listing, and is not read as one.
 

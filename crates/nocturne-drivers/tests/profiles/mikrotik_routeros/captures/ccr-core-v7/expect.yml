@@ -103,3 +103,9 @@ kinds:
       - id: 4050
         name: vlan4050@sfp-sfpplus11
         interfaces: [sfp-sfpplus11]
+# The VLAN table of the bridges of this router was not recorded, and what is
+# missing is said to be missing.
+problems:
+  - kind: vlans
+    code: partial
+    contains: "`/interface bridge vlan print detail`"

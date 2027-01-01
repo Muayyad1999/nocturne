@@ -820,7 +820,7 @@ mod tests {
             "",
             "Flags: X - disabled, I - invalid \n",
             " 0   name=\"wan-up\" parent=ether1 bytes=1000\n",
-            " 0 X ;;; kept for later\n      name=\"old\" parent=global\n",
+            " 0 X ;;; kept for later\n     name=\"old\" parent=global\n",
             // A number on a line of its own is not an item either.
             "0\n 12 \n",
             "17:20:06 echo: system,error,critical login failure for user admin\n",
@@ -1188,7 +1188,7 @@ mod tests {
     #[test]
     fn a_word_the_console_cut_in_two_is_put_together_without_a_blank() {
         // Cut at the edge inside a word: the line ends without a blank.
-        let long = "x".repeat(60);
+        let long = "x".repeat(70);
         let first = format!(" 0   ;;; note\n     name=\"{long}");
         let output = format!("{first}yyyyy\n     zzz\" mtu=1500 \n     actual-mtu=1500 \n\n");
         let rows = parse_kv(&output);

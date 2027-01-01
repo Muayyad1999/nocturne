@@ -112,14 +112,13 @@ kinds:
         description: "my own words"
         admin_up: false
         oper_up: false
-      - name: "v,lan=5 x=\"0\" \\ab"   # the address is I: its interface is off
+      - name: "v,lan=5 x=\"0\" \\ab"   # not its address: see routes, 13
         kind: "vlan"
         vlan: 50
         admin_up: false
         oper_up: false
         mac: ""
         ipv4: []
-        addresses_off: ["10.50.0.1/24"]
       - name: "vlan 40 staff"
         vlan: 40
         ipv4: ["10.40.0.1/24"]
@@ -178,32 +177,32 @@ kinds:
         parent: "br-campus"
         name: ""
         untagged: ["br-campus", "trunk-b1"]
-        tagged: []
+        tagged: null
         interfaces: ["br-campus", "trunk-b1"]
       - id: 100   # from `vlan-ids=100-103,110`
         parent: "br-campus"
         tagged: ["trunk-b1"]
-        untagged: []
+        untagged: null
         interfaces: ["trunk-b1"]
       - id: 101
         parent: "br-campus"
         tagged: ["trunk-b1"]
-        untagged: []
+        untagged: null
         interfaces: ["trunk-b1"]
       - id: 102
         parent: "br-campus"
         tagged: ["trunk-b1"]
-        untagged: []
+        untagged: null
         interfaces: ["trunk-b1"]
       - id: 103
         parent: "br-campus"
         tagged: ["trunk-b1"]
-        untagged: []
+        untagged: null
         interfaces: ["trunk-b1"]
       - id: 110
         parent: "br-campus"
         tagged: ["trunk-b1"]
-        untagged: []
+        untagged: null
         interfaces: ["trunk-b1"]
       - id: 1000   # the list goes on over three lines
         parent: "br-campus"
@@ -388,15 +387,9 @@ kinds:
         action: "forward"
         distance: 1
         vrf: ""
-      - prefix: "172.25.0.0/16"   # 13
+      - prefix: "172.25.0.0/16"   # 13: `gateway=v,lan=5 x="0" \ab` without quotes; where the name ends cannot be told
         next_hop: ""
-        interface: "v,lan=5 x=\"0\" \\ab"
-        protocol: "static"
         active: false
-        disabled: false
-        action: "forward"
-        distance: 1
-        vrf: ""
       - prefix: "172.31.1.0/24"   # 14: behind pref-src
         next_hop: ""
         interface: ""
@@ -496,33 +489,18 @@ kinds:
         action: "forward"
         distance: 0
         vrf: ""
-      - prefix: "fe80::/64"
-        next_hop: ""
-        interface: "link-r5"
+      - interface: "link-r5"   # DIcH
+        prefix: "fe80::/64"
         protocol: "connected"
         active: false
-        disabled: false
-        action: "forward"
-        distance: 0
-        vrf: ""
-      - prefix: "fe80::/64"
-        next_hop: ""
-        interface: "bك$x \"q\" = y"
+      - interface: "bك$x \"q\" = y"
+        prefix: "fe80::/64"
         protocol: "connected"
         active: true
-        disabled: false
-        action: "forward"
-        distance: 0
-        vrf: ""
-      - prefix: "fe80::/64"
-        next_hop: ""
-        interface: "odd,name w, commas"
+      - interface: "odd,name w, commas"
+        prefix: "fe80::/64"
         protocol: "connected"
         active: true
-        disabled: false
-        action: "forward"
-        distance: 0
-        vrf: ""
   leases:
     count: 14
     rows:
@@ -663,3 +641,8 @@ kinds:
       - name: "pool1"
         ranges: ["10.213.1.100-10.213.1.110"]
         interfaces: ["ether1"]
+# The address of the interface whose name cannot be read back is said, not dropped.
+problems:
+  - kind: interfaces
+    code: partial
+    contains: "1 row under no `name` that was listed, the first `v,lan=5, 10.50.0.1/24`"

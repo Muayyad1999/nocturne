@@ -401,6 +401,11 @@ pub struct CollectStep {
     /// With `merge_on`: a row that matches none is added instead of left out.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub or_add: bool,
+    /// With `merge_on`: an expression that is true of a row the earlier list
+    /// must have. One that is not in it is named as a problem; any other that
+    /// matches nothing is left out without a word.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub must_match: Option<String>,
     /// An expression that gives a list: the row is read once for each item,
     /// which is `item` in `map` and `when`, and `at` its place from 0. Where
     /// the list is empty the row is read once, without an `item`.
@@ -1667,6 +1672,16 @@ fn check_step(
         problems.push(format!(
             "{at}.or_add: without `merge_on` every row is added anyway"
         ));
+    }
+    if let Some(condition) = &step.must_match {
+        if step.merge_on.is_none() || step.or_add {
+            problems.push(format!(
+                "{at}.must_match: only a step with `merge_on` and without `or_add` leaves rows out"
+            ));
+        }
+        if let Err(err) = expressions.check(condition) {
+            problems.push(format!("{at}.must_match: {err}"));
+        }
     }
 
     let model = kind.empty_row();

@@ -39,7 +39,8 @@
 //!   merged into the existing rows that have the same value in that field
 //!   (interface names are compared the way [`ifname::same`] does), or in each
 //!   of several (`id, parent`). It never creates rows, so a row that matches
-//!   nothing is dropped, unless the step says `or_add`.
+//!   nothing is dropped, unless the step says `or_add`; of a row it must match
+//!   (`must_match`) that is a problem, and named.
 //! * Merging keeps what is already there: a field that is present and not
 //!   empty is kept, a missing one is filled. Fields that are lists in the
 //!   model (`ipv4`, `ipv6`, a VLAN's `interfaces`) collect the items of every
@@ -456,6 +457,9 @@ pub struct Collector {
 #[derive(Default)]
 struct Mapped {
     rows: Vec<Row>,
+    /// Which of `rows` an earlier list must have (`must_match`), when the step
+    /// says it of any.
+    must_match: Vec<bool>,
     /// How many field expressions failed, and the first failure.
     field_errors: usize,
     first_field_error: Option<String>,
@@ -645,6 +649,12 @@ impl Collector {
             .map(|list| self.expressions.compile(list))
             .transpose()
             .map_err(|err| format!("each: {err}"))?;
+        let must_match = step
+            .must_match
+            .as_deref()
+            .map(|condition| self.expressions.compile(condition))
+            .transpose()
+            .map_err(|err| format!("must_match: {err}"))?;
         let fields = step
             .map
             .iter()
@@ -709,6 +719,12 @@ impl Collector {
                 mapped.left_out = true;
                 continue;
             }
+            let must = match &must_match {
+                Some(condition) => condition
+                    .truthy(&context)
+                    .map_err(|err| format!("must_match: {err} (row {})", number + 1))?,
+                None => false,
+            };
             let mut row = Row::new();
             if fields.is_empty()
                 && let Value::Object(variables) = variables
@@ -738,6 +754,7 @@ impl Collector {
             // found: the model refuses such a row, and it is counted.
             if !row.is_empty() || step.lists_stack().is_some() {
                 mapped.rows.push(row);
+                mapped.must_match.push(must);
             }
         }
         Ok(mapped)
@@ -784,6 +801,8 @@ impl Collector {
         let mut first_field_error: Option<String> = None;
         // Steps that read rows and placed none of them.
         let mut unmerged: Vec<String> = Vec::new();
+        // Rows that no earlier list has, and that one must have.
+        let mut homeless: Vec<String> = Vec::new();
         // Steps that left lines of their output out of every row.
         let mut skipped_lines: Vec<String> = Vec::new();
         // What the device said to steps whose list it does not have, and
@@ -977,6 +996,13 @@ impl Collector {
                             .filter(|(_, stack)| **stack == step.stack.as_deref())
                             .map(|(row, _)| row)
                             .collect();
+                        let must: Vec<Row> = mapped
+                            .rows
+                            .iter()
+                            .zip(&mapped.must_match)
+                            .filter(|(_, must)| **must)
+                            .map(|(row, _)| row.clone())
+                            .collect();
                         let Merged {
                             merged,
                             offered,
@@ -986,7 +1012,25 @@ impl Collector {
                             rows.extend(unmatched);
                             stacks.resize(rows.len(), step.stack.as_deref());
                             created = true;
-                        } else if merged == 0 && offered > 0 {
+                        } else if merged > 0 {
+                            // Alike in every key: the rows of one key were made
+                            // one, and what else it holds may be another's.
+                            let strays: Vec<&Row> = unmatched
+                                .iter()
+                                .filter(|left| {
+                                    must.iter().any(|row| {
+                                        keys.iter().all(|key| row.get(*key) == left.get(*key))
+                                    })
+                                })
+                                .collect();
+                            if let Some(first) = strays.first() {
+                                homeless.push(format!(
+                                    "`{command}`: {} under no `{key}` that was listed, the first `{}`",
+                                    plural(strays.len(), "row"),
+                                    beginning(&spoken(first), LINE_LIMIT)
+                                ));
+                            }
+                        } else if offered > 0 {
                             unmerged.push(format!(
                                 "`{command}` read {} but none of them matched an existing row on `{key}`",
                                 plural(offered, "row")
@@ -1092,6 +1136,16 @@ impl Collector {
                     "{} added nothing: {}",
                     plural(unmerged.len(), "step"),
                     unmerged.join("; ")
+                ),
+            });
+        }
+        if !homeless.is_empty() {
+            snapshot.problems.push(Problem {
+                kind,
+                code: ProblemCode::Partial,
+                message: format!(
+                    "what was read belongs to nothing that was listed, so it is missing: {}",
+                    homeless.join("; ")
                 ),
             });
         }
@@ -1762,6 +1816,23 @@ fn extend_list(current: &mut Value, incoming: Value) {
     }
 }
 
+/// What a row says, in the order its step says it: `v,lan=5, 10.50.0.1/24`.
+fn spoken(row: &Row) -> String {
+    let words: Vec<String> = row
+        .values()
+        .flat_map(|value| match value {
+            Value::Array(items) => items.clone(),
+            other => vec![other.clone()],
+        })
+        .filter(|value| !is_blank(value))
+        .map(|value| match value {
+            Value::String(text) => text,
+            other => other.to_string(),
+        })
+        .collect();
+    words.join(", ")
+}
+
 /// What [`merge`] did with the rows it was given.
 struct Merged {
     /// How many found a row to go into.
@@ -2283,6 +2354,52 @@ collect:
         let snapshot = collector.collect(&mut device, &platform, &[kind]).await;
         let sent = device.commands_run().to_vec();
         (snapshot, sent)
+    }
+
+    #[tokio::test]
+    async fn an_entry_that_belongs_to_nothing_listed_is_named_when_it_must_belong() {
+        const ADDRESSES: &str = r#"
+id: lister
+name: Lister
+policy:
+  read_only: ['^show\b']
+collect:
+  interfaces:
+    - command: show ports
+      parser: kv
+      map: {name: name}
+    - command: show addresses
+      parser: kv
+      map: {name: port, ipv4: "[address]"}
+      merge_on: name
+      must_match: "'D' not in flags"
+"#;
+        let mut registry = Registry::empty();
+        let platform = registry.add(ADDRESSES, Origin::Builtin).unwrap();
+        let collector = Collector::new(registry.expressions());
+        let read = async |addresses: &str| {
+            let mut device = Recorded::new()
+                .with("show ports", " 0   name=\"e1\" \n")
+                .with("show addresses", addresses);
+            collector
+                .collect(&mut device, &platform, &[Kind::Interfaces])
+                .await
+        };
+        // A session that came between the two listings is gone by the next.
+        let busy = " 0   address=10.0.0.1/24 port=e1 \n 1 D address=10.9.0.1/32 port=call-7 \n";
+        let snapshot = read(busy).await;
+        assert_eq!(snapshot.problems, vec![]);
+        assert_eq!(snapshot.interfaces.unwrap()[0].ipv4, ["10.0.0.1/24"]);
+
+        let odd = format!("{busy} 2   address=10.50.0.1/24 port=v,lan \n");
+        let snapshot = read(&odd).await;
+        assert_eq!(snapshot.interfaces.unwrap().len(), 1);
+        assert_eq!(snapshot.problems.len(), 1, "{:?}", snapshot.problems);
+        assert_eq!(snapshot.problems[0].code, ProblemCode::Partial);
+        assert_eq!(
+            snapshot.problems[0].message,
+            "what was read belongs to nothing that was listed, so it is missing: `show addresses`: 1 row under no `name` that was listed, the first `v,lan, 10.50.0.1/24`"
+        );
     }
 
     #[tokio::test]

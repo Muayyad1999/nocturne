@@ -179,32 +179,32 @@ kinds:
         parent: "br-campus"
         name: ""
         untagged: ["br-campus", "trunk-b1"]
-        tagged: []
+        tagged: null
         interfaces: ["br-campus", "trunk-b1"]
       - id: 100   # from `vlan-ids=100-103,110`
         parent: "br-campus"
         tagged: ["trunk-b1"]
-        untagged: []
+        untagged: null
         interfaces: ["trunk-b1"]
       - id: 101
         parent: "br-campus"
         tagged: ["trunk-b1"]
-        untagged: []
+        untagged: null
         interfaces: ["trunk-b1"]
       - id: 102
         parent: "br-campus"
         tagged: ["trunk-b1"]
-        untagged: []
+        untagged: null
         interfaces: ["trunk-b1"]
       - id: 103
         parent: "br-campus"
         tagged: ["trunk-b1"]
-        untagged: []
+        untagged: null
         interfaces: ["trunk-b1"]
       - id: 110
         parent: "br-campus"
         tagged: ["trunk-b1"]
-        untagged: []
+        untagged: null
         interfaces: ["trunk-b1"]
       - id: 1000   # the list goes on over three lines
         parent: "br-campus"

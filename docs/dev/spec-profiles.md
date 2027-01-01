@@ -132,7 +132,8 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   `Unsupported`).
 * `merge_on` may name several fields, and a row matches where all are the same
   (`id, parent`: VLAN 30 of one bridge is not VLAN 30 of another). `or_add`
-  adds the rows that match nothing. `each`, an expression that gives a list,
+  adds the rows that match nothing; `must_match`, an expression, names those of
+  which it is true in a `Partial` problem. `each`, an expression that gives a list,
   reads a parsed row once per `item` (and `at`, its place); an empty list reads
   it once, without one. `with` names other listings, each read by the value of
   one of its columns (`by`): a listing that fails fails the step, because what

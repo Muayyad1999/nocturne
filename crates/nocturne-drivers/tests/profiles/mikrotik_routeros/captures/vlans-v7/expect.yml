@@ -31,3 +31,9 @@ kinds:
       - id: 60
         name: vlan60@bond1
         interfaces: [bond1]
+# The VLAN table of the bridges of this router was not recorded, and what is
+# missing is said to be missing.
+problems:
+  - kind: vlans
+    code: partial
+    contains: "`/interface bridge vlan print detail`"
