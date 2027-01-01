@@ -381,6 +381,18 @@ pub fn who(app: &nocturne_app::App) -> String {
 
 /// A MAC address in any spelling as `aa:bb:cc:dd:ee:ff`.
 pub fn mac(text: &str) -> Option<String> {
+    // As nearly every table writes it, and there are half a million rows.
+    let plain = text.len() == 17
+        && text.bytes().enumerate().all(|(at, byte)| {
+            if at % 3 == 2 {
+                byte == b':'
+            } else {
+                byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')
+            }
+        });
+    if plain {
+        return Some(text.to_string());
+    }
     nocturne_tools::mac::info(text.trim())
         .ok()
         .map(|info| info.colon.to_ascii_lowercase())

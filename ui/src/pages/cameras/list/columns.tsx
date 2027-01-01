@@ -90,7 +90,7 @@ export const columns: CameraColumn[] = [
     id: 'state',
     order: 30,
     header: COLUMN.state,
-    width: 172,
+    width: 184,
     sortValue: (row) => ({ silent: 0, not_asked: 1, answers: 2, off: 3 })[row.word],
     text: (row) => (row.state === 'in_use' ? row.says : `${STATE[row.state]}. ${row.says}`),
     cell: (row) => <StateText row={row} />,

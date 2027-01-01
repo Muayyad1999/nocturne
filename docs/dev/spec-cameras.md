@@ -831,9 +831,9 @@ all three belong to Places. This feature asks and shows.
 
 **It asks in this order**, for everything on the page in one call:
 `places.where {refs}`; without Places `locate.hosts {queries, lab_id?}`, by MAC
-before address, once for the real network and once for every lab that has a
-camera, and the switch's *Site* text as
-the building; without a switch that can be read: "Not known: no switch has been
+address, and by IP address only what no switch lists by that; once for the real
+network and once for every lab that has a camera, and the switch's *Site* text
+as the building; without a switch that can be read: "Not known: no switch has been
 read yet". One function, `place/line.rs`, makes the short line below from the
 fields; where a whole sentence stands (the card, an alarm, a report), Places'
 `text` is taken as it comes. No screen and no message builds its own, and
@@ -2161,7 +2161,7 @@ Standing { id, change_id, switch: { device_id, interface }, camera: device_id, b
 | `cameras.save` | `{rows: [{device_id, rev, set}], title?}` → `{step?, rows: [{device_id, rev}], conflicts: [{device_id, field, now, by}], login_left_out, removed, kept}`; `set` takes the written fields only. A step is done whole, but for its conflicts, or not at all. `login_left_out`: a login stood in an address and was not kept | arrange | thing | 8a |
 | `cameras.undo` | `{step}` → a new step, answered as `.save`; `removed` and `kept` say which added cameras went, and which stay because somebody has worked on them since. What was written goes back first, and only then is anything deleted | arrange | thing | 8a |
 | `cameras.add` | `{things?: [ref], channels?: [{recorder_id, channel}], rows?: [{row?, name, kind?, address?, stream?, maker?, model?, serial?, mac?, number?, building?, hangs_on?, port?, looks_at?, tags?, notes?, credential_id?, login?}], boxes?: [{name, building?, hangs_on?, port?}], logins? /* the word of the import: the tick */, how?: 'typed'\|'import', credential_id?, site?, dry_run?}` → `{job_id}`, its result `{added, joined: [{row, device_id, by, differs: [{field, here, list}]}], refused: [{row, field?, word, why, device_id?, where?, propose?}], remarks: [{row, field, why}], boxes: [{name, rows, known, building?}], step?, logins: int}`; with `dry_run` that at once. Only the logins of cameras that are taken in go into the vault | arrange | whole | 8a |
-| `cameras.import.read` | `{text \| path \| piece: Piece, columns?}` → `{columns: [{heading, field?, sure}], rows, problems, passwords: int, logins?, notice?}`: passwords in a list are dropped unless the person ticks *put them into the vault*. They wait in memory for that, for ten minutes and for one use, under the word in `logins`. What cannot be read as an address is left out and not repeated: it may be a login. Cells that say nothing (`-`, `N/A`, six bytes of zero) are empty ones. The list itself is deleted as soon as it is read, whatever came of it, and the page says so | arrange, logins | whole | 8a |
+| `cameras.import.read` | `{text \| path \| piece: Piece, columns?}` → `{columns: [{heading, field?, sure}], rows, problems, passwords: int, logins?, notice?}`: passwords in a list are dropped unless the person ticks *put them into the vault*. They wait in memory for that, for ten minutes and for one use, under the word in `logins`. What cannot be read as an address is left out and not repeated: it may be a login. Cells that say nothing (`-`, `N/A`, six bytes of zero) are empty ones. The list itself is deleted as soon as it is read, whatever came of it, and the page says so. 16 MB, 20,000 lines and 200 columns at most; more is refused with a word and not cut | arrange, logins | whole | 8a |
 | `cameras.sign_in` | `{device_ids, credential_id, for: 'everyday'\|'changes'\|'onvif', reason?}` → `{job_id}`; per device `{word: 'took_it'\|'refused'\|'locked'\|'refused_or_locked'\|'not_tried', why?, tries_left?}`: one try each, two devices first and the others only when one of them took it, and the entry is set where it took it | logins | thing | 8b |
 | `logins.state`, `logins.forget` | `{device_ids?}` → [LoginState and `who_else: [{from, device_id?, since}]`, that part for `logins` only]; `{device_id}`: tried again from now on, the count stays | see*, logins | narrow, thing | 6a |
 | `profiles.record` | `{device_id, topics?}` → `{job_id}`: "Record a device", a folder with questions and answers, secrets and names of accounts replaced, for a person to read before it leaves | logins | thing | 6b |
@@ -2269,7 +2269,7 @@ answered; a screen reads what it shows.
 
 | Topic | Carries | Heard with |
 |---|---|---|
-| `cameras.changed` | `{device_ids ≤ 500, what: ['record'\|'state'\|'where'\|'login'\|'recorder'\|'settings'], more}`, gathered for 500 ms | see |
+| `cameras.changed` | `{device_ids ≤ 500, what: ['record'\|'state'\|'where'\|'login'\|'recorder'\|'settings'], more}`, gathered for 500 ms. Ports that monitoring reads all day are told every 15 s at most: two hundred switches would otherwise have every open page ask for the list all the time. An address table that was read is told at once | see |
 | `cameras.stream.changed` | `{device_id, channel, stream, state, since, why?, viewers}` | watch |
 | `cameras.view.ended`, `cameras.view.changed` | `{view_id, why}`; `{id}` of a saved view | who opened it; watch |
 | `cameras.test.changed` | `{device_id, word, cause?, since?}` | see |
@@ -2904,8 +2904,10 @@ for in every file), `an_address_typed_with_a_login_is_kept_without_it`,
 `a_claim_never_moves_a_camera_of_the_inventory`,
 `a_name_with_letters_missing_is_found`,
 `an_undone_edit_leaves_what_others_wrote`,
-`a_name_that_wants_to_be_code_does_no_harm_in_any_form`. In the browser, on rows
-that are typed and pasted: this delivery needs no lab.
+`a_name_that_wants_to_be_code_does_no_harm_in_any_form`,
+`a_step_refused_at_its_second_camera_leaves_the_first_as_it_was`, and in
+`wrong_place.rs` a test for each way to be sent to the wrong building. In the
+browser, on rows that are typed and pasted: this delivery needs no lab.
 
 **S8b, signed in and read**:
 `one_login_is_tried_on_two_and_then_once_on_each_and_the_sum_is_said`,

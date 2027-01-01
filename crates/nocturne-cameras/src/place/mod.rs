@@ -212,8 +212,8 @@ pub async fn of_all(app: &App, world: &World) -> AppResult<Places> {
     if let Some(places) = places::ask(app, world).await? {
         return Ok(places);
     }
-    let tables = ask::tables(app, world).await?;
-    Ok(rules::places(world, &tables))
+    let (tables, asking) = ask::tables(app, world).await?;
+    Ok(rules::places(world, &tables, asking))
 }
 
 pub fn init(builder: &mut AppBuilder) {

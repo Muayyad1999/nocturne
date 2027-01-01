@@ -98,8 +98,6 @@ pub struct Tables {
     /// Ports with glass in them, by switch and short name. Copper ends after a
     /// hundred metres; the far end of a fibre is often another building.
     pub fibre: HashSet<(String, String)>,
-    /// Nothing has been read yet, and the reading is on its way.
-    pub asking: bool,
     /// The build has nobody who answers.
     pub missing: Option<String>,
 }
@@ -116,6 +114,15 @@ pub struct Asked {
 impl Tables {
     pub fn answer(&self, network: &Network, question: &str) -> Option<&Found> {
         self.found.get(network)?.get(question)
+    }
+
+    /// Whether a switch lists one of these addresses. Then nobody needs to be
+    /// asked what has the IP address today.
+    fn saw(&self, network: &Network, macs: &[String]) -> bool {
+        macs.iter().any(|mac| {
+            self.answer(network, mac)
+                .is_some_and(|found| !found.sightings.is_empty())
+        })
     }
 
     /// The other switches a port is known to lead to by their own address.
@@ -175,7 +182,8 @@ pub fn questions(
     questions
 }
 
-pub async fn tables(app: &App, world: &World) -> AppResult<Arc<Tables>> {
+/// What the network says, and whether it is being read anew at this moment.
+pub async fn tables(app: &App, world: &World) -> AppResult<(Arc<Tables>, bool)> {
     let asked = app.state::<Asked>();
     let wanted = asked.now.load(Ordering::SeqCst);
     let kept = asked.kept.lock().clone();
@@ -183,26 +191,17 @@ pub async fn tables(app: &App, world: &World) -> AppResult<Arc<Tables>> {
         && *of == wanted
         && covers(tables, world)
     {
-        return Ok(tables.clone());
+        return Ok((tables.clone(), false));
     }
     let task = tokio::spawn(read(app.clone(), wanted));
     match tokio::time::timeout(PATIENCE, task).await {
-        Ok(Ok(outcome)) => outcome,
+        Ok(Ok(outcome)) => outcome.map(|tables| (tables, false)),
         Ok(Err(_)) => Err(AppError::internal(
             "looking for the cameras in the switches' tables stopped unexpectedly",
         )),
         // It goes on, and tells when it is done. Until then what was known
         // before is better than nothing, and says that it is being read.
-        Err(_) => Ok(Arc::new(match kept {
-            Some((_, old)) => Tables {
-                asking: true,
-                ..(*old).clone()
-            },
-            None => Tables {
-                asking: true,
-                ..Tables::default()
-            },
-        })),
+        Err(_) => Ok((kept.map(|(_, old)| old).unwrap_or_default(), true)),
     }
 }
 
@@ -211,9 +210,10 @@ fn covers(tables: &Tables, world: &World) -> bool {
     tables.missing.is_some()
         || world.cameras().all(|row| {
             let network = row.device.network();
-            questions(&row.device, world, &tables.own_macs)
-                .iter()
-                .all(|question| tables.answer(&network, question).is_some())
+            let asked = |question: &String| tables.answer(&network, question).is_some();
+            let macs = macs_of(&row.device, world, &tables.own_macs);
+            macs.iter().all(asked)
+                && (tables.saw(&network, &macs) || ip_of(&row.device).iter().all(asked))
         })
 }
 
@@ -260,20 +260,44 @@ async fn load(app: &App, world: &World) -> AppResult<Tables> {
         Err(err) => return Err(err),
     }
 
-    // Each network is asked for its own cameras. Asked without naming it, an
-    // address that both have would be answered for the real one alone.
+    // By MAC address, and by IP address only what no switch lists by that: a
+    // thousand questions in place of two thousand, and the better answer.
+    let own = std::mem::take(&mut tables.own_macs);
+    let macs = |device: &Device, _: &Tables| macs_of(device, world, &own);
+    let ips = |device: &Device, tables: &Tables| {
+        let seen = tables.saw(&device.network(), &macs(device, tables));
+        ip_of(device).filter(|_| !seen).into_iter().collect()
+    };
+    let there = look_for(app, world, &mut tables, &macs).await?
+        && look_for(app, world, &mut tables, &ips).await?;
+    if !there {
+        tables.missing = Some("This build has no map of the network, so nobody can say on which port a camera hangs. Building and box can be written by hand.".into());
+    }
+    tables.own_macs = own;
+    Ok(tables)
+}
+
+/// Ask for some addresses of every camera, each network for its own cameras:
+/// asked without naming it, an address that both have would be answered for
+/// the real one alone. False where the build has nobody to ask.
+async fn look_for(
+    app: &App,
+    world: &World,
+    tables: &mut Tables,
+    addresses: &(dyn Fn(&Device, &Tables) -> Vec<String> + Sync),
+) -> AppResult<bool> {
     let mut asked: BTreeMap<Network, Vec<String>> = BTreeMap::new();
     let mut known = HashSet::new();
     for row in world.cameras() {
         let network = row.device.network();
-        for question in questions(&row.device, world, &tables.own_macs) {
+        for question in addresses(&row.device, tables) {
             if known.insert((network.clone(), question.clone())) {
                 asked.entry(network.clone()).or_default().push(question);
             }
         }
     }
     for (network, questions) in asked {
-        let mut answers = HashMap::new();
+        let answers = tables.found.entry(network.clone()).or_default();
         for some in questions.chunks(AT_ONCE) {
             let mut params = json!({"queries": some});
             if let Some(lab) = &network {
@@ -289,10 +313,7 @@ async fn load(app: &App, world: &World) -> AppResult<Tables> {
                     }
                 }
                 Ok(_) => {}
-                Err(err) if err.code == "unknown_method" => {
-                    tables.missing = Some("This build has no map of the network, so nobody can say on which port a camera hangs. Building and box can be written by hand.".into());
-                    return Ok(tables);
-                }
+                Err(err) if err.code == "unknown_method" => return Ok(false),
                 // A lab nobody has read yet, or one that is gone: nothing is
                 // known of its cameras, and all of the others.
                 Err(err) if network.is_some() && err.code == "not_found" => {}
@@ -302,9 +323,8 @@ async fn load(app: &App, world: &World) -> AppResult<Tables> {
         for question in questions {
             answers.entry(question).or_default();
         }
-        tables.found.insert(network, answers);
     }
-    Ok(tables)
+    Ok(true)
 }
 
 /// Six bytes that name one interface: no zeroes, and no group of receivers.
@@ -393,8 +413,8 @@ fn found(row: &Value) -> Found {
     if answer.is_object() {
         return Found {
             mac: answer["mac"].as_str().map(str::to_string),
-            sightings: serde_json::from_value(answer["locations"].clone()).unwrap_or_default(),
-            how: serde_json::from_value(answer["how"].clone()).unwrap_or_default(),
+            sightings: Deserialize::deserialize(&answer["locations"]).unwrap_or_default(),
+            how: Deserialize::deserialize(&answer["how"]).unwrap_or_default(),
         };
     }
     Found {
@@ -411,10 +431,7 @@ fn found(row: &Value) -> Found {
 /// type that reads one, or the word of somebody that it is a switch. What type
 /// that one is, is found out when it is first read.
 pub fn switches(app: &App, world: &World) -> AppResult<Vec<Switch>> {
-    let read: HashMap<String, i64> = collect::latest_all(app, Table::MacTable)?
-        .into_iter()
-        .map(|stored| (stored.device_id, stored.collected_at))
-        .collect();
+    let read = collect::read_at_all(app, Table::MacTable)?;
     // One look per device type, not per device.
     let mut reads_one: HashMap<String, bool> = HashMap::new();
     let mut could = |row: &DeviceRow| {

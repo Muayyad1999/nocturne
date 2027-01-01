@@ -35,6 +35,8 @@ pub struct Wires {
     /// IP address → MAC address, in the real network (none) or in a lab.
     pub arp: BTreeMap<(Option<String>, String), String>,
     pub links: Vec<Value>,
+    /// Every address the network was asked for, in order.
+    pub asked: Vec<String>,
 }
 
 pub struct Net {
@@ -57,7 +59,7 @@ pub fn net_in(config: AppConfig) -> Net {
         .add("locate.hosts", move |app: App, params: Value| {
             let asked = asked.clone();
             async move {
-                let wires = asked.lock();
+                let mut wires = asked.lock();
                 let lab = params["lab_id"].as_str().map(str::to_string);
                 let rows: Vec<Value> = params["queries"]
                     .as_array()
@@ -65,6 +67,7 @@ pub fn net_in(config: AppConfig) -> Net {
                     .iter()
                     .map(|query| {
                         let query = query.as_str().expect("a text");
+                        wires.asked.push(query.to_string());
                         answer(&app, &wires, &lab, query)
                     })
                     .collect();

@@ -507,3 +507,32 @@ async fn a_switch_of_a_lab_says_nothing_about_a_camera_of_the_real_network() {
     assert!(place["switch"].is_null(), "{place:#}");
     assert!(place["building"].is_null(), "{place:#}");
 }
+
+#[tokio::test]
+async fn the_network_is_asked_once_for_a_camera_and_by_its_ip_address_only_where_that_helps() {
+    let net = net();
+    let switch = net.switch("SW-B2", "Building B").await;
+    let listed = net
+        .camera(json!({"name": "Gate", "address": "192.0.2.14", "mac": mac(14)}))
+        .await;
+    // The camera was exchanged: the MAC address on the list is the old one's.
+    let exchanged = net
+        .camera(json!({"name": "Yard", "address": "192.0.2.15", "mac": mac(15)}))
+        .await;
+    net.arp("192.0.2.14", &mac(14));
+    net.arp("192.0.2.15", &mac(99));
+    net.learn(&mac(14), vec![alone(&switch, "7")]);
+    net.learn(&mac(99), vec![alone(&switch, "8")]);
+    net.wires.lock().asked.clear();
+
+    assert_eq!(net.row(&listed).await["where"]["switch"]["port"], "7");
+    let line = net.line(&exchanged).await;
+    let mut asked = std::mem::take(&mut net.wires.lock().asked);
+    asked.sort();
+    assert_eq!(asked, ["192.0.2.15", &mac(14), &mac(15)], "{line}");
+
+    // Nothing was read since, so nobody is asked again.
+    net.rpc("cameras.list", json!({})).await;
+    net.rpc("cameras.switches", json!({})).await;
+    assert_eq!(net.wires.lock().asked, Vec::<String>::new());
+}
