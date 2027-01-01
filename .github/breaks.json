@@ -1,0 +1,107 @@
+[
+ {
+  "name": "a kind of banner may stand after a line break",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "^ *banner +(",
+  "new": "^\\s*banner\\s+(",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "every kind of banner is taken for known",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": ".any(|known| known.eq_ignore_ascii_case(kind))",
+  "new": ".any(|known| known.eq_ignore_ascii_case(kind) || !kind.is_empty())",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "a console without banners types them",
+  "file": "crates/nocturne-drivers/profiles/arista_eos.yaml",
+  "old": "    banners: []",
+  "new": "    banners: [motd]",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "NX-OS is said to know banner login",
+  "file": "crates/nocturne-drivers/profiles/cisco_nxos.yaml",
+  "old": "    banners: [motd]",
+  "new": "    banners: [motd, login]",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "a kind cut short is typed",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "!cut_short && ends",
+  "new": "(!cut_short || ends) && ends",
+  "test": "cargo test -p nocturne-drivers --lib typed"
+ },
+ {
+  "name": "an unknown kind without an end is typed",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "!cut_short && ends",
+  "new": "!cut_short && (ends || !ends)",
+  "test": "cargo test -p nocturne-drivers --lib typed"
+ },
+ {
+  "name": "the lines of a section that is left out are kept",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "index += inside(&commands[index..], syntax);",
+  "new": "index += inside(&commands[index..], syntax) * 0;",
+  "test": "cargo test -p nocturne-changes --lib typed"
+ },
+ {
+  "name": "windows line endings are key presses",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "config.replace(\"\\r\\n\", \"\\n\")",
+  "new": "config.replace(\"\\r\\n\", \"\\r\\n\")",
+  "test": "cargo test -p nocturne-changes --test typed"
+ },
+ {
+  "name": "an unknown type is held to the strictest console",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "platform.id() != GENERIC",
+  "new": "platform.id() != GENERIC || platform.id() == GENERIC",
+  "test": "cargo test -p nocturne-changes --test typed"
+ },
+ {
+  "name": "a user name is typed as it is",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "typing.check(name, false).map_err",
+  "new": "typing.check(\"\", false).map_err",
+  "test": "cargo test -p nocturne-drivers --lib session"
+ },
+ {
+  "name": "the error does not say which line",
+  "file": "crates/nocturne-app/src/error.rs",
+  "old": "details.insert(\"index\".into(), (*index).into());",
+  "new": "let _ = (index, &details);",
+  "test": "cargo test -p nocturne-app --lib error"
+ },
+ {
+  "name": "a comment is held to the console",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "text.is_empty() || text.starts_with(['!', '#'])",
+  "new": "text.is_empty()",
+  "test": "cargo test -p nocturne-changes --test typed"
+ },
+ {
+  "name": "the whole line is offered with a secret in it",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "problem.reason == Reason::Letter && hide.line(line) == line",
+  "new": "problem.reason == Reason::Letter && !hide.line(line).is_empty()",
+  "test": "cargo test -p nocturne-changes --test typed"
+ },
+ {
+  "name": "a letter without quotation marks is offered as bytes",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "    if quoted {\n        Untypable {",
+  "new": "    if quoted || !bytes.is_empty() {\n        Untypable {",
+  "test": "cargo test -p nocturne-drivers --lib typed"
+ },
+ {
+  "name": "NX-OS is held to the line of IOS",
+  "file": "crates/nocturne-drivers/profiles/cisco_nxos.yaml",
+  "old": "    longest_line: 1024",
+  "new": "    longest_line: 253",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ }
+]
