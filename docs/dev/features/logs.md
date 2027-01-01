@@ -584,7 +584,8 @@ struct Forwarder { id, name, enabled,
     before the next batch is written into it. Connecting may take 10 s, an
     HTTPS request 15 s.
   * A forwarder whose URL is in the vault holds its batch while that is
-    locked, instead of failing it three times and dropping it. What comes
+    locked, also when it was sending before (it lets go of the URL and the
+    token it had read), instead of failing it three times and dropping it. What comes
     after waits in the queue, as behind a collector that is away, so a full
     queue drops and counts as ever. When the vault is opened it goes on
     with the batch it held.

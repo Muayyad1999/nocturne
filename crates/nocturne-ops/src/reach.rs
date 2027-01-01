@@ -157,10 +157,12 @@ fn resolution_of(
 /// every `interval_ms`.
 ///
 /// One observation is expected per slot, a slot being the longer of that
-/// interval and the bucket width. A point counts as one observation; the
-/// share of its polls that failed is downtime of that share of a slot, or of
-/// the time until the next observation when that came well before its turn (a
-/// device that is only logged in to is tried again at once after a failure).
+/// interval and the bucket width. A point speaks for its slot, or for the time
+/// until the next observation when that came well before its turn (a device
+/// that is only logged in to is tried again at once after a failure); the
+/// share of its polls that failed is downtime of that share of it. Coverage,
+/// availability and downtime are all measured so: three tries in three minutes
+/// are not fifteen minutes of an outage in one figure and three in the next.
 /// Consecutive observations with failed polls form one outage; a hole in the
 /// observations of more than two and a half slots ends it, because nothing is
 /// known about the device while nobody was looking.
@@ -168,17 +170,32 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
     let slot = series.bucket_ms.max(interval_ms).max(1);
     let expected = ((until - since).max(0) / slot).max(1) as u64;
     let observations = series.points.len() as u64;
+    // How much of its slot each observation speaks for: all of it, unless the
+    // next one came well before its turn. Half a slot, because no two polls
+    // are exactly one apart.
+    let shares: Vec<f64> = (0..series.points.len())
+        .map(|index| {
+            series
+                .points
+                .get(index + 1)
+                .map(|next| next.ts - series.points[index].ts)
+                .filter(|gap| (0..slot / 2).contains(gap))
+                .map_or(1.0, |gap| gap as f64 / slot as f64)
+        })
+        .collect();
+    let observed: f64 = shares.iter().sum();
     let answered: f64 = series
         .points
         .iter()
-        .map(|point| point.avg.clamp(0.0, 1.0))
+        .zip(&shares)
+        .map(|(point, share)| point.avg.clamp(0.0, 1.0) * share)
         .sum();
     let hole = slot * 5 / 2;
 
     let mut outages: Vec<Outage> = Vec::new();
     // The outage in progress and the time of its latest observation.
     let mut open: Option<(Outage, i64)> = None;
-    for (index, point) in series.points.iter().enumerate() {
+    for (point, share) in series.points.iter().zip(&shares) {
         if let Some((_, last)) = &open
             && point.ts - last > hole
         {
@@ -189,14 +206,7 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
             outages.extend(open.take().map(|(outage, _)| outage));
             continue;
         }
-        // Half a slot, because no two polls are exactly one apart.
-        let stands_for = series
-            .points
-            .get(index + 1)
-            .map(|next| next.ts - point.ts)
-            .filter(|gap| (0..slot / 2).contains(gap))
-            .unwrap_or(slot);
-        let down_ms = (stands_for as f64 * (1.0 - point.avg.clamp(0.0, 1.0))).round() as i64;
+        let down_ms = (slot as f64 * share * (1.0 - point.avg.clamp(0.0, 1.0))).round() as i64;
         match &mut open {
             Some((outage, last)) => {
                 outage.down_ms += down_ms;
@@ -222,8 +232,8 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
     Analysis {
         observations,
         expected,
-        coverage: (observations as f64 / expected as f64).min(1.0),
-        availability: (observations > 0).then(|| answered / observations as f64),
+        coverage: (observed / expected as f64).min(1.0),
+        availability: (observed > 0.0).then(|| answered / observed),
         outages,
     }
 }
@@ -248,7 +258,10 @@ fn asked_every_ms(app: &App, device: &Device) -> i64 {
         .ok()
         .and_then(|monitoring| monitoring["cli_interval_s"].as_i64())
         .map_or(0, |seconds| seconds.saturating_mul(1000));
-    poll_ms.max(login_ms)
+    // A login is made by a poll, so it comes with the first one that is not
+    // too early: polled every 290 s and due every 300, every 580.
+    let poll_ms = poll_ms.max(1);
+    poll_ms * ((login_ms + poll_ms - 1) / poll_ms).max(1)
 }
 
 /// A device's reachability in `[since, until)`; `None` when the device has no
@@ -463,6 +476,10 @@ mod tests {
             }]
         );
         assert_eq!(analysis.coverage, 1.0);
+        // Three logins found it well, for five minutes each, and it was down
+        // for six: the two that failed were one outage, not ten minutes.
+        let availability = analysis.availability.expect("it was observed");
+        assert!((availability - 15.0 / 21.0).abs() < 1e-9, "{availability}");
     }
 
     #[test]

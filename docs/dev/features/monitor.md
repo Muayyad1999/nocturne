@@ -135,9 +135,13 @@ rather than lasting for the size of the step.)
 * **Not asked is not silent** (`Poll::unknown`). Two kinds of poll find out
   nothing, and neither is a device that did not answer. *The vault is
   locked*, and what the device would have been asked with (its SNMP access,
-  its login) is in it; one that answered echoes at its last poll is still
-  judged by those. *Nothing was due*: a device that is only ever logged in
-  to is polled every `interval_s` and logged in to every `cli_interval_s`.
+  its login) is in it; one that answered echoes when it was last seen is
+  still judged by those, and by nothing else: one that was failing or down
+  is not failing once more. *Nothing was due*: a device that is only ever
+  logged in to is polled every `interval_s` and logged in to every
+  `cli_interval_s`. So is one with SNMP switched on whose agent was silent,
+  or had no credential, while a login found the device well: that it is
+  silent in between as well is no news.
   Such a poll writes no `up`, counts as neither a failure nor a success,
   raises, repeats and resolves no alert, and publishes `monitor.polled` with
   `ok: null`. Behind a locked vault `reachable` is then `null`, unless the
@@ -719,12 +723,14 @@ alert counts as announced (`notified_at`, the `notification` of
 `alerts.changed`), since the channels without a secret and the desktop have
 it. Within a second of the vault's opening each channel is sent its own,
 the oldest first and one after another, and each is looked at again before
-it goes: a firing notice whose alert is over, or that somebody has
-acknowledged since, is dropped; one a window or a snooze has come over waits
-for that as well; `min_severity` and `enabled` are asked as they stand then.
-When an alert ends while its firing notice still waits, neither is sent:
-that it is over would be the first the channel hears of it. The end of an
-alert the channel was told of waits like any other.
+it goes: a firing notice whose alert is over is dropped, and one that
+somebody has acknowledged since is not sent; one a window or a snooze has come
+over waits for that as well; `min_severity` and `enabled` are asked as they
+stand then. When an alert ends of which the channel was never told, because
+its notice still waited or was not sent for one of these reasons, its end is
+not sent either: that it is over would be the first the channel hears of it.
+So such a notice is kept, and not counted in `held`, for as long as the alert
+is open. The end of an alert the channel was told of waits like any other.
 
 **A vault that stays locked is one alert** (`monitor:vault_locked`, rule name
 "Vault", medium): "The vault is locked", with how many monitored devices are
@@ -955,7 +961,8 @@ first (snoozed, acknowledged); a clear landing among an acknowledgement and
 a snooze of the same alert leaving it closed; what resolves for
 `alerts.clear` refusing a rule's alert by itself; with the vault locked, a
 device only SNMP can prove not called down, one that stops answering echoes
-called down all the same, one that was down staying down, a check behind the
+called down all the same, one that was down staying down, one that had missed
+an answer not missing another, a check behind the
 lock raising nothing of its own, and all of them asked again within seconds of
 the opening although their interval is a day; a notice for a channel behind the
 lock sent once after it, not one that was over or taken on by then, and one a
@@ -963,8 +970,8 @@ maintenance window has come over only after that; a test of such a channel
 saying so at once; a
 vault left locked being one alert that its opening ends, and none where nothing
 waits; a switch with a real console on a real port that is only ever logged in
-to staying up between its logins, being called down as soon after it falls
-silent as a pinged one, and being asked at once by somebody who presses "Poll
+to staying up between its logins, also with an SNMP agent that never answers,
+being called down as soon after it falls silent as a pinged one, and being asked at once by somebody who presses "Poll
 now"; the index map asked for only after `monitor.polled`;
 `monitor.ifindex` against a fake agent (the agent's names as the interface
 table spells them, a nameless row and a row the poll did not read left

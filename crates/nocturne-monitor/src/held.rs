@@ -84,7 +84,7 @@ pub fn waiting(app: &App, channels: &[Channel]) -> AppResult<BTreeMap<String, us
     let mut waiting = BTreeMap::new();
     for held in app.store().list::<Held>(HELD)? {
         if let Some(channel) = channels.iter().find(|it| it.id == held.channel_id)
-            && !matches!(look(app, &held, channel, now)?, Fate::Moot)
+            && !matches!(look(app, &held, channel, now)?, Fate::Unsaid | Fate::Moot)
         {
             *waiting.entry(held.channel_id).or_default() += 1;
         }
@@ -98,27 +98,37 @@ enum Fate {
     Due(Box<Alert>, Stage),
     /// A window or a snooze has come in between: not now.
     Later,
-    /// The channel was switched off, the alert is gone, or somebody has it:
-    /// there is nobody left to tell, or nothing to say.
+    /// There is nothing to tell this channel as things are: somebody has
+    /// taken the alert on, or the channel no longer wants ones like it. The
+    /// alert is still open, though, and this is what says that the channel
+    /// has not heard of it: let go, its end would be the first it hears.
+    Unsaid,
+    /// The alert is over or gone, or a channel that was to hear of its end
+    /// has been switched off.
     Moot,
 }
 
 fn look(app: &App, held: &Held, channel: &Channel, now: i64) -> AppResult<Fate> {
-    if !channel.enabled {
-        return Ok(Fate::Moot);
-    }
     let Some(alert) = alerts::find(app, &held.alert_id)? else {
         return Ok(Fate::Moot);
     };
     if held.closes {
-        return Ok(Fate::Due(Box::new(alert), Stage::Resolved));
+        return Ok(if channel.enabled {
+            Fate::Due(Box::new(alert), Stage::Resolved)
+        } else {
+            Fate::Moot
+        });
+    }
+    if !alert.state.is_open() {
+        return Ok(Fate::Moot);
+    }
+    if !channel.enabled || alert.severity < channel.min_severity {
+        return Ok(Fate::Unsaid);
     }
     Ok(match alerts::late_notice(app, &alert, now)? {
-        Late::Send if alert.severity >= channel.min_severity => {
-            Fate::Due(Box::new(alert), Stage::Firing)
-        }
+        Late::Send => Fate::Due(Box::new(alert), Stage::Firing),
         Late::Wait => Fate::Later,
-        Late::Send | Late::Drop => Fate::Moot,
+        Late::Drop => Fate::Unsaid,
     })
 }
 
@@ -222,7 +232,7 @@ async fn serve(app: &App, channel_id: &str, notices: Vec<Held>) -> AppResult<()>
         };
         let (alert, stage) = match look(app, &held, &channel, state.now())? {
             Fate::Due(alert, stage) => (alert, stage),
-            Fate::Later => continue,
+            Fate::Later | Fate::Unsaid => continue,
             Fate::Moot => {
                 app.store().delete(HELD, &held.key())?;
                 continue;

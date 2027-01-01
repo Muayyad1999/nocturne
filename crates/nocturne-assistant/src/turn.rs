@@ -506,6 +506,11 @@ async fn run_turn(
     let settings = Settings::read(app);
     let sink = Arc::new(EventSink::new(app.clone(), &chat.id, &turn_id));
     let redactor = Arc::new(ChatRedactor::open(app, &chat.id));
+    // Locked since `send` looked, before or while the passwords were learned.
+    // What the redactor then does not know it cannot hide.
+    if app.vault().is_locked() {
+        return Err(AppError::vault_locked());
+    }
 
     let provider = providers::build(app, &record)?;
     let window = record

@@ -13,10 +13,12 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::stubs::{SECRETS, back_up_everything, config_with_secrets};
 use common::{Harness, Options};
 use nocturne_ai::provider::scripted::Step;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The vault's own values, which are not in any configuration rule's way.
 const VAULT_SECRETS: &[&str] = &["Str0ngDevicePassword", "En4bleS3cretValue"];
@@ -385,6 +387,54 @@ async fn no_message_goes_to_the_model_while_the_vault_is_locked() {
     let sent = harness.sent_to_model();
     assert!(sent.contains("login failed: <secret:"), "{sent}");
     assert!(!sent.contains(VAULT_SECRETS[0]), "{sent}");
+}
+
+/// Somebody presses "Lock now" in the moment between the message and the
+/// turn that answers it, which is where the passwords are learned.
+#[tokio::test]
+async fn a_vault_locked_right_after_the_message_ends_the_turn_before_the_model_hears_of_it() {
+    let harness = harness_with_secrets().await;
+    harness.script(vec![Step::text("Hello.")]);
+    harness
+        .app()
+        .rpc(
+            "vault.set_password",
+            json!({"new": "correct horse battery"}),
+        )
+        .await
+        .expect("vault.set_password");
+    let mut events = harness.app().subscribe();
+    let text = format!("login failed: {} is wrong", VAULT_SECRETS[0]);
+    harness
+        .app()
+        .rpc("ai.send", json!({"chat_id": harness.chat_id, "text": text}))
+        .await
+        .expect("the vault is open");
+    harness.app().vault().lock();
+
+    let refused = tokio::time::timeout(Duration::from_secs(20), async {
+        let mut refused = None;
+        loop {
+            let event = events.recv().await.expect("the event bus stays open");
+            if event.topic == "ai.event" {
+                match event.payload["event"]["type"].as_str() {
+                    Some("error") => refused = Some(event.payload["event"]["message"].clone()),
+                    Some("done") => break refused,
+                    _ => {}
+                }
+            }
+        }
+    })
+    .await
+    .expect("the turn ends");
+    assert!(
+        refused
+            .as_ref()
+            .and_then(Value::as_str)
+            .is_some_and(|message| message.contains("vault is locked")),
+        "{refused:?}"
+    );
+    assert!(!harness.sent_to_model().contains(VAULT_SECRETS[0]));
 }
 
 #[tokio::test]

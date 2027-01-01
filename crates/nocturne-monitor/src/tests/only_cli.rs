@@ -342,6 +342,38 @@ async fn a_device_read_only_over_the_cli_that_stops_answering_is_called_down() {
     assert!(switch.open_alerts().await.is_empty(), "and it is over");
 }
 
+/// "SNMP" is ticked, and nobody has switched the agent on: it is silent at
+/// every poll, also in the minute in which a login finds the switch well.
+#[tokio::test]
+async fn an_agent_that_never_answers_says_nothing_about_a_device_that_is_logged_in_to() {
+    let switch = Switch::new().await;
+    switch
+        .rpc(
+            "devices.update",
+            json!({"id": switch.id, "monitor": {"enabled": true, "icmp": false, "snmp": true,
+                                                "interval_s": 60}}),
+        )
+        .await;
+    switch.poll().await;
+    for _ in 1..20 {
+        switch.poll_after(MINUTE).await;
+        assert_eq!(switch.reachable().await, json!(true));
+        let view = switch.view().await;
+        assert_eq!(view["sources"]["snmp"]["ok"], json!(false), "{view:#}");
+    }
+    assert_eq!(switch.console.logins(), 4, "every five minutes");
+    assert_eq!(switch.seen(), [1.0; 4]);
+    assert_eq!(switch.alerts().await, 0, "nobody was woken");
+
+    // Gone for good, it is called down as soon as one without the tick.
+    switch.console.refuse(true);
+    switch.poll_after(MINUTE).await;
+    assert!(switch.open_alerts().await.is_empty());
+    switch.poll_after(MINUTE).await;
+    assert_eq!(switch.open_alerts().await.len(), 1);
+    assert_eq!(switch.seen(), [1.0, 1.0, 1.0, 1.0, 0.0, 0.0]);
+}
+
 #[tokio::test]
 async fn why_a_login_failed_is_said_until_the_next_one_although_echoes_are_answered_in_between() {
     let switch = Switch::new().await;
