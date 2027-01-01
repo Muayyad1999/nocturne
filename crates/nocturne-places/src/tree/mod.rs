@@ -3,6 +3,7 @@
 //! from a table.
 
 mod contents;
+mod hangs;
 mod list;
 mod of;
 mod one;
