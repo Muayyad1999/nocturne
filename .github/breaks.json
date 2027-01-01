@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a change agreed for next month is sold twice on the towers",
+  "file": "crates/nocturne-isp/src/db.rs",
+  "old": "    rows.retain(|row| !to_come.contains(&row.subscription.id));",
+  "new": "",
+  "test": "cargo test -p nocturne-isp --test network"
+ },
+ {
+  "name": "only the terms right before are looked at",
+  "file": "crates/nocturne-isp/src/db.rs",
+  "old": "                 SELECT b.id, json_extract(s.body, '$.amends')",
+  "new": "                 SELECT b.id, NULL",
+  "test": "cargo test -p nocturne-isp --test network"
+ },
+ {
+  "name": "a customer's own figure counts both terms",
+  "file": "crates/nocturne-isp/src/db.rs",
+  "old": "    rows.retain(|row| !to_come.contains(&row.id));",
+  "new": "",
+  "test": "cargo test -p nocturne-isp --test network"
+ }
+]
