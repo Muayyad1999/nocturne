@@ -1,0 +1,30 @@
+[
+ {
+  "name": "a test that never ran on the radio reads as one that did",
+  "file": "ui/src/pages/monitoring/radio/Ladder.tsx",
+  "old": "  if (!stages.frame) return 'The order did not run as it should.';\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "one peer of a sector is offered as the other end",
+  "file": "ui/src/pages/monitoring/radio/linkForm.ts",
+  "old": "if (!radio || !peer || another) return null;",
+  "new": "if (!radio || !peer || (another && false)) return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/PairDrawer.test.tsx"
+ },
+ {
+  "name": "a week that could not be read again is thrown away",
+  "file": "ui/src/pages/monitoring/radio/WeekStrip.tsx",
+  "old": "if (query.isError && !query.data) return unread;",
+  "new": "if (query.isError) return unread;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "the end cards do not know of the ledger",
+  "file": "ui/src/pages/monitoring/radio/EndCard.tsx",
+  "old": "whyNoDrill(detail, side, names, ledger)",
+  "new": "whyNoDrill(detail, side, names)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/Asks.test.tsx"
+ }
+]
