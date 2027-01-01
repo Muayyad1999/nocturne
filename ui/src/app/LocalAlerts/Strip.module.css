@@ -6,7 +6,8 @@
  * Where the window is narrow, what matters least gives way first: the words
  * of this screen's status, then the words of the quiet buttons (their icons
  * and names stay), then the device's name. The severity never does, and the
- * title last.
+ * title last. On a phone the line is two: what it is, and below it what can be
+ * done about it (at the end of this file).
  */
 .strip {
   container: alertstrip / inline-size;
@@ -85,6 +86,15 @@
 
 .strip > .line .what[data-lab] .title {
   max-width: calc(100% - 156px);
+}
+
+/*
+ * Arabic and Hebrew names are read from their right end, and cut at their left;
+ * they stand where every other name stands all the same.
+ */
+.title,
+.device {
+  text-align: left;
 }
 
 /* On the strip its parts stand in the line itself; in the list they are the second row. */
@@ -218,11 +228,18 @@
   gap: var(--sp-12);
 }
 
+/* Nothing cut: a device's name can be 200 characters without a space. */
 .ackAlert {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-8);
+  overflow-wrap: anywhere;
+}
+
+.ackTitle,
+.ackDevice {
+  min-width: 0;
 }
 
 .ackTitle {
@@ -241,11 +258,62 @@
   gap: var(--sp-8);
 }
 
+.ackAnswered:focus-visible {
+  outline: none;
+}
+
 .ackAnswered svg {
+  flex-shrink: 0;
   margin-top: 2px;
   color: var(--ok);
 }
 
 .ackError {
   color: var(--crit);
+}
+
+/*
+ * A phone, or a window about as narrow: one line has no room for the alert and
+ * its buttons both, and what would be lost is the alert. The strip is two
+ * lines here, always, so that the page still moves once. By the window's width
+ * and not the container's: a container cannot lay itself out by its own.
+ */
+@media (max-width: 760px) {
+  .strip {
+    flex-wrap: wrap;
+    row-gap: var(--sp-4);
+    column-gap: var(--sp-4);
+  }
+
+  .strip > .line,
+  .strip > .line .actions {
+    display: contents;
+  }
+
+  .strip > .line .what {
+    flex: 1 0 100%;
+  }
+
+  /* Last, so that the click which turns sound on, and takes this away, moves no other button from under itself. */
+  .turnOn {
+    order: 1;
+  }
+
+  .others {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .item .line {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-6);
+  }
+
+  .item .actions {
+    flex-wrap: wrap;
+  }
 }

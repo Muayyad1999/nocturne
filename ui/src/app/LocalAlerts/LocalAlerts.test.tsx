@@ -100,7 +100,7 @@ const announce = (alert: Alert) => emit('alerts.changed', { alert, notification:
 
 const strip = () => document.querySelector('section[aria-label="Alerts that need attention"]');
 const button = (name: string) => [...(strip()?.querySelectorAll('button') ?? [])].find((found) => found.textContent === name);
-const soundItem = () => [...document.querySelectorAll('footer button')].find((item) => /sound|muted|quiet/i.test(item.textContent ?? ''));
+const soundItem = () => [...document.querySelectorAll('footer button')].find((item) => /sound|muted|quiet|no alerts/i.test(item.textContent ?? ''));
 
 /** A mouse click, with every event a browser sends for one. */
 async function click(target: Element): Promise<void> {
@@ -223,6 +223,18 @@ describe('local alerts in the shell', () => {
     await pass(1_000);
     await click(button('Silence here')!);
     expect(strip()?.textContent).toContain('Silenced here');
+  });
+
+  it('the first click on a page counts where it lands as well: it turns sound on and does what its button says', async () => {
+    await openPage();
+    const alert = firing({ title: 'Core switch is not answering' });
+    await announce(alert);
+    await pass(3_000);
+    expect(button('Turn on sound here')).toBeDefined();
+    await click(button('Acknowledge…')!);
+    expect(soundItem()?.textContent).toBe('Sound on');
+    expect(button('Turn on sound here')).toBeUndefined();
+    expect(document.querySelector('[aria-modal="true"]')?.textContent).toContain('Core switch is not answering');
   });
 
   it('what sounded here before the page was loaded again does not sound twice', async () => {
@@ -430,6 +442,45 @@ describe('local alerts in the shell', () => {
     expect(strip()?.textContent).toContain('Announced meanwhile');
     await goes('online');
     expect(reads()).toBe(3);
+  });
+
+  it('a screen that is not connected says that no alert can arrive, on the status bar at once and to a screen reader once it lasts', async () => {
+    const { useConnection } = await openPage('http', 'connecting');
+    const goes = (state: ConnectionState) => act(() => useConnection.setState({ state }));
+    const item = () => [...document.querySelectorAll('footer button')].map((found) => found.textContent);
+    const polite = () => document.querySelector('[aria-live="polite"]')?.textContent;
+    expect(item()).toEqual(['No alerts: not connected']);
+    // It asks for no click now, so a click is for the settings, as on any other day.
+    await click(soundItem()!);
+    expect(address).toBe('/settings/screen');
+    expect(item()).toEqual(['No alerts: not connected']);
+    // It never stood: a page that is only opening has nothing to say of losing it.
+    await pass(31_000);
+    expect(polite()).toBe('');
+    goes('online');
+    expect(item()).toEqual(['Sound on']);
+    await pass(60_000);
+
+    // A laptop closed and opened again.
+    goes('offline');
+    expect(item()).toEqual(['No alerts: not connected']);
+    await pass(25_000);
+    goes('online');
+    await pass(60_000);
+    expect([item(), polite()]).toEqual([['Sound on'], '']);
+
+    goes('offline');
+    await pass(31_000);
+    expect(polite()).toBe('No alerts: not connected');
+    await pass(60_000);
+    expect(polite()).toBe('');
+    goes('online');
+    expect(polite()).toBe('Connected again: alerts arrive');
+    expect(audio.frequencies()).toEqual([]);
+    // And so it is the next time.
+    goes('offline');
+    await pass(31_000);
+    expect(polite()).toBe('No alerts: not connected');
   });
 
   it('a click on the notification of an alert brings the window forward and opens the alert', async () => {

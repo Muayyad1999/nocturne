@@ -13,6 +13,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { rpcQueryKey } from '@/api/hooks';
+import { RpcError } from '@/api/errors';
 import { createQueryClient } from '@/api/queryClient';
 import type { Alert } from '@/api/types/monitor';
 import { useToasts } from '@/design/Toast/toasts';
@@ -309,6 +310,44 @@ describe('the strip', () => {
     expect(assertive()?.textContent).toBe('High alert: Uplink errors');
   });
 
+  it('what was announced is not left behind for a screen reader to find when it is long over', async () => {
+    const started = await startScreen();
+    const said = () => [...document.querySelectorAll('[aria-live]')].map((region) => region.textContent).join('');
+    const alert = firing({ title: 'Core switch is not answering', device: null });
+    await announce(alert, 5_000);
+    expect(said()).toBe('Critical alert: Core switch is not answering');
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(said()).toBe('');
+    // The next is said for as long as the first was.
+    act(() => started.change({ ...alert, state: 'resolved', resolved_at: Date.now() }, 'resolved'));
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(said()).toBe('Resolved: Core switch is not answering');
+  });
+
+  it("every button of the strip says which alert it is for, and the dialog's first field does", async () => {
+    await startScreen();
+    await announce(firing({ title: 'Core switch is not answering', device: 'CORE-SW1' }), 1_000);
+    const describes = (element: Element | null) =>
+      (element?.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent).join(' ');
+    for (const name of ['Acknowledge…', 'Silence here', 'Open']) {
+      expect(describes(button(name, strip()!)), name).toContain('CriticalCore switch is not answeringCORE-SW1');
+    }
+    act(() => button('Acknowledge…', strip()!).click());
+    // The focus opens on the note, so that is all a screen reader says by itself.
+    expect(describes(dialog()!.querySelector('textarea'))).toContain('CriticalCore switch is not answeringCORE-SW1');
+  });
+
+  it('a name in Arabic keeps its own direction, so that a narrow window cuts its end and not its beginning', async () => {
+    await startScreen();
+    const names = { title: 'الجهاز لا يستجيب', device: 'محول المبنى الرئيسي' };
+    await announce(firing(names), 1_000);
+    act(() => button('Acknowledge…', strip()!).click());
+    for (const place of [strip()!, dialog()!]) {
+      const own = [...place.querySelectorAll('[dir="auto"]')].map((element) => element.textContent);
+      expect(own).toEqual([names.title, names.device]);
+    }
+  });
+
   it('says how bad it is with an icon and a word, never with a colour alone', async () => {
     await startScreen();
     const marks: Element[] = [];
@@ -560,6 +599,58 @@ describe('the strip', () => {
     expect(await ends(last, new Error('the engine is busy'))).toBe(
       'This alert has just been acknowledged or has resolved, so there is nothing to acknowledge.',
     );
+  });
+
+  it('what is typed when somebody else answers goes nowhere, not to the page and not to a button', async () => {
+    const started = await startScreen();
+    const alert = firing();
+    await announce(alert, 1_000);
+    act(() => button('Acknowledge…', strip()!).click());
+    act(() => dialog()!.querySelector('textarea')!.focus());
+    await act(async () => {
+      started.change({ ...alert, state: 'acknowledged', acked_at: Date.now() });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(document.activeElement).toBe(dialog()!.querySelector('[role="status"]'));
+  });
+
+  it('an answer that came second is told whose was first, when and with what note, and not that something failed', async () => {
+    const refusedWith = async (details: unknown) => {
+      engine.answers['alerts.ack'] = new RpcError('conflict', 'the alert is acknowledged already', details);
+      await announce(firing(), 1_000);
+      act(() => button('Acknowledge…', strip()!).click());
+      await act(async () => {
+        button('Acknowledge', dialog()!).click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      return dialog()!;
+    };
+    const at = new Date(2026, 11, 4, 14, 30).getTime();
+    vi.setSystemTime(at + 20_000);
+    await startScreen();
+    const close = () => act(() => button('Close', dialog()!.querySelector('footer')!).click());
+
+    expect((await refusedWith({ by: 'Sara', at, note: 'replacing the PSU' })).querySelector('[role="status"]')?.textContent).toBe(
+      'Sara acknowledged this alert at 14:30: “replacing the PSU”. Theirs stands, and yours was not recorded.',
+    );
+    expect(dialog()!.textContent).toContain('Already answered');
+    expect(dialog()!.textContent).not.toContain('the alert is acknowledged already');
+    expect(dialog()!.querySelector('[role="alert"]')).toBeNull();
+    expect(() => button('Acknowledge', dialog()!)).toThrow();
+    expect(useToasts.getState().toasts).toEqual([]);
+    close();
+    expect(dialog()).toBeNull();
+
+    // Nobody's name, no note, and a page that was left open since the day before.
+    const yesterday = new Date(2026, 11, 3, 23, 5).getTime();
+    expect((await refusedWith({ by: null, at: yesterday, note: ' ' })).querySelector('[role="status"]')?.textContent).toBe(
+      'Somebody acknowledged this alert at 23:05 on 2026-12-03. Theirs stands, and yours was not recorded.',
+    );
+    close();
+
+    // A conflict that does not say who was first is a refusal like any other.
+    expect((await refusedWith(undefined)).querySelector('[role="alert"]')?.textContent).toBe('the alert is acknowledged already');
+    expect(button('Acknowledge', dialog()!)).toBeTruthy();
   });
 
   it('the dialog shows why the engine refused, and stays', async () => {
