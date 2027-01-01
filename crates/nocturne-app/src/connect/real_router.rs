@@ -4,8 +4,10 @@
 //!
 //! ```text
 //! NOCTURNE_ROUTEROS=<address> NOCTURNE_ROUTEROS_PASSWORD=<admin's password> \
-//!   cargo test -p nocturne-app --lib -- --ignored --nocapture real_router
+//!   cargo test -p nocturne-app --lib -- --ignored --nocapture --test-threads=1 real_router
 //! ```
+//!
+//! One after the other, because one of them renames the router.
 //!
 //! The test with a key wants `NOCTURNE_ROUTEROS_KEY` too: the path of a private
 //! RSA key without a passphrase, its public half beside it as `<path>.pub`.
