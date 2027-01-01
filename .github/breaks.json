@@ -1,0 +1,30 @@
+[
+ {
+  "name": "a bill inside another bill gives days back",
+  "file": "crates/nocturne-isp/src/calendar.rs",
+  "old": "            from = from.max(days.end);",
+  "new": "            from = days.end;",
+  "test": "cargo test -p nocturne-isp --lib --test days --test histories"
+ },
+ {
+  "name": "a plan taken back before it began still counts as sold",
+  "file": "crates/nocturne-isp/src/db.rs",
+  "old": "OR ({alias}.ended_at > ? AND {alias}.ended_at > {alias}.started_at), 0)",
+  "new": "OR ({alias}.ended_at > ?), 0)",
+  "test": "cargo test -p nocturne-isp --test plans --test rpc --test network --test billing"
+ },
+ {
+  "name": "terms that begin today do not stop an undo",
+  "file": "crates/nocturne-isp/src/records.rs",
+  "old": "later.iter().find(|(_, first)| *first <= business.day(now))",
+  "new": "later.iter().find(|(_, first)| *first < business.day(now))",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "the last day of a year is left out of what a billed month leaves",
+  "file": "crates/nocturne-isp/src/billing.rs",
+  "old": "        left.extend(left_over(&share.parts));",
+  "new": "        left.extend(left_over(&share.parts).into_iter().filter(|_| plan.terms.iter().all(|(terms, _)| terms.period == Period::Monthly)));",
+  "test": "cargo test -p nocturne-isp --test runs --test days --test histories"
+ }
+]
