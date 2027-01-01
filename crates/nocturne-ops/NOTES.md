@@ -163,6 +163,11 @@ written over. `tests/night.rs` is that night with the sheet it makes now.
   extended at the gate while it ran did run over; one that was moved the
   afternoon before did not. The trail of `maintenance.save` is the only place
   that remembers, so a window whose trail is gone has the end it has now.
+- **Planned work never denies an outage.** An event that took more devices
+  than a window covers is told by itself, with the window's name on it. The
+  window's own line then counts its devices in that event (`also_down`): "none
+  of the devices it covers went down" beside the outage of eight of them stood
+  on the sheet until somebody looked at a picture of it.
 - **Taking over is not an edit.** It has its own field, is written once, and
   does not move `updated_at`: a colleague who is adding a word meanwhile gets
   no conflict for it.

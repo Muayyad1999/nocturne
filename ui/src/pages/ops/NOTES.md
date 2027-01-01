@@ -122,7 +122,10 @@ and the event `evidence.changed`. It is specified in
   choice is the end of the last handover, "the last 8 hours" are the ones
   before the moment it was chosen, and a look at an alert moves neither: a
   period that slides under somebody who is writing would tell another night
-  than the notes do.
+  than the notes do. When somebody else saves a handover in between, the last
+  handover is theirs and the beginning does move. Then the page says whose it
+  was and offers the beginning the notes were begun with (`beganBefore` in
+  `shift.ts`).
 * **A record is read again when it is opened again** (`useRecord` in
   `data.ts`). What changed is announced and heard only by a page that is
   open, and an answer counts as fresh for ten seconds. Whoever went from the

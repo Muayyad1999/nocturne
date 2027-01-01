@@ -196,6 +196,13 @@ async function shoot(page: Page, theme: Theme, name: string, whole = false): Pro
   await page.screenshot({ path: join(directory, `${name}.png`), animations: 'disabled', fullPage: whole });
 }
 
+/** On a phone nobody keeps the navigation unfolded: it leaves 174 pixels. */
+async function sized(page: Page, viewport: { width: number; height: number }): Promise<void> {
+  await page.setViewportSize(viewport);
+  const fold = page.getByRole('button', { name: viewport.width < 600 ? /^Collapse/ : /^Expand/ });
+  if (await fold.count()) await fold.first().click();
+}
+
 const notesBox = (page: Page) => page.getByRole('textbox', { name: 'Notes for the next shift' });
 
 for (const theme of ['dark', 'light'] as const) {
@@ -208,13 +215,13 @@ for (const theme of ['dark', 'light'] as const) {
       'Fibre to Building B was cut at gate 2 and spliced. The second break was CampusFibre, planned, and ran over.\nB-SW04 is dead: power supply, Ali brings one at seven.',
     );
     for (const [size, viewport] of Object.entries(SIZES)) {
-      await page.setViewportSize(viewport);
+      await sized(page, viewport);
       await shoot(page, theme, `write-${size}`);
     }
-    await page.setViewportSize(SIZES.phone);
+    await sized(page, SIZES.phone);
     await page.getByTestId('handover-sheet').scrollIntoViewIfNeeded();
     await shoot(page, theme, 'write-phone-sheet');
-    await page.setViewportSize(SIZES.desk);
+    await sized(page, SIZES.desk);
 
     // An event with the devices in it.
     await page.locator('[data-section="happened"] button').first().click();
@@ -231,18 +238,18 @@ for (const theme of ['dark', 'light'] as const) {
     const [saved] = (await rpc<{ handovers: { id: string }[] }>('handover.list', { limit: 1 })).handovers;
     const id = saved?.id ?? '';
     for (const [size, viewport] of Object.entries(SIZES)) {
-      await page.setViewportSize(viewport);
+      await sized(page, viewport);
       await shoot(page, theme, `read-${size}`);
     }
 
-    await page.setViewportSize(SIZES.desk);
+    await sized(page, SIZES.desk);
     await goTo(page, '/');
     await expect(page.getByText(/^Handover from Sara/).first()).toBeVisible({ timeout: 60_000 });
     for (const [size, viewport] of Object.entries(SIZES)) {
-      await page.setViewportSize(viewport);
+      await sized(page, viewport);
       await shoot(page, theme, `overview-${size}`);
     }
-    await page.setViewportSize(SIZES.desk);
+    await sized(page, SIZES.desk);
 
     // Two people change it at once.
     await goTo(page, `/ops/handover?saved=${id}&change=1`);
@@ -257,10 +264,10 @@ for (const theme of ['dark', 'light'] as const) {
     await page.getByRole('button', { name: 'Save the change' }).click();
     await expect(page.getByTestId('handover-conflict')).toBeVisible({ timeout: 60_000 });
     for (const [size, viewport] of Object.entries(SIZES)) {
-      await page.setViewportSize(viewport);
+      await sized(page, viewport);
       await shoot(page, theme, `conflict-${size}`);
     }
-    await page.setViewportSize(SIZES.desk);
+    await sized(page, SIZES.desk);
     await page.getByRole('button', { name: 'Leave it as it was' }).click();
 
     // Taken over, and the paper of it.
@@ -282,11 +289,12 @@ for (const theme of ['dark', 'light'] as const) {
     await page.keyboard.press('ControlOrMeta+Shift+H');
     await expect(page.getByRole('dialog', { name: 'Note for the shift' })).toBeVisible({ timeout: 60_000 });
     for (const [size, viewport] of Object.entries(SIZES)) {
+      // Behind the dialog the navigation cannot be folded.
       await page.setViewportSize(viewport);
       await shoot(page, theme, `note-for-the-shift-${size}`);
     }
     await page.keyboard.press('Escape');
-    await page.setViewportSize(SIZES.desk);
+    await sized(page, SIZES.desk);
 
     // An older one, which nobody has signed for, and an address that is gone.
     await goTo(page, `/ops/handover?saved=${hasan.id}`);
