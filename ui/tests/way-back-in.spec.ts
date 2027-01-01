@@ -254,6 +254,12 @@ test('a changed key is refused until it is trusted by name', async ({ page, cont
   await goTo(page, '/settings/security');
   const row = page.getByLabel('Refused SSH host keys').getByRole('row').filter({ hasText: 'EDGE-1' });
   await expect(row).toContainText('Another key');
+  // In the smallest window of the desktop application too, the way to the
+  // question is not the part of the row that is cut off.
+  await page.setViewportSize({ width: 1100, height: 700 });
+  const cutOff = () =>
+    page.getByLabel('Refused SSH host keys').evaluate((table) => table.scrollWidth - (table.parentElement?.clientWidth ?? 0));
+  await expect.poll(cutOff).toBeLessThanOrEqual(0);
   await expect(question).toBeHidden();
   await row.getByRole('button', { name: 'Look at it…' }).click();
   const trust = question.getByRole('button', { name: 'Trust the new key' });

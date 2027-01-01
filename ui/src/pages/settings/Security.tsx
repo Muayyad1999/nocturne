@@ -100,6 +100,8 @@ const COLUMNS: TableColumn<KnownHost>[] = [
   },
 ];
 
+// Together they fit the card in the smallest window of the desktop application
+// (1100 wide): what leads to the question must not be the part that is cut off.
 const REFUSED_COLUMNS: TableColumn<RefusedHostKey>[] = [
   {
     id: 'device',
@@ -116,7 +118,7 @@ const REFUSED_COLUMNS: TableColumn<RefusedHostKey>[] = [
   {
     id: 'why',
     header: 'Shows',
-    width: 170,
+    width: 160,
     sortValue: (key) => (key.known ? 0 : 1),
     cell: (key) =>
       key.known ? (
@@ -128,7 +130,7 @@ const REFUSED_COLUMNS: TableColumn<RefusedHostKey>[] = [
   {
     id: 'since',
     header: 'Since',
-    width: 110,
+    width: 96,
     align: 'right',
     sortValue: (key) => key.since,
     cell: (key) => <TimeAgo at={key.since} />,
@@ -136,6 +138,7 @@ const REFUSED_COLUMNS: TableColumn<RefusedHostKey>[] = [
   {
     id: 'at',
     header: 'Last tried',
+    defaultHidden: true,
     width: 110,
     align: 'right',
     sortValue: (key) => key.at,
@@ -144,7 +147,7 @@ const REFUSED_COLUMNS: TableColumn<RefusedHostKey>[] = [
   {
     id: 'judge',
     header: 'Decide',
-    width: 124,
+    width: 110,
     align: 'right',
     required: true,
     cell: (key) => (
