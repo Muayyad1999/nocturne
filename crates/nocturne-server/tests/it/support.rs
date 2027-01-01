@@ -100,7 +100,20 @@ impl TestServer {
         configure: impl FnOnce(&mut ServerOptions),
         timing: Timing,
     ) -> TestServer {
-        let app = test_app();
+        TestServer::serve(test_app(), configure, timing).await
+    }
+
+    /// A server over the core alone, in which no feature does anything of its own.
+    pub async fn start_core(timing: Timing) -> TestServer {
+        let builder = AppBuilder::new(AppConfig::in_memory()).unwrap();
+        TestServer::serve(builder.build(), |_| {}, timing).await
+    }
+
+    async fn serve(
+        app: App,
+        configure: impl FnOnce(&mut ServerOptions),
+        timing: Timing,
+    ) -> TestServer {
         let mut options = ServerOptions {
             bind: "127.0.0.1:0".parse().unwrap(),
             ..ServerOptions::default()

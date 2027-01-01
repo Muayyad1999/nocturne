@@ -86,7 +86,10 @@ whole server (an empty query behind the lock every feature goes through), not
 once per stream. If the store does not answer for 30 s the heartbeats stop, the
 log says so, and new streams are refused with `503 unavailable`: a page then
 says that the engine is offline, and goes on saying it until the engine
-answers, instead of connecting again to something that will tell it nothing.
+answers, instead of connecting again to something that will tell it nothing. (A
+feature that waits for a stuck store keeps its thread, and then the whole
+runtime may stand still before the 30 s are over. Nothing is sent then either,
+so the page comes to the same conclusion.)
 
 **What it does not prove.** That any one feature does its work. A monitor whose
 own task has died, or a rule that never fires, looks the same as a quiet

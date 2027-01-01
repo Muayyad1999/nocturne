@@ -524,9 +524,12 @@ async fn a_script_that_did_not_ask_reads_events_and_nothing_else() {
     server.shutdown().await;
 }
 
+// The core alone: a feature that wants the store while it is held keeps the
+// thread it runs on, and with it whatever else the runtime had to do there.
+// That is silence, too, but not the silence this is about.
 #[tokio::test]
 async fn an_engine_whose_store_is_stuck_does_not_look_alive() {
-    let server = TestServer::start_with(|_| {}, fast_heartbeat()).await;
+    let server = TestServer::start_core(fast_heartbeat()).await;
     let mut socket = server.events("topics=nothing&heartbeat=1").await;
     assert_eq!(next_event(&mut socket).await["topic"], "events.heartbeat");
 
