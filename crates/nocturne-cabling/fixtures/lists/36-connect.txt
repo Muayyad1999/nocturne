@@ -1,0 +1,2 @@
+SW-B2 1-4 to PP-A 1-4 blue 1m
+SW-CORE Gi1/0/5 -> UM-NEW 1

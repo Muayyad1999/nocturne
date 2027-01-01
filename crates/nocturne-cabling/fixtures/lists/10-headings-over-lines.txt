@@ -1,0 +1,11 @@
+Building A:
+- SW-A1
+- UM-11
+- UM-12
+
+Building B:
+- SW-B2
+- UM-21
+
+Library
+- UM-31

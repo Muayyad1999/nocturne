@@ -100,12 +100,13 @@ output and the simulator. Nobody has pointed this at a production switch yet.
 | `nocturne-ipam` | **done** | 48 | A plan and a network kept in different tables that never merge: records written only by a person, observations only by a sync, and `reconcile` reporting what it refuses to decide. |
 | `nocturne-toolbox` | **done** | 78 | 52 methods: offline calculators, probes from this machine and from a device, a TFTP server, a syslog staging window, and a history. `reversible` and `decodable` are answered separately, because Cisco type 6 is the first and not the second. |
 | `nocturne-radio`, `nocturne-rf` | **partly** | 330 | Point-to-point radio links (`docs/dev/spec-radio.md`). In the program: links found in what the radios of two devices say of each other, or paired by hand; the list and a page per link under Monitoring → Radio links; a reading when somebody asks for one; every channel a link has been on. **No device type that ships reads a radio yet**, so the page says so until a person writes one that does (`docs/profiles.md`), and nothing reads radios by itself: a pair takes three readings, each asked for or started by a schedule that collects from the devices. What is not there: a recommendation, a survey, a change of channel, alerts, charts. Built and called by nothing yet: the arithmetic of levels, channels and timers and the score of a channel (`nocturne-rf`); a lab radio bridge whose links form and follow, which no device type can read either; and a class of commands that take a radio off the air, which the terminal asks about in its own words and which the runner, playbooks, command templates, the configuration backup and the assistant refuse with the reason (no device type that ships lists such a command yet). Run as a whole: closed and killed in the middle of a reading, on the data of a version without the feature, with the vault locked, with a lab deleted while its link was open, and with 300 devices that have no radio (the list answers in under 10 ms, the start takes no longer). Nothing has met a real radio. |
-| `nocturne-places`, `nocturne-cabling` | **planned** | — | Buildings, racks, ports and cables (`docs/dev/spec-physical.md`). Nothing of it is in the program yet. |
+| `nocturne-places`, `nocturne-cabling` | **partly** | 184 + 154 | Buildings, closets, racks, the things in them, ports and cables (`docs/dev/features/places.md`). In the program: the record with one door for every write (looked at first, done once, taken back), names in any spelling, door codes in the vault, forgetting a name for good, and pasted lists in five languages that become rows, questions and one step. No screen for it yet, and the assistant reaches none of it. Nothing here sends anything to a device. |
 | `nocturne-cameras` | **planned** | — | IP cameras of any make (`docs/dev/spec-cameras.md`, `docs/dev/spec-identify.md`). In the program so far: signing in by digest (`nocturne-transport`), and the engines of the open standard (`nocturne-onvif`, above), of telling what a device is (`nocturne-identify`, above) and of video (`nocturne-video`, above), and what Dahua, Uniview, Hikvision, the open standard and plain RTSP streams are asked, as eleven device types written from the makers' documents (`nocturne-drivers`, `web`). Nothing uses them yet. Nothing has met a real camera. |
 | `nocturne-app`, `access/` | **planned** | — | People, rights and visits of limited time, kept in the core so that every call passes one door (`docs/dev/spec-people.md`). |
 
-`nocturne-suite` assembles the core and all sixteen features: **451 RPC
-methods across 51 namespaces, with no duplicate name**, and its tests assert
+`nocturne-suite` assembles the core and all seventeen features: **469 RPC
+methods across 52 namespaces, with no duplicate name** (counted on the built
+program on 1 January 2027), and its tests assert
 every feature's methods are registered. One of them joins the two halves
 nothing else can: a prompt reaches the real assistant, which calls the real
 change engine, which configures a simulated switch — and the switch is read
@@ -120,7 +121,7 @@ is a distribution decision rather than a licence check in the code.
 
 | Crate | Status | Tests | How it was checked |
 |---|---|---|---|
-| `nocturne-isp` | **done** | 58 | Subscribers, tariffs, subscriptions, invoices, payments, credit notes, arrears ageing, revenue, usage against what was sold, oversubscription and margin per megabit. 38 of the tests go through `App::rpc`. |
+| `nocturne-isp` | **done** | 208 | Subscribers, tariffs, subscriptions, invoices, payments, credit notes, arrears ageing, revenue, usage against what was sold, oversubscription and margin per megabit. Plans are counted in whole days of the business's calendar; no day is on two bills; a run names everybody it leaves out; bills can be rounded per currency. Held against a separate reckoning over 10,000 random histories in the past and 10,000 around today, and against books of the version before. |
 
 What has been checked about it, specifically:
 
@@ -154,9 +155,9 @@ What has been checked about it, specifically:
   late suspension. Usage is read through two method names, both reads.
 
 The edition line itself is checked from both sides: the free build registers
-**451** methods and none beginning `isp.` and declares no `isp` settings
-section; the same source with `--features isp` registers **489** — the same
-451 plus exactly 38. Reading the two binaries agrees: the free one contains
+**469** methods and none beginning `isp.` and declares no `isp` settings
+section; the same source with `--features isp` registers 38 more, all of
+them `isp.` (counted on two built programs on 1 January 2027). Reading the two binaries agrees: the free one contains
 no `isp.` method string and no currency table. A tag builds both and the
 release refuses an artefact that is not the edition it is named for.
 
