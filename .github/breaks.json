@@ -1,0 +1,163 @@
+[
+ {
+  "name": "a comma between brackets parts the list",
+  "file": "crates/nocturne-cabling/src/range/text.rs",
+  "old": "!inside && matches!(ch, ',' | ';')",
+  "new": "matches!(ch, ',' | ';')",
+  "test": "cargo test -p nocturne-cabling --lib"
+ },
+ {
+  "name": "a list of ports with brackets is a range of things",
+  "file": "crates/nocturne-cabling/src/ident/resolve.rs",
+  "old": "if thing.contains('[') && !thing.ends_with([',', ';']) =>",
+  "new": "if thing.contains('[') =>",
+  "test": "cargo test -p nocturne-cabling --lib"
+ },
+ {
+  "name": "the shorter name is taken out first",
+  "file": "crates/nocturne-places/src/door/forget.rs",
+  "old": "stood.sort_by_key(|one| Reverse(one.len()));",
+  "new": "stood.sort_by_key(|one| Reverse(Reverse(one.len())));",
+  "test": "cargo test -p nocturne-places --test places forget"
+ },
+ {
+  "name": "a loose end keeps the forgotten name in the record",
+  "file": "crates/nocturne-places/src/door/forget.rs",
+  "old": "(erase.at_loose_ends(&mut body) || has_it).then(",
+  "new": "(has_it).then(",
+  "test": "cargo test -p nocturne-places --test places forget"
+ },
+ {
+  "name": "a loose end keeps the forgotten name in the history",
+  "file": "crates/nocturne-places/src/door/forget.rs",
+  "old": "                self.loose_ends_in(body);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-places --test places forget"
+ },
+ {
+  "name": "a lab younger than the list is taken for gone",
+  "file": "crates/nocturne-places/src/door/follow.rs",
+  "old": ".is_some_and(|lab| labs_gone.contains(lab.as_str()))",
+  "new": ".is_some_and(|lab| !there.contains(lab.as_str()))",
+  "test": "cargo test -p nocturne-places --test places labs"
+ },
+ {
+  "name": "a device that could not be read is forgotten",
+  "file": "crates/nocturne-places/src/picture/listen.rs",
+  "old": "readings.again(app, heard.inventory.iter().map(String::as_str))?;",
+  "new": "let ids = std::mem::take(&mut heard.inventory);\n        readings.again(app, ids.iter().map(String::as_str))?;",
+  "test": "cargo test -p nocturne-places --test places names"
+ },
+ {
+  "name": "a code nobody can read stops the new one",
+  "file": "crates/nocturne-places/src/secret/mod.rs",
+  "old": "if app.vault().state() != VaultState::Locked\n                        && app.vault().exists(&text.key)? =>",
+  "new": "if app.vault().state() == VaultState::Locked =>",
+  "test": "cargo test -p nocturne-places --test places secret"
+ },
+ {
+  "name": "a list of ranges has no limit",
+  "file": "crates/nocturne-places/src/ops/port.rs",
+  "old": "if count > range::MOST {",
+  "new": "if count > range::MOST * 1_000 {",
+  "test": "cargo test -p nocturne-places --test places names"
+ },
+ {
+  "name": "the first Site that is refused ends the putting back",
+  "file": "crates/nocturne-places/src/door/sites.rs",
+  "old": "tracing::error!(\"a Site that was written for a step that failed stays: {err}\");",
+  "new": "tracing::error!(\"a Site that was written for a step that failed stays: {err}\");\n            return;",
+  "test": "cargo test -p nocturne-places --test places site"
+ },
+ {
+  "name": "two settings of a code at one time are one",
+  "file": "crates/nocturne-places/src/secret/mod.rs",
+  "old": "secret.changed_at = moment.at.max(secret.changed_at + 1);",
+  "new": "secret.changed_at = moment.at.max(secret.changed_at);",
+  "test": "cargo test -p nocturne-places --test places secret"
+ },
+ {
+  "name": "an old answer still counts as one",
+  "file": "crates/nocturne-places/src/picture/state.rs",
+  "old": "        if old {",
+  "new": "        if old && !reachable {",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "the lab stands in the tray of the campus",
+  "file": "crates/nocturne-places/src/tree/contents.rs",
+  "old": "view.counts(of) && view.inside(of).is_none() && view.lab(of).is_none()",
+  "new": "view.counts(of) && view.inside(of).is_none()",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "a rack in a closet is a tile of its own",
+  "file": "crates/nocturne-places/src/tree/summary.rs",
+  "old": "!above(|kind| matches!(kind, PlaceKind::Closet | PlaceKind::Rack))",
+  "new": "!above(|kind| matches!(kind, PlaceKind::Rack))",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "24 V and 54 V are one family",
+  "file": "crates/nocturne-cabling/src/rules/marks.rs",
+  "old": "0.2 * gives.max(takes)",
+  "new": "0.6 * gives.max(takes)",
+  "test": "cargo test -p nocturne-cabling --lib && cargo test -p nocturne-places --test places door"
+ },
+ {
+  "name": "what was read is kept for ever",
+  "file": "crates/nocturne-places/src/door/shelf.rs",
+  "old": "Some(kept) if kept.until > now_ms() => Ok(kept.sheet.clone()),",
+  "new": "Some(kept) => Ok(kept.sheet.clone()),",
+  "test": "cargo test -p nocturne-places"
+ },
+ {
+  "name": "the history since a day answers with all of it",
+  "file": "crates/nocturne-places/src/door/history.rs",
+  "old": "add(\"stored_at >= ?\", Sql::Integer(since));",
+  "new": "add(\"? > 0\", Sql::Integer(since));",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "a port whose front says another number is meant by its own",
+  "file": "crates/nocturne-cabling/src/ident/port.rs",
+  "old": "port.number == Some(number) && port.printed.is_none()",
+  "new": "port.number == Some(number)",
+  "test": "cargo test -p nocturne-cabling --lib"
+ },
+ {
+  "name": "who put it there is who made the place",
+  "file": "crates/nocturne-places/src/tree/of.rs",
+  "old": "basis: basis_of(view, &said_by),",
+  "new": "basis: basis_of(view, view.inside(&said_by).as_ref().unwrap_or(&said_by)),",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "not now lasts for ever",
+  "file": "crates/nocturne-places/src/ops/settle.rs",
+  "old": "(Decide::Ignore, None) => {",
+  "new": "(Decide::Keep, None) if false => {",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "a saved view cannot be taken away",
+  "file": "crates/nocturne-places/src/mine/mod.rs",
+  "old": "        if value.is_null() {",
+  "new": "        if value.is_null() && name.is_empty() {",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "a name on a label is a command of the printer",
+  "file": "crates/nocturne-cabling/src/escape/formats.rs",
+  "old": "!matches!(byte, b'^' | b'~' | b'_' | b'\\\\')",
+  "new": "!matches!(byte, b'~' | b'_' | b'\\\\')",
+  "test": "cargo test -p nocturne-cabling --lib"
+ },
+ {
+  "name": "an error tells what the answer would not",
+  "file": "crates/nocturne-places/src/out/mod.rs",
+  "old": "err.details = build(app, caller, details).ok();",
+  "new": "err.details = Some(details);\n        let _ = (app, caller);",
+  "test": "cargo test -p nocturne-places"
+ }
+]
