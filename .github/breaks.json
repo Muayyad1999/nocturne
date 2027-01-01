@@ -1,0 +1,128 @@
+[
+ {
+  "name": "a page that was written is not read again after an Undo",
+  "file": "ui/src/pages/places/paste/PastePage.tsx",
+  "old": "if (reading?.step === undefined || writing) return;",
+  "new": "if (reading !== undefined) return;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "an unlocked vault is not noticed by the list that waits for it",
+  "file": "ui/src/pages/places/paste/PastePage.tsx",
+  "old": "if (reading && (reading.vault_locked ||",
+  "new": "if (reading && (false ||",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "a list let go for a forgotten name counts as an error and stays",
+  "file": "ui/src/pages/places/paste/useReading.ts",
+  "old": "(failed.code === 'not_found' || failed.code === 'conflict')",
+  "new": "(failed.code === 'not_found')",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "a list that became a long one shows all its rows under Waiting",
+  "file": "ui/src/pages/places/paste/useReading.ts",
+  "old": "const got = latest.current.isWhole || view === null ?",
+  "new": "const got = view === null ?",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "a question leads nowhere when its row is in an earlier part",
+  "file": "ui/src/pages/places/paste/Preview.tsx",
+  "old": "if (isEarlier) {",
+  "new": "if (isEarlier && n < 0) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "the page says written although rows are to write again",
+  "file": "ui/src/pages/places/paste/Preview.tsx",
+  "old": "{reading.step !== undefined && write === 0 && (",
+  "new": "{reading.step !== undefined && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "the sum of a group changes only its first place",
+  "file": "ui/src/pages/places/paste/Makes.tsx",
+  "old": "Object.fromEntries(places.map((place) => [place.key, kind]))",
+  "new": "Object.fromEntries(places.slice(0, 1).map((place) => [place.key, kind]))",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "a place called something else leaves its line",
+  "file": "ui/src/pages/places/paste/words.ts",
+  "old": "(first.get(place.key) ?? place.kind) === kind",
+  "new": "place.kind === kind",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "the import says nothing of a simulated device",
+  "file": "ui/src/pages/places/at/useImportPlaces.tsx",
+  "old": "simulated > 0\n",
+  "new": "simulated < 0\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "places are made for devices that are not written",
+  "file": "ui/src/pages/places/at/useImportPlaces.tsx",
+  "old": "(row.status === 'update' && updates)",
+  "new": "row.status === 'update'",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "no place needed cannot be taken back",
+  "file": "ui/src/pages/places/at/usePlaceField.tsx",
+  "old": "{ nowhere: null }",
+  "new": "{ place: null }",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "a renamed switch keeps its old name in Hangs on",
+  "file": "ui/src/pages/places/at/useWhere.ts",
+  "old": "useEvent('devices.changed', readAgain);",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "the list of the phone marks what nobody knows",
+  "file": "ui/src/go/find/Find.tsx",
+  "old": "(placed.row.worst === 'bad' || placed.row.worst === 'warn')",
+  "new": "placed.row.worst !== undefined",
+  "test": "pnpm --dir ui exec vitest run src/go"
+ },
+ {
+  "name": "the page of a place hides what is not known",
+  "file": "ui/src/go/place/GoPlace.tsx",
+  "old": "<NotKnown rows={all} />",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/go"
+ },
+ {
+  "name": "forgetting says nothing of the lists that are gone",
+  "file": "ui/src/pages/places/about/About.tsx",
+  "old": "...goneFrom(done),",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/about"
+ },
+ {
+  "name": "a locked vault is only a message",
+  "file": "ui/src/pages/places/secrets/SecretsCard.tsx",
+  "old": "sayNotConnected(`${one.name} is not shown`, error as RpcError)",
+  "new": "toast.error(`${one.name} is not shown`, { description: (error as RpcError).message })",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/secrets"
+ },
+ {
+  "name": "the preview calls no device simulated",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "there.is_some_and(|device| device.lab.is_some())",
+  "new": "there.is_some_and(|device| device.lab.is_none() && device.lab.is_some())",
+  "test": "cargo test -p nocturne-app --lib a_place_in_the_list"
+ },
+ {
+  "name": "a list another window wrote is offered again and again",
+  "file": "ui/src/pages/places/paste/PastePage.tsx",
+  "old": "['conflict', 'invalid', 'not_found']",
+  "new": "['conflict', 'not_found']",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ }
+]
