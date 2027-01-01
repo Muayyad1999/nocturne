@@ -1,0 +1,205 @@
+[
+ {
+  "name": "an overtaken list is written without a second look",
+  "file": "ui/src/pages/places/paste/PastePage.tsx",
+  "old": "    const isStale = code === 'conflict';",
+  "new": "    const isStale = false;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "the list is not read again after a conflict",
+  "file": "ui/src/pages/places/paste/PastePage.tsx",
+  "old": "if (code === null || isStale || code === 'not_found') await list.again();",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "the hash of what was looked at is not sent along",
+  "file": "ui/src/pages/places/paste/PastePage.tsx",
+  "old": "hash: reading.hash },",
+  "new": "},",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "Write is offered while the vault is locked",
+  "file": "ui/src/pages/places/paste/Preview.tsx",
+  "old": " && reading.vault_locked !== true",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "the keys write from behind a dialog",
+  "file": "ui/src/pages/places/keys/useKeyOnPage.ts",
+  "old": "    if (document.querySelector('[aria-modal=\"true\"]')) return;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "a question with an answer is still counted",
+  "file": "ui/src/pages/places/paste/words.ts",
+  "old": "question.answer === undefined && question.taken === undefined",
+  "new": "true",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "what is left out is not said on the button",
+  "file": "ui/src/pages/places/paste/words.ts",
+  "old": "leave: ask + stopped + left",
+  "new": "leave: stopped",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "a list that waits is opened in the address only",
+  "file": "ui/src/pages/places/paste/PastePage.tsx",
+  "old": "    shown.current = id;\n    address(id);",
+  "new": "    address(id);\n    shown.current = id ?? shown.current;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ },
+ {
+  "name": "Place\u2026 takes simulated devices along",
+  "file": "ui/src/pages/places/at/PlaceMany.tsx",
+  "old": "devices.filter((device) => !device.lab)",
+  "new": "[...devices]",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "the field Place is offered for a simulated device",
+  "file": "ui/src/pages/places/at/usePlaceField.tsx",
+  "old": " && !device?.lab",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "a place nobody touched is written",
+  "file": "ui/src/pages/places/at/usePlaceField.tsx",
+  "old": "if (chosen === undefined || devices.length === 0 || (device && !isChanged)) return true;",
+  "new": "if (devices.length === 0) return true;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "a place that was not written closes the form",
+  "file": "ui/src/pages/places/at/usePlaceField.tsx",
+  "old": "if (outcome.is !== 'done') return false;\n      } else",
+  "new": "} else",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "Save and test connection forgets the place",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "(place.isChanged && !(await place.put([subject])))",
+  "new": "false",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "not read is shown as not written",
+  "file": "ui/src/pages/places/at/columns.tsx",
+  "old": "if (!row) return unread;\n          if (row.nowhere)",
+  "new": "if (!row) return EMPTY;\n          if (row.nowhere)",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "one new building is made for every row",
+  "file": "ui/src/pages/places/at/useImportPlaces.tsx",
+  "old": "    else puts.push({ op: 'gear.put', ref: refOfDevice(row.device_id), place: made.said(choice) });",
+  "new": "    else {\n      const own = new NewPlaces();\n      puts.push(...own.ops, { op: 'gear.put', ref: refOfDevice(row.device_id), place: own.said(choice) });\n      made.ops.push(...own.ops);\n    }",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "an import loses its places without a word",
+  "file": "ui/src/pages/places/at/useImportPlaces.tsx",
+  "old": "      if (!choices) {",
+  "new": "      if (!choices) return;\n      if (!choices) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "the found card says nothing of the others on the port",
+  "file": "ui/src/pages/places/at/FoundPlace.tsx",
+  "old": "port.macs_on_port > 1",
+  "new": "port.macs_on_port > 99",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "the found card speaks of a building for a lab",
+  "file": "ui/src/pages/places/at/FoundPlace.tsx",
+  "old": "if (isLab || !of.offered) return null;",
+  "new": "if (!of.offered) return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "a cable without a direction is told as hanging on",
+  "file": "ui/src/pages/places/at/words.ts",
+  "old": "on.way === 'up'",
+  "new": "on.way !== undefined",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "the phone finds simulated things",
+  "file": "ui/src/go/find/find.ts",
+  "old": "if (device) return Boolean(device.lab);",
+  "new": "if (device) return false;",
+  "test": "pnpm --dir ui exec vitest run src/go"
+ },
+ {
+  "name": "without a connection nothing is said on the phone",
+  "file": "ui/src/go/frame/GoFrame.tsx",
+  "old": "connection.state) === 'offline'",
+  "new": "connection.state) === undefined",
+  "test": "pnpm --dir ui exec vitest run src/go"
+ },
+ {
+  "name": "an import hands back the place of a simulated device",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "                    && device.lab.is_none()\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- a_place_in_the_list"
+ },
+ {
+  "name": "an import forgets the places",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "                    result.places.push(ImportedPlace {",
+  "new": "                    let _ = (ImportedPlace {",
+  "test": "cargo test -p nocturne-app --lib -- a_place_in_the_list"
+ },
+ {
+  "name": "what nothing says the direction of is told as up",
+  "file": "crates/nocturne-places/src/tree/hangs.rs",
+  "old": "            _ => Some(Way::Either),",
+  "new": "            _ => Some(Way::Up),",
+  "test": "cargo test -p nocturne-places --test places -- what_a_thing_hangs_on"
+ },
+ {
+  "name": "a switch hangs on its console server",
+  "file": "crates/nocturne-places/src/tree/hangs.rs",
+  "old": "        CableKind::Power | CableKind::Console | CableKind::Stack",
+  "new": "        CableKind::Power | CableKind::Stack",
+  "test": "cargo test -p nocturne-places --test places -- what_a_thing_hangs_on"
+ },
+ {
+  "name": "an address does not say whose it is",
+  "file": "crates/nocturne-places/src/tree/of.rs",
+  "old": "                of: found.as_ref().map(|found| found.of.clone()),\n",
+  "new": "",
+  "test": "cargo test -p nocturne-places --test places -- a_column_of_another_list"
+ },
+ {
+  "name": "Find does not ask whose an address is",
+  "file": "ui/src/go/find/Find.tsx",
+  "old": "return its ? [its,",
+  "new": "return its && !its ? [its,",
+  "test": "pnpm --dir ui exec vitest run src/go"
+ },
+ {
+  "name": "an address no switch knows is told as seen",
+  "file": "ui/src/go/find/Find.tsx",
+  "old": "No switch that Nocturne reads has it in its table now.",
+  "new": "It was seen.",
+  "test": "pnpm --dir ui exec vitest run src/go"
+ },
+ {
+  "name": "a long way loses its closet in the import",
+  "file": "ui/src/pages/places/at/words.ts",
+  "old": "[first, '\u2026', last]",
+  "new": "[first, '\u2026']",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ }
+]
