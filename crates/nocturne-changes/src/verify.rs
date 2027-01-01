@@ -724,6 +724,21 @@ static PACKET_LOSS: LazyLock<Regex> = LazyLock::new(|| {
 static ROUTEROS_LOSS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"packet-loss=(\d+)%").expect("RouterOS packet loss pattern"));
 
+/// Whether anything came back, in the words of the platforms that say it.
+fn came_back(text: &str) -> Option<(bool, String)> {
+    SUCCESS_RATE
+        .captures(text)
+        .and_then(|caps| caps[1].parse::<u32>().ok())
+        .map(|percent| (percent > 0, format!("{percent}% of the packets came back")))
+        .or_else(|| {
+            PACKET_LOSS
+                .captures(text)
+                .or_else(|| ROUTEROS_LOSS.captures(text))
+                .and_then(|caps| caps[1].parse::<u32>().ok())
+                .map(|loss| (loss < 100, format!("{loss}% packet loss")))
+        })
+}
+
 /// Ask the device itself to ping something it must still be able to reach.
 async fn ping_check(cli: &mut Cli, address: &str) -> Check {
     let name = format!("ping {address}");
@@ -752,18 +767,7 @@ async fn ping_check(cli: &mut Cli, address: &str) -> Check {
         };
     }
     let text = output.output;
-    let verdict = SUCCESS_RATE
-        .captures(&text)
-        .and_then(|caps| caps[1].parse::<u32>().ok())
-        .map(|percent| (percent > 0, format!("{percent}% of the packets came back")))
-        .or_else(|| {
-            PACKET_LOSS
-                .captures(&text)
-                .or_else(|| ROUTEROS_LOSS.captures(&text))
-                .and_then(|caps| caps[1].parse::<u32>().ok())
-                .map(|loss| (loss < 100, format!("{loss}% packet loss")))
-        });
-    match verdict {
+    match came_back(&text) {
         Some((ok, detail)) => Check {
             name,
             ok,
@@ -797,6 +801,32 @@ mod tests {
             commands: vec!["/ip dns static add name=printer.lab address=10.0.0.40".into()],
             predicted_sha256: String::new(),
             ..Plan::default()
+        }
+    }
+
+    /// The RouterOS lines are from MikroTik's own page on Ping.
+    #[test]
+    fn a_ping_says_in_the_words_of_every_platform_whether_anything_came_back() {
+        let ok = |text| came_back(text).map(|(ok, _)| ok);
+        for (answer, came) in [
+            (
+                " sent=3 received=3 packet-loss=0% min-rtt=1ms45us avg-rtt=1ms99us max-rtt=1ms163us",
+                Some(true),
+            ),
+            (" sent=2 received=0 packet-loss=100%", Some(false)),
+            (
+                "5 packets transmitted, 4 received, 20% packet loss, time 4005ms",
+                Some(true),
+            ),
+            (
+                "5 packets transmitted, 0 received, 100% packet loss, time 4005ms",
+                Some(false),
+            ),
+            ("Success rate is 80 percent (4/5)", Some(true)),
+            ("Success rate is 0 percent (0/5)", Some(false)),
+            ("PING 10.0.0.1 (10.0.0.1)", None),
+        ] {
+            assert_eq!(ok(answer), came, "{answer}");
         }
     }
 
