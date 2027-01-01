@@ -8,7 +8,6 @@
  */
 
 import {
-  keepPreviousData,
   queryOptions,
   useInfiniteQuery,
   useQuery,
@@ -238,9 +237,23 @@ export function useUnsavedLines(deviceId: string, redact: boolean) {
 }
 
 /**
+ * Whether the last answer may stand in for the next one: it is about the same
+ * two texts, and does not show secrets that were to be hidden just now.
+ */
+function standsIn(last: QueryKey | undefined, next: QueryKey): boolean {
+  if (last === undefined || (revealed(last) && !revealed(next))) return false;
+  const sides = ([, params]: QueryKey) => {
+    const { a, b, kind } = params as Partial<ConfigCompareParams>;
+    return JSON.stringify([a, b, kind]);
+  };
+  return sides(last) === sides(next);
+}
+
+/**
  * Two devices, compared; `devices` are the two. The last answer stays on
  * screen while the next one is on its way: switching off the devices' own
- * names must not blank the page.
+ * names must not blank the page. Of another device it does not: its lines
+ * would stand under the name of the one that has just been chosen.
  */
 export function useCompare(
   params: Pick<ConfigCompareParams, 'a' | 'b' | 'kind' | 'hide_own' | 'redact'> | null,
@@ -251,7 +264,7 @@ export function useCompare(
   return useQuery({
     ...query,
     enabled: params !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: (last, asked) => (standsIn(asked?.queryKey, query.queryKey) ? last : undefined),
   });
 }
 

@@ -874,8 +874,9 @@ export interface ConfigChangedEvent {
   kind: ConfigKind;
   version_id: number;
   previous_id: number;
-  added: number;
-  removed: number;
+  /** Null when the version before it cannot be read any more: by how much it changed is not known. */
+  added: number | null;
+  removed: number | null;
 }
 
 /**

@@ -632,7 +632,15 @@ fn saved_from(
         let Some(change_id) = row.note.strip_prefix(AFTER_CHANGE) else {
             continue;
         };
-        let (_, left) = app.store().config_get(row.id)?;
+        // One that cannot be read proves nothing. The startup configuration is
+        // stored by now, and is announced as news rather than lost with an error.
+        let left = match app.store().config_get(row.id) {
+            Ok((_, left)) => left,
+            Err(err) => {
+                tracing::warn!(%err, version = row.id, "what a change left cannot be compared with what was saved");
+                continue;
+            }
+        };
         if target.comparable(app, &left) == saved {
             return Ok(Some(change_id.to_string()));
         }
@@ -706,6 +714,16 @@ fn store_once(
 ) -> AppResult<Stored> {
     let previous = latest(app, device_id, kind)?;
     let (id, new) = put(app, device_id, kind, text, origin, previous.as_ref())?;
+    // The store knows the same configuration by its checksum. Whether its own
+    // copy can still be read has to be asked: "unchanged" would otherwise be
+    // said of a backup nobody can restore from, every night anew.
+    if !new
+        && let Err(err) = app.store().config_get(id)
+        && err.code != "not_found"
+    {
+        tracing::warn!(%err, version = id, "a stored configuration was damaged and is written anew from what the device has");
+        db::rewrite(app.store(), id, text)?;
+    }
     db::seen(app.store(), id, now_ms(), text.len() as u64)?;
     // Whatever was deleted after it: this is what the device has now.
     db::current(app.store(), id)?;

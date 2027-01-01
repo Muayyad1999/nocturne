@@ -17,6 +17,10 @@
 //! store does not offer: paging, the previous version, and removing single
 //! versions (retention, `config.delete`).
 
+use std::io::Write;
+
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
 use nocturne_app::AppResult;
 use nocturne_app::model::collections;
 use nocturne_app::store::Store;
@@ -409,6 +413,21 @@ pub(crate) fn again(
         )?;
         Ok((stored > 0).then(|| conn.last_insert_rowid()))
     })
+}
+
+/// Write the text of a version anew, packed the way the store packs it: what
+/// was stored can no longer be read, and the same text has just been fetched.
+pub(crate) fn rewrite(store: &Store, version_id: i64, text: &str) -> AppResult<()> {
+    let mut packed = ZlibEncoder::new(Vec::new(), Compression::default());
+    packed.write_all(text.as_bytes())?;
+    let packed = packed.finish()?;
+    store.with(|conn| {
+        conn.execute(
+            "UPDATE configs SET content = ?2 WHERE id = ?1",
+            params![version_id, packed],
+        )
+    })?;
+    Ok(())
 }
 
 /// Pin a version, and say whether it is there to be pinned: a deletion may have

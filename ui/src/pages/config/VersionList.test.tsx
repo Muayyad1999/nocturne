@@ -116,6 +116,12 @@ describe('the list of versions', () => {
     expect(row(0)).not.toContain('115 lines');
   });
 
+  it('does not promise a count for a version whose text cannot be read', () => {
+    show([version(2, { previous_id: 100, bytes: undefined }), version(1)]);
+    expect(row(0)).toContain('cannot be read any more');
+    expect(row(0)).not.toContain('not counted yet');
+  });
+
   it('calls a version by its number on this device', () => {
     show([version(3), version(2)]);
     expect(row(0)).toContain('Version 3');

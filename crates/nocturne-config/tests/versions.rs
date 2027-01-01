@@ -1511,6 +1511,66 @@ async fn a_change_against_a_damaged_version_is_announced_without_a_count() {
     assert_eq!(history(&lab.app, &device, "running").await.len(), 2);
 }
 
+/// The device still has what was stored, so the stored copy can be made good.
+/// "Unchanged" of a backup nobody can read would be said every night anew.
+#[tokio::test]
+async fn a_backup_makes_a_damaged_copy_of_the_same_configuration_good() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    backup_device(&lab, "SW1").await;
+    let latest = json!({"device_id": device, "redact": false});
+    let stored = rpc(&lab.app, "config.latest", latest.clone()).await;
+    lab.app
+        .store()
+        .with(|conn| conn.execute("UPDATE configs SET content = x'00'", []))
+        .expect("the texts are damaged");
+    lab.app
+        .rpc("config.latest", latest.clone())
+        .await
+        .expect_err("there is no text to show");
+
+    let mut events = Events::new(&lab.app);
+    backup_device(&lab, "SW1").await;
+    assert_eq!(events.of("config.changed"), Vec::<Value>::new());
+    let now = rpc(&lab.app, "config.latest", latest).await;
+    assert_eq!(now["text"], stored["text"]);
+    assert_eq!(now["version"]["id"], stored["version"]["id"]);
+    assert_eq!(history(&lab.app, &device, "running").await.len(), 1);
+}
+
+/// Whether the startup configuration is what a change saved cannot be told:
+/// then it is news, and the backup that read it is a good one.
+#[tokio::test]
+async fn a_saved_copy_whose_change_left_a_damaged_text_is_announced() {
+    let (lab, changes) = lab_with_changes(&["SW1"]).await;
+    let device = lab.id("SW1");
+    backup_device(&lab, "SW1").await;
+    let left = apply_change(&lab, "SW1", "c1", &["ntp server 192.0.2.1"], true).await;
+    changes.record("c1", "Time server", &device, &[("save", true)]);
+    // Somebody's own line came after it, so the next backup does not read that text anew.
+    configure(&lab, "SW1", &["ntp server 192.0.2.66"], false).await;
+    lab.app
+        .store()
+        .with(|conn| {
+            conn.execute(
+                "UPDATE configs SET content = x'00' WHERE id = ?1",
+                rusqlite::params![left],
+            )
+        })
+        .expect("the text is damaged");
+
+    let mut events = Events::new(&lab.app);
+    backup_device(&lab, "SW1").await;
+    let kinds: Vec<Value> = events
+        .of("config.changed")
+        .iter()
+        .map(|event| event["kind"].clone())
+        .collect();
+    assert_eq!(kinds, [json!("running"), json!("startup")]);
+    assert_eq!(events.of("config.saved"), Vec::<Value>::new());
+    assert_eq!(history(&lab.app, &device, "startup").await.len(), 2);
+}
+
 /// Somebody deletes the whole history in the moment in which a backup writes to it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_backup_during_a_deletion_stores_what_it_read() {

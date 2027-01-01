@@ -23,6 +23,8 @@ rusqlite.workspace = true
 # Remediation lines are templates over the device (`{{ device.name }}`, `{{ section }}`).
 minijinja.workspace = true
 chrono.workspace = true
+# A stored text that has been damaged is written anew, packed as the store packs it.
+flate2.workspace = true
 
 [dev-dependencies]
 nocturne-app = { workspace = true, features = ["testing"] }

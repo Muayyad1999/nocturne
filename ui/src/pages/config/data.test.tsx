@@ -4,7 +4,7 @@
  * the history and the comparison somebody is reading, once per burst.
  */
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -91,6 +91,37 @@ describe('a comparison of two devices', () => {
     happens('config.saved');
     await wait(500);
     expect(engine.calls).toHaveLength(2);
+  });
+
+  it('keeps the last answer on screen only while it is about the same two, and hides what is to be hidden', async () => {
+    engine.answer = (_, params) =>
+      new Promise((resolve) => setTimeout(() => resolve({ of: params }), 1_000)) as unknown;
+    let choose: (next: { other?: string; hide_own?: boolean; redact?: boolean }) => void = () => undefined;
+    let shown: unknown;
+    await show(() => {
+      const [asked, setAsked] = useState({ other: 'd2', hide_own: false, redact: true });
+      choose = (next) => setAsked({ ...asked, ...next });
+      const { other, ...how } = asked;
+      shown = useCompare({ a: { device_id: 'd1' }, b: { device_id: other }, ...how }, ['d1', other]).data;
+    });
+    const answered = () => (shown as { of: object } | undefined)?.of;
+    await wait(1_100);
+    expect(answered()).toMatchObject({ b: { device_id: 'd2' }, hide_own: false });
+
+    act(() => choose({ redact: false, hide_own: true }));
+    expect(answered()).toMatchObject({ redact: true, hide_own: false });
+    await wait(1_100);
+    expect(answered()).toMatchObject({ redact: false });
+    // Nothing is known yet that could stand there without them, and they go at once.
+    act(() => choose({ redact: true }));
+    expect(shown).toBeUndefined();
+    await wait(1_100);
+    expect(answered()).toMatchObject({ redact: true, hide_own: true });
+
+    act(() => choose({ other: 'd3' }));
+    expect(shown).toBeUndefined();
+    await wait(1_100);
+    expect(answered()).toMatchObject({ b: { device_id: 'd3' } });
   });
 
   it('is not asked for before there is another device', async () => {

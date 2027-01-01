@@ -166,9 +166,11 @@ export function VersionList({
 export function LinesChanged({
   version,
 }: {
-  version: Pick<ConfigVersion, 'added' | 'removed' | 'lines' | 'previous_id'>;
+  version: Pick<ConfigVersion, 'added' | 'removed' | 'lines' | 'bytes' | 'previous_id'>;
 }) {
   if (version.added === undefined || version.removed === undefined) {
+    // Damaged: nobody will ever count it.
+    if (version.bytes === undefined) return <span>cannot be read any more</span>;
     // Its size in the place of what it changed would be taken for that.
     if (version.previous_id !== undefined) return <span>not counted yet</span>;
     return <span>{plural(version.lines, 'line')}</span>;

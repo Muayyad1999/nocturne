@@ -33,7 +33,9 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
   publishes `config.first_backup`. `added` and `removed` are `null` when the
   version before it cannot be read any more: that something changed is news all
   the same. A history deleted while a backup writes to it does not fail the
-  backup: what was read is stored anew.
+  backup: what was read is stored anew. Neither does a stored text that has been
+  damaged: when the device still has that very configuration, the damaged copy is
+  written anew, and "unchanged" is only said of a copy that can be read.
 * A change of ours that saves leaves a startup-config which nobody has read
   yet. The next backup stores it, recognises it — it means the same as the
   running-config that change left — and publishes `config.saved {device_id,
