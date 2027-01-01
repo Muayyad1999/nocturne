@@ -173,9 +173,10 @@ fn mgmt_acl(cfg: &mut Cfg, model: &Model) {
     }
 }
 
-/// `vlan` blocks for the VLANs this switch has to know about.
+/// `vlan` blocks for the VLANs this switch has to know about. It has VLAN 1
+/// already, under a name that it refuses to change.
 fn vlan_blocks(cfg: &mut Cfg, vlans: &[(u16, String)]) {
-    for (id, name) in vlans {
+    for (id, name) in vlans.iter().filter(|(id, _)| *id != 1) {
         cfg.line(format!("vlan {id}")).sub(format!("name {name}"));
     }
 }

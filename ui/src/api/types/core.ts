@@ -972,6 +972,28 @@ export interface Guard {
   effect: string;
 }
 
+/** Configuration a device keeps apart from the one it prints: a switch's VLANs. */
+export interface Apart {
+  /** What it is, as it is called in a sentence: `VLANs`. */
+  what: string;
+  /** Patterns for the first line of each of its sections. */
+  lines: string[];
+  /** Patterns for other lines that decide whether the running configuration has it. */
+  moved_by: string[];
+  /** Patterns for the sections every such device has and no configuration of it shows. */
+  fixed: string[];
+  /** The collector that reads it. */
+  collect: Kind | null;
+  /** Expressions, each true for one of the collector's rows at least: else the answer is not the whole list. */
+  always: string[];
+  /** An expression: which of the collector's rows a configuration would speak of. */
+  when: string | null;
+  /** Expressions: the lines it would have for a row. */
+  write: string[];
+  /** Patterns for the lines of a section that the rows say something about. */
+  shows: string[];
+}
+
 /** How configuration is read and written on a platform. */
 export interface ConfigSpec {
   syntax: Syntax;
@@ -984,10 +1006,13 @@ export interface ConfigSpec {
   /** The command that prints the running configuration. */
   running: string;
   startup?: string | null;
+  /** Patterns for what `startup` answers when nothing was ever saved. */
+  no_startup: string[];
   ignore: string[];
   errors: string[];
   answers: { prompt: string; answer: string }[];
   guard?: Guard | null;
+  apart?: Apart | null;
   secrets: string[];
 }
 

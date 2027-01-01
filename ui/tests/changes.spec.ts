@@ -72,6 +72,15 @@ async function startLab(rpc: Rpc, name: string): Promise<string> {
   return `${name}/SW1`;
 }
 
+/**
+ * Saves a configuration on the switch of the running lab, as any switch in
+ * service has. On one that never was, the engine arms no reload timer: the
+ * switch would come back empty.
+ */
+async function saveSwitch(rpc: Rpc): Promise<void> {
+  await rpc('labs.node.config_set', { lab_id: running, node: 'SW1', startup: 'hostname SW1' });
+}
+
 /** Creates a change and waits for the engine to finish planning it. */
 async function planned(
   rpc: Rpc,
@@ -231,6 +240,37 @@ test.describe('a plan', () => {
   });
 });
 
+test.describe('a switch with nothing saved', () => {
+  test('gets no reload timer, is said to have none and why, and gets one once it is saved', async ({
+    page,
+    request,
+  }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    const device = await startLab(rpc, 'Unsaved');
+    const lines = ['line vty 0 4', 'transport input ssh', 'login local', 'exit'];
+
+    // Critical risk, and still no timer: the reload would take away the
+    // switch's whole configuration, not just this change.
+    const first = await planned(rpc, 'Login lines of a new switch', device, lines);
+    await openApp(page, `/changes/${first}`, { backend });
+    const card = cards(page).first();
+    await expect(page.getByText('Critical risk').first()).toBeVisible();
+    await expect(card.getByText('None will be armed for this change')).toBeVisible();
+    await expect(card.getByTestId('plan-warnings')).toContainText(
+      'its reload timer would bring it back empty, so this change arms none',
+    );
+
+    await saveSwitch(rpc);
+    const second = await planned(rpc, 'Login lines of a saved switch', device, lines);
+    await openApp(page, `/changes/${second}`, { backend });
+    await expect(cards(page).first().getByText('reload in 10')).toBeVisible();
+    await expect(cards(page).first().getByText('None will be armed')).toHaveCount(0);
+
+    expect(console.messages).toEqual([]);
+  });
+});
+
 test.describe('protected resources', () => {
   test('are confirmed by typing the device’s name, and by nothing else', async ({
     page,
@@ -239,6 +279,7 @@ test.describe('protected resources', () => {
     const console = watchConsole(page);
     const rpc = rpcFor(request, backend);
     const device = await startLab(rpc, 'Protect');
+    await saveSwitch(rpc);
     const id = await planned(rpc, 'Lock down the login lines', device, [
       'line vty 0 4',
       'transport input ssh',
@@ -441,6 +482,8 @@ test.describe('applying', () => {
       'changed since this was planned',
       { timeout: 120_000 },
     );
+    await expect(page.getByText('None of it was sent to the device.')).toBeVisible();
+    await expect(page.getByText('What was sent', { exact: true })).toHaveCount(0);
     const banner = page.getByRole('region', { name: 'Stale plan' });
     await expect(banner).toContainText('The plan was out of date');
     await expect(banner.getByRole('button', { name: 'Plan again' })).toBeVisible();
