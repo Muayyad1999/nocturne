@@ -82,18 +82,26 @@ impl Method {
 async fn first_open<Asked>(
     ways: impl Iterator<Item = Method>,
     mut ask: impl FnMut(Method) -> Asked,
-) -> Option<Result<PingReply, ProbeError>>
+) -> Option<Result<PingReply, EchoError>>
 where
     Asked: Future<Output = Result<PingReply, EchoError>>,
 {
     for way in ways {
         match ask(way).await {
-            Ok(reply) => return Some(Ok(reply)),
-            Err(EchoError::Probe(error)) => return Some(Err(error)),
             Err(EchoError::Denied) => {}
+            answered => return Some(answered),
         }
     }
     None
+}
+
+/// What one way could only half tell, settled by `program`: its reply shows that there was one.
+/// Anything else it says is no more than is known already.
+async fn settled(
+    unclear: ProbeError,
+    program: impl Future<Output = Result<PingReply, ProbeError>>,
+) -> Result<PingReply, ProbeError> {
+    program.await.map_err(|_| unclear)
 }
 
 /// Options of [`Pinger::echo`].
@@ -177,6 +185,9 @@ fn check_payload(payload: usize) -> Result<(), ProbeError> {
 enum EchoError {
     /// This way is closed to this process; another one may still work.
     Denied,
+    /// The echo was not sent, for this reason; or it was, and a reply came that this way cannot
+    /// take. Windows has one number for both, its `ping` program can tell them apart.
+    Unclear(ProbeError),
     Probe(ProbeError),
 }
 
@@ -280,6 +291,7 @@ impl Pinger {
 
     async fn send(&self, echo: Echo) -> Result<PingReply, ProbeError> {
         echo.check()?;
+        let started = Instant::now();
         let ways = self.inner.method.before_the_program(cfg!(windows));
         let echo = &echo;
         let answered = first_open(ways, |way| async move {
@@ -292,8 +304,17 @@ impl Pinger {
         })
         .await;
         match answered {
-            Some(result) => result,
-            None => self.inner.system.echo(echo).await,
+            Some(Ok(reply)) => Ok(reply),
+            Some(Err(EchoError::Probe(error))) => Err(error),
+            Some(Err(EchoError::Unclear(error))) => {
+                // Known at once as a rule, so this is as good as all of the time.
+                let left = Echo {
+                    timeout: echo.timeout.saturating_sub(started.elapsed()),
+                    ..*echo
+                };
+                settled(error, self.inner.system.echo(&left)).await
+            }
+            Some(Err(EchoError::Denied)) | None => self.inner.system.echo(echo).await,
         }
     }
 
@@ -620,7 +641,7 @@ mod tests {
                 let answer = match &answers[asked.borrow().len() - 1] {
                     Ok(reply) => Ok(reply.clone()),
                     Err(EchoError::Denied) => Err(EchoError::Denied),
-                    Err(EchoError::Probe(_)) => Err(ProbeError::Timeout.into()),
+                    Err(_) => Err(ProbeError::Timeout.into()),
                 };
                 async move { answer }
             })
@@ -634,12 +655,36 @@ mod tests {
 
         // Silence is an answer: asking again another way would double every waiting time.
         let (result, asked) = ask(&[Err(ProbeError::Timeout.into()), Ok(reply)]).await;
-        assert!(matches!(result, Some(Err(ProbeError::Timeout))));
+        assert!(matches!(
+            result,
+            Some(Err(EchoError::Probe(ProbeError::Timeout)))
+        ));
         assert_eq!(asked, [Method::IcmpHelper]);
 
         let (result, asked) = ask(&[Err(EchoError::Denied), Err(EchoError::Denied)]).await;
         assert!(result.is_none(), "{result:?}");
         assert_eq!(asked.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_reply_windows_calls_a_failure_is_still_a_reply() {
+        let refused = || ProbeError::Permission("general failure".into());
+        let reply = PingReply {
+            rtt_ms: 1.0,
+            ttl: Some(61),
+            bytes: 240,
+        };
+        let answered = settled(refused(), async { Ok(reply.clone()) }).await;
+        assert_eq!(answered.unwrap(), reply);
+        // The program knows no more, or is not there to be asked: what is known already stays.
+        for no_help in [ProbeError::Timeout, ProbeError::unsupported("no program")] {
+            let answered = settled(refused(), async { Err(no_help) }).await;
+            assert_eq!(
+                answered.unwrap_err().to_string(),
+                refused().to_string(),
+                "the reason of the way that was asked first"
+            );
+        }
     }
 
     #[tokio::test]

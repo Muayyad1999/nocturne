@@ -148,6 +148,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_way_of_sending_has_the_name_the_toolbox_shows_it_under() {
+        use ping::Method;
+        for way in [
+            Method::IcmpDatagram,
+            Method::IcmpRaw,
+            Method::IcmpHelper,
+            Method::SystemCommand,
+        ] {
+            let probe = NetProbe {
+                pinger: Pinger::with_method(way),
+            };
+            assert_eq!(serde_json::json!(way), probe.method());
+        }
+    }
+
     /// Whatever this machine allows — datagram sockets, raw sockets or the
     /// system `ping` — loopback must answer.
     #[tokio::test]

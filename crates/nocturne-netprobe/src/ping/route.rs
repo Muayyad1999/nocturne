@@ -88,3 +88,30 @@ pub(crate) fn not_sent(echo: &Echo, said: &str) -> ProbeError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_that_does_not_lead_to_the_target_is_named() {
+        let (source, target): (IpAddr, IpAddr) = (
+            "127.0.0.1".parse().unwrap(),
+            "198.51.100.9".parse().unwrap(),
+        );
+        match way_out(target, Some(source)).unwrap_err() {
+            // So says Windows, and a machine without any network.
+            ProbeError::Unreachable(_) => {}
+            error => assert_eq!(
+                error.to_string(),
+                "invalid input: no echo can be sent to 198.51.100.9 from 127.0.0.1"
+            ),
+        }
+    }
+
+    #[test]
+    fn the_addresses_of_this_machine_are_known_as_its_own() {
+        assert!(is_ours("127.0.0.1".parse().unwrap()));
+        assert!(!is_ours("192.0.2.77".parse().unwrap()));
+    }
+}
