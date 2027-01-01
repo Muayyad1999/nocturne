@@ -120,6 +120,15 @@ pub struct AcceptAnyHostKey;
 /// Trust-on-first-use against an in-memory map; rejects changed keys.
 pub struct MemoryKnownHosts { /* … */ }
 
+/// The jump hosts in front of a device, signed in to; nothing is sent to the device itself.
+pub struct JumpHosts { /* … */ }
+impl JumpHosts {
+    pub async fn connect(params: &SshParams, verifier: std::sync::Arc<dyn HostKeyVerifier>) -> Result<Option<JumpHosts>, TransportError>;  // None: `params` names none
+    pub async fn tcp(&self, host: &str, port: u16) -> std::io::Result<impl AsyncRead + AsyncWrite + Send + Unpin>;
+        // PermissionDenied: the jump host does not let it through; TimedOut; Other: it could not connect (closed, or no answer: it does not say which)
+    pub async fn close(self);
+}
+
 /// An authenticated SSH connection that can open several channels.
 pub struct SshSession { /* … */ }
 impl SshSession {

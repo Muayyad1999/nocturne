@@ -470,7 +470,7 @@ impl Running {
                 }));
             self.asking = first;
         }
-        self.cards = card::cards();
+        self.cards = card::plain_cards();
         self.whose = Whose::Only(asked.into_iter().collect());
     }
 

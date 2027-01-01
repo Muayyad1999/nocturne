@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use tokio::net::UdpSocket;
 
+use crate::local;
+
 /// Room for the answers of a full segment while the caller is busy with the last one: sixty
 /// cameras answer within a few milliseconds, and the usual 200 KB of a system hold forty.
 const ROOM: usize = 1024 * 1024;
@@ -22,6 +24,9 @@ pub struct Card {
     pub address: IpAddr,
     /// How many bits of the address name the network.
     pub prefix: u8,
+    /// Whether it is the end of a tunnel (a VPN) and not a card: whoever is behind it is in
+    /// somebody else's network.
+    pub tunnel: bool,
 }
 
 impl Card {
@@ -41,9 +46,39 @@ impl Card {
 }
 
 /// Every card a question to everybody can leave by: up, with an IPv4 address, and with a network
-/// behind it. Loopback and tunnels are none: a tunnel carries no question to everybody, and
-/// whoever is at its far end is asked by address.
+/// behind it. Loopback is none, and neither is a line with two ends. A VPN that has a network is
+/// one that is marked, because some of them do carry a question to everybody into an office far
+/// away: it is asked only when a person names it.
+///
+/// Windows starts a program for it that takes a moment: nothing for a task others wait for.
 pub fn cards() -> Vec<Card> {
+    let mut cards = plain_cards();
+    let all = local::interfaces();
+    // Where no card has an address of its own, that only means that nobody could ask for them.
+    let is_known = all.iter().any(|one| one.mac.is_some());
+    for card in &mut cards {
+        let mac = all.iter().find(|one| one.name == card.name);
+        card.tunnel = is_known && is_tunnel(&card.name, mac.and_then(|one| one.mac.as_deref()));
+    }
+    cards
+}
+
+/// Every network card has a MAC address, and what only looks like one to the system has none, or
+/// one of those the makers of such programs give to theirs: OpenVPN, Cisco AnyConnect and Palo Alto
+/// GlobalProtect.
+fn is_tunnel(name: &str, mac: Option<&str>) -> bool {
+    const MADE_UP: [&str; 3] = ["00:ff:", "00:05:9a:3c:", "02:50:41:"];
+    let said_by_linux = cfg!(target_os = "linux")
+        && !name.contains('/')
+        && std::path::Path::new("/sys/class/net")
+            .join(name)
+            .join("tun_flags")
+            .exists();
+    said_by_linux || mac.is_none_or(|mac| MADE_UP.iter().any(|front| mac.starts_with(front)))
+}
+
+/// [`cards`], without asking which of them are tunnels.
+pub(super) fn plain_cards() -> Vec<Card> {
     let mut cards: Vec<Card> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
@@ -57,6 +92,7 @@ pub fn cards() -> Vec<Card> {
                 name: found.name,
                 address: v4.ip.into(),
                 prefix: v4.prefixlen,
+                tunnel: false,
             }),
             _ => None,
         })
@@ -67,7 +103,8 @@ pub fn cards() -> Vec<Card> {
 }
 
 /// Of these cards the ones in a network somebody asked for. A computer with a card in the office
-/// and one in a customer's network asks only where it was told to.
+/// and one in a customer's network asks only where it was told to, and through a VPN only when its
+/// own network was named and not a large one that happens to hold it.
 pub fn cards_in(cards: &[Card], networks: &[IpNet]) -> Vec<Card> {
     cards
         .iter()
@@ -75,7 +112,7 @@ pub fn cards_in(cards: &[Card], networks: &[IpNet]) -> Vec<Card> {
             let own = card.network();
             networks
                 .iter()
-                .any(|network| network.contains(&own) || own.contains(network))
+                .any(|network| own.contains(network) || (!card.tunnel && network.contains(&own)))
         })
         .cloned()
         .collect()
@@ -183,6 +220,7 @@ pub(super) fn towards(cards: &[Card], address: IpAddr) -> Card {
             name: String::new(),
             address: own,
             prefix: if own.is_ipv6() { 128 } else { 32 },
+            tunnel: false,
         })
 }
 
@@ -207,6 +245,7 @@ mod tests {
             name: name.into(),
             address: address.parse().unwrap(),
             prefix,
+            tunnel: name == "vpn",
         }
     }
 
@@ -225,10 +264,25 @@ mod tests {
         };
         assert_eq!(named("10.20.4.0/24"), ["cameras"], "a part of its network");
         assert_eq!(named("10.0.0.0/8"), ["office", "cameras"], "a wider one");
+        assert_eq!(named("172.16.0.0/12"), [""; 0], "nobody meant the VPN");
+        assert_eq!(named("172.20.0.0/16"), ["vpn"], "now somebody does");
         assert_eq!(named("192.168.0.0/16"), [""; 0]);
         assert!(
             cards_in(&all, &[]).is_empty(),
             "nothing named, nothing asked"
+        );
+    }
+
+    #[test]
+    fn what_has_no_mac_address_of_a_card_is_a_tunnel() {
+        assert!(!is_tunnel("no such", Some("a4:83:e7:12:34:56")));
+        // WireGuard, and the cards OpenVPN and AnyConnect make up on Windows.
+        assert!(is_tunnel("no such", None));
+        assert!(is_tunnel("no such", Some("00:ff:3c:11:22:33")));
+        assert!(is_tunnel("no such", Some("00:05:9a:3c:7a:00")));
+        assert!(
+            !is_tunnel("no such", Some("00:05:9a:11:22:33")),
+            "Cisco's hardware"
         );
     }
 
@@ -242,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cards_of_this_computer_are_neither_loopback_nor_tunnels() {
+    fn the_cards_of_this_computer_are_neither_loopback_nor_lines() {
         for card in cards() {
             assert!(!card.address.is_loopback(), "{card:?}");
             assert!(card.prefix < 31, "{card:?}");

@@ -20,7 +20,8 @@ use crate::{ProbeError, dns, local, tcp};
 pub struct SweepOptions {
     /// How many hosts are probed at the same time.
     pub concurrency: usize,
-    /// How long each probe (echo, TCP connection) waits for an answer.
+    /// How long each probe (echo, TCP connection) waits for an answer. Windows is given two and a
+    /// half seconds to tell that a port is closed, however little this is.
     pub timeout_ms: u64,
     /// Extra echo requests to a host that did not answer the first one.
     pub retries: u32,
@@ -384,11 +385,10 @@ async fn tcp_probes(address: IpAddr, settings: &Settings) -> Vec<TcpAnswer> {
         let timeout = settings.timeout;
         probes.spawn(async move {
             let started = Instant::now();
-            let attempt =
-                tokio::time::timeout(timeout, tcp::connect(SocketAddr::new(address, port))).await;
+            let attempt = tcp::knock(SocketAddr::new(address, port), timeout).await;
             let accepted = match attempt {
-                Ok(Ok(_stream)) => true,
-                Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => false,
+                Some(Ok(_stream)) => true,
+                Some(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => false,
                 _ => return None,
             };
             Some((

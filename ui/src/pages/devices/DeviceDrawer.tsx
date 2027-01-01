@@ -30,7 +30,7 @@ import { Switch } from '@/design/Switch';
 import { TagInput } from '@/design/TagInput';
 import { toast } from '@/design/Toast';
 import { commandLineTypes } from '@/lib/deviceTypes';
-import { defaultPort, TRANSPORT_OPTIONS } from './device';
+import { defaultPort, looksFirst, TRANSPORT_OPTIONS } from './device';
 import { TestResult, TestResultPending } from './TestResult';
 import styles from './DeviceDrawer.module.css';
 
@@ -134,6 +134,7 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
   /** The device this form is bound to: set once a new device has been saved. */
   const [saved, setSaved] = useState<DeviceRow | null>(null);
   const [test, setTest] = useState<ConnectionTest | null>(null);
+  const [looks, setLooks] = useState(false);
   const [newCredential, setNewCredential] = useState<CredentialInput | null>(null);
   /** The test result is below the fold on a long form: bring it into view. */
   const resultRef = useRef<HTMLDivElement>(null);
@@ -237,6 +238,7 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
     const subject = target ?? (await save());
     if (!subject) return;
     setTest(null);
+    setLooks(looksFirst(subject));
     const result = await runTest.mutateAsync({ id: subject.id });
     setTest(result);
     requestAnimationFrame(() =>
@@ -552,7 +554,7 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
               </p>
             </div>
             <div ref={resultRef}>
-              {runTest.isPending && <TestResultPending />}
+              {runTest.isPending && <TestResultPending looksFirst={looks} />}
               {!runTest.isPending && test && <TestResult result={test} profileName={profileName} />}
             </div>
           </section>

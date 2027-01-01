@@ -85,6 +85,9 @@ pub mod traceroute {
 
 // ----------------------------------------------------------------------- tcp
 pub mod tcp {
+    /// Windows asks a port that refuses for two seconds before it says so. There a refusal, and nothing else, is waited for
+    /// up to 2.5 s in `scan`, `check` and `sweep`, however short the limit: otherwise every closed port would be told as
+    /// filtered, and a host that only refuses would be missed.
     pub enum PortState { Open, Closed, Filtered }
     pub struct PortResult { pub port: u16, pub state: PortState, pub rtt_ms: Option<f64>, pub service: String, pub banner: Option<String> }
     pub struct ScanOptions { pub timeout_ms: u64 /*1000*/, pub concurrency: usize /*200*/, pub grab_banners: bool /*true*/ }

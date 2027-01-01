@@ -2,24 +2,28 @@
 //! (`ProxyJump`), each hop authenticated on its own and the next one reached
 //! through a `direct-tcpip` channel of the previous.
 
+use std::io;
 use std::net::Shutdown;
 use std::sync::Arc;
+use std::time::Duration;
 
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
 use super::algorithms::CryptoPolicy;
 use super::client::{ConnectOptions, Endpoint, Established, SessionInner, establish, release};
-use super::{LegacyCrypto, MAX_JUMP_HOSTS, SshParams};
+use super::{HostKeyVerifier, LegacyCrypto, MAX_JUMP_HOSTS, SshParams};
 use crate::error::TransportError;
 use crate::net::{self, SocketEnds, host_port};
 
-/// Connects to the target of `params` through its jump hosts.
+/// Signs in to the jump hosts of `params`, one through the other.
 ///
-/// Returns the target session and the hops traversed (`host:port`).
-pub(crate) async fn open_chain(
+/// Returns the session of the last one, if there is any, and the hops
+/// traversed (`host:port`).
+async fn open_hops(
     params: &SshParams,
     options: &ConnectOptions,
-) -> Result<(Established, Vec<String>), TransportError> {
+) -> Result<(Option<Arc<SessionInner>>, Vec<String>), TransportError> {
     if params.jump.len() > MAX_JUMP_HOSTS {
         return Err(TransportError::Unsupported(format!(
             "{} jump hosts were given; at most {MAX_JUMP_HOSTS} are supported",
@@ -43,7 +47,17 @@ pub(crate) async fn open_chain(
         via.push(label);
         previous = Some(established.session);
     }
+    Ok((previous, via))
+}
 
+/// Connects to the target of `params` through its jump hosts.
+///
+/// Returns the target session and the hops traversed (`host:port`).
+pub(crate) async fn open_chain(
+    params: &SshParams,
+    options: &ConnectOptions,
+) -> Result<(Established, Vec<String>), TransportError> {
+    let (previous, via) = open_hops(params, options).await?;
     let target = Endpoint {
         host: &params.host,
         port: params.port,
@@ -52,6 +66,52 @@ pub(crate) async fn open_chain(
     };
     let established = connect(previous, &target, options).await?;
     Ok((established, via))
+}
+
+/// The jump hosts in front of a device, signed in to, and no login sent to the
+/// device itself. Ports of the device can be reached through them the way the
+/// sign-in will reach it.
+pub struct JumpHosts {
+    last: Arc<SessionInner>,
+    timeout: Duration,
+}
+
+impl JumpHosts {
+    /// Signs in to the jump hosts of `params`; `None` when it names none.
+    pub async fn connect(
+        params: &SshParams,
+        verifier: Arc<dyn HostKeyVerifier>,
+    ) -> Result<Option<JumpHosts>, TransportError> {
+        let options = ConnectOptions::new(params, verifier);
+        let (last, _) = open_hops(params, &options).await?;
+        Ok(last.map(|last| JumpHosts {
+            last,
+            timeout: options.timeout,
+        }))
+    }
+
+    /// Opens a connection to this port from the last jump host.
+    ///
+    /// `PermissionDenied` says that the jump host does not let it through. That
+    /// it could not connect is all a jump host tells about a port that is
+    /// closed, and about one that gives no answer.
+    pub async fn tcp(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> io::Result<impl AsyncRead + AsyncWrite + Send + Unpin + use<>> {
+        let opened = self.last.open_tunnel(host, port, self.timeout).await;
+        opened.map_err(|error| match error {
+            TransportError::ConnectTimeout => io::ErrorKind::TimedOut.into(),
+            TransportError::Protocol(why) => io::Error::new(io::ErrorKind::PermissionDenied, why),
+            other => io::Error::other(other.to_string()),
+        })
+    }
+
+    /// Hangs up at every jump host.
+    pub async fn close(self) {
+        release(self.last).await;
+    }
 }
 
 /// Connects to one endpoint, applying the legacy-crypto policy.

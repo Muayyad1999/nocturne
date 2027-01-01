@@ -9,11 +9,12 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { ConnectionTest } from '@/api/types/core';
+import type { ConnectionTest, DeviceRow } from '@/api/types/core';
 import { useHostKeyQuestions } from '@/app/HostKeyDialog/asked';
 import { hostKeyId } from '@/app/HostKeyDialog/words';
 import { useVaultGate } from '@/app/VaultGate/gate';
-import { TestResult } from './TestResult';
+import { looksFirst } from './device';
+import { TestResult, TestResultPending } from './TestResult';
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -151,5 +152,31 @@ describe('a failure that is put right from here', () => {
     expect(host?.querySelector('[data-state="failed"]'), 'no stage of it failed').toBeNull();
     press('Unlock the vault…');
     expect(useVaultGate.getState().carriedOn, 'the question is open again').toBeNull();
+  });
+});
+
+describe('a test that is still running', () => {
+  const device = (patch: object) =>
+    ({ transport: 'ssh', profile: '', state: { detected_profile: null }, ...patch }) as DeviceRow;
+
+  function waiting(row: DeviceRow): string {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root?.render(<TestResultPending looksFirst={looksFirst(row)} />));
+    return host.textContent ?? '';
+  }
+
+  it('says that an unknown device is looked at before a login is sent', () => {
+    expect(waiting(device({}))).toContain('Looking at what it is first');
+  });
+
+  it.each([
+    ['its type was chosen', { profile: 'cisco_ios' }],
+    ['its type was found out before', { state: { detected_profile: 'cisco_ios' } }],
+    ['it is in a lab', { transport: 'sim', lab: { lab_id: 'l', node: 'R1' } }],
+    ['it hangs on a console', { transport: 'serial' }],
+  ])('says nothing of it when %s', (_, patch) => {
+    expect(waiting(device(patch))).toBe('');
   });
 });

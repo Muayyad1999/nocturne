@@ -314,8 +314,7 @@ their search may be switched off") · really nothing.
   even where its question is switched off.
 * **A first look** at one thing: at most 2 connections at once, 15 in all, 30 s,
   3 s to connect, 5 s an answer, 256 KiB. It knocks at no more than 32 ports,
-  and names those of a longer list as not asked; a
-  knock nobody answers to is no connection, and after six silent ports with no
+  and names those of a longer list as not asked; a knock nobody answers to is no connection, and after six silent ports with no
   answer at all it stops knocking. Windows repeats its question to a closed port
   for two seconds before it says so; the next port does not wait for that, so a
   few knocks may be on their way at once, of which none is a connection. After two refusals or silences of one
@@ -341,8 +340,14 @@ their search may be switched off") · really nothing.
   a thing gets no login and the answer says so. Choosing its type is enough to
   be believed. A look at which nobody answered, or that could not be finished,
   is not kept: a camera that was starting is looked at again before the next
-  login. It cannot look through a jump host, and does not look at an address in
-  `never_scan`: there the sign-in comes first, as before.
+  login. A device behind a jump host is looked at through it, over TCP alone
+  (`nocturne_transport::JumpHosts`), and what this computer knows of the same
+  address in its own network is left out. An address in `never_scan` is not
+  looked at, nor is a name only the jump host knows; there, and where the jump
+  host does not let every port through, the sign-in comes first as before, and
+  `devices.test` says so among its `warnings`. A jump host that does not take
+  the login ends it: nobody tries the same a second time. What was seen before
+  an address was put on the list stays known for its hour.
 * `smb` beyond its first answer begins a login and looks like an attack: off,
   and says so beside its switch.
 * **What Nocturne asks** (a page, and `identity.asks`) is made from the finders,
@@ -491,7 +496,7 @@ fn cards() -> Vec<Card>;     fn cards_in(cards: &[Card], networks: &[IpNet]) -> 
 struct Report { troubles: Vec<Trouble>, sent, heard, again, dropped, heard_itself }
 enum Trouble { PortHeld, NotHeard, CardSilent, LeftOut, NoCard, NotThisWay }            // each says itself in a sentence
 enum Targets { Everybody { cards: Vec<Card> }, Each { addresses: Vec<IpAddr>, a_second: u32 } /* one after the other, where the finder allows OneAddress */ }
-struct Heard { bytes: Vec<u8>, from: SocketAddr, card: Card { name, address, prefix }, at: i64 }
+struct Heard { bytes: Vec<u8>, from: SocketAddr, card: Card { name, address, prefix, tunnel: bool }, at: i64 }
 // nocturne-netprobe::traces (S2): one question to one device, an answer or a refusal as observations of the table "Where the evidence comes from"
 async fn trace(dial: &dyn Dial, what: &Trace, limits: &Limits) -> Vec<Observation>;
 enum Trace { Page { port, tls }, Icon { port, tls, path }, Certificate { port }, Greeting { port }, Video { port }, OnvifClock { port }, Web { port, tls, question: WebQuestion },
@@ -518,8 +523,10 @@ reach; one from a public address is dropped and counted. The same bytes from
 the same sender are given out once. Asking single addresses opens no port to
 listen on (`hear`): their answer comes back to the socket that asked. One that
 nothing could be sent to, because no route leads there, is named (`LeftOut`) and
-does not pass for silent. The port
-of `hear` is opened shared. On Windows it then works beside the maker's own
+does not pass for silent. A VPN is marked among the cards (`tunnel`: it has no
+MAC address, or one such programs make up) and carries a question only when its
+own network was named, not one that holds it. The port of `hear` is opened
+shared. On Windows it then works beside the maker's own
 tool, and "held by another program" is said only when that tool forbade it;
 elsewhere every program that did not share the port holds it.
 

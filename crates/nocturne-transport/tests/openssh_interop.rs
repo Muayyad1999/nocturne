@@ -16,9 +16,11 @@ use std::time::{Duration, Instant};
 
 use common::{Account, Tap, contains, run, skipped, soon, tap, write_private};
 use nocturne_transport::{
-    AcceptAnyHostKey, Connection, HostKeyVerifier, KeyKind, LegacyCrypto, MemoryKnownHosts,
-    SshAuth, SshHop, SshParams, SshSession, TransportError, connect_ssh, generate_keypair,
+    AcceptAnyHostKey, Connection, HostKeyVerifier, JumpHosts, KeyKind, LegacyCrypto,
+    MemoryKnownHosts, SshAuth, SshHop, SshParams, SshSession, TransportError, connect_ssh,
+    generate_keypair,
 };
+use tokio::io::AsyncReadExt;
 
 const SSHD: &str = "/usr/sbin/sshd";
 
@@ -827,6 +829,53 @@ async fn jump_through_the_same_daemon() {
         error.to_string().contains("does not allow forwarding"),
         "{error}"
     );
+}
+
+/// What OpenSSH says about a port it cannot reach, and about one it must not.
+#[tokio::test]
+async fn a_port_behind_a_jump_host_is_open_or_not_or_not_allowed() {
+    let Some(sshd) = Sshd::start("") else { return };
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed = free.local_addr().unwrap().port();
+    drop(free);
+    let Some(strict) = Sshd::start(&format!("PermitOpen 127.0.0.1:{closed}")) else {
+        return;
+    };
+    let through = |port: u16| {
+        let params = SshParams {
+            jump: vec![SshHop {
+                host: "127.0.0.1".to_owned(),
+                port,
+                username: sshd.account.name.clone(),
+                auth: sshd.password(),
+            }],
+            ..sshd.params(Vec::new())
+        };
+        async move {
+            let hosts = JumpHosts::connect(&params, Arc::new(AcceptAnyHostKey));
+            soon(hosts).await.unwrap().unwrap()
+        }
+    };
+    let hosts = through(sshd.port).await;
+    let mut stream = soon(hosts.tcp("127.0.0.1", sshd.port)).await.unwrap();
+    let mut greeting = [0; 8];
+    soon(stream.read_exact(&mut greeting)).await.unwrap();
+    assert_eq!(&greeting, b"SSH-2.0-");
+    drop(stream);
+    let error = soon(hosts.tcp("127.0.0.1", closed)).await.err().unwrap();
+    assert_eq!(error.kind(), std::io::ErrorKind::Other, "{error}");
+    soon(hosts.close()).await;
+
+    let hosts = through(strict.port).await;
+    let error = soon(hosts.tcp("127.0.0.1", sshd.port)).await.err().unwrap();
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied,
+        "{error}"
+    );
+    let error = soon(hosts.tcp("127.0.0.1", closed)).await.err().unwrap();
+    assert_eq!(error.kind(), std::io::ErrorKind::Other, "{error}");
+    soon(hosts.close()).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
