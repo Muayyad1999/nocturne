@@ -117,7 +117,7 @@ struct TargetResult {                                 // nothing in here holds a
 | `changes.plan` | `{id}` → `{job_id}`; fills `target.plan` for every target, state → `planned`. A finished change (`failed`, `rolled_back`) planned again starts over: its results and its `undone_by` are cleared and it is a `draft` until its plan is in. `conflict` (`details.change_id`) while an undo of it waits, or, for an undo, while another undo of the same change waits — see [On-demand undo](#on-demand-undo) |
 | `changes.approve` | `{id, plan_hashes: [..], confirm?: {device_name: typed_text}, note?}` → `ChangeView` (state `approved`) |
 | `changes.unapprove` | `{id}` → `ChangeView` (state `planned`) |
-| `changes.apply` | `{id}` → `{job_id}` — requires `approved` with hashes still matching |
+| `changes.apply` | `{id}` → `{job_id}` — requires `approved` with hashes still matching. The job ends in step with the change: `succeeded` when it holds on a device (`Job.failed` names those it does not hold on), `failed` when on none ("rolled back: …"), with its result either way |
 | `changes.rollback` | `{id, device_ids?}` → `{change: ChangeView, job_id}` — sends nothing: creates the change that undoes this one (state `draft`, `undoes` set) and starts planning it (`job_id`); that change is approved and applied like any other. `invalid` when `id` is itself an undo (an undo is not undone in turn). See [On-demand undo](#on-demand-undo) |
 | `changes.cancel` | `{id}` — draft/planned/approved → cancelled; applying → cancels the job (the device in flight completes or rolls back; none is left half-configured) |
 | `changes.delete` | `{id}` — not while applying; the audit trail keeps the record that it existed |

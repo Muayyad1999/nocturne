@@ -165,7 +165,7 @@ async fn a_configuration_that_changed_since_planning_is_a_conflict() {
     let job = try_job(app, "changes.apply", json!({"id": id}))
         .await
         .unwrap();
-    assert_eq!(job.state, nocturne_app::jobs::JobState::Succeeded);
+    assert_eq!(job.state, JobState::Failed);
     let after = app.rpc("changes.get", json!({"id": id})).await.unwrap();
     assert_eq!(target_state(&after), "failed");
     assert_eq!(after["state"], "failed");

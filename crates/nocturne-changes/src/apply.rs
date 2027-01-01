@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 use crate::compare;
 use crate::db;
 use crate::model::{
-    Change, ChangeState, Check, GuardPlan, Options, Plan, Step, TargetResult, TargetState,
+    Change, ChangeState, Check, GuardPlan, Options, Plan, Step, Target, TargetResult, TargetState,
 };
 use crate::redact::Hider;
 use crate::settings::Settings;
@@ -219,7 +219,36 @@ pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
         // that nobody reads "succeeded" for something they stopped.
         return Err(nocturne_app::jobs::cancelled());
     }
-    Ok(json!({"change_id": change.id, "state": summary.state, "devices": states}))
+    let result = json!({"change_id": change.id, "state": summary.state, "devices": states});
+    end_job(&ctx, &change, result)
+}
+
+/// End the job in step with the change. Whoever reads the list of jobs, or
+/// waits for this one, reads its state and not the change: "succeeded" for
+/// one that was rolled back tells them that it is in force.
+fn end_job(ctx: &JobCtx, change: &Change, result: Value) -> AppResult<Value> {
+    let ended = |target: &Target| target.result.as_ref().map(|result| result.state);
+    let wrong: Vec<&Target> = change
+        .targets
+        .iter()
+        .filter(|target| {
+            !matches!(
+                ended(target),
+                Some(TargetState::Applied | TargetState::Skipped)
+            )
+        })
+        .collect();
+    let held = (change.targets.iter()).any(|target| ended(target) == Some(TargetState::Applied));
+    let reason = wrong.first().filter(|_| !held).map(|first| {
+        let why = first.result.as_ref().and_then(|end| end.error.as_deref());
+        format!(
+            "{}: {}",
+            change.state.as_str().replace('_', " "),
+            why.unwrap_or("no reason given")
+        )
+    });
+    let wrong = wrong.iter().map(|target| target.device_id.clone());
+    ctx.judged(wrong.collect(), reason, result)
 }
 
 /// The steps of a device's result that did not go well, by name and in
