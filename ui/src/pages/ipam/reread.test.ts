@@ -138,6 +138,12 @@ describe('how old the tables are', () => {
     );
   });
 
+  it('a table of next year does not make the others a year old', () => {
+    expect(tablesText(now - 180 * MINUTE, now + 370 * 1440 * MINUTE, now)).toBe(
+      'Tables read by a clock ahead of this one, oldest 3h ago',
+    );
+  });
+
   it('no table at all is not an old table', () => {
     expect(tablesText(null, null, now)).toBe('No table has been read yet');
   });

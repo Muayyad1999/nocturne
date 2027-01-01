@@ -46,6 +46,10 @@ describe('the clock beside "read 7s ago"', () => {
     expect(show(Date.now() + 20_000)).toBe('just now');
   });
 
+  it('does not count by a clock that is a year ahead', () => {
+    expect(show(Date.now() + 370 * 24 * 60 * 60_000)).toMatch(/^in /);
+  });
+
   it('goes on by itself, in seconds at first and in minutes later', () => {
     show(Date.now());
     expect(wait(20_000)).toBe('20s ago');

@@ -57,12 +57,12 @@ export function ClockStrip({ doubt, moved, busy, onConfirm, onUndo }: ClockStrip
           {doubt?.can_confirm === false && ' Set its date and time.'}
         </p>
         {doubt?.can_confirm && (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void ask()}>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void ask()}>
             The clock is right now: the later times were wrong
           </Button>
         )}
         {moved && (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={onUndo}>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={onUndo}>
             Take it back
           </Button>
         )}

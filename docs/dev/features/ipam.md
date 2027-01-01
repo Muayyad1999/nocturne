@@ -150,6 +150,8 @@ reason: a list of errors that could not be otherwise hides the one device that
 did not answer. A router that has no VLAN table is not missing one. When
 nothing at all can be read the call itself is refused (`invalid`, with
 `details.not_asked`) instead of starting a job that does nothing.
+The result counts whatever state the job ends in, short of stopped: a job that
+no device answered still says which ones were silent and why.
 
 ## Who had it
 
@@ -419,4 +421,4 @@ refused. The export that is read for claims was recorded from a RouterOS 7.16.2.
 With a clock that is wrong (`tests/clock.rs`): three syncs in the year 2000 and
 then the right year again, an hour back, a year ahead and confirmed, confirmed
 by mistake and taken back to the letter, a router read for the first time
-meanwhile.
+meanwhile, and an alert that waits its moment and is not hurried by it.

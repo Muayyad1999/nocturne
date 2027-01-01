@@ -101,9 +101,8 @@ async fn audited(network: &Network, action: &str) -> usize {
         .count()
 }
 
-/// The battery is empty, and the computer starts in the year 2000.
-#[tokio::test]
-async fn a_morning_in_the_year_2000_changes_nothing_that_is_on_record() {
+/// A network, and how many alerts were raised and cleared in it.
+async fn with_alerts(delay_ms: i64) -> (Network, impl Fn() -> (i32, i32)) {
     let (raised, cleared) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(0)));
     let (up, down) = (raised.clone(), cleared.clone());
     let network = Network::build(&["DS1", "DS2"], move |builder| {
@@ -117,7 +116,7 @@ async fn a_morning_in_the_year_2000_changes_nothing_that_is_on_record() {
         }
     })
     .await;
-    let told = || {
+    let told = move || {
         (
             *raised.lock().expect("no test thread panicked with it"),
             *cleared.lock().expect("no test thread panicked with it"),
@@ -126,9 +125,16 @@ async fn a_morning_in_the_year_2000_changes_nothing_that_is_on_record() {
     network
         .ok(
             "settings.set",
-            json!({"section": "ipam", "value": {"alert_delay_ms": 0}}),
+            json!({"section": "ipam", "value": {"alert_delay_ms": delay_ms}}),
         )
         .await;
+    (network, told)
+}
+
+/// The battery is empty, and the computer starts in the year 2000.
+#[tokio::test]
+async fn a_morning_in_the_year_2000_changes_nothing_that_is_on_record() {
+    let (network, told) = with_alerts(0).await;
     a_year_of_it(&network, minutes_ago(0)).await;
     let before = on_record(&network);
     let quarrel = network.ok("ipam.conflicts", json!({})).await;
@@ -221,6 +227,22 @@ async fn a_morning_in_the_year_2000_changes_nothing_that_is_on_record() {
         network.ok("ipam.summary", json!({})).await["clock"],
         Value::Null
     );
+}
+
+/// A conflict is told when it has lasted a moment. By a clock that went to the
+/// year 2000 and came back it would have lasted for decades.
+#[tokio::test]
+async fn an_alert_that_waits_is_not_hurried_by_a_wrong_clock() {
+    let (network, told) = with_alerts(120_000).await;
+    a_year_of_it(&network, minutes_ago(0)).await;
+    for wrong_by in [OLD_YEAR - minutes_ago(0), 0] {
+        clock::be_wrong_by(&network.app, wrong_by);
+        network.ok("ipam.sync", json!({})).await;
+        assert_eq!(told(), (0, 0));
+    }
+    clock::be_wrong_by(&network.app, 121_000);
+    network.ok("ipam.sync", json!({})).await;
+    assert_eq!(told(), (1, 0), "and then it is told");
 }
 
 /// A correction over the network, or a time zone that was set wrong.
@@ -465,7 +487,19 @@ async fn it_can_be_taken_back_for_a_week_and_a_lab_that_went_stays_gone() {
             json!({"ids": [network.id("DS2"), network.id("VDS1")]}),
         )
         .await;
+    let kept_of_the_lab = || {
+        network.app.store().with(|conn| {
+            conn.query_row(
+                "SELECT (SELECT COUNT(*) FROM ipam_look_undo WHERE scope = ?1)
+                      + (SELECT COUNT(*) FROM ipam_observation_undo WHERE scope = ?1)",
+                ["lab:x3yf9q"],
+                |row| row.get::<_, i64>(0),
+            )
+        })
+    };
+    assert!(kept_of_the_lab().expect("the store") > 0);
     nocturne_ipam::labs::forget(&network.app, "x3yf9q").expect("the store");
+    assert_eq!(kept_of_the_lab().expect("the store"), 0);
     let moved = async || network.ok("ipam.summary", json!({})).await["clock_moved"].clone();
     clock::be_wrong_by(&network.app, 400 * DAY + HOUR);
     network.ok("ipam.sync", json!({})).await;

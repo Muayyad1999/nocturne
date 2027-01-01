@@ -14,6 +14,7 @@ import type { Job } from '@/api/types/core';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
 import { formatRelative } from '@/lib/time';
+import { A_LITTLE_AHEAD } from './useNowFor';
 
 /**
  * What the devices said, once the job is over. A job that no device answered
@@ -142,7 +143,11 @@ export function tablesText(
   now: number = Date.now(),
 ): string {
   if (newest === null) return 'No table has been read yet';
-  const last = formatRelative(newest, now);
+  // "Read in a year" is no age.
+  const last =
+    newest - now > A_LITTLE_AHEAD
+      ? 'by a clock ahead of this one'
+      : formatRelative(newest, now);
   const first = oldest === null ? last : formatRelative(oldest, now);
   return first === last ? `Tables read ${last}` : `Tables read ${last}, oldest ${first}`;
 }

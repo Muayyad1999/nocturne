@@ -113,7 +113,8 @@ console) and `ui/tests/ipam.shots.ts` (both themes, at 1440×900, 1280×720 and
 5. **The age beside a table that was read this moment.** A shared clock ticks
    every half minute, and "in 20 seconds" stood beside a reading of just now.
    `useNowFor` starts from the later of the two and ticks as often as the
-   sentence can change.
+   sentence can change. A table of next year was read by a clock that was
+   wrong, and nothing is counted from it.
 6. **A port is looked up with a deadline.** Finding one MAC reads every switch's
    table; the engine answers the list of conflicts without the ports it did not
    get to, and the card of a holder says so (`port_unknown`).

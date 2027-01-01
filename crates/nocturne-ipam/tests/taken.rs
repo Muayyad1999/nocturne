@@ -721,6 +721,27 @@ async fn everything_at_one_moment_comes_to_an_end() {
     assert_eq!(given, 24);
 }
 
+#[tokio::test]
+async fn nobody_can_write_down_what_only_the_network_can_say() {
+    let network = Network::with(&["DS1"]).await;
+    for status in ["taken", "conflict", "free"] {
+        let err = network
+            .app
+            .rpc(
+                "ipam.address.save",
+                json!({"ip": "10.10.10.9", "status": status}),
+            )
+            .await
+            .expect_err(status);
+        assert_eq!(err.code, "invalid", "{status}: {err}");
+    }
+    assert_eq!(
+        network.ok("ipam.summary", json!({})).await["addresses"],
+        0,
+        "and nothing was written"
+    );
+}
+
 // ----------------------------------------------------------- labs that go
 
 /// The labs there are, for `labs.list` of the neighbour that keeps them.
@@ -796,6 +817,16 @@ async fn a_lab_that_is_deleted_takes_what_was_only_seen_in_it_along() {
             rows[0]["lab"]["name"] == "Branch test"
         })
         .await;
+    labs.set(&[(LAB, "Branch of Ghent")]);
+    network
+        .app
+        .publish("labs.changed", &json!({"lab_id": LAB, "reason": "renamed"}));
+    network
+        .until("they carry its new name", || async {
+            let rows = network.ok("ipam.prefixes", json!({"site": site})).await;
+            rows[0]["lab"]["name"] == "Branch of Ghent"
+        })
+        .await;
 
     labs.set(&[]);
     network
@@ -819,7 +850,7 @@ async fn a_lab_that_is_deleted_takes_what_was_only_seen_in_it_along() {
     assert_eq!(each(&left, "cidr"), ["10.9.2.0/24"]);
     assert_eq!(
         left[0]["lab"],
-        json!({"id": LAB, "name": "Branch test", "gone": true})
+        json!({"id": LAB, "name": "Branch of Ghent", "gone": true})
     );
     // The history of a machine that never was goes; the real one stays.
     let history = network
@@ -852,7 +883,7 @@ async fn a_lab_that_is_deleted_takes_what_was_only_seen_in_it_along() {
         .unwrap_or_default()
         .to_string();
     assert!(
-        line.contains("the lab Branch test, which was deleted")
+        line.contains("the lab Branch of Ghent, which was deleted")
             && line.contains("1 discovered block"),
         "{line}"
     );
