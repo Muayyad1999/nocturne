@@ -1,0 +1,9 @@
+[
+ {
+  "name": "a part in brackets is not looked at",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "HirKind::Capture(group) => may_hold(&group.sub, ch),",
+  "new": "HirKind::Capture(_) => false,",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ }
+]
