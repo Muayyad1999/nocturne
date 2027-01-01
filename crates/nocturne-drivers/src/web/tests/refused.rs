@@ -1,11 +1,14 @@
 //! What the loader refuses, one test for each of its twelve rules. Every one
 //! changes one thing of a file that loads.
 
+use std::sync::LazyLock;
+
 use super::super::{Make, check};
 use crate::profile::{Origin, Registry};
 
-/// A camera nobody makes.
-pub const EYE: &str = include_str!("eye.yaml");
+/// A camera nobody makes, with the line ends these tests look for: Git on
+/// Windows checks the file out with others.
+pub static EYE: LazyLock<String> = LazyLock::new(|| include_str!("eye.yaml").replace("\r\n", "\n"));
 
 /// The mistakes the loader names in a file a person wrote.
 pub fn mistakes(yaml: &str) -> Vec<String> {
@@ -43,7 +46,7 @@ fn refused(old: &str, new: &str, place: &str, why: &str) {
 
 #[test]
 fn the_file_these_tests_change_loads_as_it_is() {
-    assert_eq!(mistakes(EYE), Vec::<String>::new());
+    assert_eq!(mistakes(&EYE), Vec::<String>::new());
 }
 
 #[test]
@@ -340,6 +343,13 @@ fn rule_5_a_setting_that_cannot_be_read_back() {
 
 #[test]
 fn rule_6_a_table_that_cannot_be_read_back() {
+    // The entries of a list go out as they are, so words of ours would too.
+    refused(
+        "settings:\n",
+        "settings:\n  network.allow: [{doc: allow, keys: {only: {at: \"only[*]\", as: {here: there}}}}]\n",
+        "settings.network.allow",
+        "written as they are",
+    );
     refused(
         "h265: hevc",
         "h265: AVC",
@@ -587,7 +597,7 @@ fn a_mistake_is_told_with_its_place_and_all_of_them_at_once() {
 #[test]
 fn what_every_file_can_send_is_shown_before_it_is_used() {
     let (mut registry, _) = Registry::builtin();
-    let platform = registry.add(EYE, Origin::User).expect("it loads");
+    let platform = registry.add(&EYE, Origin::User).expect("it loads");
     let make: &Make = platform.profile.web.as_ref().expect("a make");
     let lines: Vec<String> = make
         .lines()

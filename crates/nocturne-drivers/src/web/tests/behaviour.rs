@@ -162,7 +162,7 @@ fn each_built_in_file_says_what_it_never_met() {
 #[test]
 fn a_new_make_is_a_file() {
     let dir = tempfile::tempdir().expect("a folder");
-    std::fs::write(dir.path().join("acme_eye.yaml"), EYE).expect("written");
+    std::fs::write(dir.path().join("acme_eye.yaml"), EYE.as_str()).expect("written");
     let (mut registry, errors) = Registry::builtin();
     assert!(errors.is_empty());
     assert!(registry.load_dir(dir.path()).is_empty());
@@ -351,6 +351,47 @@ fn a_field_the_device_did_not_send_is_never_written_back() {
         line,
         "/cgi-bin/configManager.cgi?action=setConfig&VideoColor[0][0].Contrast=60"
     );
+}
+
+/// The test's camera with pieces of its file replaced.
+fn eye_with(changes: &[(&str, &str)]) -> Arc<Make> {
+    let mut yaml = EYE.clone();
+    for (old, new) in changes {
+        assert_eq!(yaml.matches(old).count(), 1, "`{old}`");
+        yaml = yaml.replace(old, new);
+    }
+    let (mut registry, _) = Registry::builtin();
+    let platform = registry
+        .add(&yaml, Origin::User)
+        .unwrap_or_else(|error| panic!("{}", error.problems.join("\n")));
+    platform.profile.web.clone().expect("a camera's file")
+}
+
+#[test]
+fn the_next_way_is_tried_when_the_device_lacks_the_first_and_never_after_a_refusal() {
+    let make = eye_with(&[(
+        r#"[{doc: lenses, keys: {text: "lens[{index}].name"}}]"#,
+        r#"[{doc: lenses, keys: {text: "lens[{index}].name"}}, {doc: titles, keys: {text: "title[{index}]"}}]"#,
+    )]);
+    let asked = |status: u16| {
+        let mut bench = Bench::new(make.clone());
+        bench.answers("ask", status, r#"{"ok": false}"#);
+        bench.answers("ask", 200, r#"{"ok": true, "title": ["Gate"]}"#);
+        let setting = now(Visit::new(&make, &mut bench).setting("name.channel", ONE));
+        (setting, bench.count("ask"))
+    };
+    let (there, questions) = asked(404);
+    assert_eq!(
+        (there.word, there.way, questions),
+        (Word::Value, Some(1), 2)
+    );
+    assert_eq!(there.ours["text"], "Gate");
+    assert_eq!(there.gaps.len(), 1, "what the first said is not hidden");
+    // A wrong login asked twice is the second of the three that lock it.
+    for status in [401, 403, 500, 200] {
+        let (refused, questions) = asked(status);
+        assert_eq!((refused.word, questions), (Word::Refused, 1), "{status}");
+    }
 }
 
 #[test]
@@ -1393,6 +1434,24 @@ fn an_order_goes_out_by_its_own_door_and_no_other() {
                 );
             }
         }
+    }
+}
+
+/// The loader tries the examples of a file; what stands for a placeholder
+/// later may be another word, and with a policy written too wide only this
+/// keeps it from being sent.
+#[test]
+fn a_question_that_becomes_an_order_by_what_is_filled_in_is_not_written() {
+    let make = eye_with(&[
+        ("/v1/ask?what={doc}", "/v1/ask?action={doc}"),
+        (r"(ask|list)\?what=", r"(ask|list)\?action="),
+    ]);
+    let know = Bench::new(make.clone()).know;
+    let write = |doc: &str| make.render(Purpose::Read, &Ask::new("ask").with("doc", doc), &know);
+    assert!(write("about").is_ok());
+    for order in ["reboot", "delete", "restore"] {
+        let told = write(order).expect_err(order).to_string();
+        assert!(told.contains("none that this device type allows"), "{told}");
     }
 }
 

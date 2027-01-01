@@ -1129,6 +1129,9 @@ impl Check<'_> {
         let each = matches!(field.form, Some(Form::List | Form::Sizes))
             || (is == Is::List && matches!(&field.at, At::One(path) if path.contains("[*]")));
         if each {
+            if written {
+                self.say(place, "as: the entries of a list are written as they are");
+            }
             self.one_to_one(place, table, false);
             return;
         }
