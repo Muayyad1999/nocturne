@@ -129,20 +129,73 @@ pub fn virtual_mac(mac: &str) -> Option<&'static str> {
     None
 }
 
-/// Virtual addresses the device's configuration hands to a redundancy group.
+/// An interface that exists to hold an address several devices answer for.
+/// RouterOS, FortiOS, the BSDs and others keep such an address on an interface
+/// of its own, which says what it is by its type or its name: no configuration
+/// has to be read for it.
+pub fn is_redundancy_interface(name: &str, kind: &str) -> bool {
+    const PROTOCOLS: [&str; 4] = ["vrrp", "carp", "hsrp", "glbp"];
+    let (name, kind) = (name.to_ascii_lowercase(), kind.to_ascii_lowercase());
+    PROTOCOLS
+        .iter()
+        .any(|protocol| kind.contains(protocol) || name.starts_with(protocol))
+}
+
+/// A loopback, by the names it goes by: `Loopback0`, `lo`, `lo0.0`, and
+/// Linux' `dummy0`. RouterOS has no such interface and uses an empty bridge,
+/// which its owner names `loopback` or `lo0`.
+pub fn is_loopback(name: &str, kind: &str) -> bool {
+    let (name, kind) = (name.to_ascii_lowercase(), kind.to_ascii_lowercase());
+    let numbered = |prefix: &str| {
+        name.strip_prefix(prefix).is_some_and(|rest| {
+            rest.chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '.' | ':' | '-' | '_'))
+        })
+    };
+    name.starts_with("loopback") || numbered("lo") || numbered("dummy") || kind.contains("loopback")
+}
+
+/// A session of a point-to-point tunnel. The near end of every session of a
+/// concentrator has one and the same address, and so may a second
+/// concentrator: it is never asked for on a wire.
+pub fn is_session(kind: &str) -> bool {
+    let kind = kind.to_ascii_lowercase();
+    ["ppp", "l2tp", "pptp", "sstp", "ovpn"]
+        .iter()
+        .any(|protocol| kind.contains(protocol))
+}
+
+/// Virtual addresses the device's configuration hands to a redundancy group,
+/// or to every leaf of a fabric at once.
 ///
-/// IOS-style only (`standby`/`vrrp`/`glbp` under an interface). On a platform
-/// whose grammar this does not read the set is empty, which is why
-/// `duplicate_ip` treats a missing configuration as a reason to skip rather
-/// than as proof that nothing is virtual.
+/// IOS-style only (`standby`/`vrrp`/`glbp` under an interface, EOS's `ip
+/// address virtual` and `ip virtual-router address`, the interfaces NX-OS
+/// runs in `fabric forwarding mode anycast-gateway`). On a platform whose
+/// grammar this does not read the set is empty, and `duplicate_ip` must not
+/// take that for proof that nothing is virtual.
 pub fn virtual_addresses(config: &Config) -> HashSet<Ipv4Addr> {
     let mut addresses = HashSet::new();
     if config.syntax != Syntax::Ios {
         return addresses;
     }
     for section in &config.tree.roots {
+        let anycast = section
+            .children
+            .iter()
+            .any(|child| child.text == "fabric forwarding mode anycast-gateway");
         for child in &section.children {
             let words: Vec<&str> = child.text.split_whitespace().collect();
+            let given = match words.as_slice() {
+                ["ip", "address", "virtual", address, ..]
+                | ["ip", "virtual-router", "address", address, ..] => Some(address),
+                ["ip", "address", address, ..] if anycast => Some(address),
+                _ => None,
+            };
+            if let Some(address) = given {
+                let address = address.split('/').next().unwrap_or_default();
+                addresses.extend(address.parse::<Ipv4Addr>());
+                continue;
+            }
             let group = matches!(
                 words.first().copied(),
                 Some("standby") | Some("vrrp") | Some("glbp")

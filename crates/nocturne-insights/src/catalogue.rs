@@ -144,8 +144,9 @@ pub static CHECKS: &[Check] = &[
         severity: Severity::Medium,
         needs: &["interfaces", "the previous collection of interfaces"],
         description: "Input errors or CRCs grew between the last two collections, fast enough to \
-            matter against the traffic the port carried. A counter that is merely non-zero is not \
-            a finding: every port that has ever been unplugged has errors since boot.",
+            matter against the packets the port received; a port that received hardly any is \
+            reported with the two counts and not with a rate. A counter that is merely non-zero is \
+            not a finding: every port that has ever been unplugged has errors since boot.",
         not_evaluated: "Only one collection, no error counters, or the counters went backwards \
             (`clear counters`, a reboot, a counter wrap) — none of which can be read as a rate.",
         default_enabled: true,
@@ -161,10 +162,11 @@ pub static CHECKS: &[Check] = &[
         description: "The link went up and down repeatedly within an hour — a failing transceiver, \
             a damaged cable, or a device at the far end rebooting in a loop. Counted from polled \
             `if.oper` samples when monitoring runs, otherwise from link up/down log lines.",
-        not_evaluated: "Neither monitoring samples nor log entries exist for the device in the \
-            window; a port that was simply never polled is never called stable.",
+        not_evaluated: "Monitoring took no samples of the device's ports in the last hour, and it \
+            has logged no link changes within `history_hours` that would show it reports them; a \
+            port that was simply never polled is never called stable.",
         default_enabled: true,
-        thresholds: &["flap_transitions_per_hour"],
+        thresholds: &["flap_transitions_per_hour", "history_hours"],
         run: checks::physical::interface_flapping,
     },
     Check {
@@ -208,9 +210,11 @@ pub static CHECKS: &[Check] = &[
         severity: Severity::Medium,
         needs: &["`if.util_pct` samples (monitoring)"],
         description: "The port spent most of a long stretch above the utilisation threshold, with \
-            the hour of day it peaks in. A single busy poll is not congestion.",
-        not_evaluated: "No utilisation samples for the device, or too short a history to call \
-            anything sustained.",
+            the hour of day it peaks in. A single busy poll is not congestion, and only the \
+            samples since the last gap count.",
+        not_evaluated: "No utilisation samples for the device, the newest is older than the \
+            sustained period, or too short a history since the last gap to call anything \
+            sustained.",
         default_enabled: true,
         thresholds: &["utilisation_pct", "sustained_minutes", "history_hours"],
         run: checks::physical::high_utilisation,
@@ -322,12 +326,14 @@ pub static CHECKS: &[Check] = &[
         needs: &["interfaces", "arp"],
         description: "The same address is configured on interfaces of two devices in the same \
             subnet, or two ARP tables collected minutes apart disagree about which MAC holds it. \
-            First-hop redundancy (HSRP/VRRP/GLBP virtual addresses and their virtual MACs) and \
-            anycast loopbacks are not duplicates and are excluded.",
-        not_evaluated: "A device whose data is older than the staleness threshold; a shared \
-            address whose holders do not all have a stored configuration this can read, because a \
-            redundancy group is only recognisable from one; or ARP tables collected too far apart \
-            to be compared.",
+            First-hop redundancy (HSRP/VRRP/GLBP virtual addresses, their interfaces and their \
+            virtual MACs) and anycast addresses are not duplicates and are excluded. Where \
+            Nocturne could not read whether a device shares the address on purpose, the finding \
+            says so and is less severe. Two entries with one serial number and an address in \
+            common are one device entered twice, which is a low finding of its own.",
+        not_evaluated: "No interface addresses and no ARP table collected, or a device whose data \
+            is older than the staleness threshold. ARP tables collected too far apart are not \
+            compared.",
         default_enabled: true,
         thresholds: &["stale_data_hours", "arp_window_minutes"],
         run: checks::l3::duplicate_ip,
@@ -385,8 +391,9 @@ pub static CHECKS: &[Check] = &[
         description: "The device would come back after a power cut with a different configuration \
             from the one it is running. Lines that differ only because they are volatile — \
             timestamps, byte counts, the platform's own ignore patterns — do not count.",
-        not_evaluated: "Either snapshot is missing, or they were not captured close enough \
-            together to be compared (the device may have been saved in between).",
+        not_evaluated: "Either configuration is not stored, or the last backup did not read both \
+            (the device may have been saved in between), or the running one was stored again \
+            since.",
         default_enabled: true,
         thresholds: &["saved_pair_window_minutes"],
         run: checks::config::unsaved_config,
@@ -397,11 +404,12 @@ pub static CHECKS: &[Check] = &[
         category: Category::Hygiene,
         severity: Severity::Medium,
         needs: &["the configuration feature"],
-        description: "The newest stored configuration of the device is older than the threshold, \
-            or there is none at all — so there is nothing to compare against and nothing to \
-            restore from.",
-        not_evaluated: "The configuration feature is not installed: nothing is taking backups at \
-            all, which is a setup matter and not a finding about a device.",
+        description: "The newest backup that read the configuration of the device is older than \
+            the threshold, or there is none at all — so there is nothing to compare against and \
+            nothing to restore from.",
+        not_evaluated: "The device has no CLI access, or its type has no command that prints a \
+            configuration, so there is nothing to back up; or the configuration feature is not \
+            installed, which is a setup matter and not a finding about a device.",
         default_enabled: true,
         thresholds: &["backup_age_days"],
         run: checks::config::no_recent_backup,
@@ -560,7 +568,8 @@ pub static CHECKS: &[Check] = &[
         needs: &["`cpu.pct` samples (monitoring)"],
         description: "The processor stayed above the threshold for a long stretch, not for one \
             poll. A single spike while the device answers a `show tech` is not a finding.",
-        not_evaluated: "No CPU samples for the device, or too short a history.",
+        not_evaluated: "No CPU samples for the device, the newest is older than the sustained \
+            period, or too short a history since the last gap.",
         default_enabled: true,
         thresholds: &["cpu_pct", "sustained_minutes"],
         run: checks::fleet::high_cpu,
@@ -573,7 +582,8 @@ pub static CHECKS: &[Check] = &[
         needs: &["`mem.pct` samples (monitoring)"],
         description: "Memory use stayed above the threshold. On most platforms this climbs and \
             never falls back until the device is restarted.",
-        not_evaluated: "No memory samples for the device, or too short a history.",
+        not_evaluated: "No memory samples for the device, the newest is older than the sustained \
+            period, or too short a history since the last gap.",
         default_enabled: true,
         thresholds: &["memory_pct", "sustained_minutes"],
         run: checks::fleet::high_memory,
@@ -586,7 +596,8 @@ pub static CHECKS: &[Check] = &[
         needs: &["`temp.c` samples (monitoring)"],
         description: "A sensor stayed above the threshold — a blocked intake, a dead fan, or a \
             cupboard that is not a comms room.",
-        not_evaluated: "No temperature samples for the device, or too short a history.",
+        not_evaluated: "No temperature samples for the device, the newest is older than the \
+            sustained period, or too short a history since the last gap.",
         default_enabled: true,
         thresholds: &["temperature_c", "sustained_minutes"],
         run: checks::fleet::high_temperature,
@@ -662,12 +673,13 @@ pub static CHECKS: &[Check] = &[
             parent class counts its children's drops, so a congested child can appear together \
             with its parent.",
         not_evaluated: "No QoS samples for the device — its device type has no QoS read, \
-            monitoring is not polling it, the read has never succeeded, or no policy is attached \
-            — none inside the window, or samples that stop before now because the read is \
-            failing; samples that could not be read; and a drop threshold that is not above \
-            zero. A class measured too briefly since a gap in its samples to tell sustained \
-            dropping from a burst, or whose own samples stopped while the device's did not, is \
-            not judged, and a finding about it is neither resolved nor repeated.",
+            monitoring is not polling it, the read has never succeeded, or no policy is attached — \
+            none inside the window, or samples that stop before now because the read is failing; \
+            samples that could not be read; and a drop threshold that is not above zero. A class \
+            measured too briefly since a gap in its samples to tell sustained dropping from a \
+            burst, or whose own samples stopped while the device's did not, is not judged, and a \
+            finding about it is neither resolved nor repeated; one about a class that is no longer \
+            on the port is over.",
         default_enabled: true,
         thresholds: &["qos_drop_ps", "sustained_minutes", "history_hours"],
         run: checks::qos::qos_class_dropping,

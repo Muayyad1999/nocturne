@@ -5,6 +5,7 @@ use nocturne_app::{App, AppError, AppResult, Router, inventory, util};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::alerts::{self, After};
 use crate::catalogue;
 use crate::db;
 use crate::model::{Category, Insight, Severity, State};
@@ -73,6 +74,16 @@ fn device(app: &App, reference: &str) -> AppResult<Device> {
         return Err(AppError::invalid("say which device"));
     }
     inventory::find(app, reference)
+}
+
+/// The title of a change made from a finding. Most titles name the device
+/// already; an older finding's, or one about a whole VLAN, may not.
+fn title_for(title: &str, device: &str) -> String {
+    if title.contains(device) {
+        title.to_string()
+    } else {
+        format!("{title} on {device}")
+    }
 }
 
 pub fn register(router: &mut Router) {
@@ -164,6 +175,7 @@ pub fn register(router: &mut Router) {
             insight.dismissed_until = params.days.map(|days| now + i64::from(days) * 86_400_000);
             insight.dismiss_note = params.note.clone().filter(|note| !note.trim().is_empty());
             insight.resolved_at = None;
+            insight.ended = None;
             db::save(app.store(), &insight)?;
             app.audit(
                 "insights.dismiss",
@@ -182,6 +194,9 @@ pub fn register(router: &mut Router) {
                 "insights.changed",
                 &json!({"device_id": insight.device_id, "opened": 0, "resolved": 0}),
             );
+            // Somebody has looked at it and decided: the alert has nothing
+            // left to ask for.
+            alerts::settle(&app, After::Decision).await;
             Ok(insight)
         },
     );
@@ -193,6 +208,7 @@ pub fn register(router: &mut Router) {
         insight.dismissed_at = None;
         insight.dismiss_note = None;
         insight.resolved_at = None;
+        insight.ended = None;
         db::save(app.store(), &insight)?;
         app.audit(
             "insights.reopen",
@@ -207,6 +223,7 @@ pub fn register(router: &mut Router) {
             "insights.changed",
             &json!({"device_id": insight.device_id, "opened": 1, "resolved": 0}),
         );
+        alerts::settle(&app, After::Decision).await;
         Ok(insight)
     });
 
@@ -237,7 +254,7 @@ pub fn register(router: &mut Router) {
             .rpc(
                 "changes.create",
                 json!({
-                    "title": format!("{} on {}", insight.title, device.name),
+                    "title": title_for(&insight.title, &device.name),
                     "description": format!(
                         "Prepared from the insight `{}` ({}). {}",
                         insight.check, insight.subject, insight.detail

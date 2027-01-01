@@ -8,11 +8,22 @@
 //! as a clean scan for the resolve logic, so a device that drops out of
 //! collection never silently resolves its own open findings.
 //!
-//! The same holds one level down. A check that decided for a device may still
-//! have been unable to judge one thing on it — one class of a QoS policy
-//! measured too briefly since a failed read — and says so with
-//! [`CheckReport::undecided`]: a finding about that thing is then neither
-//! seen again nor counted clean.
+//! The same holds one level down, for the one thing a finding is about. An
+//! alert ends with its finding, so "not found this time" has to be told apart
+//! from four other answers, and each has a method:
+//!
+//! * [`CheckReport::undecided`] — it could not be judged: one class of a QoS
+//!   policy measured too briefly since a failed read, one link of a switch
+//!   whose far end did not answer. The finding is held as it is.
+//! * [`CheckReport::stands`] — it is still so, though what showed it is no
+//!   longer there to be seen: an uplink that is still down an hour after its
+//!   neighbour aged out of the table.
+//! * [`CheckReport::over`] — it cannot be so any more, because the thing it
+//!   is about is gone. The finding ends at once, and says that.
+//! * [`CheckReport::nothing`] — there is nothing of the kind on the device to
+//!   judge: a switch with no link, a configuration with no `line vty`. Not a
+//!   verdict, so the coverage still says "not evaluated", but a finding about
+//!   one it used to have is over.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,8 +36,17 @@ pub struct CheckReport {
     pub findings: Vec<Finding>,
     evaluated: BTreeSet<String>,
     skipped: BTreeMap<String, &'static str>,
+    /// Devices that have nothing this check could be about.
+    nothing: BTreeMap<String, &'static str>,
+    /// Insight ids of the subjects it judged by themselves, on devices the
+    /// scan may not have been about.
+    judged: BTreeSet<String>,
     /// Insight ids of the subjects it could not judge.
     undecided: BTreeSet<String>,
+    /// Insight ids of the findings that are still true.
+    standing: BTreeSet<String>,
+    /// Insight ids of the findings that are over, and why.
+    over: BTreeMap<String, String>,
 }
 
 impl CheckReport {
@@ -44,12 +64,29 @@ impl CheckReport {
         }
     }
 
+    /// The check reached a verdict for this one thing on the device, and a
+    /// finding about it that was not found again is clean. What it says about
+    /// the rest of the device is another matter: a scan of one switch judges
+    /// the far end of its uplink, and nothing else over there.
+    pub fn judged(&mut self, device_id: &str, subject: &str) {
+        self.judged
+            .insert(insight_id(self.check, device_id, subject));
+    }
+
     /// The check could not decide for this device, and why. The first reason
     /// wins: it is the one closest to the missing data.
     pub fn skip(&mut self, device_id: &str, reason: &'static str) {
         if !self.skipped.contains_key(device_id) {
             self.skipped.insert(device_id.to_string(), reason);
         }
+    }
+
+    /// As [`CheckReport::skip`], where the reason is that the device has
+    /// nothing of what this check is about — and was read recently enough to
+    /// say so.
+    pub fn nothing(&mut self, device_id: &str, reason: &'static str) {
+        self.skip(device_id, reason);
+        self.nothing.entry(device_id.to_string()).or_insert(reason);
     }
 
     /// The check could not judge `subject` on this device in this scan,
@@ -61,9 +98,19 @@ impl CheckReport {
             .insert(insight_id(self.check, device_id, subject));
     }
 
-    /// The insight ids of the subjects this check could not judge.
-    pub fn undecided_ids(&self) -> &BTreeSet<String> {
-        &self.undecided
+    /// A finding the check has open is still true, though this scan could
+    /// not have found it anew.
+    pub fn stands(&mut self, insight_id: &str) {
+        self.standing.insert(insight_id.to_string());
+    }
+
+    /// A finding the check has open is over because what it is about is not
+    /// there any more. `why` is a whole sentence without its full stop: it is
+    /// what the finding, and its alert, say from now on.
+    pub fn over(&mut self, insight_id: &str, why: impl Into<String>) {
+        self.over
+            .entry(insight_id.to_string())
+            .or_insert_with(|| why.into());
     }
 
     /// Record a finding. Its device, and every device it names as related,
@@ -91,6 +138,32 @@ impl CheckReport {
             .filter(|(device_id, _)| !self.evaluated.contains(*device_id))
             .map(|(device_id, reason)| (device_id.as_str(), *reason))
     }
+
+    /// Devices with nothing this check could be about, unless it decided for
+    /// them after all.
+    pub fn nothings(&self) -> impl Iterator<Item = (&str, &'static str)> {
+        self.nothing
+            .iter()
+            .filter(|(device_id, _)| !self.evaluated.contains(*device_id))
+            .map(|(device_id, reason)| (device_id.as_str(), *reason))
+    }
+
+    pub fn judged_ids(&self) -> &BTreeSet<String> {
+        &self.judged
+    }
+
+    /// The insight ids of the subjects this check could not judge.
+    pub fn undecided_ids(&self) -> &BTreeSet<String> {
+        &self.undecided
+    }
+
+    pub fn standing_ids(&self) -> &BTreeSet<String> {
+        &self.standing
+    }
+
+    pub fn over_ids(&self) -> &BTreeMap<String, String> {
+        &self.over
+    }
 }
 
 #[cfg(test)]
@@ -109,6 +182,16 @@ mod tests {
             [("b", "no interface data")]
         );
         assert_eq!(report.evaluated().len(), 1);
+    }
+
+    #[test]
+    fn a_device_with_nothing_to_judge_is_still_reported_as_not_evaluated() {
+        let mut report = CheckReport::new("duplex_mismatch");
+        report.nothing("a", "no link");
+        report.nothing("b", "no link");
+        report.ok("b");
+        assert_eq!(report.skips().collect::<Vec<_>>(), [("a", "no link")]);
+        assert_eq!(report.nothings().collect::<Vec<_>>(), [("a", "no link")]);
     }
 
     #[test]

@@ -182,6 +182,7 @@ impl Config {
             tree: parsed.tree,
             sections: parsed.sections,
             closed: parsed.closed,
+            source: "scheduled".into(),
         }
     }
 }
@@ -288,6 +289,10 @@ pub fn world_with_links(devices: Vec<DeviceData>, links: Vec<links::Link>) -> Wo
         link_source: "neighbors",
         config_feature: true,
         applied_changes: None,
+        backups: None,
+        saved: None,
+        qos: None,
+        held: Default::default(),
         series: Default::default(),
         store,
     }

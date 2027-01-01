@@ -27,11 +27,12 @@ use nocturne_ai::Redactor;
 use nocturne_drivers::hier::{Node, Syntax};
 
 use crate::checks::skip_rest;
-use crate::metrics::{self, Series};
+use crate::metrics::{self, Judged, Series, Watch};
 use crate::model::{Finding, Severity, Suggestion};
 use crate::norm;
 use crate::report::CheckReport;
 use crate::settings::Settings;
+use crate::words;
 use crate::world::{Config, DeviceData, World};
 
 const NO_CONFIG: &str = "no stored running configuration";
@@ -401,7 +402,10 @@ pub fn qos_policy_missing(world: &World, _settings: &Settings, report: &mut Chec
             if references.len() > QUOTED_LINES {
                 finding = finding.evidence(
                     "Further references",
-                    format!("{} more lines name it", references.len() - QUOTED_LINES),
+                    format!(
+                        "{} more",
+                        words::count(references.len() - QUOTED_LINES, "line")
+                    ),
                 );
             }
             finding = finding.evidence(
@@ -594,8 +598,8 @@ const NOT_READ: &str = "could not be read";
 /// separators made readable. It is what keeps the finding's identity however
 /// the policy and class are told apart, and what a class that could not be
 /// judged is held by.
-fn subject_of(series: &Series) -> String {
-    series.instance.replace('|', " ")
+fn subject_of(instance: &str) -> String {
+    instance.replace('|', " ")
 }
 
 /// A class as monitoring names its series: `<interface>|<in|out>|<policy>/<class>`.
@@ -604,6 +608,15 @@ struct Class<'a> {
     direction: &'a str,
     policy: &'a str,
     class: &'a str,
+}
+
+/// An average of packets, for a title: whole ones, unless there is not one.
+fn packets(average: f64) -> String {
+    if average < 1.5 {
+        format!("{average:.1} packets")
+    } else {
+        words::count(average.round() as usize, "packet")
+    }
 }
 
 fn class_of(instance: &str) -> Option<Class<'_>> {
@@ -650,6 +663,12 @@ fn class_of(instance: &str) -> Option<Class<'_>> {
 ///   than resolved on no measurement and opened again as a second
 ///   occurrence when the run is long enough once more. A device with no
 ///   class that could be judged is not evaluated.
+/// * **A class that is not there any more.** Monitoring keeps what the last
+///   read that worked found (`monitor.qos`), and a class missing from it has
+///   been taken off the port: a finding about it is over and says so, and the
+///   samples it left in the window raise none. A read that failed says
+///   nothing of the kind. Without the monitoring feature's answer the class
+///   is undecided, like one whose samples stopped.
 /// * **A read that failed** is not an empty one: the device is not
 ///   evaluated, and a figure beside a finding that could not be read says so
 ///   rather than "not recorded".
@@ -666,17 +685,32 @@ pub fn qos_class_dropping(world: &World, settings: &Settings, report: &mut Check
         skip_rest(world, report, NO_THRESHOLD);
         return;
     }
-    let sustained = i64::from(thresholds.sustained_minutes.max(15)) * 60_000;
-    let since = world.now - sustained * 4;
-    // One length for both questions: two samples further apart than this
-    // have a hole between them, and a newest sample older than this says
-    // nothing about now. With monitoring's default of a read every five
-    // minutes that is three reads missed in a row.
-    let hole = sustained;
-    let fresh_from = world.now - hole;
+    let watch = Watch::new(world.now, thresholds.sustained_minutes);
     let history = world.now - i64::from(thresholds.history_hours) * 3_600_000;
 
     for data in world.targets() {
+        let read = world.qos.as_ref().and_then(|qos| qos.get(data.id()));
+        // Before anything that can end in "not evaluated": what is gone is
+        // gone, whatever can be said about the rest.
+        for held in world.held("qos_class_dropping", data.id()) {
+            let Some(read) = read else { continue };
+            if !read
+                .classes
+                .iter()
+                .any(|class| subject_of(class) == held.subject)
+            {
+                report.over(
+                    &held.id,
+                    format!(
+                        "{} is not on {} any more: the class was not there when its QoS policies \
+                         were last read, at {}",
+                        held.subject,
+                        data.name(),
+                        words::utc(read.at)
+                    ),
+                );
+            }
+        }
         // Decided per device, not per class: on a device that separates the
         // two, a class with drops and no congestion series is a class
         // without a queue, and its drops are a policer's.
@@ -686,31 +720,30 @@ pub fn qos_class_dropping(world: &World, settings: &Settings, report: &mut Check
             continue;
         }
         let metric = if separated { QUEUE_DROPS } else { ALL_DROPS };
-        let Ok(runs) = metrics::summarise_unbroken(
-            world.store(),
-            data.id(),
-            metric,
-            since,
-            thresholds.qos_drop_ps,
-            hole,
-        ) else {
+        let Ok(mut runs) = watch.runs(world.store(), data.id(), metric, thresholds.qos_drop_ps)
+        else {
             report.skip(data.id(), UNREADABLE);
             continue;
         };
+        if let Some(read) = read {
+            runs.retain(|series| {
+                read.classes.contains(&series.instance) || read.at <= series.last_at
+            });
+        }
         let mut newest = runs.iter().map(|series| series.last_at).max();
         // Classes that are measured now and have no congestion series have no
         // queue to overflow: that is a verdict, not a gap. So a device whose
         // queueing policy is gone is still being measured for as long as its
         // other classes are.
         let mut queueless = false;
-        if separated && newest.is_none_or(|at| at < fresh_from) {
-            let Ok(any) = metrics::summarise(world.store(), data.id(), ALL_DROPS, since, 0.0)
+        if separated && newest.is_none_or(|at| !watch.fresh(at)) {
+            let Ok(any) = metrics::summarise(world.store(), data.id(), ALL_DROPS, watch.since, 0.0)
             else {
                 report.skip(data.id(), UNREADABLE);
                 continue;
             };
             let measured = any.iter().map(|series| series.last_at).max();
-            queueless = measured.is_some_and(|at| at >= fresh_from);
+            queueless = measured.is_some_and(|at| watch.fresh(at));
             newest = newest.max(measured);
         }
         match newest {
@@ -718,7 +751,7 @@ pub fn qos_class_dropping(world: &World, settings: &Settings, report: &mut Check
                 report.skip(data.id(), NONE_IN_WINDOW);
                 continue;
             }
-            Some(at) if at < fresh_from => {
+            Some(at) if !watch.fresh(at) => {
                 report.skip(data.id(), STOPPED);
                 continue;
             }
@@ -727,20 +760,27 @@ pub fn qos_class_dropping(world: &World, settings: &Settings, report: &mut Check
         let mut decided = queueless;
         let mut dropping: Vec<&Series> = Vec::new();
         for series in &runs {
-            let long_enough = series.points >= 5
-                && series.span_minutes() >= i64::from(thresholds.sustained_minutes);
-            // A class whose own series stopped while the device's did not is
-            // gone, or its counters could not be compared; one measured too
-            // briefly since a hole, with drops in what was measured, may be
-            // dropping or may have had a burst. A run of samples all under
-            // the threshold is a class not dropping now, however short.
-            if series.last_at < fresh_from || (!long_enough && series.over > 0) {
-                report.undecided(data.id(), &subject_of(series));
-                continue;
+            match watch.judge(series) {
+                // A class whose own series stopped while the device's did
+                // not, or whose counters could not be compared; or one
+                // measured too briefly since a hole, with drops in what was
+                // measured, which may be dropping or may have had a burst.
+                Judged::Unknown => report.undecided(data.id(), &subject_of(&series.instance)),
+                Judged::Not => decided = true,
+                Judged::Sustained => {
+                    decided = true;
+                    dropping.push(series);
+                }
             }
-            decided = true;
-            if long_enough && series.over_fraction() >= 0.75 {
-                dropping.push(series);
+        }
+        // A class that was dropping and has left no sample in the window is
+        // no cleaner for it.
+        for held in world.held("qos_class_dropping", data.id()) {
+            if !runs
+                .iter()
+                .any(|series| subject_of(&series.instance) == held.subject)
+            {
+                report.undecided(data.id(), &held.subject);
             }
         }
         if !decided {
@@ -768,18 +808,21 @@ pub fn qos_class_dropping(world: &World, settings: &Settings, report: &mut Check
                 };
             let what = match &class {
                 Some(class) => format!(
-                    "Class {} of policy {} ({} on {})",
-                    class.class, class.policy, class.direction, class.interface
+                    "{} {}: class {} of policy {} ({})",
+                    data.name(),
+                    class.interface,
+                    class.class,
+                    class.policy,
+                    class.direction
                 ),
-                None => format!("QoS class {}", series.instance),
+                None => format!("{}: QoS class {}", data.name(), series.instance),
             };
             let (title, severity, detail, drops) = if separated {
                 (
                     format!(
-                        "{what} has been dropping {:.0} packets a second to congestion for {} \
-                         minutes",
-                        series.avg,
-                        series.span_minutes()
+                        "{what} has been dropping {} a second to congestion {}",
+                        packets(series.avg),
+                        series.how_long()
                     ),
                     Severity::Medium,
                     "The class's queue is overflowing: more traffic is being offered to it than \
@@ -791,10 +834,10 @@ pub fn qos_class_dropping(world: &World, settings: &Settings, report: &mut Check
             } else {
                 (
                     format!(
-                        "{what} has been dropping {:.0} packets a second for {} minutes \
-                         (congestion or a rate limit: the counters do not say which)",
-                        series.avg,
-                        series.span_minutes()
+                        "{what} has been dropping {} a second {} (congestion or a rate limit: \
+                         the counters do not say which)",
+                        packets(series.avg),
+                        series.how_long()
                     ),
                     Severity::Low,
                     "No congestion counter is recorded for this device's classes — its platform \
@@ -806,45 +849,49 @@ pub fn qos_class_dropping(world: &World, settings: &Settings, report: &mut Check
                     "Drops (congestion and policing together)",
                 )
             };
-            let mut finding =
-                Finding::new("qos_class_dropping", data.id(), subject_of(series), title)
-                    .severity(severity)
-                    .detail(detail)
-                    .evidence(
-                        drops,
-                        format!(
-                            "average {:.1}/s, peak {:.1}/s (threshold {:.1}/s)",
-                            series.avg, series.max, thresholds.qos_drop_ps
-                        ),
+            let mut finding = Finding::new(
+                "qos_class_dropping",
+                data.id(),
+                subject_of(&series.instance),
+                title,
+            )
+            .severity(severity)
+            .detail(detail)
+            .evidence(
+                drops,
+                format!(
+                    "average {:.1}/s, peak {:.1}/s (threshold {:.1}/s)",
+                    series.avg, series.max, thresholds.qos_drop_ps
+                ),
+            )
+            .evidence(
+                "Window",
+                format!(
+                    "{} over {}, {:.0} % of them above the threshold",
+                    words::count(series.points as usize, "sample"),
+                    words::stretch(series.span_minutes()),
+                    series.over_fraction() * 100.0
+                ),
+            )
+            .evidence(
+                "Share of offered packets dropped",
+                beside(DROP_SHARE, &|share| {
+                    format!(
+                        "average {:.1} %, peak {:.1} % (every drop, whatever the reason)",
+                        share.avg, share.max
                     )
-                    .evidence(
-                        "Window",
-                        format!(
-                            "{} samples over {} minutes, {:.0} % of them above the threshold",
-                            series.points,
-                            series.span_minutes(),
-                            series.over_fraction() * 100.0
-                        ),
+                }),
+            )
+            .evidence(
+                "Traffic in the class",
+                beside(TRAFFIC, &|traffic| {
+                    format!(
+                        "average {}, peak {}",
+                        norm::speed(traffic.avg.max(0.0).round() as u64),
+                        norm::speed(traffic.max.max(0.0).round() as u64)
                     )
-                    .evidence(
-                        "Share of offered packets dropped",
-                        beside(DROP_SHARE, &|share| {
-                            format!(
-                                "average {:.1} %, peak {:.1} % (every drop, whatever the reason)",
-                                share.avg, share.max
-                            )
-                        }),
-                    )
-                    .evidence(
-                        "Traffic in the class",
-                        beside(TRAFFIC, &|traffic| {
-                            format!(
-                                "average {}, peak {}",
-                                norm::speed(traffic.avg.max(0.0).round() as u64),
-                                norm::speed(traffic.max.max(0.0).round() as u64)
-                            )
-                        }),
-                    );
+                }),
+            );
             match metrics::busiest_hour(world.store(), data.id(), metric, &series.instance, history)
             {
                 Ok(Some((hour, average))) => {

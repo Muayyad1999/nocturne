@@ -196,6 +196,10 @@ pub struct Insight {
     pub last_seen: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<i64>,
+    /// Why a resolved finding is over, as a sentence without its full stop.
+    /// Absent on one that ended before findings said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<String>,
     /// When a dismissal ends; absent while dismissed means "for good".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dismissed_until: Option<i64>,

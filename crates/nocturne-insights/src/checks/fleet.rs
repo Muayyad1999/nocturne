@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use crate::checks::skip_rest;
-use crate::metrics;
+use crate::checks::{STOPPED, TOO_SHORT, skip_rest};
+use crate::metrics::{Judged, Watch};
 use crate::model::{Finding, Suggestion};
 use crate::report::CheckReport;
 use crate::settings::Settings;
+use crate::words;
 use crate::world::{DeviceData, World};
 
 // ------------------------------------------------------- software versions
@@ -60,7 +61,7 @@ fn software_of(
     for data in devices.iter().filter(|data| world.is_target(data.id())) {
         match group_of(data) {
             Some(size) if size >= minimum => report.ok(data.id()),
-            Some(size) => report.skip(
+            Some(size) => report.nothing(
                 data.id(),
                 if size <= 1 {
                     "no other device of this model to compare with"
@@ -114,9 +115,15 @@ fn software_of(
                 .evidence("This device", format!("{model} running {version}"))
                 .evidence(
                     "Majority",
-                    format!("{} device(s) running {majority}", majority_devices.len()),
+                    format!(
+                        "{} running {majority}",
+                        words::count(majority_devices.len(), "device")
+                    ),
                 )
-                .evidence("Group", format!("{total} device(s) of model {model}"))
+                .evidence(
+                    "Group",
+                    format!("{} of model {model}", words::count(total, "device")),
+                )
                 .suggest(Suggestion::text(format!(
                     "Bring it to {majority} at the next window, or find out why it was left \
                      behind — a device that cannot take the standard image is usually out of \
@@ -252,7 +259,8 @@ fn duration(seconds: u64) -> String {
 // ----------------------------------------------------- sustained resources
 
 /// One sustained-metric check: CPU, memory and temperature differ only in the
-/// metric, the threshold and the words.
+/// metric, the threshold and the words. What counts as sustained, and what
+/// cannot be judged, is [`Watch`]'s to say.
 fn sustained(
     world: &World,
     settings: &Settings,
@@ -265,45 +273,63 @@ fn sustained(
     detail: &str,
 ) {
     let thresholds = &settings.thresholds;
-    let window = i64::from(thresholds.sustained_minutes.max(15)) * 4 * 60_000;
-    let since = world.now - window;
+    let watch = Watch::new(world.now, thresholds.sustained_minutes);
     for data in world.targets() {
         if !world.has_metric(data.id(), metric) {
             report.skip(data.id(), "this metric is not polled for the device");
             continue;
         }
-        let Ok(summary) = metrics::summarise(world.store(), data.id(), metric, since, threshold)
-        else {
+        let Ok(runs) = watch.runs(world.store(), data.id(), metric, threshold) else {
             report.skip(data.id(), "the samples of this metric could not be read");
             continue;
         };
-        if summary.is_empty() {
+        let Some(newest) = runs.iter().map(|series| series.last_at).max() else {
             report.skip(data.id(), "no samples of this metric inside the window");
             continue;
+        };
+        if !watch.fresh(newest) {
+            report.skip(data.id(), STOPPED);
+            continue;
         }
-        report.ok(data.id());
-        for series in summary {
-            if series.points < 5
-                || series.span_minutes() < i64::from(thresholds.sustained_minutes)
-                || series.over_fraction() < 0.75
-            {
-                continue;
-            }
-            let subject = if series.instance.is_empty() {
+        let subject_of = |instance: &str| {
+            if instance.is_empty() {
                 what.to_string()
             } else {
-                series.instance.clone()
-            };
+                instance.to_string()
+            }
+        };
+        // A sensor that fell out of the window while others are still read.
+        for held in world.held(check, data.id()) {
+            if !runs
+                .iter()
+                .any(|series| subject_of(&series.instance) == held.subject)
+            {
+                report.undecided(data.id(), &held.subject);
+            }
+        }
+        for series in runs {
+            let subject = subject_of(&series.instance);
+            match watch.judge(&series) {
+                Judged::Unknown => {
+                    report.undecided(data.id(), &subject);
+                    continue;
+                }
+                Judged::Not => {
+                    report.ok(data.id());
+                    continue;
+                }
+                Judged::Sustained => {}
+            }
             report.found(
                 Finding::new(
                     check,
                     data.id(),
                     subject.clone(),
                     format!(
-                        "{} {} has been over {threshold:.0}{unit} for {} minutes (average {:.0}{unit}, peak {:.0}{unit})",
+                        "{} {} has been over {threshold:.0}{unit} {} (average {:.0}{unit}, peak {:.0}{unit})",
                         data.name(),
                         subject,
-                        series.span_minutes(),
+                        series.how_long(),
                         series.avg,
                         series.max
                     ),
@@ -312,9 +338,9 @@ fn sustained(
                 .evidence(
                     "Window",
                     format!(
-                        "{} samples over {} minutes, {:.0} % of them above {threshold:.0}{unit}",
-                        series.points,
-                        series.span_minutes(),
+                        "{} over {}, {:.0} % of them above {threshold:.0}{unit}",
+                        words::count(series.points as usize, "sample"),
+                        words::stretch(series.span_minutes()),
                         series.over_fraction() * 100.0
                     ),
                 )
@@ -323,7 +349,7 @@ fn sustained(
             );
         }
     }
-    skip_rest(world, report, "this metric is not polled for the device");
+    skip_rest(world, report, TOO_SHORT);
 }
 
 pub fn high_cpu(world: &World, settings: &Settings, report: &mut CheckReport) {

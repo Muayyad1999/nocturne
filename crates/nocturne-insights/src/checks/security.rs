@@ -58,7 +58,7 @@ pub fn telnet_enabled(world: &World, _settings: &Settings, report: &mut CheckRep
     for_each_config(world, report, |data, config, report| {
         let lines = norm::vty_lines(config);
         if lines.is_empty() {
-            report.skip(data.id(), "the configuration has no `line vty` block");
+            report.nothing(data.id(), "the configuration has no `line vty` block");
             return;
         }
         let mut offending: Vec<(String, String)> = Vec::new();
@@ -134,7 +134,7 @@ pub fn http_server_enabled(world: &World, _settings: &Settings, report: &mut Che
         let on = config.section("ip http server").is_some();
         let off = config.section("no ip http server").is_some();
         if !on && !off {
-            report.skip(
+            report.nothing(
                 data.id(),
                 "the configuration does not mention the HTTP server either way",
             );
@@ -247,7 +247,7 @@ pub fn weak_enable_password(world: &World, _settings: &Settings, report: &mut Ch
         let password = config.lines_starting("enable password ").next();
         let secret = config.lines_starting("enable secret ").next();
         if password.is_none() && secret.is_none() {
-            report.skip(
+            report.nothing(
                 data.id(),
                 "no enable password or secret in the configuration (the device may authenticate \
                  through AAA instead)",
@@ -338,7 +338,7 @@ pub fn no_vty_acl(world: &World, _settings: &Settings, report: &mut CheckReport)
     for_each_config(world, report, |data, config, report| {
         let lines = norm::vty_lines(config);
         if lines.is_empty() {
-            report.skip(data.id(), "the configuration has no `line vty` block");
+            report.nothing(data.id(), "the configuration has no `line vty` block");
             return;
         }
         report.ok(data.id());

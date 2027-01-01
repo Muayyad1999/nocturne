@@ -12,7 +12,8 @@ use crate::checks::skip_rest;
 use crate::model::{Finding, Severity, Suggestion};
 use crate::report::CheckReport;
 use crate::settings::Settings;
-use crate::world::{DeviceData, World};
+use crate::words;
+use crate::world::{Config, DeviceData, Saved, Startup, World};
 
 /// Lines that differ between two reads of an unchanged device. The platform's
 /// own `config.ignore` patterns are applied as well (they are why the
@@ -68,9 +69,15 @@ fn meaningful(text: &str, data: &DeviceData) -> BTreeMap<String, usize> {
 ///   last updated …`, `ntp clock-period`, and whatever else the platform's
 ///   profile lists as display rather than configuration. Those differ between
 ///   any two reads and are not unsaved work.
-/// * **Snapshots from different moments.** If the running configuration was
-///   read an hour after the startup one, the device may well have been saved
-///   in between; the check says "not evaluated" rather than guessing.
+/// * **Two configurations from two backups.** Only what one backup read, in
+///   one session, can be compared: a device may well have been saved between
+///   two of them. The store keeps a configuration once however often it is
+///   read again, so its times do not say which two belong together — the
+///   configuration feature does (`config.unsaved`). Where it is not there to
+///   be asked, two snapshots stored close together are taken for a pair.
+/// * **A configuration newer than the last backup.** Nocturne stores the
+///   running configuration after a change it made; the startup configuration
+///   it has is from before.
 pub fn unsaved_config(world: &World, settings: &Settings, report: &mut CheckReport) {
     let window = i64::from(settings.thresholds.saved_pair_window_minutes) * 60_000;
     let redactor = Redactor::new();
@@ -86,14 +93,17 @@ pub fn unsaved_config(world: &World, settings: &Settings, report: &mut CheckRepo
             );
             continue;
         };
-        if (running.taken_at - startup.taken_at).abs() > window {
-            report.skip(
-                data.id(),
-                "the running and startup snapshots were not captured close enough together to be \
-                 compared",
-            );
-            continue;
-        }
+        let read_at = match pair(world, data, running, startup, window) {
+            Pair::Together(at) => at,
+            Pair::Saved => {
+                report.ok(data.id());
+                continue;
+            }
+            Pair::Not(reason) => {
+                report.skip(data.id(), reason);
+                continue;
+            }
+        };
         report.ok(data.id());
         let running_lines = meaningful(&running.tree.render(), data);
         let startup_lines = meaningful(&startup.text, data);
@@ -135,9 +145,14 @@ pub fn unsaved_config(world: &World, settings: &Settings, report: &mut CheckRepo
             data.id(),
             "running-config",
             format!(
-                "{} has {} unsaved configuration line(s)",
+                "{} has {} that {} not saved",
                 data.name(),
-                added.len() + removed.len()
+                words::count(added.len() + removed.len(), "configuration line"),
+                if added.len() + removed.len() == 1 {
+                    "is"
+                } else {
+                    "are"
+                }
             ),
         )
         .detail(
@@ -148,8 +163,10 @@ pub fn unsaved_config(world: &World, settings: &Settings, report: &mut CheckRepo
         .evidence(
             "Snapshots",
             format!(
-                "running version {} and startup version {}",
-                running.version_id, startup.version_id
+                "running version {} and startup version {}, read together at {}",
+                running.version_id,
+                startup.version_id,
+                words::utc(read_at)
             ),
         );
         if !added.is_empty() {
@@ -173,12 +190,76 @@ pub fn unsaved_config(world: &World, settings: &Settings, report: &mut CheckRepo
     skip_rest(world, report, "no stored configuration");
 }
 
+/// Whether the two configurations stored for a device say anything about each
+/// other.
+enum Pair {
+    /// One backup read both, then.
+    Together(i64),
+    /// One backup read both, and they were the same.
+    Saved,
+    Not(&'static str),
+}
+
+const NO_PAIR: &str = "the last backup did not read both the running and the startup \
+     configuration, so there are no two that can be compared";
+const SINCE_CHANGED: &str = "the running configuration was stored again since the last backup that \
+     read the startup configuration, so whether it was saved is not known until the next one";
+
+fn pair(
+    world: &World,
+    data: &DeviceData,
+    running: &Config,
+    startup: &Startup,
+    window: i64,
+) -> Pair {
+    // What the change pipeline stored, and no backup read since.
+    let from_a_change = matches!(running.source.as_str(), "pre-change" | "post-change")
+        && world
+            .backups
+            .as_ref()
+            .and_then(|backups| backups.get(data.id()))
+            .is_none_or(|read_at| *read_at <= running.taken_at);
+    let Some(saved) = world.saved.as_ref() else {
+        return if from_a_change || (running.taken_at - startup.taken_at).abs() > window {
+            Pair::Not(
+                "the running and startup snapshots were not captured close enough together to be \
+                 compared",
+            )
+        } else {
+            Pair::Together(running.taken_at.max(startup.taken_at))
+        };
+    };
+    match saved.get(data.id()) {
+        None | Some(Saved::NoPair) => Pair::Not(NO_PAIR),
+        Some(Saved::Yes) if from_a_change => Pair::Not(SINCE_CHANGED),
+        Some(Saved::Yes) => Pair::Saved,
+        Some(Saved::No {
+            running: version,
+            startup: other,
+            read_at,
+        }) => {
+            if *version == running.version_id && *other == startup.version_id {
+                Pair::Together(*read_at)
+            } else {
+                Pair::Not(SINCE_CHANGED)
+            }
+        }
+    }
+}
+
 // --------------------------------------------------------- no recent backup
 
 /// There is no recent copy of the device's configuration.
 ///
-/// Look-alike: a device with **no CLI access at all** (monitored over ICMP or
-/// SNMP only) cannot be backed up, and is not reported.
+/// Look-alikes this stays quiet about:
+///
+/// * **A device with no CLI access at all** (monitored over ICMP or SNMP
+///   only) cannot be backed up.
+/// * **A device whose type has no command that prints a configuration** — a
+///   simulated PC or server, a type that only knows how to look. There is
+///   nothing to have a copy of.
+/// * **A configuration nobody changed.** The store keeps it once, with the
+///   time it was new; how old the copy is is when a backup last read it.
 pub fn no_recent_backup(world: &World, settings: &Settings, report: &mut CheckReport) {
     if !world.config_feature {
         skip_rest(
@@ -191,15 +272,31 @@ pub fn no_recent_backup(world: &World, settings: &Settings, report: &mut CheckRe
     let age = i64::from(settings.thresholds.backup_age_days) * 86_400_000;
     for data in world.targets() {
         if data.device.transport == Transport::None {
-            report.skip(
+            report.nothing(
                 data.id(),
                 "the device has no CLI access, so there is nothing to back up",
             );
             continue;
         }
+        if data.no_config_command {
+            report.nothing(
+                data.id(),
+                "its device type has no command that prints a configuration, so there is nothing \
+                 to back up",
+            );
+            continue;
+        }
         report.ok(data.id());
-        let newest = data.config.as_ref().map(|config| config.taken_at);
-        let days = |at: i64| (world.now - at) / 86_400_000;
+        let read_again = world
+            .backups
+            .as_ref()
+            .and_then(|backups| backups.get(data.id()))
+            .copied();
+        let newest = data
+            .config
+            .as_ref()
+            .map(|config| config.taken_at.max(read_again.unwrap_or(config.taken_at)));
+        let old = |at: i64| words::count(((world.now - at) / 86_400_000) as usize, "day");
         match newest {
             Some(at) if world.now - at <= age => {}
             // An ageing backup is lower than one that never happened: on a
@@ -210,9 +307,9 @@ pub fn no_recent_backup(world: &World, settings: &Settings, report: &mut CheckRe
                     data.id(),
                     "running-config",
                     format!(
-                        "The newest configuration backup of {} is {} day(s) old",
+                        "The newest configuration backup of {} is {} old",
                         data.name(),
-                        days(at)
+                        old(at)
                     ),
                 )
                 .severity(Severity::Low)
@@ -221,10 +318,10 @@ pub fn no_recent_backup(world: &World, settings: &Settings, report: &mut CheckRe
                      with, nothing to restore after a hardware failure, and no way to tell what \
                      somebody changed.",
                 )
-                .evidence("Newest backup", format!("{} day(s) old", days(at)))
+                .evidence("Newest backup", words::utc(at))
                 .evidence(
-                    "Threshold",
-                    format!("{} day(s)", settings.thresholds.backup_age_days),
+                    "Reported from",
+                    words::count(settings.thresholds.backup_age_days as usize, "day"),
                 )
                 .suggest(Suggestion::text(
                     "Check why the schedule is not reaching this device — credentials and \
@@ -304,6 +401,15 @@ pub fn config_changed_outside_nocturne(
         let newest = &versions[0];
         let previous = &versions[1];
         if world.now - newest.taken_at > recent {
+            for held in world.held("config_changed_outside_nocturne", data.id()) {
+                report.over(
+                    &held.id,
+                    format!(
+                        "the change is more than {} old, and is not reported for longer than that",
+                        words::count(settings.thresholds.backup_age_days as usize, "day")
+                    ),
+                );
+            }
             continue;
         }
         if matches!(newest.source.as_str(), "pre-change" | "post-change") {
@@ -334,17 +440,24 @@ pub fn config_changed_outside_nocturne(
                  next person to look will not know it happened.",
             )
             .evidence(
-                "Changed at",
-                format!("{} (version {})", newest.taken_at, newest.id),
+                "First seen changed",
+                format!("{} (version {})", words::utc(newest.taken_at), newest.id),
             )
             .evidence(
                 "Previous version",
-                format!("{} (version {})", previous.taken_at, previous.id),
+                format!(
+                    "{} (version {})",
+                    words::utc(previous.taken_at),
+                    previous.id
+                ),
             )
             .evidence("How it was captured", newest.source.clone())
             .evidence(
                 "Window searched for a Nocturne change",
-                format!("± {} minutes", settings.thresholds.change_window_minutes),
+                format!(
+                    "{} before and after",
+                    words::count(settings.thresholds.change_window_minutes as usize, "minute")
+                ),
             )
             .suggest(
                 Suggestion::text(

@@ -3,12 +3,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nocturne_drivers::hier::format_vlan_ranges;
+use nocturne_drivers::model::Interface;
 
-use crate::checks::{NO_LINK, link_ends, owner, skip_link, skip_rest};
+use crate::checks::{
+    judge_link, link_ends, no_link_for_the_rest, nothing_on_link, owner, skip_link, skip_rest,
+};
 use crate::model::{Finding, Severity, Suggestion};
 use crate::norm::{self, Allowed, Mode};
 use crate::report::CheckReport;
 use crate::settings::Settings;
+use crate::words;
 use crate::world::{DeviceData, World, canonical};
 
 /// Every VLAN id a switch can have. An allowed list holding all of them is
@@ -22,6 +26,15 @@ fn allowed_of(data: &DeviceData, interface: &str) -> Allowed {
         Allowed::List(vlans) if is_every_vlan(&vlans) => Allowed::All,
         other => other,
     }
+}
+
+/// Known to be something else than a trunk, which is not the same as not
+/// known to be one.
+fn no_trunk(data: &DeviceData, port: &Interface) -> bool {
+    matches!(
+        norm::mode(data, port),
+        Some(Mode::Access) | Some(Mode::Routed)
+    )
 }
 
 // ------------------------------------------------------- native VLAN mismatch
@@ -41,23 +54,27 @@ pub fn native_vlan_mismatch(world: &World, _settings: &Settings, report: &mut Ch
         let (a, a_port, b, b_port) = match link_ends(world, link) {
             Ok(ends) => ends,
             Err(reason) => {
-                skip_link(report, link, reason);
+                skip_link(world, report, link, reason);
                 continue;
             }
         };
         let (Some(a_native), Some(b_native)) =
             (norm::native_vlan(a, a_port), norm::native_vlan(b, b_port))
         else {
-            skip_link(
-                report,
-                link,
-                "one end is not known to be a trunk, or its native VLAN is neither collected nor \
-                 in a configuration this reads",
-            );
+            if no_trunk(a, a_port) || no_trunk(b, b_port) {
+                nothing_on_link(world, report, link, "one end is not a trunk");
+            } else {
+                skip_link(
+                    world,
+                    report,
+                    link,
+                    "one end is not known to be a trunk, or its native VLAN is neither collected \
+                     nor in a configuration this reads",
+                );
+            }
             continue;
         };
-        report.ok(a.id());
-        report.ok(b.id());
+        judge_link(world, report, link);
         if a_native == b_native {
             continue;
         }
@@ -90,10 +107,7 @@ pub fn native_vlan_mismatch(world: &World, _settings: &Settings, report: &mut Ch
             far.name(),
             far_port.name
         ))
-        .commands([
-            format!("show interfaces {} switchport", near_port.name),
-            format!("show interfaces {} switchport", far_port.name),
-        ]);
+        .commands([format!("show interfaces {} switchport", near_port.name)]);
         if fixable {
             suggestion = suggestion.lines([
                 format!("interface {}", near_port.name),
@@ -130,7 +144,7 @@ pub fn native_vlan_mismatch(world: &World, _settings: &Settings, report: &mut Ch
             .suggest(suggestion),
         );
     }
-    skip_rest(world, report, NO_LINK);
+    no_link_for_the_rest(world, report);
 }
 
 // -------------------------------------------------------- trunk VLAN mismatch
@@ -152,14 +166,27 @@ pub fn trunk_vlan_mismatch(world: &World, _settings: &Settings, report: &mut Che
         let (a, a_port, b, b_port) = match link_ends(world, link) {
             Ok(ends) => ends,
             Err(reason) => {
-                skip_link(report, link, reason);
+                skip_link(world, report, link, reason);
                 continue;
             }
         };
-        let (Allowed::List(a_allowed), Allowed::List(b_allowed)) =
-            (allowed_of(a, &a_port.name), allowed_of(b, &b_port.name))
-        else {
+        let (a_carries, b_carries) = (allowed_of(a, &a_port.name), allowed_of(b, &b_port.name));
+        if no_trunk(a, a_port) || no_trunk(b, b_port) {
+            nothing_on_link(world, report, link, "one end is not a trunk");
+            continue;
+        }
+        if a_carries == Allowed::All || b_carries == Allowed::All {
+            nothing_on_link(
+                world,
+                report,
+                link,
+                "one end carries every VLAN: it has no explicit allowed VLAN list",
+            );
+            continue;
+        }
+        let (Allowed::List(a_allowed), Allowed::List(b_allowed)) = (a_carries, b_carries) else {
             skip_link(
+                world,
                 report,
                 link,
                 "one end has no explicit allowed VLAN list (or its configuration is not stored in \
@@ -169,6 +196,7 @@ pub fn trunk_vlan_mismatch(world: &World, _settings: &Settings, report: &mut Che
         };
         let (Some(a_vlans), Some(b_vlans)) = (a.vlans.as_ref(), b.vlans.as_ref()) else {
             skip_link(
+                world,
                 report,
                 link,
                 "no VLAN list collected for one end, so a real VLAN cannot be told from a gap in \
@@ -176,8 +204,7 @@ pub fn trunk_vlan_mismatch(world: &World, _settings: &Settings, report: &mut Che
             );
             continue;
         };
-        report.ok(a.id());
-        report.ok(b.id());
+        judge_link(world, report, link);
         let defined: BTreeSet<u16> = a_vlans
             .rows
             .iter()
@@ -269,15 +296,12 @@ pub fn trunk_vlan_mismatch(world: &World, _settings: &Settings, report: &mut Che
                         format_vlan_ranges(far_only)
                     ),
                 ])
-                .commands([
-                    format!("show interfaces {} trunk", near_port.name),
-                    format!("show interfaces {} trunk", far_port.name),
-                ]),
+                .commands([format!("show interfaces {} trunk", near_port.name)]),
             );
         }
         report.found(finding);
     }
-    skip_rest(world, report, NO_LINK);
+    no_link_for_the_rest(world, report);
 }
 
 // ------------------------------------------------------------ VLAN plumbing
@@ -342,7 +366,7 @@ pub fn vlan_not_on_trunk(world: &World, _settings: &Settings, report: &mut Check
             continue;
         }
         if trunks.explicit.is_empty() && !trunks.any_unrestricted {
-            report.skip(
+            report.nothing(
                 data.id(),
                 "the switch has no trunk, so there is no uplink a VLAN could be missing from",
             );
@@ -396,8 +420,8 @@ pub fn vlan_not_on_trunk(world: &World, _settings: &Settings, report: &mut Check
                     data.id(),
                     format!("VLAN {id}"),
                     format!(
-                        "VLAN {id} has {} port(s) on {} but no trunk carries it",
-                        ports.len(),
+                        "VLAN {id} has {} on {} but no trunk carries it",
+                        words::count(ports.len(), "port"),
                         data.name()
                     ),
                 )
@@ -444,11 +468,18 @@ pub fn unused_vlan(world: &World, _settings: &Settings, report: &mut CheckReport
             continue;
         }
         let trunks = trunks_of(data);
-        if trunks.any_unrestricted || trunks.any_unknown {
+        if trunks.any_unrestricted {
+            report.nothing(
+                data.id(),
+                "a trunk carries every VLAN, so a VLAN may be transiting rather than unused",
+            );
+            continue;
+        }
+        if trunks.any_unknown {
             report.skip(
                 data.id(),
-                "a trunk carries every VLAN (or its list cannot be read), so a VLAN may be \
-                 transiting rather than unused",
+                "a trunk's allowed VLAN list cannot be read from the stored configuration, so a \
+                 VLAN may be transiting rather than unused",
             );
             continue;
         }
@@ -548,7 +579,7 @@ fn vlan_names_of(world: &World, devices: &[&DeviceData], report: &mut CheckRepor
         if data.vlans.is_none() {
             report.skip(data.id(), "no VLAN list collected");
         } else if !any_named {
-            report.skip(
+            report.nothing(
                 data.id(),
                 "no switch has a VLAN name of its own, so there is nothing to compare",
             );
@@ -598,8 +629,9 @@ fn vlan_names_of(world: &World, devices: &[&DeviceData], report: &mut CheckRepor
                     data.id(),
                     format!("VLAN {id}"),
                     format!(
-                        "VLAN {id} is `{spelling}` on {} but `{majority_spelling}` on {majority_count} other switch(es)",
-                        data.name()
+                        "VLAN {id} is `{spelling}` on {} but `{majority_spelling}` on {}",
+                        data.name(),
+                        words::count(majority_count, "other switch")
                     ),
                 )
                 .detail(
@@ -700,8 +732,9 @@ pub fn mac_flapping(world: &World, settings: &Settings, report: &mut CheckReport
                     data.id(),
                     format!("VLAN {vlan} {from_name} ↔ {to_name}"),
                     format!(
-                        "{} addresses in VLAN {vlan} moved from {from_name} to {to_name} between two collections",
-                        macs.len()
+                        "{}: {} in VLAN {vlan} moved from {from_name} to {to_name} at once",
+                        data.name(),
+                        words::count(macs.len(), "address")
                     ),
                 )
                 .severity(Severity::High)
@@ -714,8 +747,8 @@ pub fn mac_flapping(world: &World, settings: &Settings, report: &mut CheckReport
                 .evidence("Addresses", format!("{} moved", macs.len()))
                 .evidence("Examples", examples.join(", "))
                 .evidence(
-                    "Collections",
-                    format!("{} → {}", before.at, now.at),
+                    "MAC tables compared",
+                    format!("{} and {}", words::utc(before.at), words::utc(now.at)),
                 )
                 .suggest(
                     Suggestion::text(format!(

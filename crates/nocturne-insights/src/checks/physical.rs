@@ -2,15 +2,18 @@
 
 use nocturne_drivers::model::Interface;
 
-use crate::checks::{NO_LINK, link_ends, owner, skip_link, skip_rest};
+use crate::checks::{
+    STOPPED, TOO_SHORT, judge_link, link_ends, no_link_for_the_rest, owner, skip_link, skip_rest,
+};
 use crate::links::Link;
 use crate::logs;
-use crate::metrics;
+use crate::metrics::{Judged, Watch};
 use crate::model::{Finding, Severity, Suggestion};
 use crate::norm::{self, Duplex};
 use crate::report::CheckReport;
 use crate::settings::Settings;
 use crate::world::{DeviceData, World};
+use crate::{metrics, words};
 
 /// Speeds at which half duplex is a fault rather than a period detail.
 /// 10BASE-T hubs were half duplex by design; 100 Mb/s and above with a switch
@@ -38,21 +41,21 @@ pub fn duplex_mismatch(world: &World, _settings: &Settings, report: &mut CheckRe
         let (a, a_port, b, b_port) = match link_ends(world, link) {
             Ok(ends) => ends,
             Err(reason) => {
-                skip_link(report, link, reason);
+                skip_link(world, report, link, reason);
                 continue;
             }
         };
         let (a_duplex, b_duplex) = (norm::duplex(&a_port.duplex), norm::duplex(&b_port.duplex));
         if a_duplex == Duplex::Unresolved || b_duplex == Duplex::Unresolved {
             skip_link(
+                world,
                 report,
                 link,
                 "one end does not report a resolved duplex (still negotiating, or not collected)",
             );
             continue;
         }
-        report.ok(a.id());
-        report.ok(b.id());
+        judge_link(world, report, link);
         if a_duplex == b_duplex {
             continue;
         }
@@ -100,7 +103,7 @@ pub fn duplex_mismatch(world: &World, _settings: &Settings, report: &mut CheckRe
         }
         report.found(finding);
     }
-    skip_rest(world, report, NO_LINK);
+    no_link_for_the_rest(world, report);
 }
 
 fn describe(port: &Interface) -> String {
@@ -153,10 +156,9 @@ fn duplex_suggestion(
             .find(|child| child.text.starts_with("duplex ") && child.text != "duplex auto")
             .map(|child| child.text.clone())
     };
-    let commands = [
-        format!("show interfaces {}", near_port.name),
-        format!("show interfaces {}", far_port.name),
-    ];
+    // For this device only: these are offered to run on it, and the port of
+    // the other end is a different port here.
+    let commands = [format!("show interfaces {}", near_port.name)];
     match (forced(near, near_port), forced(far, far_port)) {
         (Some(line), _) => Suggestion::text(format!(
             "{} {} has `{line}` in its configuration. Set both ends to auto-negotiate, starting \
@@ -220,6 +222,7 @@ pub fn half_duplex_uplink(world: &World, _settings: &Settings, report: &mut Chec
             };
             if norm::duplex(&port.duplex) == Duplex::Unresolved {
                 report.skip(data.id(), "the port does not report a resolved duplex");
+                report.undecided(data.id(), &port.name);
                 continue;
             }
             report.ok(data.id());
@@ -250,7 +253,8 @@ pub fn half_duplex_uplink(world: &World, _settings: &Settings, report: &mut Chec
                     data.id(),
                     &port.name,
                     format!(
-                        "{} is half duplex at {} with {} plugged into it",
+                        "{} {} is half duplex at {} with {} plugged into it",
+                        data.name(),
                         port.name,
                         port.speed_bps.map(norm::speed).unwrap_or_default(),
                         if neighbor.device.is_empty() {
@@ -282,6 +286,7 @@ pub fn half_duplex_uplink(world: &World, _settings: &Settings, report: &mut Chec
                 ),
             );
         }
+        report.nothing(data.id(), "no port with a neighbour");
     }
     skip_rest(world, report, "no port with a neighbour");
 }
@@ -298,12 +303,13 @@ pub fn speed_mismatch(world: &World, _settings: &Settings, report: &mut CheckRep
         let (a, a_port, b, b_port) = match link_ends(world, link) {
             Ok(ends) => ends,
             Err(reason) => {
-                skip_link(report, link, reason);
+                skip_link(world, report, link, reason);
                 continue;
             }
         };
         if a_port.oper_up != Some(true) || b_port.oper_up != Some(true) {
             skip_link(
+                world,
                 report,
                 link,
                 "the link is not up at both ends, so the reported speeds are configured \
@@ -312,11 +318,10 @@ pub fn speed_mismatch(world: &World, _settings: &Settings, report: &mut CheckRep
             continue;
         }
         let (Some(a_speed), Some(b_speed)) = (a_port.speed_bps, b_port.speed_bps) else {
-            skip_link(report, link, "one end reports no speed");
+            skip_link(world, report, link, "one end reports no speed");
             continue;
         };
-        report.ok(a.id());
-        report.ok(b.id());
+        judge_link(world, report, link);
         if a_speed == b_speed {
             continue;
         }
@@ -361,14 +366,11 @@ pub fn speed_mismatch(world: &World, _settings: &Settings, report: &mut CheckRep
                     "Confirm on both devices. If the speeds really differ, one end is hard-coded: \
                      set both to auto-negotiate during a maintenance window.",
                 )
-                .commands([
-                    format!("show interfaces {}", near_port.name),
-                    format!("show interfaces {}", far_port.name),
-                ]),
+                .commands([format!("show interfaces {}", near_port.name)]),
             ),
         );
     }
-    skip_rest(world, report, NO_LINK);
+    no_link_for_the_rest(world, report);
 }
 
 /// MTU slack that is a counting convention rather than a difference: the
@@ -385,20 +387,19 @@ pub fn mtu_mismatch(world: &World, _settings: &Settings, report: &mut CheckRepor
         let (a, a_port, b, b_port) = match link_ends(world, link) {
             Ok(ends) => ends,
             Err(reason) => {
-                skip_link(report, link, reason);
+                skip_link(world, report, link, reason);
                 continue;
             }
         };
         if a_port.oper_up != Some(true) || b_port.oper_up != Some(true) {
-            skip_link(report, link, "the link is not up at both ends");
+            skip_link(world, report, link, "the link is not up at both ends");
             continue;
         }
         let (Some(a_mtu), Some(b_mtu)) = (a_port.mtu, b_port.mtu) else {
-            skip_link(report, link, "one end reports no MTU");
+            skip_link(world, report, link, "one end reports no MTU");
             continue;
         };
-        report.ok(a.id());
-        report.ok(b.id());
+        judge_link(world, report, link);
         if a_mtu.abs_diff(b_mtu) <= MTU_SLACK {
             continue;
         }
@@ -443,17 +444,17 @@ pub fn mtu_mismatch(world: &World, _settings: &Settings, report: &mut CheckRepor
                     "Decide which MTU the link should carry and set both ends to it. Raising an \
                      MTU is safe; lowering one mid-path is what breaks tunnels.",
                 )
-                .commands([
-                    format!("show interfaces {}", near_port.name),
-                    format!("show interfaces {}", far_port.name),
-                ]),
+                .commands([format!("show interfaces {}", near_port.name)]),
             ),
         );
     }
-    skip_rest(world, report, NO_LINK);
+    no_link_for_the_rest(world, report);
 }
 
 // --------------------------------------------------------- interface errors
+
+/// Fewer packets than this are too few to make a rate of.
+const RATE_FROM_PACKETS: u64 = 1_000;
 
 /// Input errors growing between the last two collections.
 ///
@@ -464,8 +465,12 @@ pub fn mtu_mismatch(world: &World, _settings: &Settings, report: &mut CheckRepor
 /// * **A counter that went backwards** (`clear counters`, a reboot, a 32-bit
 ///   wrap): there is no rate to compute, so the port is not evaluated.
 /// * **A handful of errors on a busy port.** The rate is measured against the
-///   packets the port actually carried, so one error in ten million is not a
+///   packets the port actually received, so one error in ten million is not a
 ///   finding; and a growth smaller than the minimum is never one.
+///
+/// A port that received next to nothing else has no rate: "7450311 errors per
+/// million packets" was 22 errors and three packets. Such a port is reported
+/// with the two numbers, and never as severe as a rate would make it.
 pub fn interface_errors(world: &World, settings: &Settings, report: &mut CheckReport) {
     let thresholds = &settings.thresholds;
     for data in world.targets() {
@@ -487,8 +492,10 @@ pub fn interface_errors(world: &World, settings: &Settings, report: &mut CheckRe
             continue;
         }
         let minutes = elapsed_ms as f64 / 60_000.0;
+        let stretch = words::stretch(minutes.round() as i64);
         for port in &now.rows {
             let Some(was) = data.previous_interface(&port.name) else {
+                report.undecided(data.id(), &port.name);
                 continue;
             };
             let delta = |now: Option<u64>, before: Option<u64>| -> Option<Option<u64>> {
@@ -501,6 +508,7 @@ pub fn interface_errors(world: &World, settings: &Settings, report: &mut CheckRe
             let crcs = delta(port.counters.crc, was.counters.crc);
             if errors.is_none() && crcs.is_none() {
                 report.skip(data.id(), "no error counters were collected");
+                report.undecided(data.id(), &port.name);
                 continue;
             }
             if errors == Some(None) || crcs == Some(None) {
@@ -508,53 +516,79 @@ pub fn interface_errors(world: &World, settings: &Settings, report: &mut CheckRe
                     data.id(),
                     "an error counter went backwards (counters cleared, a restart, or a wrap)",
                 );
+                report.undecided(data.id(), &port.name);
                 continue;
             }
             report.ok(data.id());
             // IOS counts CRCs inside input errors; the larger growth is the
-            // honest figure rather than their sum.
-            let grew = errors
-                .flatten()
-                .unwrap_or(0)
-                .max(crcs.flatten().unwrap_or(0));
+            // honest figure rather than their sum — and it is the counter
+            // whose two readings are shown.
+            let (errors, crcs) = (errors.flatten().unwrap_or(0), crcs.flatten().unwrap_or(0));
+            let (grew, counter, from, to) = if crcs > errors {
+                (crcs, "CRC errors", was.counters.crc, port.counters.crc)
+            } else {
+                (
+                    errors,
+                    "input errors",
+                    was.counters.in_errors,
+                    port.counters.in_errors,
+                )
+            };
             if grew < thresholds.interface_error_min_delta {
                 continue;
             }
             let packets = delta(port.counters.in_packets, was.counters.in_packets).flatten();
-            let (rate_label, rate, over) = match packets {
-                Some(packets) if packets > 0 => {
-                    let ppm = grew as f64 * 1_000_000.0 / packets as f64;
-                    (
-                        format!("{ppm:.0} errors per million packets ({packets} packets)"),
-                        ppm,
-                        ppm >= thresholds.interface_error_ppm,
-                    )
-                }
-                _ => {
-                    let per_minute = grew as f64 / minutes;
-                    (
-                        format!("{per_minute:.1} errors a minute (packet counts not collected)"),
-                        per_minute,
-                        per_minute >= 1.0,
-                    )
-                }
+            // The packet counters hold the good ones.
+            let arrived = packets.map(|packets| packets.saturating_add(grew));
+            let per_minute = grew as f64 / minutes;
+            let ppm = arrived.map(|arrived| grew as f64 * 1_000_000.0 / arrived.max(1) as f64);
+            let (title, rate, over, severe) = match (packets, arrived, ppm) {
+                (Some(_), Some(arrived), Some(ppm)) if arrived >= RATE_FROM_PACKETS => (
+                    format!("{} arrived damaged", words::share(grew, arrived)),
+                    format!(
+                        "{ppm:.0} errors per million packets ({} arrived), reported from {:.0}",
+                        words::count(arrived as usize, "packet"),
+                        thresholds.interface_error_ppm
+                    ),
+                    ppm >= thresholds.interface_error_ppm,
+                    ppm >= thresholds.interface_error_ppm * 10.0,
+                ),
+                (Some(good), _, Some(ppm)) => (
+                    format!(
+                        "{} and only {} in {stretch}",
+                        words::count(grew as usize, "error"),
+                        words::count(good as usize, "good packet"),
+                    ),
+                    "too few packets arrived to make a rate of".to_string(),
+                    ppm >= thresholds.interface_error_ppm,
+                    false,
+                ),
+                _ => (
+                    format!("{per_minute:.1} a minute"),
+                    format!("{per_minute:.1} errors a minute (packet counts not collected)"),
+                    per_minute >= 1.0,
+                    false,
+                ),
             };
             if !over {
                 continue;
             }
-            let severity = if rate >= thresholds.interface_error_ppm * 10.0 {
-                Severity::High
-            } else {
-                Severity::Medium
-            };
             report.found(
                 Finding::new(
                     "interface_errors",
                     data.id(),
                     &port.name,
-                    format!("{} is taking input errors: {rate_label}", port.name),
+                    format!(
+                        "{} {} is taking input errors: {title}",
+                        data.name(),
+                        port.name
+                    ),
                 )
-                .severity(severity)
+                .severity(if severe {
+                    Severity::High
+                } else {
+                    Severity::Medium
+                })
                 .detail(
                     "Input errors are counted on receipt, so the fault is in the cable, the \
                      transceiver, or what the far end is transmitting — not in this port's own \
@@ -564,13 +598,13 @@ pub fn interface_errors(world: &World, settings: &Settings, report: &mut CheckRe
                 .evidence(
                     "Growth",
                     format!(
-                        "+{grew} over {:.0} minutes ({} → {})",
-                        minutes,
-                        was.counters.in_errors.or(was.counters.crc).unwrap_or(0),
-                        port.counters.in_errors.or(port.counters.crc).unwrap_or(0)
+                        "+{} {counter} in {stretch} ({} → {})",
+                        words::grouped(grew),
+                        words::grouped(from.unwrap_or(0)),
+                        words::grouped(to.unwrap_or(0))
                     ),
                 )
-                .evidence("Rate", rate_label)
+                .evidence("Rate", rate)
                 .evidence("Port", describe(port))
                 .suggest(
                     Suggestion::text(
@@ -592,10 +626,10 @@ pub fn interface_errors(world: &World, settings: &Settings, report: &mut CheckRe
 /// reports one flap twice (`%LINK-3-UPDOWN` and `%LINEPROTO-5-UPDOWN`), and
 /// counting lines would halve the threshold without saying so. Counted this
 /// way the figure means the same thing as the sampled one.
-fn changes_logged(events: &[logs::LinkEvent]) -> Vec<(String, u32, i64)> {
+fn changes_logged(events: &[logs::LinkEvent], since: i64) -> Vec<(String, u32, i64)> {
     let mut per_interface: std::collections::BTreeMap<&str, Vec<&logs::LinkEvent>> =
         Default::default();
-    for event in events {
+    for event in events.iter().filter(|event| event.at >= since) {
         per_interface
             .entry(event.interface.as_str())
             .or_default()
@@ -628,6 +662,11 @@ fn changes_logged(events: &[logs::LinkEvent]) -> Vec<(String, u32, i64)> {
 /// (monitoring stopped polling it), or whose samples or log entries could not
 /// be read.
 ///
+/// A device that logged a link change earlier (within `history_hours`) and
+/// none in the hour is one that reports them and had none to report: that is
+/// a verdict. Without it a port that stopped flapping on a device that is not
+/// polled would be listed until nobody had been able to judge it for a week.
+///
 /// Look-alike: a port that is **administratively down now** flapped before
 /// somebody shut it; that is history, not a fault, and is not reported.
 pub fn interface_flapping(world: &World, settings: &Settings, report: &mut CheckReport) {
@@ -635,7 +674,8 @@ pub fn interface_flapping(world: &World, settings: &Settings, report: &mut Check
     let threshold = settings.thresholds.flap_transitions_per_hour;
     // One read for the whole fleet. A failure stays one, so that it reads as
     // "could not be read" and never as "nothing was logged".
-    let events = logs::link_events(world.store(), since);
+    let known_from = world.now - i64::from(settings.thresholds.history_hours.max(1)) * 3_600_000;
+    let events = logs::link_events(world.store(), known_from);
 
     for data in world.targets() {
         let sampled = if world.has_metric(data.id(), "if.oper") {
@@ -649,7 +689,7 @@ pub fn interface_flapping(world: &World, settings: &Settings, report: &mut Check
             .map(|events| events.get(data.id()).map(Vec::as_slice));
         let (counted, from_samples) = match (sampled, logged) {
             (Ok(Some(counted)), _) => (counted, true),
-            (_, Ok(Some(events))) => (changes_logged(events), false),
+            (_, Ok(Some(events))) => (changes_logged(events, since), false),
             (Err(_), Err(_)) => {
                 report.skip(
                     data.id(),
@@ -661,7 +701,7 @@ pub fn interface_flapping(world: &World, settings: &Settings, report: &mut Check
                 report.skip(
                     data.id(),
                     "the device's `if.oper` samples could not be read, and it logged no link \
-                     changes in the last hour to count instead",
+                     changes to count instead",
                 );
                 continue;
             }
@@ -676,7 +716,8 @@ pub fn interface_flapping(world: &World, settings: &Settings, report: &mut Check
             (Ok(None), Ok(None)) => {
                 report.skip(
                     data.id(),
-                    "neither monitoring samples nor log entries for this device in the last hour",
+                    "monitoring took no samples of this device's ports in the last hour, and it \
+                     logged no link changes that would show it reports them",
                 );
                 continue;
             }
@@ -701,7 +742,11 @@ pub fn interface_flapping(world: &World, settings: &Settings, report: &mut Check
                     "interface_flapping",
                     data.id(),
                     &name,
-                    format!("{name} changed state {transitions} times in the last hour"),
+                    format!(
+                        "{} {name} went up and down: {} in the last hour",
+                        data.name(),
+                        words::count(transitions as usize, "change")
+                    ),
                 )
                 .detail(
                     "A link that keeps coming and going takes spanning tree, routing adjacencies \
@@ -712,7 +757,8 @@ pub fn interface_flapping(world: &World, settings: &Settings, report: &mut Check
                 .evidence(
                     "Transitions",
                     format!(
-                        "{transitions} in the last hour (threshold {threshold}), last at {last}"
+                        "{transitions} in the last hour (reported from {threshold}), last seen {}",
+                        words::utc(last)
                     ),
                 )
                 .evidence(
@@ -760,6 +806,18 @@ pub fn err_disabled(world: &World, settings: &Settings, report: &mut CheckReport
             );
             continue;
         }
+        // Whether the port is still down is in the interface data, and does
+        // not stop being true when the line in the log has grown old.
+        for held in world.held("err_disabled", data.id()) {
+            let Some(port) = data.interface(&held.subject) else {
+                continue;
+            };
+            if port.oper_up == Some(true) || port.admin_up == Some(false) {
+                report.judged(data.id(), &held.subject);
+            } else {
+                report.stands(&held.id);
+            }
+        }
         let (Ok(with_logs), Ok(events)) = (&with_logs, &events) else {
             report.skip(data.id(), "the device's log entries could not be read");
             continue;
@@ -789,7 +847,11 @@ pub fn err_disabled(world: &World, settings: &Settings, report: &mut CheckReport
                     "err_disabled",
                     data.id(),
                     &port.name,
-                    format!("{} was disabled by the switch and is still down", port.name),
+                    format!(
+                        "{} {} was disabled by the switch itself and is still down",
+                        data.name(),
+                        port.name
+                    ),
                 )
                 .detail(
                     "The switch shut the port itself to protect the network. Until the cause is \
@@ -797,7 +859,10 @@ pub fn err_disabled(world: &World, settings: &Settings, report: &mut CheckReport
                      recovery, if it is on, will shut it again.",
                 )
                 .evidence("Cause", event.cause.clone())
-                .evidence("Log entry", event.message.clone())
+                .evidence(
+                    format!("Log entry, {}", words::utc(event.at)),
+                    event.message.clone(),
+                )
                 .evidence(
                     "Port now",
                     format!(
@@ -872,6 +937,14 @@ pub fn down_uplink(world: &World, _settings: &Settings, report: &mut CheckReport
                 })
             });
             let Some(neighbor) = seen else {
+                // Two collections after the link failed nothing remembers
+                // the neighbour any more. The port is as down as it was.
+                for held in world.held("down_uplink", data.id()) {
+                    if crate::world::canonical(&held.subject) == crate::world::canonical(&port.name)
+                    {
+                        report.stands(&held.id);
+                    }
+                }
                 continue;
             };
             report.found(
@@ -880,7 +953,8 @@ pub fn down_uplink(world: &World, _settings: &Settings, report: &mut CheckReport
                     data.id(),
                     &port.name,
                     format!(
-                        "{} is up but has no link, and {} was plugged into it",
+                        "{} {} has no link, though it is not shut, and {} was plugged into it",
+                        data.name(),
                         port.name,
                         if neighbor.device.is_empty() {
                             "a network device".to_string()
@@ -925,51 +999,80 @@ pub fn down_uplink(world: &World, _settings: &Settings, report: &mut CheckReport
 
 // -------------------------------------------------------- high utilisation
 
+const NO_UTILISATION: &str = "no interface utilisation samples for this device";
+
 /// A port that spent a long stretch over the utilisation threshold.
 ///
-/// Look-alike: **one busy poll** is not congestion, so a port must be over
-/// the threshold for most of a window of at least the sustained period, with
-/// enough samples in it to mean anything.
+/// Look-alikes this stays quiet about:
+///
+/// * **One busy poll** is not congestion, so a port must be over the
+///   threshold for most of a window of at least the sustained period, with
+///   enough samples in it to mean anything.
+/// * **A series with a hole in it.** Only the samples since the last hole
+///   count: ten measured minutes on each side of half an hour in which the
+///   device did not answer are not fifty minutes over the threshold.
+/// * **Samples that stopped.** What a port did before monitoring lost it is
+///   neither "still busy" nor "quiet again"; the port is undecided, and a
+///   finding about it is held as it is.
 pub fn high_utilisation(world: &World, settings: &Settings, report: &mut CheckReport) {
     let thresholds = &settings.thresholds;
-    let window = i64::from(thresholds.sustained_minutes.max(15)) * 4 * 60_000;
-    let since = world.now - window;
+    let watch = Watch::new(world.now, thresholds.sustained_minutes);
     let history = world.now - i64::from(thresholds.history_hours) * 3_600_000;
 
     for data in world.targets() {
         if !world.has_metric(data.id(), "if.util_pct") {
-            report.skip(
-                data.id(),
-                "no interface utilisation samples for this device",
-            );
+            report.skip(data.id(), NO_UTILISATION);
             continue;
         }
-        let Ok(summary) = metrics::summarise(
+        let Ok(runs) = watch.runs(
             world.store(),
             data.id(),
             "if.util_pct",
-            since,
             thresholds.utilisation_pct,
         ) else {
             report.skip(data.id(), "the utilisation samples could not be read");
             continue;
         };
-        if summary.is_empty() {
+        let name_of = |instance: &str| {
+            data.interface(instance)
+                .map(|port| port.name.clone())
+                .unwrap_or_else(|| instance.to_string())
+        };
+        let Some(newest) = runs.iter().map(|series| series.last_at).max() else {
             report.skip(data.id(), "no utilisation samples inside the window");
             continue;
+        };
+        if !watch.fresh(newest) {
+            report.skip(data.id(), STOPPED);
+            continue;
         }
-        report.ok(data.id());
-        for series in summary {
-            if series.points < 5
-                || series.span_minutes() < i64::from(thresholds.sustained_minutes)
-                || series.over_fraction() < 0.75
-            {
+        for held in world.held("high_utilisation", data.id()) {
+            let measured = runs
+                .iter()
+                .any(|series| name_of(&series.instance) == held.subject);
+            if measured {
                 continue;
             }
-            let name = data
-                .interface(&series.instance)
-                .map(|port| port.name.clone())
-                .unwrap_or_else(|| series.instance.clone());
+            // Out of the window altogether. A port without a link carries
+            // nothing; of any other, nobody knows.
+            match data.interface(&held.subject).map(|port| port.oper_up) {
+                Some(Some(false)) => report.judged(data.id(), &held.subject),
+                _ => report.undecided(data.id(), &held.subject),
+            }
+        }
+        for series in runs {
+            let name = name_of(&series.instance);
+            match watch.judge(&series) {
+                Judged::Unknown => {
+                    report.undecided(data.id(), &name);
+                    continue;
+                }
+                Judged::Not => {
+                    report.ok(data.id());
+                    continue;
+                }
+                Judged::Sustained => {}
+            }
             let peak = metrics::busiest_hour(
                 world.store(),
                 data.id(),
@@ -982,9 +1085,10 @@ pub fn high_utilisation(world: &World, settings: &Settings, report: &mut CheckRe
                 data.id(),
                 &name,
                 format!(
-                    "{name} has been over {:.0} % for {} minutes (average {:.0} %, peak {:.0} %)",
+                    "{} {name} has been over {:.0} % {} (average {:.0} %, peak {:.0} %)",
+                    data.name(),
                     thresholds.utilisation_pct,
-                    series.span_minutes(),
+                    series.how_long(),
                     series.avg,
                     series.max
                 ),
@@ -997,9 +1101,9 @@ pub fn high_utilisation(world: &World, settings: &Settings, report: &mut CheckRe
             .evidence(
                 "Window",
                 format!(
-                    "{} samples over {} minutes, {:.0} % of them above the threshold",
-                    series.points,
-                    series.span_minutes(),
+                    "{} over {}, {:.0} % of them above the threshold",
+                    words::count(series.points as usize, "sample"),
+                    words::stretch(series.span_minutes()),
                     series.over_fraction() * 100.0
                 ),
             )
@@ -1024,7 +1128,7 @@ pub fn high_utilisation(world: &World, settings: &Settings, report: &mut CheckRe
             report.found(finding);
         }
     }
-    skip_rest(world, report, "no utilisation samples for this device");
+    skip_rest(world, report, TOO_SHORT);
 }
 
 #[cfg(test)]

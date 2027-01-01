@@ -13,6 +13,7 @@ nocturne-drivers.workspace = true
 # For `Redactor`: a configuration line that becomes a finding's evidence is
 # redacted before anybody, or any model, sees it.
 nocturne-ai.workspace = true
+chrono.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

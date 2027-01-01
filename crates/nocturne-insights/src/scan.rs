@@ -19,13 +19,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::{Duration, Instant};
 
+use crate::alerts::{self, After};
 use crate::catalogue::{self, Check};
-use crate::db;
+use crate::checks;
+use crate::db::{self, Examined};
 use crate::links;
 use crate::model::{Category, Finding, Insight, Severity, State};
 use crate::report::CheckReport;
 use crate::settings::{self, Problem, Settings};
-use crate::world::{self, AppliedChange, LoadRequest, World};
+use crate::words;
+use crate::world::{self, AppliedChange, LoadRequest, QosRead, Saved, World};
 
 /// How the reason of a check that a setting kept from running begins. A
 /// scan limited to other checks keeps a check's last row only if that row
@@ -38,6 +41,19 @@ const CHANGES_PAGE: usize = 500;
 /// More pages than anybody has changes for. What is still full after them does
 /// not page at all.
 const CHANGES_PAGES: usize = 200;
+/// The same two figures for the classes of `monitor.qos`.
+const QOS_PAGE: usize = 5_000;
+const QOS_PAGES: usize = 50;
+
+/// The automatic scan waits for the collecting to pause, but not for ever: a
+/// network that is polled all the time never pauses. This many delays after
+/// the first event, and never more than a minute, it runs all the same.
+const PATIENCE: u32 = 12;
+const PATIENCE_MAX: Duration = Duration::from_secs(60);
+
+/// What a switched-off check found when somebody ran it by hand is kept for
+/// this long after it was last seen.
+const BY_HAND_MS: i64 = 86_400_000;
 
 /// Scans in progress, and devices waiting for the next automatic one.
 #[derive(Default)]
@@ -60,9 +76,10 @@ pub struct CheckCoverage {
     pub findings: usize,
     /// Why it could not decide, worst first: `(reason, devices)`.
     pub reasons: Vec<Reason>,
-    /// When the scan this row is from ran. A scan limited to some checks
-    /// keeps every other check's row from the last scan that ran it, so the
-    /// rows of one coverage need not all be from the same scan.
+    /// When the newest scan this row is from ran. What a check said about a
+    /// device stands until a scan asks it about that device again, so the
+    /// rows of one coverage — and the devices of one row — need not all be
+    /// from the same scan.
     #[serde(default)]
     pub scanned_at: i64,
 }
@@ -73,11 +90,23 @@ pub struct Reason {
     pub devices: usize,
 }
 
-/// The whole last scan: what ran, over how much, and what it could not see.
+/// What is known about the whole network: what every check could say about
+/// every device, the last time a scan asked it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Coverage {
+    /// When the last scan ran, of whatever extent.
     pub scanned_at: i64,
+    /// Every device the scans cover.
     pub devices: usize,
+    /// How many of them the last scan looked at: one, after most collections.
+    #[serde(default)]
+    pub scanned: usize,
+    /// When a scan last asked every enabled check about every device.
+    #[serde(default)]
+    pub full_at: Option<i64>,
+    /// The oldest answer in the rows below.
+    #[serde(default)]
+    pub oldest_at: Option<i64>,
     /// How the links the link-based checks used were worked out.
     pub link_source: String,
     pub links: usize,
@@ -131,6 +160,7 @@ pub(crate) fn to_insight(
         first_seen: now,
         last_seen: now,
         resolved_at: None,
+        ended: None,
         dismissed_until: None,
         dismissed_at: None,
         dismiss_note: None,
@@ -148,13 +178,13 @@ fn not_run(check: &Check, world: &World, enabled: bool, reasons: Vec<String>) ->
         category: check.category,
         enabled,
         evaluated: 0,
-        skipped: world.target_count(),
+        skipped: world.devices.len(),
         findings: 0,
         reasons: reasons
             .into_iter()
             .map(|reason| Reason {
                 reason,
-                devices: world.target_count(),
+                devices: world.devices.len(),
             })
             .collect(),
         scanned_at: world.now,
@@ -172,10 +202,10 @@ fn could_not_run(check: &Check, world: &World, problems: &[Problem]) -> CheckCov
     not_run(check, world, true, reasons)
 }
 
-/// What a check said the last time a scan ran it, for a scan that was asked
-/// to run others. Only a row of the check having run: one that said it was
-/// switched off, or that a setting kept it from running, is about the
-/// settings of then, and they may have changed since.
+/// What a check said the last time a scan ran it, in a coverage from before
+/// its answers were kept device by device. Only a row of the check having
+/// run: one that said it was switched off, or that a setting kept it from
+/// running, is about the settings of then, and they may have changed since.
 fn last_said(check: &Check, previous: Option<&Coverage>) -> Option<CheckCoverage> {
     let previous = previous?;
     let row = previous.checks.iter().find(|row| row.check == check.id)?;
@@ -190,114 +220,171 @@ fn last_said(check: &Check, previous: Option<&Coverage>) -> Option<CheckCoverage
     Some(row.clone())
 }
 
-/// Run the checks over a world that is already loaded. Pure apart from the
-/// metric and log queries the checks make themselves, and the one thing a
-/// scan writes: the ledger.
-///
+/// What a scan makes of one check.
+enum Part {
+    /// It runs.
+    Runs,
+    SwitchedOff,
+    /// A setting it reads cannot be used.
+    Unusable(Vec<Problem>),
+    /// The scan was limited to other checks.
+    LeftOut,
+}
+
 /// `only` names the checks to run, switched off or not: the operator is
-/// explicit. The others are not run, and their rows say why — switched off
-/// if they are, and otherwise what they said the last time they ran
-/// (`previous`), never that they are switched off when they are not.
-fn run_checks(
+/// explicit.
+fn part_of(check: &Check, settings: &Settings, only: &[String]) -> Part {
+    let problems = settings.problems_for(check);
+    let switched_off = settings.switch_readable(check.id) && !settings.enabled(check.id);
+    let asked = if only.is_empty() {
+        !switched_off
+    } else {
+        only.iter().any(|id| id == check.id)
+    };
+    match (asked, switched_off, problems.is_empty()) {
+        (false, true, _) => Part::SwitchedOff,
+        // Run on a default nobody chose, it would answer the wrong question,
+        // and every finding it did not see would count towards resolving.
+        // Left alone, its findings stay as they were.
+        (_, _, false) => Part::Unusable(problems),
+        (true, _, true) => Part::Runs,
+        (false, false, true) => Part::LeftOut,
+    }
+}
+
+/// Run the checks over a world that is already loaded. Pure apart from the
+/// metric and log queries the checks make themselves.
+fn run_checks(world: &World, settings: &Settings, only: &[String]) -> Vec<db::Outcome> {
+    catalogue::CHECKS
+        .iter()
+        .filter(|check| matches!(part_of(check, settings, only), Part::Runs))
+        .map(|check| {
+            let mut report = CheckReport::new(check.id);
+            (check.run)(world, settings, &mut report);
+            checks::ports_gone(world, &mut report);
+            let found = report
+                .findings
+                .iter()
+                .filter_map(|finding| {
+                    let data = world.device(&finding.device_id)?;
+                    let mut finding = finding.clone();
+                    if data.syntax != nocturne_drivers::hier::Syntax::Ios {
+                        say_nothing_in_ios(&mut finding);
+                    }
+                    Some(to_insight(
+                        &finding,
+                        check.category,
+                        finding.severity.unwrap_or(check.severity),
+                        data.name(),
+                        data.lab(),
+                        world.now,
+                    ))
+                })
+                .collect();
+            db::Outcome {
+                check: check.id,
+                found,
+                evaluated: report.evaluated().clone(),
+                skipped: owned(report.skips()),
+                nothing: owned(report.nothings()),
+                judged: report.judged_ids().clone(),
+                undecided: report.undecided_ids().clone(),
+                standing: report.standing_ids().clone(),
+                over: report.over_ids().clone(),
+            }
+        })
+        .collect()
+}
+
+fn owned<'a>(
+    reasons: impl Iterator<Item = (&'a str, &'static str)>,
+) -> BTreeMap<String, &'static str> {
+    reasons
+        .map(|(device_id, reason)| (device_id.to_string(), reason))
+        .collect()
+}
+
+/// The commands and lines the checks write are in the grammar of IOS and its
+/// relatives. On any other device they are not a suggestion but a riddle, and
+/// as the lines of a change they would be refused or, worse, mean something.
+fn say_nothing_in_ios(finding: &mut Finding) {
+    if let Some(suggestion) = finding.suggestion.as_mut() {
+        suggestion.commands = None;
+        suggestion.config_lines = None;
+    }
+}
+
+/// The coverage of what every check has said about every device. A check that
+/// did not run in this scan keeps what it said when it did; its row says why
+/// only where it has said nothing — switched off if it is, and never that it
+/// is switched off when it is not.
+fn coverage_of(
     world: &World,
     settings: &Settings,
     only: &[String],
+    examined: &Examined,
     previous: Option<&Coverage>,
-) -> (Vec<db::Outcome>, Coverage) {
-    let mut outcomes = Vec::new();
-    let mut coverage = Vec::new();
-
-    for check in catalogue::CHECKS {
-        let problems = settings.problems_for(check);
-        let switched_off = settings.switch_readable(check.id) && !settings.enabled(check.id);
-        let runs = if only.is_empty() {
-            !switched_off
-        } else {
-            only.iter().any(|id| id == check.id)
-        };
-        if !runs {
-            coverage.push(if switched_off {
-                not_run(
-                    check,
-                    world,
-                    false,
-                    vec!["the check is switched off".into()],
-                )
-            } else if !problems.is_empty() {
-                could_not_run(check, world, &problems)
-            } else {
-                last_said(check, previous).unwrap_or_else(|| {
+    whole: bool,
+) -> Coverage {
+    let mut oldest_at: Option<i64> = None;
+    let checks: Vec<CheckCoverage> = catalogue::CHECKS
+        .iter()
+        .map(|check| {
+            let part = part_of(check, settings, only);
+            match &part {
+                Part::SwitchedOff => {
+                    let reasons = vec!["the check is switched off".into()];
+                    return not_run(check, world, false, reasons);
+                }
+                Part::Unusable(problems) => return could_not_run(check, world, problems),
+                Part::Runs | Part::LeftOut => {}
+            }
+            let Some(said) = examined.checks.get(check.id) else {
+                return last_said(check, previous).unwrap_or_else(|| {
                     not_run(
                         check,
                         world,
                         true,
                         vec!["not part of this scan, which was limited to other checks".into()],
                     )
+                });
+            };
+            oldest_at = Some(oldest_at.map_or(said.oldest, |at| at.min(said.oldest)));
+            let mut reasons: Vec<Reason> = said
+                .reasons
+                .iter()
+                .map(|(reason, devices)| Reason {
+                    reason: reason.clone(),
+                    devices: *devices,
                 })
-            });
-            continue;
-        }
-        // Run on a default nobody chose, it would answer the wrong question,
-        // and every finding it did not see would count towards resolving.
-        // Left alone, its findings stay as they were.
-        if !problems.is_empty() {
-            coverage.push(could_not_run(check, world, &problems));
-            continue;
-        }
-        let mut report = CheckReport::new(check.id);
-        (check.run)(world, settings, &mut report);
-
-        let mut reasons: BTreeMap<&'static str, usize> = BTreeMap::new();
-        for (_, reason) in report.skips() {
-            *reasons.entry(reason).or_insert(0) += 1;
-        }
-        let mut reasons: Vec<Reason> = reasons
-            .into_iter()
-            .map(|(reason, devices)| Reason {
-                reason: reason.to_string(),
-                devices,
-            })
-            .collect();
-        reasons.sort_by(|a, b| b.devices.cmp(&a.devices).then(a.reason.cmp(&b.reason)));
-
-        let found: Vec<Insight> = report
-            .findings
-            .iter()
-            .filter_map(|finding| {
-                let data = world.device(&finding.device_id)?;
-                Some(to_insight(
-                    finding,
-                    check.category,
-                    finding.severity.unwrap_or(check.severity),
-                    data.name(),
-                    data.lab(),
-                    world.now,
-                ))
-            })
-            .collect();
-
-        coverage.push(CheckCoverage {
-            check: check.id.to_string(),
-            title: check.title.to_string(),
-            category: check.category,
-            enabled: true,
-            evaluated: report.evaluated().len(),
-            skipped: report.skips().count(),
-            findings: found.len(),
-            reasons,
-            scanned_at: world.now,
-        });
-        outcomes.push(db::Outcome {
-            check: check.id,
-            found,
-            evaluated: report.evaluated().clone(),
-            undecided: report.undecided_ids().clone(),
-        });
-    }
+                .collect();
+            let mut skipped: usize = reasons.iter().map(|reason| reason.devices).sum();
+            let asked = said.evaluated + skipped;
+            if let Some(never) = world.devices.len().checked_sub(asked).filter(|n| *n > 0) {
+                skipped += never;
+                reasons.push(Reason {
+                    reason: "no scan has looked at the device yet".into(),
+                    devices: never,
+                });
+                reasons.sort_by_key(|reason| std::cmp::Reverse(reason.devices));
+            }
+            CheckCoverage {
+                check: check.id.to_string(),
+                title: check.title.to_string(),
+                category: check.category,
+                enabled: true,
+                evaluated: said.evaluated,
+                skipped,
+                findings: examined.findings.get(check.id).copied().unwrap_or(0),
+                reasons,
+                scanned_at: said.newest,
+            }
+        })
+        .collect();
 
     // From every row, kept ones too: what was missing when a check last ran
     // is still the reason its row says what it says.
-    let missing: BTreeSet<String> = coverage
+    let missing: BTreeSet<String> = checks
         .iter()
         .flat_map(|row| {
             row.reasons
@@ -306,27 +393,36 @@ fn run_checks(
                 .map(move |reason| format!("{}: {}", row.check, reason.reason))
         })
         .collect();
-    let coverage = Coverage {
+    Coverage {
         scanned_at: world.now,
-        devices: world.target_count(),
+        devices: world.devices.len(),
+        scanned: world.target_count(),
+        full_at: if whole {
+            Some(world.now)
+        } else {
+            previous.and_then(|previous| previous.full_at)
+        },
+        oldest_at,
         link_source: world.link_source.to_string(),
         links: world.links.len(),
-        checks: coverage,
+        checks,
         missing_sources: missing.into_iter().collect(),
         // Set by the caller, which knows when the scan started.
         took_ms: 0,
         settings_problems: settings.problems.clone(),
-    };
-    (outcomes, coverage)
+    }
 }
 
 /// Everything a scan needs that only another feature can answer.
 struct FromOtherFeatures {
     topology: Option<Value>,
     applied_changes: Option<HashMap<String, Vec<AppliedChange>>>,
+    backups: Option<HashMap<String, i64>>,
+    saved: Option<HashMap<String, Saved>>,
+    qos: Option<HashMap<String, QosRead>>,
 }
 
-async fn ask_other_features(app: &App) -> FromOtherFeatures {
+async fn ask_other_features(app: &App, device_ids: &[String]) -> FromOtherFeatures {
     let methods = app.methods();
     let topology = if methods.contains(&"topology.get") {
         // The filter is said to be empty rather than left out, or the default
@@ -345,10 +441,140 @@ async fn ask_other_features(app: &App) -> FromOtherFeatures {
     } else {
         None
     };
+    let (backups, saved) = if methods.contains(&"config.devices") {
+        (
+            backups(app).await.ok(),
+            whether_saved(app, device_ids).await.ok(),
+        )
+    } else {
+        (None, None)
+    };
+    let qos = if methods.contains(&"monitor.qos") {
+        classes(app).await.ok()
+    } else {
+        None
+    };
     FromOtherFeatures {
         topology,
         applied_changes,
+        backups,
+        saved,
+        qos,
     }
+}
+
+/// When each running configuration was last read. The store knows when a text
+/// was *new*, and calls a configuration nobody changed for a month a month
+/// old, however many backups found it unchanged.
+async fn backups(app: &App) -> AppResult<HashMap<String, i64>> {
+    let answer = app.rpc("config.devices", json!({})).await?;
+    Ok(rows(&answer)
+        .iter()
+        .filter_map(|row| {
+            Some((
+                row["device_id"].as_str()?.to_string(),
+                row["running"]["fetched_at"].as_i64()?,
+            ))
+        })
+        .collect())
+}
+
+/// Whether the last backup of each device found it saved. Only the
+/// configuration feature knows which two versions one backup read, and only
+/// those two can be compared.
+async fn whether_saved(app: &App, device_ids: &[String]) -> AppResult<HashMap<String, Saved>> {
+    let everybody = device_ids.is_empty();
+    let asked: Vec<String> = if everybody {
+        inventory::list(app, &Default::default())?
+            .into_iter()
+            .map(|row| row.device.id)
+            .collect()
+    } else {
+        device_ids.to_vec()
+    };
+    let answer = app
+        .rpc(
+            "config.unsaved",
+            json!({"device_ids": (!everybody).then_some(&asked)}),
+        )
+        .await?;
+    // Those that are saved are only counted in the answer: they are the ones
+    // it names nowhere else.
+    let mut saved: HashMap<String, Saved> = asked.into_iter().map(|id| (id, Saved::Yes)).collect();
+    for row in rows(&answer["not_comparable"]) {
+        if let Some(device_id) = row["device_id"].as_str() {
+            saved.insert(device_id.to_string(), Saved::NoPair);
+        }
+    }
+    for row in rows(&answer["devices"]) {
+        if let (Some(device_id), Some(running), Some(startup)) = (
+            row["device_id"].as_str(),
+            row["running_version_id"].as_i64(),
+            row["startup_version_id"].as_i64(),
+        ) {
+            saved.insert(
+                device_id.to_string(),
+                Saved::No {
+                    running,
+                    startup,
+                    read_at: row["fetched_at"].as_i64().unwrap_or_default(),
+                },
+            );
+        }
+    }
+    Ok(saved)
+}
+
+/// The classes each device has, for those whose last QoS read worked: what is
+/// missing there is missing from the device. Read to the end, or a class on
+/// the last page would be taken for one that is gone.
+async fn classes(app: &App) -> AppResult<HashMap<String, QosRead>> {
+    let mut reads: HashMap<String, QosRead> = HashMap::new();
+    let mut cursor = Value::Null;
+    for _ in 0..QOS_PAGES {
+        let params = json!({"limit": QOS_PAGE, "cursor": cursor});
+        let answer = app.rpc("monitor.qos", params).await?;
+        for device in rows(&answer["coverage"]["devices"]) {
+            if let (Some("ok"), Some(device_id), Some(at)) = (
+                device["state"].as_str(),
+                device["device_id"].as_str(),
+                device["at"].as_i64(),
+            ) {
+                reads.entry(device_id.to_string()).or_default().at = at;
+            }
+        }
+        for row in rows(&answer["rows"]) {
+            let Some(read) = row["device_id"].as_str().and_then(|id| reads.get_mut(id)) else {
+                continue;
+            };
+            let text = |key: &str| row[key].as_str().unwrap_or_default();
+            // A class without a series of its own (too many on the device, or
+            // two of one name) is there all the same.
+            read.classes.insert(row["instance"].as_str().map_or_else(
+                || {
+                    format!(
+                        "{}|{}|{}/{}",
+                        text("interface"),
+                        text("direction"),
+                        text("policy"),
+                        text("class")
+                    )
+                },
+                str::to_string,
+            ));
+        }
+        cursor = answer["next_cursor"].clone();
+        if cursor.is_null() {
+            return Ok(reads);
+        }
+    }
+    Err(AppError::internal(
+        "`monitor.qos` kept answering with another page, so it was not read to the end",
+    ))
+}
+
+fn rows(answer: &Value) -> &[Value] {
+    answer.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
 /// The changes that were applied, by device.
@@ -402,15 +628,17 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
     let state = app.state::<ScanState>();
     let _serialised = state.running.lock().await;
     let settings = settings::load(app)?;
-    let external = ask_other_features(app).await;
-    // A scan of some checks keeps what the others said last. Read under the
-    // lock, so it is the coverage of the scan before this one. One that
-    // cannot be read leaves those rows saying they were not part of the scan.
-    let previous = if checks.is_empty() {
-        None
-    } else {
-        coverage(app).ok().flatten()
-    };
+    // Before anything of this scan is written: what is open now has had its
+    // alert, and what this scan opens has not.
+    alerts::take_over(app, &settings)?;
+    // What is new about a device can end a finding another one owns.
+    let mut device_ids = device_ids;
+    if !device_ids.is_empty() {
+        device_ids.extend(db::owners_of_shared(app.store(), &device_ids)?);
+    }
+    let external = ask_other_features(app, &device_ids).await;
+    // Read under the lock, so it is the coverage of the scan before this one.
+    let previous = coverage(app).ok().flatten();
 
     let app_for_scan = app.clone();
     let for_scan = settings.clone();
@@ -418,6 +646,13 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
         let settings = for_scan;
         let started = std::time::Instant::now();
         let now = nocturne_app::util::now_ms();
+        let store = app_for_scan.store();
+        let inventory: BTreeSet<String> = inventory::list(&app_for_scan, &Default::default())?
+            .into_iter()
+            .map(|row| row.device.id)
+            .collect();
+        db::forget_missing(store, &inventory, now)?;
+        end_switched_off(&app_for_scan, &settings, now - BY_HAND_MS, now)?;
         let mut world = world::load(
             &app_for_scan,
             LoadRequest {
@@ -426,6 +661,9 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
                 links: Vec::new(),
                 link_source: "none",
                 applied_changes: external.applied_changes,
+                backups: external.backups,
+                saved: external.saved,
+                qos: external.qos,
                 now,
             },
         )?;
@@ -439,20 +677,53 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
                 world.link_source = "neighbors";
             }
         }
-        let (outcomes, coverage) = run_checks(&world, &settings, &checks, previous.as_ref());
+        let outcomes = run_checks(&world, &settings, &checks);
         // Timed before the findings are stored rather than after, because the
         // coverage goes into the same transaction as them: the two must agree,
         // and `took_ms` missing the cost of its own write is a far smaller
         // inaccuracy than a reader seeing findings from a scan that, according
         // to the coverage, never happened.
-        let coverage = Coverage {
-            took_ms: started.elapsed().as_millis() as u64,
-            ..coverage
-        };
-        let changed = db::reconcile(app_for_scan.store(), now, &outcomes, &coverage)?;
+        let took_ms = started.elapsed().as_millis() as u64;
+        let targets: BTreeSet<String> = world.targets().map(|data| data.id().to_string()).collect();
+        let known: BTreeSet<String> = world
+            .devices
+            .iter()
+            .map(|data| data.id().to_string())
+            .collect();
+        let void: Vec<&'static str> = catalogue::CHECKS
+            .iter()
+            .filter(|check| {
+                matches!(
+                    part_of(check, &settings, &checks),
+                    Part::SwitchedOff | Part::Unusable(_)
+                )
+            })
+            .map(|check| check.id)
+            .collect();
+        let whole = device_ids.is_empty() && checks.is_empty();
+        let (changed, coverage) = db::reconcile(
+            store,
+            &db::Scan {
+                now,
+                targets: &targets,
+                known: &known,
+                outcomes: &outcomes,
+                void: &void,
+            },
+            |examined| Coverage {
+                took_ms,
+                ..coverage_of(
+                    &world,
+                    &settings,
+                    &checks,
+                    examined,
+                    previous.as_ref(),
+                    whole,
+                )
+            },
+        )?;
         let findings: usize = outcomes.iter().map(|outcome| outcome.found.len()).sum();
-        let checks_run = outcomes.len();
-        Ok::<_, AppError>((changed, coverage, findings, checks_run, device_ids))
+        Ok::<_, AppError>((changed, coverage, findings, outcomes.len(), device_ids))
     });
     let (changed, coverage, findings, checks_run, device_ids) = worker
         .await
@@ -464,7 +735,7 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
     *state.last_coverage.lock() = Some(coverage.clone());
 
     let summary = Summary {
-        devices: coverage.devices,
+        devices: coverage.scanned,
         opened: changed.opened.len(),
         resolved: changed.resolved.len(),
         open: changed.open.len(),
@@ -481,38 +752,69 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
             "resolved": changed.resolved.len(),
         }),
     );
-    raise_alerts(app, &settings, &changed.opened).await;
+    alerts::settle(app, After::Scan).await;
     Ok(summary)
 }
 
-/// Hand the serious new findings to the monitor, if there is one. The insight
-/// id is the dedup key, so one problem is one alert however often it is seen.
-async fn raise_alerts(app: &App, settings: &Settings, opened: &[Insight]) {
-    if !app.methods().contains(&"alerts.raise") {
-        return;
-    }
-    for insight in opened {
-        if insight.severity < settings.raise_alerts_from || insight.state != State::Open {
-            continue;
+/// End what the checks that are switched off have open, if it was last seen
+/// before `seen_before`.
+fn end_switched_off(
+    app: &App,
+    settings: &Settings,
+    seen_before: i64,
+    now: i64,
+) -> AppResult<usize> {
+    let off: Vec<&'static str> = catalogue::CHECKS
+        .iter()
+        .filter(|check| settings.switch_readable(check.id) && !settings.enabled(check.id))
+        .map(|check| check.id)
+        .collect();
+    db::end_switched_off(app.store(), &off, seen_before, now)
+}
+
+/// Somebody changed the settings of this feature. What they say about the
+/// findings there are is done now: waiting for the next scan would leave an
+/// alert ringing about a check that was switched off to silence it.
+async fn settings_changed(app: &App) -> AppResult<()> {
+    {
+        let state = app.state::<ScanState>();
+        // A scan in progress works by the settings it started with.
+        let _serialised = state.running.lock().await;
+        let settings = settings::load(app)?;
+        let now = nocturne_app::util::now_ms();
+        let ended = end_switched_off(app, &settings, i64::MAX, now)?;
+        if ended > 0 {
+            app.publish(
+                "insights.changed",
+                &json!({"device_id": null, "opened": 0, "resolved": ended}),
+            );
         }
-        let raised = app
-            .rpc(
-                "alerts.raise",
-                json!({
-                    "rule": format!("insight: {}", insight.check),
-                    "device_id": insight.device_id,
-                    "instance": insight.subject,
-                    "severity": insight.severity,
-                    "title": insight.title,
-                    "detail": insight.detail,
-                    "dedup_key": insight.id,
-                }),
-            )
-            .await;
-        if let Err(err) = raised {
-            tracing::warn!(insight = %insight.id, error = %err.message, "the alert could not be raised");
+    }
+    alerts::settle(app, After::Decision).await;
+    Ok(())
+}
+
+/// Devices left the inventory. Returns those whose findings they shared.
+async fn devices_deleted(app: &App, ids: &[&str]) -> AppResult<Vec<String>> {
+    let mut shared = BTreeSet::new();
+    {
+        let state = app.state::<ScanState>();
+        // A scan in progress would write back what is taken out here.
+        let _serialised = state.running.lock().await;
+        let now = nocturne_app::util::now_ms();
+        for id in ids {
+            shared.extend(db::forget_device(app.store(), id, now)?);
+        }
+        for id in ids {
+            shared.remove(*id);
         }
     }
+    app.publish(
+        "insights.changed",
+        &json!({"device_id": null, "opened": 0, "resolved": shared.len()}),
+    );
+    alerts::settle(app, After::Decision).await;
+    Ok(shared.into_iter().collect())
 }
 
 /// `insights.scan` runs as a job: a full scan reads every device's collected
@@ -540,8 +842,11 @@ pub fn start_job(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
             ));
         }
         ctx.info(format!(
-            "{} finding(s) over {} device(s): {} new, {} resolved",
-            summary.findings, summary.devices, summary.opened, summary.resolved
+            "{} over {}: {} new, {} over",
+            words::count(summary.findings, "finding"),
+            words::count(summary.devices, "device"),
+            summary.opened,
+            summary.resolved
         ));
         Ok(serde_json::to_value(summary)?)
     });
@@ -553,72 +858,127 @@ pub fn spawn_watcher(app: &App) {
     app.spawn("insights.watcher", watcher(app.clone()));
 }
 
+/// What the next automatic scan is about, and when it is due.
+#[derive(Debug, Default)]
+struct Waiting {
+    devices: BTreeSet<String>,
+    /// Something happened that cannot be attributed to one device: the scan
+    /// then covers everything.
+    everything: bool,
+    /// When the first and the last of the events it waits for came.
+    since: Option<(Instant, Instant)>,
+}
+
+impl Waiting {
+    fn add(&mut self, now: Instant, device_id: Option<&str>) {
+        match device_id {
+            Some(device_id) => {
+                self.devices.insert(device_id.to_string());
+            }
+            None => self.everything = true,
+        }
+        self.since = Some((self.since.map_or(now, |(first, _)| first), now));
+    }
+
+    /// One delay after the last event, and no later than the first event's
+    /// patience: on a network that is polled all the time there is always
+    /// another event, and a deadline that each one moves never comes.
+    fn due(&self, delay: Duration) -> Option<Instant> {
+        let (first, last) = self.since?;
+        let patience = (delay * PATIENCE).min(PATIENCE_MAX).max(delay);
+        Some((last + delay).min(first + patience))
+    }
+
+    fn take(&mut self) -> Waiting {
+        std::mem::take(self)
+    }
+}
+
 async fn watcher(app: App) {
     let mut events = app.subscribe();
     let shutdown = app.shutdown_token();
-    let mut pending: BTreeSet<String> = BTreeSet::new();
-    // Set when something happened that cannot be attributed to one device:
-    // the next automatic scan then covers everything.
-    let mut scan_everything = false;
-    let mut deadline: Option<Instant> = None;
+    let mut waiting = Waiting::default();
 
     loop {
-        let delay = settings::load(&app)
-            .map(|settings| settings.auto_scan_delay_ms)
-            .unwrap_or(5_000);
+        let settings = settings::load(&app).ok();
+        let delay = settings
+            .as_ref()
+            .map_or(5_000, |settings| settings.auto_scan_delay_ms);
+        // Settings that cannot be read at all are no permission to scan.
+        let auto_scan = settings.is_some_and(|settings| settings.auto_scan);
+        let due = waiting.due(Duration::from_millis(delay));
         let wait = async {
-            match deadline {
-                Some(deadline) => tokio::time::sleep_until(deadline).await,
+            match due {
+                Some(due) => tokio::time::sleep_until(due).await,
                 None => std::future::pending::<()>().await,
             }
         };
         tokio::select! {
+            // In this order: with events always ready, a fair choice would
+            // put the scan off by chance, as the deadline used to for sure.
+            biased;
             _ = shutdown.cancelled() => break,
             _ = wait => {
-                deadline = None;
-                let devices: Vec<String> = if scan_everything {
+                let batch = waiting.take();
+                // Until one scan has covered everything there are devices
+                // nobody has looked at, and no event need ever name them.
+                let first = coverage(&app)
+                    .ok()
+                    .flatten()
+                    .is_none_or(|coverage| coverage.full_at.is_none());
+                let devices: Vec<String> = if batch.everything || first {
                     Vec::new()
                 } else {
-                    std::mem::take(&mut pending).into_iter().collect()
+                    batch.devices.iter().cloned().collect()
                 };
-                scan_everything = false;
-                pending.clear();
                 if let Err(err) = run(&app, devices, Vec::new()).await {
                     tracing::warn!(error = %err.message, "the automatic scan failed");
+                    // What it was about has still not been looked at.
+                    waiting.everything |= batch.everything;
+                    waiting.devices.extend(batch.devices);
                 }
             }
             event = events.recv() => {
                 let event = match event {
                     Ok(event) => event,
                     // Lagged: events were missed, so the next scan should be
-                    // over everything rather than over nothing.
+                    // over everything rather than over nothing — and a
+                    // decision may have been among them.
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        scan_everything = true;
-                        deadline = Some(Instant::now() + Duration::from_millis(delay));
+                        if auto_scan {
+                            waiting.add(Instant::now(), None);
+                        } else {
+                            alerts::settle(&app, After::Decision).await;
+                        }
                         continue;
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 };
                 match event.topic.as_str() {
-                    "collect.updated" | "config.changed" | "logs.signal" => {
-                        if !settings::load(&app).map(|settings| settings.auto_scan).unwrap_or(false) {
-                            continue;
+                    "collect.updated" | "config.changed" | "logs.signal" if auto_scan => {
+                        waiting.add(Instant::now(), event.payload["device_id"].as_str());
+                    }
+                    "settings.changed" if event.payload["section"] == settings::SECTION => {
+                        if let Err(err) = settings_changed(&app).await {
+                            tracing::warn!(error = %err.message, "the findings could not be brought in line with the settings");
                         }
-                        match event.payload["device_id"].as_str() {
-                            Some(device_id) => {
-                                pending.insert(device_id.to_string());
-                            }
-                            // Something happened that names no device: scan all.
-                            None => scan_everything = true,
-                        }
-                        deadline = Some(Instant::now() + Duration::from_millis(delay));
                     }
                     "devices.changed" if event.payload["change"] == "deleted" => {
-                        for id in event.payload["ids"].as_array().map(Vec::as_slice).unwrap_or_default() {
-                            if let Some(id) = id.as_str() {
-                                let _ = db::forget_device(app.store(), id);
-                                pending.remove(id);
+                        let ids: Vec<&str> = rows(&event.payload["ids"])
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect();
+                        for id in &ids {
+                            waiting.devices.remove(*id);
+                        }
+                        match devices_deleted(&app, &ids).await {
+                            Ok(shared) if auto_scan => {
+                                for id in &shared {
+                                    waiting.add(Instant::now(), Some(id));
+                                }
                             }
+                            Ok(_) => {}
+                            Err(err) => tracing::warn!(error = %err.message, "the findings of a deleted device could not be removed"),
                         }
                     }
                     _ => {}

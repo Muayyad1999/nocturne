@@ -17,6 +17,8 @@ use nocturne_app::AppResult;
 use nocturne_app::store::Store;
 use rusqlite::params;
 
+use crate::words;
+
 /// How one series behaved over a window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Series {
@@ -37,12 +39,98 @@ impl Series {
         (self.last_at - self.first_at) / 60_000
     }
 
+    /// How long it has been over the threshold, as a title says it. "For 45
+    /// minutes" is a claim about all of them.
+    pub fn how_long(&self) -> String {
+        let stretch = words::stretch(self.span_minutes());
+        if self.over == self.points {
+            format!("for {stretch}")
+        } else {
+            format!("for most of the last {stretch}")
+        }
+    }
+
     /// The share of the window spent over the threshold.
     pub fn over_fraction(&self) -> f64 {
         if self.points == 0 {
             0.0
         } else {
             f64::from(self.over) / f64::from(self.points)
+        }
+    }
+}
+
+/// What a run of samples says about now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Judged {
+    /// Over the threshold for most of a run that is long enough.
+    Sustained,
+    /// Not over it, or not for long enough to matter.
+    Not,
+    /// The run is too short to tell a burst from a state, or it has stopped.
+    Unknown,
+}
+
+/// The rule every check of the kind "it has been so for a while" goes by.
+///
+/// One length answers two questions. Two samples further apart than `hole_ms`
+/// have a hole between them, and nothing is said about the time in it; a
+/// newest sample older than that says nothing about now. With monitoring's
+/// default intervals it is at least three polls missed in a row.
+#[derive(Clone, Copy, Debug)]
+pub struct Watch {
+    /// Where the window begins.
+    pub since: i64,
+    fresh_from: i64,
+    hole_ms: i64,
+    minutes: i64,
+}
+
+impl Watch {
+    pub fn new(now: i64, sustained_minutes: u32) -> Watch {
+        let hole_ms = i64::from(sustained_minutes.max(15)) * 60_000;
+        Watch {
+            since: now - hole_ms * 4,
+            fresh_from: now - hole_ms,
+            hole_ms,
+            minutes: i64::from(sustained_minutes),
+        }
+    }
+
+    /// The latest unbroken run of every instance of a metric.
+    pub fn runs(
+        &self,
+        store: &Store,
+        device_id: &str,
+        metric: &str,
+        threshold: f64,
+    ) -> AppResult<Vec<Series>> {
+        summarise_unbroken(
+            store,
+            device_id,
+            metric,
+            self.since,
+            threshold,
+            self.hole_ms,
+        )
+    }
+
+    /// Whether something measured then says anything about now.
+    pub fn fresh(&self, at: i64) -> bool {
+        at >= self.fresh_from
+    }
+
+    pub fn judge(&self, series: &Series) -> Judged {
+        let long_enough = series.points >= 5 && series.span_minutes() >= self.minutes;
+        if !self.fresh(series.last_at) || (!long_enough && series.over > 0) {
+            return Judged::Unknown;
+        }
+        // A run of samples all under the threshold is a verdict however
+        // short it is.
+        if long_enough && series.over_fraction() >= 0.75 {
+            Judged::Sustained
+        } else {
+            Judged::Not
         }
     }
 }

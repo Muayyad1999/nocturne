@@ -1,17 +1,24 @@
 //! Addresses, prefixes and routing tables.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::net::Ipv4Addr;
 
-use crate::checks::{NO_LINK, link_ends, owner, skip_link, skip_rest};
+use nocturne_drivers::hier::Syntax;
+use nocturne_drivers::model::Interface;
+
+use crate::checks::{
+    judge_link, link_ends, no_link_for_the_rest, nothing_on_link, owner, skip_link, skip_rest,
+};
 use crate::model::{Finding, Severity, Suggestion};
 use crate::net::{self, Cidr};
+use crate::norm;
 use crate::report::CheckReport;
 use crate::settings::Settings;
+use crate::words;
 use crate::world::{DeviceData, World};
 
 /// Interface addresses that are a real statement about where the device is.
-fn addresses(data: &DeviceData) -> Vec<(&str, Cidr)> {
+fn addresses(data: &DeviceData) -> Vec<(&Interface, Cidr)> {
     data.interface_rows()
         .iter()
         .flat_map(|port| {
@@ -19,16 +26,9 @@ fn addresses(data: &DeviceData) -> Vec<(&str, Cidr)> {
                 .iter()
                 .filter_map(|text| net::parse_cidr(text))
                 .filter(|cidr| net::is_real_host(cidr.address))
-                .map(|cidr| (port.name.as_str(), cidr))
-                .collect::<Vec<_>>()
+                .map(move |cidr| (port, cidr))
         })
         .collect()
-}
-
-/// An address on a loopback with a host prefix: anycast, by design, on every
-/// device that has it.
-fn is_anycast_loopback(interface: &str, cidr: Cidr) -> bool {
-    cidr.prefix == 32 && interface.to_ascii_lowercase().starts_with("loopback")
 }
 
 // --------------------------------------------------------------- duplicate IP
@@ -39,15 +39,22 @@ fn is_anycast_loopback(interface: &str, cidr: Cidr) -> bool {
 /// version of this check is unusable:
 ///
 /// * **HSRP, VRRP and GLBP virtual addresses.** A redundant pair *shares* an
-///   address on purpose. The virtual address is taken from each device's
-///   configuration (`standby`/`vrrp`/`glbp … ip`) and excluded, and in ARP
-///   tables the virtual MACs (`0000.0c07.acXX`, `0000.5e00.01XX`, …) are
-///   excluded too.
-/// * **Anycast loopbacks.** A /32 on a loopback is meant to exist in several
-///   places.
-/// * **The same address in two different subnets.** Two isolated networks
-///   reusing 10.0.0.1 behind different masks are not in conflict; only
-///   addresses in the same subnet are compared.
+///   address on purpose. Which address that is, is read from what there is:
+///   the configuration (`standby`/`vrrp`/`glbp … ip`), the interface it is on
+///   (RouterOS and others give the group an interface of its own, of the type
+///   `vrrp`), or the virtual MAC that interface reports — and in ARP tables
+///   the virtual MACs (`0000.0c07.acXX`, `0000.5e00.01XX`, …) are excluded
+///   too.
+/// * **Anycast.** A /32 on a loopback is meant to exist in several places,
+///   and so is the gateway address every leaf of a fabric has (`fabric
+///   forwarding mode anycast-gateway`, `ip address virtual`, or two devices
+///   with different serial numbers that report one MAC for it: a MAC is only
+///   alike when somebody made it so).
+/// * **The near end of tunnel sessions**, which is one address for all.
+/// * **The same address in two different subnets, or two VRFs.** Two isolated
+///   networks reusing 10.0.0.1 are not in conflict.
+/// * **One device entered twice.** Two entries that report one serial number
+///   and share an address are one holder. That is its own, low finding.
 /// * **A lab.** A twin has the addresses of the real devices because it is
 ///   their twin, and two labs may be built from one plan; only devices of one
 ///   network are compared, in their configurations and in their ARP tables.
@@ -55,14 +62,16 @@ fn is_anycast_loopback(interface: &str, cidr: Cidr) -> bool {
 ///   has a new MAC; two tables only disagree if they were read close together.
 /// * **A router answering for a host** (proxy ARP, or the gateway itself): a
 ///   MAC that belongs to a managed device's own interface is not a second host.
+///
+/// Two holders are left then. Where each of them could be asked whether it
+/// shares the address — its configuration is stored in a grammar this reads,
+/// or its interfaces would show it — they clash. Where one could not, the
+/// finding says whom, and is less severe: a printer with the gateway's
+/// address is exactly as unreadable as a redundancy group, and silence about
+/// both would be the worse mistake.
 pub fn duplicate_ip(world: &World, settings: &Settings, report: &mut CheckReport) {
     let stale_hours = settings.thresholds.stale_data_hours;
     let networks = world.networks();
-    // Devices holding an address that cannot be judged either way.
-    let mut undecided: HashSet<String> = HashSet::new();
-    for devices in &networks {
-        configured_twice(world, devices, stale_hours, &mut undecided, report);
-    }
 
     for data in world.targets() {
         if data.interfaces.is_none() && data.arp.is_none() {
@@ -75,38 +84,234 @@ pub fn duplicate_ip(world: &World, settings: &Settings, report: &mut CheckReport
                 data.id(),
                 "the device's collected data is older than the staleness threshold",
             );
-        } else if undecided.contains(data.id()) {
-            report.skip(
-                data.id(),
-                "the device shares an address with another, and a configuration that would show \
-                 a first-hop redundancy group (HSRP, VRRP, GLBP) is not stored for every holder \
-                 in a grammar this reads",
-            );
         } else {
             report.ok(data.id());
         }
     }
 
     for devices in &networks {
+        let same = entered_twice(world, devices, stale_hours, report);
+        configured_twice(world, devices, stale_hours, &same, report);
         duplicate_in_arp(world, devices, settings, report);
     }
 }
 
+/// A serial number that says which device it is. Virtual machines and boards
+/// nobody programmed report what the factory left in the field, and every one
+/// of them the same.
+fn serial(data: &DeviceData) -> Option<&str> {
+    const SAYS_NOTHING: [&str; 9] = [
+        "unknown",
+        "none",
+        "not specified",
+        "not applicable",
+        "not available",
+        "default string",
+        "system serial number",
+        "to be filled by o.e.m.",
+        "to be filled by o.e.m",
+    ];
+    let serial = data.facts.as_ref()?.one()?.serial.trim();
+    let first = serial.chars().next()?;
+    let telling = serial.len() >= 4
+        && !serial.chars().all(|c| c == first)
+        && !SAYS_NOTHING
+            .iter()
+            .any(|text| serial.eq_ignore_ascii_case(text));
+    telling.then_some(serial)
+}
+
+/// Entries of one network that are one device: they report one serial number
+/// and share an address. Each group is a finding, and the answer says which
+/// group a device belongs to, by the id of its first entry.
+///
+/// Both halves are needed. A cloned virtual machine has the serial number of
+/// its original and an address of its own; a clash is two devices with one
+/// address.
+fn entered_twice(
+    world: &World,
+    devices: &[&DeviceData],
+    stale_hours: u32,
+    report: &mut CheckReport,
+) -> BTreeMap<String, String> {
+    let mut by_serial: BTreeMap<&str, Vec<(&DeviceData, BTreeSet<Ipv4Addr>)>> = BTreeMap::new();
+    for data in devices.iter().copied() {
+        let Some(serial) = serial(data) else { continue };
+        let held: BTreeSet<Ipv4Addr> = addresses(data)
+            .into_iter()
+            .map(|(_, cidr)| cidr.address)
+            .collect();
+        by_serial.entry(serial).or_default().push((data, held));
+    }
+
+    let mut same = BTreeMap::new();
+    for (serial, mut entries) in by_serial {
+        if entries.len() < 2 {
+            continue;
+        }
+        entries.sort_by(|(a, _), (b, _)| a.id().cmp(b.id()));
+        let (shared, alone): (Vec<_>, Vec<_>) = entries.iter().partition(|(data, held)| {
+            entries
+                .iter()
+                .any(|(other, theirs)| other.id() != data.id() && !held.is_disjoint(theirs))
+        });
+        let subject = format!("serial {serial}");
+        // An entry nobody has read for days may have been the same device
+        // then, and says nothing of now; nor does one without addresses.
+        let unread =
+            |data: &DeviceData| data.interfaces.is_none() || data.stale(world.now, stale_hours);
+        if shared.len() < 2 || shared.iter().any(|(data, _)| unread(data)) {
+            if shared.len() >= 2 || alone.iter().any(|(data, _)| unread(data)) {
+                for (data, _) in &entries {
+                    report.undecided(data.id(), &subject);
+                }
+            }
+            continue;
+        }
+        let (first, held) = shared[0];
+        for (data, _) in &shared {
+            same.insert(data.id().to_string(), first.id().to_string());
+        }
+        if !shared.iter().any(|(data, _)| world.is_target(data.id())) {
+            continue;
+        }
+        let names: Vec<&str> = shared.iter().map(|(data, _)| data.name()).collect();
+        let in_common: Vec<String> = held
+            .iter()
+            .filter(|address| {
+                shared
+                    .iter()
+                    .any(|(data, theirs)| data.id() != first.id() && theirs.contains(address))
+            })
+            .take(5)
+            .map(ToString::to_string)
+            .collect();
+        let mut finding = Finding::new(
+            "duplicate_ip",
+            first.id(),
+            subject,
+            format!(
+                "{} entries are one device: {}, serial {serial}",
+                match names.len() {
+                    2 => "Two".to_string(),
+                    3 => "Three".to_string(),
+                    more => more.to_string(),
+                },
+                listed(&names)
+            ),
+        )
+        .severity(Severity::Low)
+        .detail(
+            "The entries report the same serial number and the same addresses, so there is one \
+             device behind them. It is polled, backed up and reported on once for each, every \
+             count of devices is too high, and what one entry knows the other does not.",
+        );
+        for (data, _) in &shared {
+            finding = finding.evidence(
+                data.name(),
+                format!(
+                    "serial {serial}, reached at {}",
+                    if data.device.address.is_empty() {
+                        "no address of its own"
+                    } else {
+                        data.device.address.as_str()
+                    }
+                ),
+            );
+        }
+        finding = finding.evidence("Addresses both report", in_common.join(", "));
+        for (data, _) in shared.iter().skip(1) {
+            finding = finding.related(data.id(), data.name(), format!("serial {serial}"));
+        }
+        report.found(finding.suggest(Suggestion::text(
+            "Open both, keep the one with the credentials, the group and the history you want, \
+             and delete the other. Deleting an entry changes nothing on the device.",
+        )));
+    }
+    same
+}
+
+/// A device and the port it has an address on.
+struct Holder<'a> {
+    data: &'a DeviceData,
+    port: &'a Interface,
+}
+
+impl Holder<'_> {
+    /// Why nobody can tell whether the device shares the address on purpose,
+    /// if nobody can.
+    fn unread(&self) -> Option<&'static str> {
+        match self.data.syntax {
+            Syntax::Ios if self.data.config.is_some() => None,
+            Syntax::Ios => Some("no configuration of it is stored"),
+            // A redundancy group is an interface here, with a type that says
+            // so, and this one has another.
+            Syntax::Routeros if !self.port.kind.is_empty() => None,
+            _ => Some("a redundancy group does not show in what Nocturne reads from it"),
+        }
+    }
+
+    /// The VRF the port is in, where the configuration says so.
+    fn vrf(&self) -> &str {
+        norm::ios_section(self.data, &self.port.name)
+            .and_then(|section| {
+                section.children.iter().find_map(|child| {
+                    [
+                        "vrf forwarding ",
+                        "ip vrf forwarding ",
+                        "vrf member ",
+                        "vrf ",
+                    ]
+                    .iter()
+                    .find_map(|prefix| child.text.strip_prefix(prefix))
+                })
+            })
+            .map_or("", str::trim)
+    }
+
+    fn mac(&self) -> Option<String> {
+        net::normalise_mac(&self.port.mac).filter(|mac| mac.chars().any(|digit| digit != '0'))
+    }
+}
+
+/// The address is on the device because several are meant to have it.
+fn shared_on_purpose(port: &Interface, cidr: Cidr, virtuals: &HashSet<Ipv4Addr>) -> bool {
+    virtuals.contains(&cidr.address)
+        || net::is_redundancy_interface(&port.name, &port.kind)
+        || net::virtual_mac(&port.mac).is_some()
+        || net::is_session(&port.kind)
+        || (cidr.prefix == 32 && net::is_loopback(&port.name, &port.kind))
+}
+
+/// `R1 and R2`, `R1, R2 and R3`, `R1, R2, R3 and 4 more`.
+fn listed(names: &[&str]) -> String {
+    const SHOWN: usize = 3;
+    if names.len() > SHOWN + 1 {
+        return format!(
+            "{} and {} more",
+            names[..SHOWN].join(", "),
+            names.len() - SHOWN
+        );
+    }
+    match names {
+        [] => String::new(),
+        [only] => (*only).to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 /// One address on two interfaces of one network, by what the devices say of
-/// themselves. A device that cannot be judged goes into `undecided`.
+/// themselves.
 fn configured_twice(
     world: &World,
     devices: &[&DeviceData],
     stale_hours: u32,
-    undecided: &mut HashSet<String>,
+    same: &BTreeMap<String, String>,
     report: &mut CheckReport,
 ) {
-    let mut holders: BTreeMap<(u32, u8, Ipv4Addr), Vec<(&DeviceData, String)>> = BTreeMap::new();
+    let mut holders: BTreeMap<(u32, u8, Ipv4Addr), Vec<Holder<'_>>> = BTreeMap::new();
     for data in devices.iter().copied() {
         if data.interfaces.is_none() {
-            continue;
-        }
-        if data.stale(world.now, stale_hours) {
             continue;
         }
         let virtuals = data
@@ -114,82 +319,162 @@ fn configured_twice(
             .as_ref()
             .map(net::virtual_addresses)
             .unwrap_or_default();
-        for (interface, cidr) in addresses(data) {
-            if virtuals.contains(&cidr.address) || is_anycast_loopback(interface, cidr) {
+        for (port, cidr) in addresses(data) {
+            if shared_on_purpose(port, cidr, &virtuals) {
                 continue;
             }
             holders
                 .entry((cidr.network(), cidr.prefix, cidr.address))
                 .or_default()
-                .push((data, interface.to_string()));
+                .push(Holder { data, port });
         }
     }
 
     for ((_, prefix, address), mut found) in holders {
+        found.sort_by(|a, b| a.data.id().cmp(b.data.id()));
+        // One device is one holder, however often it was entered and on
+        // however many of its interfaces it has the address.
+        let mut seen: HashSet<&str> = HashSet::new();
+        found.retain(|holder| {
+            let id = holder.data.id();
+            seen.insert(same.get(id).map_or(id, String::as_str))
+        });
         if found.len() < 2 {
             continue;
         }
-        found.sort_by(|(a, _), (b, _)| a.id().cmp(b.id()));
-        let (first, _) = &found[0];
-        if !found.iter().any(|(data, _)| world.is_target(data.id())) {
-            continue;
-        }
-        // A redundancy group is only recognisable from a configuration this
-        // crate can read. Without one for *every* holder, a shared address
-        // could be a first-hop redundancy group that nothing here can see —
-        // so this is not evaluated rather than reported.
-        if !found.iter().all(|(data, _)| {
-            data.config
-                .as_ref()
-                .is_some_and(|config| config.syntax == nocturne_drivers::hier::Syntax::Ios)
-        }) {
-            for (data, _) in &found {
-                undecided.insert(data.id().to_string());
+        let (stale, mut fresh): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .partition(|holder| holder.data.stale(world.now, stale_hours));
+        if !stale.is_empty() && fresh.len() < 2 {
+            // The other holder had the address when it was last read, days
+            // ago. That is no clash, and no end of one either.
+            for holder in stale.iter().chain(&fresh) {
+                report.undecided(holder.data.id(), &address.to_string());
             }
             continue;
         }
-        let mut finding = Finding::new(
+        // Devices that are known to be different and report one MAC were
+        // given it, as the leaves of a fabric are.
+        fresh.retain({
+            let given: Vec<(Option<&str>, Option<String>)> = fresh
+                .iter()
+                .map(|holder| (serial(holder.data), holder.mac()))
+                .collect();
+            move |holder| {
+                let (serial, mac) = (serial(holder.data), holder.mac());
+                serial.is_none()
+                    || mac.is_none()
+                    || !given.iter().any(|(other, theirs)| {
+                        other.is_some() && *other != serial && *theirs == mac
+                    })
+            }
+        });
+        // Two VRFs are two networks — if it is known which each is in.
+        let mut groups: BTreeMap<String, Vec<Holder<'_>>> = BTreeMap::new();
+        let all_read = fresh.iter().all(|holder| holder.unread().is_none());
+        for holder in fresh {
+            let vrf = if all_read { holder.vrf() } else { "" };
+            groups.entry(vrf.to_string()).or_default().push(holder);
+        }
+        for holders in groups.values().filter(|holders| holders.len() > 1) {
+            if holders
+                .iter()
+                .any(|holder| world.is_target(holder.data.id()))
+            {
+                report.found(clash(address, prefix, holders));
+            }
+        }
+    }
+}
+
+fn clash(address: Ipv4Addr, prefix: u8, holders: &[Holder<'_>]) -> Finding {
+    let names: Vec<&str> = holders.iter().map(|holder| holder.data.name()).collect();
+    let unread: Vec<(&str, &'static str)> = holders
+        .iter()
+        .filter_map(|holder| Some((holder.data.name(), holder.unread()?)))
+        .collect();
+    let on = if names.len() == 2 {
+        format!("both {}", listed(&names))
+    } else {
+        listed(&names)
+    };
+    let first = &holders[0];
+    let mut finding = if unread.is_empty() {
+        Finding::new(
             "duplicate_ip",
-            first.id(),
+            first.data.id(),
             address.to_string(),
-            format!(
-                "{address}/{prefix} is configured on {} devices",
-                found.len()
-            ),
+            format!("{address}/{prefix} is configured on {on}"),
         )
         .severity(Severity::Critical)
         .detail(
             "Two devices answering for one address give intermittent, direction-dependent \
              failures: ARP caches point at whichever answered last, and anything that reaches the \
              wrong one is silently wrong rather than down. Redundancy protocols and anycast \
-             loopbacks are excluded, so this is a genuine clash.",
+             addresses are excluded, so this is a genuine clash.",
+        )
+    } else {
+        let unsure: Vec<&str> = unread.iter().map(|(name, _)| *name).collect();
+        Finding::new(
+            "duplicate_ip",
+            first.data.id(),
+            address.to_string(),
+            format!(
+                "{address}/{prefix} is on {on}, and Nocturne could not read whether {} {} it on \
+                 purpose",
+                listed(&unsure),
+                if unsure.len() == 1 { "shares" } else { "share" }
+            ),
+        )
+        .severity(Severity::Medium)
+        .detail(
+            "Two devices may have one address on purpose — a redundancy group (HSRP, VRRP, GLBP), \
+             an anycast gateway — or by mistake, and then whatever reaches the wrong one is \
+             silently wrong rather than down. Nothing Nocturne has read says which of the two \
+             this is, so look at it before believing either.",
+        )
+    };
+    for holder in holders {
+        let read_at = holder
+            .data
+            .interfaces
+            .as_ref()
+            .map_or_else(|| "never".to_string(), |collected| words::utc(collected.at));
+        finding = finding.evidence(
+            format!("{} {}", holder.data.name(), holder.port.name),
+            format!("{address}/{prefix}, read {read_at}"),
         );
-        for (data, interface) in &found {
-            finding = finding.evidence(
-                format!("{} {}", data.name(), interface),
-                format!(
-                    "{address}/{prefix}, collected {}",
-                    data.interfaces
-                        .as_ref()
-                        .map(|collected| collected.at)
-                        .unwrap_or_default()
-                ),
-            );
-        }
-        for (data, interface) in found.iter().skip(1) {
-            finding = finding.related(data.id(), data.name(), interface.clone());
-        }
-        report.found(
-            finding.suggest(
-                Suggestion::text(
-                    "Decide which device should keep the address and renumber the other. Do the \
-                 renumbering from a console or a path that does not cross the address being \
-                 changed.",
-                )
-                .commands(vec!["show ip interface brief".to_string()]),
+    }
+    for (name, reason) in &unread {
+        finding = finding.evidence(format!("Not known of {name}"), *reason);
+    }
+    // One MAC on two entries of which at least one reports no serial number.
+    // Devices known to be different were taken out before.
+    let macs: BTreeSet<Option<String>> = holders.iter().map(Holder::mac).collect();
+    let one_mac = macs.len() == 1 && macs.iter().all(Option::is_some);
+    if one_mac {
+        finding = finding.evidence(
+            "MAC address",
+            format!(
+                "{} on every one of them: one device entered twice looks like that",
+                first.port.mac
             ),
         );
     }
+    for holder in &holders[1..] {
+        finding = finding.related(holder.data.id(), holder.data.name(), &holder.port.name);
+    }
+    finding.suggest(
+        Suggestion::text(if unread.is_empty() {
+            "Decide which device should keep the address and renumber the other. Do the \
+             renumbering from a console or a path that does not cross the address being changed."
+        } else {
+            "Find out on the devices whether the address belongs to a redundancy group. If it \
+             does, dismiss this; if not, decide which device keeps it and renumber the other, \
+             from a console or a path that does not cross the address being changed."
+        })
+        .commands(vec!["show ip interface brief".to_string()]),
+    )
 }
 
 /// Two ARP tables of one network, read close together, disagreeing about who
@@ -252,10 +537,7 @@ fn duplicate_in_arp(
         let oldest = distinct.iter().map(|(_, _, at, _)| *at).min().unwrap_or(0);
         if newest - oldest > window {
             for (data, ..) in &distinct {
-                report.skip(
-                    data.id(),
-                    "the ARP tables that disagree were collected too far apart to be compared",
-                );
+                report.undecided(data.id(), &format!("{address} (ARP)"));
             }
             continue;
         }
@@ -263,13 +545,17 @@ fn duplicate_in_arp(
             continue;
         }
         let (first, ..) = distinct[0];
+        let mut names: Vec<&str> = distinct.iter().map(|(data, ..)| data.name()).collect();
+        names.dedup();
         let mut finding = Finding::new(
             "duplicate_ip",
             first.id(),
             format!("{address} (ARP)"),
             format!(
-                "{address} answers with {} different MAC addresses",
-                distinct.len()
+                "{address} is used by {} hosts: {} {} different MAC addresses for it",
+                distinct.len(),
+                listed(&names),
+                if names.len() == 1 { "has" } else { "have" }
             ),
         )
         .severity(Severity::High)
@@ -281,7 +567,7 @@ fn duplicate_in_arp(
         for (data, _, at, printed) in &distinct {
             finding = finding.evidence(
                 format!("Seen by {}", data.name()),
-                format!("{address} → {printed} (collected {at})"),
+                format!("{address} → {printed} (read {})", words::utc(*at)),
             );
         }
         for (data, ..) in distinct.iter().skip(1) {
@@ -312,26 +598,26 @@ pub fn subnet_mask_mismatch(world: &World, _settings: &Settings, report: &mut Ch
         let (a, a_port, b, b_port) = match link_ends(world, link) {
             Ok(ends) => ends,
             Err(reason) => {
-                skip_link(report, link, reason);
+                skip_link(world, report, link, reason);
                 continue;
             }
         };
-        let one = |port: &nocturne_drivers::model::Interface| -> Option<Cidr> {
+        let one = |port: &Interface| -> Option<Cidr> {
             match port.ipv4.as_slice() {
                 [only] => net::parse_cidr(only).filter(|cidr| net::is_real_host(cidr.address)),
                 _ => None,
             }
         };
         let (Some(a_cidr), Some(b_cidr)) = (one(a_port), one(b_port)) else {
-            skip_link(
+            nothing_on_link(
+                world,
                 report,
                 link,
                 "one end has no address, or more than one (secondary addressing)",
             );
             continue;
         };
-        report.ok(a.id());
-        report.ok(b.id());
+        judge_link(world, report, link);
         if a_cidr.prefix == b_cidr.prefix || !a_cidr.overlaps(b_cidr) {
             continue;
         }
@@ -376,14 +662,11 @@ pub fn subnet_mask_mismatch(world: &World, _settings: &Settings, report: &mut Ch
                      Changing the mask of the interface you are connected through will drop the \
                      session, so do it from the other side or a console.",
                 )
-                .commands([
-                    format!("show ip interface {}", near_port.name),
-                    format!("show ip interface {}", far_port.name),
-                ]),
+                .commands([format!("show ip interface {}", near_port.name)]),
             ),
         );
     }
-    skip_rest(world, report, NO_LINK);
+    no_link_for_the_rest(world, report);
 }
 
 // ------------------------------------------------------- overlapping subnets
@@ -402,9 +685,10 @@ pub fn overlapping_subnets(world: &World, _settings: &Settings, report: &mut Che
         let addresses: Vec<(&str, Cidr)> = addresses(data)
             .into_iter()
             .filter(|(_, cidr)| cidr.prefix <= 30)
+            .map(|(port, cidr)| (port.name.as_str(), cidr))
             .collect();
         if addresses.len() < 2 {
-            report.skip(data.id(), "fewer than two addressed interfaces");
+            report.nothing(data.id(), "fewer than two addressed interfaces");
             continue;
         }
         report.ok(data.id());
@@ -428,7 +712,8 @@ pub fn overlapping_subnets(world: &World, _settings: &Settings, report: &mut Che
                         data.id(),
                         format!("{interface} / {other_interface}"),
                         format!(
-                            "{} and {} are in overlapping subnets ({} and {})",
+                            "{}: {} and {} are in overlapping subnets ({} and {})",
+                            data.name(),
                             interface,
                             other_interface,
                             cidr.network_cidr(),
@@ -481,7 +766,7 @@ pub fn no_default_route(world: &World, _settings: &Settings, report: &mut CheckR
             && config.has_line_starting("ip default-gateway ")
             && !config.has_line_starting("ip routing")
         {
-            report.skip(
+            report.nothing(
                 data.id(),
                 "the device is a layer-2 switch (`ip default-gateway`, no `ip routing`)",
             );

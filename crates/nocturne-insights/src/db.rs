@@ -6,7 +6,7 @@
 //! with the columns a list needs to filter, count and page in SQL, because a
 //! campus produces thousands of findings and the UI asks for fifty.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use nocturne_app::store::Store;
 use nocturne_app::{AppError, AppResult};
@@ -15,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
 use crate::model::{Category, Insight, Severity, State};
 use crate::scan::Coverage;
+use crate::words;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS insights (
@@ -43,7 +44,40 @@ CREATE TABLE IF NOT EXISTS insights (
 CREATE INDEX IF NOT EXISTS insights_state ON insights (state, severity DESC, last_seen DESC);
 CREATE INDEX IF NOT EXISTS insights_device ON insights (device_id);
 CREATE INDEX IF NOT EXISTS insights_check ON insights (check_id, device_id);
+-- Since when scans that tried could not judge an open finding.
+CREATE TABLE IF NOT EXISTS insight_unjudged (
+    insight_id TEXT PRIMARY KEY,
+    since      INTEGER NOT NULL
+) WITHOUT ROWID;
+-- The findings this feature has an alert out for. Kept apart from the
+-- findings, because the alert outlives them until somebody was told that it
+-- ended: a clear that fails is tried again from here.
+CREATE TABLE IF NOT EXISTS insight_alerts (
+    insight_id TEXT PRIMARY KEY,
+    -- The severity it was raised with.
+    severity   INTEGER NOT NULL,
+    -- Consecutive scans that found it less severe than an alert needs.
+    below      INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+-- What each check could say about each device, the last time a scan asked.
+CREATE TABLE IF NOT EXISTS insight_coverage (
+    check_id   TEXT NOT NULL,
+    device_id  TEXT NOT NULL,
+    scanned_at INTEGER NOT NULL,
+    -- NULL: it reached a verdict.
+    reason     TEXT,
+    PRIMARY KEY (check_id, device_id)
+) WITHOUT ROWID;
 ";
+
+/// How long an open finding is kept while every scan that tries to judge it
+/// cannot. Long enough for a device that is being repaired to come back, and
+/// short enough that the list does not fill with things nobody can say
+/// anything about.
+const UNJUDGED_FOR_MS: i64 = 7 * 86_400_000;
+
+/// Why a finding that was simply not there any more is over.
+const NOT_FOUND_AGAIN: &str = "two scans in a row looked and did not find it any more";
 
 pub(crate) fn init(store: &Store) -> AppResult<()> {
     store.with(|conn| conn.execute_batch(SCHEMA))
@@ -109,6 +143,7 @@ fn write(conn: &Connection, insight: &Insight, clean_scans: u32) -> rusqlite::Re
 }
 
 /// One check's result for one scan, ready for the ledger.
+#[derive(Default)]
 pub(crate) struct Outcome {
     pub check: &'static str,
     pub found: Vec<Insight>,
@@ -116,24 +151,114 @@ pub(crate) struct Outcome {
     /// of theirs counted as clean — a device that dropped out of collection
     /// never resolves its own open findings.
     pub evaluated: BTreeSet<String>,
+    /// Why there was none for the others.
+    pub skipped: BTreeMap<String, &'static str>,
+    /// Of those, the devices with nothing the check could be about any more.
+    pub nothing: BTreeMap<String, &'static str>,
+    /// Insight ids of the subjects judged by themselves, on any device.
+    pub judged: BTreeSet<String>,
     /// Insight ids of the subjects the check could not judge on a device it
     /// otherwise decided for. Their findings are not counted clean either.
     pub undecided: BTreeSet<String>,
+    /// Insight ids of findings that are still true though not found anew.
+    pub standing: BTreeSet<String>,
+    /// Insight ids of findings about something that is gone, and why.
+    pub over: BTreeMap<String, String>,
 }
 
-/// What a scan changed, for the event and for alert raising.
+/// What a scan looked at.
+pub(crate) struct Scan<'a> {
+    pub now: i64,
+    /// The devices it was about. A check may have judged a port of another
+    /// one — the far end of a link — and nothing else over there.
+    pub targets: &'a BTreeSet<String>,
+    /// Every device it could have been about: what is not one of them any
+    /// more leaves the coverage.
+    pub known: &'a BTreeSet<String>,
+    pub outcomes: &'a [Outcome],
+    /// Checks that were switched off or kept from running, whose earlier
+    /// answers are about settings that may have changed since.
+    pub void: &'a [&'static str],
+}
+
+/// What a scan changed, for the event and for the job's result.
 #[derive(Debug, Default)]
 pub(crate) struct Changed {
     pub opened: Vec<Insight>,
     pub resolved: Vec<Insight>,
-    /// Open findings after the scan, for the alert threshold.
+    /// Open findings after the scan.
     pub open: Vec<Insight>,
+}
+
+/// What a scan makes of an open finding it did not find again.
+enum Fate {
+    /// It was not this scan's to judge.
+    Untouched,
+    Stands,
+    Clean(&'static str),
+    Unjudged(&'static str),
+    Over(String),
+}
+
+fn fate(insight: &Insight, outcome: &Outcome, scan: &Scan<'_>) -> Fate {
+    let id = insight.id.as_str();
+    let device = insight.device_id.as_str();
+    if let Some(why) = outcome.over.get(id) {
+        return Fate::Over(why.clone());
+    }
+    if outcome.standing.contains(id) {
+        return Fate::Stands;
+    }
+    if outcome.undecided.contains(id) {
+        return Fate::Unjudged("what it is about could not be judged");
+    }
+    if outcome.judged.contains(id) {
+        return Fate::Clean(NOT_FOUND_AGAIN);
+    }
+    if !scan.targets.contains(device) {
+        return Fate::Untouched;
+    }
+    if outcome.evaluated.contains(device) {
+        return Fate::Clean(NOT_FOUND_AGAIN);
+    }
+    if let Some(reason) = outcome.nothing.get(device) {
+        return Fate::Clean(reason);
+    }
+    Fate::Unjudged(
+        outcome
+            .skipped
+            .get(device)
+            .copied()
+            .unwrap_or("the device could not be judged"),
+    )
+}
+
+fn end(
+    conn: &Connection,
+    insight: &mut Insight,
+    now: i64,
+    why: String,
+    clean_scans: u32,
+) -> rusqlite::Result<()> {
+    insight.state = State::Resolved;
+    insight.resolved_at = Some(now);
+    insight.ended = Some(why);
+    judged(conn, &insight.id)?;
+    write(conn, insight, clean_scans)
+}
+
+/// A scan could say something about this finding after all.
+fn judged(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    conn.prepare_cached("DELETE FROM insight_unjudged WHERE insight_id = ?1")?
+        .execute(params![id])?;
+    Ok(())
 }
 
 /// Fold a scan's results into the ledger: new findings appear, findings seen
 /// again keep their identity and history, and findings that two consecutive
 /// evaluated scans did not see resolve.
-/// Store what a scan found, and the coverage it found it under, together.
+///
+/// What a scan found, and the coverage it found it under, are stored together.
 ///
 /// The coverage is written in the same transaction on purpose. It used to be
 /// written after this function returned, which left a window — the whole of
@@ -144,86 +269,71 @@ pub(crate) struct Changed {
 /// could show findings from a scan that never happened. An event-driven
 /// reader never saw it, because `insights.changed` is published after both
 /// writes, but anything that polled could. CI caught it.
+///
+/// `report` makes the coverage of what is now known about every device, which
+/// is more than what this scan looked at ([`Examined`]).
 pub(crate) fn reconcile(
     store: &Store,
-    now: i64,
-    outcomes: &[Outcome],
-    coverage: &Coverage,
-) -> AppResult<Changed> {
+    scan: &Scan<'_>,
+    report: impl FnOnce(&Examined) -> Coverage,
+) -> AppResult<(Changed, Coverage)> {
+    let now = scan.now;
     let mut changed = Changed::default();
-    let coverage = serde_json::to_string(coverage)?;
-    store.transaction(|tx| {
-        tx.execute(
-            "INSERT INTO kv (key, value) VALUES (?1, ?2) \
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            params!["insights.coverage", coverage],
-        )?;
-        for outcome in outcomes {
-            let found_ids: BTreeSet<&str> =
-                outcome.found.iter().map(|insight| insight.id.as_str()).collect();
+    let coverage = store.transaction(|tx| {
+        for outcome in scan.outcomes {
+            let found_ids: BTreeSet<&str> = outcome
+                .found
+                .iter()
+                .map(|insight| insight.id.as_str())
+                .collect();
 
             for insight in &outcome.found {
-                let existing: Option<(String, i64, Option<i64>, u32)> = tx
+                let existing: Option<String> = tx
                     .query_row(
-                        "SELECT state, first_seen, dismissed_until, clean_scans FROM insights WHERE id = ?1",
+                        "SELECT body FROM insights WHERE id = ?1",
                         params![insight.id],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                        |row| row.get(0),
                     )
                     .optional()?;
+                // A row that cannot be read is replaced, as if it were new.
+                let existing = existing.and_then(|body| serde_json::from_str::<Insight>(&body).ok());
                 let mut insight = insight.clone();
                 insight.last_seen = now;
-                match existing {
-                    None => {
-                        insight.first_seen = now;
-                        insight.occurrences = 1;
-                        insight.state = State::Open;
-                        write(tx, &insight, 0)?;
-                        changed.opened.push(insight.clone());
-                    }
-                    Some((state, first_seen, dismissed_until, _)) => {
-                        let previous = State::parse(&state).unwrap_or(State::Open);
-                        let occurrences: u32 = tx
-                            .query_row(
-                                "SELECT body FROM insights WHERE id = ?1",
-                                params![insight.id],
-                                |row| row.get::<_, String>(0),
-                            )
-                            .ok()
-                            .and_then(|body| serde_json::from_str::<Insight>(&body).ok())
-                            .map(|stored| stored.occurrences)
-                            .unwrap_or(1);
-                        insight.first_seen = first_seen;
-                        let dismissal_holds = previous == State::Dismissed
-                            && dismissed_until.is_none_or(|until| until > now);
-                        if dismissal_holds {
-                            insight.state = State::Dismissed;
-                            insight.dismissed_until = dismissed_until;
-                            insight.occurrences = occurrences;
-                            write(tx, &insight, 0)?;
-                        } else {
-                            // A resolved problem that is back, or a dismissal
-                            // that has run out, is a new occurrence.
-                            let returning = previous != State::Open;
-                            insight.state = State::Open;
-                            insight.resolved_at = None;
-                            insight.dismissed_until = None;
-                            insight.occurrences = if returning {
-                                occurrences.saturating_add(1)
-                            } else {
-                                occurrences
-                            };
-                            write(tx, &insight, 0)?;
-                            if returning {
-                                changed.opened.push(insight.clone());
-                            }
-                        }
-                    }
+                judged(tx, &insight.id)?;
+                let Some(previous) = existing else {
+                    insight.first_seen = now;
+                    insight.occurrences = 1;
+                    insight.state = State::Open;
+                    write(tx, &insight, 0)?;
+                    changed.opened.push(insight);
+                    continue;
+                };
+                insight.first_seen = previous.first_seen;
+                insight.occurrences = previous.occurrences;
+                let dismissal_holds = previous.state == State::Dismissed
+                    && previous.dismissed_until.is_none_or(|until| until > now);
+                if dismissal_holds {
+                    insight.state = State::Dismissed;
+                    insight.dismissed_until = previous.dismissed_until;
+                    insight.dismissed_at = previous.dismissed_at;
+                    insight.dismiss_note = previous.dismiss_note;
+                    write(tx, &insight, 0)?;
+                    continue;
+                }
+                // A resolved problem that is back, or a dismissal that has
+                // run out, is a new occurrence.
+                let returning = previous.state != State::Open;
+                insight.state = State::Open;
+                if returning {
+                    insight.occurrences = insight.occurrences.saturating_add(1);
+                }
+                write(tx, &insight, 0)?;
+                if returning {
+                    changed.opened.push(insight);
                 }
             }
 
-            // Findings of this check, on devices this scan decided for, that
-            // were not found this time — and that it could judge: one it
-            // could not is held, neither seen again nor clean.
+            // Findings of this check that were not found this time.
             let mut statement = tx.prepare(
                 "SELECT body, clean_scans FROM insights
                  WHERE check_id = ?1 AND state != 'resolved'",
@@ -235,24 +345,64 @@ pub(crate) fn reconcile(
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             drop(statement);
             for (mut insight, clean_scans) in rows {
-                if found_ids.contains(insight.id.as_str())
-                    || !outcome.evaluated.contains(&insight.device_id)
-                    || outcome.undecided.contains(&insight.id)
-                {
+                if found_ids.contains(insight.id.as_str()) {
                     continue;
                 }
-                let clean = clean_scans + 1;
-                if clean >= 2 {
-                    insight.state = State::Resolved;
-                    insight.resolved_at = Some(now);
-                    write(tx, &insight, clean)?;
-                    changed.resolved.push(insight);
-                } else {
-                    write(tx, &insight, clean)?;
+                match fate(&insight, outcome, scan) {
+                    Fate::Untouched => {}
+                    Fate::Stands => {
+                        insight.last_seen = now;
+                        judged(tx, &insight.id)?;
+                        write(tx, &insight, 0)?;
+                    }
+                    Fate::Over(why) => {
+                        end(tx, &mut insight, now, why, 2)?;
+                        changed.resolved.push(insight);
+                    }
+                    Fate::Clean(why) if clean_scans >= 1 => {
+                        end(tx, &mut insight, now, why.to_string(), clean_scans + 1)?;
+                        changed.resolved.push(insight);
+                    }
+                    Fate::Clean(_) => {
+                        judged(tx, &insight.id)?;
+                        write(tx, &insight, clean_scans + 1)?;
+                    }
+                    Fate::Unjudged(reason) => {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO insight_unjudged (insight_id, since) VALUES (?1, ?2)",
+                            params![insight.id, now],
+                        )?;
+                        let since: i64 = tx.query_row(
+                            "SELECT since FROM insight_unjudged WHERE insight_id = ?1",
+                            params![insight.id],
+                            |row| row.get(0),
+                        )?;
+                        // What somebody dismissed is off the list already, and
+                        // ending it would lose the decision.
+                        if insight.state == State::Open && now - since >= UNJUDGED_FOR_MS {
+                            let why = format!(
+                                "no scan since {} could say whether it is still so ({reason}), \
+                                 so it is not kept open any longer; it comes back if it is found \
+                                 again",
+                                words::utc(since)
+                            );
+                            end(tx, &mut insight, now, why, 0)?;
+                            changed.resolved.push(insight);
+                        }
+                    }
                 }
             }
         }
-        Ok(())
+        examined(tx, scan)?;
+        let coverage = report(&Examined::read(tx)?);
+        let stored = serde_json::to_string(&coverage)
+            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+        tx.execute(
+            "INSERT INTO kv (key, value) VALUES (?1, ?2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params!["insights.coverage", stored],
+        )?;
+        Ok(coverage)
     })?;
 
     changed.open = store.with(|conn| {
@@ -262,7 +412,120 @@ pub(crate) fn reconcile(
         let rows = statement.query_map([], row_to_insight)?;
         rows.collect()
     })?;
-    Ok(changed)
+    Ok((changed, coverage))
+}
+
+/// Keep what every check said about the devices of this scan, and nothing
+/// about what is gone. What it said about the others stays: a scan of one
+/// device, which is what follows every collection, is not a smaller look at
+/// the network than the full one before it.
+fn examined(tx: &Connection, scan: &Scan<'_>) -> rusqlite::Result<()> {
+    let listed: Vec<String> = tx
+        .prepare_cached("SELECT DISTINCT device_id FROM insight_coverage")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for device_id in listed.iter().filter(|id| !scan.known.contains(*id)) {
+        tx.execute(
+            "DELETE FROM insight_coverage WHERE device_id = ?1",
+            params![device_id],
+        )?;
+    }
+    for check in scan.void {
+        tx.execute(
+            "DELETE FROM insight_coverage WHERE check_id = ?1",
+            params![check],
+        )?;
+    }
+    let mut statement = tx.prepare(
+        "INSERT INTO insight_coverage (check_id, device_id, scanned_at, reason)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (check_id, device_id) DO UPDATE SET
+             scanned_at = excluded.scanned_at, reason = excluded.reason",
+    )?;
+    for outcome in scan.outcomes {
+        for device_id in scan.targets {
+            let reason = (!outcome.evaluated.contains(device_id)).then(|| {
+                outcome
+                    .skipped
+                    .get(device_id)
+                    .copied()
+                    .unwrap_or("the check said nothing about it")
+            });
+            statement.execute(params![outcome.check, device_id, scan.now, reason])?;
+        }
+    }
+    Ok(())
+}
+
+/// What one check has said about the devices, each at its last scan.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CheckExamined {
+    pub evaluated: usize,
+    /// `(reason, devices)`, most devices first.
+    pub reasons: Vec<(String, usize)>,
+    pub newest: i64,
+    pub oldest: i64,
+}
+
+/// What every check has said about every device, each at its last scan.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Examined {
+    pub checks: BTreeMap<String, CheckExamined>,
+    /// Findings the last look at their device still saw, dismissed ones too.
+    pub findings: BTreeMap<String, usize>,
+}
+
+impl Examined {
+    fn read(conn: &Connection) -> rusqlite::Result<Examined> {
+        let mut examined = Examined::default();
+        let rows: Vec<(String, Option<String>, usize, i64, i64)> = conn
+            .prepare_cached(
+                "SELECT check_id, reason, COUNT(*), MAX(scanned_at), MIN(scanned_at)
+                 FROM insight_coverage GROUP BY check_id, reason
+                 ORDER BY check_id, COUNT(*) DESC, reason",
+            )?
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get::<_, i64>(2)?.max(0) as usize,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        for (check, reason, devices, newest, oldest) in rows {
+            let entry = examined
+                .checks
+                .entry(check)
+                .or_insert_with(|| CheckExamined {
+                    newest,
+                    oldest,
+                    ..CheckExamined::default()
+                });
+            entry.newest = entry.newest.max(newest);
+            entry.oldest = entry.oldest.min(oldest);
+            match reason {
+                None => entry.evaluated += devices,
+                Some(reason) => entry.reasons.push((reason, devices)),
+            }
+        }
+        // `clean_scans`: one that the last scan of its device did not see is
+        // on its way out, and not something that scan found. One of a device
+        // the scans leave out (`include_lab`) is not theirs either.
+        examined.findings = conn
+            .prepare_cached(
+                "SELECT check_id, COUNT(*) FROM insights
+                 WHERE state != 'resolved' AND clean_scans = 0
+                   AND device_id IN (SELECT device_id FROM insight_coverage)
+                 GROUP BY check_id",
+            )?
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get::<_, i64>(1)?.max(0) as usize))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(examined)
+    }
 }
 
 pub(crate) fn get(store: &Store, id: &str) -> AppResult<Insight> {
@@ -279,14 +542,19 @@ pub(crate) fn get(store: &Store, id: &str) -> AppResult<Insight> {
 
 pub(crate) fn save(store: &Store, insight: &Insight) -> AppResult<()> {
     store.with(|conn| {
-        let clean: u32 = conn
-            .query_row(
-                "SELECT clean_scans FROM insights WHERE id = ?1",
-                params![insight.id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .unwrap_or(0);
+        // One that somebody opened again has the two scans before it that any
+        // open finding has, whatever ended it the last time.
+        let clean: u32 = match insight.state {
+            State::Open => 0,
+            _ => conn
+                .query_row(
+                    "SELECT clean_scans FROM insights WHERE id = ?1",
+                    params![insight.id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or(0),
+        };
         write(conn, insight, clean)
     })
 }
@@ -429,14 +697,223 @@ pub(crate) fn counts(
     Ok((by_severity, by_category))
 }
 
-/// Drop every finding about a device (when it leaves the inventory).
-pub(crate) fn forget_device(store: &Store, device_id: &str) -> AppResult<usize> {
+/// An open or dismissed finding as a check sees it: what it is about.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Held {
+    pub id: String,
+    pub subject: String,
+}
+
+/// The findings that are not over, by check and device.
+pub(crate) type Holds = HashMap<(String, String), Vec<Held>>;
+
+pub(crate) fn held(store: &Store) -> AppResult<Holds> {
+    let rows: Vec<(String, String, Held)> = store.with(|conn| {
+        conn.prepare_cached(
+            "SELECT check_id, device_id, id, subject FROM insights WHERE state != 'resolved'",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                Held {
+                    id: row.get(2)?,
+                    subject: row.get(3)?,
+                },
+            ))
+        })?
+        .collect()
+    })?;
+    let mut holds = Holds::new();
+    for (check, device_id, held) in rows {
+        holds.entry((check, device_id)).or_default().push(held);
+    }
+    Ok(holds)
+}
+
+/// The devices that own a finding one of `device_ids` is the other half of.
+/// New data about a device can end such a finding, and only a scan of its
+/// owner can say so.
+pub(crate) fn owners_of_shared(store: &Store, device_ids: &[String]) -> AppResult<Vec<String>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare_cached(
+            "SELECT DISTINCT device_id FROM insights
+             WHERE state != 'resolved' AND related LIKE '%,' || ?1 || ',%'",
+        )?;
+        let mut owners: BTreeSet<String> = BTreeSet::new();
+        for device_id in device_ids {
+            for owner in statement.query_map(params![device_id], |row| row.get::<_, String>(0))? {
+                owners.insert(owner?);
+            }
+        }
+        Ok(owners
+            .into_iter()
+            .filter(|owner| !device_ids.contains(owner))
+            .collect())
+    })
+}
+
+/// A device has left the inventory: its findings go with it. One that another
+/// device shares with it loses that end, and is over when it was the last.
+/// What somebody dismissed stays dismissed. Returns the devices whose
+/// findings changed, to be looked at again.
+pub(crate) fn forget_device(store: &Store, device_id: &str, now: i64) -> AppResult<Vec<String>> {
+    store.transaction(|tx| {
+        for sql in [
+            "DELETE FROM insight_unjudged WHERE insight_id IN
+                 (SELECT id FROM insights WHERE device_id = ?1)",
+            "DELETE FROM insights WHERE device_id = ?1",
+            "DELETE FROM insight_coverage WHERE device_id = ?1",
+        ] {
+            tx.execute(sql, params![device_id])?;
+        }
+        let mut statement = tx.prepare(
+            "SELECT body, clean_scans FROM insights
+             WHERE state != 'resolved' AND related LIKE '%,' || ?1 || ',%'",
+        )?;
+        let shared = statement
+            .query_map(params![device_id], |row| {
+                Ok((row_to_insight(row)?, row.get::<_, u32>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut owners = BTreeSet::new();
+        for (mut insight, clean_scans) in shared {
+            let name = insight
+                .related
+                .iter()
+                .find(|related| related.device_id == device_id)
+                .map(|related| related.device.clone())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "the other device".to_string());
+            insight
+                .related
+                .retain(|related| related.device_id != device_id);
+            owners.insert(insight.device_id.clone());
+            if insight.related.is_empty() && insight.state == State::Open {
+                let why = format!("{name} is not in the inventory any more");
+                end(tx, &mut insight, now, why, 2)?;
+            } else {
+                write(tx, &insight, clean_scans)?;
+            }
+        }
+        Ok(owners.into_iter().collect())
+    })
+}
+
+/// As [`forget_device`], for every device the ledger knows and the inventory
+/// does not: the event that said so may have been missed.
+pub(crate) fn forget_missing(
+    store: &Store,
+    inventory: &BTreeSet<String>,
+    now: i64,
+) -> AppResult<()> {
+    let listed: Vec<(String, String)> = store.with(|conn| {
+        // What is over stays as it was, the name of a device long gone too.
+        conn.prepare_cached(
+            "SELECT DISTINCT device_id, CASE state WHEN 'resolved' THEN ',' ELSE related END
+             FROM insights",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+    })?;
+    let missing: BTreeSet<&str> = listed
+        .iter()
+        .flat_map(|(device_id, related)| {
+            std::iter::once(device_id.as_str()).chain(related.split(','))
+        })
+        .filter(|id| !id.is_empty() && !inventory.contains(*id))
+        .collect();
+    for device_id in missing {
+        forget_device(store, device_id, now)?;
+    }
+    Ok(())
+}
+
+/// End the open findings of checks that are switched off: nobody is looking
+/// any more, and a list of what was wrong when somebody last did is not a list
+/// of what is wrong. `seen_before` keeps what was found since — by somebody
+/// who ran a switched-off check by hand.
+pub(crate) fn end_switched_off(
+    store: &Store,
+    checks: &[&'static str],
+    seen_before: i64,
+    now: i64,
+) -> AppResult<usize> {
+    store.transaction(|tx| {
+        let mut ended = 0;
+        for check in checks {
+            let rows: Vec<Insight> = tx
+                .prepare_cached(
+                    "SELECT body FROM insights
+                     WHERE check_id = ?1 AND state = 'open' AND last_seen < ?2",
+                )?
+                .query_map(params![check, seen_before], row_to_insight)?
+                .collect::<rusqlite::Result<_>>()?;
+            for mut insight in rows {
+                let why = "the check that looks for it was switched off".to_string();
+                end(tx, &mut insight, now, why, 2)?;
+                ended += 1;
+            }
+        }
+        Ok(ended)
+    })
+}
+
+/// Open findings at least this severe, worst first.
+pub(crate) fn open_from(store: &Store, severity: Severity) -> AppResult<Vec<Insight>> {
+    store.with(|conn| {
+        conn.prepare_cached(
+            "SELECT body FROM insights WHERE state = 'open' AND severity >= ?1
+             ORDER BY severity DESC, first_seen, id",
+        )?
+        .query_map(params![severity.rank()], row_to_insight)?
+        .collect()
+    })
+}
+
+/// A finding that was said to somebody.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Told {
+    pub severity: Severity,
+    pub below: u32,
+}
+
+pub(crate) fn told(store: &Store) -> AppResult<BTreeMap<String, Told>> {
+    store.with(|conn| {
+        conn.prepare_cached("SELECT insight_id, severity, below FROM insight_alerts")?
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    Told {
+                        severity: Severity::from_rank(row.get(1)?),
+                        below: row.get(2)?,
+                    },
+                ))
+            })?
+            .collect()
+    })
+}
+
+pub(crate) fn tell(store: &Store, id: &str, told: Told) -> AppResult<()> {
     store.with(|conn| {
         conn.execute(
-            "DELETE FROM insights WHERE device_id = ?1 OR related LIKE '%,' || ?1 || ',%'",
-            params![device_id],
+            "INSERT INTO insight_alerts (insight_id, severity, below) VALUES (?1, ?2, ?3)
+             ON CONFLICT (insight_id) DO UPDATE SET
+                 severity = excluded.severity, below = excluded.below",
+            params![id, told.severity.rank(), told.below],
         )
-    })
+    })?;
+    Ok(())
+}
+
+pub(crate) fn untell(store: &Store, id: &str) -> AppResult<()> {
+    store.with(|conn| {
+        conn.execute(
+            "DELETE FROM insight_alerts WHERE insight_id = ?1",
+            params![id],
+        )
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]

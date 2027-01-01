@@ -28,6 +28,7 @@
 
 #![forbid(unsafe_code)]
 
+mod alerts;
 pub mod catalogue;
 pub mod checks;
 mod db;
@@ -43,6 +44,7 @@ pub mod scan;
 pub mod settings;
 #[cfg(test)]
 pub(crate) mod testdata;
+pub mod words;
 pub mod world;
 
 /// Register this feature's settings, state, RPC methods and background tasks.
@@ -55,6 +57,7 @@ pub fn init(builder: &mut nocturne_app::AppBuilder) {
     db::init(builder.store()).expect("the insights feature's table can be created");
     builder.state(world::ConfigCache::default());
     builder.state(scan::ScanState::default());
+    builder.state(alerts::Alerts::default());
     rpc::register(&mut builder.router);
     builder.on_start(scan::spawn_watcher);
 }

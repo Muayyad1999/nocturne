@@ -23,7 +23,7 @@ pub mod security;
 
 use nocturne_drivers::model::Interface;
 
-use crate::links::Link;
+use crate::links::{End, Link};
 use crate::report::CheckReport;
 use crate::world::{DeviceData, World};
 
@@ -34,6 +34,14 @@ pub(crate) const NO_INTERFACES: &str = "no interface data collected for one end 
 pub(crate) const PORT_NOT_COLLECTED: &str =
     "the port at one end of the link is not in that device's collected interfaces";
 pub(crate) const NO_LINK: &str = "no link to another managed device";
+
+/// Said by every check that goes by the samples of monitoring.
+pub(crate) const STOPPED: &str = "the newest sample is older than the sustained period \
+     (`thresholds.sustained_minutes`, at least 15 minutes): monitoring has stopped, the device \
+     does not answer, or it is polled less often than that, so how it is now is not known";
+pub(crate) const TOO_SHORT: &str = "measured too briefly since the last gap in the samples to tell \
+     a state from a burst (fewer than five samples, or less than \
+     `thresholds.sustained_minutes`)";
 
 /// Resolve a link to the two interfaces it joins, or say why it cannot be.
 pub(crate) fn link_ends<'a>(world: &'a World, link: &'a Link) -> Result<Ends<'a>, &'static str> {
@@ -56,10 +64,110 @@ pub(crate) fn link_ends<'a>(world: &'a World, link: &'a Link) -> Result<Ends<'a>
     Ok((a, a_port, b, b_port))
 }
 
-/// Mark both ends of a link as not decidable.
-pub(crate) fn skip_link(report: &mut CheckReport, link: &Link, reason: &'static str) {
-    report.skip(&link.a.device_id, reason);
-    report.skip(&link.b.device_id, reason);
+/// A finding about a port is held under the name its device gives the port.
+fn port_of<'a>(world: &'a World, end: &'a End) -> &'a str {
+    world
+        .device(&end.device_id)
+        .and_then(|data| data.interface(&end.interface))
+        .map_or(end.interface.as_str(), |port| port.name.as_str())
+}
+
+/// Mark both ends of a link as not decidable — the two devices, and the two
+/// ports: a switch whose other uplink was judged has still not been judged on
+/// this one.
+pub(crate) fn skip_link(
+    world: &World,
+    report: &mut CheckReport,
+    link: &Link,
+    reason: &'static str,
+) {
+    for end in [&link.a, &link.b] {
+        report.skip(&end.device_id, reason);
+        report.undecided(&end.device_id, port_of(world, end));
+    }
+}
+
+/// Mark both ends of a link as decided for.
+pub(crate) fn judge_link(world: &World, report: &mut CheckReport, link: &Link) {
+    for end in [&link.a, &link.b] {
+        report.ok(&end.device_id);
+        report.judged(&end.device_id, port_of(world, end));
+    }
+}
+
+/// The link has nothing this check could compare — a port that is no trunk
+/// has no native VLAN — and that much is known. Not a verdict, but the end of
+/// a finding from when it had.
+pub(crate) fn nothing_on_link(
+    world: &World,
+    report: &mut CheckReport,
+    link: &Link,
+    reason: &'static str,
+) {
+    for end in [&link.a, &link.b] {
+        report.skip(&end.device_id, reason);
+        report.judged(&end.device_id, port_of(world, end));
+    }
+}
+
+/// As [`skip_rest`], for the checks that compare the two ends of a link: a
+/// device whose neighbours were read and that has no link is one with nothing
+/// to compare, and a finding about a link it had is over.
+pub(crate) fn no_link_for_the_rest(world: &World, report: &mut CheckReport) {
+    for data in world.targets() {
+        if data.neighbors.is_some() {
+            report.nothing(data.id(), NO_LINK);
+        } else {
+            report.skip(data.id(), NO_LINK);
+        }
+    }
+}
+
+/// Checks whose findings are about a port, by the name the device gives it…
+const ABOUT_PORTS: [&str; 10] = [
+    "duplex_mismatch",
+    "half_duplex_uplink",
+    "speed_mismatch",
+    "mtu_mismatch",
+    "interface_errors",
+    "err_disabled",
+    "down_uplink",
+    "native_vlan_mismatch",
+    "trunk_vlan_mismatch",
+    "subnet_mask_mismatch",
+];
+/// …and the two that may have it from monitoring or from a log line, where a
+/// port can go by a name the device's own listing does not use.
+const ABOUT_MEASURED_PORTS: [&str; 2] = ["interface_flapping", "high_utilisation"];
+
+/// A finding about a port that its device does not list any more is over: the
+/// module was pulled, the tunnel was deleted, the stack member went home.
+pub(crate) fn ports_gone(world: &World, report: &mut CheckReport) {
+    let measured = ABOUT_MEASURED_PORTS.contains(&report.check);
+    if !measured && !ABOUT_PORTS.contains(&report.check) {
+        return;
+    }
+    for data in world.targets() {
+        // An empty listing is a device that did not say, not one without ports.
+        if data.interface_rows().is_empty() {
+            continue;
+        }
+        for held in world.held(report.check, data.id()) {
+            if data.interface(&held.subject).is_some()
+                || (measured && data.previous_interface(&held.subject).is_none())
+            {
+                continue;
+            }
+            report.over(
+                &held.id,
+                format!(
+                    "{} is not among the interfaces of {} any more",
+                    held.subject,
+                    data.name()
+                ),
+            );
+        }
+    }
 }
 
 /// Every target device the check neither decided for nor explained is

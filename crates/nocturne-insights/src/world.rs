@@ -24,6 +24,7 @@ use nocturne_drivers::model::{ArpEntry, Facts, Interface, Kind, MacEntry, Neighb
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 
+use crate::db::{self, Held, Holds};
 use crate::links::Link;
 
 /// One kind of collected data, with when it was read and by what.
@@ -60,6 +61,8 @@ pub struct Config {
     /// a listing that stops early is missing things it never had a chance
     /// to print.
     pub closed: bool,
+    /// What had it read: `scheduled`, `manual`, `post-change` …
+    pub source: String,
 }
 
 impl Config {
@@ -121,6 +124,10 @@ pub struct DeviceData {
     /// Shared, because compiling these per device is the most expensive thing
     /// a scan could do for no reason at all.
     pub config_ignore: Arc<Vec<regex::Regex>>,
+    /// The device type names no command that reads a configuration: a
+    /// simulated PC, a type that only knows how to look. Nothing was missed
+    /// when nothing is stored.
+    pub no_config_command: bool,
     /// Canonical interface name → index into `interfaces.rows`.
     pub(crate) interface_index: HashMap<String, usize>,
 }
@@ -223,6 +230,19 @@ pub struct World {
     /// Whether the configuration feature is registered: without it, "no
     /// backup" means "nothing is taking backups", not "this device is unsaved".
     pub config_feature: bool,
+    /// When the running configuration of each device was last read, by
+    /// device id. The store alone cannot say: a backup that finds the
+    /// configuration unchanged stores nothing. `None` without an answer of
+    /// the configuration feature.
+    pub backups: Option<HashMap<String, i64>>,
+    /// Whether the last backup of each device found its configuration saved,
+    /// for the devices it can say so about. `None` as above.
+    pub saved: Option<HashMap<String, Saved>>,
+    /// The classes monitoring has last read on each device. `None` without
+    /// an answer of the monitoring feature, or where no device has any.
+    pub qos: Option<HashMap<String, QosRead>>,
+    /// The findings that are not over yet.
+    pub(crate) held: Holds,
     /// Applied Nocturne changes per device, newest first `(device_id, [(change_id, title, at)])`.
     pub applied_changes: Option<HashMap<String, Vec<AppliedChange>>>,
     /// `(device, metric)` pairs that monitoring records — a series holding a
@@ -242,7 +262,38 @@ pub struct AppliedChange {
     pub at: i64,
 }
 
+/// What one backup found when it read both configurations in one session.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Saved {
+    /// They say the same.
+    Yes,
+    /// They differ: the versions of the running and the startup one.
+    No {
+        running: i64,
+        startup: i64,
+        read_at: i64,
+    },
+    /// The last backup did not read both, or there was none.
+    NoPair,
+}
+
+/// The QoS classes on a device at the last read that worked.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QosRead {
+    pub at: i64,
+    /// `<interface>|<in|out>|<policy>/<class>`, as the series are named.
+    pub classes: std::collections::HashSet<String>,
+}
+
 impl World {
+    /// The findings of a check about a device that are not over yet.
+    pub(crate) fn held(&self, check: &str, device_id: &str) -> &[Held] {
+        self.held
+            .get(&(check.to_string(), device_id.to_string()))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
     pub fn device(&self, id: &str) -> Option<&DeviceData> {
         self.index
             .get(id)
@@ -382,6 +433,9 @@ pub struct LoadRequest<'a> {
     pub links: Vec<Link>,
     pub link_source: &'static str,
     pub applied_changes: Option<HashMap<String, Vec<AppliedChange>>>,
+    pub backups: Option<HashMap<String, i64>>,
+    pub saved: Option<HashMap<String, Saved>>,
+    pub qos: Option<HashMap<String, QosRead>>,
     pub now: i64,
 }
 
@@ -397,12 +451,13 @@ pub fn load(app: &App, request: LoadRequest<'_>) -> AppResult<World> {
         if row.device.network().is_some() && !request.include_lab {
             continue;
         }
-        let (syntax, config_ignore) = platform_of(app, &row, &mut compiled);
+        let platform = platform_of(app, &row, &mut compiled);
         index.insert(row.device.id.clone(), devices.len());
         devices.push(DeviceData {
             device: row.device,
-            syntax,
-            config_ignore,
+            syntax: platform.syntax,
+            config_ignore: platform.ignore,
+            no_config_command: platform.no_config_command,
             ..DeviceData::default()
         });
     }
@@ -485,44 +540,62 @@ pub fn load(app: &App, request: LoadRequest<'_>) -> AppResult<World> {
         link_source: request.link_source,
         config_feature: app.methods().contains(&"config.latest"),
         applied_changes: request.applied_changes,
+        backups: request.backups,
+        saved: request.saved,
+        qos: request.qos,
+        held: db::held(app.store())?,
         series: crate::metrics::present(app.store())?,
         store: app.store().clone(),
     })
 }
 
-/// The configuration grammar of a device, and the lines its platform says
-/// are display rather than configuration — compiled once per profile, not
-/// once per device.
+/// What a device's type says about its configuration.
+#[derive(Clone, Default)]
+struct PlatformData {
+    /// `Flat` when the type is not known.
+    syntax: Syntax,
+    /// The lines that are display rather than configuration.
+    ignore: Arc<Vec<regex::Regex>>,
+    no_config_command: bool,
+}
+
+/// Compiled once per profile, not once per device.
 fn platform_of(
     app: &App,
     row: &DeviceRow,
-    compiled: &mut HashMap<String, (Syntax, Arc<Vec<regex::Regex>>)>,
-) -> (Syntax, Arc<Vec<regex::Regex>>) {
+    compiled: &mut HashMap<String, PlatformData>,
+) -> PlatformData {
     let profile = if row.device.profile.is_empty() {
         row.state.detected_profile.clone().unwrap_or_default()
     } else {
         row.device.profile.clone()
     };
+    let unknown = PlatformData {
+        syntax: Syntax::Flat,
+        ..PlatformData::default()
+    };
     if profile.is_empty() {
-        return (Syntax::Flat, Arc::default());
+        return unknown;
     }
     if let Some(found) = compiled.get(&profile) {
         return found.clone();
     }
     let platform = match profiles::platform(app, &profile) {
-        Ok(platform) => (
-            platform.profile.config.syntax,
-            Arc::new(
-                platform
-                    .profile
-                    .config
-                    .ignore
-                    .iter()
-                    .filter_map(|pattern| regex::Regex::new(pattern).ok())
-                    .collect(),
-            ),
-        ),
-        Err(_) => (Syntax::Flat, Arc::default()),
+        Ok(platform) => {
+            let config = &platform.profile.config;
+            PlatformData {
+                syntax: config.syntax,
+                ignore: Arc::new(
+                    config
+                        .ignore
+                        .iter()
+                        .filter_map(|pattern| regex::Regex::new(pattern).ok())
+                        .collect(),
+                ),
+                no_config_command: config.running.trim().is_empty(),
+            }
+        }
+        Err(_) => unknown,
     };
     compiled.insert(profile, platform.clone());
     platform
@@ -612,6 +685,7 @@ fn config_of(
         tree: parsed.tree,
         sections: parsed.sections,
         closed: parsed.closed,
+        source: version.source.clone(),
     })
 }
 
@@ -644,6 +718,7 @@ mod tests {
             sections: parsed.sections,
             tree: parsed.tree,
             closed: parsed.closed,
+            source: "scheduled".into(),
         };
         assert!(config.interface("Gi0/1").is_some());
         assert!(config.interface("gigabitethernet 0/1").is_some());
