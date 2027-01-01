@@ -348,6 +348,45 @@ async fn a_list_is_about_the_real_camera_and_never_joins_its_copy_in_a_lab() {
     assert_eq!(net.row(&copy).await["name"], "Twin/gate");
 }
 
+/// One number, one camera: also where the list fills it into cameras that are
+/// here already.
+#[tokio::test]
+async fn a_list_never_gives_one_number_or_one_address_to_two_cameras() {
+    let net = net();
+    let gate = net.camera(json!({"name": "Gate", "serial": "S1"})).await;
+    let yard = net.camera(json!({"name": "Yard", "serial": "S2"})).await;
+    let roof = net.camera(json!({"name": "Roof", "serial": "S3"})).await;
+    let door = net
+        .camera(json!({"name": "Door", "address": "192.0.2.9"}))
+        .await;
+    let outcome = net
+        .add(json!({"rows": [
+            {"row": 2, "serial": "S1", "number": 7},
+            {"row": 3, "serial": "S2", "number": 7, "address": "192.0.2.9"},
+            {"row": 4, "serial": "S3", "number": 0},
+            {"row": 5, "name": "New", "number": 7},
+        ]}))
+        .await;
+    assert_eq!(net.row(&gate).await["number"], 7);
+    for other in [&yard, &roof, &door] {
+        assert!(net.row(other).await["number"].is_null(), "{outcome:#}");
+    }
+    assert!(net.row(&yard).await["address"].is_null(), "{outcome:#}");
+    // And it is said, not dropped.
+    assert_eq!(
+        outcome["joined"][1]["differs"],
+        json!([
+            {"field": "address", "here": "192.0.2.9 is Door", "list": "192.0.2.9"},
+            {"field": "number", "here": "7 is taken", "list": "7"},
+        ]),
+        "{outcome:#}"
+    );
+    assert_eq!(
+        outcome["remarks"][0]["why"],
+        "7 is the number of the camera of line 2; added without one"
+    );
+}
+
 #[tokio::test]
 async fn a_switch_nobody_knows_is_kept_in_the_note_and_not_invented() {
     let net = net();

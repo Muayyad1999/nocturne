@@ -746,7 +746,7 @@ fn features(builder: &mut AppBuilder) {
     }
     router.add("cameras.list", |_app: App, _params: Value| async move {
         Ok(json!({
-            "rows": [camera()], "total": 1, "reading": {"read": 1, "switches": 2},
+            "rows": [camera()], "total": 1, "reading": {"read": 1, "of": 2},
             "coverage": {"total": 1, "text": "1 camera: 1 is behind SW1 Gi0/8.", "groups": []},
         }))
     });

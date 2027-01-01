@@ -313,7 +313,9 @@ fn port_in(text: &str) -> Option<String> {
             lowered
                 .strip_prefix(word)
                 .filter(|rest| rest.starts_with(|c: char| !c.is_alphabetic()))
-                .map(|rest| &text[text.len() - rest.len()..])
+                // By the length of the word: what follows it may grow when it
+                // is lowered (`İ`), and a count from the end would miss.
+                .and_then(|_| text.get(word.len()..))
         })
         .unwrap_or(text)
         .trim_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '#' | '.'));
@@ -602,7 +604,7 @@ impl<'a> Planner<'a> {
     }
 
     fn join(
-        &self,
+        &mut self,
         id: &str,
         by: &'static str,
         row: &NewRow,
@@ -622,15 +624,49 @@ impl<'a> Planner<'a> {
             }
         };
         note("name", &device.name, row.name.trim());
-        let typed = row
+        let mut typed = row
             .address
             .as_deref()
             .and_then(|text| address::typed(text).ok());
         if let Some(typed) = &typed {
             note("address", &device.address, &typed.host);
         }
-        if let (Some(here), Some(list)) = (camera.number, row.number) {
-            note("number", &here.to_string(), &list.to_string());
+        // What it has none of is filled in, unless it is somebody else's: one
+        // number and one address are one camera's, also within one list.
+        if device.address.is_empty()
+            && let Some(host) = typed.as_ref().map(|typed| typed.host.clone())
+        {
+            let http = typed.as_ref().and_then(|typed| typed.http);
+            let holder = match self.addresses.get(&(host.to_lowercase(), http)) {
+                Some(id) => Some(self.called(id).to_string()),
+                None => self
+                    .twice(
+                        "address",
+                        &format!("{host}:{}", http.unwrap_or_default()),
+                        line,
+                    )
+                    .map(|first| format!("the camera of line {first}")),
+            };
+            if let Some(holder) = holder {
+                note("address", &format!("{host} is {holder}"), &host);
+                typed = None;
+            }
+        }
+        let mut number = row.number;
+        if let Some(list) = row.number {
+            let taken = match camera.number {
+                Some(here) => Some(here.to_string()),
+                None if !(1..=limits::NUMBER).contains(&list) => {
+                    Some(format!("a number is 1 to {}", limits::NUMBER))
+                }
+                None => (self.numbers.contains_key(&list)
+                    || self.twice("number", &list.to_string(), line).is_some())
+                .then(|| format!("{list} is taken")),
+            };
+            if let Some(taken) = taken {
+                note("number", &taken, &list.to_string());
+                number = None;
+            }
         }
 
         let mut next = camera.clone();
@@ -648,8 +684,7 @@ impl<'a> Planner<'a> {
             });
         };
         if next.number.is_none()
-            && let Some(number) = row.number
-            && !self.numbers.contains_key(&number)
+            && let Some(number) = number
         {
             next.number = Some(number);
             edit("number", Value::Null, number.into());
@@ -1467,6 +1502,12 @@ pub fn init(builder: &mut AppBuilder) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `İ` is longer when it is lowered, and a spreadsheet may hold any text.
+    #[test]
+    fn a_letter_that_grows_when_lowered_breaks_no_port() {
+        assert!(port_in("port İİİİİİİİ").is_some());
+    }
 
     #[test]
     fn a_port_is_read_out_of_the_cell_of_its_switch() {

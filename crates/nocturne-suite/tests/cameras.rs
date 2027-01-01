@@ -276,6 +276,7 @@ async fn the_assistant_reads_the_real_list_of_cameras() {
     let campus = Campus::new();
     let b2 = campus.switch("SW-B2", "198.51.100.2", "Building B").await;
     campus.learnt(&b2, &[(mac(1), "GigabitEthernet1/0/7")]);
+    campus.switch("SW-NEW", "198.51.100.3", "").await;
     let outcome = campus
         .add(json!({"rows": [
             {"name": "Gate", "number": 14, "mac": mac(1), "notes": "Ladder needed"},
@@ -324,6 +325,7 @@ async fn the_assistant_reads_the_real_list_of_cameras() {
     let sent = format!("{:?}", provider.requests().last().expect("a request"));
     for said in [
         "2 camera(s) match",
+        "Only 1 of 2 switches were read",
         "SW-B2 Gi1/0/7, alone there",
         "so its MAC address is not known",
         "Ladder needed",

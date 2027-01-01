@@ -102,7 +102,7 @@ async fn many(ctx: &ToolCtx, input: &Params) -> AppResult<ToolOk> {
         ));
         text.push_str("\n\n");
     }
-    if let (Some(read), Some(switches)) = (reading["read"].as_u64(), reading["switches"].as_u64())
+    if let (Some(read), Some(switches)) = (reading["read"].as_u64(), reading["of"].as_u64())
         && read < switches
     {
         text.push_str(&format!(
