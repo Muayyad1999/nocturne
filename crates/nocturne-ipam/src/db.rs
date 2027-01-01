@@ -12,6 +12,8 @@
 //! address, the host name, the description, the device, the interface and the
 //! MAC in both notations.
 
+use std::collections::{BTreeSet, HashMap};
+
 use nocturne_app::store::Store;
 use nocturne_app::{AppResult, util};
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -31,7 +33,10 @@ CREATE TABLE IF NOT EXISTS ipam_address (
     prefix_id  TEXT NOT NULL DEFAULT '',
     status     TEXT NOT NULL,
     search     TEXT NOT NULL DEFAULT '',
-    body       TEXT NOT NULL
+    body       TEXT NOT NULL,
+    -- The MAC the record names, as twelve hex digits: what gives a MAC in an
+    -- ARP table the name somebody wrote down.
+    mac        TEXT NOT NULL DEFAULT ''
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ipam_address_range ON ipam_address (scope, family, ip_key);
 CREATE INDEX IF NOT EXISTS ipam_address_prefix ON ipam_address (prefix_id);
@@ -49,15 +54,56 @@ CREATE TABLE IF NOT EXISTS ipam_observation (
     last_seen    INTEGER NOT NULL,
     collected_at INTEGER NOT NULL,
     search       TEXT NOT NULL DEFAULT '',
-    body         TEXT NOT NULL
+    body         TEXT NOT NULL,
+    -- 1 for an address on an interface that is shut down: configured, so it
+    -- is taken, and not in use, so nothing may answer on it.
+    shut         INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ipam_observation_range ON ipam_observation (scope, family, ip_key);
 CREATE INDEX IF NOT EXISTS ipam_observation_device ON ipam_observation (device_id, kind);
 CREATE INDEX IF NOT EXISTS ipam_observation_age ON ipam_observation (kind, last_seen);
 ";
 
+/// The tables of this crate, brought up to date.
 pub fn init(store: &Store) -> AppResult<()> {
-    store.with(|conn| conn.execute_batch(SCHEMA))
+    store.with(|conn| conn.execute_batch(SCHEMA))?;
+    store.transaction(|tx| {
+        // What an older version did not keep in a column is filled in from
+        // the rows themselves; the sightings' own is written at the next sync.
+        if add_column(tx, "ipam_address", "mac TEXT NOT NULL DEFAULT ''")? {
+            let records: Vec<AddressRecord> = {
+                let mut statement = tx.prepare("SELECT body FROM ipam_address")?;
+                let rows = statement.query_map([], record_of)?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            for record in records.iter().filter(|record| record.mac.is_some()) {
+                write_record(tx, record)?;
+            }
+        }
+        add_column(tx, "ipam_observation", "shut INTEGER NOT NULL DEFAULT 0")?;
+        tx.execute_batch(
+            "CREATE INDEX IF NOT EXISTS ipam_address_mac ON ipam_address (mac) WHERE mac != '';
+             CREATE INDEX IF NOT EXISTS ipam_observation_shut
+                 ON ipam_observation (scope, family, ip_key) WHERE shut = 1;",
+        )
+    })?;
+    crate::holders::init(store)?;
+    crate::taken::init(store)
+}
+
+/// Add a column a table of an older version lacks. Answers with whether it
+/// did.
+fn add_column(tx: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let name = column.split(' ').next().unwrap_or(column);
+    let known: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+        params![table, name],
+        |row| row.get(0),
+    )?;
+    if known == 0 {
+        tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column}"))?;
+    }
+    Ok(known == 0)
 }
 
 /// The document collections for the records that are few enough to be
@@ -123,6 +169,11 @@ pub fn bare_mac(mac: &str) -> String {
     mac.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
 }
 
+/// One MAC in two notations is one MAC.
+pub fn same_mac(left: &str, right: &str) -> bool {
+    bare_mac(left).eq_ignore_ascii_case(&bare_mac(right))
+}
+
 // ---------------------------------------------------------------- records
 
 fn record_of(row: &Row<'_>) -> rusqlite::Result<AddressRecord> {
@@ -139,10 +190,11 @@ fn write_record(conn: &Connection, record: &AddressRecord) -> rusqlite::Result<(
     let body = serde_json::to_string(record)
         .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
     conn.execute(
-        "INSERT INTO ipam_address (id, scope, family, ip, ip_key, prefix_id, status, search, body)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "INSERT INTO ipam_address
+             (id, scope, family, ip, ip_key, prefix_id, status, search, body, mac)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT (id) DO UPDATE SET prefix_id = excluded.prefix_id, status = excluded.status,
-             search = excluded.search, body = excluded.body",
+             search = excluded.search, body = excluded.body, mac = excluded.mac",
         params![
             record_id(&record.scope, &record.ip),
             record.scope,
@@ -155,9 +207,25 @@ fn write_record(conn: &Connection, record: &AddressRecord) -> rusqlite::Result<(
                 .unwrap_or_default(),
             record_search(record),
             body,
+            crate::holders::bare(record.mac.as_deref()),
         ],
     )?;
     Ok(())
+}
+
+/// The addresses the newest interface table of a device shows.
+pub fn configured_on(store: &Store, device_id: &str) -> AppResult<BTreeSet<net::Addr>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare_cached(
+            "SELECT ip FROM ipam_observation WHERE device_id = ?1 AND kind = 'interface'",
+        )?;
+        let rows = statement.query_map(params![device_id], |row| row.get::<_, String>(0))?;
+        let mut shown = BTreeSet::new();
+        for ip in rows {
+            shown.extend(net::addr(&ip?));
+        }
+        Ok(shown)
+    })
 }
 
 pub fn put_record(store: &Store, record: &AddressRecord) -> AppResult<()> {
@@ -182,6 +250,24 @@ pub fn record(store: &Store, scope: &str, ip: &str) -> AppResult<Option<AddressR
         )
         .optional()
     })
+}
+
+/// The record that names a MAC, the last one written when there are several.
+pub fn record_with_mac(store: &Store, scope: &str, mac: &str) -> AppResult<Option<AddressRecord>> {
+    if mac.is_empty() {
+        return Ok(None);
+    }
+    let found: Vec<AddressRecord> = store.with(|conn| {
+        let mut statement = conn.prepare_cached(
+            "SELECT body FROM ipam_address WHERE mac = ?1 AND mac != '' AND scope = ?2",
+        )?;
+        let rows = statement.query_map(params![mac, scope], record_of)?;
+        rows.collect()
+    })?;
+    Ok(found
+        .into_iter()
+        .filter(|record| !record.hostname.is_empty())
+        .max_by_key(|record| record.updated_at))
 }
 
 pub fn delete_record(store: &Store, scope: &str, ip: &str) -> AppResult<bool> {
@@ -273,14 +359,17 @@ pub fn count_records(store: &Store) -> AppResult<u64> {
 
 // ----------------------------------------------------------- observations
 
-fn observation_of(row: &Row<'_>) -> rusqlite::Result<Observation> {
+pub(crate) fn observation_of(row: &Row<'_>) -> rusqlite::Result<Observation> {
     let body: String = row.get(0)?;
     serde_json::from_str(&body).map_err(|err| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(err))
     })
 }
 
-fn write_observation(conn: &Connection, observation: &Observation) -> rusqlite::Result<()> {
+pub(crate) fn write_observation(
+    conn: &Connection,
+    observation: &Observation,
+) -> rusqlite::Result<()> {
     let address = net::addr(&observation.ip).map_err(|err| {
         rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(err.message)))
     })?;
@@ -288,10 +377,12 @@ fn write_observation(conn: &Connection, observation: &Observation) -> rusqlite::
         .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
     conn.execute(
         "INSERT INTO ipam_observation
-             (id, scope, family, ip, ip_key, kind, device_id, interface, last_seen, collected_at, search, body)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             (id, scope, family, ip, ip_key, kind, device_id, interface, last_seen, collected_at,
+              search, body, shut)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen,
-             collected_at = excluded.collected_at, search = excluded.search, body = excluded.body",
+             collected_at = excluded.collected_at, search = excluded.search, body = excluded.body,
+             shut = excluded.shut",
         params![
             observation_id(observation),
             observation.scope,
@@ -305,6 +396,7 @@ fn write_observation(conn: &Connection, observation: &Observation) -> rusqlite::
             observation.collected_at,
             observation_search(observation),
             body,
+            observation.is_silent(),
         ],
     )?;
     Ok(())
@@ -399,6 +491,102 @@ pub fn interfaces_in(
     })
 }
 
+/// The addresses on interfaces that are shut down, of a block or of a whole
+/// namespace.
+pub fn shut_in(store: &Store, scope: &str, block: Option<&Net>) -> AppResult<Vec<Observation>> {
+    store.with(|conn| match block {
+        Some(block) => {
+            let mut statement = conn.prepare_cached(
+                "SELECT body FROM ipam_observation
+                  WHERE shut = 1 AND scope = ?1 AND family = ?2 AND ip_key BETWEEN ?3 AND ?4
+                    AND kind = 'interface'
+                  ORDER BY ip_key",
+            )?;
+            let rows = statement.query_map(
+                params![scope, block.family, block.key(), block.last_key()],
+                observation_of,
+            )?;
+            rows.collect()
+        }
+        None => {
+            let mut statement = conn.prepare_cached(
+                "SELECT body FROM ipam_observation
+                  WHERE shut = 1 AND scope = ?1 AND kind = 'interface'
+                  ORDER BY family, ip_key",
+            )?;
+            let rows = statement.query_map(params![scope], observation_of)?;
+            rows.collect()
+        }
+    })
+}
+
+/// Tell what neighbours still remember of an interface that was shut down from
+/// what answers.
+///
+/// A router keeps an entry for hours after the last answer, and this feature
+/// keeps the sighting for weeks after that. For as long, the address of an
+/// interface that was switched off would count as in use, on the word of
+/// somebody who heard it before. The entry is of that interface when it has
+/// its MAC, and of the time before when it was heard no later than the reading
+/// that shows the interface shut.
+pub fn mark_left_over(store: &Store) -> AppResult<()> {
+    store.transaction(|tx| {
+        let silent: Vec<Observation> = tx
+            .prepare_cached("SELECT body FROM ipam_observation WHERE shut = 1")?
+            .query_map([], observation_of)?
+            .collect::<rusqlite::Result<_>>()?;
+        let (shut, marked): (Vec<Observation>, Vec<Observation>) =
+            silent.into_iter().partition(Observation::is_shut);
+        let mut by_address: HashMap<(&str, &str), Vec<&Observation>> = HashMap::new();
+        for interface in &shut {
+            by_address
+                .entry((interface.scope.as_str(), interface.ip.as_str()))
+                .or_default()
+                .push(interface);
+        }
+        let is_left_over = |heard: &Observation| {
+            by_address
+                .get(&(heard.scope.as_str(), heard.ip.as_str()))
+                .is_some_and(|shut| {
+                    shut.iter().any(|interface| {
+                        let own = match (&heard.mac, &interface.mac) {
+                            (Some(heard), Some(own)) => same_mac(heard, own),
+                            _ => false,
+                        };
+                        own && heard.heard_at() <= interface.collected_at
+                    })
+                })
+        };
+        // Somebody brought the interface up again.
+        for mut heard in marked {
+            if !is_left_over(&heard) {
+                heard.left_over = false;
+                write_observation(tx, &heard)?;
+            }
+        }
+        let mut entries = tx.prepare_cached(
+            "SELECT body FROM ipam_observation
+              WHERE scope = ?1 AND family = ?2 AND ip_key = ?3 AND kind = 'arp' AND shut = 0",
+        )?;
+        for (scope, ip) in by_address.keys() {
+            let Ok(address) = net::addr(ip) else { continue };
+            let heard: Vec<Observation> = entries
+                .query_map(
+                    params![scope, address.family, address.key()],
+                    observation_of,
+                )?
+                .collect::<rusqlite::Result<_>>()?;
+            for mut heard in heard {
+                if is_left_over(&heard) {
+                    heard.left_over = true;
+                    write_observation(tx, &heard)?;
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
 /// What is inside a block, counted in SQL. A campus has a quarter of a
 /// million addresses and a tree of two thousand prefixes: the numbers on
 /// every row have to come from an index, not from loading the rows.
@@ -409,7 +597,8 @@ pub struct Counts {
     pub reserved: u32,
     /// Records that are `active` or `dhcp`.
     pub in_use_records: u32,
-    /// Distinct addresses seen on the network (within the ARP window).
+    /// Distinct addresses seen on the network (within the ARP window), less
+    /// those that only an interface that is shut down has.
     pub observed: u32,
     /// Of those, the ones nobody has a record for.
     pub observed_only: u32,
@@ -440,7 +629,7 @@ pub fn counts_in(store: &Store, scope: &str, block: &Net, arp_floor: i64) -> App
                         NOT EXISTS (SELECT 1 FROM ipam_address a WHERE a.id = o.scope || '|' || o.ip) AS undocumented
                    FROM ipam_observation o
                   WHERE o.scope = ?1 AND o.family = ?2 AND o.ip_key BETWEEN ?3 AND ?4
-                    AND (o.kind = 'interface' OR o.last_seen >= ?5)
+                    AND (o.kind = 'interface' OR o.last_seen >= ?5) AND o.shut = 0
                   GROUP BY o.ip)",
             params![
                 scope,
@@ -515,7 +704,7 @@ pub fn observed_points(
             "SELECT o.family, o.ip_key,
                     NOT EXISTS (SELECT 1 FROM ipam_address a WHERE a.id = o.scope || '|' || o.ip)
                FROM ipam_observation o
-              WHERE o.scope = ?1 AND (o.kind = 'interface' OR o.last_seen >= ?2)
+              WHERE o.scope = ?1 AND (o.kind = 'interface' OR o.last_seen >= ?2) AND o.shut = 0
               GROUP BY o.family, o.ip_key
               ORDER BY o.family, o.ip_key",
         )?;
@@ -542,15 +731,22 @@ pub fn interface_observations(store: &Store, scope: &str) -> AppResult<Vec<Obser
     })
 }
 
+/// By the key, which has an index: a sync asks this of every address that
+/// changed hands, and by its text each question reads the whole network. The
+/// strongest evidence first: an address configured on an interface says more
+/// than one that merely answered.
+const SIGHTINGS_OF_ONE: &str = "
+SELECT body FROM ipam_observation WHERE scope = ?1 AND family = ?2 AND ip_key = ?3
+ ORDER BY CASE kind WHEN 'interface' THEN 0 ELSE 1 END, device_id, interface";
+
 pub fn observations_of_ip(store: &Store, scope: &str, ip: &str) -> AppResult<Vec<Observation>> {
+    let address = net::addr(ip)?;
     store.with(|conn| {
-        let mut statement = conn.prepare_cached(
-            // The strongest evidence first: an address configured on an
-            // interface says more than one that merely answered.
-            "SELECT body FROM ipam_observation WHERE scope = ?1 AND ip = ?2
-              ORDER BY CASE kind WHEN 'interface' THEN 0 ELSE 1 END, device_id, interface",
+        let mut statement = conn.prepare_cached(SIGHTINGS_OF_ONE)?;
+        let rows = statement.query_map(
+            params![scope, address.family, address.key()],
+            observation_of,
         )?;
-        let rows = statement.query_map(params![scope, ip], observation_of)?;
         rows.collect()
     })
 }
@@ -683,6 +879,65 @@ pub fn forget_device(store: &Store, device_id: &str) -> AppResult<usize> {
             params![device_id],
         )
     })
+}
+
+/// Everything seen in one namespace.
+pub fn forget_scope(store: &Store, scope: &str) -> AppResult<usize> {
+    store.with(|conn| {
+        conn.execute(
+            "DELETE FROM ipam_observation WHERE scope = ?1",
+            params![scope],
+        )
+    })
+}
+
+/// The namespaces that have a record or a sighting.
+pub fn scopes(store: &Store) -> AppResult<Vec<String>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare(
+            "SELECT DISTINCT scope FROM ipam_address UNION SELECT DISTINCT scope FROM ipam_observation",
+        )?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        rows.collect()
+    })
+}
+
+pub fn count_records_of(store: &Store, scope: &str) -> AppResult<u64> {
+    let count: i64 = store.with(|conn| {
+        conn.query_row(
+            "SELECT COUNT(*) FROM ipam_address WHERE scope = ?1",
+            params![scope],
+            |row| row.get(0),
+        )
+    })?;
+    Ok(count.max(0) as u64)
+}
+
+/// How many addresses of a run have a record or were seen: `first` and `last`
+/// are keys as [`Addr::key`] writes them.
+pub fn known_between(
+    store: &Store,
+    scope: &str,
+    family: u8,
+    first: &str,
+    last: &str,
+    arp_floor: i64,
+) -> AppResult<u32> {
+    let count: i64 = store.with(|conn| {
+        conn.prepare_cached(
+            "SELECT COUNT(*) FROM (
+                 SELECT ip_key FROM ipam_address
+                  WHERE scope = ?1 AND family = ?2 AND ip_key BETWEEN ?3 AND ?4
+                 UNION
+                 SELECT ip_key FROM ipam_observation
+                  WHERE scope = ?1 AND family = ?2 AND ip_key BETWEEN ?3 AND ?4
+                    AND (kind = 'interface' OR last_seen >= ?5) AND shut = 0)",
+        )?
+        .query_row(params![scope, family, first, last, arp_floor], |row| {
+            row.get(0)
+        })
+    })?;
+    Ok(u32::try_from(count.max(0)).unwrap_or(u32::MAX))
 }
 
 pub fn count_observations(store: &Store) -> AppResult<u64> {
@@ -832,6 +1087,20 @@ mod tests {
     }
 
     #[test]
+    fn what_was_seen_on_one_address_is_found_without_reading_all_the_others() {
+        let plan: String = store()
+            .with(|conn| {
+                conn.query_row(
+                    &format!("EXPLAIN QUERY PLAN {SIGHTINGS_OF_ONE}"),
+                    params!["", 4, "0a010a0a"],
+                    |row| row.get(3),
+                )
+            })
+            .unwrap();
+        assert!(plan.contains("ip_key=?"), "{plan}");
+    }
+
+    #[test]
     fn a_prefixs_addresses_come_back_in_address_order() {
         let store = store();
         for ip in ["10.1.10.10", "10.1.10.9", "10.1.11.1", "10.1.10.254"] {
@@ -931,6 +1200,11 @@ mod tests {
             scope: String::new(),
             first_seen: 100,
             last_seen: 100,
+            answered_at: None,
+            fixed: false,
+            left_over: false,
+            admin_up: None,
+            oper_up: None,
             collected_at: 100,
             collector: "cli".into(),
             current: true,
@@ -962,6 +1236,86 @@ mod tests {
     }
 
     #[test]
+    fn what_a_neighbour_remembers_of_a_shut_interface_is_not_somebody_using_it() {
+        let store = store();
+        let interface = Observation {
+            ip: "10.1.30.3".into(),
+            kind: ObservationKind::Interface,
+            device_id: "ds2".into(),
+            device: "DS2".into(),
+            interface: "Vlan30".into(),
+            prefix_len: Some(24),
+            cidr: Some("10.1.30.3/24".into()),
+            mac: Some("0000.5E00.5303".into()),
+            vendor: None,
+            scope: String::new(),
+            first_seen: 100,
+            last_seen: 5_000,
+            answered_at: None,
+            fixed: false,
+            left_over: false,
+            admin_up: Some(false),
+            oper_up: Some(false),
+            collected_at: 5_000,
+            collector: "cli".into(),
+            current: true,
+        };
+        let heard = |device: &str, mac: &str, answered_at: i64| Observation {
+            kind: ObservationKind::Arp,
+            device_id: device.to_lowercase(),
+            device: device.into(),
+            mac: Some(mac.into()),
+            // Read after the interface was, and it still has the entry.
+            last_seen: 9_000,
+            collected_at: 9_000,
+            answered_at: Some(answered_at),
+            prefix_len: None,
+            cidr: None,
+            admin_up: None,
+            oper_up: None,
+            ..interface.clone()
+        };
+        put_observations(
+            &store,
+            &[
+                interface.clone(),
+                heard("DS1", "00:00:5e:00:53:03", 4_000),
+                // It answered after that reading, so somebody has it now.
+                heard("DS3", "00:00:5e:00:53:03", 6_000),
+                // And this is not that interface at all.
+                heard("DS4", "00:00:5e:00:53:99", 4_000),
+            ],
+        )
+        .unwrap();
+        mark_left_over(&store).unwrap();
+        let block = net::net("10.1.30.0/24").unwrap().net;
+        let left_over = || -> Vec<String> {
+            observations_in(&store, "", &block)
+                .unwrap()
+                .into_iter()
+                .filter(|observation| observation.left_over)
+                .map(|observation| observation.device)
+                .collect()
+        };
+        assert_eq!(left_over(), ["DS1"]);
+        // It is evidence and no claim: the interface alone is what takes it.
+        let shut = shut_in(&store, "", Some(&block)).unwrap();
+        assert_eq!(shut.len(), 1);
+        assert_eq!(shut[0].device, "DS2");
+
+        // Somebody brings the interface up again.
+        let up = Observation {
+            admin_up: Some(true),
+            collected_at: 10_000,
+            last_seen: 10_000,
+            ..interface
+        };
+        put_observations(&store, &[up]).unwrap();
+        mark_left_over(&store).unwrap();
+        assert!(left_over().is_empty());
+    }
+
+    #[test]
     fn stale_arp_is_forgotten_and_interface_sightings_are_not() {
         let store = store();
         let arp = Observation {
@@ -977,6 +1331,11 @@ mod tests {
             scope: String::new(),
             first_seen: 1_000,
             last_seen: 1_000,
+            answered_at: None,
+            fixed: false,
+            left_over: false,
+            admin_up: None,
+            oper_up: None,
             collected_at: 1_000,
             collector: "cli".into(),
             current: false,

@@ -12,13 +12,45 @@
 }
 
 .filter {
-  flex: none;
-  width: 170px;
+  flex: 0 1 170px;
+  min-width: 120px;
 }
 
 .search {
-  flex: none;
-  width: 240px;
+  flex: 0 1 240px;
+  min-width: 130px;
+}
+
+/*
+ * How old everything below is. It has the room that is left over, so that the
+ * buttons stay on the right, and it is cut before one of them is pushed into a
+ * second line: the whole of it is in the tooltip of the button beside it.
+ */
+.tables {
+  overflow: hidden;
+  flex: 1 1 0;
+  min-width: 120px;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A telephone: the two fields share a line, and the age of the tables has one
+   of its own, whole, because there is no tooltip under a finger. */
+@media (max-width: 640px) {
+  .filter,
+  .search {
+    flex: 1 1 130px;
+  }
+
+  .tables {
+    flex: 1 0 100%;
+    order: 1;
+    text-align: left;
+    white-space: normal;
+  }
 }
 
 .tabs {
@@ -74,6 +106,23 @@
   }
 }
 
+/*
+ * On a telephone there is room for one of the two: the list, or what was
+ * chosen in it. The panel has a way back to the list.
+ */
+@container ipambody (max-width: 640px) {
+  .split > * {
+    display: none;
+  }
+
+  .split:not(.atList) > :last-child,
+  .split.atList > :first-child {
+    display: flex;
+    flex: 1;
+    max-width: none;
+  }
+}
+
 /* The tabs that are one list rather than two panes. */
 .pane {
   display: flex;
@@ -81,6 +130,17 @@
   flex: 1;
   min-height: 0;
   flex-direction: column;
+  padding: var(--sp-12);
+}
+
+/* A tab of cards, which scrolls as a page does. */
+.scroll {
+  display: flex;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: var(--sp-12);
   padding: var(--sp-12);
 }
 

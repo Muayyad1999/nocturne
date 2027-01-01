@@ -669,7 +669,11 @@ async fn the_canvas_is_told_what_moves() {
             .expect("the event bus stayed open");
         if event.topic == "labs.tick" && event.payload["lab_id"] == id.as_str() {
             assert!(event.payload["sim_time"].as_u64().unwrap() > 0);
-            let links = event.payload["links"].as_array().unwrap();
+            // One without links only tells the time.
+            let Some(links) = event.payload.get("links") else {
+                continue;
+            };
+            let links = links.as_array().unwrap();
             assert!(!links.is_empty());
             assert!(links[0]["a_light"].is_string());
             ticks += 1;

@@ -64,12 +64,16 @@ async fn every_method_in_the_specification_is_registered() {
         "ipam.address.delete",
         "ipam.address.reserve",
         "ipam.address.get",
+        "ipam.address.history",
         "ipam.search",
         "ipam.names",
         "ipam.sync",
+        "ipam.reread",
         "ipam.reconcile",
         "ipam.learn",
         "ipam.conflicts",
+        "ipam.conflict.dismiss",
+        "ipam.conflict.reopen",
         "ipam.vlans",
         "ipam.vlan.save",
         "ipam.vlan.delete",
@@ -87,6 +91,9 @@ async fn every_method_in_the_specification_is_registered() {
     let settings = ok(&app, "settings.get", json!({"section": "ipam"})).await;
     assert_eq!(settings["arp_stale_days"], 30);
     assert_eq!(settings["sync_on_collect"], true);
+    assert_eq!(settings["keep_holders_days"], 400);
+    assert_eq!(settings["keep_private_days"], 2);
+    assert_eq!(settings["alert_on_duplicates"], true);
 }
 
 #[tokio::test]
@@ -287,11 +294,12 @@ async fn a_small_block_is_listed_address_by_address_and_a_large_one_is_not() {
         (Some(false), Some(false)),
         "`free` here means nobody wrote it down and nothing has answered"
     );
+    // The word promises nothing: it says which three places were looked in.
     assert!(
-        detail["note"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("nothing documented it and nothing has answered"),
+        detail["note"].as_str().unwrap_or_default().contains(
+            "free means that nobody wrote it down, nothing has answered on it \
+             and no stored configuration speaks for it"
+        ),
         "{:#}",
         detail["note"]
     );
