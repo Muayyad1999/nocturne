@@ -393,6 +393,11 @@ a failure: what a device says when it does not understand a command often
 identifies it just as well. If nothing matches, the session stays on
 `generic`, which is still a usable terminal.
 
+A banner that names a platform does one thing more: the login with `generic`
+ends its lines the way that platform's `cli.newline` says. RouterOS leaves a
+line feed unsent, so without this its probe would never be answered. A device
+that names nothing gets the line feed of `generic`.
+
 ### `cli`
 
 | Key | Meaning |

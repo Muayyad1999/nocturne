@@ -189,6 +189,12 @@ nothing matches, return the session bound to `generic` and a `Detection` for
 `generic` with evidence saying nothing matched — the user can still use the
 terminal and run read-only commands.
 
+`generic` ends its lines with a line feed, which RouterOS leaves unsent. So
+when `banner_hint`, or after the login the login screen, names a platform, the
+probing session uses that platform's `cli.newline`; nothing else of `generic`
+changes, and the probes still decide the type. Named by nothing, a device is
+approached with the line feed.
+
 ## 3. Profiles
 
 Add a field to `Profile`: `maturity` — `verified` (commands, prompts and
@@ -277,7 +283,10 @@ Every non-abstract profile fills, as far as the platform allows:
 The driver takes the echo of a command off its output however the device drew
 it: on one line, broken over several rows, or cut off around the cursor behind
 a redrawn prompt. A prompt that appears before the echo is complete ends the
-command only when the device then stays quiet.
+command only when the device then stays quiet (150 ms); a device that echoes
+pays nothing for this, one that echoes nothing and prints nothing pays it once
+per command. A log message in the middle of an echo (`unsolicited`) is passed
+over.
 
 Sources to consult for facts (commands, prompts, behaviours — not code to
 copy): the vendor's command references as you know them; Netmiko's
