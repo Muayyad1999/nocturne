@@ -293,6 +293,64 @@ async fn a_comparison_sees_that_a_password_differs_and_shows_neither() {
     assert_eq!(without["groups"].as_array().map(Vec::len), Some(2));
 }
 
+#[tokio::test]
+async fn a_value_one_device_printed_is_hidden_where_another_names_it() {
+    let lab = network(&[("SW1", COMMUNITY), ("SW2", OTHER_COMMUNITY)]).await;
+    lab.fake("SW2").with(|state| {
+        state.outputs.insert(
+            "show logging".into(),
+            format!("SW1 refused the walk for {COMMUNITY}\n"),
+        );
+    });
+    let run_id = run(
+        &lab,
+        json!({"filter": {}, "commands": ["show running-config", "show logging"]}),
+    )
+    .await;
+    let detail = ask(&lab, "runner.get", json!({"run_id": run_id})).await;
+    shows_no_secret("runner.get", &detail);
+    assert_eq!(
+        detail["results"][1]["outputs"][1]["output"],
+        "SW1 refused the walk for <secret:1>"
+    );
+}
+
+#[tokio::test]
+async fn a_command_that_names_a_value_is_told_without_it_and_can_still_be_compared() {
+    let asked = format!("show running-config | include {COMMUNITY}");
+    let lab = network(&[("SW1", COMMUNITY), ("SW2", COMMUNITY)]).await;
+    for name in ["SW1", "SW2"] {
+        lab.fake(name).with(|state| {
+            state.outputs.insert(
+                asked.clone(),
+                format!("snmp-server community {COMMUNITY} RO\n"),
+            );
+        });
+    }
+    let run_id = run(&lab, json!({"filter": {}, "commands": [asked]})).await;
+    let detail = ask(&lab, "runner.get", json!({"run_id": run_id})).await;
+    shows_no_secret("runner.get", &detail);
+    let told = "show running-config | include <secret:1>";
+    assert_eq!(detail["run"]["commands"], json!([told]));
+    assert_eq!(detail["run"]["name"], told);
+    shows_no_secret(
+        "runner.export",
+        &ask(&lab, "runner.export", json!({"run_id": run_id})).await,
+    );
+    // The screen asks for the command it is shown, a script for the one it
+    // sent: both are this one.
+    for command in [told, asked.as_str()] {
+        let compared = ask(
+            &lab,
+            "runner.compare",
+            json!({"run_id": run_id, "command": command}),
+        )
+        .await;
+        assert_eq!(compared["devices"], 2, "{command}: {compared:#}");
+        assert_eq!(compared["missing"], json!([]), "{command}");
+    }
+}
+
 /// What a version before this one stored: the answer, its table and its error
 /// as the device gave them, a run whose command has a password in it, and a
 /// job whose title and lines quote both.
