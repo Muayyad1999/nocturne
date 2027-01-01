@@ -245,7 +245,7 @@ is not known is `null`.
 | Method | Params → Result |
 |---|---|
 | `radio.links` | `{site?, device_id?, control?, state?, problem_only?, limit?: 100, cursor?}` → `{rows: [LinkSummary], next_cursor, not_point_to_point: [Sector], unpaired+: [Unpaired], coverage: {devices: [DeviceCoverage]}, gaps+: [String]}`. Rows by name, numbers in names as numbers. A link is of a site or a device with either end. `device_id` takes an id, a name or an address; one that nothing has is `not_found`. `limit` is brought into 1 to 500. `not_point_to_point`, `unpaired` and `coverage` are narrowed by `site` and `device_id` and by nothing else, and are the same on every page; `gaps` is about everything there is, and about how this page's radios are reached |
-| `radio.link.get` | `{id}` → `{link: RadioLink, ends: [EndStatus; 2], reach: [Reach; 2], evaluation, proofs: [Proof], ladder: [{rung, done, missing}], gaps+: [String]}`. `proofs` and `reach` are the change engine's own answers; the ladder is worked out from the proofs |
+| `radio.link.get` | `{id}` → `{link: RadioLink, ends: [EndStatus; 2], reach: [Reach; 2], evaluation, proofs: [Proof], ladder: [{rung, done, missing}], gaps+: [String]}`. `proofs` and `reach` are the change engine's own answers; the ladder is worked out from the two (see below) |
 | `radio.link.save` | `{id?, name?, ends?: [End; 2], sync_group?, policy?}` → `RadioLink`. See below. Audited |
 | `radio.link.delete` | `{id}` → `{deleted: true}`. `conflict` while a radio change of the link is being applied, and `unavailable` when the change engine cannot say whether one is. Audited |
 | `radio.links.refresh` | `{device_ids?, origin?+: "user"}` → `{job_id}`. See below |
@@ -301,6 +301,12 @@ that is on two devices, a master with the address of a radio that is linked
 already, a pair a person took apart, a radio that is switched
 off, what keeps the master a slave is connected to from being its other end.
 An access point on top of a radio is left out while nobody is on it.
+
+In the `ladder` the test of the revert (rung 2) is done when one that the
+change engine calls valid passed on the master while it was reached the way
+it is reached now: one from the time of a cable of its own does not count
+for a master that is only reached through its link today. While the way is
+`unknown` no test counts, and `missing` says so.
 
 The reach in the list can be a minute old; on the page of a link it is asked
 for each time.

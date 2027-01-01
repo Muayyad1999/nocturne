@@ -1012,6 +1012,23 @@ async fn a_link_shows_what_was_tested_on_its_radios_and_what_a_figure_is_missing
             {"rung": 3, "done": false, "missing": "the revert has to be tested on TOWER-A wlan1 first"},
         ])
     );
+    // A test that holds, made while the tower had a cable of its own.
+    let tested = with(
+        proof("p4", &pair.master, "guard", true),
+        json!({"reach": "direct"}),
+    );
+    net.others.proof(tested);
+    for (reach, done) in [
+        ("direct", true),
+        ("through_link", false),
+        ("unknown", false),
+    ] {
+        let now = json!({"reach": reach, "evidence": [], "not_seen": [], "as_of": 1});
+        net.others.reach(&pair.master, "wlan1", now);
+        let detail = net.detail(&net.links().await[0]).await;
+        assert_eq!(detail["ladder"][2]["done"], done, "{reach}: {detail:#}");
+    }
+
     let [tower, house] = [&detail["ends"][0], &detail["ends"][1]];
     assert_eq!(tower["not_available"], json!(["snr"]));
     assert_eq!(house["not_available"], json!([]));

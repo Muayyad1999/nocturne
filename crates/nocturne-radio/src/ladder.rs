@@ -7,13 +7,15 @@
 
 use serde_json::Value;
 
-use crate::model::Rung;
+use crate::model::{ReachValue, Rung};
 
 /// What the rungs are worked out from.
 pub struct Known {
     /// `<device> <interface>` of the master, or why nothing can be asked
     /// about it.
     pub master: Result<String, String>,
+    /// How the master is reached now.
+    pub reached: ReachValue,
     /// One of the two radios has been read.
     pub read: bool,
     /// The change engine's records about the master's radio.
@@ -39,6 +41,22 @@ fn of_kind<'a>(proofs: &'a [Value], kind: &str) -> Vec<&'a Value> {
         .collect();
     found.sort_by_key(|proof| std::cmp::Reverse(proof["at"].as_i64()));
     found
+}
+
+/// The way a radio's device was reached when a record was made. One that does
+/// not say is taken for one that did not know.
+fn way_then(proof: &Value) -> ReachValue {
+    serde_json::from_value(proof["reach"].clone()).unwrap_or(ReachValue::Unknown)
+}
+
+/// A way, as the end of "it is reached …".
+fn by(way: ReachValue) -> &'static str {
+    match way {
+        ReachValue::Direct => "directly",
+        ReachValue::ThroughLink => "through its own link",
+        ReachValue::BehindLink => "through another link",
+        ReachValue::Unknown => "in a way that is not known",
+    }
 }
 
 /// Why the latest record of a kind does not count any more.
@@ -95,7 +113,9 @@ fn surveyed(known: &Known) -> Option<String> {
     })
 }
 
-/// The dead-man drill, passed on the master.
+/// The dead-man drill, passed on the master while it was reached the way it is
+/// now: a revert that was seen to work on a device with a cable of its own says
+/// nothing about one that is only reached through the link it moves.
 fn tested(known: &Known, master: &str) -> Option<String> {
     let drills = of_kind(&known.of_master, GUARD);
     // Both stages passed on this radio, or the second was taken from where
@@ -105,8 +125,24 @@ fn tested(known: &Known, master: &str) -> Option<String> {
         stages["frame"] == true
             && (stages["real_line"] == true || proof["real_line_from"].is_string())
     };
-    if drills.iter().any(|proof| holds(proof) && whole(proof)) {
-        return None;
+    let passed = |proof: &&&Value| holds(proof) && whole(proof);
+    if let Some(latest) = drills.iter().find(passed) {
+        let now = known.reached;
+        if now == ReachValue::Unknown {
+            return Some(format!(
+                "how {master} is reached now is not known, and a test of the revert counts only \
+                 for the way it was reached by then"
+            ));
+        }
+        if drills.iter().filter(passed).any(|it| way_then(it) == now) {
+            return None;
+        }
+        return Some(format!(
+            "the revert was tested on {master} while it was reached {}, and that does not count \
+             now that it is reached {}",
+            by(way_then(latest)),
+            by(now)
+        ));
     }
     Some(if drills.iter().any(|proof| holds(proof)) {
         format!("only a part of the revert test has passed on {master}")
@@ -145,6 +181,7 @@ mod tests {
         let list = |value: Value| value.as_array().cloned().unwrap_or_default();
         Known {
             master: Ok("TOWER-A wlan1".into()),
+            reached: ReachValue::Direct,
             read: true,
             of_master: list(of_master),
             of_slave: list(of_slave),
@@ -184,7 +221,7 @@ mod tests {
     #[test]
     fn a_drill_counts_when_both_its_stages_passed_and_the_engine_says_it_holds() {
         let drill = |valid: bool, real_line: bool, from: Value| {
-            json!([{"kind": "guard", "at": 1, "valid": valid, "real_line_from": from,
+            json!([{"kind": "guard", "at": 1, "valid": valid, "reach": "direct", "real_line_from": from,
                     "stages": {"frame": true, "real_line": real_line},
                     "invalid_because": if valid { Value::Null } else { json!("it runs 7.16 now, and 7.14 was tested") }}])
         };
@@ -229,8 +266,55 @@ mod tests {
     }
 
     #[test]
+    fn a_drill_counts_only_for_the_way_the_master_is_reached_now() {
+        let drill = |at: i64, reach: Value| json!({"kind": "guard", "at": at, "valid": true, "reach": reach, "stages": {"frame": true, "real_line": true}});
+        let now = |reached, of_master| {
+            let known = Known {
+                reached,
+                ..known(of_master, json!([]))
+            };
+            missing(&known).split_off(2)
+        };
+        let first = says("the revert has to be tested on TOWER-A wlan1 first");
+        assert_eq!(
+            now(ReachValue::ThroughLink, json!([drill(1, json!("direct"))])),
+            [
+                says(
+                    "the revert was tested on TOWER-A wlan1 while it was reached directly, and \
+                     that does not count now that it is reached through its own link"
+                ),
+                first.clone()
+            ]
+        );
+        // One for each way: the older counts as soon as it is that way again.
+        let both = json!([drill(1, json!("direct")), drill(2, json!("behind_link"))]);
+        let moved = says("no channel change has been made on it through Nocturne");
+        for reached in [ReachValue::Direct, ReachValue::BehindLink] {
+            assert_eq!(now(reached, both.clone()), [None, moved.clone()]);
+        }
+        // What is not known is not the same way, on neither side.
+        assert_eq!(
+            now(ReachValue::Direct, json!([drill(1, Value::Null)]))[0],
+            says(
+                "the revert was tested on TOWER-A wlan1 while it was reached in a way that is not \
+                 known, and that does not count now that it is reached directly"
+            )
+        );
+        let untold = says(
+            "how TOWER-A wlan1 is reached now is not known, and a test of the revert counts only \
+             for the way it was reached by then",
+        );
+        for then in [json!("direct"), json!("unknown")] {
+            assert_eq!(
+                now(ReachValue::Unknown, json!([drill(1, then)])),
+                [untold.clone(), first.clone()]
+            );
+        }
+    }
+
+    #[test]
     fn a_move_waits_for_the_drill_and_never_for_a_survey() {
-        let drill = json!({"kind": "guard", "at": 1, "valid": true, "stages": {"frame": true, "real_line": true}});
+        let drill = json!({"kind": "guard", "at": 1, "valid": true, "reach": "direct", "stages": {"frame": true, "real_line": true}});
         let third = missing(&known(json!([drill]), json!([]))).swap_remove(3);
         assert_eq!(
             third,

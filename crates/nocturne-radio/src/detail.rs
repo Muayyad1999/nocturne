@@ -120,6 +120,7 @@ pub async fn link(app: &App, id: &str) -> AppResult<LinkDetail> {
             .spot
             .clone()
             .map(|_| asked[MASTER].title.clone()),
+        reached: reach[MASTER].reach,
         read: ends.iter().any(|end| end.radio.is_some()),
         of_master: proofs_of_master,
         of_slave: proofs_of_slave,
