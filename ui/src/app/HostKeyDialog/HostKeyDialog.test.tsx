@@ -258,7 +258,7 @@ describe('a host key that changed', () => {
     await meet(key('EDGE-1', '11'));
     press('Keep refusing');
     refused = [];
-    await publish('hostkeys.changed', { host: 'edge-1.example.net', port: 22 });
+    await publish('hostkeys.changed', { host: 'edge-1.example.net', port: 22, decided: true });
     expect(toasts()).toEqual([]);
     // Beside the result of a test that was made before.
     act(() => lookAtHostKey({ host: 'edge-1.example.net', port: 22 }));
@@ -289,7 +289,7 @@ describe('a host key that changed', () => {
     await open();
     await meet(key('EDGE-1', '11'));
     refused = [];
-    await publish('hostkeys.changed', { host: 'edge-1.example.net', port: 22 });
+    await publish('hostkeys.changed', { host: 'edge-1.example.net', port: 22, decided: true });
     await settle();
     expect(dialog()).toBeNull();
     expect(useHostKeyQuestions.getState().asked).toEqual([]);
@@ -404,7 +404,7 @@ describe('a key that was settled, and turns up again', () => {
     await settle(GATHER_MS);
     expect(toasts()).toHaveLength(1);
     refused = [];
-    await publish('hostkeys.changed', { host: 'sw-7.example.net', port: 22 });
+    await publish('hostkeys.changed', { host: 'sw-7.example.net', port: 22, decided: true });
     await meet(key('SW-7', '77', { known: undefined }));
     await settle(GATHER_MS);
     expect(toasts()).toHaveLength(2);

@@ -257,9 +257,14 @@ pub(super) fn respell(store: &Store) -> AppResult<()> {
 }
 
 /// Say that what is trusted or refused for a host is not what it was, so that
-/// a list of either and a question about it can follow.
-fn changed(app: &App, host: &str, port: u16) {
-    app.publish("hostkeys.changed", &json!({"host": host, "port": port}));
+/// a list of either and a question about it can follow. `decided` when
+/// somebody trusted or forgot a key, which ends whatever was said about the
+/// host; that it shows the right one again does not say who showed the other.
+fn changed(app: &App, host: &str, port: u16, decided: bool) {
+    app.publish(
+        "hostkeys.changed",
+        &json!({"host": host, "port": port, "decided": decided}),
+    );
 }
 
 /// The one judge of host keys. Made anew for every connection, so that the
@@ -305,7 +310,7 @@ impl StoreVerifier {
             .refusals
             .settle(id, |_| true)
         {
-            changed(&self.app, host, port);
+            changed(&self.app, host, port, false);
         }
     }
 }
@@ -590,7 +595,7 @@ fn trust(app: &App, params: TrustParams) -> AppResult<KnownHost> {
                 .filter(|before| *before != record.fingerprint),
         }),
     );
-    changed(app, &record.host, record.port);
+    changed(app, &record.host, record.port, true);
     Ok(record)
 }
 
@@ -613,7 +618,7 @@ fn forget(app: &App, params: HostParams) -> AppResult<bool> {
         );
     }
     if removed || settled {
-        changed(app, &canonical_host(&params.host), params.port);
+        changed(app, &canonical_host(&params.host), params.port, true);
     }
     Ok(removed)
 }
@@ -788,7 +793,10 @@ mod tests {
         let told = std::iter::from_fn(|| events.try_recv().ok())
             .find(|event| event.topic == "hostkeys.changed")
             .expect("whoever shows the refusal, or waits for the device, is told");
-        assert_eq!(told.payload, json!({"host": HOST, "port": 22}));
+        assert_eq!(
+            told.payload,
+            json!({"host": HOST, "port": 22, "decided": true})
+        );
         let trusted = audited(app, "hostkeys.trust").await;
         assert_eq!(trusted.len(), 1);
         assert_eq!(trusted[0]["device_id"], id.as_str());

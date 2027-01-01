@@ -9,6 +9,7 @@ use nocturne_app::{App, connect};
 use super::compact;
 use crate::DetectState;
 use crate::catalogue::HOST_KEY_CHANGED;
+use crate::hits;
 use crate::model::{Finding, Severity};
 
 /// How long the same key from the same host is the same finding. The
@@ -16,6 +17,62 @@ use crate::model::{Finding, Severity};
 /// mismatch on every attempt; one hit says it, the alert stays open, and a
 /// day later it is worth saying again if it is still so.
 const REPEAT_MS: i64 = 24 * 60 * 60_000;
+
+/// What the findings of this host and port begin with, wherever they are
+/// remembered. A space, because an IPv6 address has colons of its own.
+fn beginning(host: &str, port: u64) -> String {
+    format!("{host} {port} ")
+}
+
+/// Whether somebody has trusted this key meanwhile.
+async fn trusted_since(app: &App, payload: &Value) -> bool {
+    // Checking is off: the key is the trusted one because it was shown.
+    if payload["accepted"] == true {
+        return false;
+    }
+    match app.rpc("hostkeys.list", Value::Null).await {
+        Ok(known) => known.as_array().into_iter().flatten().any(|known| {
+            known["host"] == payload["host"]
+                && known["port"] == payload["port"]
+                && known["fingerprint"] == payload["presented"]["fingerprint"]
+        }),
+        Err(err) => {
+            tracing::warn!(%err, "the trusted host keys could not be read");
+            false
+        }
+    }
+}
+
+/// `hostkeys.changed {host, port, decided}`: once somebody has trusted a key
+/// for this host, or forgotten the old one, nothing that was said about its
+/// keys is open any more, and a key that is refused after that is news again.
+///
+/// That the host shows the right key again is not a decision. Somebody who
+/// steps in between now and then looks just like it.
+pub async fn decided(app: &App, payload: &Value) {
+    let (Some(host), Some(port), Some(true)) = (
+        payload["host"].as_str(),
+        payload["port"].as_u64(),
+        payload["decided"].as_bool(),
+    ) else {
+        return;
+    };
+    app.state::<DetectState>()
+        .forget_sightings(&beginning(host, port));
+    hits::clear(
+        app,
+        HOST_KEY_CHANGED,
+        "Somebody decided about the host's key.",
+        |hit| {
+            let evidence = &hit.evidence;
+            (evidence["host"] == host && evidence["port"] == port)
+                .then(|| evidence["presented"]["fingerprint"].as_str())
+                .flatten()
+                .map(|presented| format!("{host}:{port}:{presented}"))
+        },
+    )
+    .await;
+}
 
 /// The inventory devices a host and port belong to.
 ///
@@ -36,17 +93,21 @@ fn devices_at(app: &App, host: &str, port: u64) -> Vec<Device> {
 
 /// `connect.host_key_changed {host, port, known: {algorithm, fingerprint,
 /// first_seen}, presented: {algorithm, fingerprint, openssh}}`.
-pub fn check(app: &App, payload: &Value, at: i64) -> Option<Finding> {
+pub async fn check(app: &App, payload: &Value, at: i64) -> Option<Finding> {
     let host = payload["host"].as_str()?;
     let port = payload["port"].as_u64()?;
     let presented = payload["presented"]["fingerprint"].as_str()?;
+    // Met just before somebody trusted it, and judged after: an alert raised
+    // now would stay open, because nothing is left to decide.
+    if trusted_since(app, payload).await {
+        return None;
+    }
     let devices = devices_at(app, host, port);
     let device = match devices.as_slice() {
         [only] => Some(only),
         _ => None,
     };
-    let key = format!("{host}:{port}:{presented}");
-    let seen_as = format!("{}:{key}", device.map_or("-", |device| device.id.as_str()));
+    let seen_as = format!("{}{presented}", beginning(host, port));
     if !app
         .state::<DetectState>()
         .first_sighting(&seen_as, at, REPEAT_MS)
@@ -93,7 +154,8 @@ pub fn check(app: &App, payload: &Value, at: i64) -> Option<Finding> {
             "host_key_policy": policy,
             "connection": if went_ahead { "went_ahead" } else { "refused" },
         })),
-        key,
+        place: Some(format!("{host}:{port}")),
+        key: format!("{host}:{port}:{presented}"),
         detail: "Decided from the SSH connection itself: the key the host presented is not the one remembered for it. Either the device was replaced or re-keyed, or something is answering in its place.".into(),
     })
 }

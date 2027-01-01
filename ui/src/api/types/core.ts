@@ -466,6 +466,8 @@ export interface RefusedHostKey extends Omit<HostKeyEvent, 'accepted'> {
 export interface HostKeysChangedEvent {
   host: string;
   port: number;
+  /** Somebody trusted or forgot a key. Otherwise the host shows the right one again. */
+  decided: boolean;
 }
 
 // -------------------------------------------------------- collected data
