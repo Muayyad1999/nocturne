@@ -883,6 +883,14 @@ Jan  1 02:34:40: nocturne-guard-k3xmtq7mw2abzcde ran
   entry is armed and after each run, and printed in a form of its own
   (`2024/01/01-02:34:40`), which is not that of `show clock`; entries are
   listed by name.
+* So the first run is never earlier than `<seconds>` after the entry was
+  added, however long the node has been up; a restart begins the wait again
+  from the node's start. RouterOS does neither of its two forms this way
+  (seen on 7.16.2 and 6.49.17, not on a radio): with `start-time=startup` an
+  entry first runs at the router's start plus a whole number of intervals,
+  which can be at once after it was added; without `start-time` it first runs
+  one interval after it was added, and a restart does not move that. A guard
+  tried in a lab is tried against the lab's rule, not against either of these.
 * Like a setting of the radio, an entry is configuration and is **stored the
   moment it is accepted**, and so is its removal. Its line stands after the
   radio's: `schedule <name> startup interval <seconds> run "<text>"`. In
