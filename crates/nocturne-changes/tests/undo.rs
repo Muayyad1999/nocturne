@@ -177,6 +177,30 @@ async fn an_undo_goes_back_from_what_the_device_holds_now_and_applying_it_restor
     assert_eq!(err.code, "invalid", "{err:?}");
 }
 
+/// An undo says that the device is back, so it looks, whether or not the
+/// change it undoes was asked to.
+#[tokio::test]
+async fn an_undo_is_held_to_the_configuration_whatever_the_change_was_asked_to_check() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let unchecked = json!({"verify": {"config": false}});
+    let change = planned(app, &lab.id("SW1"), desk_change(), unchecked).await;
+    let original = apply(app, &change).await;
+    assert_eq!(original["state"], "applied", "{original:#}");
+    let configuration = |change: &Value| {
+        change["targets"][0]["result"]["verification"]
+            .as_array()
+            .expect("checks")
+            .iter()
+            .any(|check| check["name"] == "configuration" && check["ok"] == true)
+    };
+    assert!(!configuration(&original), "{original:#}");
+    let undo = undo_of(app, original["id"].as_str().unwrap(), json!([])).await;
+    let done = apply(app, &undo).await;
+    assert_eq!(done["state"], "applied", "{done:#}");
+    assert!(configuration(&done), "{done:#}");
+}
+
 #[tokio::test]
 async fn an_undo_that_fails_its_checks_is_itself_rolled_back() {
     let lab = lab(&["SW1"]).await;

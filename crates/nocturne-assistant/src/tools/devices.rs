@@ -458,12 +458,16 @@ async fn run_commands(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
 }
 
 async fn one_device(ctx: &ToolCtx, reference: &str, commands: &[String]) -> AppResult<String> {
+    let (row, profile) = find_device(ctx, reference).await?;
+    run_on(ctx, &row, &profile, commands).await
+}
+
+/// The device a model named, and the id of its device type (empty: not known yet).
+async fn find_device(ctx: &ToolCtx, reference: &str) -> AppResult<(Value, String)> {
     let row = ctx
         .rpc(boundary::DEVICES_GET, json!({"id": reference}))
         .await
         .map_err(|err| unknown_device(reference, err))?;
-    let id = shape::text_of(&row, "id");
-    let name = shape::text_of(&row, "name");
     let profile = {
         let own = shape::text_of(&row, "profile");
         if own.is_empty() {
@@ -472,12 +476,23 @@ async fn one_device(ctx: &ToolCtx, reference: &str, commands: &[String]) -> AppR
             own
         }
     };
+    Ok((row, profile))
+}
+
+async fn run_on(
+    ctx: &ToolCtx,
+    row: &Value,
+    profile: &str,
+    commands: &[String],
+) -> AppResult<String> {
+    let id = shape::text_of(row, "id");
+    let name = shape::text_of(row, "name");
 
     // Classify before connecting: a command that would change the device
     // never opens a session at all.
     if !profile.is_empty() {
         for command in commands {
-            if let Some(verdict) = ctx.classify(&profile, command)
+            if let Some(verdict) = ctx.classify(profile, command)
                 && verdict.class != CommandClass::ReadOnly
             {
                 // Such a command configures nothing, so a change is no place
@@ -580,8 +595,11 @@ async fn device_ping(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
             shape::one_line(&input.target, 60)
         )));
     }
-    let command = format!("ping {target}");
-    let section = one_device(ctx, &input.device, std::slice::from_ref(&command)).await?;
+    let (row, profile) = find_device(ctx, &input.device).await?;
+    // In the device type's own words: a bare `ping` goes on for ever on some,
+    // and whoever waits for its end does too.
+    let command = ctx.ping_command(&profile, target);
+    let section = run_on(ctx, &row, &profile, &[command]).await?;
     Ok(ToolOk::new(section, format!("ping {target}")))
 }
 

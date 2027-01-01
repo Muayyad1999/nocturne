@@ -277,6 +277,12 @@ async fn a_line_refused_in_the_middle_stops_there_says_which_are_in_and_sends_no
         .await
         .unwrap_err();
     assert_eq!(err.code, "conflict", "{}", err.message);
+    // It counts as changed: what is refused is working out the way back.
+    let err = app
+        .rpc("changes.rollback", json!({"id": applied["id"]}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.message, WHY);
 }
 
 #[tokio::test]
@@ -668,8 +674,75 @@ async fn a_computed_plan_approved_before_the_device_type_said_no_is_not_sent() {
         .await
         .unwrap();
     assert_eq!(target_state(&after), "failed", "{after:#}");
-    assert_eq!(error(&after), WHY);
+    assert_eq!(error(&after), format!("nothing was sent: {WHY}"));
     assert!(sent(&lab).is_empty(), "{:?}", sent(&lab));
+    assert!(
+        !steps(&after).contains(&"apply".to_string()),
+        "that step says that the device may hold some of it: {:?}",
+        steps(&after)
+    );
+
+    // Typed lines of that time go through, and no way back is sent for them
+    // either, whatever their plan had worked out.
+    app.rpc(
+        "devices.update",
+        json!({"id": id, "profile": "test_routeros_before"}),
+    )
+    .await
+    .unwrap();
+    let change = planned(app, &id, lines(&[DNS, NTP]), plain()).await;
+    assert_eq!(plan(&change)["no_way_back"], "");
+    approve(app, &change).await.expect("approve");
+    app.rpc(
+        "devices.update",
+        json!({"id": id, "profile": "test_routeros"}),
+    )
+    .await
+    .unwrap();
+    lab.fake("R1").with(|state| state.reject.push("ntp".into()));
+    run_job(app, "changes.apply", json!({"id": change["id"]})).await;
+    let after = app
+        .rpc("changes.get", json!({"id": change["id"]}))
+        .await
+        .unwrap();
+    assert_eq!(target_state(&after), "left_as_is", "{after:#}");
+    assert_eq!(sent(&lab), vec![DNS, NTP]);
+}
+
+/// Junos could say `computed: false` tomorrow, and there a line that was taken
+/// is not in force before the commit.
+#[tokio::test]
+async fn lines_that_were_never_committed_are_not_said_to_be_on_the_device() {
+    let candidate = routeros_profile().replacen(
+        "  save: []\n",
+        "  save: []\n  commit: ['commit']\n  abort: ['rollback 0']\n",
+        1,
+    );
+    assert!(candidate.contains("rollback 0"), "{candidate}");
+    let lab = lab_with(&["R1"], &[candidate]).await;
+    let app = &lab.app;
+    let id = lab.id("R1");
+    app.rpc(
+        "devices.update",
+        json!({"id": id, "profile": "test_routeros"}),
+    )
+    .await
+    .unwrap();
+    load(&lab, "R1", CONFIG);
+    lab.fake("R1").with(|state| state.reject.push("ntp".into()));
+    let change = planned(app, &id, lines(&[DNS, NTP, QUEUE]), plain()).await;
+    let applied = apply(app, &change).await;
+    let said = error(&applied);
+    // (The fake holds no candidate and keeps line 1 all the same, which is
+    // why the target does not end `failed` here.)
+    says(
+        said,
+        &[
+            "The lines were never committed, so none of them took effect.",
+            "It refused line 2. Line 3 was not sent.",
+        ],
+    );
+    assert!(!said.contains("accepted line 1"), "{said}");
 }
 
 #[tokio::test]

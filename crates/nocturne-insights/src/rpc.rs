@@ -233,6 +233,13 @@ pub fn register(router: &mut Router) {
         // The device must still exist; the change pipeline would say so too,
         // but the error is clearer from here.
         let device = inventory::get(&app, &insight.device_id)?;
+        // These lines are the program's own, and nobody has checked them for a
+        // type that takes none of those.
+        if let Ok(platform) = nocturne_app::profiles::platform(&app, &device.profile)
+            && let Some(why) = platform.profile.config.why_not_computed()
+        {
+            return Err(AppError::new("unsupported", why));
+        }
         let change = app
             .rpc(
                 "changes.create",
