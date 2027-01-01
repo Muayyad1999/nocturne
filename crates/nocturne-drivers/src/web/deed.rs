@@ -777,7 +777,9 @@ pub fn without_login(text: &str) -> Option<(String, bool)> {
         None => host.split_once(':').map(|(_, port)| port),
     };
     let is_port = port.is_none_or(|port| port.parse::<u16>().is_ok());
-    if host.is_empty() || !is_port || path.contains('@') {
+    // An `@` that somebody escaped as well: no name of a host holds a `%`.
+    let escaped = host.split(']').next_back().unwrap_or(host).contains('%');
+    if host.is_empty() || !is_port || escaped || path.contains('@') {
         return None;
     }
     // One family of cameras wants the login inside the path. It cannot be taken

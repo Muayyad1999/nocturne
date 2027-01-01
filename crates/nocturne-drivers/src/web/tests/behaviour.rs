@@ -1100,6 +1100,23 @@ fn a_secret_of_the_list_never_reaches_a_value() {
 }
 
 #[test]
+fn one_entry_of_a_list_may_be_the_secret() {
+    let make = eye_with(&[("'(?i)secret$'", r"'(?i)secret$', '^slot\[1\]$'")]);
+    let mut bench = Bench::new(make.clone());
+    bench.answers(
+        "ask",
+        200,
+        r#"{"ok": true, "slot": ["shown", "hunter2", "shown too"]}"#,
+    );
+    let heard = now(Visit::new(&make, &mut bench).read(Ask::new("ask").with("doc", "about")));
+    let told = make.without_secrets(&heard.tree).as_json().to_string();
+    assert!(
+        told.contains("shown too") && !told.contains("hunter2"),
+        "{told}"
+    );
+}
+
+#[test]
 fn a_device_that_repeats_a_password_is_not_believed_into_a_message() {
     let make = make("dahua_camera");
     let bench = Bench::new(make.clone());
@@ -1444,6 +1461,19 @@ fn what_has_no_word_of_ours_is_shown_as_it_came_and_not_rounded() {
     let turn = now(visit.setting("picture.turn", ONE)).ours["turn"].clone();
     let says = super::super::field::as_said(&turn).expect("as the maker says it");
     assert!(says.contains("true") && says.contains('1'), "{says}");
+
+    // A number outside what the file knows is neither the least nor the most.
+    for theirs in ["0", "7", "-1", "1e3"] {
+        let mut bench = Bench::new(make.clone());
+        bench.answers(
+            "config",
+            200,
+            &format!("table.Encode[0].MainFormat[0].Video.Quality={theirs}"),
+        );
+        let mut visit = Visit::new(&make, &mut bench);
+        let quality = now(visit.setting("video.main", ONE)).ours["quality"].clone();
+        assert_eq!(super::super::field::as_said(&quality), Some(theirs));
+    }
 }
 
 #[test]
@@ -2010,6 +2040,8 @@ fn the_login_never_stands_in_the_address_of_a_stream() {
         "rtsp://admin:12/34@192.0.2.9/live",
         "rtsp://admin:pa?ss@192.0.2.9/live",
         "rtsp://admin:pa#ss@192.0.2.9/live",
+        "rtsp://admin:hunter2%40192.0.2.9/live",
+        "rtsp://admin%3Ahunter2%40192.0.2.9/live",
         "rtsp://192.0.2.9:554/user=admin&password=x&channel=1&stream=0.sdp",
         "rtsp://192.0.2.9:554/user=admin_password=x_channel=1_stream=0.sdp?real",
     ] {
