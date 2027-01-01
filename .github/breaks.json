@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a device without a radio has seven figures that were not read",
+  "file": "ui/src/pages/monitoring/radio/figures.ts",
+  "old": "(manageable === 'read_only' && !radio && !peer)",
+  "new": "false",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "a device that shows no radio is said to have had it read",
+  "file": "ui/src/pages/monitoring/radio/EndCard.tsx",
+  "old": "{known && !radio && !status.peer && (status.read_at != null || end.manageable === 'read_only') ? (",
+  "new": "{false ? (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "an end nobody can write is called read only",
+  "file": "ui/src/pages/monitoring/radio/words.ts",
+  "old": "read_only: 'Not writable',",
+  "new": "read_only: 'Read only',",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ }
+]
