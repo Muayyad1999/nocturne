@@ -73,7 +73,8 @@ export function safeFilename(name: string, fallback = 'download'): string {
   return cleaned === '' ? fallback : cleaned;
 }
 
-function inShell(): boolean {
+/** Whether this is a window of the desktop program and no tab of a browser. */
+export function inShell(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 

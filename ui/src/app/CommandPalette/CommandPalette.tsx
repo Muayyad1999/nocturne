@@ -1,6 +1,7 @@
 import { Search, SearchX } from 'lucide-react';
 import {
   useEffect,
+  useEffectEvent,
   useId,
   useMemo,
   useRef,
@@ -17,7 +18,8 @@ import { Portal } from '@/design/overlay/Portal';
 import { fuzzyFilter } from '@/lib/fuzzy';
 import { allowsGlobalShortcuts, matchesShortcut } from '@/lib/keyboard';
 import styles from './CommandPalette.module.css';
-import { runCommand, useCommands, type Command } from './commands';
+import { carryOut, runCommand, useCommands, type Command } from './commands';
+import { FINDERS } from './finders';
 import { usePalette } from './palette';
 
 export const PALETTE_SHORTCUT = 'mod+k';
@@ -26,6 +28,8 @@ interface Row {
   command: Command;
   /** Matched characters of the title, for highlighting. */
   indices: number[];
+  /** Found by a finder, and no command of the registry. */
+  found?: boolean;
 }
 
 interface Section {
@@ -80,10 +84,26 @@ function PaletteDialog() {
   useLayer(true, dialogRef, { modal: true, onEscape: close, onPressOutside: close });
   useFocusScope(true, dialogRef);
 
-  const sections = useMemo(
+  const listed = useMemo(
     () => buildSections(Object.values(commands), recent, query),
     [commands, recent, query],
   );
+  const found = FINDERS.map((finder) => {
+    // The list of finders is fixed when the program is built, so these hooks
+    // are called in the same order every time.
+    const { commands, first, pending } = finder.useFound(query);
+    const rows: Row[] = commands.map((command) => ({ command, indices: [], found: true }));
+    return { first, pending, sections: rows.length > 0 ? [{ title: finder.title, rows }] : [] };
+  });
+  const sections: Section[] = [
+    ...found.flatMap((one) => (one.first ? one.sections : [])),
+    ...listed,
+    ...found.flatMap((one) => (one.first ? [] : one.sections)),
+  ];
+  // Somebody typed a number and pressed Enter before the answer was here. What
+  // stood first at that moment is not what they meant.
+  const awaited = found.some((one) => one.first && one.pending);
+  const [entered, setEntered] = useState(false);
   const rows = sections.flatMap((section) => section.rows);
   const active = rows[Math.min(activeIndex, rows.length - 1)];
   const optionId = (command: Command) => `${listId}-${command.id}`;
@@ -92,12 +112,19 @@ function PaletteDialog() {
     listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [active]);
 
-  const run = (command: Command) => {
+  const run = (row: Row) => {
     close();
     // After the palette is gone and focus is back where it was, so a command
     // that opens a dialog or moves focus starts from the right place.
-    setTimeout(() => runCommand(command.id), 0);
+    setTimeout(() => (row.found ? carryOut(row.command) : runCommand(row.command.id)), 0);
   };
+  const runEntered = useEffectEvent(() => {
+    setEntered(false);
+    if (active) run(active);
+  });
+  useEffect(() => {
+    if (entered && !awaited) runEntered();
+  }, [entered, awaited]);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     const move = (delta: number) => {
@@ -110,7 +137,8 @@ function PaletteDialog() {
     else if (event.key === 'PageDown') setActiveIndex(Math.min(activeIndex + 8, rows.length - 1));
     else if (event.key === 'PageUp') setActiveIndex(Math.max(activeIndex - 8, 0));
     else if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-      if (active) run(active.command);
+      if (awaited) setEntered(true);
+      else if (active) run(active);
     } else return;
     event.preventDefault();
   };
@@ -137,13 +165,14 @@ function PaletteDialog() {
               onChange={(event) => {
                 setQuery(event.target.value);
                 setActiveIndex(0);
+                setEntered(false);
               }}
               onKeyDown={onKeyDown}
             />
           </div>
 
           <div ref={listRef} id={listId} className={styles.list} role="listbox" aria-label="Commands">
-            {rows.length === 0 && (
+            {rows.length === 0 && !awaited && (
               <EmptyState
                 size="compact"
                 icon={SearchX}
@@ -156,14 +185,16 @@ function PaletteDialog() {
                 <div className={styles.sectionTitle} aria-hidden="true">
                   {section.title}
                 </div>
-                {section.rows.map(({ command, indices }) => (
+                {section.rows.map((row) => {
+                  const { command, indices } = row;
+                  return (
                   <div
                     key={command.id}
                     id={optionId(command)}
                     role="option"
                     aria-selected={command === active?.command}
                     className={styles.option}
-                    onClick={() => run(command)}
+                    onClick={() => run(row)}
                     onPointerMove={() => {
                       const index = rows.findIndex((row) => row.command === command);
                       if (index !== activeIndex) setActiveIndex(index);
@@ -175,12 +206,13 @@ function PaletteDialog() {
                     <span className={styles.optionTitle}>
                       <Highlight text={command.title} indices={indices} />
                     </span>
-                    {section.title === 'Results' || section.title === 'Recent' ? (
+                    {row.found || section.title === 'Results' || section.title === 'Recent' ? (
                       <span className={styles.optionGroup}>{command.group}</span>
                     ) : null}
                     {command.shortcut && <Kbd shortcut={command.shortcut} />}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ))}
           </div>

@@ -757,6 +757,37 @@ fn features(builder: &mut AppBuilder) {
         }]}))
     });
 
+    // As `docs/dev/spec-cameras.md` and the types of the interface have them.
+    fn camera() -> Value {
+        json!({
+            "device_id": "cam-14", "rev": 1, "name": "Gate 3", "number": 14, "kind": "camera",
+            "state": "in_use", "serial": "EX-0001", "written": ["serial"],
+            "address": "192.0.2.14", "tags": [], "word": "silent", "since": 1, "at": 2,
+            "says": "Silent, last answer 17:42", "tone": "bad",
+            "sentence": "Camera 14, Gate 3 is silent, last answer 17:42. Behind SW1 Gi0/8.",
+            "where": {
+                "word": "behind",
+                "line": "Behind SW1 Gi0/8 with 8 others; nobody has named what is there",
+                "exact": false, "how": ["192.0.2.14 was looked for"],
+            },
+        })
+    }
+    router.add("cameras.list", |_app: App, _params: Value| async move {
+        Ok(json!({
+            "rows": [camera()], "total": 1, "reading": {"read": 1, "of": 2},
+            "coverage": {"total": 1, "text": "1 camera: 1 is behind SW1 Gi0/8.", "groups": []},
+        }))
+    });
+    router.add("cameras.get", |_app: App, _params: Value| async move {
+        let row = camera();
+        Ok(json!({
+            "row": row, "where": row["where"], "names": {"port": "cam gate"},
+            "device": {"notes": "Ladder needed"},
+            "readings": [{"topic": "facts", "word": "not_asked", "from": "the camera itself",
+                          "why": "nobody has signed in to it from here"}],
+        }))
+    });
+
     router.add("topology.path", |_app: App, _params: Value| async move {
         Ok(json!({"hops": [
             {"node": "SW1", "out_interface": "GigabitEthernet0/1", "via": "connected", "detail": ""},
