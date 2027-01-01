@@ -653,11 +653,15 @@ that. Until it has happened:
 
 A reload starts again from "waits for a click". A wall screen that must
 sound after an unattended reload is a browser — the desktop application
-shows only its own engine, never a server's — and the browser decides: an
-administrator can allow sound for the site by policy (Chromium's
-`AutoplayAllowlist`, Firefox's per-site permission). This screen's **Play
-sound without waiting for a click** (browser only, off by default) then
-creates the audio context when the page loads; where
+shows only its own engine, never a server's — and the browser decides. A
+person can allow sound for the site in the browser's own settings: Chrome's
+*Sound: Allow* does it (tried in Chromium 159 on 25 Dec 2026: a page nobody
+had clicked sounded), Firefox has *Autoplay* under *Permissions* in its Page
+Info window and Edge a list of sites under *Media autoplay* (both read about,
+not tried); and an administrator can by policy (`AutoplayAllowlist`, in
+Chrome and Edge). This screen's **Play sound without waiting for a click**
+(browser only, off by default, and it says where the browser in use allows
+it) then creates the audio context when the page loads; where
 `navigator.getAutoplayPolicy` exists (Firefox) it is asked first, and the
 context is made only if it answers `allowed`. If the context does not run,
 the item says "Sound waits for a click: this browser does not allow sound
@@ -725,22 +729,22 @@ does not answer within ten seconds, what the screen knew stands.
 
 ### A person's own sound
 
-Settings → This screen offers "Use a sound of your own" for the severities
-the person ticks (critical and high by default). On this screen it replaces
-the channel's sound for those severities, and never sounds where the
-channel's sound is `none`. The file is read in the browser, decoded with an
-`OfflineAudioContext` — which needs no click and no running audio — to prove
-it plays, and kept in this browser's IndexedDB (database `nocturne.screen`,
-store `sound`, version 1; nothing else in the interface uses IndexedDB): at
-most 2 MiB and 15 s, refused otherwise with why. It is played from those
-bytes through the same gain node, never loaded from a URL — so neither
-content-security policy changes (with no `media-src`, `default-src 'self'`
-would refuse a `blob:` address). It never leaves the browser: it is not
-uploaded, exported or seen by the engine. Where IndexedDB is not available
-(some private windows) the option says so; a stored file that no longer
-decodes falls back to the channel's sound, and the setting says why; one that
-could not be read this time does too, and is asked for again at the next
-alert.
+Settings → This screen, **A sound of your own**: a file, and the severities
+it plays for (critical and high until the person ticks others; another file
+keeps the ticks). On this screen it replaces the channel's sound for those
+severities, and never sounds where the channel's sound is `none`. The file
+is read in the browser, decoded with an `OfflineAudioContext` — which needs
+no click and no running audio — to prove it plays, and kept in this
+browser's IndexedDB (database `nocturne.screen`, store `sound`, version 1;
+nothing else in the interface uses IndexedDB): at most 2 MiB and 15 s,
+refused otherwise with why. It is played from those bytes through the same
+gain node, never loaded from a URL — so neither content-security policy
+changes (with no `media-src`, `default-src 'self'` would refuse a `blob:`
+address). It never leaves the browser: it is not uploaded, exported or seen
+by the engine. Where IndexedDB is not available (some private windows) the
+option says so; a stored file that no longer decodes falls back to the
+channel's sound, and the setting says why; one that could not be read this
+time does too, and is asked for again at the next alert.
 
 ### Accessibility
 
@@ -1007,7 +1011,11 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   `Pick<Alert, 'severity' | 'rule_name' | 'device' | 'title'>` and `words`
   is `Pick<ScreenSettings, 'include_device' | 'include_title'>`; and a
   test's, `testSpokenLine(name)` and `testNotificationWords(name)`; and
-  `chooseVoice(voices, chosen)`, the voice that will speak.
+  `chooseVoice(voices, chosen)`, the voice that will speak;
+* from `reach.ts`: `alertAcknowledged(id)` and `readFiringAgain()`, with which
+  a page tells this screen what a person did with an alert there, as the
+  strip's own dialog does: the event that says so does not come while the
+  stream is down.
 
 ## Screens it touches
 
@@ -1019,44 +1027,103 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   the title mark in `ui/src/app/Header/pageHeader.ts`; the bell's history in
   `ui/src/design/Toast/toasts.ts`; `ui/public/favicon-alert.svg`.
 * **Monitoring → Rules → Notification channels** (delivery 4): kind
-  "Screens" in the drawer, whose fields (`ScreenChannelFields.tsx`) are a
-  sound per severity, each with Play (`playSample`); the resolved sound;
-  repeats ("every 60 s, 10 times in all, for critical and worse"); speech —
-  Speak, "Include the device's name", "Include the alert's title" with its
-  warning — and, built live by `spokenLine` and `notificationWords` on an
-  example alert, the line it will say and the notification it will show;
-  the system notification (Only while the window is away / Always / Never);
-  quiet hours (from, to, the days, keep critical alerts). The drawer says
-  that screens play only while a Nocturne window is open, so somebody who
-  must be woken needs e-mail or chat as well. Its test button reads "Test on
-  every open screen…" and asks first ("Every screen listening to <name> will
-  play a test now."). Today's drawer assumes every channel but e-mail has a
-  URL: for a screen channel it shows no URL field and no own-network box,
-  does not disable Save or Test for want of a secret, and leaves out the two
-  hints about a missing secret; `channelSaveParams` sends `screen` and never
-  `url`, `password`, `email` or `own_network`. The built-in channel shows a
-  "Built in" badge. The channel table: the kind in words, "Not needed" in
-  the Secret column for a screen channel, the "Built in" badge, no Delete for
-  the built-in channel (as built-in rules offer "Built-in rules cannot be
-  deleted"), and the row's test action as "Test on every open screen…" with
-  the same question. The rule editor's channel picker lists screen channels
-  with no change of its own. The alert drawer gains a line "Rang on:
-  Nocturne screens" (from `alert.screens` and the channel list; "a deleted
-  channel" for an id no longer listed; no line when `[]`). The Alerts tab
-  opens an alert's drawer from `?alert=<id>` — fetched with `alerts.get`
-  when it is not among the rows shown — for the strip's Open and a click on
-  a browser notification.
+  "Screens" in the drawer, which starts a new one at "High and above" unless
+  a floor was chosen already, and whose fields (`ScreenChannelFields.tsx`) are
+  a sound per severity, each with Play (`playSample`) and, below the
+  channel's floor, "Not sent here"; the resolved sound; repeats (every 60
+  seconds, at most 10 times in all, for critical only), with what the three
+  come to in a sentence ("… rings 10 times over 9m, then falls silent", and
+  which severities among them have no sound and so never ring);
+  speech — Speak, "Include the device's name", "Include the alert's title"
+  with its warning — and, built live by `spokenLine` and `notificationWords`
+  on an example alert, the lines it will say, the notification it will show,
+  or why there is none; the system notification (Only while the window is
+  away / Always / Never); quiet hours (from, to, the days, and whether
+  critical alerts sound all the same: ticked when quiet hours are first
+  turned on, so that nobody silences those by asking for a quiet night).
+  The drawer says that screens play only while a Nocturne window is open, so
+  somebody who must be woken needs e-mail or chat as well, and, where there is
+  another screen channel that is on, which of them an alert on both goes by:
+  the test plays one alone, and would promise a line the other does not say.
+  Its test button reads "Test on every open screen…" and asks first ("Play a
+  test on every open screen?" — "Every screen listening to <name> will play a
+  test now.", and, with changes not yet saved, that the test uses the channel
+  as it was last saved); what it says afterwards is that the test went out, and whether
+  this screen listens to the channel — never that it was heard, which the
+  engine cannot know. Numbers and times are checked in the form before
+  anything is sent, since the engine refuses what it cannot read as a whole
+  number (-1, 60.5) without naming a field; whatever is wrong is shown beside
+  its field, which takes the focus. Closing it with changes not saved asks
+  first. For a screen channel the drawer shows no URL field and no
+  own-network box, does not disable Save or Test for want of a secret, and
+  leaves out the two hints about a missing secret; `channelSaveParams` sends
+  `screen` and never `url`, `password`, `email` or `own_network`. The
+  built-in channel shows a "Built in" badge. The channel table: the kind in
+  words, "Not needed" in the Secret column for a screen channel (and for an
+  e-mail channel that does not log in), the "Built in" badge, no Delete for
+  the built-in channel ("The built-in channel cannot be deleted", as for
+  built-in rules), and the row's test action as "Test on every open screen…"
+  with the same question. A list of channels that could not be read says so
+  instead of "No channels", keeps the rows it had with the time they are
+  from, and is read again on `vault.changed`, since a locked vault is a reason
+  the engine gives for a channel that sends nothing. The rule editor's channel
+  picker lists screen channels like any other, and says so when the channels
+  could not be read. The alert drawer
+  gains a line "Rang on: Nocturne screens" (from `alert.screens` and the
+  channel list; "a deleted channel" for an id no longer listed; how many,
+  where the list could not be read; no line when `[]`). The Alerts tab keeps
+  the open alert in the address, `?alert=<id>`: a row that is opened puts it
+  there, and the strip's Open, a click on a browser notification or a link
+  from somebody else open it, whatever the table shows. The drawer reads it
+  with `alerts.get`, anew on every opening, follows what others do with it, and
+  says when it is not kept any more. Where it could not be read again, what was
+  known of it stays, with the time it is from, and the day when that is not
+  today. An alert opened on a device's own page is the same drawer
+  (`OpenAlert.tsx`): it does not go on saying "Firing" about one that was
+  resolved there.
+  An alert acknowledged, resolved or snoozed here stops ringing on this screen
+  when the engine has answered, as from the strip (`reach.ts`); so does one
+  acknowledged on the Overview.
+  Names in this screen's tables keep their own direction
+  (`dir="auto"`): one in Arabic is cut at its end.
 * **Settings → This screen** (delivery 3; section id `screen`, shown when
-  the build has `notify.channels.list`): in a browser, which channels this
-  screen listens to; sound, speech, the tab mark, browser notifications
-  (with the button that asks for permission, and why there are none over
-  plain HTTP) and "Play sound without waiting for a click" (with what it
-  needs from the browser) on or off. In both: volume with Play a sample
-  here; voice (local voices only, or why there are none); a sound of one's
-  own; mute. At the top, when it applies, the click notice with **Turn on
-  sound here**. It says in one sentence that these choices are kept by this
-  browser on this computer — in the desktop, by this installation — and
-  change nothing for anybody else.
+  the build has `notify.channels.list`). It says in one sentence that these
+  choices are kept by this browser on this computer — in the desktop, by this
+  installation — and change nothing for anybody else; where the browser keeps
+  nothing for the page, that they last until it is closed. Then:
+  * a card with what sound does here now and why: which channels make their
+    sound here, or that all of them have None for an alert; muted and until
+    when; whose quiet hours; what is switched off and where; and, while the
+    engine is away, that no new alert reaches this screen. It has **Mute
+    here**, **Unmute** and, while sound waits for a click, the click notice
+    with **Turn on sound here**, which says what to do where the browser still
+    refuses. The first press anywhere on the page turns sound on at its very
+    start, so the card keeps still until the press has become a click: nothing
+    moves away from under it. Nor does a tick or a switch move itself: the
+    card keeps the place of its buttons and of a second line (a third where it
+    is narrow) while it has neither, and "Saved" stands under the list of
+    channels, on a line kept for it;
+  * in a browser only: which channels this screen listens to — every one,
+    also those added later, or those ticked, each with its floor, whether it
+    speaks, that it makes no sound or only for resolved alerts, its quiet
+    hours and whether it is switched off, and a search above ten of them; the
+    tab mark; browser notifications, with the one button that asks for
+    permission, **Show one here**, and why there are none over plain HTTP;
+    and "Play sound without waiting for a click", with what it needs from the
+    browser and, while it is on, that the browser refused when the page
+    loaded (`useSoundRefusedAtLoad`: known here also after the click that let
+    sound in);
+  * in both: sound and speech on or off; volume with **Play a sample here**;
+    the voice (local voices only, or why there are none) with **Hear it
+    here**; a sound of one's own with **Play it here**. What a person asks to
+    hear is heard also while sound is muted or off here. **Hear it here** and
+    **Show one here** use a test's words, with the name of the first channel
+    that rings here, or of none where none does. What a press came to is said
+    beside it, and only for as long as that voice or file is the one chosen.
+
+  Every row of Settings folds its control under its label by the width of
+  the section, not of the window (`Settings.module.css`): beside the
+  assistant's dock a wide window leaves the section a narrow column.
 
 ## Security and privacy
 
@@ -1225,17 +1292,37 @@ pass fakes.
 `ui/src/pages/settings/Screen.test.tsx`:
 `in_the_desktop_this_screen_offers_no_channel_choice_no_browser_notifications_and_no_tab_mark`,
 `browser_notifications_are_asked_for_only_from_their_button_and_never_over_plain_http`,
-`the_section_says_its_choices_stay_on_this_computer_and_calls_no_method_that_writes`.
+`the_section_says_its_choices_stay_on_this_computer_and_calls_no_method_that_writes`;
+and, on delivery 2's stand-ins for the browser, the rest of what the section
+says and does: every state of the card, the press that turns sound on, ticks
+that cannot be lost, a list that could not be read, samples, voices, a
+refused or unanswered permission, a file that cannot be used, and a browser
+that keeps nothing.
 
 ### Monitoring (delivery 4)
 
+In `ui/src/pages/monitoring/`:
+
 * `channelForm.test.ts`: `a_screen_channel_sends_its_settings_and_never_a_secret`,
-  `a_refusal_about_quiet_hours_or_repeats_is_shown_beside_them`
-* `ChannelDrawer.test.tsx`: `a_screen_channel_is_saved_and_tested_without_a_secret`,
-  `the_line_it_will_say_follows_the_include_switches`,
-  `testing_a_screen_channel_asks_first`
+  `a_refusal_about_quiet_hours_or_repeats_is_shown_beside_them`, and what the
+  form checks itself
+* `ChannelDrawer.test.tsx`: `is_saved_and_tested_without_a_secret`,
+  `the_line_it_will_say_and_the_notification_follow_the_include_switches`,
+  `testing_it_asks_first_naming_the_channel_and_says_what_the_test_is_of`, and
+  the rest of what the drawer does for a screen channel
 * `vocab.test.ts`: `every_channel_kind_and_sound_has_words`
 * `AlertDrawer.test.tsx` (new): `the_drawer_says_which_screen_channels_an_alert_rang_on`
+* `Alerts.test.tsx` (new): an alert opened by its address — among the rows,
+  fetched, gone, unreadable, and changed by somebody else while it is open or
+  since it was last looked at; and a screen that rings, with the event stream
+  cut, silent at once after an acknowledgement, a resolve, a snooze or a
+  `conflict`; `ui/src/pages/overview/data.test.tsx` (new) the same for the
+  Overview's Acknowledge
+* `Device.test.tsx` (new): an alert resolved on a device's page is not offered
+  to be resolved again; alerts that could not be read are not none
+* `Rules.test.tsx` (new): the table of channels — words, badges, no Delete
+  for the built-in one, the question before a test, a list that could not be
+  read (in the rule editor too), a vault that was locked
 
 ### End to end (delivery 6)
 
@@ -1335,9 +1422,10 @@ whoever checks one replaces the line with the date and the machine:
 * the taskbar flash, the Dock bounce, the urgency hint under X11 and under
   Wayland compositors, the tray icon on each panel, the badge on macOS and
   on Linux docks with `libunity`, the overlay icon on Windows;
-* Safari's and Firefox's own autoplay prompts and per-site settings, and a
-  wall screen in Chromium with `AutoplayAllowlist` and "Play sound without
-  waiting for a click"; how often repeats really sound in a background tab
+* Safari's, Firefox's and Edge's own autoplay prompts and per-site settings,
+  and whether they are where Settings → This screen says; a wall screen in
+  Chrome or Edge with `AutoplayAllowlist` and "Play sound without waiting for
+  a click"; how often repeats really sound in a background tab
   after five minutes (browsers slow its timers down; the tests run with that
   turned off);
 * browser notifications over HTTPS with a self-signed certificate the person
@@ -1357,8 +1445,8 @@ now (`ui/src/pages/discovery/`), and it edits `docs/dev/spec-ui-pages.md`,
 |---|---|---|---|---|
 | 1 | **Screen channels in the engine** | `crates/nocturne-monitor/src/model.rs`, `notify.rs`, `alerts.rs`; `lib.rs` (one call in `on_start`, after `rules::ensure_builtins`); `src/tests/screens.rs` (new); `src/tests/mod.rs` (`mod screens;`); `src/tests/delivery.rs` (the `json!([])` compared after refused saves) and `src/tests/notifications.rs` (the one-channel count), both made to leave `builtin.screens` out; `docs/dev/features/monitor.md` (Notifications and its struct, the RPC rows of `notify.channels.*` and `alerts.summary`, Events, the sentence about lists and the desktop shell, Tests); `ui/src/api/types/monitor.ts` | nothing | medium |
 | 2 | **What a screen does** | `ui/src/app/LocalAlerts/` (new: `LocalAlerts.tsx`, `decide.ts`, `schedule.ts`, `clock.ts`, `quiet.ts`, `burst.ts`, `speech.ts`, `sounds.ts`, `synth.ts`, `gate.ts`, `election.ts`, `thisScreen.ts`, `prefs.ts`, `ownSound.ts`, `attention.ts`, `browserNotify.ts`, `runtime.ts`, `player.ts`, `memory.ts`, `severity.ts`, `Strip.tsx`, `Strip.module.css`, `SeverityMark.tsx`, `AckDialog.tsx`, `LiveRegions.tsx`, `statusItem.ts`, `commands.ts`, `types.ts`, `index.ts`, and their tests); `ui/src/app/AppShell.tsx` (`<LocalAlerts />` right after the skip link); `ui/src/app/AppShell.module.css` (the `strip` row in `grid-template-areas` and `grid-template-rows`, and the comment above them); `ui/src/app/Header/pageHeader.ts` and `pageHeader.test.ts` (new: the title mark, and one writer of `document.title`); `ui/src/design/Toast/toasts.ts` and `toasts.test.ts` (new: `notifications.record`); `ui/public/favicon-alert.svg` (new); `ui/src/app/Header/Header.module.css` and `ui/src/app/StatusBar/StatusBar.module.css` (what gives way in a narrow window); `ui/tests/alert-strip.spec.ts` (new) | 1's TypeScript types (they can land first, alone) | large |
-| 3 | **Settings → This screen** | `ui/src/pages/settings/Screen.tsx`, `Screen.module.css`, `Screen.test.tsx` (new); `sections.ts` (one entry: `screen`, "This screen", requires `notify.channels.list`); `index.tsx` (the import and one `BODIES` entry) | 2's first step (below) | small |
-| 4 | **The screen channel in Monitoring** | `ui/src/pages/monitoring/ScreenChannelFields.tsx` (new), `ChannelDrawer.tsx`, `ChannelDrawer.test.tsx`, `channelForm.ts`, `channelForm.test.ts`, `Rules.tsx` (the channel table), `vocab.ts`, `vocab.test.ts`, `AlertDrawer.tsx`, `AlertDrawer.test.tsx` (new), `Alerts.tsx` (`?alert=<id>`), `NOTES.md` (the files, and `alerts.get` among the methods used) | 1; 2's first step (`playSample`, `spokenLine`, `notificationWords`) | small to medium |
+| 3 | **Settings → This screen** | `ui/src/pages/settings/Screen.tsx`, `Screen.module.css`, `Screen.test.tsx` (new); `sections.ts` (one entry: `screen`, "This screen", requires `notify.channels.list`); `index.tsx` (the import and one `BODIES` entry); `Settings.module.css` (a row folds by the section's width) | 2's first step (below) | small |
+| 4 | **The screen channel in Monitoring** | `ui/src/pages/monitoring/ScreenChannelFields.tsx` (new), `ChannelDrawer.tsx`, `ChannelDrawer.test.tsx`, `channelForm.ts`, `channelForm.test.ts`, `Rules.tsx` (the channel table), `vocab.ts`, `vocab.test.ts`, `data.ts` (the channel list on `vault.changed`; the question before a screen test), `AlertDrawer.tsx`, `AlertDrawer.test.tsx` (new), `Alerts.tsx` (`?alert=<id>`), `Alerts.test.tsx`, `Rules.test.tsx`, `ScreenChannelFields.module.css`, `engine.fixture.ts`, `pageKit.fixture.tsx` (new), `NOTES.md` (the files, and `alerts.get` among the methods used); `ui/src/app/LocalAlerts/reach.ts` and `reach.test.ts` (new; with its line in `index.ts` and in `LocalAlerts.tsx`); `RuleDrawer.tsx` (channels that could not be read); `OpenAlert.tsx` and `Read.tsx` (new), `Device.tsx` and `Device.test.tsx` (new: the open alerts of one device), `Health.tsx`; `ui/src/lib/time.ts` (`formatTimeOrDate`); `ui/src/pages/overview/data.ts` and `data.test.tsx` (new: its Acknowledge tells the screen) | 1; 2's first step (`playSample`, `spokenLine`, `notificationWords`) | small to medium |
 | 5 | **The desktop shell** | `apps/desktop/src-tauri/src/notify.rs`, `attention.rs` (new), `tray.rs`, `lib.rs`; `docs/dev/spec-desktop.md` ("Behaviour": Notifications and the tray; "Validation": the check by hand) | 1 | medium |
 | 6 | **End to end and the record** | `ui/tests/local-alerts.spec.ts`, `ui/tests/local-alerts.shots.ts`, `ui/tests/support/audio-spy.ts` (all new); an existing spec the strip breaks, except `ui/tests/assistant.spec.ts`; `docs/dev/spec-ui-pages.md` ("Global pieces": the strip and the sound item; "Settings": This screen); `docs/STATUS.md` (the features, and the checks by hand) | 1 to 5; the discovery screen's edit of `docs/dev/spec-ui-pages.md` landed | medium |
 
@@ -1476,9 +1564,9 @@ And what this review settled:
     menus): it opens Settings → This screen. Muting is on the strip, in the
     palette and in the settings.
 18. **"Play sound without waiting for a click"** is this screen's switch,
-    browser only, for a wall whose browser allows sound by policy; without
-    it the page never makes an audio context before a click. The desktop
-    makes it at start.
+    browser only, for a wall whose browser allows sound there, in its own
+    settings or by policy; without it the page never makes an audio context
+    before a click. The desktop makes it at start.
 19. **A tab asks to be the one that plays only once its audio runs**, so the
     lock never sits with a tab that cannot play.
 20. **The alert's severity is read as it is now** for its sound and its
