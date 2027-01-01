@@ -94,6 +94,26 @@ describe('the two ends', () => {
     expect(text(slave)).not.toContain('Not read');
   });
 
+  it('do not say of a device that has no radio that its radio was read', async () => {
+    const { detail } = world.find('rl-tower');
+    const slave = detail.ends[1];
+    slave.end.manageable = 'read_only';
+    Object.assign(slave, { radio: null, peer: null });
+    await open();
+    const said = () => text(panel('Slave: TOWER-B'));
+    expect(said()).toContain('The device was asked for its radios 2m ago, and this one was not among them. What stands here is what TOWER-A reports of it.');
+    expect(said()).toMatch(/Signal it receives−60\sdBm/);
+    expect(said()).toContain('Nocturne has no way to write the radio of TOWER-B.');
+    expect(said()).not.toMatch(/[Rr]ead only|Not read|Radio and peer read/);
+    unmount();
+
+    // One that is not asked at all: no command line, or a type that reads none.
+    Object.assign(slave, { read_at: null, peers_read_at: null });
+    await open();
+    expect(said()).toContain('Nocturne cannot read this radio: the device has no command line, or it is of a type whose radios are not collected.');
+    expect(said()).not.toContain('not read yet');
+  });
+
   it('call an end that no survey can be made at a blind one', async () => {
     await open();
     expect(text(panel('Slave: TOWER-B'))).toContain('blind end');

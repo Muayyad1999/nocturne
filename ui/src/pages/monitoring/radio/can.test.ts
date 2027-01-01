@@ -73,7 +73,7 @@ describe('an end Nocturne cannot write to', () => {
   it.each([
     ['not_in_inventory', 'HILL-2 was not found in the inventory.'],
     ['unreachable', 'HILL-2 does not answer.'],
-    ['read_only', 'HILL-2 is read only: Nocturne cannot send it anything.'],
+    ['read_only', 'Nocturne has no way to write the radio of HILL-2.'],
   ] as const)('is asked for nothing, and says that it is %s', (manageable, why) => {
     const detail = ready({ slave: { manageable } });
     expect(whyNoSurvey(detail, 1, NAMES)).toBe(why);

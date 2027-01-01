@@ -113,7 +113,19 @@ export function EndCard({ detail, side, names, ledger, lab, onAsk }: EndCardProp
             .join(' · ') || (end.mac ?? 'Nothing else is known of it.')}
         </p>
 
-        {known ? (
+        {known && !radio && !status.peer && (status.read_at != null || end.manageable === 'read_only') ? (
+          <p className={styles.text}>
+            {status.read_at != null ? (
+              <>
+                The device was asked for its radios <TimeAgo at={status.read_at} />, and this one was not among them.
+              </>
+            ) : (
+              'Nocturne cannot read this radio: the device has no command line, or it is of a type whose radios are not collected.'
+            )}
+            {figures.some(({ value }) => value !== undefined) &&
+              ` What stands here is what ${names[side === 0 ? 1 : 0]} reports of it.`}
+          </p>
+        ) : known ? (
           <p className={styles.quiet} data-testid={`read-${role.toLowerCase()}`}>
             {status.read_at != null && peersAt === status.read_at ? (
               <ReadAt what="Radio and peer" at={status.read_at} />

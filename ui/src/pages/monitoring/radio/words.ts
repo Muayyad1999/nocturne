@@ -141,7 +141,8 @@ export const ROLE: Record<EndRole, string> = { master: 'Master', slave: 'Slave' 
 
 export const MANAGEABLE: Record<Manageable, string> = {
   yes: 'Can be read and written',
-  read_only: 'Read only',
+  // Also a device that was asked and has no radio: "read only" would promise a read.
+  read_only: 'Not writable',
   unreachable: 'Does not answer',
   not_in_inventory: 'Not found in the inventory',
 };
@@ -177,7 +178,7 @@ const REACH_SHORT: Record<ReachValue, string> = {
 export function reachShort({ manageable, reach }: { manageable: Manageable; reach: ReachValue }): string {
   if (manageable === 'not_in_inventory') return 'not found in the inventory';
   if (manageable === 'unreachable') return 'does not answer';
-  return manageable === 'read_only' ? `${REACH_SHORT[reach]}, read only` : REACH_SHORT[reach];
+  return manageable === 'read_only' ? `${REACH_SHORT[reach]}, not writable` : REACH_SHORT[reach];
 }
 
 /** What to call an end: its inventory name, else what the other end calls it, else its MAC. */

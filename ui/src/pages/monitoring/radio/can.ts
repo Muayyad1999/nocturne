@@ -69,7 +69,7 @@ function notWritable(detail: LinkDetail, side: Side, names: Names): string | nul
     case 'yes':
       return null;
     case 'read_only':
-      return `${names[side]} is read only: Nocturne cannot send it anything.`;
+      return `Nocturne has no way to write the radio of ${names[side]}.`;
     case 'unreachable':
       return `${names[side]} does not answer.`;
     case 'not_in_inventory':

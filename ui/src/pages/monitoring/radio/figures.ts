@@ -66,8 +66,9 @@ export function figuresOf(status: EndStatus, other: EndStatus, otherName: string
       : told?.remote_signal_dbm != null
         ? { label: 'Signal it receives', value: dbm(told.remote_signal_dbm), note: reported }
         : { label: 'Signal it receives', why: whyAbsent('signal', status) };
-  // Nobody asks it anything: all there is to say of it is what it told the other end.
-  if (status.end.manageable === 'not_in_inventory') return signal.value === undefined ? [] : [signal];
+  // Nobody can ask it anything: all there is to say of it is what it told the other end.
+  const { manageable } = status.end;
+  if (manageable === 'not_in_inventory' || (manageable === 'read_only' && !radio && !peer)) return signal.value === undefined ? [] : [signal];
 
   const floor = radio?.noise_floor_dbm ?? peer?.noise_floor_dbm;
   const quality =
