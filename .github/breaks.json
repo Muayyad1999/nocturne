@@ -1,0 +1,30 @@
+[
+ {
+  "name": "the rest of a half hidden export line is left",
+  "file": "crates/nocturne-ai/src/redact/spans.rs",
+  "old": "    half_hidden(text, &mut found);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus first_line_is_hidden"
+ },
+ {
+  "name": "the rest of a half hidden printed value is left",
+  "file": "crates/nocturne-ai/src/redact/printed.rs",
+  "old": "        span.start = span.end - rest.trim_start().len();\n",
+  "new": "        let _ = rest;\n        span.start = value.len().min(span.start);\n",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus first_line_is_hidden"
+ },
+ {
+  "name": "the sign that a line goes on is taken for the value",
+  "file": "crates/nocturne-ai/src/redact/spans.rs",
+  "old": "    usize::from(ends && slashes % 2 == 1)\n",
+  "new": "    usize::from(ends && slashes % 2 == 1 && false)\n",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus first_line_is_hidden"
+ },
+ {
+  "name": "the quick look does not know the list of communities",
+  "file": "crates/nocturne-ai/src/redact/printed.rs",
+  "old": "        || COMMUNITY_OF_LIST.is_match(text)\n",
+  "new": "",
+  "test": "cargo test -p nocturne-logs --lib any_maker_is_stored"
+ }
+]
