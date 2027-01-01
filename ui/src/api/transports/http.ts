@@ -11,7 +11,7 @@
 
 import { errorFromStatus, isEnvelope, unreachableError, unwrapEnvelope } from '../errors';
 import { parseEvent } from '../events';
-import { createRequestLimits } from '../requestLimits';
+import { createRequestLimits, requestKind } from '../requestLimits';
 import { parseHeartbeat, watchStream, type StreamWatch } from '../streamWatch';
 import type { Transport } from '../transport';
 
@@ -42,6 +42,44 @@ const HEARTBEAT_TOPIC = 'events.heartbeat';
 /** What the server answers with one at once. */
 const HEARTBEAT_QUESTION = 'heartbeat';
 
+/** Names a call that may change something, so that the server carries it out once. */
+const CALL_HEADER = 'X-Nocturne-Call';
+
+/**
+ * A name no other call has. Not `crypto.randomUUID`, which a page that was not
+ * loaded over https or from this computer does not have.
+ */
+function callName(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** An answer that takes longer than this to arrive fills the line. */
+const LONG_ANSWER_MS = 5_000;
+/** How long after its last byte others may still be waiting in line behind it. */
+const BEHIND_IT_MS = 12_500;
+
+interface Answer {
+  sentAt: number;
+  firstByteAt: number;
+  lastByteAt: number;
+}
+
+/** The body as JSON, with a word for each piece of it that arrives. */
+async function readJson(response: Response, onBytes: () => void): Promise<unknown> {
+  const reader = response.body?.getReader();
+  if (!reader) return response.json();
+  const decoder = new TextDecoder();
+  const pieces: string[] = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    onBytes();
+    pieces.push(decoder.decode(value, { stream: true }));
+  }
+  pieces.push(decoder.decode());
+  return JSON.parse(pieces.join(''));
+}
+
 export interface HttpTransportOptions {
   /** The address the app was loaded from; API paths resolve against it. */
   baseUrl: string;
@@ -62,7 +100,28 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const limits = createRequestLimits();
+  /** The answers under way, and those that were a moment ago. */
+  const answers = new Set<Answer>();
+  const lastByteOfLongAnswer = (before: number) => {
+    let last = -Infinity;
+    for (const { sentAt, firstByteAt, lastByteAt } of answers) {
+      if (sentAt < before && lastByteAt - firstByteAt >= LONG_ANSWER_MS) last = Math.max(last, lastByteAt);
+    }
+    return last;
+  };
+  /** Follows one answer; the function it returns is told of every piece. */
+  const followAnswer = (sentAt: number): (() => void) => {
+    const now = performance.now();
+    for (const old of answers) if (now - old.lastByteAt > 2 * BEHIND_IT_MS) answers.delete(old);
+    const answer: Answer = { sentAt, firstByteAt: now, lastByteAt: now };
+    answers.add(answer);
+    return () => {
+      answer.lastByteAt = performance.now();
+      answers.add(answer);
+    };
+  };
+
+  const limits = createRequestLimits(() => performance.now() - lastByteOfLongAnswer(Infinity) < BEHIND_IT_MS);
   /** Has the open event stream, if there is one, show that it lives. */
   let doubtStream: () => void = () => undefined;
 
@@ -100,13 +159,17 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
 
     async request(method, params) {
       const flight = limits.begin(method);
+      // A browser may send a request again by itself when the connection under
+      // it breaks, a change like anything else. The server knows it by this.
+      const named = requestKind(method) === 'change' ? { ...headers, [CALL_HEADER]: callName() } : headers;
       try {
         if (proving) await proving;
+        const sentAt = performance.now();
         let response: Response;
         try {
           response = await fetch(rpcUrl, {
             method: 'POST',
-            headers,
+            headers: named,
             body: JSON.stringify({ method, params }),
             signal: flight.signal,
           });
@@ -121,7 +184,7 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
 
         let reply: unknown;
         try {
-          reply = await response.json();
+          reply = await readJson(response, followAnswer(sentAt));
         } catch {
           if (flight.givenUp) throw flight.givenUp;
           // Not JSON, or a connection that died in the middle of the answer.
@@ -201,6 +264,7 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
           isWatched = false;
           watch = watchStream({
             sendQuestion: () => opening.send(HEARTBEAT_QUESTION),
+            lastByteOfLongAnswer,
             onDead: (silentMs) => {
               abandon();
               limits.lost(silentMs);

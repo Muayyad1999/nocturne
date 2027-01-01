@@ -80,6 +80,11 @@ impl ApiError {
         }
     }
 
+    /// `409`: the request was carried out before.
+    pub(crate) fn conflict(message: impl Into<String>) -> ApiError {
+        ApiError::new(StatusCode::CONFLICT, "conflict", message)
+    }
+
     /// `503`: the server cannot take this on right now.
     pub(crate) fn unavailable(message: impl Into<String>) -> ApiError {
         ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", message)
@@ -150,6 +155,7 @@ mod tests {
             (ApiError::forbidden("no"), 403, "forbidden"),
             (ApiError::not_found("where"), 404, "not_found"),
             (ApiError::method_not_allowed("POST", "how"), 405, "invalid"),
+            (ApiError::conflict("again"), 409, "conflict"),
             (ApiError::unavailable("later"), 503, "unavailable"),
             (ApiError::internal("oops"), 500, "internal"),
         ];

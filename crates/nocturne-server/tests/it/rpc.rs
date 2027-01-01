@@ -419,3 +419,116 @@ async fn unknown_api_paths_are_404_not_the_web_page() {
     }
     server.shutdown().await;
 }
+
+/// A browser sends a request again, without a word to the page, when the kept
+/// connection under it breaks before the answer has begun.
+#[tokio::test]
+async fn a_change_the_browser_sends_twice_is_carried_out_once() {
+    let server = TestServer::start().await;
+    let authorization = format!("Bearer {}", server.token);
+    let host = server.host();
+    let name = [
+        ("Host", host.as_str()),
+        ("Authorization", authorization.as_str()),
+        ("X-Nocturne-Call", "4f2a"),
+    ];
+
+    // The first connection is gone while the server is still at work.
+    let slow = json!({"method": "test.sleep", "params": {"ms": 500, "then_publish": "slept"}});
+    let mut events = server.events("topics=slept").await;
+    let mut first = TcpStream::connect(server.addr).await.unwrap();
+    first
+        .write_all(raw_request("POST", "/api/rpc", &name, &slow.to_string()).as_bytes())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    drop(first);
+    let again = raw(
+        server.addr,
+        raw_request("POST", "/api/rpc", &name, &slow.to_string()),
+    )
+    .await;
+    assert_eq!(
+        again.json(),
+        json!({"ok": true, "result": {"slept_ms": 500}})
+    );
+    crate::support::next_event(&mut events).await;
+    assert!(
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            crate::support::next_event(&mut events)
+        )
+        .await
+        .is_err(),
+        "it ran a second time"
+    );
+
+    // And after it has ended, with something that stays.
+    let create = |call: &str, name: &str| {
+        server
+            .http
+            .post(server.url("/api/rpc"))
+            .bearer_auth(&server.token)
+            .header("X-Nocturne-Call", call)
+            .body(json!({"method": "devices.create", "params": {"name": name}}).to_string())
+            .send()
+    };
+    let first: Value = json_of(create("a", "sw1").await.unwrap()).await;
+    let second: Value = json_of(create("a", "sw1").await.unwrap()).await;
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(second, first);
+    let devices = server.call("devices.list", Value::Null).await;
+    assert_eq!(devices.as_array().unwrap().len(), 1);
+
+    // The same again on purpose is a call of its own; a name for two calls is a mistake.
+    let third = json_of(create("b", "sw1").await.unwrap()).await;
+    assert_ne!(third, first);
+    let mixed_up = create("a", "sw2").await.unwrap();
+    assert_eq!(mixed_up.status(), 400);
+    assert_eq!(create("no spaces", "sw3").await.unwrap().status(), 400);
+    server.shutdown().await;
+}
+
+async fn json_of(response: reqwest::Response) -> Value {
+    serde_json::from_slice(&response.bytes().await.unwrap()).unwrap()
+}
+
+/// The page gives a read up, and lets a browser repeat it, because it knows it
+/// by its full name (`ui/src/api/requestLimits.ts`). A name that is there and
+/// not here protects nobody; one that changes something must not be there.
+#[tokio::test]
+async fn what_the_page_takes_for_a_read_exists_and_leaves_no_trace() {
+    let source = include_str!("../../../../ui/src/api/requestLimits.ts");
+    let names: Vec<&str> = source
+        .split_once("// The reads begin here.")
+        .and_then(|(_, rest)| rest.split_once("// The reads end here."))
+        .expect("the list of reads is between its two marks")
+        .0
+        .split_whitespace()
+        .filter(|word| word.contains('.') && !word.contains('`'))
+        .collect();
+    assert!(names.len() > 100, "{names:?}");
+
+    let server = TestServer::start().await;
+    let methods = server.app.methods();
+    let has_billing = methods.iter().any(|method| method.starts_with("isp."));
+    let missing: Vec<&&str> = names
+        .iter()
+        .filter(|name| !methods.contains(name) && (has_billing || !name.starts_with("isp.")))
+        .collect();
+    assert!(missing.is_empty(), "no method has these names: {missing:?}");
+
+    let before = server.call("audit.list", json!({"limit": 500})).await;
+    let jobs = server.call("jobs.list", json!({})).await;
+    for name in names.iter().filter(|name| methods.contains(name)) {
+        // Most refuse an empty question; whatever does not must change nothing.
+        let _ = server.app.rpc(name, json!({})).await;
+    }
+    assert_eq!(
+        server.call("audit.list", json!({"limit": 500})).await,
+        before,
+        "one of them was written down as a change"
+    );
+    assert_eq!(server.call("jobs.list", json!({})).await, jobs);
+    server.shutdown().await;
+}

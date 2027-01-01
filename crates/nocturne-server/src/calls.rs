@@ -1,0 +1,400 @@
+//! One call, carried out once, however often the browser sends it.
+//!
+//! A browser keeps connections for later calls. When one of them breaks under
+//! a call before any of the answer has come, Chromium takes it for a
+//! connection that had gone stale and sends the request again over a new one,
+//! a `POST` like any other. It does not know that the server has long been
+//! working on it, and tells nobody, the page least of all. A change would then
+//! be applied twice and a payment booked twice. So the page gives each call
+//! that may change something a name of its own, and a name that comes again is
+//! handed the answer of the first.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use sha2::{Digest, Sha256};
+use tokio::sync::watch;
+use tokio::time::Instant;
+
+use crate::envelope::ApiError;
+use crate::text::printable;
+
+/// The header that names a call.
+pub(crate) const CALL_HEADER: &str = "x-nocturne-call";
+
+const MAX_ID_CHARS: usize = 64;
+
+/// How long an answer is kept after the call has ended. A browser waiting on a
+/// connection that died asks it for a sign of life every 45 s and gives up
+/// after ten of those, which is the longest it can take to send again.
+const KEEP: Duration = Duration::from_secs(15 * 60);
+
+/// How much of them is kept in all. Beyond it the oldest go, and only the
+/// names stay: then a repeated call is refused instead of answered.
+const MAX_KEPT_BYTES: usize = 32 * 1024 * 1024;
+
+/// Keys typed into a terminal are calls, too, so this is a busy quarter of an
+/// hour of typing in many windows.
+const MAX_CALLS: usize = 50_000;
+
+/// How often what is too old is looked for.
+const TIDY: Duration = Duration::from_secs(60);
+
+/// An answer that can be given more than once.
+#[derive(Clone, Debug)]
+pub(crate) struct Answer {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Bytes,
+}
+
+impl Answer {
+    pub(crate) async fn of(response: Response) -> Answer {
+        let (head, body) = response.into_parts();
+        match axum::body::to_bytes(body, usize::MAX).await {
+            Ok(body) => Answer {
+                status: head.status,
+                headers: head.headers,
+                body,
+            },
+            // Cannot happen with a body that is in memory already.
+            Err(err) => {
+                Box::pin(Answer::of(
+                    ApiError::internal(format!("the answer could not be read: {err}"))
+                        .into_response(),
+                ))
+                .await
+            }
+        }
+    }
+}
+
+impl IntoResponse for Answer {
+    fn into_response(self) -> Response {
+        (self.status, self.headers, self.body).into_response()
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Outcome {
+    Running,
+    Answered(Answer),
+    /// The call was carried out; its answer had to make room.
+    Forgotten,
+}
+
+struct Call {
+    /// What was asked, so that a name used for two different calls is an error
+    /// and not somebody else's answer.
+    asked: [u8; 32],
+    outcome: watch::Receiver<Outcome>,
+    /// When it ended, and how large its answer was.
+    ended: Option<(Instant, usize)>,
+}
+
+/// The calls that carried a name, those of the last quarter of an hour.
+#[derive(Clone, Default)]
+pub(crate) struct Calls {
+    known: Arc<std::sync::Mutex<Known>>,
+}
+
+#[derive(Default)]
+struct Known {
+    calls: HashMap<String, Call>,
+    /// The size of all the answers in `calls`.
+    bytes: usize,
+    tidied: Option<Instant>,
+}
+
+/// What a call with a name turned out to be.
+pub(crate) enum Begun {
+    /// The first of its name: carry it out, and [`finish`](Ticket::finish) it.
+    New(Ticket, Waiting),
+    /// Sent before.
+    Again(Waiting),
+}
+
+/// The duty to carry a call out.
+pub(crate) struct Ticket {
+    calls: Calls,
+    id: String,
+    outcome: watch::Sender<Outcome>,
+}
+
+/// The answer to come.
+pub(crate) struct Waiting(watch::Receiver<Outcome>);
+
+/// The name in the request's headers, if it has one.
+pub(crate) fn call_id(headers: &HeaderMap) -> Result<Option<&str>, ApiError> {
+    let Some(value) = headers.get(CALL_HEADER) else {
+        return Ok(None);
+    };
+    let text = value.to_str().unwrap_or("");
+    let is_fine = (1..=MAX_ID_CHARS).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+    if is_fine {
+        Ok(Some(text))
+    } else {
+        Err(ApiError::invalid(format!(
+            "the header `{CALL_HEADER}: {}` is not understood: give every call a new name of up \
+             to {MAX_ID_CHARS} letters, digits, `-` and `_`, or leave it out",
+            printable(text, 80)
+        )))
+    }
+}
+
+impl Calls {
+    /// Take on the call `id` with the request body `asked`.
+    pub(crate) fn begin(&self, id: &str, asked: &[u8]) -> Result<Begun, ApiError> {
+        let asked: [u8; 32] = Sha256::digest(asked).into();
+        let mut known = self.lock();
+        if let Some(call) = known.calls.get(id) {
+            if call.asked != asked {
+                return Err(ApiError::invalid(format!(
+                    "the call name `{id}` has been used for another call already: give every \
+                     call a new one"
+                )));
+            }
+            return Ok(Begun::Again(Waiting(call.outcome.clone())));
+        }
+        let (sender, receiver) = watch::channel(Outcome::Running);
+        known.calls.insert(
+            id.to_owned(),
+            Call {
+                asked,
+                outcome: receiver.clone(),
+                ended: None,
+            },
+        );
+        Ok(Begun::New(
+            Ticket {
+                calls: self.clone(),
+                id: id.to_owned(),
+                outcome: sender,
+            },
+            Waiting(receiver),
+        ))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Known> {
+        // Nothing in here can leave the map half changed.
+        self.known
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Let go of what is too old or too much. Calls still running stay.
+    fn tidy(&self) {
+        let mut known = self.lock();
+        let is_over = |known: &Known| known.bytes > MAX_KEPT_BYTES || known.calls.len() > MAX_CALLS;
+        // Not for every key typed into a terminal.
+        if !is_over(&known) && known.tidied.is_some_and(|at| at.elapsed() < TIDY) {
+            return;
+        }
+        known.tidied = Some(Instant::now());
+        // The oldest first; a tenth more than must be, so that a busy server
+        // does not do this for every call.
+        let most = if known.calls.len() > MAX_CALLS {
+            MAX_CALLS / 10 * 9
+        } else {
+            MAX_CALLS
+        };
+        let mut ended: Vec<(Instant, String)> = known
+            .calls
+            .iter()
+            .filter_map(|(id, call)| call.ended.map(|(at, _)| (at, id.clone())))
+            .collect();
+        ended.sort_by_key(|(at, _)| *at);
+        for (at, id) in &ended {
+            if at.elapsed() >= KEEP || known.calls.len() > most {
+                if let Some(call) = known.calls.remove(id) {
+                    known.bytes -= call.ended.map_or(0, |(_, size)| size);
+                }
+            } else if known.bytes > MAX_KEPT_BYTES {
+                let Some(call) = known.calls.get_mut(id) else {
+                    continue;
+                };
+                let size = call.ended.replace((*at, 0)).map_or(0, |(_, size)| size);
+                call.outcome = watch::channel(Outcome::Forgotten).1;
+                known.bytes -= size;
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+impl Ticket {
+    /// The call has ended with `answer`.
+    pub(crate) fn finish(self, answer: Answer) {
+        let size = answer.body.len();
+        self.outcome.send_replace(Outcome::Answered(answer));
+        {
+            let mut known = self.calls.lock();
+            if let Some(call) = known.calls.get_mut(&self.id) {
+                call.ended = Some((Instant::now(), size));
+                known.bytes += size;
+            }
+        }
+        self.calls.tidy();
+    }
+}
+
+impl Waiting {
+    /// The answer, as soon as there is one.
+    pub(crate) async fn answer(mut self) -> Response {
+        let ended = self
+            .0
+            .wait_for(|outcome| !matches!(outcome, Outcome::Running))
+            .await
+            .map(|outcome| outcome.clone());
+        match ended {
+            Ok(Outcome::Answered(answer)) => answer.into_response(),
+            Ok(Outcome::Forgotten) => ApiError::conflict(
+                "this call was sent twice by the browser and carried out once; its answer is no \
+                 longer kept. Look at what it changed",
+            )
+            .into_response(),
+            Ok(Outcome::Running) | Err(_) => ApiError::internal(
+                "the call ended without an answer; this is a bug, and the server log has the \
+                 details",
+            )
+            .into_response(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::envelope;
+    use serde_json::{Value, json};
+
+    async fn answer(text: &str) -> Answer {
+        Answer::of(envelope::success(json!(text))).await
+    }
+
+    fn begin(calls: &Calls, id: &str) -> Begun {
+        calls.begin(id, b"body").unwrap()
+    }
+
+    async fn read(waiting: Waiting) -> Value {
+        let body = axum::body::to_bytes(waiting.answer().await.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    fn first(begun: Begun) -> (Ticket, Waiting) {
+        match begun {
+            Begun::New(ticket, waiting) => (ticket, waiting),
+            Begun::Again(_) => panic!("taken for a repetition"),
+        }
+    }
+
+    fn again(begun: Begun) -> Waiting {
+        match begun {
+            Begun::New(..) => panic!("it would be carried out twice"),
+            Begun::Again(waiting) => waiting,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_repeated_call_gets_the_first_ones_answer_during_and_after_it() {
+        let calls = Calls::default();
+        let (ticket, waiting) = first(begin(&calls, "a"));
+        let during = again(begin(&calls, "a"));
+        ticket.finish(answer("done").await);
+        for waiting in [waiting, during, again(begin(&calls, "a"))] {
+            assert_eq!(read(waiting).await, json!({"ok": true, "result": "done"}));
+        }
+        first(begin(&calls, "b"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_is_kept_for_a_quarter_of_an_hour_and_a_running_call_for_as_long_as_it_runs()
+    {
+        let calls = Calls::default();
+        let (slow, _) = first(begin(&calls, "slow"));
+        first(begin(&calls, "quick")).0.finish(answer("1").await);
+        tokio::time::advance(KEEP - Duration::from_secs(1)).await;
+        calls.tidy();
+        again(begin(&calls, "quick"));
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        calls.tidy();
+        assert_eq!(calls.lock().calls.len(), 1, "the quick one is gone");
+        again(begin(&calls, "slow"));
+        slow.finish(answer("2").await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn answers_too_large_to_keep_leave_a_name_that_is_refused_and_not_carried_out_again() {
+        let calls = Calls::default();
+        let large = "x".repeat(MAX_KEPT_BYTES / 2 + 1);
+        for id in ["old", "new"] {
+            first(begin(&calls, id)).0.finish(answer(&large).await);
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+        assert_eq!(
+            read(again(begin(&calls, "old"))).await["error"]["code"],
+            "conflict"
+        );
+        assert_eq!(read(again(begin(&calls, "new"))).await["ok"], true);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_flood_of_calls_pushes_the_oldest_out_and_none_that_still_runs() {
+        let calls = Calls::default();
+        let (running, _) = first(begin(&calls, "running"));
+        let small = answer("1").await;
+        for n in 0..=MAX_CALLS {
+            first(begin(&calls, &n.to_string())).0.finish(small.clone());
+        }
+        assert!(calls.lock().calls.len() <= MAX_CALLS);
+        again(begin(&calls, "running"));
+        again(begin(&calls, &MAX_CALLS.to_string()));
+        first(begin(&calls, "0"));
+        running.finish(small);
+    }
+
+    #[tokio::test]
+    async fn a_name_used_for_another_call_is_an_error_and_not_somebody_elses_answer() {
+        let calls = Calls::default();
+        first(calls.begin("a", b"one").unwrap());
+        assert!(calls.begin("a", b"two").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_call_that_ends_without_an_answer_says_so() {
+        let calls = Calls::default();
+        let (ticket, waiting) = first(begin(&calls, "a"));
+        drop(ticket);
+        assert_eq!(read(waiting).await["error"]["code"], "internal");
+    }
+
+    #[test]
+    fn names() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(call_id(&headers).unwrap(), None);
+        for (name, fine) in [
+            ("0f3a-B_9", true),
+            (&*"a".repeat(64), true),
+            (&*"a".repeat(65), false),
+            ("", false),
+            ("a b", false),
+            ("a\u{e9}", false),
+        ] {
+            headers.insert(
+                CALL_HEADER,
+                axum::http::HeaderValue::from_bytes(name.as_bytes()).unwrap(),
+            );
+            assert_eq!(call_id(&headers).is_ok(), fine, "{name:?}");
+        }
+    }
+}

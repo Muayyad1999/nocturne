@@ -35,6 +35,7 @@
 
 mod auth;
 pub mod data_dir;
+mod calls;
 mod envelope;
 mod events;
 mod guard;

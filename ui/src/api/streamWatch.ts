@@ -32,8 +32,15 @@ const LATE_MS = 500;
  */
 const HIDDEN_LATE_MS = 65_000;
 
-/** What the slowest line worth waiting for brings in a millisecond (64 kbit/s). */
-const SLOWEST_BYTES_PER_MS = 8;
+/** What the slowest line worth waiting for brings in a millisecond (8 kbit/s). */
+const SLOWEST_BYTES_PER_MS = 1;
+
+/**
+ * While something large is on its way, what the page would answer the server's
+ * pings with is held up behind it, and the server drops a client it has not
+ * heard for a minute. So the page speaks up by itself this often.
+ */
+const SPEAK_UP_MS = 20_000;
 
 /** Starting a timer anew for every event of a busy terminal would be work for nothing. */
 const REARM_MS = 1_000;
@@ -69,6 +76,12 @@ export interface StreamWatch {
 export interface StreamWatchOptions {
   /** Sends the question to the server. */
   sendQuestion(): void;
+  /**
+   * When the last byte came of an answer to one of the page's calls, if that
+   * answer has been on its way for long and was asked for before `before`. The
+   * stream shares the line with it and has to wait behind it.
+   */
+  lastByteOfLongAnswer?(before: number): number;
   /** The stream is dead: nothing has come for `silentMs`. Called once. */
   onDead(silentMs: number): void;
 }
@@ -77,7 +90,7 @@ export interface StreamWatchOptions {
  * Watches one socket. Until it has heard a heartbeat there is no limit at all:
  * a server from before they existed sends none, and its silence says nothing.
  */
-export function watchStream({ sendQuestion, onDead }: StreamWatchOptions): StreamWatch {
+export function watchStream({ sendQuestion, lastByteOfLongAnswer, onDead }: StreamWatchOptions): StreamWatch {
   // `performance.now()` and not the clock on the wall, which people and time
   // servers set.
   const now = () => performance.now();
@@ -86,24 +99,41 @@ export function watchStream({ sendQuestion, onDead }: StreamWatchOptions): Strea
   let heardAt = now();
   /** More time, while a large event is on its way over a line that may be slow. */
   let allowanceMs = 0;
+  /** Until when the stream may be silent because a long answer fills the line. */
+  let busyUntil = 0;
   let askedAt: number | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let armedAt = 0;
   let due = 0;
 
   const deadline = (interval: number) =>
-    allowanceMs + (askedAt === null ? heardAt + interval * SILENT_INTERVALS : askedAt + ANSWER_MS);
+    Math.max(
+      busyUntil,
+      allowanceMs + (askedAt === null ? heardAt + interval * SILENT_INTERVALS : askedAt + ANSWER_MS),
+    );
 
   const arm = (interval: number) => {
     clearTimeout(timer);
     armedAt = now();
     due = deadline(interval);
+    if (allowanceMs > 0) due = Math.min(due, armedAt + SPEAK_UP_MS);
     timer = setTimeout(() => expired(interval), Math.max(0, due - armedAt));
   };
 
   const expired = (interval: number) => {
     const at = now();
     if (at < deadline(interval)) {
+      if (allowanceMs > 0) sendQuestion();
+      arm(interval);
+      return;
+    }
+    // Only answers asked for before the silence was long enough: a page that
+    // goes on asking over other connections would keep a dead stream for ever.
+    const patience = interval * SILENT_INTERVALS;
+    const lastByte = lastByteOfLongAnswer?.(heardAt + patience) ?? -Infinity;
+    if (lastByte + patience > at) {
+      busyUntil = lastByte + patience;
+      sendQuestion();
       arm(interval);
       return;
     }
@@ -125,6 +155,7 @@ export function watchStream({ sendQuestion, onDead }: StreamWatchOptions): Strea
     heard(heartbeat) {
       heardAt = now();
       askedAt = null;
+      busyUntil = 0;
       allowanceMs = (heartbeat?.nextBytes ?? 0) / SLOWEST_BYTES_PER_MS;
       const first = intervalMs === null;
       if (heartbeat) intervalMs = heartbeat.intervalMs;

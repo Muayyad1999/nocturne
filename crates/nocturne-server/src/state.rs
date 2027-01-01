@@ -7,6 +7,7 @@ use tokio::sync::{Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::auth::TokenCheck;
+use crate::calls::Calls;
 use crate::guard::OriginPolicy;
 use crate::options::Timing;
 use crate::pulse::Pulse;
@@ -29,6 +30,8 @@ pub(crate) struct ServerState {
     pub(crate) shutdown: CancellationToken,
     /// RPC calls and event streams that outlive the connection that started them.
     pub(crate) in_flight: InFlight,
+    /// The calls that must not be carried out twice.
+    pub(crate) calls: Calls,
     pub(crate) event_streams: Arc<Semaphore>,
 }
 
@@ -50,6 +53,7 @@ impl ServerState {
             pulse: Arc::new(Pulse::new(timing.engine_patience)),
             shutdown,
             in_flight: InFlight::default(),
+            calls: Calls::default(),
             event_streams: Arc::new(Semaphore::new(MAX_EVENT_STREAMS)),
         })
     }

@@ -41,29 +41,210 @@ export const KEYS_AFTER_RETURN_MS = 10_000;
 export const CHANGE_WHILE_LOST_MS = 30_000;
 
 /**
- * The last words of the methods that only read. Everything not named here is
- * treated as a change, so a method nobody thought of is waited for and never
- * called unfinished when it was done.
+ * The methods that only read, each by its full name. Everything else is
+ * treated as a change, so a method nobody thought of is waited for, sent with
+ * a name of its own, and never called unfinished when it was done. A rule
+ * ("whatever ends in `list`") would one day be wrong about a method written
+ * long after it. The server's tests check that each of these exists and leaves
+ * no trace (`what_the_page_takes_for_a_read_exists_and_leaves_no_trace`).
  */
 const READS = new Set(
-  (
-    'actions all around arrears bursts capacity catalog changes checks classify compare conflicts coverage credits ' +
-    'currencies customers diff drift examples exporters facets get histogram history ignored info interfaces ' +
-    'invoices kinds latest links list margin messages methods metrics missing neighbors next_address next_prefix ' +
-    'packets path payments prefixes presets preview query query_many rates read recent reconcile reference results ' +
-    'revenue runs search serial_ports series sources stat status subscriptions suggest_links summary tables ' +
-    'tariffs tools top unsaved usage validate versions views vlans'
-  ).split(' '),
+  `
+  // The reads begin here.
+  ai.chats.get
+  ai.chats.list
+  ai.presets
+  ai.providers.list
+  ai.providers.presets
+  ai.status
+  ai.tools
+  ai.usage
+  alerts.get
+  alerts.list
+  alerts.rules.list
+  alerts.summary
+  ansible.status
+  app.info
+  app.methods
+  audit.actions
+  audit.list
+  audit.search
+  changes.get
+  changes.list
+  changes.preview
+  checks.get
+  checks.history
+  checks.kinds
+  checks.list
+  collect.get
+  collect.status
+  compliance.policies.get
+  compliance.policies.list
+  compliance.policies.validate
+  compliance.results
+  compliance.runs
+  config.compare
+  config.devices
+  config.diff
+  config.drift
+  config.get
+  config.intended.get
+  config.latest
+  config.missing
+  config.search
+  config.unsaved
+  config.versions
+  credentials.list
+  design.examples
+  design.validate
+  detections.list
+  detections.recent
+  dev.snippets.list
+  devices.facets
+  devices.get
+  devices.list
+  discovery.ignored
+  discovery.preview
+  discovery.scan_get
+  discovery.scans
+  evidence.get
+  evidence.list
+  flows.exporters
+  flows.top
+  handover.get
+  handover.list
+  hostkeys.list
+  incidents.get
+  incidents.list
+  incidents.suggest_links
+  insights.checks
+  insights.coverage
+  insights.get
+  insights.list
+  ipam.address.get
+  ipam.conflicts
+  ipam.next_address
+  ipam.next_prefix
+  ipam.prefix.get
+  ipam.prefixes
+  ipam.reconcile
+  ipam.search
+  ipam.summary
+  ipam.vlans
+  isp.arrears
+  isp.capacity
+  isp.credits
+  isp.currencies
+  isp.customer.get
+  isp.customers
+  isp.invoice.get
+  isp.invoices
+  isp.links
+  isp.margin
+  isp.payments
+  isp.revenue
+  isp.subscriptions
+  isp.summary
+  isp.tariffs
+  isp.usage
+  jobs.get
+  jobs.list
+  labs.catalog
+  labs.examples
+  labs.fault.list
+  labs.flow.list
+  labs.get
+  labs.links
+  labs.list
+  labs.node.metrics
+  labs.node.tables
+  labs.packets
+  logs.around
+  logs.bursts
+  logs.forward.list
+  logs.histogram
+  logs.query
+  logs.rules.list
+  logs.sources
+  logs.status
+  logs.top
+  maintenance.list
+  metrics.query
+  metrics.query_many
+  metrics.series
+  metrics.top
+  monitor.interfaces
+  monitor.qos
+  monitor.status
+  notes.get
+  notes.list
+  notify.channels.list
+  overview.get
+  playbooks.get
+  playbooks.list
+  playbooks.run_get
+  playbooks.runs
+  playbooks.validate
+  probe.history
+  probe.history.get
+  probe.syslog.messages
+  probe.syslog.status
+  profiles.get
+  profiles.list
+  profiles.validate
+  reports.get
+  reports.kinds
+  reports.list
+  runner.compare
+  runner.get
+  runner.runs
+  runner.search
+  schedules.list
+  schedules.preview
+  search.query
+  settings.all
+  settings.get
+  sftp.list
+  sftp.stat
+  tasks.get
+  tasks.list
+  templates.get
+  templates.list
+  templates.validate
+  terminal.attach
+  terminal.classify
+  terminal.list
+  terminal.logs.list
+  terminal.logs.read
+  terminal.serial_ports
+  terminal.snippets.list
+  tftp.status
+  tools.diff
+  tools.list
+  tools.reference
+  tools.reference.tables
+  topology.changes
+  topology.get
+  topology.manual.list
+  topology.neighbors
+  topology.path
+  topology.rates
+  topology.views
+  triggers.get
+  triggers.list
+  vault.state
+  // The reads end here.
+`
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('//')),
 );
-
-/** Reads whose last word could mean anything. */
-const READ_METHODS = new Set(['terminal.attach', 'vault.state']);
 
 /** Keys on their way to a device: the engine passes them on and answers at once. */
 const KEYS = /^terminal\.input(?:_many)?$/;
 
 /** The last words of reads that the engine answers from its own store, without asking a device or anybody else. */
-const QUICK = new Set(['facets', 'get', 'info', 'list', 'methods', 'query', 'query_many', 'status', 'summary']);
+const QUICK = new Set(['attach', 'facets', 'get', 'info', 'list', 'methods', 'query', 'query_many', 'state', 'status', 'summary']);
 
 /** Modules whose reads go out to a device. */
 const REMOTE = new Set(['sftp']);
@@ -71,11 +252,9 @@ const REMOTE = new Set(['sftp']);
 export type RequestKind = 'quick read' | 'read' | 'change';
 
 export function requestKind(method: string): RequestKind {
+  if (!READS.has(method)) return 'change';
   const words = method.split('.');
-  const last = words.at(-1) ?? '';
-  if (READ_METHODS.has(method)) return 'quick read';
-  if (!READS.has(last)) return 'change';
-  return QUICK.has(last) && !REMOTE.has(words[0] ?? '') ? 'quick read' : 'read';
+  return QUICK.has(words.at(-1) ?? '') && !REMOTE.has(words[0] ?? '') ? 'quick read' : 'read';
 }
 
 function slowError(): RpcError {
@@ -108,7 +287,11 @@ export interface RequestLimits {
   back(): void;
 }
 
-export function createRequestLimits(): RequestLimits {
+/** How soon a quick read that waits behind a long answer is looked at again. */
+const LOOK_AGAIN_MS = 15_000;
+
+/** `isLineBusy` says whether a long answer is arriving, behind which others have to wait. */
+export function createRequestLimits(isLineBusy: () => boolean = () => false): RequestLimits {
   interface Waiting {
     read: boolean;
     keys: boolean;
@@ -143,7 +326,11 @@ export function createRequestLimits(): RequestLimits {
         if (entry.read) entry.limit(READ_WHILE_LOST_MS, unreachableError);
         else entry.limit(CHANGE_WHILE_LOST_MS, unknownOutcomeError);
       } else if (kind === 'quick read') {
-        entry.limit(READ_MS, slowError);
+        const look = () => {
+          if (isLineBusy()) timer = setTimeout(look, LOOK_AGAIN_MS);
+          else entry.giveUp(slowError());
+        };
+        timer = setTimeout(look, READ_MS);
       }
       return {
         signal: controller.signal,

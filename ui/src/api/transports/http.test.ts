@@ -631,6 +631,65 @@ describe('http transport: events', () => {
     expect(read).toEqual({ result: 7 });
   });
 
+  /** An answer that comes in pieces, as over a slow line. */
+  const slowAnswer = () => {
+    let piece: () => void = () => undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"ok":true,"result":"'));
+        piece = () => controller.enqueue(new TextEncoder().encode('xxxx'));
+      },
+    });
+    return { response: new Response(body), piece: () => piece() };
+  };
+
+  it('never says offline while a long answer fills a slow line, and does once that stands still, too', async () => {
+    const { response, piece } = slowAnswer();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response).mockReturnValue(new Promise(() => undefined)));
+    const socket = openAlive();
+    fate(transport.request('config.search', {}));
+    const waiting = fate(transport.request('devices.list', {}));
+    // Ten minutes in which the answer comes and the stream waits behind it.
+    for (let second = 0; second < 600; second += 1) {
+      piece();
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(states).toEqual(['connecting', 'online']);
+    expect(waiting, 'a call behind it in line is not called slow').toEqual({});
+    // The server, which cannot hear a pong either, is told that somebody is here.
+    expect(socket.sent.length).toBeGreaterThanOrEqual(600 / 20);
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(states.at(-1)).toBe('offline');
+  });
+
+  it('does not take the answers to other calls for a sign that the stream lives', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(reply({ ok: true, result: 1 }))));
+    openAlive();
+    for (let second = 0; second < 15; second += 1) {
+      fate(transport.request('devices.list', {}));
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(states).toContain('offline');
+  });
+
+  it('gives every change a name of its own, and a read none', async () => {
+    const names: (string | null)[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>((_url, init) => {
+        names.push(new Headers(init?.headers).get('X-Nocturne-Call'));
+        return Promise.resolve(reply({ ok: true, result: 1 }));
+      }),
+    );
+    open();
+    for (const method of ['devices.list', 'changes.apply', 'changes.apply']) await transport.request(method, {});
+    expect(names[0]).toBeNull();
+    expect(names[1]).toMatch(/^[0-9a-f]{32}$/);
+    expect(names[2]).toMatch(/^[0-9a-f]{32}$/);
+    expect(names[2]).not.toBe(names[1]);
+  });
+
   it('does not keep anybody waiting long for a call made while there is no connection', async () => {
     silentServer();
     openAlive();

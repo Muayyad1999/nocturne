@@ -170,8 +170,8 @@ describe('watchStream', () => {
   });
 
   it('waits for a large event that was announced, and no longer than a slow line needs for it', () => {
-    // A megabyte at 64 kbit/s: 125 s on top of the ordinary patience.
-    watch.heard({ intervalMs: 5_000, nextBytes: 1_000_000 });
+    // 125 kB at 8 kbit/s: 125 s on top of the ordinary patience.
+    watch.heard({ intervalMs: 5_000, nextBytes: 125_000 });
     watch.ask();
     vi.advanceTimersByTime(ANSWER_MS + 124_999);
     expect(onDead).not.toHaveBeenCalled();
@@ -181,8 +181,15 @@ describe('watchStream', () => {
     expect(onDead).toHaveBeenCalledTimes(1);
   });
 
+  it('speaks up while it waits for a large event, lest the server take it for gone', () => {
+    watch.heard({ intervalMs: 5_000, nextBytes: 2_000_000 });
+    vi.advanceTimersByTime(600_000);
+    expect(onDead).not.toHaveBeenCalled();
+    expect(sendQuestion).toHaveBeenCalledTimes(30);
+  });
+
   it('gives an announced event up, too, when it never comes', () => {
-    watch.heard({ intervalMs: 5_000, nextBytes: 1_000_000 });
+    watch.heard({ intervalMs: 5_000, nextBytes: 125_000 });
     vi.advanceTimersByTime(137_499);
     expect(onDead).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);

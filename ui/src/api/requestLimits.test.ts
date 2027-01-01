@@ -26,6 +26,8 @@ describe('requestKind', () => {
       'labs.start',
       'ai.send',
       'something.new',
+      // Ends like a read, and nobody has said that it is one.
+      'devices.purge.list',
       '',
     ]) {
       expect(requestKind(method), method).toBe('change');

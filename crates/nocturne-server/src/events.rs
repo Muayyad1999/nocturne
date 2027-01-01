@@ -42,9 +42,9 @@ const HEARTBEAT_TOPIC: &str = "events.heartbeat";
 const HEARTBEAT_ASKED: &str = "heartbeat";
 
 /// An event larger than this is announced before it is sent. A page sees a
-/// frame only once all of it has arrived, and over a slow line a large one
-/// would pass for silence.
-const ANNOUNCED_BYTES: usize = 64 * 1024;
+/// frame only once all of it has arrived, and over a slow line (a kilobyte in a
+/// second) a large one would pass for silence.
+const ANNOUNCED_BYTES: usize = 4 * 1024;
 
 /// Clients have next to nothing to say on this socket; anything bigger is not ours.
 const MAX_CLIENT_MESSAGE_BYTES: usize = 64 * 1024;

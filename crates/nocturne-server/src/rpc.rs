@@ -10,6 +10,7 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 
 use crate::VERSION;
+use crate::calls::{self, Answer, Begun};
 use crate::envelope::{self, ApiError};
 use crate::logging::RpcMethod;
 use crate::state::Shared;
@@ -63,17 +64,56 @@ pub(crate) async fn call(State(state): State<Shared>, request: Request) -> Respo
     }
     let (head, body) = request.into_parts();
     let call = match read_body(&head.headers, body).await {
-        Ok(bytes) => parse(&bytes),
+        Ok(bytes) => parse(&bytes).map(|call| (call, bytes)),
         Err(refusal) => Err(refusal),
     };
-    let (method, params) = match call {
+    let ((method, params), asked) = match call {
         Ok(call) => call,
         Err(refusal) => return refusal.into_response(),
     };
 
-    let mut response = dispatch(&state, method.clone(), params).await;
+    let mut response = match calls::call_id(&head.headers) {
+        Ok(None) => dispatch(&state, method.clone(), params).await,
+        Ok(Some(id)) => dispatch_once(&state, id, &asked, method.clone(), params).await,
+        Err(refusal) => refusal.into_response(),
+    };
     response.extensions_mut().insert(RpcMethod(method));
     response
+}
+
+/// Run a call that has a name, unless one of that name was sent before; then
+/// this is the same call again, and gets the same answer.
+async fn dispatch_once(
+    state: &Shared,
+    id: &str,
+    asked: &[u8],
+    method: String,
+    params: Value,
+) -> Response {
+    let waiting = match state.calls.begin(id, asked) {
+        Ok(Begun::New(ticket, waiting)) => {
+            let state = state.clone();
+            // Counted from here on, so that a shutdown does not overlook it.
+            let in_flight = state.in_flight.enter();
+            // A task, because whoever sent the call again waits for this one,
+            // and the connection of the first may be gone by then.
+            tokio::spawn(async move {
+                let _in_flight = in_flight;
+                let response = dispatch(&state, method, params).await;
+                ticket.finish(Answer::of(response).await);
+            });
+            waiting
+        }
+        Ok(Begun::Again(waiting)) => {
+            tracing::info!(
+                rpc = %printable(&method, 96),
+                "the browser sent a call a second time; it is carried out once"
+            );
+            waiting
+        }
+        Err(refusal) => return refusal.into_response(),
+    };
+    waiting.answer().await
 }
 
 /// Run the call and wrap its outcome in the envelope.
