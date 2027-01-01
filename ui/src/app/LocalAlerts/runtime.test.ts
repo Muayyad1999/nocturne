@@ -825,6 +825,21 @@ describe('sound that waited', () => {
     await pass(0);
     expect(screen.sirens()).toBe(1);
   });
+
+  it('and is a repeat is heard, and not said: the room has been told already', async () => {
+    const screen = await started(screenHarness({ channels: SPEAKS }));
+    screen.click();
+    await pass(0);
+    screen.announce(firing());
+    await pass(10_000);
+    expect([screen.sirens(), screen.speech.lines]).toEqual([1, ['Critical alert: Device down.']]);
+    (screen.audio.made[0] as unknown as { suspendByBrowser(): void }).suspendByBrowser();
+    await pass(1.5 * MINUTE);
+    expect(screen.sirens()).toBe(1);
+    screen.click();
+    await pass(10_000);
+    expect([screen.sirens(), screen.speech.lines]).toEqual([2, ['Critical alert: Device down.']]);
+  });
 });
 
 describe('what goes wrong around it', () => {
