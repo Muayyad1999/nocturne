@@ -223,8 +223,12 @@ export const STATE: Record<LinkState, { label: string; tone: StatusTone; detail:
   held: { label: 'Held', tone: 'warn', detail: 'Nothing is done with this link, for the reasons given.' },
 };
 
+/** Two radios a person paired where neither could be read: “read and recorded” would be untrue. */
+export const NEITHER_READ = 'Nothing has been read from either end, so nothing is known of this link but the pair itself.';
+
 /** What a state means for this link: where Nocturne cannot write the master there is no plan to approve. */
-export function stateDetail({ state, control }: Pick<LinkSummary, 'state' | 'control'>): string {
+export function stateDetail({ state, control }: Pick<LinkSummary, 'state' | 'control'>, neitherRead = false): string {
+  if (state === 'observing' && neitherRead) return NEITHER_READ;
   return state === 'proposal' && control === 'slave_only'
     ? 'A better channel was found, for whoever controls the master to set.'
     : STATE[state].detail;

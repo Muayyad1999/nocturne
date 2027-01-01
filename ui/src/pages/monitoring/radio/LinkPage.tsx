@@ -28,6 +28,7 @@ import { formatDateTime } from '@/lib/time';
 import shared from '../Monitoring.module.css';
 import { Ask, type Asked } from './Asks';
 import type { Names } from './can';
+import { nothingReads } from './coverage';
 import {
   useDeviceNames,
   useLedger,
@@ -37,6 +38,7 @@ import {
   useRadioSettings,
   useRadioStatus,
   useReadAgain,
+  useTypesReadRadios,
   useSurveys,
 } from './data';
 import { EndCard } from './EndCard';
@@ -48,7 +50,7 @@ import { LinkSettings } from './LinkSettings';
 import { HeldBy, Notices, NotRead, ReadButton, Unverified } from './parts';
 import styles from './Radio.module.css';
 import { RecommendationPanel } from './Recommendation';
-import { airText, CONTROL, endName, ONE_SIDED, sentence, STATE, stateDetail } from './words';
+import { airText, CONTROL, endName, NEITHER_READ, ONE_SIDED, sentence, STATE, stateDetail } from './words';
 
 export interface RadioLinkPageProps {
   id: string;
@@ -141,6 +143,8 @@ function LinkView({
   const canSave = useHasMethod('radio.link.save') === true;
   const canDelete = useHasMethod('radio.link.delete') === true;
   const plans = usePlansChanges();
+  const types = useTypesReadRadios();
+  const neitherRead = detail.ends.every(({ read_at, peers_read_at }) => read_at == null && peers_read_at == null);
 
   const names: Names = [endName(link.ends[0], inventory), endName(link.ends[1], inventory)];
   const ours = link.ends.map((end) => end.device_id).filter((device) => device != null);
@@ -173,17 +177,23 @@ function LinkView({
             Back
           </Button>
           <h2 className={styles.name}>{airText(link.name)}</h2>
-          <StatusPill tone={state.tone} title={stateDetail(link)}>
+          <StatusPill tone={state.tone} title={stateDetail(link, neitherRead)}>
             {state.label}
           </StatusPill>
           {lab && <LabPill />}
-          {seenFromOneEnd(detail) && (
-            <Badge variant="outline" title={ONE_SIDED}>
-              one end only
+          {neitherRead ? (
+            <Badge variant="outline" title={NEITHER_READ}>
+              neither end read
             </Badge>
+          ) : (
+            seenFromOneEnd(detail) && (
+              <Badge variant="outline" title={ONE_SIDED}>
+                one end only
+              </Badge>
+            )
           )}
           <div className={styles.headActions}>
-            {canRead && ours.length > 0 && (
+            {canRead && types.any !== false && ours.length > 0 && (
               <ReadButton
                 label="Read again…"
                 reading={readAgain}
@@ -216,13 +226,14 @@ function LinkView({
 
         <div className={styles.stackTight}>
           <p className={styles.quiet}>
-            {stateDetail(link)}
+            {types.any === false && neitherRead ? nothingReads(false) : stateDetail(link, neitherRead)}
             {/* What could be written matters to whoever can ask for a change. */}
             {plans && ` ${CONTROL[link.control].detail}`}
           </p>
           <Paired detail={detail} />
         </div>
 
+        {types.any === false && !neitherRead && <p className={styles.quiet}>{nothingReads(true)}</p>}
         {stale && (
           <p className={shared.error} role="status">
             This page could not be brought up to date ({stale.message}). What it shows is from <TimeAgo at={stale.at} />.
@@ -249,8 +260,8 @@ function LinkView({
         </div>
         {!plans && (
           <p className={styles.quiet}>
-            This copy of Nocturne reads radio links. It has no way to plan a change of one: no survey, no revert test and
-            no move can be asked for here.
+            This copy of Nocturne has no way to plan a change of a radio link: no survey, no revert test and no move can
+            be asked for here.
           </p>
         )}
 

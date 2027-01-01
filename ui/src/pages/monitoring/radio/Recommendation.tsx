@@ -109,7 +109,7 @@ function NoEvaluation({
   settings: RadioSettings | undefined;
 }) {
   const [title, description] = !canEvaluate
-    ? ['No recommendation in this build', 'This copy of Nocturne reads radio links and works out no recommendation for them.']
+    ? ['No recommendation in this build', 'This copy of Nocturne works out no recommendation for a radio link.']
     : !evaluated
       ? ['This link is not evaluated', 'Evaluation is switched off in the settings of this link.']
       : settings?.enabled === false

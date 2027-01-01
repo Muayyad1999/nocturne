@@ -71,6 +71,15 @@ for (const theme of ['dark', 'light'] as const) {
       await shoot(page, theme, 'no-type');
       await shoot(page, theme, 'no-type-760', 900, 760);
 
+      const ends = (await rpc<{ id: string }[]>('devices.list', {})).map(({ id }) => ({ device_id: id, interface: 'wlan1' }));
+      const pair = await rpc<{ id: string }>('radio.link.save', { ends });
+      await open();
+      await shoot(page, theme, 'by-hand');
+      await openApp(page, `/monitoring/radio?link=${pair.id}`, { backend, theme });
+      await page.getByText('keeps no record of the hours').waitFor();
+      await shoot(page, theme, 'by-hand-link', 1600);
+      await rpc('radio.link.delete', { id: pair.id });
+
       await radioType(rpc);
       await open();
       await shoot(page, theme, 'no-radio-device');

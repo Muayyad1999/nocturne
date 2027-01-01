@@ -18,6 +18,7 @@ import { TimeAgo } from '@/design/TimeAgo';
 import shared from '../Monitoring.module.css';
 import { useDevices } from '../data';
 import { whyNoneToChoose } from './coverage';
+import { useTypesReadRadios } from './data';
 import {
   endInput,
   endProblem,
@@ -42,6 +43,8 @@ export function PairDrawer({ from = null, onClose }: { from?: PairFrom | null; o
     invalidates: ['radio.'],
     errorToast: false,
   });
+
+  const canCheck = useTypesReadRadios().any !== false;
 
   const heardBy = { master: useRadiosOf(master).data?.rows, slave: useRadiosOf(slave).data?.rows };
   const problems = [endProblem(master), endProblem(slave)] as const;
@@ -68,7 +71,11 @@ export function PairDrawer({ from = null, onClose }: { from?: PairFrom | null; o
       open
       onClose={onClose}
       title="Pair two radios by hand"
-      description="Nocturne checks the pair against what it reads, says when the two disagree, and never rewrites it."
+      description={
+        canCheck
+          ? 'Nocturne checks the pair against what it reads, says when the two disagree, and never rewrites it.'
+          : 'This version of Nocturne cannot read radios yet, so the pair is kept as you enter it and checked against nothing.'
+      }
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>

@@ -18,6 +18,7 @@ import { cx } from '@/lib/cx';
 import shared from '../Monitoring.module.css';
 import type { Asked } from './Asks';
 import { leftovers, listOf, whyNoDrill, whyNoPrepare, whyNoSurvey, type Names, type Side } from './can';
+import { usePlansChanges } from './data';
 import { figuresOf } from './figures';
 import { AskButtons, type AskEntry } from './parts';
 import styles from './Radio.module.css';
@@ -120,7 +121,7 @@ export function EndCard({ detail, side, names, ledger, lab, onAsk }: EndCardProp
                 The device was asked for its radios <TimeAgo at={status.read_at} />, and this one was not among them.
               </>
             ) : (
-              'Nocturne cannot read this radio: the device has no command line, or it is of a type whose radios are not collected.'
+              'Nocturne cannot read this radio: the device has no command line, or is not known to be of a type whose radios are collected.'
             )}
             {figures.some(({ value }) => value !== undefined) &&
               ` What stands here is what ${names[side === 0 ? 1 : 0]} reports of it.`}
@@ -221,9 +222,11 @@ function ReachFacts({ detail, side }: { detail: LinkDetail; side: Side }) {
   const canSurvey = useHasMethod('radio.survey.request') !== false;
   // Where nobody works a way out, nothing the devices said led to it being unknown.
   const told = useHasMethod('changes.reach') !== false;
+  const plans = usePlansChanges();
   if (end.manageable === 'not_in_inventory') return null;
   if (!told) {
-    return end.manageable === 'yes' ? null : (
+    // Nor is it news that one radio cannot be written where none can be.
+    return end.manageable === 'yes' || (end.manageable === 'read_only' && !plans) ? null : (
       <div className={styles.row}>
         <StatusPill tone="warn">{MANAGEABLE[end.manageable]}</StatusPill>
       </div>

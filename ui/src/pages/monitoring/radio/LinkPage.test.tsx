@@ -110,7 +110,7 @@ describe('the two ends', () => {
     // One that is not asked at all: no command line, or a type that reads none.
     Object.assign(slave, { read_at: null, peers_read_at: null });
     await open();
-    expect(said()).toContain('Nocturne cannot read this radio: the device has no command line, or it is of a type whose radios are not collected.');
+    expect(said()).toContain('Nocturne cannot read this radio: the device has no command line, or is not known to be of a type whose radios are collected.');
     expect(said()).not.toContain('not read yet');
   });
 
@@ -742,7 +742,7 @@ describe('a build that plans nothing', () => {
       world.methods.delete(method);
     }
     await open();
-    expect(text()).toContain('It has no way to plan a change of one');
+    expect(text()).toContain('has no way to plan a change of a radio link');
     expect(text()).not.toContain('every change is a plan you approve');
     for (const name of ['Survey this end…', 'Test the revert…', 'Add to the slave’s list…', 'Move to another channel…']) {
       expect(controls(name)).toEqual([]);
@@ -813,6 +813,58 @@ describe('a pair that a person made', () => {
     world.find('rl-tower').detail.link.pairing.confidence = 'manual';
     await open();
     expect(marked()).toBe(false);
+  });
+});
+
+describe('two radios that nothing here can read', () => {
+  const pairedByHand = () => {
+    world.typesRead = false;
+    const { detail } = world.find('rl-tower');
+    detail.link.pairing.confidence = 'manual';
+    detail.link.state = 'observing';
+    for (const end of detail.ends) {
+      Object.assign(end, { radio: null, peer: null, read_at: null, peers_read_at: null, read_error: null });
+      end.end.manageable = 'read_only';
+    }
+    return detail;
+  };
+
+  it('are not said to have been read, by one end or at all, and no reading is offered that would be refused', async () => {
+    pairedByHand();
+    await open();
+    expect(text()).toContain('This version of Nocturne cannot read radios yet, so nothing is known of a link but what was entered by hand.');
+    expect(text()).toContain('neither end read');
+    expect(text()).not.toContain('one end only');
+    expect(text()).not.toContain('Read and recorded');
+    expect(controls('Read again…')).toEqual([]);
+  });
+
+  it('say that neither was read also where one could be, and there it is offered', async () => {
+    pairedByHand();
+    world.typesRead = true;
+    await open();
+    expect(text()).toContain('Nothing has been read from either end');
+    expect(text()).not.toContain('cannot read radios yet');
+    expect(controls('Read again…')).toHaveLength(1);
+  });
+
+  it('are not warned of as not writable where nothing can be written at all', async () => {
+    pairedByHand();
+    await open();
+    expect(text(panel('Slave: TOWER-B'))).toContain('Not writable');
+    unmount();
+    world.methods.delete('changes.reach');
+    for (const method of [...world.methods].filter((it) => /^radio\..*(request|propose)$/.test(it))) world.methods.delete(method);
+    await open();
+    expect(text(panel('Slave: TOWER-B'))).not.toContain('Not writable');
+  });
+
+  it('are shown as they were read before, where the type that read them was taken away', async () => {
+    world.typesRead = false;
+    await open();
+    expect(text()).toContain('No device type here reads radios any more, so nothing is added to what was read.');
+    expect(text()).not.toContain('neither end read');
+    expect(controls('Read again…')).toEqual([]);
   });
 });
 

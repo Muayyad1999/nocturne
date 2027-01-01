@@ -47,7 +47,7 @@ import { cx } from '@/lib/cx';
 import { EMPTY, formatCount, formatPercent, plural } from '@/lib/format';
 import { formatDateTime, formatRelative } from '@/lib/time';
 import shared from '../Monitoring.module.css';
-import { anyToAsk, countStates, coverageSentence, unread, whyNoLinks } from './coverage';
+import { anyToAsk, countStates, coverageSentence, nothingReads, unread, whyNoLinks } from './coverage';
 import {
   MOST_LINKS,
   useDeviceNames,
@@ -78,6 +78,7 @@ import {
   MOVED_SHORT,
   movedFrom,
   movedTo,
+  NEITHER_READ,
   ONE_SIDED,
   qualifiers,
   reachShort,
@@ -119,8 +120,9 @@ export function LinksTab() {
   const types = useTypesReadRadios();
 
   // In the address, so that Back from a link returns to the list it left.
-  const state = oneOf(search.get('state'), STATES);
-  // An address from elsewhere must not hide links by a filter nobody can see here.
+  // One from elsewhere must not hide links by a filter nobody can see here.
+  const states = plans ? STATES : STATES_OF_READING;
+  const state = oneOf(search.get('state'), states);
   const control = plans ? oneOf(search.get('control'), CONTROLS) : undefined;
   const site = search.get('site') || undefined;
   const problems = search.get('problems') === '1';
@@ -206,7 +208,7 @@ export function LinksTab() {
               onChange={(event) => setFilter('state', event.target.value)}
               options={[
                 { value: '', label: 'Any state' },
-                ...(plans ? STATES : STATES_OF_READING).map((value) => ({ value, label: stateLabel(value) })),
+                ...states.map((value) => ({ value, label: stateLabel(value) })),
               ]}
             />
             {plans && (
@@ -259,6 +261,11 @@ export function LinksTab() {
         <p className={styles.quiet} role="status">
           The list could not be read again ({links.error.message}). What is shown is from{' '}
           <TimeAgo at={links.readAt} />.
+        </p>
+      )}
+      {types.any === false && links.rows.length > 0 && (
+        <p className={styles.quiet} role="note">
+          {nothingReads(links.rows.some((row) => !neitherRead(row)))}
         </p>
       )}
       {unverified !== 'none' && <Unverified what={counts?.unverified} some={CONCERNS[unverified]} />}
@@ -507,9 +514,12 @@ function endText(end: EndBrief): string {
  */
 function End({ role, end }: { role: string; end: EndBrief }) {
   const text = [endText(end), end.interface].filter(Boolean).join(' ');
-  // Where nobody works out a way, that it is not known is no news of this end.
-  const told = useHasMethod('changes.reach') !== false || end.manageable !== 'yes';
-  const way = told ? reachShort(end) : null;
+  // Where nobody works out a way, that it is not known is no news of this end,
+  // nor where nothing can be written that this radio cannot be.
+  const reaches = useHasMethod('changes.reach') !== false;
+  const plans = usePlansChanges();
+  const noNews = (end.manageable === 'yes' && !reaches) || (end.manageable === 'read_only' && !plans);
+  const way = noNews ? null : reachShort(end);
   const last = end.manageable !== 'not_in_inventory' && isOld(end.read_at) ? `last read ${formatRelative(end.read_at)}` : null;
   return (
     <span className={styles.radio} title={`${role}: ${[text, way, last].filter(Boolean).join(', ')}`}>
@@ -520,21 +530,29 @@ function End({ role, end }: { role: string; end: EndBrief }) {
   );
 }
 
+/** Of a pair made by hand it can be that no read has seen either end. */
+const neitherRead = (row: LinkSummary) => row.master.read_at == null && row.slave.read_at == null;
+
 /** What Nocturne can do with the link, and what it knows it from. */
 function Standing({ row }: { row: LinkSummary }) {
   const plans = usePlansChanges();
   const { short, detail } = CONTROL[row.control];
+  const [seen, why] = neitherRead(row)
+    ? ['neither end read', NEITHER_READ]
+    : row.one_sided
+      ? ['one end seen', ONE_SIDED]
+      : [null, ''];
   // Nobody controls a link here whose changes cannot be planned.
   if (!plans) {
     return (
-      <span className={styles.cut} title={row.one_sided ? ONE_SIDED : undefined}>
-        {row.one_sided ? 'One end seen' : 'Both ends seen'}
+      <span className={styles.cut} title={why || undefined}>
+        {seen ? seen.charAt(0).toUpperCase() + seen.slice(1) : 'Both ends seen'}
       </span>
     );
   }
   return (
-    <span className={styles.cut} title={row.one_sided ? `${detail} ${ONE_SIDED}` : detail}>
-      {row.one_sided ? `${short} · one end seen` : short}
+    <span className={styles.cut} title={`${detail} ${why}`.trim()}>
+      {seen ? `${short} · ${seen}` : short}
     </span>
   );
 }
@@ -598,7 +616,7 @@ function State({ row }: { row: LinkSummary }) {
   const canEvaluate = useHasMethod('radio.evaluate') !== false;
   const evaluation = row.last_evaluation;
   const pill = (
-    <StatusPill tone={tone} title={stateDetail(row)}>
+    <StatusPill tone={tone} title={stateDetail(row, neitherRead(row))}>
       {label}
     </StatusPill>
   );

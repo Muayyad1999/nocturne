@@ -100,6 +100,35 @@ test('with what comes with Nocturne no radio is read, and the page lays it on th
   expect(errors.messages).toEqual([]);
 });
 
+test('two MikroTik radios paired by hand are kept, and nothing is said to have been read of them', async ({ page }) => {
+  const errors = watchConsole(page);
+  for (const [name, address] of [['ROOF', '192.0.2.7'], ['BARN', '192.0.2.8']]) await rpc('devices.create', { name, address, profile: 'mikrotik_routeros' });
+  await open(page);
+  await page.getByRole('button', { name: 'Pair by hand…' }).click();
+  const form = page.getByRole('dialog', { name: 'Pair two radios by hand' });
+  await expect(form).toContainText('cannot read radios yet, so the pair is kept as you enter it and checked against nothing');
+  for (const [end, name] of [['Master', 'ROOF'], ['Slave', 'BARN']] as const) {
+    const of = form.getByRole('group', { name: end });
+    await of.getByRole('combobox', { name: 'Device' }).fill(name);
+    await page.getByRole('option', { name }).click();
+    await of.getByLabel('Radio interface').fill('wlan1');
+  }
+  await form.getByRole('button', { name: 'Pair them' }).click();
+
+  await expect(main(page).getByRole('heading', { name: 'ROOF – BARN' })).toBeVisible();
+  const cannot = 'This version of Nocturne cannot read radios yet, so nothing is known of a link but what was entered by hand';
+  await expect(main(page)).toContainText(cannot);
+  await expect(main(page)).toContainText('neither end read');
+  await expect(main(page)).not.toContainText('Read and recorded');
+  // It would be refused.
+  await expect(page.getByRole('button', { name: 'Read again…' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(main(page)).toContainText(cannot);
+  await expect(page.getByRole('table')).toContainText('Neither end read');
+  await expect(page.getByRole('table')).not.toContainText('not writable');
+  expect(errors.messages).toEqual([]);
+});
+
 test('a device type of one’s own fills the list: read by hand, paired, and its page opened', async ({ page }) => {
   const errors = watchConsole(page);
   await open(page);
@@ -119,7 +148,7 @@ test('a device type of one’s own fills the list: read by hand, paired, and its
 
   await link.click();
   await expect(main(page).getByRole('heading', { name: 'TOWER-A – HOUSE-7' })).toBeVisible();
-  await expect(main(page)).toContainText('It has no way to plan a change of one');
+  await expect(main(page)).toContainText('has no way to plan a change of a radio link');
   // What nobody does here is not told as if it were merely still to do.
   await expect(main(page)).toContainText('keeps no record of the hours in which a radio was read');
   await expect(main(page)).not.toContainText('What has been shown to work');

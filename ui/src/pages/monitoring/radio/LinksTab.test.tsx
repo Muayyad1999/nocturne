@@ -469,6 +469,27 @@ describe('what can be done from the list', () => {
 });
 
 describe('the tab', () => {
+  it('says of two radios paired by hand, where no type reads any, that this version cannot, and claims to have seen neither', async () => {
+    world.typesRead = false;
+    world.coverage = world.coverage.map((entry) => ({ ...entry, state: 'unsupported' as const, at: null }));
+    world.links = [world.find('rl-tower')];
+    const [{ summary }] = world.links as [(typeof world.links)[number]];
+    Object.assign(summary, { one_sided: true, control: 'none' });
+    for (const end of [summary.master, summary.slave]) Object.assign(end, { read_at: null, manageable: 'read_only' });
+    await open();
+    expect(names()).toHaveLength(1);
+    expect(text()).toContain('This version of Nocturne cannot read radios yet, so nothing is known of a link but what was entered by hand.');
+    expect(text()).toContain('neither end read');
+    expect(text()).not.toContain('one end seen');
+    expect(text()).toContain('not writable');
+    unmount();
+    for (const method of [...world.methods].filter((it) => /^radio\..*(request|propose)$/.test(it))) world.methods.delete(method);
+    await open();
+    expect(text()).toContain('Neither end read');
+    // Where no radio can be written, that these two cannot be is no news.
+    expect(text()).not.toContain('not writable');
+  });
+
   it('does not show a link once more that was deleted while its own page was open', async () => {
     await mount(<Monitoring />);
     expect(names()).toHaveLength(5);
@@ -511,7 +532,7 @@ describe('the tab', () => {
       <Routes>
         <Route path="*" element={<RadioTab />} />
       </Routes>,
-      '/monitoring/radio?control=none',
+      '/monitoring/radio?control=none&state=proposal',
     );
     expect(names()).toHaveLength(5);
     // No state is offered that no link can be in.

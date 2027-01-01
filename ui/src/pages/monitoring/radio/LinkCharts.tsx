@@ -102,7 +102,7 @@ export function LinkCharts({ detail, names, moves }: { detail: LinkDetail; names
           description={
             recording
               ? 'Its figures are recorded each time its radios are read. The charts fill from the first read on.'
-              : 'It shows what the radios said at the latest read, above, and keeps nothing of the reads before it.'
+              : 'Of each radio it keeps the latest read only, which stands above once there is one.'
           }
         />
       ) : (

@@ -42,6 +42,16 @@ describe('a pair made by hand', () => {
     expect(world.asked('radio.link.save')).toEqual([]);
   });
 
+  it('is not said to be checked where nothing reads radios', async () => {
+    await open();
+    expect(text()).toContain('Nocturne checks the pair against what it reads');
+    unmount();
+    world.typesRead = false;
+    await open();
+    expect(text()).toContain('cannot read radios yet, so the pair is kept as you enter it and checked against nothing');
+    expect(text()).not.toContain('Nocturne checks the pair');
+  });
+
   it('is of a radio that was read and one that is known by its address, master first, and opens the link', async () => {
     await open();
     await device(0, 'TOWER-A');

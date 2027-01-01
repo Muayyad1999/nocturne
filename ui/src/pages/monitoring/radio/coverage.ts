@@ -104,6 +104,16 @@ const ONLY_WHEN_ASKED =
 /** Where the type that read them has been taken away since. */
 const NO_MORE = 'No device type here reads radios any more, so nothing is added to what was read.';
 
+/**
+ * Said where there are links, and so no empty list to say it: why nothing is
+ * read of them, and nothing more will be.
+ */
+export function nothingReads(anyRead: boolean): string {
+  return anyRead
+    ? NO_MORE
+    : 'This version of Nocturne cannot read radios yet, so nothing is known of a link but what was entered by hand. Reading MikroTik radios comes with a later version.';
+}
+
 /** Why no link is listed when no filter hides one. */
 export function whyNoLinks(
   devices: readonly RadioDeviceCoverage[],
