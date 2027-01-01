@@ -875,3 +875,49 @@ pub(crate) fn trace_summary(state: &TraceState, nodes: &BTreeMap<NodeId, Node>) 
         ),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A trace whose request met one drop and got an answer, or not.
+    fn ended(why: Why, verdict: Option<&str>) -> String {
+        let halted = Halted {
+            why,
+            pdu: 1,
+            seq: 1,
+            at: 1,
+            text: "held up.".to_string(),
+        };
+        let state = TraceState {
+            origin: 1,
+            request_pdu: 1,
+            started: 0,
+            inflight: 0,
+            ok: false,
+            finished_at: None,
+            done: true,
+            delivered: None,
+            worst: Some(halted),
+            lost_copy: None,
+            arrived: BTreeSet::new(),
+            verdict: verdict.map(str::to_string),
+            what: "Ping".to_string(),
+        };
+        trace_summary(&state, &BTreeMap::new())
+    }
+
+    /// As traces run today a loss and an answer to what was lost do not meet in
+    /// one, so the order between them is pinned here.
+    #[test]
+    fn an_answer_says_more_than_a_loss_and_less_than_a_device_that_refused() {
+        for why in [Why::ArpPending, Why::CopyLost, Why::Lost] {
+            assert_eq!(ended(why, Some("refused.")), "Ping failed: refused.");
+            assert_eq!(ended(why, None), "Ping failed at ?: held up.");
+        }
+        assert_eq!(
+            ended(Why::Fatal, Some("refused.")),
+            "Ping failed at ?: held up."
+        );
+    }
+}
