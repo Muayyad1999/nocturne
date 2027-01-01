@@ -30,9 +30,9 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   It is not an event of the engine, because it is about this window.
   There is no heartbeat here (`docs/dev/spec-server.md`, "The heartbeat"): no
   network lies between the window and the engine, and both end with the same
-  process. What that leaves unseen: if the forwarder's task alone died, the
-  window would go on saying "Engine online" and hear nothing more. Nothing
-  watches for that today.
+  process. What that leaves unseen: if the forwarder alone ended or hung, for
+  another reason than a panic, the window would go on saying "Engine online" and
+  hear nothing more. Nothing watches for that today.
 * `window.__TAURI_INTERNALS__` is how the UI detects the desktop, and the
   only thing injected that the UI relies on. Two plugins the shell uses for
   itself inject scripts of their own: the dialog plugin replaces
