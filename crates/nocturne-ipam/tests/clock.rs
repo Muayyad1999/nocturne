@@ -174,7 +174,7 @@ async fn a_morning_in_the_year_2000_changes_nothing_that_is_on_record() {
     }
     // Since when it is there nobody knows.
     assert_eq!(history(&network, NEW_ONE).await["total"], 0);
-    let asked = json!({"address": ADDRESS, "at": minutes_ago(132)});
+    let asked = json!({"address": ADDRESS, "at": minutes_ago(135)});
     let asked = network.ok("ipam.address.history", asked).await;
     assert_eq!(
         asked["at"]["state"], "held",
@@ -196,6 +196,7 @@ async fn a_morning_in_the_year_2000_changes_nothing_that_is_on_record() {
         (&synced["clock"], &synced["tables_new"]),
         (&Value::Null, &json!(0))
     );
+    assert_eq!(told(), (1, 0));
     assert_eq!(on_record(&network), before);
 
     network
@@ -216,7 +217,6 @@ async fn a_morning_in_the_year_2000_changes_nothing_that_is_on_record() {
     let (kept, now) = (stays(&before), stays(&on_record(&network)));
     assert_eq!(now[..kept.len()], kept[..], "and one more");
     assert_eq!(now.len(), kept.len() + 1);
-    assert_eq!(told(), (1, 0));
     assert_eq!(
         network.ok("ipam.summary", json!({})).await["clock"],
         Value::Null
@@ -406,6 +406,7 @@ async fn what_was_confirmed_by_mistake_is_taken_back_to_the_letter() {
     network.ok("ipam.clock.confirm", json!({})).await;
     assert_ne!(on_record(&network), before);
     // Read on by the clock that is wrong.
+    clock::be_wrong_by(&network.app, 370 * DAY + 120_000);
     network
         .arp("DS1", month + 60_000, &[("10.10.10.91", THIRD, "0")])
         .await;
@@ -439,7 +440,7 @@ async fn what_was_confirmed_by_mistake_is_taken_back_to_the_letter() {
 #[tokio::test]
 async fn it_can_be_taken_back_for_a_week_and_a_lab_that_went_stays_gone() {
     let today = minutes_ago(0) + 400 * DAY;
-    let mut network = Network::with(&["DS1", "DS2"]).await;
+    let mut network = Network::with(&["DS1", "DS2", "DS3"]).await;
     network.add("VDS1", Some("x3yf9q")).await;
     clock::be_wrong_by(&network.app, 400 * DAY);
     a_year_of_it(&network, today).await;
@@ -449,11 +450,22 @@ async fn it_can_be_taken_back_for_a_week_and_a_lab_that_went_stays_gone() {
     clock::be_wrong_by(&network.app, 370 * DAY);
     network.ok("ipam.clock.confirm", json!({})).await;
 
+    // Two routers are read by the clock that is wrong, one for the first time.
+    clock::be_wrong_by(&network.app, 370 * DAY + 120_000);
+    let month = today - 30 * DAY;
+    for (router, address) in [("DS1", NEW_ONE), ("DS3", "10.10.10.90")] {
+        network
+            .arp(router, month + 60_000, &[(address, THIRD, "0")])
+            .await;
+    }
     // The lab is deleted, and DS2 leaves the inventory.
-    nocturne_ipam::labs::forget(&network.app, "x3yf9q").expect("the store");
     network
-        .ok("devices.delete", json!({"id": network.id("DS2")}))
+        .ok(
+            "devices.delete",
+            json!({"ids": [network.id("DS2"), network.id("VDS1")]}),
+        )
         .await;
+    nocturne_ipam::labs::forget(&network.app, "x3yf9q").expect("the store");
     let moved = async || network.ok("ipam.summary", json!({})).await["clock_moved"].clone();
     clock::be_wrong_by(&network.app, 400 * DAY + HOUR);
     network.ok("ipam.sync", json!({})).await;
@@ -469,6 +481,12 @@ async fn it_can_be_taken_back_for_a_week_and_a_lab_that_went_stays_gone() {
     assert_eq!(lab["total"], 0, "{lab:#}");
     let gone = history(&network, "10.10.10.70").await;
     assert_eq!(gone["holders"][0]["current"], false, "{gone:#}");
+    for address in [NEW_ONE, "10.10.10.90"] {
+        assert_eq!(history(&network, address).await["total"], 0, "{address}");
+        let row = network.address(address).await["address"].clone();
+        assert_eq!(row["status"], "active", "{row:#}");
+        assert!(row["last_seen"].as_i64() >= Some(today - DAY), "{row:#}");
+    }
 
     clock::be_wrong_by(&network.app, 370 * DAY);
     network.ok("ipam.clock.confirm", json!({})).await;

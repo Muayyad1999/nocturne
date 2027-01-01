@@ -1481,7 +1481,7 @@ async fn the_address_of_a_cluster_is_in_use_and_no_conflict() {
     network
         .arp(
             "DS2",
-            minutes_ago(4),
+            minutes_ago(2),
             &[("10.10.10.1", "03:bf:0a:0a:0a:01", "0")],
         )
         .await;

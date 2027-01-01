@@ -363,6 +363,17 @@ pub fn undo(app: &App) -> AppResult<MovedRow> {
                 holders::nobody_looks(store, &device_id)?;
             }
         }
+        // A router that was read for the first time in between was not there
+        // at the time that clock gave.
+        if let Some(newest) = holders::newest_reading(store)? {
+            for device in &collected::harvest(app, &[])?.coverage {
+                for (kind, at) in device.tables() {
+                    if let Some(at) = at.filter(|at| (moved.at..newest).contains(at)) {
+                        holders::note_untimed(store, &device.device_id, kind, at, newest)?;
+                    }
+                }
+            }
+        }
         moved.way_back.marks.put_back(app)?;
         conflicts::unsettle_put_aside(store, &moved.way_back.put_aside)?;
         store.kv_set(KEPT, &moved.way_back.clock)?;
