@@ -1,0 +1,1 @@
+{"server": "isp", "commands": ["cargo test -p nocturne-isp --test histories", "NOCTURNE_ISP_HISTORIES=300 cargo test -p nocturne-isp --test histories -- --ignored", "cargo test -p nocturne-isp --test network --test plans", "cargo clippy -p nocturne-isp --all-targets -- -D warnings"], "tests": [], "keep": []}
