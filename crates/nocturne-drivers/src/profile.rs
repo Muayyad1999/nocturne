@@ -167,6 +167,11 @@ pub struct Cli {
     /// Lines the device prints by itself at any moment (log messages on a
     /// console line). When they follow the prompt, the prompt still counts.
     pub unsolicited: Vec<String>,
+    /// The console breaks a line longer than the terminal itself, also inside
+    /// a word. What the collectors read then keeps the blanks at the ends of
+    /// lines: they tell a break between two words from one inside a word.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wraps_lines: bool,
     /// Seconds without output before a command is considered hung.
     pub timeout_s: u64,
 }
@@ -186,6 +191,7 @@ impl Default for Cli {
             errors: Vec::new(),
             answers: Vec::new(),
             unsolicited: Vec::new(),
+            wraps_lines: false,
             timeout_s: 30,
         }
     }
@@ -368,8 +374,24 @@ pub struct CollectStep {
     pub when: Option<String>,
     /// A failing optional step is skipped instead of failing the collection.
     pub optional: bool,
-    /// Merge this step's rows into earlier rows that have the same value in this model field.
+    /// Merge this step's rows into earlier rows that have the same value in
+    /// this model field, or in each of several (`id, parent`).
     pub merge_on: Option<String>,
+    /// With `merge_on`: a row that matches none is added instead of left out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub or_add: bool,
+    /// An expression that gives a list: the row is read once for each item,
+    /// which is `item` in `map` and `when`, and `at` its place from 0. Where
+    /// the list is empty the row is read once, without an `item`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub each: Option<String>,
+    /// Listings to look things up in, by the name `map` and `when` know them by.
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    pub with: IndexMap<String, Lookup>,
+    /// Answers that mean the device has no such list at all, which is neither a
+    /// failure nor an empty one. Radio steps have `absent` for theirs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub none_if: Vec<String>,
     /// The radio stack the step reads, one of `radio.stacks`. Every step of
     /// `radio` and `radio_peers` says it, and no other step has it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -384,6 +406,56 @@ pub struct CollectStep {
     /// Of those, only the ones this expression over the row so far is truthy for.
     #[serde(rename = "for", skip_serializing_if = "Option::is_none")]
     pub only_for: Option<String>,
+}
+
+impl CollectStep {
+    /// The model fields of `merge_on`.
+    pub fn merge_keys(&self) -> Vec<&str> {
+        let keys = self.merge_on.as_deref().unwrap_or_default().split(',');
+        keys.map(str::trim).filter(|key| !key.is_empty()).collect()
+    }
+
+    /// Whether what the device answered says that it has no such list: one
+    /// line, beside log lines echoed into it, and what a pattern of `none_if`
+    /// found in it names a word of the command. A device gives the same answer
+    /// to any wrong word, and a mistyped command must not read as "none".
+    pub(crate) fn says_none(&self, answer: &str) -> bool {
+        let mut lines = answer
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !parse::is_log_echo(line));
+        let (Some(line), None) = (lines.next(), lines.next()) else {
+            return false;
+        };
+        self.none_if
+            .iter()
+            .filter_map(|pattern| Regex::new(pattern).ok())
+            .filter_map(|pattern| pattern.find(line))
+            .any(|found| self.names_its_list(found.as_str()))
+    }
+
+    /// Whether a text has a word of the command in it that says what is listed.
+    fn names_its_list(&self, text: &str) -> bool {
+        let words = |text: &str| -> Vec<String> {
+            text.split(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '-' | '_'))
+                .filter(|word| word.len() > 2 && !matches!(*word, "show" | "print" | "display"))
+                .map(str::to_ascii_lowercase)
+                .collect()
+        };
+        let said = words(text);
+        words(&self.command).iter().any(|word| said.contains(word))
+    }
+}
+
+/// Another listing of the device that a step looks things up in: the interface
+/// a DHCP server is on, for a lease that only names the server.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Lookup {
+    pub command: String,
+    pub parser: Parser,
+    /// The field, as the parser names it, its rows are found by.
+    pub by: String,
 }
 
 /// What a step runs its command once for, when that is not the device.
@@ -1423,20 +1495,17 @@ impl Platform {
     }
 }
 
-/// Everything about one collection step that can be wrong without a device to try it on.
-fn check_step(
+/// What can be wrong with a command of a collector, which stands at `at`.
+/// `judged` is how the policy takes it.
+fn check_command(
     problems: &mut Vec<String>,
     at: &str,
-    kind: Kind,
-    step: &CollectStep,
-    profile: &Profile,
-    policy: Option<&Policy>,
-    expressions: &Expressions,
+    command: &str,
+    judged: Option<crate::policy::Classification>,
 ) {
-    let command = step.command.trim();
-    if command.is_empty() {
-        problems.push(format!("{at}.command: must not be empty"));
-    } else if let Some(verdict) = policy.and_then(|policy| radio::judge(policy, profile, step)) {
+    if command.trim().is_empty() {
+        problems.push(format!("{at}: must not be empty"));
+    } else if let Some(verdict) = judged {
         // The collector refuses anything that is not read-only, so say it now.
         let listed_on = |list: &str| {
             // These lists are tested before `read_only`, so no read-only
@@ -1456,19 +1525,29 @@ fn check_step(
         };
         if let Some(fix) = fix {
             problems.push(format!(
-                "{at}.command: collectors may only run read-only commands, and {}; {fix}",
+                "{at}: collectors may only run read-only commands, and {}; {fix}",
                 verdict.reason
             ));
         }
     }
+}
 
-    match &step.parser {
+/// What can be wrong with the parser of a command's output, which stands at `at`.
+fn check_parser(
+    problems: &mut Vec<String>,
+    at: &str,
+    command: &str,
+    parser: &Parser,
+    profile: &Profile,
+) {
+    let command = command.trim();
+    match parser {
         Parser::Regex(pattern) => {
-            if let Some(regex) = compile_one(problems, &format!("{at}.parser.regex"), pattern)
+            if let Some(regex) = compile_one(problems, &format!("{at}.regex"), pattern)
                 && regex.capture_names().flatten().next().is_none()
             {
                 problems.push(format!(
-                    "{at}.parser.regex: the pattern has no named groups, so its rows would have no fields; name what you capture, e.g. `(?P<name>\\S+)`"
+                    "{at}.regex: the pattern has no named groups, so its rows would have no fields; name what you capture, e.g. `(?P<name>\\S+)`"
                 ));
             }
         }
@@ -1476,15 +1555,83 @@ fn check_step(
             if let Err(reason) =
                 parse::ntc_templates(profile.ntc_platform.as_deref(), command, name)
             {
-                problems.push(format!("{at}.parser.ntc: {reason}"));
+                problems.push(format!("{at}.ntc: {reason}"));
             }
         }
         Parser::Textfsm(source) => {
             if let Err(err) = nocturne_textfsm::Template::parse(source) {
-                problems.push(format!("{at}.parser.textfsm: {err}"));
+                problems.push(format!("{at}.textfsm: {err}"));
             }
         }
         Parser::Ntc(_) | Parser::Kv | Parser::Colon | Parser::Json(_) | Parser::Raw => {}
+    }
+}
+
+/// Everything about one collection step that can be wrong without a device to try it on.
+fn check_step(
+    problems: &mut Vec<String>,
+    at: &str,
+    kind: Kind,
+    step: &CollectStep,
+    profile: &Profile,
+    policy: Option<&Policy>,
+    expressions: &Expressions,
+) {
+    let judged = policy.and_then(|policy| radio::judge(policy, profile, step));
+    check_command(problems, &format!("{at}.command"), &step.command, judged);
+    check_parser(
+        problems,
+        &format!("{at}.parser"),
+        &step.command,
+        &step.parser,
+        profile,
+    );
+    for (name, lookup) in &step.with {
+        let at = format!("{at}.with.{name}");
+        let judged = policy.map(|policy| policy.classify(lookup.command.trim()));
+        check_command(problems, &format!("{at}.command"), &lookup.command, judged);
+        check_parser(
+            problems,
+            &format!("{at}.parser"),
+            &lookup.command,
+            &lookup.parser,
+            profile,
+        );
+        if lookup.by.trim().is_empty() {
+            problems.push(format!(
+                "{at}.by: say which field of the listing its rows are found by"
+            ));
+        }
+        if matches!(name.as_str(), "row" | "facts" | "item" | "at") {
+            problems.push(format!(
+                "{at}: `{name}` is already something else in an expression; call it by another name"
+            ));
+        }
+    }
+    if let Some(list) = &step.each
+        && let Err(err) = expressions.check(list)
+    {
+        problems.push(format!("{at}.each: {err}"));
+    }
+    if !step.none_if.is_empty() && matches!(kind, Kind::Radio | Kind::RadioPeers) {
+        problems.push(format!(
+            "{at}.none_if: a step of {kind} has `absent` for this, which names the stack"
+        ));
+    }
+    for (number, pattern) in step.none_if.iter().enumerate() {
+        let at = format!("{at}.none_if[{number}]");
+        if compile_one(problems, &at, pattern).is_some()
+            && !step.names_its_list(&radio::literal(pattern))
+        {
+            problems.push(format!(
+                "{at}: `{pattern}` names nothing the command lists: write the word in it that the device does not know, or a mistyped command would read as \"none\""
+            ));
+        }
+    }
+    if step.or_add && step.merge_on.is_none() {
+        problems.push(format!(
+            "{at}.or_add: without `merge_on` every row is added anyway"
+        ));
     }
 
     let model = kind.empty_row();
@@ -1502,7 +1649,7 @@ fn check_step(
         problems.push(format!("{at}.when: {err}"));
     }
     // What a `per: row` step reads is matched by the row it was run for.
-    if let Some(key) = step.merge_on.as_ref().filter(|_| step.per.is_none()) {
+    for key in step.merge_keys().into_iter().filter(|_| step.per.is_none()) {
         if !step.map.is_empty() && !step.map.contains_key(key) {
             problems.push(format!(
                 "{at}.merge_on: `{key}` is not one of this step's mapped fields"
