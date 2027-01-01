@@ -26,6 +26,7 @@ import { formatDateTime } from '@/lib/time';
 import { AlertStateCell, useAlertActions } from './Alerts';
 import { MetricChart } from './MetricChart';
 import styles from './Monitoring.module.css';
+import { RefusedKeyNote } from './RefusedKeyNote';
 import { stepFor } from './series';
 import { conditionMetric, conditionText, metricFormat, metricLabel, severityLabel, severityTone } from './vocab';
 
@@ -156,6 +157,7 @@ export function AlertDrawer({ alert, onClose }: AlertDrawerProps) {
     >
       <div className={styles.facts}>
         <p className={styles.hint}>{alert.detail}</p>
+        <RefusedKeyNote deviceId={alert.device_id} />
 
         <KeyValue items={facts} />
 

@@ -289,7 +289,8 @@ Enter changes nothing.
   goes when it opens, whatever opened it.
 * **Settings → Security → Refused host keys** lists what waits, each with [Look at
   it…]. *Test connection* offers [Look at the key…] where the refusal is shown; when
-  that key has been decided about meanwhile, the button says so.
+  that key has been decided about meanwhile, the button says so. An **alert** about a
+  device whose key is refused offers the same, whatever the alert is about.
   That answer stays for as long as the form is open. A device is read again after
   every poll and every test, and the form used to be filled anew each time: what
   somebody had typed was gone, and the button with it.
