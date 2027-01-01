@@ -1,0 +1,10 @@
+Flags: X - disabled, D - dynamic 
+ 0 D bridge=br-campus vlan-ids=1 tagged="" untagged="" current-tagged="" current-untagged=br-campus 
+
+ 1   bridge=br-campus vlan-ids=2001-2003 tagged=v lan=5 x,trunk-b1 untagged="" current-tagged="" current-untagged="" 
+
+ 2   ;;; yvlan-ids=9
+     bridge=br-campus vlan-ids=2006 tagged=trunk-b1 untagged="" current-tagged="" current-untagged="" 
+
+ 3   bridge=br-campus vlan-ids=2005 tagged=*D,trunk-b1 untagged="" current-tagged="" current-untagged="" 
+

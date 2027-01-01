@@ -189,8 +189,8 @@ impl Screen {
     /// From here on, or no longer, what follows `mark` on a line is text that
     /// somebody typed, and moves nothing.
     ///
-    /// RouterOS 6 prints the carriage return of a comment as it is (recorded
-    /// from 6.49.17). On a terminal what follows it is drawn over the beginning
+    /// RouterOS prints the carriage return of a comment as it is (recorded from
+    /// 6.49.17 and 7.16.2). On a terminal what follows it is drawn over the beginning
     /// of the line: over the number and the flags of the item, so that a comment
     /// could be read as another item, or as a property of the one before it. So
     /// it is a blank, unless the line ends there.

@@ -1,0 +1,15 @@
+Flags: D - dynamic; X - disabled, I - inactive, A - active; c - connect, s - static, r - rip, b - bgp, o - ospf, d - dhcp, v - vpn, m - modem, g - slaac, y - bgp-mpls-vpn; H - hw-offloaded; + - ecmp 
+   DAc   dst-address=::1/128 routing-table=main gateway=lo immediate-gw=lo distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%ether1/64 routing-table=main gateway=ether1 immediate-gw=ether1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%br-campus/64 routing-table=main gateway=br-campus immediate-gw=br-campus distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vlan61/64 routing-table=main gateway=vlan61 immediate-gw=vlan61 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%uplink/64 routing-table=main gateway=uplink immediate-gw=uplink distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%odd,up w, commas/64 routing-table=main gateway=odd,up w, commas immediate-gw=odd,up w, commas distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%guest-port/64 routing-table=guests gateway=guest-port@guests immediate-gw=guest-port distance=0 scope=10 target-scope=5 
+

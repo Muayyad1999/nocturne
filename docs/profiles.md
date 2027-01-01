@@ -412,7 +412,7 @@ that names nothing gets the line feed of `generic`.
 | `enable` | `command` and `password_prompt`, where the platform has a privileged mode. |
 | `login` | `username_prompt`, `password_prompt`, `failure`, and `username_suffix` — session options the platform takes behind the user name (RouterOS's `+ct511w4098h`, which turns colour, terminal detection and paging off). See [below](#options-behind-the-user-name). |
 | `init` | Commands sent once after login. |
-| `pager` | `pattern` of the "more" prompt and the `key` that continues (` ` on most, `d` on RouterOS). |
+| `pager` | `pattern` of the "more" prompt and the `key` that continues (` `, the next page, on most). |
 | `newline` | What Enter is. `"\n"` by default, `"\r"` on RouterOS. Over Telnet a `"\n"` goes out as `"\r\n"`, the only line end the standard knows. |
 | `exit` | How to log out politely. |
 | `errors` | Output patterns that mean the command was refused. |

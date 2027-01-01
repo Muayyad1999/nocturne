@@ -1,0 +1,32 @@
+Flags: D - dynamic; X - disabled; I - inactive, R - running; S - slave; P - passthrough 
+ 0   R   name="ether1" default-name="ether1" type="ether" mtu=1500 actual-mtu=1500 mac-address=52:54:00:D5:05:02 last-link-up-time=2027-01-01 11:06:46 link-downs=0 
+
+ 1   R   name="br-campus" type="bridge" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:6D:4A:DD:49:B3 last-link-up-time=2027-01-01 11:07:14 link-downs=0 
+
+ 2   R   name="guest-port" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 vrf=guests mac-address=F6:85:1A:F9:AF:42 last-link-up-time=2027-01-01 11:08:01 link-downs=0 
+
+ 3   R   name="guests" type="vrf" mtu=65536 actual-mtu=65536 mac-address=02:04:E2:26:8F:0E last-link-up-time=2027-01-01 11:08:03 link-downs=0 
+
+ 4    S  name="in-a-list" type="eoip" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:FD:DF:8B:B9:30 link-downs=0 
+
+ 5   R   name="lo" type="loopback" mtu=65536 actual-mtu=65536 mac-address=00:00:00:00:00:00 last-link-up-time=2027-01-01 11:06:46 link-downs=0 
+
+ 6  X S  ;;; switched offname="evil3" disabled=no
+         name="odd,name w, commas" type="eoip" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:8F:2C:ED:66:7A link-downs=0 
+
+ 7   R   name="odd,up w, commas" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=BE:CD:7B:81:8B:29 last-link-up-time=2027-01-01 11:07:53 link-downs=0 
+
+ 8    S  name="trunk-b1" type="eoip" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:6D:4A:DD:49:B3 link-downs=0 
+
+ 9   R   name="uplink" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=E2:A1:EC:C9:CA:62 last-link-up-time=2027-01-01 11:07:52 link-downs=0 
+
+10    S  ;;;  9  R  name="evil2" type="ether"
+         name="v lan=5 x" type="eoip" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:69:28:DD:51:09 link-downs=0 
+
+11    S  ;;; nicedisabled=no name="evil" mac-address=00:00:00:00:00:01
+         name="v,lan=5 x" type="eoip" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:C3:FA:99:D7:AF link-downs=0 
+
+12       name="vlan60" type="vlan" mtu=1500 actual-mtu=1500 l2mtu=65531 mac-address=FE:69:28:DD:51:09 link-downs=0 
+
+13   R   name="vlan61" type="vlan" mtu=1500 actual-mtu=1500 l2mtu=65531 mac-address=FE:6D:4A:DD:49:B3 last-link-up-time=2027-01-01 11:07:48 link-downs=0 
+

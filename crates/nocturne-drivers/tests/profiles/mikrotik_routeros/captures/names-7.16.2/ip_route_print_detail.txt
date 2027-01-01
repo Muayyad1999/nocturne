@@ -1,0 +1,32 @@
+Flags: D - dynamic; X - disabled, I - inactive, A - active; c - connect, s - static, r - rip, b - bgp, o - ospf, i - is-is, d - dhcp, v - vpn, m - modem, y - bgp-mpls-vpn; H - hw-offloaded; + - ecmp 
+ 0  Xs   dst-address=198.18.8.0/24 routing-table=guests gateway=10.77.0.9@main 
+
+   DAc   dst-address=10.40.0.0/24 routing-table=main gateway=uplink immediate-gw=uplink distance=0 scope=10 target-scope=5 local-address=10.40.0.1%uplink 
+
+   DAc   dst-address=10.41.0.0/24 routing-table=main gateway=odd,up w, commas immediate-gw=odd,up w, commas distance=0 scope=10 target-scope=5 local-address=10.41.0.1%odd,up w, commas 
+
+   DAc   dst-address=10.213.5.0/24 routing-table=main gateway=ether1 immediate-gw=ether1 distance=0 scope=10 target-scope=5 local-address=10.213.5.2%ether1 
+
+ 1  As   dst-address=198.18.1.0/24 routing-table=main gateway=odd,up w, commas immediate-gw=odd,up w, commas distance=1 scope=30 target-scope=10 
+
+ 2  As   ;;; by the office 9 A S  dst-address=198.18.9.0/24 gateway=10.40.0.66
+         dst-address=198.18.2.0/24 routing-table=main gateway=10.40.0.99 immediate-gw=10.40.0.99%uplink distance=1 scope=30 target-scope=10 
+
+ 3  IsH  dst-address=198.18.6.0/24 routing-table=main gateway=10.40.0.99@guests immediate-gw="" distance=1 scope=30 target-scope=10 
+
+ 4  As   dst-address=198.18.9.0/24 routing-table=main gateway=guest-port@guests immediate-gw=guest-port distance=1 scope=30 target-scope=10 
+
+ 5  As   dst-address=198.18.10.0/24 routing-table=main gateway=10.42.0.9@guests immediate-gw=10.42.0.9%guest-port distance=1 scope=30 target-scope=10 
+
+ 6  As   dst-address=198.18.11.0/24 routing-table=main gateway=10.42.0.9%guest-port@guests immediate-gw=10.42.0.9%guest-port distance=1 scope=30 target-scope=10 
+
+   DAc   dst-address=10.42.0.0/24 routing-table=guests gateway=guest-port@guests immediate-gw=guest-port distance=0 scope=10 target-scope=5 local-address=10.42.0.1%guest-port@guests 
+
+ 7  As   dst-address=198.18.3.0/24 routing-table=guests gateway=10.40.0.99 immediate-gw=10.40.0.99%uplink distance=1 scope=30 target-scope=10 
+
+ 8  As   dst-address=198.18.4.0/24 routing-table=guests gateway=uplink immediate-gw=uplink distance=1 scope=30 target-scope=10 
+
+ 9  As   dst-address=198.18.5.0/24 routing-table=guests gateway=10.40.0.99%uplink immediate-gw=10.40.0.99%uplink distance=1 scope=30 target-scope=10 
+
+10  As   dst-address=198.18.7.0/24 routing-table=guests blackhole immediate-gw="" distance=1 scope=30 
+

@@ -156,7 +156,7 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   once for a line, for the rows `when` keeps. What is quoted loses its secrets
   before it is cut to 200 characters.
 * *A comment moves nothing.* On a console with `cli.wraps_lines` what stands
-  behind `;;;` is text somebody typed. RouterOS 6 prints a carriage return in it
+  behind `;;;` is text somebody typed. RouterOS prints a carriage return in it
   as it is, which a terminal answers by drawing over the beginning of the line.
   There it is a blank, other control characters are left out, and a comment as
   wide as the console goes on in the next line unless that begins with three

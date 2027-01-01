@@ -33,7 +33,7 @@
 # columns in the middle of a word. So a device nobody has identified yet is
 # only asked what it is in such a session, and then signed in to again with the
 # options (over SSH and Telnet; a serial line keeps the first session). The
-# pager below is the fallback there: `d` dumps the rest in one go.
+# pager below is the fallback there.
 #
 # Listings are read with the `kv` parser rather than ntc-templates: RouterOS
 # `print detail` / `print terse` output is already `key=value`, and the kv
@@ -109,11 +109,14 @@ cli:
   # Nothing to send: there is no RouterOS command that turns paging off for
   # the session. It is a property of the terminal, set at login.
   init: []
-  # The pager of an interactive terminal. `d` (dump) prints the rest at once,
-  # which is what a parser needs; space would only show the next page.
+  # The pager of an interactive terminal, one page at a time. Never `d`: on
+  # 7.16.2 "dump" does not print the rest, it writes what was shown to the
+  # file `console-dump.txt` on the router, and the listing never ends.
+  # A listing wider than the terminal can be moved sideways too, and says so:
+  # `-- [Q quit|D dump|right|down]`.
   pager:
-    pattern: '-- \[Q quit\|D dump\|(?:down|up)\]'
-    key: 'd'
+    pattern: '-- \[Q quit\|D dump\|(?:(?:left|right|up|down)\|?)+\]'
+    key: ' '
   # RouterOS sends a bare carriage return; a line feed leaves the line unsent.
   newline: "\r"
   # A line longer than the terminal goes on in the next one: properties at a
@@ -339,7 +342,7 @@ collect:
       # port of its own beside this one, which the router made (D). `*1A` stands
       # for an interface that is gone.
       must_match: >-
-        'D' not in flags and interface not in lists and not interface is matching('^\*[0-9A-F]+$')
+        interface not in lists and not interface is matching('^\*[0-9A-F]+$')
       optional: true
 
   neighbors:
@@ -367,16 +370,15 @@ collect:
 
   # The names of interfaces are printed without quotes, and one with a blank and
   # `word=` in it is cut there (`v lan=5` to `v`). So a name that no interface
-  # and no list has is not taken for a port: its line is named instead. An entry
-  # the router made itself (D) may be younger than the list of interfaces, and
-  # `*1A` is an interface that is gone.
+  # and no list has is not taken for a port: its line is named instead. `*1A` is
+  # an interface that is gone.
   vlans:
     - command: /interface vlan print detail
       parser: kv
       with:
         known: &known {command: /interface print detail, parser: kv, by: name}
       unread_if: >-
-        'D' not in flags and [interface]
+        [interface]
         | reject('in', known) | reject('matching', '^\*[0-9A-F]+$') | list
       map:
         id: vlan_id
@@ -398,7 +400,7 @@ collect:
         known: *known
         lists: *lists
       unread_if: >-
-        'D' not in flags and (tagged ~ ',' ~ untagged) | parts
+        (tagged ~ ',' ~ untagged ~ ',' ~ current_untagged) | parts
         | reject('in', known) | reject('in', lists) | reject('matching', '^\*[0-9A-F]+$') | list
       when: *port_of_a_filtering_bridge
       each: vlan_ids | numbers
@@ -423,7 +425,7 @@ collect:
         known: *known
         lists: *lists
       unread_if: >-
-        'D' not in flags and [interface]
+        [interface]
         | reject('in', known) | reject('in', lists) | reject('matching', '^\*[0-9A-F]+$') | list
       when: >-
         'X' not in flags and bridges[bridge].vlan_filtering == 'yes'

@@ -1,0 +1,14 @@
+Flags: X - disabled, D - dynamic 
+ 0 D ;;; added by pvid
+     bridge=br-campus vlan-ids=1 tagged="" untagged=br-campus mvrp-forbidden="" current-tagged="" current-untagged=br-campus 
+
+ 1   bridge=br-campus vlan-ids=2001-2003 tagged=v lan=5 x,trunk-b1 untagged="" mvrp-forbidden="" current-tagged="" current-untagged="" 
+
+ 2   ;;; yvlan-ids=9
+     bridge=br-campus vlan-ids=2006 tagged=trunk-b1 untagged="" mvrp-forbidden="" current-tagged="" current-untagged="" 
+
+ 3 D ;;; added by vlan on bridge
+     bridge=br-campus vlan-ids=61 tagged=br-campus untagged="" mvrp-forbidden="" current-tagged=br-campus current-untagged="" 
+
+ 4   bridge=br-campus vlan-ids=2005 tagged=*10,trunk-b1 untagged="" mvrp-forbidden="" current-tagged="" current-untagged="" 
+
