@@ -1,0 +1,1 @@
+[{"name": "the names the engine knows a secret's field by are not asked", "file": "crates/nocturne-automation/src/redact.rs", "old": "            && MAY_NAME_A_SECRET.is_match(column)\n", "new": "            && MAY_NAME_A_SECRET.is_match(\"\")\n", "test": "cargo test -p nocturne-automation --lib redact"}]
