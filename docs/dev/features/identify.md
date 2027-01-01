@@ -71,7 +71,9 @@ The loader tries every example, every counter-example and every whole device,
 and refuses a pack that is wrong in one of them, telling every mistake with its
 line. A person's own pack is laid over the bundled one under the same rules,
 must leave every known device as it was, and has its questions switched off
-until a person looks at them. A rule can be switched off by its name.
+until a person looks at them. A question with a login in it, or with letters
+written so that a person cannot read them, is refused. A rule can be switched
+off by its name.
 
 **Nothing in the packs has been checked against a real camera.** They rest on
 published documents and on answers others recorded; `from` names the source of
@@ -82,7 +84,7 @@ each. `verified` is empty everywhere.
 A device decides what it writes, so everything has an end: 4 KiB of a field,
 64 KiB of a page or a video description, 1,024 entries of a list, 1,024
 observations, 65,507 bytes of an answer, 32 levels of XML, 1,400 bytes of a
-question, 4 MiB for a compiled pattern. Patterns run in time that grows with the
+question, 4 MiB for a compiled pattern and 512 MiB for all of one pack. Patterns run in time that grows with the
 text and not with their shape. What a device wrote stands in quotation marks, on
 one line, cut, without the letters that turn a line round.
 

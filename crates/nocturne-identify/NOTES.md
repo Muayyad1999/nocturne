@@ -37,6 +37,11 @@ crate is laid out, why, and what to do when something in it has to change.
   ones are coarser.
 * **MAC addresses are compared first when sightings are joined**, although they are not the strongest key: only they tell whether a
   serial number, an SSH key or a certificate stands on two boxes and is worth nothing.
+* **The name from the name server is no key.** It belongs to the address, and the next box there inherits it.
+* **Nothing is taken from Recog that it says of a system rather than of a box.** IOS and Junos run on more than routers, and
+  TrueNAS on anything (`kinds` and `PROGRAMS` in the converter); the rules `cisco_switch_image` and `program_in_*` say what can be said.
+* **A pattern is measured when a pack is read** (`Pattern::check`), because the library only tells whether one stays below a limit.
+  Five hundred patterns with `\w{60}` in them, 60 KB of text, took 1.9 GB.
 * **A longer form of a name is one answer with the shorter.** Recorded devices give `IPC-HFW2431S-S-S2` signed in and
   `DH-IPC-HFW2431S-S-S2` to everybody. Found by the tests by chance in `tests/hold.rs`.
 

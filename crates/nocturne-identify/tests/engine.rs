@@ -555,6 +555,50 @@ fn the_last_word_on_where_it_stands_is_the_one_shown() {
     }
 }
 
+/// Silence takes nothing back; "I have none" does.
+#[test]
+fn an_old_answer_stands_until_another_one_comes() {
+    let at = |state: State, ago: i64| Observation {
+        state,
+        value: serde_json::Value::Null,
+        at: NOW - ago,
+        ..seen("maker.model", "")
+    };
+    let old = Observation::value("maker.model", "M1065-LW", NOW - DAY, "192.0.2.31");
+    for (stands, newer) in [
+        (true, at(State::Timeout, 0)),
+        (true, at(State::NeedsLogin, 0)),
+        (false, at(State::Empty, 0)),
+        (false, at(State::NotSupported, 0)),
+        (true, at(State::Empty, 2 * DAY)),
+    ] {
+        for all in [[old.clone(), newer.clone()], [newer.clone(), old.clone()]] {
+            let model = identify(&all).model;
+            assert_eq!(model.value.is_some(), stands, "{newer:?}: {model:?}");
+        }
+    }
+    let other = seen("maker.model", "P3245-V");
+    assert_eq!(identify(&[old, other]).model.values(), ["P3245-V"]);
+}
+
+/// From the works many boxes carry their number as a name.
+#[test]
+fn a_serial_number_is_no_name() {
+    let all = [
+        seen("onvif.serial", "ACCC8E-123456"),
+        seen("snmp.sys_name", "accc8e123456"),
+        seen("dhcp.host_name", "gate-north"),
+    ];
+    assert_eq!(identify(&all).label.as_deref(), Some("gate-north"));
+    assert_eq!(identify(&all[..2]).label, None);
+    let typed = [all[0].clone(), seen("person.name", "ACCC8E-123456")];
+    assert_eq!(
+        identify(&typed).label.as_deref(),
+        Some("ACCC8E-123456"),
+        "a person may name it so"
+    );
+}
+
 #[test]
 fn the_order_of_evidence_changes_nothing() {
     let packs = Packs::built_in();
