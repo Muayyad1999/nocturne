@@ -1,0 +1,114 @@
+[
+ {
+  "name": "a refusal is held against a row read after it",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "later === alerts && alerts.dataUpdatedAt >= read.errorUpdatedAt ? null : read.error",
+  "new": "read.error",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "a failed second read is not said",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "{alert && error && (",
+  "new": "{alert && error && !alert && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "a note typed for one alert goes with another",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "      key={openId}\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "closing an alert takes the rest of the address with it",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "const next = new URLSearchParams(current);\n        if (id === null)",
+  "new": "const next = new URLSearchParams();\n        if (id === null)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "a snoozed alert offers another snooze instead of its end",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "alert.snoozed_until\n                  ? [",
+  "new": "alert.snoozed_until === 1\n                  ? [",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring"
+ },
+ {
+  "name": "two deleted channels are one",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "gone === 1 ? 'a deleted channel'",
+  "new": "gone >= 1 ? 'a deleted channel'",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/AlertDrawer.test.tsx"
+ },
+ {
+  "name": "what the floor keeps away is not said",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "severityRank(severity) > severityRank(floor) ? 'Not sent here'",
+  "new": "severityRank(severity) > 99 ? 'Not sent here'",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "quiet hours ticked again start over",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "change({ quiet_hours: event.target.checked })",
+  "new": "change({ quiet_hours: event.target.checked, quiet: { from: '22:00', to: '07:00', days: [...WEEKDAYS], keep: 'critical' } })",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "repeats ticked again start over",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "change({ repeats: event.target.checked })",
+  "new": "change({ repeats: event.target.checked, repeat_every_s: '60' })",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a sample at volume 0 is said to have been played",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "return volume === 0",
+  "new": "return volume === -1",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a browser that refused the sample is said to have played it",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "setHeard(sampleWords(await playSample(sound), volume, desktop));",
+  "new": "await playSample(sound); setHeard(sampleWords('played', volume, desktop));",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a channel switched off says nothing of what that means",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "{isScreen && !enabled && (",
+  "new": "{isScreen && !enabled && !name && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "the desktop is told it does not listen",
+  "file": "ui/src/pages/monitoring/data.ts",
+  "old": "const here = desktop || listen",
+  "new": "const here = listen",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a mail server that wants a log-in and has no password is called fine",
+  "file": "ui/src/pages/monitoring/vocab.ts",
+  "old": "return channel.kind === 'email' && !channel.email?.username ?",
+  "new": "return channel.kind === 'email' ?",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/vocab.test.ts"
+ },
+ {
+  "name": "rows older than a failure do not say when they are from",
+  "file": "ui/src/pages/monitoring/Rules.tsx",
+  "old": "formatTime(query.dataUpdatedAt)",
+  "new": "formatTime(Date.now())",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Rules.test.tsx"
+ },
+ {
+  "name": "a runtime that ends takes the next one's place away",
+  "file": "ui/src/app/LocalAlerts/reach.ts",
+  "old": "if (running === runtime) running = null;",
+  "new": "running = null;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts"
+ }
+]
