@@ -262,8 +262,8 @@ function Cable({ link, running, a, b, aAt, bAt, selected, onSelect }: CableProps
   const traffic = link.bps_ab + link.bps_ba;
   const aName = portLabel(a, link.a_if);
   const bName = portLabel(b, link.b_if);
-  const title = `${a?.name ?? link.a} ${aName} to ${b?.name ?? link.b} ${bName}: ${
-    running ? (link.up ? 'up' : 'down') : 'the lab is stopped'
+  const title = `${a?.name ?? link.a} ${aName} to ${b?.name ?? link.b} ${bName}${
+    running ? (link.up ? ': up' : ': down') : ''
   }${traffic > 0 ? `, ${formatRate(traffic)}` : ''}`;
 
   return (

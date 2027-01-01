@@ -49,7 +49,7 @@ const node = (page: Page, name: string) =>
 /** The colour of every link light on the canvas, each once. */
 const lights = (page: Page) =>
   page
-    .locator('svg circle')
+    .locator('svg circle[style*="fill"]')
     .evaluateAll((all) => [...new Set(all.map((one) => (one as SVGElement).style.fill))].sort());
 
 const clock = (page: Page) => page.getByTitle('Simulated time since this lab was started');
@@ -186,7 +186,6 @@ test.describe('a copy of real switches', () => {
     const vlans = south.getByRole('region', { name: 'show vlan brief' });
     const voice = vlans.getByRole('row', { name: /^50/ });
     await expect(voice.getByRole('cell', { name: 'VOICE' })).toHaveCount(2);
-    await expect(voice).toContainText('Same');
     await expect(south.getByRole('region', { name: 'show ip route' })).toContainText('192.0.2.0/24');
     await expect(south).not.toContainText('Differs');
 

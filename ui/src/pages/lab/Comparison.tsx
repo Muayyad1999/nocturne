@@ -72,9 +72,13 @@ const STATE: Record<CompareState, { tone: Tone; word: string }> = {
   same: { tone: 'ok', word: 'Same' },
 };
 
-function Side({ table, device, copy }: { table: CompareTable; device: string; copy: string }) {
+export function Side({ table, device, copy }: { table: CompareTable; device: string; copy: string }) {
   const [key, ...values] = table.columns;
   const known = table.device_at != null && table.copy_at != null;
+  // Where every row is the same the heading has said so, and a column of it
+  // would push the two sides apart. Where one is not, that stands first: a
+  // narrow window must not hide it behind the scroll bar.
+  const judged = table.rows.some((row) => row.state !== 'same');
 
   return (
     <section className={styles.table} aria-label={table.command}>
@@ -97,14 +101,16 @@ function Side({ table, device, copy }: { table: CompareTable; device: string; co
                 <th rowSpan={2} scope="col" className={styles.key}>
                   {key}
                 </th>
+                {judged && (
+                  <th rowSpan={2} scope="col" className={styles.state}>
+                    Compared
+                  </th>
+                )}
                 <th colSpan={values.length} scope="colgroup" className={styles.side}>
                   {device}
                 </th>
                 <th colSpan={values.length} scope="colgroup" className={styles.side}>
                   {copy}
-                </th>
-                <th rowSpan={2} scope="col" className={styles.state}>
-                  Compared
                 </th>
               </tr>
               <tr>
@@ -125,14 +131,16 @@ function Side({ table, device, copy }: { table: CompareTable; device: string; co
                   <th scope="row" className={styles.key}>
                     {row.key}
                   </th>
+                  {judged && (
+                    <td className={styles.state}>
+                      <Badge tone={STATE[row.state].tone} variant="outline">
+                        {STATE[row.state].word}
+                      </Badge>
+                      {row.why && <span className={styles.why}>{row.why}</span>}
+                    </td>
+                  )}
                   <Cells of={row} side="device" width={values.length} />
                   <Cells of={row} side="copy" width={values.length} />
-                  <td className={styles.state}>
-                    <Badge tone={STATE[row.state].tone} variant="outline">
-                      {STATE[row.state].word}
-                    </Badge>
-                    {row.why && <span className={styles.why}>{row.why}</span>}
-                  </td>
                 </tr>
               ))}
             </tbody>

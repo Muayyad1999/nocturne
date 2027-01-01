@@ -522,6 +522,8 @@ async fn a_device_that_cannot_be_copied_says_why_in_a_persons_words() {
         "{error}"
     );
     assert!(!error.contains("collect.run"), "{error}");
+    // It ended at the step that found out, and the steps after it never began.
+    assert_eq!((job.done, job.total), (0, 7));
     assert_eq!(app.rpc("labs.list", Value::Null).await.unwrap(), json!([]));
 }
 

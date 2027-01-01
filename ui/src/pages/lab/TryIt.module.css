@@ -19,7 +19,7 @@
 
 .lines {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: var(--sp-12) var(--sp-20);
   margin: 0;
   padding: 0;

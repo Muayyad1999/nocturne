@@ -39,11 +39,18 @@ test.beforeAll(async () => {
     cwd: UI_DIR,
     timeout: 300_000,
   });
+});
+
+// Each theme tells the whole story from an empty application.
+test.beforeEach(async () => {
   backend = await startBackend({ uiDir });
 });
 
-test.afterAll(async () => {
+test.afterEach(async () => {
   await backend?.stop();
+});
+
+test.afterAll(async () => {
   if (uiDir) await rm(uiDir, { recursive: true, force: true });
 });
 
@@ -65,10 +72,6 @@ const node = (page: Page, name: string) =>
 for (const theme of ['dark', 'light'] as const) {
   test(`what the lab says of itself — ${theme}`, async ({ page, request }) => {
     const rpc = rpcFor(request, backend);
-    for (const device of await rpc<{ id: string; lab?: unknown }[]>('devices.list')) {
-      if (!device.lab) await rpc('devices.delete', { id: device.id });
-    }
-    for (const lab of await rpc<{ id: string }[]>('labs.list')) await rpc('labs.delete', { id: lab.id });
 
     await openApp(page, '/', { theme, backend });
     await page.getByRole('button', { name: 'Start the demo network' }).click();
@@ -90,7 +93,7 @@ for (const theme of ['dark', 'light'] as const) {
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Stop' }).click();
     // Nothing was typed into it, so nothing is asked.
-    await expect(page.getByText('Stopped')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('Stopped', { exact: true })).toBeVisible({ timeout: 30_000 });
     await shoot(page, theme, 'stopped');
 
     await realSwitches(rpc);
