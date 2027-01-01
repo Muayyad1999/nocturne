@@ -1,0 +1,44 @@
+[
+ {
+  "name": "two quick presses are two tries",
+  "file": "ui/src/pages/settings/certificates/LoginDrawer.tsx",
+  "old": "    if (!ready || under.current) return;",
+  "new": "    if (!ready) return;",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/certificates src/app/CertificateDialog"
+ },
+ {
+  "name": "HTTP is asked without a word",
+  "file": "ui/src/pages/settings/certificates/LoginDrawer.tsx",
+  "old": "return { ...(http ? { http } : {}), ",
+  "new": "return { http: true, ",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/certificates src/app/CertificateDialog"
+ },
+ {
+  "name": "nothing was sent, it says, when that is not known",
+  "file": "ui/src/pages/settings/certificates/LoginDrawer.tsx",
+  "old": "error.code === 'invalid' || NOT_SENT",
+  "new": "error.code !== 'invalid' || NOT_SENT",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/certificates src/app/CertificateDialog"
+ },
+ {
+  "name": "a certificate is trusted without its name typed",
+  "file": "ui/src/app/CertificateDialog/CertificateDialog.tsx",
+  "old": "disabled={!isTyped(typed, name)}",
+  "new": "disabled={false}",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/certificates src/app/CertificateDialog"
+ },
+ {
+  "name": "Keep refusing does not stand under the finger",
+  "file": "ui/src/app/CertificateDialog/CertificateDialog.tsx",
+  "old": "<Button data-autofocus disabled={trust.isPending} onClick={onKeep}>",
+  "new": "<Button disabled={trust.isPending} onClick={onKeep}>",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/certificates src/app/CertificateDialog"
+ },
+ {
+  "name": "what a device repeats of us is kept",
+  "file": "crates/nocturne-app/src/stream/http.rs",
+  "old": "        if secrets.are_in(&text) {",
+  "new": "        if false && secrets.are_in(&text) {",
+  "test": "cargo test -p nocturne-app --lib -- stream::"
+ }
+]
