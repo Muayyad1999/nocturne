@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EngineClock } from './clock';
 import { HEARD_KEY } from './memory';
 import { DEFAULT_SCREEN, firing, screenChannel, screenHarness, T0 } from './harness.fixture';
-import { AHEAD_MS, dueSlot, FRESH_MS, settleHeard, slotAt, slotCount, slotMoment, slotOutsideSnooze, snoozedAt, soundStopped } from './schedule';
+import { AHEAD_MS, dueSlot, FRESH_MS, heardOf, settleHeard, slotAt, slotCount, slotMoment, slotOutsideSnooze, snoozedAt, soundStopped } from './schedule';
 
 const MINUTE = 60_000;
 const EVERY_MINUTE_THREE_TIMES = [screenChannel('builtin.screens', {}, { repeat_every_s: 60, repeat_max: 3 })];
@@ -35,7 +35,7 @@ describe('the slots of an alert', () => {
       expect(slotCount(alert, settings)).toBe(1);
       // It sounds in the two minutes after its notice, and then no more; its sound did not "stop", it rang.
       expect([0, FRESH_MS - 1, FRESH_MS, 5 * MINUTE].map((ms) => slotAt(alert, settings, T0 + ms))).toEqual([0, 0, null, null]);
-      expect(soundStopped(alert, settings, T0 + 5 * MINUTE, { slot: 0, rang: 1, at: T0 })).toBe(false);
+      expect(soundStopped(alert, settings, T0 + 5 * MINUTE, { of: T0, slot: 0, rang: 1, at: T0 })).toBe(false);
     }
     expect(slotCount(critical, DEFAULT_SCREEN)).toBe(10);
     // Repeats for high and worse are for high too.
@@ -63,9 +63,9 @@ describe('the slots of an alert', () => {
   });
 
   it('are put right when they were counted by a clock minutes ahead, and left alone when it was only a moment', () => {
-    const heard = (slot: number) => ({ slot, rang: 1, at: T0 });
+    const heard = (slot: number) => ({ of: T0, slot, rang: 1, at: T0 });
     const now = T0 + 1.5 * MINUTE;
-    expect(settleHeard(critical, DEFAULT_SCREEN, now, heard(4))).toEqual({ slot: 1, rang: 1, at: T0 });
+    expect(settleHeard(critical, DEFAULT_SCREEN, now, heard(4))).toEqual({ of: T0, slot: 1, rang: 1, at: T0 });
     // Played by another tab whose estimate is a hair ahead of this one's.
     const early = T0 + 2 * MINUTE - AHEAD_MS;
     expect(settleHeard(critical, DEFAULT_SCREEN, early, heard(2))).toEqual(heard(2));
@@ -77,12 +77,19 @@ describe('the slots of an alert', () => {
   });
 
   it('have stopped once the last is over or done with', () => {
-    const last = { slot: 9, rang: 10, at: T0 + 9 * MINUTE };
+    const last = { of: T0, slot: 9, rang: 10, at: T0 + 9 * MINUTE };
     expect(soundStopped(critical, DEFAULT_SCREEN, T0 + 9 * MINUTE + 1, last)).toBe(true);
     expect(soundStopped(critical, DEFAULT_SCREEN, T0 + 9 * MINUTE + 1, { ...last, slot: 8 })).toBe(false);
     expect(soundStopped(critical, DEFAULT_SCREEN, T0 + 10 * MINUTE, { ...last, slot: 3 })).toBe(true);
     expect(soundStopped(critical, DEFAULT_SCREEN, T0 + MINUTE, undefined)).toBe(false);
   });
+});
+
+it('what rang for one notice says nothing about the next of the same alert', () => {
+  const heard = { of: T0, slot: 9, rang: 10, at: T0 + 9 * MINUTE };
+  expect(heardOf({ notified_at: T0 }, heard)).toBe(heard);
+  expect(heardOf({ notified_at: T0 + 60 * MINUTE }, heard)).toBeUndefined();
+  expect(heardOf({ notified_at: T0 }, undefined)).toBeUndefined();
 });
 
 describe('the schedule', () => {
@@ -115,10 +122,10 @@ describe('the schedule', () => {
     const settings = screenChannel('builtin.screens').screen!;
     const alert = firing({ notified_at: T0 - 3.5 * MINUTE });
     // Slot 1 was played; 2 passed while this screen was away; 3 is the one it is in.
-    expect(dueSlot(alert, settings, T0, { slot: 1, rang: 2, at: T0 - 2.5 * MINUTE })).toBe(3);
+    expect(dueSlot(alert, settings, T0, { of: alert.notified_at, slot: 1, rang: 2, at: T0 - 2.5 * MINUTE })).toBe(3);
 
     const screen = screenHarness({ desktop: true, firing: [alert] });
-    screen.storage.setItem(HEARD_KEY, JSON.stringify({ [alert.id]: { slot: 1, rang: 2, at: T0 - 2.5 * MINUTE } }));
+    screen.storage.setItem(HEARD_KEY, JSON.stringify({ [alert.id]: { of: alert.notified_at, slot: 1, rang: 2, at: T0 - 2.5 * MINUTE } }));
     screen.start();
     await vi.advanceTimersByTimeAsync(2_000);
     expect(screen.sirens()).toBe(1);
@@ -137,7 +144,7 @@ describe('the schedule', () => {
     const freshHigh = firing({ severity: 'high', notified_at: T0 - 1 * MINUTE }); // no repeats, 1 min old
     const staleHigh = firing({ severity: 'high', notified_at: T0 - 5 * MINUTE }); // no repeats, 5 min old
     const screen = screenHarness({ desktop: true, firing: [repeatingHeard, repeatingNew, freshHigh, staleHigh] });
-    screen.storage.setItem(HEARD_KEY, JSON.stringify({ [repeatingHeard.id]: { slot: 2, rang: 3, at: T0 - 80_000 } }));
+    screen.storage.setItem(HEARD_KEY, JSON.stringify({ [repeatingHeard.id]: { of: repeatingHeard.notified_at, slot: 2, rang: 3, at: T0 - 80_000 } }));
     screen.start();
     await vi.advanceTimersByTimeAsync(2_000);
 

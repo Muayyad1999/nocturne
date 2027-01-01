@@ -170,6 +170,9 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
         return;
       }
       shown.push(rank);
+      // An alert announced again: one put in the place of another with its
+      // tag is changed without a sound and without coming up.
+      single.get(alert.id)?.close();
       const notification = show(prefs, alert.id, notificationWords(alert, screen), silent, { tag: alert.id, requireInteraction: critical });
       if (!notification) return;
       single.set(alert.id, notification);

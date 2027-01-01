@@ -56,7 +56,7 @@ import {
 import { createPlayer } from './player';
 import { DEFAULT_PREFS, mutedNow } from './prefs';
 import { inQuietHours, quietHoldsBack } from './quiet';
-import { dueSlot, repeats, settleHeard, slotAt, slotCount, snoozedAt, soundStopped, type Heard } from './schedule';
+import { dueSlot, heardOf, repeats, settleHeard, slotAt, slotCount, snoozedAt, soundStopped, type Heard } from './schedule';
 import { severityRank, severityWord } from './severity';
 import { spokenLine, testSpokenLine, type Speaker } from './speech';
 import type { ThisScreenPrefs } from './types';
@@ -170,11 +170,13 @@ export interface Runtime {
   setChannels(rows: readonly ChannelRow[] | undefined): void;
   setPrefs(prefs: ThisScreenPrefs): void;
   /**
-   * Whether monitoring is switched on for the whole installation. Off, the
-   * alerts of its rules are not repeated here: every ring says "it is still
-   * so", and nobody has looked.
+   * Whether monitoring is switched on for the whole installation, and since
+   * when if it was off before. Off, the alerts of its rules are not repeated
+   * here: every ring says "it is still so", and nobody has looked. Nor are
+   * they after the switch, until the engine has found them to hold and
+   * announces them again.
    */
-  setMonitored(on: boolean): void;
+  setMonitored(on: boolean, onAgainAt: number | null): void;
   /** Stops an alert's repeats on this screen only, until it resolves. */
   silence(alertId: string): void;
   /** Takes a silenced alert off this screen's strip, until it resolves. */
@@ -275,14 +277,16 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
    * "firing": without this it would set an answered alert ringing again.
    */
   const answered = new Set<string>();
-  /** Alerts whose firing notice arrived while this page was open. */
-  const arrived = new Set<string>();
-  /** Alerts the bell has a line for. */
-  const inBell = new Set<string>();
+  /** Alerts whose firing notice arrived while this page was open, and which notice (`notified_at`). */
+  const arrived = new Map<string, number | null>();
+  /** Alerts the bell has a line for, and for which notice. */
+  const inBell = new Map<string, number | null>();
 
   let channels = new Map<string, ScreenChannel>();
   let channelsKnown = false;
   let monitored = true;
+  /** When monitoring was last switched on again, in engine time; null if it never was off. */
+  let onAgainAt: number | null = null;
   /** Channel ids that were not in the list, for which it was asked for again: one still not in it then was deleted. */
   const asked = new Set<string>();
   /** Notices and tests about channels this screen has not read yet. Each says whether it could be decided. */
@@ -346,12 +350,20 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     apis.gate.snapshot().state === 'unavailable' ? noSound(apis.desktop) : heldByChoice(severity, channel, sound);
 
   /**
-   * Whether an alert's slot is a repeat nobody can answer for: monitoring is
-   * switched off, so whether its rule still holds is not known. Its notice
-   * was true when it went out and sounds. What another feature or a person
-   * raised does not depend on monitoring and goes on ringing.
+   * Whether nobody has looked since the alert was announced: monitoring is
+   * switched off, or is on again and has not come to it yet, so whether its
+   * rule still holds is not known. What another feature or a person raised
+   * does not depend on monitoring.
    */
-  const unconfirmed = (alert: Alert, slot: number) => !monitored && alert.rule_id !== null && slot > 0;
+  const unlooked = (alert: Alert) =>
+    alert.rule_id !== null && (!monitored || (onAgainAt !== null && alert.notified_at !== null && alert.notified_at < onAgainAt));
+
+  /** Whether an alert's slot is a repeat nobody can answer for. Its notice was true when it went out, and sounds. */
+  const unconfirmed = (alert: Alert, slot: number) => slot > 0 && unlooked(alert);
+
+  /** Whether `alert` has been announced once more since `before`: to this screen it is news again. */
+  const announcedAgain = (before: Alert | undefined, alert: Alert) =>
+    before !== undefined && before.notified_at !== null && before.notified_at !== alert.notified_at;
 
   const speaks = (channel: ScreenChannel) => channel.screen.speak && prefs.speech;
 
@@ -407,8 +419,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   };
 
   const ring = (alert: Alert): void => {
-    if (inBell.has(alert.id)) return;
-    inBell.add(alert.id);
+    if (inBell.get(alert.id) === alert.notified_at) return;
+    inBell.set(alert.id, alert.notified_at);
     apis.bell(alert);
   };
 
@@ -427,13 +439,15 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       const at = alert.notified_at === null ? '' : ` at ${clockTime(clock.toLocal(alert.notified_at), apis.localNow())}`;
       // Said only when it is so: a screen that was muted, or too busy, was
       // open, and whoever reads this wants to know which of the two it was.
-      const open = heard !== undefined || arrived.has(alert.id);
+      const open = heard !== undefined || arrived.get(alert.id) === alert.notified_at;
       return { status: open ? `Announced${at}, made no sound here` : `Announced${at} while this screen was closed`, held: false };
     }
     const total = slotCount(alert, settings);
-    // While monitoring is off the slots pass in silence, and it did not ring that often.
-    if ((monitored || alert.rule_id === null) && soundStopped(alert, settings, now, heard)) {
-      return { status: `Sound stopped after the channel's ${total} rings; still firing, not acknowledged`, held: false };
+    // While nobody looks it is not known to be still firing.
+    if (!unlooked(alert) && soundStopped(alert, settings, now, heard)) {
+      // Slots pass in silence too: a mute, quiet hours, a computer asleep.
+      const rings = heard.rang >= total ? `the channel's ${total} rings` : `${heard.rang} of the channel's ${total} rings here`;
+      return { status: `Sound stopped after ${rings}; still firing, not acknowledged`, held: false };
     }
     const ago = heard.at === null ? '' : ` · ${agoText(now - heard.at)}`;
     const count = repeats(alert, settings) ? ` ${heard.rang} of ${total} times` : '';
@@ -486,11 +500,11 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       if (slot === null || burst.has(slotKey(alert.id, slot))) return;
       if (unconfirmed(alert, slot)) {
         // One whose notice still waits for a click is owed that one sound.
-        if (!heldBack.has(alert.id)) passed.push({ id: alert.id, slot });
+        if (!heldBack.has(alert.id)) passed.push({ id: alert.id, slot, of: alert.notified_at });
         return;
       }
       if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen)) !== null) {
-        passed.push({ id: alert.id, slot });
+        passed.push({ id: alert.id, slot, of: alert.notified_at });
         // Nor is one owed any more that waited for a click before the quiet began.
         heldBack.delete(alert.id);
         return;
@@ -521,7 +535,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
         watch = true;
         const mark = marks[alert.id];
         if (snoozedAt(alert, now) || mark === 'dismissed') continue;
-        const before = heard[alert.id];
+        const before = heardOf(alert, heard[alert.id]);
         // Not before this tab knows engine time: a tab that has just been
         // opened would put right by its own wrong clock what another tab has
         // recorded by the engine's.
@@ -653,7 +667,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     const channel = alert && ringingChannel(alert, context());
     if (!alert || !channel || inDoubt(alert.id) || snoozedAt(alert, now) || marks[alert.id]) return null;
     if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen)) !== null) return null;
-    if (!item.heldBack && dueSlot(alert, channel.screen, now, heard[alert.id]) !== item.slot) return null;
+    if (!item.heldBack && dueSlot(alert, channel.screen, now, heardOf(alert, heard[alert.id])) !== item.slot) return null;
     // A sound held back and played late stands for the slot it is in now,
     // which must not ring again a moment later.
     const slot = item.heldBack ? Math.max(item.slot, slotAt(alert, channel.screen, now) ?? 0) : item.slot;
@@ -672,7 +686,10 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     const composed = composeBurst(wanted);
     const played = composed.sound === null || rate.allow(local, soundRank(composed.sound));
     /** The slots its alerts are done with, whether it was played or dropped. */
-    const done: DoneSlot[] = wanted.flatMap(({ alertId, slot }) => (alertId === null || slot === null ? [] : [{ id: alertId, slot }]));
+    const done: DoneSlot[] = wanted.flatMap(({ alertId, slot }) => {
+      const alert = alertId === null ? undefined : alerts.get(alertId);
+      return !alert || slot === null ? [] : [{ id: alert.id, slot, of: alert.notified_at }];
+    });
     if (played) {
       player.play(composed, prefs);
       for (const { id } of done) {
@@ -702,8 +719,9 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       const alert = alerts.get(id);
       const channel = alert && ringingChannel(alert, context());
       // It does not ring here any more, or another tab of this browser played it meanwhile.
-      if (!alert || !channel || (heard[id]?.slot ?? -1) >= slot) continue;
-      items.push(slotItem(alert, channel, slot, !heard[id]?.rang, true));
+      const known = alert && heardOf(alert, heard[id]);
+      if (!alert || !channel || (known?.slot ?? -1) >= slot) continue;
+      items.push(slotItem(alert, channel, slot, !known?.rang, true));
       atOnce &&= named(id, local);
     }
     heldBack.clear();
@@ -760,7 +778,9 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       ring(alert);
       const silent = heldByChoice(alert.severity, decision.channel, decision.sound) !== null;
       // Somebody can have answered it while this tab found out whether another shows it.
-      fromSpeaker(() => alerts.has(alert.id) && apis.notifier?.firing(alert, decision.channel, prefs, silent));
+      // Nor does one a person silenced or dismissed here call them back when
+      // it is announced again.
+      if (!mark) fromSpeaker(() => alerts.has(alert.id) && apis.notifier?.firing(alert, decision.channel, prefs, silent));
       return true;
     }
     if (mark === 'dismissed') return true;
@@ -788,6 +808,12 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     return true;
   };
 
+  /** An alert was announced once more: its line is named again, and no click is waited for on account of the earlier notice. */
+  const startOver = (alertId: string): void => {
+    shownSince.delete(alertId);
+    heldBack.delete(alertId);
+  };
+
   /** An alert was acknowledged or has resolved: nothing of it rings here any more. */
   const forget = (alertId: string): void => {
     if (alerts.delete(alertId)) firing = null;
@@ -808,8 +834,9 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     const mark = readSilenced(memory)[alert.id];
     if (alert.state === 'firing') {
       if (!alerts.has(alert.id)) firing = null;
+      if (announcedAgain(alerts.get(alert.id), alert)) startOver(alert.id);
       alerts.set(alert.id, alert);
-      if (event.notification === 'firing') arrived.add(alert.id);
+      if (event.notification === 'firing') arrived.set(alert.id, alert.notified_at);
       if (snoozedAt(alert, clock.now())) hush(alert.id);
     } else {
       forget(alert.id);
@@ -867,6 +894,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       hush(id);
       apis.notifier?.over(id);
     }
+    for (const [id, alert] of next) if (announcedAgain(alerts.get(id), alert)) startOver(id);
     alerts = next;
     const ids = new Set(alerts.keys());
     firing = ids;
@@ -965,9 +993,10 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       if (before.own_sound !== next.own_sound) readOwnSound();
       evaluate();
     },
-    setMonitored(on) {
-      if (on === monitored) return;
+    setMonitored(on, again) {
+      if (on === monitored && again === onAgainAt) return;
       monitored = on;
+      onAgainAt = again;
       evaluate();
     },
     silence(alertId) {

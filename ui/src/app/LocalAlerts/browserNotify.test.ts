@@ -140,6 +140,20 @@ describe('browser notifications', () => {
     expect(fake.shown).toMatchObject([{ title: 'High alert', requireInteraction: false }]);
   });
 
+  it('an alert announced once more comes up again, instead of changing silently the one still on the screen', () => {
+    const fake = fakeNotifications();
+    const notifier = createBrowserNotifier(browser(fake));
+    const alert = firing();
+    notifier.firing(alert, channel(), ASKED, false);
+    const closed = vi.spyOn(fake.shown[0]!, 'close');
+    vi.advanceTimersByTime(GAP_MS + 1);
+    notifier.firing({ ...alert, notified_at: Date.now() }, channel(), ASKED, false);
+    expect(closed).toHaveBeenCalledOnce();
+    expect(fake.shown).toHaveLength(1);
+    notifier.over(alert.id);
+    expect(fake.shown).toEqual([]);
+  });
+
   it('a site that loses its uplink is three notifications and a count, not one for each of its four hundred alerts', async () => {
     const fake = fakeNotifications();
     const opened: (string | null)[] = [];

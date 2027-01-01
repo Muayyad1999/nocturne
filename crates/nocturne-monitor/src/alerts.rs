@@ -386,6 +386,12 @@ pub struct Summary {
     /// the rules have open is neither confirmed nor over: every screen that
     /// shows these alerts says so, and stops repeating the rules' sounds.
     pub monitoring_off: Option<MonitoringOff>,
+    /// When monitoring was last switched on again, while it is on; `None`
+    /// where it never was switched off. A rule's alert announced before this
+    /// has not been found to hold since, so no screen repeats it: it rings
+    /// again, from its first slot, at the look that does find it
+    /// ([`ring_again_if_due`]).
+    pub monitoring_on_again_at: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -416,6 +422,7 @@ pub struct OnScreens {
 pub fn summary(app: &App) -> AppResult<Summary> {
     // Before the visit to the store below, which cannot ask it again.
     let monitoring_off = monitoring_off(app)?;
+    let monitoring_on_again_at = on_again(app)?;
     app.store().with(|conn| {
         let mut open = 0;
         let mut by_severity = std::collections::BTreeMap::new();
@@ -462,6 +469,7 @@ pub fn summary(app: &App) -> AppResult<Summary> {
             newest,
             on_screens,
             monitoring_off,
+            monitoring_on_again_at,
         })
     })
 }
@@ -591,10 +599,15 @@ pub(crate) fn monitoring_is(app: &App, on: bool, now: i64) -> AppResult<()> {
 /// and while it is off: `monitor.poll_now` asks a device also then, and that
 /// is an answer for whoever asked.
 fn on_again(app: &App) -> AppResult<Option<i64>> {
-    let switch: Option<Switch> = app.store().get(SWITCH, INSTALLATION)?;
-    Ok(switch
-        .and_then(|switch| switch.on_again_at)
-        .filter(|_| MonitorSettings::load(app).enabled))
+    if !MonitorSettings::load(app).enabled {
+        return Ok(None);
+    }
+    let switch: Switch = app.store().get(SWITCH, INSTALLATION)?.unwrap_or_default();
+    if switch.off {
+        // Pressed a moment ago, and the scheduler has yet to see it.
+        return Ok(Some(app.state::<MonitorState>().now()));
+    }
+    Ok(switch.on_again_at)
 }
 
 /// The screen channels an announcement chooses from: none, said in the log,

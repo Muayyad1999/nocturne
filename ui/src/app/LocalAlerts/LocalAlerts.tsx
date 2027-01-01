@@ -22,7 +22,7 @@ import { useLocalAlertCommands } from './commands';
 import { browserElection } from './election';
 import { pageGate } from './gate';
 import { LiveRegions } from './LiveRegions';
-import { useMonitoringOff } from './monitoringOff';
+import { useMonitoringOff, useMonitoringOnAgainAt } from './monitoringOff';
 import { ownSoundBuffer } from './ownSound';
 import { getThisScreen } from './prefs';
 import { reachable } from './reach';
@@ -103,6 +103,7 @@ function LocalAlertsOn() {
   const navigate = useNavigate();
   const [runtime, setRuntime] = useState<Runtime | null>(null);
   const monitoringOff = useMonitoringOff();
+  const onAgainAt = useMonitoringOnAgainAt();
 
   // Read at the moment of the click on a notification, so the runtime is not
   // made again each time the page moves.
@@ -154,8 +155,8 @@ function LocalAlertsOn() {
 
   const monitored = monitoringOff === null;
   useEffect(() => {
-    runtime?.setMonitored(monitored);
-  }, [runtime, monitored]);
+    runtime?.setMonitored(monitored, onAgainAt);
+  }, [runtime, monitored, onAgainAt]);
 
   useEffect(() => {
     runtime?.setPrefs(prefs);

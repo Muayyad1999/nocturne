@@ -24,12 +24,21 @@ export interface ConfirmOptions {
   tone?: 'default' | 'danger';
   /** Text the user must type before confirming, for actions that cannot be undone. */
   confirmText?: string;
-  /** False for a question that comes by itself, a moment after a press: the second press of a double click must not answer it unread. */
-  closeOnPressOutside?: boolean;
+  /**
+   * A question that comes by itself, a moment after a press that was meant
+   * for something else. The second press of a double click, or of Enter, must
+   * not answer it: nothing does in the first half second, and a press beside
+   * it never does.
+   */
+  unexpected?: boolean;
 }
+
+/** What is pressed so soon after a question appeared was aimed at what stood there before. */
+export const UNREAD_MS = 500;
 
 interface Request extends ConfirmOptions {
   resolve: (confirmed: boolean) => void;
+  askedAt: number;
 }
 
 const useConfirmRequest = create<{ request: Request | null }>(() => ({ request: null }));
@@ -45,7 +54,7 @@ export function confirm(options: ConfirmOptions): Promise<boolean> {
   // A question that is still open is answered "no" by the next one.
   settle(false);
   return new Promise((resolve) => {
-    useConfirmRequest.setState({ request: { ...options, resolve } });
+    useConfirmRequest.setState({ request: { ...options, resolve, askedAt: performance.now() } });
   });
 }
 
@@ -53,6 +62,10 @@ export function confirm(options: ConfirmOptions): Promise<boolean> {
 export function ConfirmHost() {
   const request = useConfirmRequest((state) => state.request);
   if (!request) return null;
+  const answer = (confirmed: boolean) => {
+    if (request.unexpected && performance.now() - request.askedAt < UNREAD_MS) return;
+    settle(confirmed);
+  };
   return (
     <ConfirmDialog
       open
@@ -62,9 +75,9 @@ export function ConfirmHost() {
       cancelLabel={request.cancelLabel}
       tone={request.tone}
       confirmText={request.confirmText}
-      closeOnPressOutside={request.closeOnPressOutside}
-      onClose={() => settle(false)}
-      onConfirm={() => settle(true)}
+      closeOnPressOutside={!request.unexpected}
+      onClose={() => answer(false)}
+      onConfirm={() => answer(true)}
     />
   );
 }

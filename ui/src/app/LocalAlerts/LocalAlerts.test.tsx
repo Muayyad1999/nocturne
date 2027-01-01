@@ -179,7 +179,8 @@ describe('local alerts in the shell', () => {
     engine.answers['app.methods'] = [...METHODS, 'alerts.summary'];
     engine.answers['alerts.summary'] = { monitoring_off: null };
     await openPage('tauri');
-    await announce(firing({ title: 'Core switch is not answering' }));
+    const down = firing({ title: 'Core switch is not answering' });
+    await announce(down);
     await pass(3_000);
     const once = sounds();
     expect(once).toBeGreaterThan(0);
@@ -193,12 +194,16 @@ describe('local alerts in the shell', () => {
     await pass(3 * 60_000);
     expect(sounds()).toBe(once);
 
-    engine.answers['alerts.summary'] = { monitoring_off: null };
+    engine.answers['alerts.summary'] = { monitoring_off: null, monitoring_on_again_at: Date.now() };
     await emit('settings.changed', { section: 'monitoring' });
     await pass(61_000);
     expect(strip()?.textContent).not.toContain(sentence);
     expect(soundItem()?.textContent).toBe('Sound on');
-    expect(sounds()).toBeGreaterThan(once);
+    expect(sounds(), 'whether it still holds is not known yet').toBe(once);
+    await announce({ ...down, notified_at: Date.now() });
+    await pass(3_000);
+    expect(sounds()).toBe(2 * once);
+    expect(strip()?.textContent).toContain('Rang here 1 of 10 times');
   });
 
   it('a click anywhere on the page turns sound on, also on something that keeps clicks to itself', async () => {

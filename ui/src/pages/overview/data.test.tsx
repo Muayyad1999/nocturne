@@ -12,7 +12,7 @@ import { RpcError } from '@/api/errors';
 import { useRpc } from '@/api/hooks';
 import { createQueryClient } from '@/api/queryClient';
 import { reachable } from '@/app/LocalAlerts/reach';
-import { ConfirmHost } from '@/design/Dialog';
+import { ConfirmHost, UNREAD_MS } from '@/design/Dialog';
 import { toast } from '@/design/Toast';
 import { useAcknowledge } from './data';
 
@@ -84,10 +84,18 @@ it('when somebody else was first, what is firing is read again, here and on the 
 it('when a colleague was first it says so, and the press counts only once that has been read', async () => {
   const refusals = [1, 2].map((at) => new RpcError('conflict', 'taken', { by: 'Sara', at, note: 'on my way' }));
   engine.rpc.mockImplementation((method) => (method === 'alerts.ack' ? Promise.reject(refusals.shift()) : Promise.resolve([])));
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
   const answer = async (name: string) => {
     const question = document.querySelector('[role="dialog"]');
     expect(question?.textContent).toMatch(/Sara acknowledged this .*: “on my way”\./);
-    act(() => [...question!.querySelectorAll('button')].find((button) => button.textContent === name)?.click());
+    const click = () => act(() => [...question!.querySelectorAll('button')].find((button) => button.textContent === name)?.click());
+    // The second press of Enter, or of a double click, on what stood there before.
+    now.mockReturnValue(now() + UNREAD_MS - 1);
+    click();
+    await settle();
+    expect(document.querySelector('[role="dialog"]'), 'not answered unread').toBe(question);
+    now.mockReturnValue(now() + 1);
+    click();
     await settle();
   };
   await press();
@@ -103,6 +111,14 @@ it('when a colleague was first it says so, and the press counts only once that h
   expect(screen.acknowledged).not.toHaveBeenCalled();
   expect(screen.readAgain).toHaveBeenCalled();
   expect(listed()).toBe(2);
+  now.mockRestore();
+});
+
+it('a name longer than the engine takes, kept by Operations, does not stand in the way', async () => {
+  localStorage.setItem('nocturne.ops.author', JSON.stringify(` ${'N'.repeat(70)}`));
+  await press();
+  localStorage.clear();
+  expect(engine.rpc).toHaveBeenCalledWith('alerts.ack', { id: 'a1', author: 'N'.repeat(64), seen: null });
 });
 
 it('an acknowledgement that failed is said, and the alert goes on ringing', async () => {

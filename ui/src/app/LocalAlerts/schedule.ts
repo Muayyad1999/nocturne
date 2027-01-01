@@ -28,12 +28,23 @@ export const AHEAD_MS = 5_000;
 
 /** What a screen has done about one alert. Shared by the tabs of one browser. */
 export interface Heard {
+  /**
+   * The notice this is about, by its `notified_at`: the engine announces a
+   * rule's alert once more when monitoring is switched on again and it still
+   * holds, and what rang for the first notice says nothing about the second.
+   */
+  of: number | null;
   /** The last slot this screen is done with: played, or passed in silence. */
   slot: number;
   /** How many times it actually sounded here. */
   rang: number;
   /** When it last sounded here, in engine time; null if it never did. */
   at: number | null;
+}
+
+/** What this screen has done about the alert's present notice; undefined when that is nothing yet. */
+export function heardOf(alert: Pick<Alert, 'notified_at'>, heard: Heard | undefined): Heard | undefined {
+  return heard?.of === alert.notified_at ? heard : undefined;
 }
 
 type Timing = Pick<Alert, 'severity' | 'notified_at'>;

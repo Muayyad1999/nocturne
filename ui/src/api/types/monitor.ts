@@ -184,7 +184,9 @@ export interface Alert {
    * When the firing notification went out; `null` while nobody has been
    * told (a maintenance window, a snooze, a lab device while
    * `notify_for_lab` is off, or `notify: []`). An alert that was never
-   * announced resolves without a notification too.
+   * announced resolves without a notification too. A rule's alert that still
+   * holds when monitoring is switched on again is announced once more to the
+   * screens, and this is then when.
    */
   notified_at: number | null;
   /**
@@ -207,8 +209,8 @@ export interface Alert {
    * The screen channels its firing notice went to: those of its audience
    * that were switched on and whose `min_severity` admitted it when it was
    * announced, the highest `min_severity` first, then by name ignoring case,
-   * then by id. Set once, with `notified_at`, and never changed afterwards
-   * (not by an edit of the rule or a channel, not by a later severity), so
+   * then by id. Set with `notified_at`, and none is taken away afterwards (not
+   * by an edit of the rule or a channel, not by a later severity), so
    * the screens that heard the firing notice are the ones that hear the
    * resolved one. Always present: `[]` while nobody has been told, for an
    * alert raised for nobody, and for every alert announced before screen
@@ -1344,6 +1346,12 @@ export interface AlertSummary {
    * nothing ever was.
    */
   monitoring_off: { last_look_at: number | null } | null;
+  /**
+   * When monitoring was last switched on again, while it is on; `null` where
+   * it never was off. A rule's alert announced before this has not been found
+   * to hold since: it is announced again at the look that does.
+   */
+  monitoring_on_again_at: number | null;
 }
 
 /** Fields left out keep what is stored; `condition` is required for a new rule. */

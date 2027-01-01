@@ -16,6 +16,11 @@ import { onThisClock, readFiringAgain } from './reach';
 export const AUTHOR_MAX = 64;
 export const NOTE_MAX = 2_000;
 
+/** A name as `alerts.ack` takes it. Operations keeps one of any length, and the alert must not wait for a shorter one. */
+export function fittingAuthor(name: string): string {
+  return [...name.trim()].slice(0, AUTHOR_MAX).join('').trim();
+}
+
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
 /** Whose acknowledgement an error says stands, or null for any other error. A refusal that does not say when is none. */
@@ -65,7 +70,7 @@ export async function acknowledgeAsSeen(
   alert: Pick<Alert, 'id' | 'acked_at'>,
   { note, author }: { note?: string; author: string },
 ): Promise<Alert | null> {
-  const who = author.trim();
+  const who = fittingAuthor(author);
   let seen: NonNullable<AlertAckParams['seen']> | null = alert.acked_at === null ? null : { at: alert.acked_at };
   for (;;) {
     try {
@@ -80,8 +85,7 @@ export async function acknowledgeAsSeen(
         description: <Stands first={first} />,
         confirmLabel: 'Put mine on top',
         cancelLabel: 'Close',
-        // The second press of a double click on Acknowledge comes down beside it.
-        closeOnPressOutside: false,
+        unexpected: true,
       });
       if (!onTop) return null;
       seen = { at: first.at };

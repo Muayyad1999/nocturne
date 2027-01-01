@@ -22,7 +22,7 @@ import type { RpcError } from '@/api/client';
 import { invalidateMethods, useRpc, useRpcMutation } from '@/api/hooks';
 import type { Alert, AlertAckParams, AlertAckStands } from '@/api/types/monitor';
 import { Button } from '@/design/Button';
-import { Dialog } from '@/design/Dialog';
+import { Dialog, UNREAD_MS } from '@/design/Dialog';
 import { Field } from '@/design/Field';
 import { Icon } from '@/design/Icon';
 import { Input } from '@/design/Input';
@@ -30,7 +30,7 @@ import { LabPill } from '@/design/StatusPill';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { storedAuthor, useAuthor } from '@/pages/ops/author';
-import { acknowledgementOf, AUTHOR_MAX, NOTE_MAX, Stands, standsFirst } from './answered';
+import { acknowledgementOf, AUTHOR_MAX, fittingAuthor, NOTE_MAX, Stands, standsFirst } from './answered';
 import { useStrip, type Runtime } from './runtime';
 import { SeverityMark } from './SeverityMark';
 import styles from './Strip.module.css';
@@ -42,9 +42,6 @@ export const useAckTarget = create<{ alert: Alert | null }>(() => ({ alert: null
 export function askToAcknowledge(alert: Alert): void {
   useAckTarget.setState({ alert });
 }
-
-/** A press so soon after what happened was said was aimed at what stood there before, and answers nothing. */
-const UNREAD_MS = 500;
 
 /** What became of an alert that no longer waits for an answer, where it is not known whose it has; `now` while the engine has not said. */
 function answeredWords(now: Alert | undefined): string {
@@ -59,7 +56,7 @@ export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' |
   /** As typed here; until then it is what this screen remembers, which another page may have changed since. */
   const [name, setName] = useState<string | null>(null);
   const [remembered, remember] = useAuthor();
-  const author = name ?? (alert ? storedAuthor() || remembered : '');
+  const author = name ?? (alert ? fittingAuthor(storedAuthor() || remembered) : '');
   const ack = useRpcMutation<Alert, AlertAckParams>('alerts.ack', {
     successToast: 'Acknowledged',
     // A refusal is shown in the dialog, beside what it is about.

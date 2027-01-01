@@ -29,6 +29,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   for (const node of [...document.body.childNodes]) node.remove();
 });
 
@@ -51,4 +52,24 @@ it('says above its list since when nobody has looked, for as long as that is so'
   act(() => engine.changed.forEach((changed) => changed()));
   await settled(() => expect(document.body.textContent).not.toContain('Monitoring is switched off'));
   expect(document.body.textContent).toContain('Nothing yet');
+});
+
+it('names the day from midnight on, though nothing the engine answers has changed', async () => {
+  vi.useFakeTimers();
+  const evening = new Date(2026, 11, 5, 23, 50);
+  vi.setSystemTime(evening);
+  engine.summary = { monitoring_off: { last_look_at: evening.getTime() } };
+  act(() =>
+    root.render(
+      <QueryClientProvider client={createQueryClient()}>
+        <Notifications />
+      </QueryClientProvider>,
+    ),
+  );
+  act(() => document.querySelector<HTMLButtonElement>('button[aria-label="Notifications"]')?.click());
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  await pass(1_000);
+  expect(document.body.textContent).toContain('looked at since 23:50.');
+  await pass(11 * 60_000);
+  expect(document.body.textContent).toContain('looked at since 23:50 on 2026-12-05.');
 });

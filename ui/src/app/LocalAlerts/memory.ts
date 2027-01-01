@@ -71,9 +71,10 @@ export function readHeard(memory: Memory): HeardMap {
   const heard: HeardMap = {};
   for (const [id, value] of Object.entries(readJson(memory, HEARD_KEY))) {
     if (!isRecord(value)) continue;
-    const { slot, rang, at } = value;
-    if (typeof slot !== 'number' || typeof rang !== 'number' || !(at === null || typeof at === 'number')) continue;
-    heard[id] = { slot, rang, at };
+    // One without `of` was kept by an earlier version, and is not read.
+    const { of, slot, rang, at } = value;
+    if (!(of === null || typeof of === 'number') || typeof slot !== 'number' || typeof rang !== 'number' || !(at === null || typeof at === 'number')) continue;
+    heard[id] = { of, slot, rang, at };
   }
   return heard;
 }
@@ -82,6 +83,8 @@ export function readHeard(memory: Memory): HeardMap {
 export interface DoneSlot {
   id: string;
   slot: number;
+  /** The notice it belongs to (`Heard.of`). */
+  of: number | null;
 }
 
 /** Whether an alert is over, so that nothing about it need be remembered. */
@@ -95,15 +98,17 @@ export type Forget = (alertId: string) => boolean;
  * alerts at once, and every write wakes every other tab of the browser. Read
  * and written in one go, so what another tab recorded in the meantime is
  * kept; only what `forget` names is dropped, so that a wall screen left open
- * for a year does not carry every alert of the year with it.
+ * for a year does not carry every alert of the year with it. What is known of
+ * an earlier notice of the same alert is replaced: it starts from nothing.
  */
 export function recordHeard(memory: Memory, slots: readonly DoneSlot[], played: boolean, at: number, forget: Forget = () => false): void {
   if (slots.length === 0) return;
   const heard = readHeard(memory);
   for (const id of Object.keys(heard)) if (forget(id)) delete heard[id];
-  for (const { id, slot } of slots) {
-    const before = heard[id];
+  for (const { id, slot, of } of slots) {
+    const before = heard[id]?.of === of ? heard[id] : undefined;
     heard[id] = {
+      of,
       slot: Math.max(before?.slot ?? -1, slot),
       rang: (before?.rang ?? 0) + (played ? 1 : 0),
       at: played ? at : (before?.at ?? null),
