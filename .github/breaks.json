@@ -1,0 +1,142 @@
+[
+ {
+  "name": "a question in the echo is answered",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "if !line.is_empty() && !self.is_echo(&line, lines.is_empty()) {",
+  "new": "if !line.is_empty() && (interactive || !self.is_echo(&line, lines.is_empty())) {",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "the prompt drawn before the echo hides it",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": ".strip_prefix(self.prompt_line.trim())",
+  "new": ".strip_prefix(\"\\u{0}\")",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "the echo of the keys is not known",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "            && drawings(&self.last_sent, &self.last_keys)",
+  "new": "            && drawings(&self.last_sent, &self.last_sent)",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "the blank stays a key on Junos",
+  "file": "crates/nocturne-drivers/profiles/juniper_junos.yaml",
+  "old": "    - set cli complete-on-space off\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "a stored plan is approved unseen",
+  "file": "crates/nocturne-changes/src/rpc.rs",
+  "old": "            typed::check_stored(&app, &change)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test typed"
+ },
+ {
+  "name": "a stored plan is applied unseen",
+  "file": "crates/nocturne-changes/src/rpc.rs",
+  "old": "    typed::check_stored(app, &change)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test typed"
+ },
+ {
+  "name": "what an undo leaves out does not raise its risk",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "    risk.level = risk.level.max(RiskLevel::Medium);\n    risk.reasons\n        .push(\"it does not put everything back: part of it cannot be typed on this device\".into());",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test typed"
+ },
+ {
+  "name": "a tab stays in a hand-written line",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "                *line = clean(line);",
+  "new": "                let _ = clean(line);",
+  "test": "cargo test -p nocturne-changes --test typed"
+ },
+ {
+  "name": "the refusal in a secret names its letter",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "    let told = told || matches!(problem.reason, Reason::Key | Reason::Tab | Reason::Break);",
+  "new": "    let told = told || problem.letter > 0;",
+  "test": "cargo test -p nocturne-changes --test typed"
+ },
+ {
+  "name": "the way back is not looked at",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "        let (kept, left_out) = typed::way_back(back.commands, &platform, &hide);",
+  "new": "        let (kept, left_out) = (back.commands, Vec::<String>::new());",
+  "test": "cargo test -p nocturne-changes --test typed"
+ },
+ {
+  "name": "a line break in a password is typed",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "        if secret.contains(['\\r', '\\n']) {",
+  "new": "        if secret.is_empty() && secret.contains(['\\r', '\\n']) {",
+  "test": "cargo test -p nocturne-drivers --lib -- session::tests"
+ },
+ {
+  "name": "the lab forgets Ctrl+V",
+  "file": "crates/nocturne-netsim/src/device/cli/mod.rs",
+  "old": "                    self.esc = Esc::Quote;\n                    continue;",
+  "new": "                    continue;",
+  "test": "cargo test -p nocturne-netsim --test tier1_cli"
+ },
+ {
+  "name": "the error loses where it stands",
+  "file": "crates/nocturne-app/src/error.rs",
+  "old": "return AppError::invalid(err.to_string()).with_details(details);",
+  "new": "let _ = details; return AppError::invalid(err.to_string());",
+  "test": "cargo test -p nocturne-app --lib -- error::tests"
+ },
+ {
+  "name": "NX-OS has no separator",
+  "file": "crates/nocturne-drivers/profiles/cisco_nxos.yaml",
+  "old": "    separator: ';'\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "RouterOS evaluates nothing",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "    evaluates: '$'\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "a cut short banner is typed",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "if banners && let Some(word) = CUT_SHORT.captures(text) {",
+  "new": "if banners && text.is_empty() && let Some(word) = CUT_SHORT.captures(text) {",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "an escaped dollar is refused as well",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "if self.evaluates == Some(ch) && quoted && !escaped {",
+  "new": "if self.evaluates == Some(ch) && quoted {",
+  "test": "cargo test -p nocturne-drivers --lib -- typed::tests"
+ },
+ {
+  "name": "the separator holds in the text of a banner",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "self.separator.filter(|_| banners && !banner)",
+  "new": "self.separator.filter(|_| banners)",
+  "test": "cargo test -p nocturne-drivers --lib -- typed::tests"
+ },
+ {
+  "name": "a letter in two pieces is broken",
+  "file": "crates/nocturne-drivers/src/term.rs",
+  "old": "bytes.len() - begun.unwrap_or(0)",
+  "new": "bytes.len() - begun.map_or(0, |_| 0)",
+  "test": "cargo test -p nocturne-drivers --lib -- term::tests"
+ },
+ {
+  "name": "the whole line is offered with a secret in it",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "&& hide.line(line) == line",
+  "new": "&& !hide.line(line).is_empty()",
+  "test": "cargo test -p nocturne-changes --lib -- typed::tests"
+ }
+]
