@@ -12,13 +12,14 @@
 //! The pairs are generated (a fixed seed, no clock) from what makes the order
 //! matter: shares in percent and in kbit/s, of `priority` and of `bandwidth`,
 //! near the most the policy may reserve; a class somebody added by hand;
-//! classes that come, go and change places; a policy inside a class of
-//! another, with and without a shaper around it; a port's `bandwidth` and
-//! `speed`. Nothing here knows the rules: the router (`nocturne-netsim`)
+//! classes, class maps and policies that come and go, and classes that change
+//! places; a policy inside a class of another, with and without a shaper
+//! around it, and which of the two is inside turned over; a port's `bandwidth`
+//! and `speed`. Nothing here knows the rules: the router (`nocturne-netsim`)
 //! refuses what IOS refuses, a pair counts when it takes both ends typed on a
 //! router fresh from its box, and a line fails the test when it is refused.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nocturne_drivers::hier::{self, ConfigTree, Node, Syntax};
 use nocturne_netsim::{Lab, NodeId};
@@ -86,80 +87,24 @@ fn split(rng: &mut Rng, classes: usize) -> Vec<u64> {
         .collect()
 }
 
-/// `policy-map NAME` whose shares are carved from `kbps`.
-fn policy(rng: &mut Rng, name: &str, kbps: u64, kept: Option<&str>) -> String {
-    let mut classes: Vec<&str> = CLASSES
-        .iter()
-        .map(|(class, _)| *class)
-        .filter(|class| (kept.is_some() && *class == "OTHER") || rng.chance(75))
-        .collect();
-    if classes.is_empty() {
-        classes.push("VOICE");
+/// What a class is given of what its policy shares out: a rate it is served
+/// first at, or a bandwidth. `percent` of `kbps`, in the unit asked for.
+fn share(percent: u64, kbps: u64, in_percent: bool) -> String {
+    if in_percent {
+        format!("percent {percent}")
+    } else {
+        (kbps * percent / 100).max(1).to_string()
     }
-    if rng.chance(8) {
-        let at = rng.below(classes.len() as u64) as usize;
-        classes.rotate_left(at);
-    }
-    let in_percent = rng.chance(60);
-    let shares = split(rng, classes.len());
-    let share = |percent: u64, in_percent: bool| {
-        if in_percent {
-            format!("percent {percent}")
-        } else {
-            (kbps * percent / 100).max(1).to_string()
-        }
-    };
-    let mut out = format!("policy-map {name}\n");
-    for (class, percent) in classes.iter().zip(shares) {
-        out.push_str(&format!(" class {class}\n"));
-        if let Some(kept) = kept
-            && *class == "OTHER"
-        {
-            out.push_str(&format!("  {kept}\n"));
-            continue;
-        }
-        match rng.below(100) {
-            // A priority class gives its rate in either unit, whatever the
-            // bandwidth classes beside it give theirs in.
-            0..=29 => {
-                let unit = rng.chance(60);
-                out.push_str(&format!("  priority {}\n", share(percent, unit)));
-            }
-            30..=34 => out.push_str("  priority\n"),
-            35..=84 => out.push_str(&format!("  bandwidth {}\n", share(percent, in_percent))),
-            _ => {}
-        }
-        if rng.chance(15) {
-            out.push_str(&format!(
-                "  set dscp {}\n",
-                rng.pick(&["af31", "cs3", "ef"])
-            ));
-        }
-    }
-    if rng.chance(20) {
-        out.push_str(&format!(
-            " class class-default\n  bandwidth {}\n",
-            share(rng.between(1, 8), in_percent)
-        ));
-    }
-    out
 }
 
-/// A class of the policy `PARENT`, or the one of `TOP`: what it reserves, what
-/// it is shaped to (kbit/s) and the policy applied inside it.
-struct Place {
-    class: &'static str,
-    percent: Option<u64>,
-    shaper: Option<u64>,
-    inside: Option<&'static str>,
-}
-
-/// A port: its `bandwidth` (kbit/s), its `speed` (Mbit/s), what is attached.
+/// A port: its `bandwidth` (kbit/s), its `speed` (Mbit/s), what is attached
+/// for traffic leaving and arriving.
 struct Port {
     name: &'static str,
     bandwidth: Option<u64>,
     speed: Option<u64>,
-    attached: &'static str,
+    output: Option<&'static str>,
+    input: Option<&'static str>,
 }
 
 impl Port {
@@ -170,92 +115,189 @@ impl Port {
     }
 }
 
-/// A router's QoS: class maps, policies `P` and `Q`, a policy `PARENT` that
-/// applies them inside its classes and a policy `TOP` around that, on one
-/// port or two.
+/// How deep policies go inside each other.
+const LEVELS: usize = 3;
+
+/// What there is to know of a policy before its classes are made up.
+#[derive(Default, Clone)]
+struct Applied {
+    /// The smallest rate of the places it is applied in (kbit/s): what its
+    /// shares are carved from.
+    kbps: Option<u64>,
+    /// How many policies it is inside of, at most.
+    below: usize,
+    /// Whether it is applied to traffic that arrives, which waits in no queue.
+    arriving: bool,
+    /// Whether a port or another policy names it.
+    named: bool,
+}
+
+impl Applied {
+    /// It is applied in one more place, where this is what there is.
+    fn carved_from(&mut self, kbps: Option<u64>) {
+        self.kbps = self.kbps.into_iter().chain(kbps).min();
+        self.named = true;
+    }
+}
+
+/// A router's QoS: class maps, and policies on one port or two that hold each
+/// other inside their classes. Mostly `TOP` around `PARENT` around `P` and
+/// `Q`; now and then another way round, so that what one configuration has
+/// inside is around it in the other.
 fn configuration(rng: &mut Rng, kept: Option<&str>) -> String {
+    let mut names = ["TOP", "PARENT", "P", "Q"];
+    if rng.chance(20) {
+        for at in (1..names.len()).rev() {
+            names.swap(at, rng.below(at as u64 + 1) as usize);
+        }
+    }
     let ports: Vec<Port> = ["GigabitEthernet0/1", "GigabitEthernet0/2"]
         .into_iter()
         .filter_map(|name| {
             let first = name.ends_with('1');
-            rng.chance(if first { 92 } else { 20 }).then(|| Port {
+            rng.chance(if first { 92 } else { 25 }).then(|| Port {
                 name,
                 bandwidth: rng.chance(60).then(|| *rng.pick(&RATES)),
                 speed: rng.chance(20).then(|| *rng.pick(&[10_u64, 100, 1000])),
-                attached: match rng.below(100) {
-                    0..=44 => "P",
-                    45..=54 => "Q",
-                    55..=89 => "PARENT",
-                    _ => "TOP",
+                output: match rng.below(100) {
+                    0..=9 => Some(names[0]),
+                    10..=44 => Some(names[1]),
+                    45..=89 => Some(names[2]),
+                    90..=95 => Some(names[3]),
+                    _ => None,
                 },
+                input: rng.chance(8).then(|| names[3]),
             })
         })
         .collect();
-    let mut place = |class, chances: (u64, u64, u64)| Place {
-        class,
-        percent: rng.chance(chances.0).then(|| rng.between(10, 45)),
-        shaper: rng.chance(chances.1).then(|| *rng.pick(&RATES)),
-        inside: rng
-            .chance(chances.2)
-            .then(|| if rng.chance(75) { "P" } else { "Q" }),
-    };
-    let mut parent = vec![place("CRITICAL", (50, 60, 45))];
-    parent.push(place("class-default", (0, 70, 85)));
-    if rng.chance(40) {
-        parent.remove(0);
+    let mut applied: BTreeMap<&str, Applied> = names
+        .iter()
+        .map(|name| (*name, Applied::default()))
+        .collect();
+    for port in &ports {
+        if let Some(policy) = port.output.and_then(|policy| applied.get_mut(policy)) {
+            policy.carved_from(Some(port.rate()));
+        }
+        if let Some(policy) = port.input.and_then(|policy| applied.get_mut(policy)) {
+            policy.named = true;
+            policy.arriving = true;
+        }
     }
-    let around = rng.chance(60).then(|| *rng.pick(&RATES));
 
-    // What the shares of a policy are carved from: the smallest rate of the
-    // places it is applied in.
-    let attached = |policy: &str| -> Option<u64> {
-        ports
+    // Each policy holds only ones that come after it.
+    let mut policies: Vec<(&str, String)> = Vec::new();
+    let mut classes_named: BTreeSet<&str> = BTreeSet::new();
+    for (at, name) in names.iter().enumerate() {
+        let here = applied[name].clone();
+        // One that nothing applies is there more often than not.
+        if !here.named && rng.chance(40) {
+            continue;
+        }
+        let inner = &names[at + 1..];
+        let kbps = here.kbps.unwrap_or(100_000);
+        // `TOP` is a shaper around another policy; the more a policy may hold,
+        // the fewer classes of its own it has.
+        let chance = [0, 45, 75, 75][at];
+        let mut classes: Vec<&str> = CLASSES
             .iter()
-            .filter(|port| port.attached == policy)
-            .map(Port::rate)
-            .min()
-    };
-    let least = |rates: [Option<u64>; 2]| rates.into_iter().flatten().min();
-    let of_the_parent = least([
-        attached("PARENT"),
-        attached("TOP").map(|rate| around.unwrap_or(rate)),
-    ]);
-    let of = |policy: &str| -> u64 {
-        let within = parent
-            .iter()
-            .filter(|place| place.inside == Some(policy))
-            .filter_map(|place| place.shaper.or(of_the_parent))
-            .min();
-        least([attached(policy), within]).unwrap_or(100_000)
-    };
-    let (of_p, of_q) = (of("P"), of("Q"));
+            .map(|(class, _)| *class)
+            .filter(|class| {
+                (kept.is_some() && *name == "P" && *class == "OTHER") || rng.chance(chance)
+            })
+            .collect();
+        if classes.len() > 1 && rng.chance(8) {
+            let at = rng.below(classes.len() as u64) as usize;
+            classes.rotate_left(at);
+        }
+        let of_the_rest = classes.is_empty() || rng.chance([100, 85, 20, 20][at]);
+        let in_percent = rng.chance(60);
+        let shares = split(rng, classes.len());
+        let mut out = format!("policy-map {name}\n");
+        let mut hold = |rng: &mut Rng, out: &mut String, shaper: Option<u64>, chance: u64| {
+            if inner.is_empty() || here.below + 1 >= LEVELS || !rng.chance(chance) {
+                return;
+            }
+            let held = *rng.pick(&inner[..inner.len().min(2)]);
+            out.push_str(&format!("  service-policy {held}\n"));
+            let inside = applied.get_mut(held).expect("one of the four");
+            inside.carved_from(shaper.or(here.kbps));
+            inside.below = inside.below.max(here.below + 1);
+            inside.arriving |= here.arriving;
+        };
+        for (class, percent) in classes.iter().zip(shares) {
+            classes_named.insert(*class);
+            out.push_str(&format!(" class {class}\n"));
+            if let Some(kept) = kept
+                && *name == "P"
+                && *class == "OTHER"
+                && !here.arriving
+            {
+                out.push_str(&format!("  {kept}\n"));
+                continue;
+            }
+            let mut shaper = None;
+            if !here.arriving {
+                match rng.below(100) {
+                    // A priority class gives its rate in either unit, whatever
+                    // the bandwidth classes beside it give theirs in.
+                    0..=29 => {
+                        let unit = rng.chance(60);
+                        out.push_str(&format!("  priority {}\n", share(percent, kbps, unit)));
+                    }
+                    30..=34 => out.push_str("  priority\n"),
+                    shaped => {
+                        if shaped < 85 {
+                            let share = share(percent, kbps, in_percent);
+                            out.push_str(&format!("  bandwidth {share}\n"));
+                        }
+                        if !inner.is_empty() && rng.chance(50) {
+                            let kbps = *rng.pick(&RATES);
+                            out.push_str(&format!("  shape average {}\n", kbps * 1000));
+                            shaper = Some(kbps);
+                        }
+                    }
+                }
+            }
+            if rng.chance(15) {
+                out.push_str(&format!(
+                    "  set dscp {}\n",
+                    rng.pick(&["af31", "cs3", "ef"])
+                ));
+            }
+            hold(rng, &mut out, shaper, 45);
+        }
+        if of_the_rest {
+            out.push_str(" class class-default\n");
+            let mut shaper = None;
+            if inner.is_empty() || at == 2 {
+                if !here.arriving {
+                    out.push_str(&format!(
+                        "  bandwidth {}\n",
+                        share(rng.between(1, 8), kbps, in_percent)
+                    ));
+                }
+            } else if !here.arriving && rng.chance(65) {
+                let kbps = *rng.pick(&RATES);
+                out.push_str(&format!("  shape average {}\n", kbps * 1000));
+                shaper = Some(kbps);
+            }
+            hold(rng, &mut out, shaper, if at == 0 { 100 } else { 85 });
+        }
+        policies.push((name, out));
+    }
 
     let mut out = String::new();
     for (class, marking) in CLASSES {
-        out.push_str(&format!(
-            "class-map match-any {class}\n match dscp {marking}\n"
-        ));
-    }
-    out.push_str(&policy(rng, "P", of_p, kept));
-    out.push_str(&policy(rng, "Q", of_q, None));
-    out.push_str("policy-map PARENT\n");
-    for place in &parent {
-        out.push_str(&format!(" class {}\n", place.class));
-        if let Some(percent) = place.percent {
-            out.push_str(&format!("  bandwidth percent {percent}\n"));
-        }
-        if let Some(kbps) = place.shaper {
-            out.push_str(&format!("  shape average {}\n", kbps * 1000));
-        }
-        if let Some(policy) = place.inside {
-            out.push_str(&format!("  service-policy {policy}\n"));
+        if classes_named.contains(class) || rng.chance(70) {
+            out.push_str(&format!(
+                "class-map match-any {class}\n match dscp {marking}\n"
+            ));
         }
     }
-    out.push_str("policy-map TOP\n class class-default\n");
-    if let Some(kbps) = around {
-        out.push_str(&format!("  shape average {}\n", kbps * 1000));
+    // A policy is there before the one that names it.
+    for (_, policy) in policies.iter().rev() {
+        out.push_str(policy);
     }
-    out.push_str("  service-policy PARENT\n");
     for port in &ports {
         out.push_str(&format!("interface {}\n", port.name));
         if let Some(kbps) = port.bandwidth {
@@ -264,7 +306,11 @@ fn configuration(rng: &mut Rng, kept: Option<&str>) -> String {
         if let Some(mbps) = port.speed {
             out.push_str(&format!(" speed {mbps}\n"));
         }
-        out.push_str(&format!(" service-policy output {}\n", port.attached));
+        for (direction, policy) in [("input", port.input), ("output", port.output)] {
+            if let Some(policy) = policy {
+                out.push_str(&format!(" service-policy {direction} {policy}\n"));
+            }
+        }
     }
     out
 }
@@ -449,6 +495,13 @@ fn between_policies_that_are_rare_no_line_of_the_way_is_refused_either() {
             "{classes}policy-map P\n class B\n  bandwidth {share}\npolicy-map PARENT\n class class-default\n{within}  service-policy P\npolicy-map TOP\n class class-default\n  shape average {around}\n  service-policy PARENT\ninterface GigabitEthernet0/1\n service-policy output TOP\n"
         )
     };
+    // A class that was served first is shaped instead, to more than its port
+    // has, and the policy inside it shares out more than that.
+    let instead = |class: &str, share: u32| {
+        format!(
+            "{classes}policy-map P\n class B\n  bandwidth {share}\npolicy-map PARENT\n class A\n  {class}\n  service-policy P\ninterface GigabitEthernet0/1\n bandwidth 4000\n service-policy output PARENT\n"
+        )
+    };
     for (what, a, b) in [
         (
             "two priority classes that change units",
@@ -459,6 +512,11 @@ fn between_policies_that_are_rare_no_line_of_the_way_is_refused_either() {
             "a shaper that goes from inside a smaller one",
             nested(4_000_000, "  shape average 10000000\n", 9_000),
             nested(20_000_000, "", 15_000),
+        ),
+        (
+            "a priority that gives way to a shaper",
+            instead("priority 1000", 500),
+            instead("shape average 10000000", 6_000),
         ),
     ] {
         let [a, b] = [a, b].map(|config| {
@@ -523,9 +581,9 @@ fn from_anywhere_between_two_policies_the_router_is_put_back_as_it_was() {
 }
 
 /// Lines somebody types over the configuration `on` without looking at what
-/// is there: new shares for the classes of `P` and `Q`, a class taken out, a
-/// port's or a shaper's rate changed, in any order. `None` when they come to
-/// nothing.
+/// is there: new shares for the classes of `P` and `Q`, a class taken out or
+/// made anew, a port's or a shaper's rate changed, in any order, and not every
+/// class left with an `exit`. `None` when they come to nothing.
 fn typed_over(rng: &mut Rng, on: &str) -> Option<Vec<String>> {
     let tree = ConfigTree::parse(on, Syntax::Ios);
     // Each edit with the section it is typed in.
@@ -561,25 +619,29 @@ fn typed_over(rng: &mut Rng, on: &str) -> Option<Vec<String>> {
         let percents = split(rng, shares.len());
         for ((class, line), percent) in shares.iter().zip(percents) {
             let verb = line.split_whitespace().next().unwrap_or_default();
-            let typed = match rng.below(100) {
-                0..=9 if *class != "class class-default" => {
-                    edits.push((policy.text.clone(), vec![format!("no {class}")]));
-                    continue;
+            let typed = share(percent, kbps, line.contains("percent"));
+            let given = [(*class).to_string(), format!("{verb} {typed}")];
+            let mut lines: Vec<String> = Vec::new();
+            match rng.below(100) {
+                // What is taken out was given another share before now and
+                // then, and now and then it comes back with one.
+                0..=11 if *class != "class class-default" => {
+                    if rng.chance(25) {
+                        lines.extend(given.clone());
+                    }
+                    lines.push(format!("no {class}"));
+                    if rng.chance(25) {
+                        lines.extend(given);
+                    }
                 }
-                10..=29 => continue,
-                _ if line.contains("percent") => format!("percent {percent}"),
-                _ => (kbps * percent / 100).max(1).to_string(),
-            };
-            let mut lines = vec![(*class).to_string()];
-            // `bandwidth` has to stay in the unit of the others: only what is
-            // a priority changes places here.
-            if verb == "priority" && rng.chance(10) {
-                lines.push("no priority".into());
-                lines.push("priority".into());
-            } else {
-                lines.push(format!("{verb} {typed}"));
+                0..=31 => continue,
+                // `bandwidth` has to stay in the unit of the others: only what
+                // is a priority changes places here.
+                32..=38 if verb == "priority" => {
+                    lines.extend([class, "no priority", "priority"].map(str::to_string));
+                }
+                _ => lines.extend(given),
             }
-            lines.push("exit".into());
             edits.push((policy.text.clone(), lines));
         }
     }
@@ -608,7 +670,6 @@ fn typed_over(rng: &mut Rng, on: &str) -> Option<Vec<String>> {
                     vec![
                         class.text.clone(),
                         format!("shape average {}", rng.pick(&RATES) * 1000),
-                        "exit".into(),
                     ],
                 ));
             }
@@ -624,15 +685,29 @@ fn typed_over(rng: &mut Rng, on: &str) -> Option<Vec<String>> {
     let mut open: Option<String> = None;
     for (section, lines) in edits {
         if open.as_ref() != Some(&section) {
-            if open.is_some() {
-                typed.push("exit".into());
-            }
             typed.push(section.clone());
             open = Some(section);
         }
+        let in_a_class = lines.len() > 1 && !lines[lines.len() - 1].starts_with("no class ");
         typed.extend(lines);
+        if in_a_class && rng.chance(60) {
+            typed.push("exit".into());
+        }
     }
     Some(typed)
+}
+
+/// The lines that set something, in alphabetical order: all but those that
+/// lead into a section or out of one.
+fn settings(lines: &[String]) -> Vec<&str> {
+    let leads = ["policy-map ", "class ", "interface ", "exit"];
+    let mut settings: Vec<&str> = lines
+        .iter()
+        .map(String::as_str)
+        .filter(|line| !leads.iter().any(|lead| line.starts_with(lead)))
+        .collect();
+    settings.sort_unstable();
+    settings
 }
 
 /// Lines typed over `on`, as the change pipeline plans them. Gives back
@@ -642,7 +717,18 @@ fn typed_goes(on: &str, typed: &[String]) -> Result<bool, String> {
     end.apply(typed, Syntax::Ios);
     let order = hier::qos_room_first(on, typed);
     let changed = order.is_some();
-    let planned = order.map_or_else(|| typed.to_vec(), |order| order.commands);
+    let (planned, left_out) = order.map_or_else(
+        || (typed.to_vec(), Vec::new()),
+        |order| (order.commands, order.left_out),
+    );
+    // Each line once, and what is not sent is named.
+    let left_out = left_out.iter().filter_map(|line| line.split(" / ").last());
+    let mut accounted: Vec<&str> = settings(&planned).into_iter().chain(left_out).collect();
+    accounted.sort_unstable();
+    let given = settings(typed);
+    if accounted != given {
+        return Err(format!("planned {accounted:#?} for {given:#?}"));
+    }
     if let Some(refusal) = hier::qos_refusal(on, &planned) {
         return Err(format!(
             "refused at planning, although it fits: {}\n{}",
@@ -697,7 +783,7 @@ fn lines_typed_in_any_order_are_planned_in_one_the_router_takes_when_their_end_f
     // The pairs hold what the property is about: orders that would not do.
     assert!(
         changed >= 20,
-        "only {changed} of 150 had to be put in order"
+        "only {changed} of 400 had to be put in order"
     );
 }
 

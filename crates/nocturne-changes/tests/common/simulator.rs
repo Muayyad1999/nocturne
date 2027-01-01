@@ -87,21 +87,34 @@ pub struct Devices {
 /// Simulated devices, each a name and a model of the catalogue, with nothing
 /// ever saved on them.
 pub async fn out_of_the_box(nodes: &[(&str, &str)]) -> Devices {
-    let mut builder = testing::builder();
-    nocturne_changes::init(&mut builder);
-    let lab = testing::lab(builder, &[]).await;
     let mut sim = SimLab::new("changes");
     for (name, model) in nodes {
         sim.add_node(model, Some(name), 0.0, 0.0)
             .unwrap_or_else(|err| panic!("a {model}: {err}"));
     }
+    let names: Vec<&str> = nodes.iter().map(|(name, _)| *name).collect();
+    served(sim, &names).await
+}
+
+/// The campus of the lab's catalogue, saved as it is, with `names` of its
+/// devices in the inventory.
+pub async fn campus(names: &[&str]) -> Devices {
+    let mut sim = SimLab::from_spec(&nocturne_netsim::demo_campus()).expect("the campus lab");
+    sim.settle(180_000_000);
+    served(sim, names).await
+}
+
+async fn served(mut sim: SimLab, names: &[&str]) -> Devices {
+    let mut builder = testing::builder();
+    nocturne_changes::init(&mut builder);
+    let lab = testing::lab(builder, &[]).await;
     sim.settle(30_000_000);
     let sim = Arc::new(Mutex::new(sim));
     lab.app
         .state::<ConnectState>()
         .set_sim_connector(Arc::new(Simulator { lab: sim.clone() }));
     let mut ids = Vec::new();
-    for (name, _) in nodes {
+    for name in names {
         let device = lab
             .app
             .rpc(

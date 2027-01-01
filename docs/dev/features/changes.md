@@ -718,8 +718,8 @@ so hand-typed lines that differ only in spelling verify:
   is new, and enters the existing one as it is; typed with the other type, it
   changes the type and keeps its statements;
 * `class OTHER` typed inside a class moves to that class (no `exit` needed
-  between classes), a new class goes in before `class-default`, which stays
-  last;
+  between classes), `no class OTHER` typed there takes it out of the policy,
+  and a new class goes in before `class-default`, which stays last;
 * a class holds one `priority` (with or without a rate), `bandwidth`,
   `police`, `shape`, `set dscp` and child `service-policy` each: typing
   another replaces it;
@@ -777,12 +777,14 @@ the shares of a policy class by class, or runs a template again, does not know
 what the device has; a share that goes up then comes before the one that makes
 room for it. The lines that make room are sent first — a share that comes down
 or is taken off, a class that goes, a port's or a shaper's rate that has to be
-the larger one — and the others follow as they were given: the same lines, none
-more and none less, leading to the same configuration
-(`hier::qos_room_first`). A warning says that the order is not the one given,
-what that one would have come to, and which lines went first. When no such
-order is found (a class is set twice, up and then down), the refusal says to
-run the change as two, and which lines to run first.
+the larger one — and the others follow as they were given: the same lines,
+leading to the same configuration (`hier::qos_room_first`). None is added, and
+none is missing but what was typed in a class that a later line takes out: it
+comes to nothing, and sent after the class is gone it would make it again. A
+warning says that the order is not the one given, what that one would have come
+to, which lines went first and which are left out. When no such order is found
+(a class is set twice, up and then down), the refusal says to run the change as
+two, and which lines to run first.
 
 *Shares in kbit/s* are put in order the same way, but one that does not fit at
 the end is not refused. What it has to fit in is the rate of the place it
@@ -840,10 +842,11 @@ ends: a way back refused half way is how a rollback failed.
   own is 1544 kbit/s; a class's policy gets the rate above it): it goes first
   when what will be carved from it does not fit in the figure taken away —
   what it leaves is then the larger. One that comes in goes first when what is
-  carved from it now has room in it. Every other change of a rate stays where
-  it falls, after the shares, which is safe whichever is the larger. A port
-  that loses both has its `speed` changed before its `bandwidth` goes, or the
-  old `speed` would show through.
+  carved from it now has room in it; a class that is given a shaper in place of
+  its priority gives that up just before, because it takes no shaper beside it.
+  Every other change of a rate stays where it falls, after the shares, which is
+  safe whichever is the larger. A port that loses both has its `speed` changed
+  before its `bandwidth` goes, or the old `speed` would show through.
 * **The classes of a policy** then: those that go (`no class C`), those whose
   share comes down, those whose share stays, the one that changes unit where
   it is, those whose share goes up, and the new ones last, in their order. In
@@ -1082,8 +1085,10 @@ whose checks fail; a policy whose classes change order is rebuilt (taken out
 of its parent, removed, typed again, put back) and, its checks failing,
 rebuilt as it was, classes in their old order; one marking taken out of a
 statement verifies and is undone; markings typed by number or in another
-order, and classes without `exit` between them, verify; names in lower case,
-in capitals and shaped like keywords plan; the lines of all five built-in QoS
+order, and classes without `exit` between them, verify; a class taken out from
+inside another one goes, there and back, and a plan that puts such lines in
+another order names what it leaves out; names in lower case, in capitals and
+shaped like keywords plan; the lines of all five built-in QoS
 templates plan (the RouterOS ones on a RouterOS-styled fake); lines the
 device would refuse for a QoS reason, and markings that cannot be predicted,
 are refused at planning with the way past; a policy the device reports
@@ -1127,16 +1132,17 @@ left alone when there is nothing wrong with theirs.
 The order as a property (`tests/qos_order.rs`; a fixed seed, no clock): pairs
 of configurations generated near the most a policy may reserve — shares of
 `priority` and `bandwidth` in percent and in kbit/s, a class added by hand,
-classes that come, go and change places, policies inside classes of another,
-swapped and moved, shapers, a port's `bandwidth` and `speed`, two ports, three
-levels — each typed on a lab router fresh from its box, which decides whether
-it fits. Between any two it takes, the router refuses no line of
-`hier::remediate`'s commands, there or back; stopped anywhere on the way, the
-plan's rollback and then the pass worked out from the router put it back, and
-of that pass it refuses no line; and lines typed in any order over what a
-router has are planned, and all of them taken, whenever what they lead to
-fits. Two pairs the generator hardly ever makes, each the reason for a rule,
-are given by hand.
+classes that come, go and change places, policies and class maps that come and
+go, policies inside classes of another (one served first, one shaped), swapped,
+moved and turned over, a port's `bandwidth` and `speed`, two ports, three
+levels, a policy on what arrives — each typed on a lab router fresh from its
+box, which decides whether it fits. Between any two it takes, the router
+refuses no line of `hier::remediate`'s commands, there or back; stopped
+anywhere on the way, the plan's rollback and then the pass worked out from the
+router put it back, and of that pass it refuses no line; and lines typed in any
+order over what a router has are planned, and all of them taken, whenever what
+they lead to fits. Three pairs the generator hardly ever makes, each the reason
+for a rule, are given by hand.
 
 Going back, and a rollback that cannot finish (`tests/failed_rollback.rs`; the
 router is the lab simulator, armed with its own reload timer): the
@@ -1208,20 +1214,22 @@ IOS would refuse are planned (`tests/planning.rs`).
 
 What a device keeps apart (`tests/kept_apart.rs`; the lab switch, in the VTP
 mode it starts in, which prints no VLANs): a VLAN made with a port in it is
-applied, and a change that is not about VLANs reads and says nothing of them;
-a change that names a VLAN which was there, or removes two, or has one line
-for three, is undone after a failed ping with the VLANs that were there, their
-names and their ports, and without the one it made; an undo asked for later
-does the same, and names a VLAN somebody has made since, which it takes away;
-`vtp mode transparent`, after which the switch prints them all, is applied and
-undone, and a change made in between needs no second read; a VLAN made by hand
-after the plan stops the change before anything is sent, and so does a plan
-from before VLANs were read, whose undo says that it leaves them; VLANs that
-cannot be read refuse the plan, and so does a line `show vlan` says nothing
-about; a VLAN is suspended and made active again; and a VLAN is said to
-outlive the reload of the guard, and does. In `profile.rs`: the lines IOS would have for what `show
-vlan` says, and what can be wrong with `config.apart`. In `hier.rs`: a line of
-several VLANs is a section for each, compared, typed and undone.
+applied, and a change that is not about VLANs reads and says nothing of them; a
+change that names a VLAN which was there, or gives it another name (on the
+campus lab, where a PC in it still reaches its server), or removes two, or has
+one line for three, is undone after a failed ping with the VLANs that were
+there, their names and their ports, and without the one it made; an undo asked
+for later does the same, and names a VLAN somebody has made since, which it
+takes away; `vtp mode transparent`, after which the switch prints them all, is
+applied and undone, and a change made in between needs no second read; a VLAN
+made by hand after the plan stops the change before anything is sent, and so
+does a plan from before VLANs were read, whose undo says that it leaves them;
+VLANs that cannot be read refuse the plan, and so does a line `show vlan` says
+nothing about; a VLAN is suspended and made active again; and a VLAN is said to
+outlive the reload of the guard, and does. In `profile.rs`: the lines IOS would
+have for what `show vlan` says, and what can be wrong with `config.apart`. In
+`hier.rs`: a line of several VLANs is a section for each, compared, typed and
+undone.
 
 Secrets (`tests/secrets.rs`, synthetic configurations): a device whose
 configuration holds an enable secret, a type 7 password, a community, a

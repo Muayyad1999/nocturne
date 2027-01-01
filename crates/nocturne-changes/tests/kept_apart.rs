@@ -13,6 +13,8 @@
 
 mod common;
 
+use std::net::Ipv4Addr;
+
 use common::simulator::*;
 use common::*;
 use nocturne_app::App;
@@ -145,6 +147,51 @@ async fn a_vlan_that_was_there_is_still_there_after_a_change_that_named_it_was_u
         named(&[(20, "VLAN0020"), (30, "printers")])
     );
     assert_eq!(canonical(&lab.running("SW1")), canonical(&before));
+}
+
+/// *Add a VLAN (IOS)* with a number that is in use gives that VLAN another
+/// name. It gets its own back, and whoever is in it is connected all along.
+#[tokio::test]
+async fn a_renamed_vlan_gets_its_old_name_back_when_the_change_is_undone() {
+    let lab = campus(&["AS1"]).await;
+    let staff = |lab: &Devices| {
+        vlans(lab, "AS1")
+            .into_iter()
+            .find(|(id, _)| *id == 10)
+            .map(|(_, name)| name)
+    };
+    let server_answers = |lab: &Devices| {
+        let mut sim = lab.sim.lock();
+        let pc = sim.node_by_name("Staff-PC1").expect("the PC");
+        sim.probe_ping(pc, Ipv4Addr::new(10, 10, 10, 10)).ok
+    };
+    let before = lab.running("AS1");
+    assert!(!before.contains("\nvlan "), "{before}");
+    assert_eq!(staff(&lab).as_deref(), Some("Staff"));
+    assert!(server_answers(&lab), "Staff-PC1 is connected before");
+
+    let change = planned(
+        lab.app(),
+        &lab.id("AS1"),
+        lines(&texts(&["vlan 10", " name STAFF"])),
+        doomed(),
+    )
+    .await;
+    assert_eq!(rollback(&change), ["vlan 10", "name Staff", "exit"]);
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "rolled_back", "{}", story(&after));
+    // It had the new name in between: the ping is all that failed.
+    let failed: Vec<&str> = after["targets"][0]["result"]["verification"]
+        .as_array()
+        .expect("the checks")
+        .iter()
+        .filter(|check| check["ok"] == false)
+        .filter_map(|check| check["name"].as_str())
+        .collect();
+    assert_eq!(failed, ["ping 192.0.2.7"], "{}", story(&after));
+    assert_eq!(staff(&lab).as_deref(), Some("Staff"));
+    assert_eq!(canonical(&lab.running("AS1")), canonical(&before));
+    assert!(server_answers(&lab), "Staff-PC1 is connected after");
 }
 
 /// Taking a VLAN away is undone too: it is back with its name, and the ports

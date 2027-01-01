@@ -578,6 +578,92 @@ async fn markings_in_any_spelling_and_classes_without_exit_verify_on_the_router(
     }
 }
 
+/// The same for a class that is taken out from inside another one: the router
+/// takes it out of the policy. The prediction used to keep it, and the change
+/// was rolled back from a router that had done what was asked. Where the
+/// shares only fit in another order, what was typed in that class before is
+/// not sent, because it would make the class again, and the plan names it.
+#[tokio::test]
+async fn a_class_taken_out_from_inside_another_one_goes_and_the_plan_names_what_it_leaves_out() {
+    let r = in_service(&[("R1", "router")]).await;
+    let app = r.app();
+    r.by_hand("R1", &wan_edge(10, 0));
+    let before = r.running("R1");
+    let fits_as_typed = [
+        "policy-map WAN-EDGE",
+        "class WAN-EDGE-VIDEO",
+        "bandwidth percent 30",
+        "no class WAN-EDGE-CRITICAL",
+        "class WAN-EDGE-VOICE",
+        "priority percent 15",
+    ];
+    // Video at 75 beside critical data's 25 is 110 percent; the end is 90.
+    let fits_at_the_end = [
+        "policy-map WAN-EDGE",
+        "class WAN-EDGE-VIDEO",
+        "bandwidth percent 75",
+        "class WAN-EDGE-CRITICAL",
+        "set dscp af21",
+        "no class WAN-EDGE-CRITICAL",
+        "class WAN-EDGE-VOICE",
+        "priority percent 15",
+    ];
+    let in_order = [
+        "policy-map WAN-EDGE",
+        "no class WAN-EDGE-CRITICAL",
+        "exit",
+        "policy-map WAN-EDGE",
+        "class WAN-EDGE-VIDEO",
+        "bandwidth percent 75",
+        "class WAN-EDGE-VOICE",
+        "priority percent 15",
+    ];
+    for (typed, sent, video) in [
+        (
+            &fits_as_typed[..],
+            &fits_as_typed[..],
+            "bandwidth percent 30",
+        ),
+        (&fits_at_the_end, &in_order, "bandwidth percent 75"),
+    ] {
+        let (kept, doomed) = planned_and_doomed(&r, "R1", lines(&texts(typed))).await;
+        assert_eq!(commands(&kept), sent);
+        let warnings = plan(&kept)["warnings"].to_string();
+        assert_eq!(
+            warnings.contains(
+                "What is typed in a class that these lines take out again is left out (`policy-map WAN-EDGE / class WAN-EDGE-CRITICAL / set dscp af21`): sent after the class is gone, it would make it anew."
+            ),
+            typed != sent,
+            "{warnings}"
+        );
+
+        let doomed = apply(app, &doomed).await;
+        assert_eq!(answered(&doomed), Vec::<String>::new(), "{typed:?}");
+        rolled_back_by_its_plan(&doomed);
+        assert_eq!(canonical(&r.running("R1")), canonical(&before));
+
+        let kept = apply(app, &kept).await;
+        assert_eq!(target_state(&kept), "applied", "{}", story(&kept));
+        assert_eq!(answered(&kept), Vec::<String>::new(), "{typed:?}");
+        let after = r.running("R1");
+        assert_eq!(
+            class_order(&after, "WAN-EDGE"),
+            ["WAN-EDGE-VOICE", "WAN-EDGE-VIDEO"]
+        );
+        assert!(
+            has(
+                &after,
+                &["policy-map WAN-EDGE", "class WAN-EDGE-VIDEO", video]
+            ),
+            "{after}"
+        );
+        let undo = undo_of(app, kept["id"].as_str().expect("id")).await;
+        let undo = apply(app, &undo).await;
+        assert_eq!(target_state(&undo), "applied", "{}", story(&undo));
+        assert_eq!(canonical(&r.running("R1")), canonical(&before));
+    }
+}
+
 // ------------------------------------------------------------- vocabulary
 
 /// A class or policy name is a name, whatever case it is in and whatever
