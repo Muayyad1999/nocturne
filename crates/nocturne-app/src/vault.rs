@@ -141,7 +141,7 @@ impl Vault {
                 .ok_or_else(|| AppError::unauthorized("the current master password is required"))?;
             unwrap_key(&file, current)?;
         }
-        let key = self.key.read().clone().ok_or_else(AppError::vault_locked)?;
+        let key = self.key.read().clone().ok_or_else(locked)?;
         match new {
             Some(password) => {
                 if password.chars().count() < 8 {
@@ -239,7 +239,7 @@ impl Vault {
 
     fn cipher(&self) -> AppResult<XChaCha20Poly1305> {
         let guard = self.key.read();
-        let key = guard.as_ref().ok_or_else(AppError::vault_locked)?;
+        let key = guard.as_ref().ok_or_else(locked)?;
         XChaCha20Poly1305::new_from_slice(key.as_ref())
             .map_err(|_| AppError::internal("bad key length"))
     }
@@ -387,6 +387,10 @@ fn decode_key(encoded: &str) -> AppResult<Zeroizing<[u8; KEY_LEN]>> {
         .try_into()
         .map_err(|_| corrupt("the key has the wrong length"))?;
     Ok(Zeroizing::new(key))
+}
+
+fn locked() -> AppError {
+    AppError::unauthorized("the credential vault is locked; enter the master password to continue")
 }
 
 fn corrupt(detail: &str) -> AppError {
