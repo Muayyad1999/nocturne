@@ -208,6 +208,9 @@ mod tests {
             "places.secret.set",
             "places.secret.names",
             "places.secret.show",
+            "places.read",
+            "places.read.rest",
+            "places.readings",
             // the network designer
             "design.examples",
             "design.validate",

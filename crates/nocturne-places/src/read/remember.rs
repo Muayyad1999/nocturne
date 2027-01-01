@@ -9,6 +9,7 @@ use nocturne_cabling::model::Who;
 use nocturne_cabling::read::{Role, Signature};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 const KEPT_IN: &str = "places.columns";
 /// So many tables of one person. The one that was used longest ago goes.
@@ -24,13 +25,29 @@ pub struct Table {
 
 type Everybody = BTreeMap<String, Vec<Table>>;
 
+/// What is kept, without the tables that this build cannot read: one of them,
+/// of another version, would stop every list otherwise.
+fn kept(app: &App) -> AppResult<Everybody> {
+    let all: BTreeMap<String, Vec<Value>> = app.store().kv_get(KEPT_IN)?.unwrap_or_default();
+    Ok(all
+        .into_iter()
+        .map(|(who, tables)| {
+            let tables = tables
+                .into_iter()
+                .filter_map(|table| serde_json::from_value(table).ok())
+                .collect();
+            (who, tables)
+        })
+        .collect())
+}
+
 /// Two windows write into one text.
 #[derive(Default)]
 pub struct Lock(Mutex<()>);
 
 /// Everything one person said, the latest first.
 pub fn of(app: &App, who: &Who) -> AppResult<Vec<Table>> {
-    let mut everybody: Everybody = app.store().kv_get(KEPT_IN)?.unwrap_or_default();
+    let mut everybody = kept(app)?;
     let mut tables = everybody.remove(&who.id).unwrap_or_default();
     tables.sort_by_key(|table| std::cmp::Reverse(table.at));
     Ok(tables)
@@ -66,7 +83,7 @@ pub fn keep(
     }
     let lock = app.state::<Lock>();
     let _one = lock.0.lock();
-    let mut everybody: Everybody = app.store().kv_get(KEPT_IN)?.unwrap_or_default();
+    let mut everybody = kept(app)?;
     let tables = everybody.entry(who.id.clone()).or_default();
     let at = now_ms();
     match tables

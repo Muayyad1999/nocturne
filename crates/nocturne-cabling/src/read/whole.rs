@@ -353,7 +353,16 @@ pub fn signature(text: &str, choices: &Choices, around: &Around<'_>) -> Option<S
     let near = Near::of(around.records);
     let layout = Layout::of(&grid, &near, choices.header);
     let header = layout.header.as_ref()?;
-    let key = |cell: &str| crate::ident::fold(&super::cell::one_line(cell)).key;
+    // Somebody can say that a row with a password in it has the headings; what
+    // is remembered is no place for that.
+    let key = |cell: &str| {
+        let is_secret =
+            super::profile::is_like_a_password(cell) || looks_like_a_secret(cell).is_some();
+        if is_secret {
+            return String::new();
+        }
+        crate::ident::fold(&super::cell::one_line(cell)).key
+    };
     Some(Signature {
         whole: header
             .whole

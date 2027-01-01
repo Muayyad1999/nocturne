@@ -589,6 +589,10 @@ pub const NEVER: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "A list may have passwords in it, and a person says yes to what it does.",
+        &["places.read", "places.read.rest", "places.readings"],
+    ),
+    (
         "A read no tool is built on. A method joins the allow-list together with a tool that \
          shapes its answer for a model, never on its own.",
         &[

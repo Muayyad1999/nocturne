@@ -327,6 +327,28 @@ async fn a_locked_vault_is_said_before_and_writes_nothing() {
 }
 
 #[tokio::test]
+async fn a_pin_above_the_rows_reaches_no_document_and_no_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = World::at(dir.path()).await;
+    world.campus().await;
+    let list = "Name;Ports\nBuilding B PIN 471147;\nUM-1;8\nBuilding C;\nUM-2;8\n";
+    let reading = world.read(list, json!({})).await;
+    assert_eq!(counts(&reading), is(&[("new", 1), ("stopped", 1)]));
+    let done = world.write_reading(&reading).await;
+    let rest = world
+        .ask("places.read.rest", json!({"id": reading["id"]}))
+        .await;
+    assert!(text(&rest["csv"]).contains("UM-1"), "{rest}");
+    for answer in [reading, done, rest] {
+        assert!(!answer.to_string().contains("471147"), "{answer}");
+    }
+    assert_eq!(world.path("UM-2").await, "Building C");
+    world.app.shutdown();
+    drop(world);
+    assert_eq!(files_with(dir.path(), "471147"), [""; 0]);
+}
+
+#[tokio::test]
 async fn a_code_that_is_there_stays_unless_the_list_is_taken() {
     let world = World::new();
     world.campus().await;
@@ -558,6 +580,45 @@ async fn what_was_said_of_a_column_holds_for_the_next_list_with_that_heading() {
     assert_eq!(next["columns"][2]["because"], "remembered");
     world.write_reading(&next).await;
     assert_eq!(world.get("UM-2").await["record"]["notes"], "dusty");
+}
+
+#[tokio::test]
+async fn what_another_version_remembered_stops_no_list() {
+    let world = World::new();
+    world.campus().await;
+    let list = "Name;Box\nUM-1;Building B\n";
+    let said = json!({"columns": {"1": "place"}});
+    let reading = world.read(list, said).await;
+    world.write_reading(&reading).await;
+    let store = world.app.store();
+    let mut kept: Value = store.kv_get("places.columns").unwrap().unwrap();
+    for tables in kept.as_object_mut().unwrap().values_mut() {
+        tables.as_array_mut().unwrap().push(json!({
+            "headings": "name|shelf",
+            "at": 9_999_999_999_999_i64,
+            "columns": {"shelf": {"a word": "of next year"}},
+        }));
+    }
+    store.kv_set("places.columns", &kept).unwrap();
+    let next = world.read("Name;Box\nUM-2;Building C\n", json!({})).await;
+    assert_eq!(next["columns"][1]["as"], "place");
+    assert_eq!(next["columns"][1]["because"], "remembered");
+}
+
+/// Somebody can choose the wrong row for the headings. What is remembered of
+/// them is written down in clear.
+#[tokio::test]
+async fn a_password_in_the_row_of_the_headings_is_not_remembered() {
+    let world = World::new();
+    world.campus().await;
+    let list = "UM-1;Hunter2!x;Building B\nUM-2;Other3!y;Building B\n";
+    let said = json!({"header": 1, "columns": {"0": "name", "2": "building", "1": "leave"}});
+    let reading = world.read(list, said).await;
+    world.write_reading(&reading).await;
+    let kept: Option<Value> = world.app.store().kv_get("places.columns").unwrap();
+    let kept = kept.expect("the other columns are remembered").to_string();
+    assert!(kept.contains("building"), "{kept}");
+    assert!(!kept.contains("hunter2"), "{kept}");
 }
 
 #[tokio::test]

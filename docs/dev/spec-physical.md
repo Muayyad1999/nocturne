@@ -427,7 +427,12 @@ would do something else by now: one list in two windows is written once.
   said of the columns is remembered, for each person, when the list is written,
   for the next table with that header. One row may make several things. A row
   that is left out takes along what stands in it; one that hangs on a row left
-  out is named. 38 lists and what becomes of each are kept in
+  out is named. One table a building, each with its name above the same
+  headings, is one list. One blank is enough between the name of a device, an
+  address or a MAC address and the place behind it; an address by which nothing
+  is found is said to be one, and is not written. One thing in several lines
+  (`Switch: SW-1`, below it `Building: B`) is refused until D10, in words that
+  say which shape is read. 48 lists and what becomes of each are kept in
   `crates/nocturne-cabling/fixtures/lists`. From D10 on a workbook is read
   whole: each sheet is a table, a sheet named like a place is the place of its
   rows, a merged cell counts for every row it covers, and a front drawn in
@@ -438,7 +443,9 @@ would do something else by now: one list in two windows is written once.
   `credentials`, a login of Nocturne (with the right `logins`, once people sign
   in), or `leave`, which is what happens when nobody chooses. A note or a field
   that looks like one asks "keep this in the vault?" (`held:<column>`) and is
-  left out until somebody says so. Such a text is in no answer, event, error or
+  left out until somebody says so. A line above the rows that says where they
+  are and reads like one (`Building B PIN 4711`) makes no place, and its rows
+  are stopped until it is corrected. Such a text is in no answer, event, error or
   history and not in the CSV of what is left; it goes to the vault with the
   step, and back out of it if the step cannot be written. Things with one user
   name and password get one login, and one that is there is not made again. A

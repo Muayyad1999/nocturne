@@ -53,6 +53,8 @@ export type Separator =
   | 'arrow'
   | 'colon'
   | 'equals'
+  | 'dash'
+  /** Nothing: each row is one cell. */
   | 'line';
 
 /**
