@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+pub mod answering;
 pub mod simulator;
 
 use nocturne_app::jobs::{self, Job, JobState};

@@ -256,6 +256,15 @@ pub fn review(app: &App, original_id: &str, device_id: &str, intent: &Intent, pl
         .map(|device| device.name)
         .unwrap_or_else(|_| device_id.to_string());
     let now = apart::whole(&now, plan.apart.as_deref());
+    // What the planner went for, where the configuration from before does not
+    // say all of it. The plan says which part.
+    let untold = match intent {
+        Intent::Intended { config, apart, .. } => {
+            apart::with_untold(&platform, config, apart.as_deref(), &now)
+        }
+        Intent::Lines { .. } => None,
+    };
+    let before = untold.as_ref().unwrap_or(before);
     let hide = Hider::for_platform(&platform);
     hide.learn(&now);
     hide.learn(before);
@@ -276,7 +285,12 @@ pub fn review(app: &App, original_id: &str, device_id: &str, intent: &Intent, pl
                 None => after,
             };
             hide.learn(&after);
-            let since = compare::differences_of(&after, &now, syntax);
+            // Printed now and not then, they say nothing of what has changed.
+            let shown = match untold {
+                Some(_) => apart::without(&platform, &now),
+                None => now.clone(),
+            };
+            let since = compare::differences_of(&after, &shown, syntax);
             if !since.is_empty() {
                 let mut moved: Vec<String> = Vec::new();
                 if !since.unexpected.is_empty() {

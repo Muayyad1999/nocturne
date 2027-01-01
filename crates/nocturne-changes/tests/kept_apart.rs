@@ -13,6 +13,7 @@
 
 mod common;
 
+use common::answering::*;
 use common::simulator::*;
 use common::*;
 use nocturne_app::App;
@@ -446,4 +447,277 @@ async fn a_vlan_is_said_to_outlive_the_reload_and_does_on_a_lab_switch() {
         vlans(&lab, "SW1"),
         named(&[(20, "VLAN0020"), (30, "printers"), (40, "cameras")])
     );
+}
+
+/// What a switch shows when it does not show its VLANs: nothing, a sentence,
+/// a table that broke off. Each was read as "it has none": the change made
+/// VLAN 30, which was there, and undoing it took that away.
+#[tokio::test]
+async fn an_answer_that_is_not_the_list_of_vlans_is_not_an_empty_list() {
+    let lab = office_switch().await;
+    let typed = ["vlan 30", "name printers"];
+    let whole = lab.exec("SW1", "show vlan");
+    let broken_off = whole
+        .split_inclusive('\n')
+        .take_while(|line| !line.starts_with("30 "))
+        .collect::<String>();
+    assert!(broken_off.contains("\n20 "), "{broken_off}");
+    for answer in [
+        "",
+        "No Virtual LANs configured.",
+        "VTP: the VLAN database is in use by another session",
+        &broken_off,
+        "Command authorization failed.",
+    ] {
+        answer_instead(&lab, "show vlan", 0, answer);
+        says(
+            &plan_job(lab.app(), &lab.id("SW1"), &typed).await,
+            &[
+                "`SW1` shows no VLANs in its running configuration, and they could not be read on their own",
+                "without them this can be neither checked nor undone",
+            ],
+        );
+    }
+
+    // The same in the middle: read for the plan and before the change, not
+    // after it, and again once the change is undone.
+    answer_as_usual(&lab);
+    let change = planned_lines(&lab, &["vlan 40"], json!({})).await;
+    answer_instead(&lab, "show vlan", 1, "");
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "rollback_failed", "{}", story(&after));
+    says(
+        &error_of(&after),
+        &["they could not be read on their own", "is not known"],
+    );
+}
+
+/// `VLAN40` in VLAN 40 is a name somebody chose; what one without a name is
+/// called is `VLAN0040`. The one was taken for the other, so that the change
+/// that gave it was undone, and a VLAN put back lost it.
+#[tokio::test]
+async fn a_vlan_named_after_its_number_keeps_that_name_and_the_default_name_is_none() {
+    let lab = office_switch().await;
+    let change = planned_lines(&lab, &["vlan 40", "name VLAN40"], json!({})).await;
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "applied", "{}", story(&after));
+
+    let change = planned_lines(&lab, &["no vlan 40"], doomed()).await;
+    assert_eq!(rollback(&change), ["vlan 40", "name VLAN40", "exit"]);
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "rolled_back", "{}", story(&after));
+    let named_so = named(&[(20, "VLAN0020"), (30, "printers"), (40, "VLAN40")]);
+    assert_eq!(vlans(&lab, "SW1"), named_so);
+
+    // Typed, the name a VLAN has anyway is one the switch does not show.
+    let change = planned_lines(
+        &lab,
+        &["vlan 41", "name VLAN0041", "vlan 30", "name VLAN0030"],
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        rollback(&change),
+        ["vlan 30", "name printers", "exit", "no vlan 41"]
+    );
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "applied", "{}", story(&after));
+    assert_eq!(
+        vlans(&lab, "SW1"),
+        named(&[
+            (20, "VLAN0020"),
+            (30, "VLAN0030"),
+            (40, "VLAN40"),
+            (41, "VLAN0041")
+        ])
+    );
+}
+
+/// To the switch `no vlan  30` is `no vlan 30`. To the planner it was a line
+/// about nothing: the VLAN was gone, and the record said that undoing the
+/// change had put everything back.
+#[tokio::test]
+async fn a_vlan_line_with_more_blanks_than_it_needs_is_about_the_same_vlan() {
+    let lab = office_switch().await;
+    let change = planned_lines(&lab, &["no vlan  30"], doomed()).await;
+    assert_eq!(commands(&change), ["no vlan 30"]);
+    assert_eq!(rollback(&change), ["vlan 30", "name printers", "exit"]);
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "rolled_back", "{}", story(&after));
+    assert_eq!(
+        vlans(&lab, "SW1"),
+        named(&[(20, "VLAN0020"), (30, "printers")])
+    );
+
+    let change = planned_lines(&lab, &["vlan \t40", "name cameras"], json!({})).await;
+    assert_eq!(commands(&change), ["vlan 40", "name cameras"]);
+    let change = planned(
+        lab.app(),
+        &lab.id("SW1"),
+        json!({"type": "intended", "config": "vlan  30\n name copiers\n", "exact": false}),
+        json!({}),
+    )
+    .await;
+    assert_eq!(commands(&change), ["vlan 30", "name copiers", "exit"]);
+}
+
+/// VLAN 1 and 1002 to 1005 are there on every switch and in no configuration.
+/// A change that named VLAN 1 was sent, missing from the switch whatever it
+/// had done, and undone; the name it had given stayed, unseen.
+#[tokio::test]
+async fn the_vlans_every_switch_has_are_in_no_change() {
+    let lab = office_switch().await;
+    let refused = |typed: &'static [&'static str]| {
+        let lab = &lab;
+        async move { plan_job(lab.app(), &lab.id("SW1"), typed).await }
+    };
+    for (typed, line) in [
+        (&["vlan 1", "name office"][..], "`vlan 1`"),
+        (&["no vlan 1"], "`no vlan 1`"),
+        (&["vlan 1,30"], "`vlan 1`"),
+        (&["no vlan 20,1000-1010"], "`no vlan 1002`"),
+        (&["vlan 1005"], "`vlan 1005`"),
+    ] {
+        says(
+            &refused(typed).await,
+            &[
+                line,
+                "every device of this type has and that no configuration of it shows",
+                "Leave it out of this change",
+            ],
+        );
+    }
+    // Also where the switch prints the others.
+    lab.by_hand("SW1", &texts(&["vtp mode transparent"]));
+    says(
+        &refused(&["vlan 1", "name office"]).await,
+        &["`vlan 1`", "Leave it out of this change"],
+    );
+    planned_lines(&lab, &["vlan 10,1001,1006"], json!({})).await;
+}
+
+/// Every VLAN of a switch, removed by undoing a change to its time server:
+/// somebody had set the switch to print its VLANs in between, and the
+/// configuration from before the change had none.
+#[tokio::test]
+async fn an_undo_leaves_the_vlans_that_the_configuration_from_before_did_not_speak_of() {
+    let lab = office_switch().await;
+    let change = planned_lines(&lab, &["ntp server 192.0.2.9"], json!({})).await;
+    let original = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&original), "applied", "{}", story(&original));
+    lab.by_hand("SW1", &texts(&["vtp mode transparent"]));
+    assert!(lab.running("SW1").contains("\nvlan 30\n"));
+
+    let undo = undo_of(lab.app(), original["id"].as_str().expect("id"), json!([])).await;
+    assert!(
+        !commands(&undo).iter().any(|line| line.contains("vlan")),
+        "{:?}",
+        commands(&undo)
+    );
+    says(
+        &warnings(&undo),
+        &[
+            "which there were is not known. They stay as they are",
+            "`SW1` has changed since `test change` left it (added since: `vtp mode transparent`)",
+        ],
+    );
+    assert!(
+        !warnings(&undo).contains("do not put `SW1` back"),
+        "{}",
+        warnings(&undo)
+    );
+    let undone = apply(lab.app(), &undo).await;
+    assert_eq!(target_state(&undone), "applied", "{}", story(&undone));
+    assert!(!lab.running("SW1").contains("ntp server"));
+    assert_eq!(
+        vlans(&lab, "SW1"),
+        named(&[(20, "VLAN0020"), (30, "printers")])
+    );
+
+    // A configuration of the same mode without them says that there are none.
+    lab.by_hand("SW1", &texts(&["vtp mode transparent"]));
+    let none: String = lab
+        .running("SW1")
+        .replace("vlan 20\n", "")
+        .replace("vlan 30\n name printers\n", "");
+    let change = planned(
+        lab.app(),
+        &lab.id("SW1"),
+        json!({"type": "intended", "config": none, "exact": true}),
+        json!({}),
+    )
+    .await;
+    assert_eq!(commands(&change), ["no vlan 20", "no vlan 30"]);
+}
+
+/// Back to the mode every switch starts in, which it does not print.
+#[tokio::test]
+async fn a_switch_made_a_vtp_server_is_one_and_keeps_its_vlans() {
+    let lab = office_switch().await;
+    lab.by_hand("SW1", &texts(&["vtp mode transparent"]));
+    let change = planned_lines(&lab, &["vtp mode server"], json!({})).await;
+    assert_eq!(rollback(&change), ["vtp mode transparent"]);
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "applied", "{}", story(&after));
+    assert!(!lab.running("SW1").contains("vtp mode"));
+    assert_eq!(
+        vlans(&lab, "SW1"),
+        named(&[(20, "VLAN0020"), (30, "printers")])
+    );
+}
+
+/// A configuration that has to be *present* takes nothing away, and "active"
+/// is what a VLAN is when nothing is said. Asked for, it is still sent.
+#[tokio::test]
+async fn a_suspended_vlan_is_made_active_only_when_that_is_asked_for() {
+    let lab = office_switch().await;
+    lab.by_hand("SW1", &texts(&["vlan 30", " state suspend"]));
+    let wanted = |config: &'static str| {
+        let lab = &lab;
+        async move {
+            let intent = json!({"type": "intended", "config": config, "exact": false});
+            planned(lab.app(), &lab.id("SW1"), intent, json!({})).await
+        }
+    };
+    let change = wanted("vlan 30\n name copiers\n").await;
+    assert_eq!(commands(&change), ["vlan 30", "name copiers", "exit"]);
+    let change = wanted("vlan 30\n name copiers\n state active\n").await;
+    assert_eq!(
+        commands(&change),
+        [
+            "vlan 30",
+            "name copiers",
+            "exit",
+            "vlan 30",
+            "state active",
+            "exit"
+        ]
+    );
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "applied", "{}", story(&after));
+    assert!(
+        !lab.exec("SW1", "show vlan brief").contains("suspended"),
+        "{}",
+        lab.exec("SW1", "show vlan brief")
+    );
+    // So already, there is nothing to send.
+    let change = wanted("vlan 20\n name VLAN0020\n state active\nvtp mode server\n").await;
+    assert!(commands(&change).is_empty(), "{:?}", commands(&change));
+}
+
+/// A VLAN that is suspended is as gone to the ports in it as one that was
+/// removed, and that asked nobody.
+#[tokio::test]
+async fn to_suspend_a_vlan_in_use_is_as_protected_as_to_remove_it() {
+    let lab = office_switch().await;
+    for line in ["state suspend", "shutdown"] {
+        let change = planned_lines(&lab, &["vlan 30", line], json!({})).await;
+        let hit = &plan(&change)["protected_hits"][0];
+        assert_eq!(hit["kind"], "vlan_removal", "{line}: {hit}");
+        assert_eq!(hit["command"], line);
+        assert_eq!(plan(&change)["risk"]["level"], "high");
+        // Nobody is in this one.
+        let change = planned_lines(&lab, &["vlan 20", line], json!({})).await;
+        assert_eq!(plan(&change)["protected_hits"], json!([]), "{line}");
+    }
 }
