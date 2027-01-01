@@ -14,7 +14,7 @@
  */
 
 import { ChevronRight, Network } from 'lucide-react';
-import { useRef, type KeyboardEvent } from 'react';
+import { useEffect, useRef, type KeyboardEvent } from 'react';
 import type { PrefixRow } from '@/api/types/ipam';
 import { Badge } from '@/design/Badge';
 import { Icon } from '@/design/Icon';
@@ -56,6 +56,17 @@ export function PrefixTree({
       });
     }
   }
+
+  // A block that was opened from a search or a conflict may be anywhere in a
+  // list of hundreds. Only when it is chosen or first drawn: whoever scrolls
+  // on afterwards is not pulled back.
+  const drawn = walkable.some((entry) => entry.id === selected);
+  useEffect(() => {
+    if (selected === null || !drawn) return;
+    treeRef.current
+      ?.querySelector<HTMLElement>(`[data-prefix="${CSS.escape(selected)}"]`)
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [selected, drawn]);
 
   const focusRow = (id: string | undefined) => {
     if (id === undefined) return;

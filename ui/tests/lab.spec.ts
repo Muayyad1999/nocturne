@@ -108,7 +108,11 @@ async function cable(page: Page, a: string, b: string): Promise<void> {
 /** Opens a lab and leaves the screen on its canvas. */
 async function openLab(page: Page, id: string): Promise<void> {
   await openApp(page, `/lab/${id}`, { backend });
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  // Every screen has a heading, the one that is being left too; only a lab's
+  // has the way back to the labs in front of it.
+  await expect(
+    page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Lab' }),
+  ).toBeVisible();
 }
 
 // -------------------------------------------------------------------- tests
@@ -372,7 +376,7 @@ test.describe('a lab built by hand', () => {
     const tool = page.getByRole('button', { name: 'Cable', exact: true });
     if ((await tool.getAttribute('aria-pressed')) !== 'true') await tool.click();
     await node(page, 'PC1').click();
-    await expect(page.getByText(/PC1 has no free interface/)).toBeVisible();
+    await expect(page.getByText(/PC1 has no free port/)).toBeVisible();
 
     // And a cable from a node to itself is not a cable.
     await node(page, 'R1').click();
@@ -409,7 +413,9 @@ test.describe('the twin', () => {
     const rpc = rpcFor(request, backend);
     await rpc('devices.create', {
       name: 'core-sw1',
-      address: '10.9.9.9',
+      // Nothing listens there, and the refusal comes at once.
+      address: '127.0.0.1',
+      port: 1,
       profile: 'cisco_ios',
       site: 'HQ',
     });
@@ -425,11 +431,17 @@ test.describe('the twin', () => {
     await drawer.getByRole('checkbox').first().check();
     await drawer.getByRole('button', { name: 'Build the twin' }).click();
 
-    // Nothing has been collected from this device, so nothing is invented:
-    // the backend's own reason is what the user reads.
+    // Nobody has read this device and nobody can now, so nothing is invented:
+    // the backend's own reason is what the user reads, and where it ended.
     await expect(drawer.getByText('No twin was built')).toBeVisible({ timeout: 60_000 });
-    await expect(drawer.getByText(/collect from them and back them up first/)).toBeVisible();
-    await expect(drawer.getByText(/no interfaces have been collected/)).toBeVisible();
+    await expect(drawer.getByText(/core-sw1 could not be copied/).first()).toBeVisible();
+    await expect(
+      drawer.getByRole('listitem').filter({ hasText: 'Reading the devices' }),
+    ).toContainText('ended here');
+
+    // And from here one can go back and choose others.
+    await drawer.getByRole('button', { name: 'Choose devices again' }).click();
+    await expect(drawer.getByRole('checkbox', { name: /core-sw1/ })).not.toBeChecked();
 
     await page.keyboard.press('Escape');
     expect(consoleWatch.messages, backend.log()).toEqual([]);
