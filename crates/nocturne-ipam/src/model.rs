@@ -481,6 +481,16 @@ impl Observation {
         !self.current && self.kind == ObservationKind::Arp
     }
 
+    /// The device and its interface, for a sentence. A host lists whom it
+    /// knows without saying on which interface.
+    pub fn place(&self) -> String {
+        if self.interface.is_empty() {
+            self.device.clone()
+        } else {
+            format!("{} ({})", self.device, self.interface)
+        }
+    }
+
     /// Configured on an interface that is switched off.
     pub fn is_shut(&self) -> bool {
         self.kind == ObservationKind::Interface && self.admin_up == Some(false)
@@ -787,11 +797,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn a_record_and_an_observation_never_share_a_shape() {
-        // The wire forms are different types with different fields, which is
-        // what stops a screen from showing one as the other.
-        let observation = Observation {
+    fn sighting() -> Observation {
+        Observation {
             ip: "10.1.10.5".into(),
             kind: ObservationKind::Arp,
             device_id: "d1".into(),
@@ -812,7 +819,26 @@ mod tests {
             collected_at: 20,
             collector: "cli".into(),
             current: false,
+        }
+    }
+
+    #[test]
+    fn a_host_that_does_not_say_on_which_interface_has_no_empty_brackets() {
+        let mut heard = Observation {
+            device: "PC2".into(),
+            interface: "Vlan10".into(),
+            ..sighting()
         };
+        assert_eq!(heard.place(), "PC2 (Vlan10)");
+        heard.interface.clear();
+        assert_eq!(heard.place(), "PC2");
+    }
+
+    #[test]
+    fn a_record_and_an_observation_never_share_a_shape() {
+        // The wire forms are different types with different fields, which is
+        // what stops a screen from showing one as the other.
+        let observation = sighting();
         let value = serde_json::to_value(&observation).unwrap();
         assert_eq!(value["kind"], "arp");
         assert!(

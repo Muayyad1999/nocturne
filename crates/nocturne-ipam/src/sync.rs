@@ -1132,10 +1132,7 @@ fn learn_alone(
                 // "collected at 1794614077077" for as long as the record
                 // lived. The record has `first_seen` and `last_seen` of its
                 // own, which is where a time belongs.
-                description: format!(
-                    "learned from {} ({})",
-                    observation.device, observation.interface
-                ),
+                description: format!("learned from {}", observation.place()),
                 device_id: Some(observation.device_id.clone()),
                 interface: Some(observation.interface.clone()),
                 mac: observation.mac.clone(),

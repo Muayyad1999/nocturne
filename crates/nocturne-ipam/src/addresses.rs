@@ -856,7 +856,13 @@ pub struct Reserved {
 pub fn reserve(app: &App, settings: &Settings, wish: &Reservation) -> AppResult<Reserved> {
     let entries = prefixes::load(app)?;
     let entry = prefixes::find(&entries, &wish.prefix_id)?;
-    let count = wish.count.max(1);
+    let count = wish.count;
+    if count == 0 {
+        return Err(
+            AppError::invalid("no address was asked for: say how many, 1 or more")
+                .with_details(json!({"field": "count"})),
+        );
+    }
     if count > MAX_NEXT {
         return Err(AppError::invalid(format!(
             "{count} addresses are more than can be held back at once ({MAX_NEXT})"
@@ -1050,10 +1056,9 @@ fn refuse_when_spoken_for(
                 ObservationKind::Interface =>
                     format!("{} has it on {}", holder.device, holder.interface),
                 ObservationKind::Arp => format!(
-                    "{} answers for it in the ARP table of {} ({})",
+                    "{} answers for it in the ARP table of {}",
                     holder.mac.as_deref().unwrap_or("somebody"),
-                    holder.device,
-                    holder.interface
+                    holder.place()
                 ),
             }
         ))

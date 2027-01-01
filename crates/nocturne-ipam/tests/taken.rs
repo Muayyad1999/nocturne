@@ -523,6 +523,15 @@ async fn several_addresses_are_held_back_side_by_side_or_not_at_all() {
             .ok("ipam.address.save", json!({"ip": ip, "hostname": "taken"}))
             .await;
     }
+    let none = network
+        .app
+        .rpc(
+            "ipam.address.reserve",
+            json!({"prefix_id": cameras, "count": 0}),
+        )
+        .await
+        .expect_err("nobody asked for one");
+    assert_eq!(none.details.expect("the field")["field"], "count");
     let reserved = network
         .ok(
             "ipam.address.reserve",
