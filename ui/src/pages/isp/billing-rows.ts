@@ -283,7 +283,7 @@ function standing(invoice: Pick<InvoiceView, 'id' | 'payments' | 'credits'>) {
 export function invoiceActions(
   invoice: Pick<
     InvoiceView,
-    'state' | 'payments' | 'credits' | 'outstanding' | 'credited' | 'total'
+    'id' | 'state' | 'payments' | 'credits' | 'outstanding' | 'credited' | 'total'
   >,
 ): InvoiceActions {
   switch (invoice.state) {
