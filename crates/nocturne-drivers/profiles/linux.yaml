@@ -120,7 +120,8 @@ config:
   secrets:
     - '(?i)\b(?:password|passwd|secret|token|api[_-]?key)\s*[=:]\s*(?P<secret>\S+)'
     - '(?i)\bPSK="(?P<secret>[^"]*)"'
-    - '(?i)\bwpa-(?:psk|passphrase|password)\s+(?P<secret>\S+)'
+    # The keys of a radio in /etc/network/interfaces, blanks and all.
+    - '(?i)\b(?:wpa-(?:psk|passphrase|password)|wireless-key\d?)[ \t]+(?P<secret>\S.*)'
     # Keys of the kernel: `sysctl -a` as root, and `ss -ti`, which shows the
     # one a BGP session is signed with.
     - '\b(?:tcp_fastopen_key|stable_secret)\s*=\s*(?P<secret>\S+)'

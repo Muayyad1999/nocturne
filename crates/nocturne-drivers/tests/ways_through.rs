@@ -954,7 +954,10 @@ fn a_dangerous_command_is_dangerous_in_every_form_it_can_be_written_in() {
         ("mikrotik_routeros", "/interface bridge host flush"),
         ("mikrotik_routeros", "/user reset x"),
         ("mikrotik_routeros", "/ip address remove 0"),
-        ("mikrotik_routeros", "/tool netwatch add host=10.0.0.1 down-script=\"/log info down\""),
+        (
+            "mikrotik_routeros",
+            "/tool netwatch add host=10.0.0.1 down-script=\"/log info down\"",
+        ),
         (
             "mikrotik_routeros",
             "/system package update set channel=stable",
@@ -995,4 +998,20 @@ fn a_refusal_names_what_is_in_the_way() {
     says("linux", "ping 10.0.0.1", &["-c"]);
     says("juniper_junos", "ping 10.0.0.1", &["count"]);
     says("linux", "grep x /opt/app/app.conf", &["/opt/app/app.conf"]);
+}
+
+/// `/etc/network/interfaces` may be read, and can hold the keys of a radio.
+#[test]
+fn the_keys_of_a_radio_are_found_in_what_a_read_of_linux_shows() {
+    let (registry, _) = Registry::builtin();
+    let text = "iface wlan0 inet dhcp\n    wpa-ssid Office\n    wpa-psk My Long Key\n\
+                iface wlan1 inet static\n    wireless-key s:abcde\n    address 192.0.2.1\n";
+    let found: Vec<&str> = registry
+        .get("linux")
+        .unwrap()
+        .secrets_in(text)
+        .iter()
+        .map(|secret| secret.value)
+        .collect();
+    assert_eq!(found, ["My Long Key", "s:abcde"]);
 }
