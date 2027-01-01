@@ -1,0 +1,93 @@
+[
+ {
+  "name": "gone port keeps its wait",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "        (state.runtime.lock().pending.keys())\n            .filter_map(|key| key.strip_prefix(&ours))\n            .map(str::to_string),",
+  "new": "        (state.runtime.lock().pending.keys())\n            .filter_map(|key| key.strip_prefix(&ours))\n            .filter(|_| false)\n            .map(str::to_string),",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::port_errors"
+ },
+ {
+  "name": "a missing direction that was between the limits is an all-clear",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": ".filter(|last| judge(last.value) != Verdict::Clear)",
+  "new": ".filter(|last| judge(last.value) == Verdict::Active)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::port_errors"
+ },
+ {
+  "name": "the test of a rule speaks of ports taken out",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": ".filter(|last| !gone(last))",
+  "new": ".filter(|last| !gone(last) || true)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::port_errors"
+ },
+ {
+  "name": "cancelled devices count as polled",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "\"polled\": results.len() - cancelled,",
+  "new": "\"polled\": results.len() - cancelled.min(0),",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::rpc"
+ },
+ {
+  "name": "a change that holds on one device of two has failed",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "let reason = wrong.first().filter(|_| !held).map(|first| {",
+  "new": "let reason = wrong.first().filter(|_| !held || true).map(|first| {",
+  "test": "cargo test -p nocturne-changes"
+ },
+ {
+  "name": "a host missing from a recap that is there has failed",
+  "file": "crates/nocturne-automation/src/ansible.rs",
+  "old": "let died = died.filter(|_| recap.is_empty());",
+  "new": "let died = died.filter(|_| recap.len() < usize::MAX);",
+  "test": "cargo test -p nocturne-automation --test ansible"
+ },
+ {
+  "name": "a schedule that went well says something went wrong",
+  "file": "crates/nocturne-automation/src/schedules.rs",
+  "old": "(true, (!job.failed.is_empty()).then_some(job.message))",
+  "new": "(true, (job.failed.len() < usize::MAX).then_some(job.message))",
+  "test": "cargo test -p nocturne-automation --test schedules"
+ },
+ {
+  "name": "who was being read is said not to have been asked",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "noted.lock().insert(id.clone());",
+  "new": "let _ = &noted;",
+  "test": "cargo test -p nocturne-app --lib -- collect::"
+ },
+ {
+  "name": "a whole address is a piece of a name",
+  "file": "ui/src/pages/terminal/search.ts",
+  "old": "else if (isWholeAddress(typed)) entered = theOneAt;",
+  "new": "else if (isWholeAddress(typed) && named.length === 0) entered = theOneAt;",
+  "test": "pnpm --dir ui exec vitest run src/pages/terminal/search.test.ts"
+ },
+ {
+  "name": "the count of those that need a look is of what was typed",
+  "file": "ui/src/pages/monitoring/Interfaces.tsx",
+  "old": "problem_only: true, sort, limit: PAGE } satisfies",
+  "new": "problem_only: true, filter: typed, sort, limit: PAGE } satisfies",
+  "test": "pnpm --dir ui exec playwright test tests/monitoring.spec.ts --project=e2e --trace off"
+ },
+ {
+  "name": "the test of a rule does not say labs are left out",
+  "file": "ui/src/pages/monitoring/RuleDrawer.tsx",
+  "old": "include_lab === false ? ', devices in labs left out' : ''",
+  "new": "include_lab === false ? '' : ''",
+  "test": "pnpm --dir ui exec playwright test tests/monitoring.spec.ts --project=e2e --trace off"
+ },
+ {
+  "name": "the keyboard stays on the Paste button when nothing is asked",
+  "file": "ui/src/pages/terminal/index.tsx",
+  "old": "    terminals.paste(sessionId, text);\n    // The keyboard",
+  "new": "    terminals.paste(sessionId, text);\n    return;\n    // The keyboard",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --trace off"
+ },
+ {
+  "name": "the list does not write the filter into the address",
+  "file": "ui/src/pages/monitoring/Interfaces.tsx",
+  "old": "if (next) params.set('problems', '1');",
+  "new": "if (next) params.set('problem', '1');",
+  "test": "pnpm --dir ui exec playwright test tests/monitoring.spec.ts --project=e2e --trace off"
+ }
+]
