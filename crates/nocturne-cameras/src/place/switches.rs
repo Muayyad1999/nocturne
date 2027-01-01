@@ -77,6 +77,9 @@ pub async fn switches(app: &App) -> AppResult<Vec<Row>> {
                 {
                     "box"
                 }
+                // Somebody wrote down that it is one. Its type is found out
+                // when it is first read, and its building is asked for today.
+                None if device.role == "switch" => "switch",
                 None => return None,
             };
             let read_at = read_at.copied().flatten();
