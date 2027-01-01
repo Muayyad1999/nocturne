@@ -226,7 +226,7 @@ mod tests {
                     assert!(echoes.rtt_ms.is_some_and(|rtt| rtt >= 0.0));
                 }
             }
-            Err(error) => assert!(!error.is_empty()),
+            Err(error) => assert!(!error.reason.is_empty()),
         }
     }
 
