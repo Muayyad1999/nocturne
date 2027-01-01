@@ -1,0 +1,114 @@
+[
+ {
+  "name": "a revert is taken to keep the way home by part of a number",
+  "file": "ui/src/pages/monitoring/radio/can.ts",
+  "old": "value.split(',').some((entry) => entry.trim() === String(home.control_mhz))",
+  "new": "value.includes(String(home.control_mhz))",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/can.test.ts"
+ },
+ {
+  "name": "a leftover revert on the master stops nothing",
+  "file": "ui/src/pages/monitoring/radio/can.ts",
+  "old": "return ([0, 1] as const).filter((side) => leftovers(ledger, detail, side).length > 0);",
+  "new": "return ([1] as const).filter((side) => leftovers(ledger, detail, side).length > 0);",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/can.test.ts"
+ },
+ {
+  "name": "the move question does not know of the ledger",
+  "file": "ui/src/pages/monitoring/radio/Asks.tsx",
+  "old": "whyNotThere(detail, names, chosen, home, ledger)",
+  "new": "whyNotThere(detail, names, chosen, home)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/Asks.test.tsx"
+ },
+ {
+  "name": "the recommended move does not know of the ledger",
+  "file": "ui/src/pages/monitoring/radio/Recommendation.tsx",
+  "old": "const never = whyNoMove(detail, names, ledger, home);\n  const there = best ? (never ?? whyNotThere(detail, names, best, home, ledger)) : null;",
+  "new": "const never = whyNoMove(detail, names);\n  const there = best ? (never ?? whyNotThere(detail, names, best, home)) : null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/Asks.test.tsx"
+ },
+ {
+  "name": "the newest move waits for the next sample",
+  "file": "ui/src/design/TimeSeriesChart/TimeSeriesChart.tsx",
+  "old": "mark.at <= last + spacing",
+  "new": "mark.at <= last",
+  "test": "pnpm --dir ui exec vitest run src/design/TimeSeriesChart"
+ },
+ {
+  "name": "the newest move is in no row of the table",
+  "file": "ui/src/design/TimeSeriesChart/TimeSeriesChart.tsx",
+  "old": "index === timestamps.length - 1 ? Number.POSITIVE_INFINITY : at",
+  "new": "at",
+  "test": "pnpm --dir ui exec vitest run src/design/TimeSeriesChart"
+ },
+ {
+  "name": "the rest of one filter is shown under another",
+  "file": "ui/src/pages/monitoring/radio/data.ts",
+  "old": "rest.data?.question === question ? rest.data : undefined",
+  "new": "rest.data",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/data.test.tsx"
+ },
+ {
+  "name": "a failed survey hides the one that worked in the same hour",
+  "file": "ui/src/pages/monitoring/radio/WeekStrip.tsx",
+  "old": "Number(a.ok) - Number(b.ok)",
+  "new": "Number(b.ok) - Number(a.ok)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "a failed survey is marked as one",
+  "file": "ui/src/pages/monitoring/radio/WeekStrip.tsx",
+  "old": "data-survey={lane.surveys.get(index)?.ok || undefined}",
+  "new": "data-survey={lane.surveys.has(index) || undefined}",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "an evaluation of the old channel reads as one of the new",
+  "file": "ui/src/pages/monitoring/radio/Recommendation.tsx",
+  "old": "was && now && !sameChannel(was, now)",
+  "new": "was && now && sameChannel(was, now) && false",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "a proposal without its channel says stay",
+  "file": "ui/src/pages/monitoring/radio/words.ts",
+  "old": "if (decision === 'proposal') {",
+  "new": "if (decision === ('never' as never)) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/words.test.ts"
+ },
+ {
+  "name": "the other end's own signal is shown as this end's",
+  "file": "ui/src/pages/monitoring/radio/figures.ts",
+  "old": "value: dbm(told.remote_signal_dbm), note: reported",
+  "new": "value: dbm(told.signal_dbm ?? told.remote_signal_dbm), note: reported",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/figures.test.ts"
+ },
+ {
+  "name": "a test that never ran on the radio reads as one that did",
+  "file": "ui/src/pages/monitoring/radio/Ladder.tsx",
+  "old": "  if (!stages.frame) return 'The order did not run as it should.';\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "a move nobody planned has a gain that is still to come",
+  "file": "ui/src/pages/monitoring/radio/History.tsx",
+  "old": "move.by === 'person' ? absent : 'Not planned here'",
+  "new": "absent",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "one peer of a sector is offered as the other end",
+  "file": "ui/src/pages/monitoring/radio/linkForm.ts",
+  "old": "if (!radio || !peer || another) return null;",
+  "new": "if (!radio || !peer || (another && false)) return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/linkForm.test.ts"
+ },
+ {
+  "name": "a link could be committed to less than nothing",
+  "file": "ui/src/pages/monitoring/radio/linkForm.ts",
+  "old": "!Number.isFinite(value) || value <= 0",
+  "new": "!Number.isFinite(value)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/linkForm.test.ts"
+ }
+]
