@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { test, type Page } from '@playwright/test';
 import { openApp, settle, type OpenOptions, type Theme } from './support/app';
 import * as radio from './support/radioChanges';
-import { replaceChange, serve, SETTINGS, type World } from './support/radioWorld';
+import { replaceChange, serve, setFailing, SETTINGS, type World } from './support/radioWorld';
 
 const SHOTS = resolve(fileURLToPath(new URL('./shots/changes-radio', import.meta.url)));
 const THEME_FOLDER: Record<Theme, string> = { dark: 'night', light: 'day' };
@@ -180,6 +180,24 @@ const longNames = radio.retune({ title: 'Move the backhaul between the north rid
 
 const refused = radio.retune({ plan: undefined, over: { job_id: 'job2job2job2job2' } });
 
+const LINES = 'lines2lines2line';
+/** An ordinary change, half of whose job's log fell out from the middle. */
+const gap = (() => {
+  const lines = radio.changeOf({
+    id: LINES,
+    title: 'Name the uplink',
+    intent: { type: 'lines', lines: ['interface ether3', 'comment uplink'] } as never,
+    plan: {
+      ...radio.planOf(radio.retunePlan(), { commands: ['interface ether3', 'comment uplink'], protected_hits: [] }),
+      radio: undefined,
+    },
+    over: { origin: 'user', options: {} },
+  });
+  const { changes, jobs } = radio.underway(lines, 'connect', 'drift check', 'snapshot', 'backup', 'apply');
+  const others = Array.from({ length: 6 }, () => ({ ts: 1, level: 'info', message: 'SW9: connect — ok', device_id: 'sw9' }));
+  return { changes, jobs: [{ ...jobs[0], log: [...jobs[0].log, ...others], log_dropped: 12 }] };
+})();
+
 const SHOTS_OF: Record<string, Shot> = {
   retune: { world: { changes: [radio.retune()] }, route: change(radio.RETUNE) },
   'retune-1024': { world: { changes: [radio.retune()] }, route: change(radio.RETUNE), width: 1024, options: { dock: true } },
@@ -317,6 +335,18 @@ const SHOTS_OF: Record<string, Shot> = {
       await page.getByTestId('plans-replaced').waitFor();
     },
   },
+  /** The list could be read once, and then no more. */
+  'ledger-old': {
+    world: { changes: [lost], guards: [own], check: 'gone' },
+    route: change(radio.RETUNE),
+    width: 1280,
+    before: async (page) => {
+      await setFailing(page, 'changes.guards', { code: 'internal', message: 'the store is busy' });
+      await page.getByRole('button', { name: 'Read again: TOWER-A' }).click();
+      await page.getByTestId('ledger-old').waitFor();
+    },
+  },
+  'log-with-a-gap': { world: gap, route: change(LINES), width: 1280 },
   'drill-one-stage': { world: { changes: [radio.drill(1)] }, route: change('drill2drill2dril'), width: 1280 },
   'thousand-networks': { world: { changes: [crowded] }, route: change('survey2survey2su'), width: 1280 },
   list: {

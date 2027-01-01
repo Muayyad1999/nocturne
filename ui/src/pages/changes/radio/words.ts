@@ -495,7 +495,7 @@ export function approveSentence(facts: RadioFacts, risk: RiskLevel | undefined):
       return `Approving lets Nocturne move ${device} ${plan?.home ? 'back ' : ''}to ${where}${at}.${down}${looks}`;
     }
     case 'prepare':
-      return `Approving lets Nocturne add to the list of frequencies ${device} looks on${andAt}. Nocturne never takes an entry out again.`;
+      return `Approving lets Nocturne add to the list of frequencies ${device} looks on${andAt}. Every entry makes each later reconnection of this link a little slower, for good: Nocturne never takes one out again.`;
     case 'survey':
       return `Approving lets Nocturne run a survey on ${device}${at}${
         plan && plan.link_effect !== 'none' ? ', with the link down while it runs' : ''

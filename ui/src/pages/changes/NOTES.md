@@ -110,6 +110,13 @@ Events: `changes.changed`, `changes.progress`, `jobs.changed`,
   the middle and compares). A record that says `applying` is therefore never
   taken for the whole of what was done. While a device is worked on, what
   each line answered is not known yet, and the card says so.
+* **No step is said to come next where there may have been more than are
+  shown.** The job can be gone or unreadable, and a long log loses lines from
+  its middle, which can be the rest of one device of many (`underwayOn`). The
+  card then ends with the last step it knows and says what is missing, for
+  every kind of change. A line that does not begin with the name the inventory
+  has now (a renamed device) gives a step only if this page knows that step:
+  a device's own name can read like one (`HQ: core — 2`).
 * **`templates.*` is not in this build.** The source is offered disabled with
   that as its reason. `TemplatePicker` exists for builds that have the
   methods and reads their answers defensively, because no spec in this
@@ -171,12 +178,24 @@ what they answer.
   refusal stays on the page with its reason (`planRefusal`); the toast only
   counts devices.
 * **The list of armed reverts is asked again with every change event and once
-  a minute.** The contract has no event for an entry that a read closes.
-* **A change whose job was broken off is neither running nor over.** Nocturne
+  a minute.** The contract has no event for an entry that a read closes. When
+  it cannot be read again, the last one stays on the page and is called old,
+  and nothing on it is said to be there still, or gone.
+* **A change whose job has ended is neither running nor over.** Nocturne
   was closed in the middle, and marks the change when it starts again, from
   what it then reads (`spec-radio.md`, "A restart of Nocturne during a radio
-  change"). Until then the page says that, names what is read, and offers no
-  "Stop": there is nothing left to stop.
+  change"). An ordinary close cancels the job, a crash leaves it failed; both
+  are the same here. A job ends a moment after its change is marked, so the
+  change is read once more before anything is said (`readAfter` in `live.ts`).
+  Until it is marked the page says that it was broken off, names what is read,
+  and offers no "Stop": there is nothing left to stop.
+* **A way back is announced only for a failure that has one.** Once the move
+  is decided (`disarmed`, `witness`, `final backup` in `order.ts`) a step that
+  fails leaves the link where it is.
+* **The typed name stands for everything the plan found**, a move home's too:
+  its own sentences come first, and what else was found is named after them.
+* **A figure only one side has is not a difference.** It is called that, and
+  counts neither for nor against the two agreeing.
 
 The engine cannot plan a radio change yet. `tests/changes-radio.spec.ts` and
 `tests/changes-radio.shots.ts` therefore run on the mock transport with plans

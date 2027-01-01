@@ -370,7 +370,7 @@ test.describe('each kind of radio change', () => {
       '/interface wireless set wlan1 scan-list=default,5745,5795',
     ]);
     await expect(page.getByRole('region', { name: 'Approval' })).toContainText(
-      'Nocturne never takes an entry out again.',
+      'Every entry makes each later reconnection of this link a little slower, for good: Nocturne never takes one out again.',
     );
   });
 
@@ -538,6 +538,7 @@ test.describe('approving a radio change', () => {
       'Nocturne could not test the path, the signal or the list of TOWER-B before sending. The list the plan shows is the one last read, with its date.',
       'The revert on TOWER-B, armed at 2026-11-14 20:10:00 and due at 2026-11-14 20:18:30, may still run and put scan-list back to default,5745, which looks on 5755/40.',
       'If TOWER-B does not register on 5755/40, TOWER-A is left exactly as it was found.',
+      'What else was found in this plan: “Never checked on a real device”.',
     ]);
     // It stands with the box it belongs to, above it.
     const statement = await page.getByTestId('confirm-statement').boundingBox();

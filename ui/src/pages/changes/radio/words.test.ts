@@ -171,7 +171,7 @@ describe('approving', () => {
 
   it('gives the risk to the change and not to the clause before it', () => {
     expect(approveSentence(facts(prepare()), 'critical')).toBe(
-      'Approving lets Nocturne add to the list of frequencies TOWER-B looks on, at critical risk. Nocturne never takes an entry out again.',
+      'Approving lets Nocturne add to the list of frequencies TOWER-B looks on, at critical risk. Every entry makes each later reconnection of this link a little slower, for good: Nocturne never takes one out again.',
     );
     expect(approveSentence(facts(drill(2)), 'medium')).toBe(
       'Approving lets Nocturne arm a revert on TOWER-A and wait until it has run, at medium risk.',
