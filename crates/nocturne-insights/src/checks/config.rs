@@ -361,3 +361,34 @@ pub fn config_changed_outside_nocturne(
 #[cfg(test)]
 #[path = "config_tests.rs"]
 mod tests;
+
+// TEMPORARY-TIMING-BEGIN
+#[cfg(test)]
+mod timing {
+    #[allow(unused_imports)]
+    use super::*;
+    const CONFIG: &str = include_str!("../../../nocturne-ai/timing-config.txt");
+    fn time(label: &str, mut run: impl FnMut()) {
+        let start = std::time::Instant::now();
+        run();
+        let cold = start.elapsed().as_secs_f64();
+        let mut each = Vec::new();
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            run();
+            each.push(start.elapsed().as_secs_f64());
+        }
+        each.sort_by(f64::total_cmp);
+        println!("TIME {label}: best {:.3} s, median {:.3} s, first {cold:.3} s", each[0], each[1]);
+    }
+    #[test]
+    #[ignore]
+    fn timing() {
+        let lines: Vec<&str> = CONFIG.lines().step_by(10).collect();
+        time("insights, 2,000 lines one by one", || {
+            let redactor = Redactor::new();
+            for line in &lines { std::hint::black_box(redactor.redact(line.trim())); }
+        });
+    }
+}
+// TEMPORARY-TIMING-END
