@@ -116,7 +116,7 @@ export function whyNoLinks(
     return {
       title: 'This version of Nocturne cannot read radios yet',
       description:
-        'Nothing is wrong with your radios or your settings, and this page has sent nothing to them. Reading MikroTik radios comes with a later version. Until then only a device type of your own can read one.',
+        'The reason is not your radios or your settings, and this page has sent nothing to them. Reading MikroTik radios comes with a later version. Until then only a device type of your own can read one.',
       next: 'device_types',
     };
   }
