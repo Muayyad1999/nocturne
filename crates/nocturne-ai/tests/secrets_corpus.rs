@@ -1,9 +1,13 @@
 //! The built-in rules held to the corpus of every maker's secret commands.
 
+use std::collections::HashSet;
+
 use nocturne_ai::Redactor;
 
 mod secrets;
-use secrets::{PLACES, Wanted, corpus, hold, leaves_ordinary_lines, lost, ordinary, sources};
+use secrets::{
+    PLACES, Place, Wanted, corpus, hold, holes, leaves_ordinary_lines, lost, sources, survivor,
+};
 
 #[test]
 fn the_built_in_rules_hide_every_secret_of_the_corpus_and_nothing_else() {
@@ -19,4 +23,212 @@ fn the_built_in_rules_hide_every_secret_of_the_corpus_and_nothing_else() {
 #[test]
 fn a_line_without_a_secret_is_left_exactly_as_it_is() {
     leaves_ordinary_lines("the built-in rules", |text| Redactor::new().redact(text));
+}
+
+/// `lost.txt` is a list of decisions, and a line that is no longer lost is a
+/// decision nobody has to live with any more.
+#[test]
+fn every_ordinary_line_that_is_lost_is_written_down_and_still_is() {
+    for (platform, line) in lost() {
+        assert_ne!(
+            Redactor::new().redact(line),
+            line,
+            "[{platform}] `{line}` is readable now: move it to ordinary.txt"
+        );
+    }
+}
+
+/// Everything at once: one chat reads the whole corpus, as one that looks at
+/// a network of every maker does, and each line still comes back as it was.
+#[test]
+fn what_was_hidden_comes_back_byte_for_byte_when_the_model_hands_it_back() {
+    for end in ["\n", "\r\n"] {
+        let text: String = corpus()
+            .iter()
+            .map(|entry| entry.text.replace('\n', end) + end + "interface Vlan10" + end)
+            .collect();
+        let redactor = Redactor::new();
+        let hidden = redactor.redact(&text);
+        for entry in corpus() {
+            for value in &entry.values {
+                let piece = survivor(value, &hidden);
+                assert!(
+                    // A PIN of four digits is a port somewhere else.
+                    piece.is_none() || value.len() < 6,
+                    "`{piece:?}` of [{}] {:?} is shown",
+                    entry.platform,
+                    entry.text
+                );
+            }
+        }
+        let back = redactor.restore(&hidden);
+        assert_eq!(back.unresolved, Vec::<String>::new());
+        assert_eq!(back.text, text);
+        assert_eq!(
+            redactor.redact(&hidden),
+            hidden,
+            "a second pass changes nothing"
+        );
+    }
+}
+
+/// RouterOS breaks a long line of an export where its width runs out, with a
+/// `\` and an indented rest: between any two words, and inside a value.
+#[test]
+fn a_secret_is_hidden_wherever_the_device_broke_its_line() {
+    let mut asked = 0;
+    for entry in corpus() {
+        if entry.platform != "mikrotik_routeros" || !entry.is_one_line() {
+            continue;
+        }
+        let text = &entry.text;
+        let starts: Vec<usize> = text
+            .char_indices()
+            .skip(1)
+            // Not behind a `\`: that would be another character.
+            .filter(|(at, _)| !text[..*at].ends_with('\\'))
+            .map(|(at, _)| at)
+            .step_by(3)
+            .collect();
+        for at in starts {
+            let broken = format!(
+                "# a line before\n{}\\\n    {}\n# after\n",
+                &text[..at],
+                &text[at..]
+            );
+            let redactor = Redactor::new();
+            let hidden = redactor.redact(&broken);
+            asked += 1;
+            // The two halves of a value broken in its middle are asked for
+            // as what they are: two pieces.
+            let joined = hidden.replace("\\\n    ", "");
+            for value in &entry.values {
+                assert!(
+                    survivor(value, &hidden).is_none() && survivor(value, &joined).is_none(),
+                    "`{value}` is shown\n in {broken:?}\nout {hidden:?}"
+                );
+            }
+            assert_eq!(redactor.restore(&hidden).text, broken);
+        }
+    }
+    assert!(asked > 2_000, "only {asked} places were tried");
+}
+
+/// A key file read in pages, a scrollback, the tail of a log: the text begins
+/// or ends anywhere in a key.
+#[test]
+fn no_window_onto_a_private_key_shows_a_line_of_it() {
+    let keys: Vec<_> = corpus()
+        .into_iter()
+        .filter(|entry| {
+            entry
+                .values
+                .iter()
+                .any(|value| value.contains("PRIVATE KEY"))
+        })
+        .collect();
+    assert!(keys.len() >= 4);
+    for entry in keys {
+        let text = format!("hostname CORE\n{}\nhostname AFTER\n", entry.text);
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        for first in 0..lines.len() {
+            for last in first + 1..=lines.len() {
+                let window = lines[first..last].concat();
+                // A window with neither end of the key in it is a page of
+                // letters, and nothing says whose: see the terminal's and the
+                // log's redactors, which are told the lines round it.
+                if !window.contains("-----BEGIN") && !window.contains("-----END") {
+                    continue;
+                }
+                let shown = Redactor::new().redact(&window);
+                for value in &entry.values {
+                    let piece = survivor(value, &shown);
+                    assert!(piece.is_none(), "{piece:?} of\n{window}\nin\n{shown}");
+                }
+                for kept in ["hostname CORE", "hostname AFTER"] {
+                    assert_eq!(shown.contains(kept), window.contains(kept), "{shown}");
+                }
+            }
+        }
+    }
+}
+
+/// What a person sees of a short number must be right both ways: the one that
+/// is a password is hidden, the one that says which kind of password is not.
+#[test]
+fn a_short_number_is_hidden_where_the_words_leave_no_doubt_and_nowhere_else() {
+    let hidden = |line: &str| holes(&Redactor::new().redact(line));
+    for (line, expected) in [
+        (
+            "username desk password 0 2580",
+            "username desk password 0 @@",
+        ),
+        ("enable password 2580", "enable password @@"),
+        (" password 2580", " password @@"),
+        (
+            "snmp-server community 2580 RO",
+            "snmp-server community @@ RO",
+        ),
+        (
+            "/interface lte set lte1 pin=2580",
+            "/interface lte set lte1 pin=@@",
+        ),
+        (" password 7", " password 7"),
+        (" secret 10", " secret 10"),
+        ("enable secret 5", "enable secret 5"),
+        (
+            "ntp authentication-key 1 md5",
+            "ntp authentication-key 1 md5",
+        ),
+        ("ntp server 10.0.0.1 key 100", "ntp server 10.0.0.1 key 100"),
+        (" key 2580", " key 2580"),
+        (" tunnel key 2580", " tunnel key 2580"),
+    ] {
+        assert_eq!(hidden(line), expected, "{line}");
+    }
+    // And none of the numbers that stayed took a place in the table.
+    let redactor = Redactor::new();
+    redactor.redact(" password 7\nntp authentication-key 1 md5\n key 2580\n");
+    assert!(redactor.export().entries.is_empty());
+}
+
+/// The corpus is only worth what is in it.
+#[test]
+fn the_corpus_covers_every_device_type_and_says_where_each_line_is_from() {
+    let corpus = corpus();
+    let sources: HashSet<&str> = sources().into_iter().collect();
+    let mut values = HashSet::new();
+    let mut platforms: HashSet<&str> = HashSet::new();
+    for entry in &corpus {
+        platforms.insert(entry.platform);
+        assert!(
+            sources.contains(entry.source),
+            "`{}` is no source: {}",
+            entry.source,
+            entry.text
+        );
+        for value in &entry.values {
+            assert!(values.insert(value.clone()), "`{value}` is there twice");
+        }
+        assert!(entry.at(Place::Middle, &entry.text).is_some());
+    }
+    for platform in [
+        "arista_eos",
+        "arubaos",
+        "aruba_cx",
+        "cisco_asa",
+        "cisco_ios",
+        "cisco_nxos",
+        "cisco_xr",
+        "fortios",
+        "h3c_comware",
+        "hp_procurve",
+        "huawei_vrp",
+        "juniper_junos",
+        "linux",
+        "mikrotik_routeros",
+        "panos",
+    ] {
+        assert!(platforms.contains(platform), "nothing of {platform}");
+    }
 }

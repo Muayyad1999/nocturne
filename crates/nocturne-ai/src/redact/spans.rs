@@ -101,13 +101,29 @@ fn by_rule(rule: &Regex, sure: Sure, text: &str, found: &mut dyn FnMut(Range<usi
         if already_masked(value) {
             continue;
         }
-        let line = text[..span.start].rfind('\n').map_or(0, |found| found + 1);
-        let after = &text[end..];
-        let after = &after[..after.find('\n').unwrap_or(after.len())];
-        if is_one(sure, &text[line..span.start], value, quoted, after) {
+        let (before, after) = around(text, span.start, end);
+        if is_one(sure, before, value, quoted, after) {
             found(span);
         }
     }
+}
+
+/// The line a value stands in, up to it and behind it. Of a line without an
+/// end (JSON on one line, a script) as much as tells what the value is, or
+/// reading it once for every value would take all day.
+fn around(text: &str, start: usize, end: usize) -> (&str, &str) {
+    const NEAR: usize = 2_000;
+    let floor = (start.saturating_sub(NEAR)..=start)
+        .find(|at| text.is_char_boundary(*at))
+        .unwrap_or(start);
+    let before = &text[floor..start];
+    let before = &before[before.rfind('\n').map_or(0, |found| found + 1)..];
+    let ceiling = (end..=(end + NEAR).min(text.len()))
+        .rev()
+        .find(|at| text.is_char_boundary(*at))
+        .unwrap_or(end);
+    let after = &text[end..ceiling];
+    (before, &after[..after.find('\n').unwrap_or(after.len())])
 }
 
 fn next_char(text: &str, at: usize) -> usize {
@@ -203,29 +219,23 @@ impl Candidates {
             text: String::new(),
             pieces: Vec::new(),
         };
-        let bytes = text.as_bytes();
+        let broken = broken_lines(text);
+        for lines in &broken {
+            out.push_broken(text, lines.clone());
+        }
         let mut at = 0;
         while let Some(word) = WORTH_A_LOOK.find_at(text, at) {
-            let mut start = line_start(text, word.start());
-            let mut end = line_end(text, word.start());
-            let first = start;
-            while start > at && goes_on(text, start - 1) {
-                start = line_start(text, start - 1);
-            }
-            let broken = start < first || (end < text.len() && goes_on(text, end));
-            if !broken {
-                out.push(text, start..end);
-                out.text.push('\n');
-            } else {
-                while end < text.len() && goes_on(text, end) {
-                    end = line_end(text, end + 1);
+            let next = broken.partition_point(|lines| lines.end <= word.start());
+            let end = match broken.get(next) {
+                Some(lines) if lines.start <= word.start() => lines.end,
+                _ => {
+                    let end = line_end(text, word.start());
+                    out.push(text, line_start(text, word.start())..end);
+                    out.text.push('\n');
+                    end
                 }
-                out.push_broken(text, start..end);
-            }
+            };
             at = end;
-            if at >= bytes.len() {
-                break;
-            }
         }
         out
     }
@@ -235,7 +245,11 @@ impl Candidates {
         self.text.push_str(&text[piece]);
     }
 
+    /// Each of the lines, and then all of them joined, if the whole has
+    /// anything to look at: the break may be inside the very word that says
+    /// so (`p\`, `assword=…`).
     fn push_broken(&mut self, text: &str, lines: Range<usize>) {
+        let (length, pieces) = (self.text.len(), self.pieces.len());
         let mut at = lines.start;
         let mut joined = Vec::new();
         while at < lines.end {
@@ -243,11 +257,12 @@ impl Candidates {
             self.push(text, at..end);
             self.text.push('\n');
             // For the whole: without the `\` and without the indentation.
+            // RouterOS indents by four, so a fifth space was there before.
             let line = &text[at..end];
-            let from = if at == lines.start {
-                0
-            } else {
-                line.len() - line.trim_start_matches([' ', '\t']).len()
+            let from = match line.len() - line.trim_start_matches([' ', '\t']).len() {
+                _ if at == lines.start => 0,
+                5 => 4,
+                indentation => indentation,
             };
             let to = if end < lines.end {
                 line.trim_end_matches('\r').len().saturating_sub(1)
@@ -257,10 +272,16 @@ impl Candidates {
             joined.push(at + from..at + to.max(from));
             at = end + 1;
         }
+        let whole = self.text.len();
         for piece in joined {
             self.push(text, piece);
         }
-        self.text.push('\n');
+        if WORTH_A_LOOK.is_match(&self.text[whole..]) {
+            self.text.push('\n');
+        } else {
+            self.text.truncate(length);
+            self.pieces.truncate(pieces);
+        }
     }
 
     /// Where a span of these lines stands in the text they are from.
@@ -280,6 +301,28 @@ fn line_start(text: &str, at: usize) -> usize {
 
 fn line_end(text: &str, at: usize) -> usize {
     text[at..].find('\n').map_or(text.len(), |found| at + found)
+}
+
+/// Lines that are one: every run of lines of which each but the last ends
+/// in `\`.
+fn broken_lines(text: &str) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = Vec::new();
+    for (slash, _) in text.match_indices('\\') {
+        let rest = &text[slash + 1..];
+        let ends = rest.starts_with('\n') || rest.starts_with("\r\n");
+        if !ends || out.last().is_some_and(|lines| slash < lines.end) {
+            continue;
+        }
+        let mut end = line_end(text, slash);
+        if !goes_on(text, end) {
+            continue;
+        }
+        while end < text.len() && goes_on(text, end) {
+            end = line_end(text, end + 1);
+        }
+        out.push(line_start(text, slash)..end);
+    }
+    out
 }
 
 /// Does the line that ends at `end` go on with the next?

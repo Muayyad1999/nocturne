@@ -201,9 +201,11 @@ const RULES: &[(Sure, &str)] = &[
         Number,
         r"(?:^|[^=\w-])(?:server-key|secret-key|shared-key) {T}{V}",
     ),
+    // `key 2580` opens a key of that number in a chain.
+    (Word, r"{C}key {T}{V}{E}"),
     (
         Number,
-        r"{C}(?:pac )?key (?:(?:accounting|authentication|authorization) )?{T}{V}{E}",
+        r"{C}(?:pac key|key (?:accounting|authentication|authorization)) {T}{V}{E}",
     ),
     (Number, r"\baaa-server \S+ \(\S+\) host \S+ {V}"),
     // --- IKE, IPsec, VPN ------------------------------------------------------------
