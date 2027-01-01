@@ -1,0 +1,5 @@
+From;Port;To;Port;Colour;Length (m);No.
+SW-CORE;Gi1/0/1;SW-B2;23;blue;15;W-001
+SW-CORE;Gi1/0/2;SW-A1;24;yellow;7,5;W-002
+SW-CORE;Gi1/0/3;Router;1;red;0,5;W-003
+SW-CORE;Gi1/0/99;SW-A1;23;red;0,5;W-004

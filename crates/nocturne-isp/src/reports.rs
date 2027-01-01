@@ -448,13 +448,7 @@ pub fn summary(app: &App, settings: &Settings) -> AppResult<Summary> {
         let entry = by_currency.entry(currency.code()).or_insert((currency, 0));
         entry.1 += count;
     }
-    let active = db::subscriptions(
-        store,
-        &db::SubscriptionQuery {
-            state: Some("active".to_string()),
-            ..db::SubscriptionQuery::default()
-        },
-    )?;
+    let active = db::sold(store, None)?;
     let mut invoices = InvoiceCounts::default();
     for (state, count) in db::invoice_counts(store)? {
         let count = u32::try_from(count).unwrap_or(u32::MAX);

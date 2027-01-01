@@ -1,0 +1,5 @@
+SW-B2 Library
+SW-1 Building B Floor 2 Room 204
+SW-2 Building D
+Camera 12 Building A
+AP-3 Library

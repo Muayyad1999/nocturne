@@ -103,7 +103,7 @@ async fn a_float_is_refused_wherever_money_is_entered() {
         )
         .await;
     assert!(
-        err.message.contains("whole number of minor units"),
+        err.message.contains("whole number of its smallest unit"),
         "{}",
         err.message
     );
