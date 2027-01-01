@@ -114,13 +114,24 @@ async fn a_site_that_a_rule_selects_by_is_filled_only_if_somebody_says_so() {
         .write(json!([{"op": "gear.put", "ref": "SW-1", "place": "Closet 2A"}]))
         .await;
     assert_eq!(world.site(&id).await, "");
-    world
+
+    // The tick comes afterwards: it stands there already, and it is a step
+    // all the same.
+    let done = world
         .ask(
             "places.set",
             json!({"things": ["SW-1"], "to": "Closet 2A", "fill_site": true}),
         )
         .await;
     assert_eq!(world.site(&id).await, "Building B");
+    assert_eq!(done["counts"]["changed"], 1);
+    assert_eq!(
+        world.titles(json!({"limit": 1})).await,
+        ["Filled the Site of 1 device"]
+    );
+    world.ask("places.undo", json!({"step": done["step"]})).await;
+    assert_eq!(world.site(&id).await, "");
+    assert_eq!(world.path("SW-1").await, "Building B / Closet 2A");
 }
 
 #[tokio::test]
