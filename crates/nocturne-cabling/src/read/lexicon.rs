@@ -291,12 +291,12 @@ const AT_THE_END: &[(Sense, &str)] = &[
     (Own, "own local eigener eigen lokal lokaler"),
     (
         From,
-        "from source src von quelle start aend enda sidea aside seitea a",
+        "from source src von quelle start aend enda sidea aside seitea",
     ),
     (
         To,
         "to destination dest dst target nach ziel end far farend remote bend endb sideb \
-         bside seiteb zend endz bis gegenstelle b peer",
+         bside seiteb zend endz bis gegenstelle peer",
     ),
     (
         Panel,

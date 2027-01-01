@@ -5,10 +5,20 @@
 //! fills this folder (`docs/dev/spec-physical.md`, "Text that becomes
 //! operations").
 
+mod around;
+mod asks;
 pub mod bytes;
 pub mod cell;
 pub mod grid;
+mod layout;
 mod lexicon;
 mod role;
+mod types;
 
+pub use around::{Around, Device, Records};
 pub use role::{About, Plain, Role, SECRET_NAME};
+pub use types::{
+    Answer, Because, Choices, Corrected, Field, FieldKind, Free, FromElsewhere, Held, Holder, Keep,
+    Named, NewPlace, NewSecrets, NewThings, Pair, Question, ReadCell, ReadColumn, ReadRow, Reading,
+    RowStatus, Shared, Take, WillMake,
+};

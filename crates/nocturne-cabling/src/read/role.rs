@@ -122,6 +122,7 @@ plain! {
         OwnPort "own_port" "Its own port of that cable";
     }
     "A port" {
+        Thing "thing" "The thing it is on";
         Port "port" "Port";
         Label "label" "Label of the port";
         Sits "sits" "Who sits there";
