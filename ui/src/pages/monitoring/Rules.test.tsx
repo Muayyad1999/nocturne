@@ -7,6 +7,7 @@ import { RpcError } from '@/api/errors';
 import type { ChannelRow } from '@/api/types/monitor';
 import { screenChannel } from '@/app/LocalAlerts/harness.fixture';
 import { toast } from '@/design/Toast';
+import { formatTime } from '@/lib/time';
 import { engine } from './engine.fixture';
 import { button, dialog, emit, page, press, settle, words } from './pageKit.fixture';
 import { RulesTab } from './Rules';
@@ -115,9 +116,13 @@ it('lists that could not be read are not called empty', async () => {
   expect(text()).not.toContain('The channels could not be read');
 
   // Read once and then not again: what is known stays, with its age.
+  const read = Date.now();
+  await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
   engine.answers['notify.channels.list'] = new RpcError('internal', 'disk full');
   await emit('monitor.status_changed', { what: 'channel' });
-  expect(text()).toMatch(/The channels could not be read again\. They are shown as they were at \d\d:\d\d/);
+  expect(text()).toContain('The channels could not be read again.');
+  const from = /as they were at (\d\d:\d\d:\d\d)/.exec(text())?.[1];
+  expect([formatTime(read - 1_000), formatTime(read)], 'when they were read, not when that failed').toContain(from);
   expect(row('Nocturne screens')).toBeDefined();
 });
 

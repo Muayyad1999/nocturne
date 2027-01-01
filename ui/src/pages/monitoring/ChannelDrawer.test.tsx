@@ -13,9 +13,12 @@
  * others must not stand in its way.
  */
 
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useConnection } from '@/api/connection';
 import { RpcError } from '@/api/errors';
 import type { ChannelRow, ScreenSound } from '@/api/types/monitor';
+import { useThisScreen } from '@/app/LocalAlerts';
 import { screenChannel } from '@/app/LocalAlerts/harness.fixture';
 import { ChannelDrawer } from './ChannelDrawer';
 import { engine } from './engine.fixture';
@@ -27,12 +30,14 @@ vi.mock('@/api/client', async (original) => {
 });
 
 const samples = vi.hoisted(() => [] as string[]);
+/** What a press on Play comes to. */
+const outcome = vi.hoisted(() => ({ now: 'played' }));
 vi.mock('@/app/LocalAlerts', async (original) => ({
   ...(await original<object>()),
   // The sound itself is the shell's, and tested there.
   playSample: (sound: ScreenSound) => {
     samples.push(sound);
-    return Promise.resolve('played');
+    return Promise.resolve(outcome.now);
   },
 }));
 
@@ -72,9 +77,17 @@ const text = () => words(dialog());
 /** What the example says and shows. */
 const example = () => [...document.querySelectorAll('[aria-label="Example"] dd')].map(words);
 
+/** This screen's own choices, as its settings make them. */
+let choose: ReturnType<typeof useThisScreen>[1] | undefined;
+function Chooser() {
+  [, choose] = useThisScreen();
+  return null;
+}
+
 beforeEach(() => {
   closed.mockReset();
   samples.length = 0;
+  outcome.now = 'played';
   engine.answers['notify.channels.list'] = [builtin()];
   engine.answers['notify.channels.save'] = (params: object) => params;
   engine.answers['notify.channels.test'] = { sent: true, attempts: 1 };
@@ -153,14 +166,86 @@ describe('a screen channel', () => {
     expect(statuses().join()).toContain('A test went to every open screen listening to Nocturne screens. On this one,');
   });
 
+  it('a press on Play that could not be heard says so, and where to look', async () => {
+    await page.open(
+      <>
+        <Chooser />
+        <ChannelDrawer channel={builtin()} onClose={closed} />
+      </>,
+    );
+    outcome.now = 'waiting_for_click';
+    await press(button('Play the sound for critical alerts'));
+    expect(text()).toContain('This browser did not let the page play it.');
+    outcome.now = 'unavailable';
+    await press(button('Play the sound for critical alerts'));
+    expect(text()).toContain('This browser cannot play sound from a page.');
+    outcome.now = 'played';
+    act(() => choose?.({ volume: 0 }));
+    await press(button('Play the sound for critical alerts'));
+    expect(text()).toContain('The volume of this screen is 0');
+    expect(text()).not.toContain('Played at');
+    act(() => choose?.({ volume: 70 }));
+  });
+
+  it('the desktop application listens to every channel, whatever was ticked in a browser', async () => {
+    await page.open(
+      <>
+        <Chooser />
+        <ChannelDrawer channel={builtin()} onClose={closed} />
+      </>,
+    );
+    act(() => {
+      choose?.({ listen: ['another'] });
+      useConnection.setState({ transport: 'tauri' });
+    });
+    await press(button('Test on every open screen…'));
+    await press(button('Play the test'));
+    act(() => {
+      choose?.({ listen: 'all' });
+      useConnection.setState({ transport: 'http' });
+    });
+    expect(statuses().join()).toContain('On this one, the line across the top says so');
+  });
+
+  it('what its floor keeps away is marked beside its sound', async () => {
+    await show(builtin());
+    const away = () =>
+      [...document.querySelectorAll('[aria-label^="Sound for"]')]
+        .filter((el) => words(el.closest('div[class*="sound"]')).includes('Not sent here'))
+        .map((el) => el.getAttribute('aria-label'));
+    expect(away()).toEqual(['Sound for medium alerts', 'Sound for low alerts', 'Sound for info alerts']);
+    await put(list('Only from'), 'low');
+    expect(away()).toEqual(['Sound for info alerts']);
+  });
+
+  it('a tick taken away and put back loses nothing that stood under it', async () => {
+    await show(builtin());
+    await put(input('Seconds between rings'), '120');
+    const again = box('Ring again until somebody acknowledges the alert');
+    await press(again);
+    expect(input('Seconds between rings')).toBeUndefined();
+    await press(again);
+    expect(input('Seconds between rings')?.value).toBe('120');
+
+    const quiet = box('Make no sound and say nothing at certain hours');
+    await press(quiet);
+    await put(input('Quiet from'), '20:30');
+    await press(box('Sunday'));
+    await press(quiet);
+    await press(quiet);
+    expect(input('Quiet from')?.value).toBe('20:30');
+    expect(box('Sunday')?.checked).toBe(false);
+  });
+
+  it('switched off, it says what that silences and where the alerts are then', async () => {
+    await show(builtin());
+    const says = 'Switched off, it makes no sound, shows no line and no system notification on any screen.';
+    expect(text()).not.toContain(says);
+    await press(box('Channel is on'));
+    expect(text()).toContain(says);
+  });
+
   it('after a test, a screen that does not listen to it says so, and a failed one says why', async () => {
-    window.localStorage.setItem('nocturne.screen', JSON.stringify({ v: 1 }));
-    const { useThisScreen } = await import('@/app/LocalAlerts');
-    let choose: ReturnType<typeof useThisScreen>[1] | undefined;
-    function Chooser() {
-      [, choose] = useThisScreen();
-      return null;
-    }
     await page.open(
       <>
         <Chooser />

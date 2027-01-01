@@ -135,12 +135,19 @@ it('one that could not be read again says how old what it shows is, until it can
 });
 
 it('a failed read is not held against a row read after it', async () => {
-  engine.answers['alerts.get'] = new RpcError('internal', 'disk full');
   await open('?alert=a1');
+  const drawer = () => words(dialog('The cooling has stopped'));
+  const list = engine.answers['alerts.list'];
+  engine.answers['alerts.get'] = new RpcError('internal', 'disk full');
+  engine.answers['alerts.list'] = () => new Promise(() => {});
+  await emit('alerts.changed');
+  expect(drawer()).toContain('could not be read again');
+  // Then the list is answered, and the alert itself is still waited for.
   engine.answers['alerts.get'] = () => new Promise(() => {});
+  engine.answers['alerts.list'] = list;
   await change('a1', { state: 'acknowledged', acked_at: Date.now(), ack_note: 'on my way' });
-  expect(words(dialog('The cooling has stopped'))).toContain('on my way');
-  expect(words(dialog('The cooling has stopped'))).not.toContain('could not be read');
+  expect(drawer()).toContain('on my way');
+  expect(drawer()).not.toContain('could not be read');
 });
 
 it('one opened again after a while is asked for once, not twice', async () => {
@@ -149,6 +156,36 @@ it('one opened again after a while is asked for once, not twice', async () => {
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   await page.go('/monitoring/alerts?alert=a1');
   expect(engine.asked('alerts.get')).toEqual([{ id: 'a1' }, { id: 'a1' }]);
+});
+
+it('a note typed for one alert is not left for the next one that is opened', async () => {
+  await open('?alert=a1');
+  const note = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note"]');
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(note(), 'the fan is seized');
+    note()?.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.go('/monitoring/alerts?alert=a2');
+  expect(dialog('SW2 is not answering')).toBeDefined();
+  expect(note()?.value).toBe('');
+  await page.go('/monitoring/alerts?alert=a1');
+  await press(button('Acknowledge'));
+  expect(engine.asked('alerts.ack')).toEqual([{ id: 'a1', note: undefined }]);
+});
+
+it('closing an alert leaves the rest of the address as it was', async () => {
+  await open('?from=mail&alert=a1');
+  await key('Escape');
+  expect(page.address()).toBe('/monitoring/alerts?from=mail');
+});
+
+it('a snoozed alert offers the end of its snooze, not another one', async () => {
+  alerts = [firing({ id: 'a1', title: 'The cooling has stopped', snoozed_until: Date.now() + 3_600_000 })];
+  await open('?alert=a1');
+  await press(button('Snooze'));
+  expect([...document.querySelectorAll('[role="menuitem"]')].map(words)).toEqual(['Cancel the snooze']);
+  await press(named('[role="menuitem"]', 'Cancel the snooze'));
+  expect(engine.asked('alerts.snooze')).toEqual([{ id: 'a1', minutes: 0 }]);
 });
 
 it('a row that is opened puts its alert in the address, for a link to somebody else', async () => {
