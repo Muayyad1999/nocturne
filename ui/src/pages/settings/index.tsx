@@ -22,6 +22,7 @@ import { Credentials } from './Credentials';
 import { DeviceTypes } from './DeviceTypes';
 import { General } from './General';
 import { PlacesSettings } from '@/pages/places/settings/PlacesSettings';
+import { Screen } from './Screen';
 import { Security } from './Security';
 import { availableSections, type SettingsSection } from './sections';
 import styles from './Settings.module.css';
@@ -29,6 +30,7 @@ import styles from './Settings.module.css';
 /** The sections this slice implements. Others are hidden until someone does. */
 const BODIES: Record<string, () => React.ReactElement> = {
   general: General,
+  screen: Screen,
   security: Security,
   credentials: Credentials,
   'device-types': DeviceTypes,
