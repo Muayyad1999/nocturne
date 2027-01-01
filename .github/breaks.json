@@ -1,0 +1,177 @@
+[
+ {
+  "name": "profile: RouterOS computes again",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "  computed: false\n",
+  "new": "  computed: true\n",
+  "test": "cargo test -p nocturne-drivers --lib a_device_type_that_refuses"
+ },
+ {
+  "name": "plan: an intended configuration is planned all the same",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "(Intent::Intended { .. }, Some(why)) = (intent, by_hand)",
+  "new": "(Intent::Intended { exact: true, .. }, Some(why)) = (intent, by_hand)",
+  "test": "cargo test -p nocturne-changes --test by_hand nothing_that_would"
+ },
+ {
+  "name": "plan: no name asked for without a switch",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "platform.profile.config.guard.is_none() && matches!(intent, Intent::Lines { .. })",
+  "new": "false && matches!(intent, Intent::Lines { .. })",
+  "test": "cargo test -p nocturne-changes --test by_hand before_approval"
+ },
+ {
+  "name": "apply: an old computed plan is sent",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "(Intent::Intended { .. }, Some(why)) = (intent, &by_hand)",
+  "new": "(Intent::Intended { exact: false, .. }, Some(why)) = (intent, &by_hand)",
+  "test": "cargo test -p nocturne-changes --test by_hand a_computed_plan"
+ },
+ {
+  "name": "apply: a refused line is rolled back",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "        if let Some(why) = by_hand {\n            leave_as_is(\n                &mut run, &mut cli, app,",
+  "new": "        if let Some(why) = by_hand.filter(|_| false) {\n            leave_as_is(\n                &mut run, &mut cli, app,",
+  "test": "cargo test -p nocturne-changes --test by_hand a_line_refused"
+ },
+ {
+  "name": "apply: what is different is not kept",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "                    run.difference(&before, &after);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test by_hand an_accepted_line"
+ },
+ {
+  "name": "apply: a failure with lines in counts as failed",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "applied > 0 || states.contains(&TargetState::LeftAsIs)",
+  "new": "applied > 0",
+  "test": "cargo test -p nocturne-changes --test by_hand a_line_refused"
+ },
+ {
+  "name": "apply: clean without looking",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "accepted == Some(0) && changed == Ok(false)",
+  "new": "accepted == Some(0)",
+  "test": "cargo test -p nocturne-changes --test by_hand a_first_line"
+ },
+ {
+  "name": "apply: a lost session is rolled back",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    if let Some(why) = by_hand {\n        leave_as_is(\n            &mut run,\n            &mut cli,",
+  "new": "    if let Some(why) = by_hand.filter(|_| false) {\n        leave_as_is(\n            &mut run,\n            &mut cli,",
+  "test": "cargo test -p nocturne-changes --test by_hand a_lost_session"
+ },
+ {
+  "name": "verify: not predicted is a failure again",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "            not_run: true,\n            ..check(\n                true,",
+  "new": "            not_run: true,\n            ..check(\n                false,",
+  "test": "cargo test -p nocturne-changes --test by_hand an_accepted_line"
+ },
+ {
+  "name": "verify: not predicted passes for checked",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "            not_run: true,\n            ..check(",
+  "new": "            not_run: false,\n            ..check(",
+  "test": "cargo test -p nocturne-changes --test by_hand an_accepted_line"
+ },
+ {
+  "name": "verify: what the change switched off fails it",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "unpredicted && interface.admin_up == Some(true)",
+  "new": "false && interface.admin_up == Some(true)",
+  "test": "cargo test -p nocturne-changes --test by_hand an_interface"
+ },
+ {
+  "name": "verify: anything that went down is meant to be",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "&& now.admin_up == Some(false)",
+  "new": "&& now.admin_up.is_some()",
+  "test": "cargo test -p nocturne-changes --test by_hand an_interface"
+ },
+ {
+  "name": "verify: another order is exactly right",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "} else if !order.is_empty() {",
+  "new": "} else if false {",
+  "test": "cargo test -p nocturne-changes --lib what_nothing_predicts"
+ },
+ {
+  "name": "save: nothing to save is a failure to save",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "} else if cli.platform.profile.config.nothing_to_save() {",
+  "new": "} else if false {",
+  "test": "cargo test -p nocturne-changes --test by_hand an_accepted_line"
+ },
+ {
+  "name": "rollback: the undo becomes a draft",
+  "file": "crates/nocturne-changes/src/rollback.rs",
+  "old": "            && let Some(why) = platform.profile.config.why_not_computed()\n",
+  "new": "            && let Some(why) = platform.profile.config.why_not_computed().filter(|_| false)\n",
+  "test": "cargo test -p nocturne-changes --test by_hand an_undo_is_refused"
+ },
+ {
+  "name": "redact: the difference shows its values",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "            line.text = self.hide.line(&line.text);\n        }\n        let changed",
+  "new": "        }\n        let changed",
+  "test": "cargo test -p nocturne-changes --test secrets"
+ },
+ {
+  "name": "protect: no switch counts as a protected resource",
+  "file": "crates/nocturne-changes/src/protect.rs",
+  "old": "        .filter(|hit| hit.kind != NO_DEAD_MAN_SWITCH)\n        .count()",
+  "new": "        .count()",
+  "test": "cargo test -p nocturne-changes --test by_hand before_approval"
+ },
+ {
+  "name": "drift: in step whatever the order",
+  "file": "crates/nocturne-config/src/intended.rs",
+  "old": "        if !self.order.is_empty() {\n            false",
+  "new": "        if !self.order.is_empty() {\n            true",
+  "test": "cargo test -p nocturne-config --test drift firewall_rules"
+ },
+ {
+  "name": "restore: the change is created all the same",
+  "file": "crates/nocturne-config/src/intended.rs",
+  "old": "    let target = scope::target(app, &version.device_id)?;\n    refuse_computed(app, &target)?;\n",
+  "new": "    let target = scope::target(app, &version.device_id)?;\n",
+  "test": "cargo test -p nocturne-config --test drift nothing_is_handed"
+ },
+ {
+  "name": "assistant: not run reads as ok",
+  "file": "crates/nocturne-assistant/src/tools/changes.rs",
+  "old": "check[\"not_run\"].as_bool() == Some(true)",
+  "new": "false",
+  "test": "cargo test -p nocturne-assistant --test autonomy the_model_reads"
+ },
+ {
+  "name": "ui: a device that kept lines reads as clean",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "(result) => result?.state === 'left_as_is')\n        ?",
+  "new": "() => false)\n        ?",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes src/pages/config"
+ },
+ {
+  "name": "ui: every applied change was verified",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "if (results.every(configurationChecked)) return STATE_SENTENCE.applied;",
+  "new": "return STATE_SENTENCE.applied;",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes src/pages/config"
+ },
+ {
+  "name": "ui: the switch counts as a protected resource",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": ".filter((hit) => hit.kind !== NO_SWITCH)",
+  "new": ".filter(() => true)",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes src/pages/config"
+ },
+ {
+  "name": "ui: rolled back is promised",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "return change.targets.some((target) => noWayBack(target.plan))",
+  "new": "return change.targets.some(() => false)",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes src/pages/config"
+ }
+]
