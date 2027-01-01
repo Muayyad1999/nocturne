@@ -922,6 +922,8 @@ mod tests {
             known("2001:db8:0::1", "SHA256:one", 5),
             known("2001:db8:0::2", "SHA256:earlier", 5),
             known("2001:db8::2", "SHA256:later", 9),
+            known("2001:db8:0::3", "SHA256:later", 9),
+            known("2001:db8::3", "SHA256:earlier", 5),
             known("sw1.example.net", "SHA256:name", 5),
         ] {
             let id = format!("{}:{}", known.host, known.port);
@@ -941,6 +943,7 @@ mod tests {
                 [
                     ("2001:db8::1", "SHA256:one"),
                     ("2001:db8::2", "SHA256:later"),
+                    ("2001:db8::3", "SHA256:later"),
                     ("sw1.example.net", "SHA256:name"),
                 ]
             );
