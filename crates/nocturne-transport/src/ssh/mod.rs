@@ -19,6 +19,7 @@ pub use keys::{
 pub use sftp::{Sftp, SftpEntry};
 
 pub(crate) use algorithms::{CryptoPolicy, Role, preferred as preferred_algorithms};
+pub(crate) use client::{SessionInner, release};
 pub(crate) use keys::decode_private_key;
 #[cfg(test)]
 pub(crate) use rekey::RekeyPolicy;

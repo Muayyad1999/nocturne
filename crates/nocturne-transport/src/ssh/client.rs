@@ -629,6 +629,11 @@ impl SshSession {
         Ok(Self::over(established, Vec::new(), params, options.timeout))
     }
 
+    /// The session itself, for what runs over it without a terminal.
+    pub(crate) fn into_inner(self) -> Arc<SessionInner> {
+        self.session
+    }
+
     pub fn info(&self) -> &ConnectionInfo {
         &self.info
     }

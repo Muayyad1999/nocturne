@@ -67,6 +67,9 @@
 //! password over HTTP, ONVIF or RTSP. It opens no connection and belongs to
 //! none of the above: it is here because every client of the application that
 //! signs in like this must do it by the same rules.
+//!
+//! [`tunnel`] is the pipe such a client speaks over: one TCP connection to a
+//! device, directly or through the same jump hosts a terminal goes through.
 
 mod connection;
 pub mod digest;
@@ -80,6 +83,7 @@ mod serial;
 pub mod serve;
 mod ssh;
 mod telnet;
+pub mod tunnel;
 
 #[cfg(test)]
 mod tests;

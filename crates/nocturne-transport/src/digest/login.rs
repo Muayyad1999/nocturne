@@ -1,6 +1,8 @@
 //! A name and a password on their way to a device.
 
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use zeroize::Zeroizing;
 
@@ -13,6 +15,10 @@ use zeroize::Zeroizing;
 pub struct Login {
     name: String,
     password: Zeroizing<String>,
+    /// The only realm it is given to, where that is known.
+    only_for: Option<String>,
+    /// Shared by every copy.
+    used: Arc<AtomicBool>,
 }
 
 impl Login {
@@ -22,7 +28,28 @@ impl Login {
         Self {
             name: name.into(),
             password: Zeroizing::new(password.into()),
+            only_for: None,
+            used: Arc::default(),
         }
+    }
+
+    /// The same login, for a device that is known by its realm: to anybody
+    /// who names another it is not given ([`Refusal::OtherRealm`]). An address
+    /// can pass to another device, and a login that is offered to a stranger
+    /// counts there as a wrong try.
+    ///
+    /// [`Refusal::OtherRealm`]: super::Refusal::OtherRealm
+    #[must_use]
+    pub fn only_for(mut self, realm: impl Into<String>) -> Self {
+        self.only_for = Some(realm.into());
+        self
+    }
+
+    /// Whether an answer was ever made with it, or with a copy of it. Whoever
+    /// counts the tries of a device asks this after a connection that broke:
+    /// while it is `false`, the device cannot have counted one.
+    pub fn was_used(&self) -> bool {
+        self.used.load(Ordering::Acquire)
     }
 
     /// The name, for the place where a person sees which login is used.
@@ -30,8 +57,15 @@ impl Login {
         &self.name
     }
 
+    /// The password, for an answer that goes out. Whoever takes it out has
+    /// used the login.
     pub(super) fn password(&self) -> &str {
+        self.used.store(true, Ordering::Release);
         &self.password
+    }
+
+    pub(super) fn is_for(&self, realm: &str) -> bool {
+        self.only_for.as_deref().is_none_or(|only| only == realm)
     }
 }
 

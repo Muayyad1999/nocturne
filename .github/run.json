@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-transport --lib", "cargo test -p nocturne-video --lib rtsp", "cargo clippy -p nocturne-transport -p nocturne-video --all-targets -- -D warnings"], "tests": [], "keep": []}

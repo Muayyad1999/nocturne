@@ -546,3 +546,46 @@ fn a_device_that_never_stops_asking_is_read_up_to_a_limit() {
     let long = format!("Digest realm=\"{}\", nonce=\"n\"", "r".repeat(1_000_000));
     assert!(challenges([&long])[0].realm().chars().count() <= 121);
 }
+
+#[test]
+fn a_login_that_belongs_to_one_realm_is_given_to_no_other() {
+    let login = Login::new("admin", "secret").only_for("Login to 1A2B");
+    let mut door = SignIn::new(Some(login.clone()), Basic::Allowed);
+    for stranger in [
+        r#"Digest realm="Login to 9F9F", nonce="1""#,
+        r#"Basic realm="Login to 9F9F""#,
+    ] {
+        let mut other = SignIn::new(Some(login.clone()), Basic::Allowed);
+        assert_eq!(
+            other.refused([stranger]),
+            Err(Refusal::OtherRealm {
+                realm: "Login to 9F9F".to_owned()
+            })
+        );
+        assert!(other.sign("GET", "/").is_err());
+    }
+    assert!(!login.was_used(), "nothing was made of it");
+
+    door.refused([r#"Digest realm="Login to 1A2B", nonce="1""#])
+        .unwrap();
+    assert!(door.sign("GET", "/").unwrap().is_some());
+    // It was sent, so a no to it is a no, by whatever name.
+    assert!(matches!(
+        door.refused([r#"Digest realm="Login to 9F9F", nonce="2""#]),
+        Err(Refusal::Refused { .. })
+    ));
+}
+
+#[test]
+fn a_login_says_whether_any_copy_of_it_was_used() {
+    let login = Login::new("admin", "secret");
+    let mut door = SignIn::new(Some(login.clone()), Basic::Never);
+    assert!(door.sign("GET", "/").unwrap().is_none());
+    assert!(door.refused([r#"Basic realm="x""#]).is_err());
+    assert!(!login.was_used(), "nothing but a refused offer so far");
+    let mut door = SignIn::new(Some(login.clone()), Basic::Never);
+    door.refused([r#"Digest realm="x", nonce="1""#]).unwrap();
+    assert!(!login.was_used(), "asked, and not answered yet");
+    door.sign("GET", "/").unwrap();
+    assert!(login.was_used());
+}

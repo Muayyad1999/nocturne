@@ -74,6 +74,14 @@ pub enum Refusal {
         /// What the device calls the place that is asked for.
         realm: String,
     },
+    /// It names another realm than the one this login belongs to
+    /// ([`Login::only_for`]): something else may be at this address now.
+    /// Nothing was sent.
+    #[error("the device calls itself \"{realm}\", and this login belongs to another one")]
+    OtherRealm {
+        /// What the device calls the place that is asked for.
+        realm: String,
+    },
     /// Only `Basic` is offered and the caller did not allow it.
     #[error("the device wants the password in readable form (\"{realm}\")")]
     OnlyBasic {
@@ -221,6 +229,14 @@ impl SignIn {
                 return Err(Refusal::NoLogin {
                     realm: offered[0].realm(),
                 });
+            }
+            // Only here: once something was signed, whoever answers it with a
+            // no has counted it, whatever it calls itself.
+            if let (Ok(way), Some(login)) = (&next, &self.login) {
+                let realm = challenge::readable(way.realm());
+                if !login.is_for(&realm) {
+                    return Err(Refusal::OtherRealm { realm });
+                }
             }
             return next;
         };

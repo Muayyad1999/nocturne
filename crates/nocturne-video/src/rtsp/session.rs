@@ -902,6 +902,7 @@ impl Session {
                 Error::Refused { realm: own(realm) }
             }
             Refusal::OnlyBasic { realm } => Error::OnlyBasic { realm: own(realm) },
+            Refusal::OtherRealm { realm } => Error::OtherRealm { realm: own(realm) },
             Refusal::Unknown { .. } => Error::NotOffered(
                 "the camera offers no way to sign in that is known here".to_owned(),
             ),
