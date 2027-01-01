@@ -1,0 +1,8 @@
+id: onvif_recorder
+name: Recorder (open standard)
+kind: recorder
+extends: _onvif_device
+maturity: community
+detect: {identity: {speaks: onvif, kind: [recorder]}}
+channels: {steps: [{onvif: GetVideoSources, map: {index: number, name: name}}], says_state: false, own_network: {says_port: false}}
+limits: {streams: 8, films: 1, assumed: true}

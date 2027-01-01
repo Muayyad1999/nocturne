@@ -29,6 +29,7 @@ import { Select } from '@/design/Select';
 import { Switch } from '@/design/Switch';
 import { TagInput } from '@/design/TagInput';
 import { toast } from '@/design/Toast';
+import { commandLineTypes } from '@/lib/deviceTypes';
 import { defaultPort, TRANSPORT_OPTIONS } from './device';
 import { TestResult, TestResultPending } from './TestResult';
 import styles from './DeviceDrawer.module.css';
@@ -143,14 +144,17 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
   const editing = target !== null;
 
   // The form is filled when the drawer opens, and cleared when it closes, so
-  // a second "Add device" never shows the previous device's details.
+  // a second "Add device" never shows the previous device's details. Only
+  // then: the same device read again is no reason to take away what somebody
+  // typed or what the test came back with, and a test changes the device.
   useEffect(() => {
     if (!open) return;
     setForm(device ? fromDevice(device) : BLANK);
     setSaved(null);
     setTest(null);
     setNewCredential(null);
-  }, [open, device]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, device?.id]);
 
   const credentials = useRpc<Credential[]>('credentials.list', undefined, {
     enabled: open,
@@ -182,7 +186,7 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
 
   const profileOptions: ComboboxOption[] = [
     { value: '', label: 'Detect automatically', description: 'On the first connection' },
-    ...(profiles.data?.profiles ?? []).map((profile) => ({
+    ...commandLineTypes(profiles.data?.profiles, device?.profile).map((profile) => ({
       value: profile.id,
       label: profile.name,
       description: profile.id,

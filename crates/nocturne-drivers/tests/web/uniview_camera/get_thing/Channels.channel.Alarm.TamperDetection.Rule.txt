@@ -1,0 +1,20 @@
+source: LAPI for cameras and recorders, TamperDetectionRuleInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/Alarm/TamperDetection/Rule",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Enabled": 1,
+   "Sensitivity": 50,
+   "Duration": 1
+  }
+ }
+}

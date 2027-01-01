@@ -251,10 +251,11 @@ calls nothing.
 * `notify.screen_tested {channel_id, name}` — new. Named like
   `alerts.changed` and `checks.ran`: something that happened.
 * `monitor.status_changed {what: "channel", channel_id}` — as today, on
-  every save, delete, test and delivery. Screens and the desktop shell read
-  the channels again, coalesced: a screen through the query Monitoring
-  already uses, whose refetches inside 50 ms collapse into one
-  (`ui/src/api/hooks.ts`); the shell at most once a second.
+  every save, delete, test and delivery; after a test or a delivery it also
+  carries `ok`. Screens and the desktop shell read the channels again,
+  coalesced: a screen through the query Monitoring already uses, whose
+  refetches inside 50 ms collapse into one (`ui/src/api/hooks.ts`); the
+  shell before its next decision about an alert.
 
 ### First start of this version
 
@@ -612,6 +613,8 @@ Speech uses the platform's own synthesis, through the Web Speech API
 * **The status item** ("Sound", left side, after the alert count): "Sound
   on", "Sound waits for a click", "Muted until 14:30", "Muted", "Quiet hours
   until 07:00", "Sound off here", "No sound in this browser" (no Web Audio).
+  In the desktop application the item, and the strip with it, say "window"
+  where they would say "browser", as Settings → This screen does.
   While the event stream is not open it says **No alerts: not connected**
   instead of any of these, with the warning tone: no alert can arrive, and
   "Sound on" would read as being covered. There is no sound for that: a laptop
@@ -789,11 +792,19 @@ to every screen channel (Decision 7), so the shell and the page decide from
 the same things: the alert's `screens` and the channels.
 
 * **The channels.** The shell subscribes, then reads `notify.channels.list`,
-  then handles events in order. It reads the list again after
-  `monitor.status_changed {what: "channel"}` (at most once a second), and
-  before deciding about an alert whose `screens` names an id it has not
-  read. A build without monitoring answers `unknown_method`, and the shell
-  does none of what follows.
+  then handles events in order. It reads the list again when a decision needs
+  it: before the next alert after a channel was saved or deleted — a
+  `monitor.status_changed {what: "channel"}` without `ok`; one that carries
+  `ok` tells how a delivery went and changes no channel — and before an alert
+  whose `screens` names an id it has not read. So what somebody has just
+  saved holds for the very next alert, and the many events about deliveries
+  cost nothing. An id a good list does not have is a channel deleted since.
+  A list that cannot be read is not a list without channels: the last one
+  stands, and an alert on a channel nothing is known about is shown as a new
+  channel would show it — while the window is away, naming neither the device
+  nor the title — because the engine did announce it on a screen; the list is
+  then asked for again, at most once a second. A build without monitoring
+  answers `unknown_method`, and the shell does none of what follows.
 * **The system notification** (`src/notify.rs`) follows the channel instead
   of a fixed severity: on `notification: "firing"`, the channel is the first
   of `alert.screens` that is a known, enabled screen channel; with none,
@@ -803,12 +814,23 @@ the same things: the alert's `screens` and the channels.
   and the title only where the channel includes them. Today's notification
   shows the title and the device; that is a deliberate change (Decision 8).
   The ten-second gap stays; notices that arrive inside it are counted, and
-  one notification follows at its end: "Nocturne" / "3 more alerts need
-  attention". `notify.screen_tested` shows the test notification unless the
+  one notification follows at its end: "Nocturne" (the edition's own name) /
+  "3 more alerts need attention", with a gap of its own after it. What was
+  acknowledged, snoozed or resolved by then is not counted, and the others
+  are asked about again: none is when the window is in front by then, or
+  when the channel has been told to be quiet. An alert worse than all that
+  were shown by themselves does not wait, as in a browser: it is shown at
+  once, in its own words, and is not in the count, which comes when it was
+  due. After an access point the core switch must not be "1 more alert" ten
+  seconds later. What was shown counts for this until a gap ends with
+  nothing to sum up.
+  `notify.screen_tested` shows the test notification unless the
   channel says `never` — with the window in front too, since the person who
   pressed Test is usually looking at it — at most one every ten seconds,
   apart from the alerts' gap. Resolved notices show nothing, as today. A
-  click still brings the window forward.
+  click still brings the window forward — on Windows as long as the
+  notification is on the screen, not from the notification centre
+  (`docs/dev/spec-desktop.md`, "Notifications").
 * **Attention** (`src/attention.rs`, new): each firing notice that has a
   channel, while the window is not focused, asks the window system for
   attention — `request_user_attention(Some(UserAttentionType::Critical))`
@@ -816,20 +838,46 @@ the same things: the alert's `screens` and the channels.
   is in front, macOS bounces the Dock icon until the application is active,
   Linux sets the urgency hint), `Informational` otherwise — and takes it back
   (`None`) when the window gains the focus, which Linux window managers need
-  (on macOS `None` does nothing). A window hidden in the tray has no taskbar
-  button; the tray is its sign.
+  (on macOS `None` does nothing), and before the shell itself brings the
+  window forward, which Windows needs: tao passes nothing on for the window
+  that is active, and while a critical alert's flashing ends there by itself,
+  the few flashes of any other would go on in front of the person who has
+  just clicked the notification. It is taken back too when the count below
+  reads zero: what somebody else has acknowledged, or what is over, is
+  nothing to come for — unless the shell has heard of an alert since that
+  number was read: it is not in it, and has it read again. What counts is
+  when the alert was heard of, not when the busy main thread came to ask for
+  it: an alert that came and went meanwhile would flash for ever. For the
+  same reason an alert heard of before the last zero was read asks for
+  nothing when it comes to ask after it. While a critical alert's request
+  stands, a lesser alert makes none: on Windows a request replaces the one
+  before it, and its few flashes would end the flashing that was to go on
+  until somebody comes. A window hidden in the tray has no taskbar button
+  and is asked for nothing (on macOS it is: the Dock icon stays); the tray
+  is its sign.
 * **Tray and badge**: at start, and after every `alerts.changed` and
   `monitor.status_changed {what: "channel"}`, at most once a second, the
   shell reads `alerts.summary`. While `on_screens.firing` is above zero the
   tray icon (when "Keep running in the tray" is on, and from the moment it is
   put up) is the alert variant, with the tooltip "Nocturne — 2 alerts need
-  attention", and the count is on the application's badge where the
-  platform has one: `set_badge_count` on macOS, and on Linux where
-  `libunity` is installed and the dock reads it (tao loads the library at
-  run time; Tauri names the launcher entry `<productName>.desktop`, which
-  the installed desktop file has to match — a check by hand);
-  `set_overlay_icon` with a marked icon on Windows, which has no count. At
-  zero they go back.
+  attention" — and with the same words in its menu's first item, "Show
+  Nocturne — 2 alerts need attention", because a tray icon on Linux has no
+  tooltip (libayatana-appindicator offers none). The icon always appears
+  with the product's name alone and is given the number once it is there:
+  what it says as it appears is its name to Windows, which a screen reader
+  reads out in front of whatever it says later. The count is on the
+  application's badge where the platform has one: `set_badge_count` on macOS,
+  and on Linux where `libunity` is installed and a dock on the session bus
+  answers to `com.canonical.Unity` (tao loads the library at run time; Tauri
+  names the launcher entry `<productName>.desktop`, which the installed
+  desktop file has to match — a check by hand); `set_overlay_icon` with a
+  marked icon on Windows, which has no count. The overlay belongs to the
+  taskbar button, and a window hidden in the tray comes back with a new one,
+  so it is put on again whenever the window gains or loses the focus. At zero
+  they go back. A count that cannot be read is not zero: the signs stay as
+  they are, and it is asked for again after ten seconds. The shell calls
+  the engine as the page does (`src/rpc.rs`), so a method that panics is one
+  that could not be read, and ends neither the notifications nor the count.
   The alert variants are drawn in code from the window's own icon
   (`default_window_icon`, `Image::new_owned`): a filled dot in the alert
   colour with a dark ring in the top-right quarter, and for the overlay a
@@ -1065,8 +1113,8 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   built-in rules), and the row's test action as "Test on every open screen…"
   with the same question. A list of channels that could not be read says so
   instead of "No channels", keeps the rows it had with the time they are
-  from, and is read again on `vault.changed`, since a locked vault is a reason
-  the engine gives for a channel that sends nothing. The rule editor's channel
+  from, and is read again on `vault.changed`, since a channel whose secret is in
+  a locked vault waits for it (`locked`, `held`). The rule editor's channel
   picker lists screen channels like any other, and says so when the channels
   could not be read. The alert drawer
   gains a line "Rang on: Nocturne screens" (from `alert.screens` and the
@@ -1157,7 +1205,12 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   Tauri 2.12.5 core APIs (`tray-icon` and `image-png` are already enabled);
   on Linux the badge goes through `libunity`, which tao 0.37.2 loads at run
   time if it is there, so nothing new is linked and no package dependency is
-  added. Nothing is added.
+  added. The words that leave the window are cleaned as the page cleans them,
+  with `regex` (already the workspace's) and `icu_normalizer` 2, which puts a
+  letter and its accent into one spelling as the page's
+  `String.normalize('NFC')` does: both are in the program already, by way of
+  the IDNA rules for host names, so the shell names them and `Cargo.lock`
+  gains no package.
 * **Interface.** No package: the Web Audio, Web Speech, Notifications, Web
   Locks, BroadcastChannel and IndexedDB APIs are the browser's. All exist in
   the browsers the build targets (`ui/vite.config.ts`: Chrome 111, Safari
@@ -1218,11 +1271,28 @@ the window behind a small trait, as `src/events.rs` puts the windows:
 * `a_channel_set_to_never_shows_nothing_and_always_shows_while_focused`
 * `the_notification_names_the_device_and_the_title_only_where_the_channel_includes_them`
 * `notices_inside_the_gap_become_one_summary_after_it` (tokio's paused time)
+* `an_alert_worse_than_every_one_shown_by_itself_does_not_wait_for_the_gap`
 * `a_screen_channel_test_shows_a_notification_that_says_it_is_a_test_even_in_front`
 * `an_alert_on_a_channel_the_shell_has_not_read_yet_is_decided_after_reading_the_channels`
 * `the_window_asks_for_attention_while_away_and_takes_it_back_when_focused`
+* `a_request_is_taken_back_before_the_program_brings_the_window_forward`
+* `the_window_stops_asking_once_somebody_has_every_alert_or_it_is_over`
+* `a_count_read_before_an_alert_came_does_not_take_its_request_back`
+* `a_request_carried_out_late_is_taken_back_by_the_number_read_before_it_ran`
+* `an_alert_that_was_over_before_it_could_ask_asks_for_nothing`
+* `a_window_hidden_in_the_tray_is_asked_for_nothing_and_comes_back_without_flashing`
 * `the_tray_and_badge_count_firing_alerts_on_enabled_screen_channels`
 * `the_marked_icons_differ_from_the_plain_ones_only_in_their_mark`
+* around them: the words, against the page's own strings and its own source
+  (`the_page_and_the_shell_let_the_same_text_out_of_the_window`); what is
+  dealt with, seen or silenced inside the gap; a channel saved a moment
+  before the alert; a channel list and a count that cannot be read; at most
+  one reading of the count a second, and the last one never left out; a
+  lesser alert after a critical one; a build without monitoring; and when
+  the signs are painted again, against places that write down what they are
+  told — a change refused while Windows' taskbar restarts, a window back
+  with a new button, a tray icon that appears by the program's name, a
+  system without a taskbar
 * the existing tests that assert today's words (`body == "critical"`) take
   the new ones; the source checks are extended: notifications, attention
   and the tray read only the engine's stream, and click handlers are
@@ -1397,9 +1467,10 @@ Delivery 5 checks the desktop on Linux the way the tray was checked
 dbus-run-session`, with a stand-in `org.freedesktop.Notifications` and
 `org.kde.StatusNotifierWatcher` on the session bus and the page driven
 through WebKit's inspector — an alert raised while the window is hidden
-marks the tray's icon and tooltip, arrives as a notification in the new
+marks the tray's icon and its menu, arrives as a notification in the new
 words, and the urgency hint is set and taken back when the window is
-focused — and records it there with the date. `tests/launch.rs` gains no
+focused — and records it there with the date. It looked at a Windows desktop
+too, and the record of that is beside it. `tests/launch.rs` gains no
 test for this: it cannot raise an alert inside the application it launches,
 and it has no stand-in notification server.
 
@@ -1417,11 +1488,13 @@ whoever checks one replaces the line with the date and the machine:
   WebKitGTK speaks at all (it offers `speechSynthesis` only when built with
   a speech engine);
 * how a system notification looks, what a click on it does, and what a
-  locked screen shows of it: Windows' Action Center, macOS Notification
-  Centre and Focus, GNOME, KDE, XFCE, dunst and mako;
-* the taskbar flash, the Dock bounce, the urgency hint under X11 and under
-  Wayland compositors, the tray icon on each panel, the badge on macOS and
-  on Linux docks with `libunity`, the overlay icon on Windows;
+  locked screen shows of it: macOS Notification Centre and Focus, GNOME,
+  KDE, XFCE, dunst and mako; on Windows only the locked screen is left, and
+  a Windows 10 desktop;
+* the Dock bounce, the urgency hint under X11 window managers other than
+  openbox and under Wayland compositors, the tray icon on each panel, the
+  badge on macOS and on Linux docks with `libunity`; the taskbar flash and
+  the overlay icon on Windows 10;
 * Safari's, Firefox's and Edge's own autoplay prompts and per-site settings,
   and whether they are where Settings → This screen says; a wall screen in
   Chrome or Edge with `AutoplayAllowlist` and "Play sound without waiting for
@@ -1447,7 +1520,7 @@ now (`ui/src/pages/discovery/`), and it edits `docs/dev/spec-ui-pages.md`,
 | 2 | **What a screen does** | `ui/src/app/LocalAlerts/` (new: `LocalAlerts.tsx`, `decide.ts`, `schedule.ts`, `clock.ts`, `quiet.ts`, `burst.ts`, `speech.ts`, `sounds.ts`, `synth.ts`, `gate.ts`, `election.ts`, `thisScreen.ts`, `prefs.ts`, `ownSound.ts`, `attention.ts`, `browserNotify.ts`, `runtime.ts`, `player.ts`, `memory.ts`, `severity.ts`, `Strip.tsx`, `Strip.module.css`, `SeverityMark.tsx`, `AckDialog.tsx`, `LiveRegions.tsx`, `statusItem.ts`, `commands.ts`, `types.ts`, `index.ts`, and their tests); `ui/src/app/AppShell.tsx` (`<LocalAlerts />` right after the skip link); `ui/src/app/AppShell.module.css` (the `strip` row in `grid-template-areas` and `grid-template-rows`, and the comment above them); `ui/src/app/Header/pageHeader.ts` and `pageHeader.test.ts` (new: the title mark, and one writer of `document.title`); `ui/src/design/Toast/toasts.ts` and `toasts.test.ts` (new: `notifications.record`); `ui/public/favicon-alert.svg` (new); `ui/src/app/Header/Header.module.css` and `ui/src/app/StatusBar/StatusBar.module.css` (what gives way in a narrow window); `ui/tests/alert-strip.spec.ts` (new) | 1's TypeScript types (they can land first, alone) | large |
 | 3 | **Settings → This screen** | `ui/src/pages/settings/Screen.tsx`, `Screen.module.css`, `Screen.test.tsx` (new); `sections.ts` (one entry: `screen`, "This screen", requires `notify.channels.list`); `index.tsx` (the import and one `BODIES` entry); `Settings.module.css` (a row folds by the section's width) | 2's first step (below) | small |
 | 4 | **The screen channel in Monitoring** | `ui/src/pages/monitoring/ScreenChannelFields.tsx` (new), `ChannelDrawer.tsx`, `ChannelDrawer.test.tsx`, `channelForm.ts`, `channelForm.test.ts`, `Rules.tsx` (the channel table), `vocab.ts`, `vocab.test.ts`, `data.ts` (the channel list on `vault.changed`; the question before a screen test), `AlertDrawer.tsx`, `AlertDrawer.test.tsx` (new), `Alerts.tsx` (`?alert=<id>`), `Alerts.test.tsx`, `Rules.test.tsx`, `ScreenChannelFields.module.css`, `engine.fixture.ts`, `pageKit.fixture.tsx` (new), `NOTES.md` (the files, and `alerts.get` among the methods used); `ui/src/app/LocalAlerts/reach.ts` and `reach.test.ts` (new; with its line in `index.ts` and in `LocalAlerts.tsx`); `RuleDrawer.tsx` (channels that could not be read); `OpenAlert.tsx` and `Read.tsx` (new), `Device.tsx` and `Device.test.tsx` (new: the open alerts of one device), `Health.tsx`; `ui/src/lib/time.ts` (`formatTimeOrDate`); `ui/src/pages/overview/data.ts` and `data.test.tsx` (new: its Acknowledge tells the screen) | 1; 2's first step (`playSample`, `spokenLine`, `notificationWords`) | small to medium |
-| 5 | **The desktop shell** | `apps/desktop/src-tauri/src/notify.rs`, `attention.rs` (new), `tray.rs`, `lib.rs`; `docs/dev/spec-desktop.md` ("Behaviour": Notifications and the tray; "Validation": the check by hand) | 1 | medium |
+| 5 | **The desktop shell** | `apps/desktop/src-tauri/src/notify.rs`, `attention.rs` (new), `tray.rs`, `lib.rs`, `testing.rs` (new, what the tests share); its `Cargo.toml` and the two lines of it in `Cargo.lock` ("Dependencies"); `docs/dev/spec-desktop.md` ("Behaviour": Closing and Notifications; "Validation": the check by hand) | 1 | medium |
 | 6 | **End to end and the record** | `ui/tests/local-alerts.spec.ts`, `ui/tests/local-alerts.shots.ts`, `ui/tests/support/audio-spy.ts` (all new); an existing spec the strip breaks, except `ui/tests/assistant.spec.ts`; `docs/dev/spec-ui-pages.md` ("Global pieces": the strip and the sound item; "Settings": This screen); `docs/STATUS.md` (the features, and the checks by hand) | 1 to 5; the discovery screen's edit of `docs/dev/spec-ui-pages.md` landed | medium |
 
 Order: 1 — its TypeScript types first, alone, if that lets 2 start sooner.
@@ -1580,8 +1653,18 @@ And what this review settled:
     `nocturne.screen`.
 23. **No display test is added to `tests/launch.rs`**: it cannot raise an
     alert inside the application it launches. The desktop's display
-    behaviour is checked by hand under `xvfb-run` and recorded, and its
-    decisions are unit tests.
+    behaviour is checked by hand, under `xvfb-run` and on a Windows desktop,
+    and recorded, and its decisions are unit tests.
+24. **A click in Windows' notification centre does nothing** (settled on
+    1 January 2027). A notification is on the screen for six seconds; after
+    that it waits in the notification centre, where a click on it does not
+    reach Nocturne (`docs/dev/spec-desktop.md`, "Notifications"). Tried by
+    hand on 25 December 2026, with notifications made for it: one that opens
+    an address (`activationType="protocol"`, the scheme registered for the
+    user) brings the window forward from there too, and starts Nocturne when
+    it is not running. But that address is a door from outside, which any
+    page in a browser may knock at, and it is not made for a click that the
+    taskbar button, the tray icon and starting Nocturne again answer as well.
 
 ## Open
 

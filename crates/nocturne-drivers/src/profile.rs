@@ -64,11 +64,48 @@ pub struct Profile {
     pub cli: Cli,
     pub config: ConfigSpec,
     pub policy: PolicySpec,
+    #[serde(skip_serializing_if = "Operations::is_empty")]
+    pub operations: Operations,
     pub collect: IndexMap<Kind, Vec<CollectStep>>,
     /// What is particular to the platform's radios, per radio stack.
     #[serde(skip_serializing_if = "RadioSpec::is_empty")]
     pub radio: RadioSpec,
     pub snmp: SnmpSpec,
+    /// What a camera's or a recorder's file says, for a file with a `kind`.
+    /// Whoever is shown the profile reads that kind, and nothing else of it.
+    #[serde(
+        rename = "kind",
+        skip_deserializing,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "only_its_kind"
+    )]
+    pub web: Option<Arc<crate::web::Make>>,
+}
+
+fn only_its_kind<S: serde::Serializer>(
+    web: &Option<Arc<crate::web::Make>>,
+    to: S,
+) -> Result<S::Ok, S::Error> {
+    web.as_ref().map(|make| make.kind).serialize(to)
+}
+
+/// What a person does on the device itself: text to be shown, never sent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Operations {
+    /// The command that prints the device's own SSH host key or its
+    /// fingerprint, for whoever has to decide whether a key Nocturne was
+    /// shown is really the device's. It is only worth something typed where
+    /// nobody can be in between — at the console, at the machine — so
+    /// Nocturne never runs it over the connection that is in doubt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_key: Option<String>,
+}
+
+impl Operations {
+    fn is_empty(&self) -> bool {
+        *self == Operations::default()
+    }
 }
 
 impl Profile {
@@ -1364,6 +1401,15 @@ impl Platform {
             .pager
             .as_ref()
             .and_then(|pager| compile_one(&mut problems, "cli.pager.pattern", &pager.pattern));
+        // Shown to be copied and pasted at a prompt, so a second line would
+        // be run too.
+        if let Some(command) = &profile.operations.host_key
+            && (command.trim().is_empty() || command.contains(['\n', '\r']))
+        {
+            problems.push(
+                "operations.host_key: must be one line with the command, or be left out".into(),
+            );
+        }
         let exec_errors = compile_list(&mut problems, "cli.errors", &cli.errors);
         let config_errors = compile_list(&mut problems, "config.errors", &profile.config.errors);
         let config_ignore = compile_list(&mut problems, "config.ignore", &profile.config.ignore);
@@ -1799,6 +1845,9 @@ pub struct ProfileSummary {
     pub unverified: Vec<Kind>,
     pub can_configure: bool,
     pub syntax: Syntax,
+    /// Camera, recorder, encoder or intercom; nothing for a command line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::camera::Kind>,
 }
 
 /// All known platforms.
@@ -1953,8 +2002,22 @@ impl Registry {
                 let base = self.merged.get(parent).ok_or_else(|| {
                     fail(&id, format!("extends: unknown parent profile `{parent}`"))
                 })?;
-                merge(Yaml::clone(base), document).map_err(|problem| fail(&id, problem))?
+                match (crate::web::is_one(base), crate::web::is_one(&document)) {
+                    (true, _) => crate::web::merge(Yaml::clone(base), document),
+                    (false, true) => {
+                        return Err(fail(
+                            &id,
+                            format!(
+                                "kind: `{parent}` describes a command line, and a camera cannot inherit from it"
+                            ),
+                        ));
+                    }
+                    (false, false) => {
+                        merge(Yaml::clone(base), document).map_err(|problem| fail(&id, problem))?
+                    }
+                }
             }
+            None if crate::web::is_one(&document) => document,
             None => {
                 let mut found = Vec::new();
                 extras(&document, "", &mut found);
@@ -1976,8 +2039,20 @@ impl Registry {
             };
         }
 
-        let profile: Profile =
-            serde_yaml_ng::from_value(merged.clone()).map_err(|err| fail(&id, err.to_string()))?;
+        // A camera's blocks are read by their own module, which knows the place
+        // of every mistake; what is left is the head every profile has.
+        let (head, web) = if crate::web::is_one(&merged) {
+            let make = crate::web::load(&merged, origin).map_err(|problems| ProfileError {
+                profile: id.clone(),
+                problems,
+            })?;
+            (crate::web::shared(&merged), Some(make))
+        } else {
+            (merged.clone(), None)
+        };
+        let mut profile: Profile =
+            serde_yaml_ng::from_value(head).map_err(|err| fail(&id, err.to_string()))?;
+        profile.web = web;
         let platform = Arc::new(Platform::compile(
             profile,
             origin,
@@ -2034,6 +2109,7 @@ impl Registry {
                     can_configure: !profile.config.enter.is_empty()
                         || profile.config.syntax == Syntax::Routeros,
                     syntax: profile.config.syntax,
+                    kind: profile.web.as_ref().map(|make| make.kind),
                 }
             })
             .collect();
@@ -2539,6 +2615,50 @@ config:
             "config.apart.write[0]",
         ] {
             assert!(err.contains(says), "`{says}` is not in: {err}");
+        }
+    }
+
+    #[test]
+    fn the_command_that_prints_a_host_key_is_shown_as_written_and_is_one_line() {
+        let mut registry = Registry::empty();
+        registry.add(BASE, Origin::Builtin).unwrap();
+        registry
+            .add(
+                "id: keyed\nextends: _switch_base\noperations: {host_key: show ip ssh}\n",
+                Origin::User,
+            )
+            .unwrap();
+        let child = registry
+            .add("id: keyed_child\nextends: keyed\n", Origin::User)
+            .unwrap();
+        assert_eq!(
+            child.profile.operations.host_key.as_deref(),
+            Some("show ip ssh"),
+            "a child is the same kind of device"
+        );
+        assert_eq!(
+            serde_json::to_value(&child.profile).unwrap()["operations"],
+            serde_json::json!({"host_key": "show ip ssh"})
+        );
+
+        // A type that does not name one says nothing, rather than an empty
+        // command somebody would copy.
+        let silent = registry.add(CHILD, Origin::User).unwrap();
+        let silent = serde_json::to_value(&silent.profile).unwrap();
+        assert!(silent.get("operations").is_none(), "{silent}");
+
+        // What follows a line end would be run as well where it is pasted.
+        for host_key in ["''", "'  '", "\"show ip ssh\\nreload\""] {
+            let refused = registry
+                .add(
+                    &format!(
+                        "id: bad\nextends: _switch_base\noperations: {{host_key: {host_key}}}\n"
+                    ),
+                    Origin::User,
+                )
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains("operations.host_key"), "{refused}");
         }
     }
 

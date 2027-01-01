@@ -16,6 +16,7 @@ import {
   scopeText,
   seriesLabel,
   soundLabel,
+  waitsForVault,
   WEEKDAYS,
   worstSeverity,
 } from './vocab';
@@ -120,6 +121,16 @@ describe('severity and scope', () => {
     expect(scopeText(scope)).toBe('Every device');
     expect(scopeText({ ...scope, include_lab: true })).toBe('Every device, lab included');
     expect(scopeText({ ...scope, sites: ['HQ'], roles: ['core'] })).toBe('Sites HQ, roles core');
+  });
+});
+
+describe('a channel behind the locked vault', () => {
+  const WHY = 'Nothing is sent to this channel until somebody enters the master password: its address or password is in the vault.';
+
+  test('says how many notices wait, and that nobody has to send them', () => {
+    expect(waitsForVault({ held: 0 })).toBe(`${WHY} What there is to say goes out by itself then.`);
+    expect(waitsForVault({ held: 1 })).toBe(`${WHY} 1 notice waits and goes out by itself then.`);
+    expect(waitsForVault({ held: 3 })).toBe(`${WHY} 3 notices wait and go out by themselves then.`);
   });
 });
 

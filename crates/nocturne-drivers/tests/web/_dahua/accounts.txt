@@ -1,0 +1,19 @@
+source: HTTP API 3.35, 4.7.2
+mark: doc
+status: 200
+type: text/plain
+
+user[0].Name=admin
+user[0].Memo=admin's account
+user[0].Group=admin
+user[0].Reserved=true
+user[0].Sharable=true
+user[0].PwdValidPeriod=30
+user[0].AuthorityList[0]=AuthUserMag
+user[0].AuthorityList[1]=Monitor_01
+user[1].Name=guard
+user[1].Memo=
+user[1].Group=user
+user[1].Reserved=false
+user[1].Sharable=true
+user[1].AuthorityList[0]=Monitor_01
