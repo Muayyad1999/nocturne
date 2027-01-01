@@ -47,7 +47,7 @@ import { cx } from '@/lib/cx';
 import { EMPTY, formatCount, formatPercent, plural } from '@/lib/format';
 import { formatDateTime, formatRelative } from '@/lib/time';
 import shared from '../Monitoring.module.css';
-import { countStates, coverageSentence, unread, whyNoLinks } from './coverage';
+import { anyToAsk, countStates, coverageSentence, unread, whyNoLinks } from './coverage';
 import {
   MOST_LINKS,
   useDeviceNames,
@@ -90,6 +90,8 @@ import {
 } from './words';
 
 const STATES = Object.keys(STATE) as LinkState[];
+/** The states of a link whose channel nobody evaluates or changes. */
+const STATES_OF_READING: readonly LinkState[] = ['observing', 'held'];
 const CONTROLS = Object.keys(CONTROL) as LinkControl[];
 
 /** The address of a link's page, keeping the filters it was opened from. */
@@ -118,7 +120,8 @@ export function LinksTab() {
 
   // In the address, so that Back from a link returns to the list it left.
   const state = oneOf(search.get('state'), STATES);
-  const control = oneOf(search.get('control'), CONTROLS);
+  // An address from elsewhere must not hide links by a filter nobody can see here.
+  const control = plans ? oneOf(search.get('control'), CONTROLS) : undefined;
   const site = search.get('site') || undefined;
   const problems = search.get('problems') === '1';
   const setFilter = (name: string, value: string) =>
@@ -161,6 +164,8 @@ export function LinksTab() {
 
   const coverage = links.page?.coverage.devices ?? [];
   const nothing = links.rows.length === 0 && !links.isPending && !filtered;
+  // A reading nobody could answer is refused. What a filter left of the devices does not tell.
+  const offersRead = canRead && types.any !== false && (filtered || !links.page || anyToAsk(coverage));
   const unverified = whichUnverified(links.rows);
   const counts = status.data;
   const stateLabel = (value: LinkState) => {
@@ -201,7 +206,7 @@ export function LinksTab() {
               onChange={(event) => setFilter('state', event.target.value)}
               options={[
                 { value: '', label: 'Any state' },
-                ...STATES.map((value) => ({ value, label: stateLabel(value) })),
+                ...(plans ? STATES : STATES_OF_READING).map((value) => ({ value, label: stateLabel(value) })),
               ]}
             />
             {plans && (
@@ -245,8 +250,7 @@ export function LinksTab() {
             Pair by hand…
           </Button>
         )}
-        {/* Without a type that can, there is nothing to ask of any device. */}
-        {canRead && types.any !== false && (
+        {offersRead && (
           <ReadButton label="Read the radios…" reading={readAgain} onRead={() => void readAgain.run('every device')} />
         )}
       </Toolbar>
@@ -269,7 +273,7 @@ export function LinksTab() {
             coverage={coverage}
             settings={settings.data}
             typesRead={types.any}
-            onRead={canRead && !readAgain.pending ? () => void readAgain.run('every device') : undefined}
+            onRead={offersRead && !readAgain.pending ? () => void readAgain.run('every device') : undefined}
             onPair={canPair ? () => setPairing({ from: null }) : undefined}
           />
         </Card>

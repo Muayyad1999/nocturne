@@ -676,9 +676,10 @@ impl Air {
     }
 
     /// Whether Nocturne knows how to ask this device for its radios.
-    /// `None`: nothing has said yet what the device is.
+    /// `None`: nothing has said yet what the device is. Where no type reads
+    /// radios that makes no difference, and nobody is told to wait for it.
     pub fn reads_radios(&self, device: &Device) -> Option<bool> {
-        if !device.has_cli {
+        if !device.has_cli || self.radio_types.is_empty() {
             return Some(false);
         }
         Some(self.radio_types.contains(device.profile.as_ref()?))

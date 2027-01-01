@@ -72,6 +72,17 @@ export function unread(devices: readonly RadioDeviceCoverage[]): RadioDeviceCove
     .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state));
 }
 
+/**
+ * What a device is, is found out when Nocturne first connects to it. Until
+ * then its entry says so in `error`, and a reading of every device passes it by.
+ */
+const typeUnknown = ({ state, error }: RadioDeviceCoverage) => state === 'never' && error != null;
+
+/** Whether a reading of every device would find one to ask. Without one it is refused. */
+export function anyToAsk(devices: readonly RadioDeviceCoverage[]): boolean {
+  return devices.some((device) => device.state !== 'unsupported' && !typeUnknown(device));
+}
+
 export interface WhyEmpty {
   title: string;
   description: string;
@@ -89,6 +100,9 @@ export interface Reading {
 /** What to do where nothing reads a radio unless somebody asks. */
 const ONLY_WHEN_ASKED =
   'This version of Nocturne does not read radios by itself: read them here, or let a schedule collect from the devices.';
+
+/** Where the type that read them has been taken away since. */
+const NO_MORE = 'No device type here reads radios any more, so nothing is added to what was read.';
 
 /** Why no link is listed when no filter hides one. */
 export function whyNoLinks(
@@ -122,10 +136,10 @@ export function whyNoLinks(
           : `Radios were read on ${plural(counts.ok, 'device')}. A link is listed by itself when a master has had the same single peer ${
               settings?.pair_after_reads == null ? 'on several reads' : `on ${plural(settings.pair_after_reads, 'read')}`
             } running, and that peer is a radio Nocturne knows or the only one the master can serve. Any other two radios can be paired by hand.${
-              byItself ? '' : ` ${ONLY_WHEN_ASKED}`
+              byItself ? '' : ` ${typesRead === false ? NO_MORE : ONLY_WHEN_ASKED}`
             }`,
       // Reading once more is what is missing where nobody else does it.
-      next: byItself || settings?.enabled === false ? 'pair' : 'read',
+      next: byItself || typesRead === false || settings?.enabled === false ? 'pair' : 'read',
     };
   }
   if (counts.failed > 0) {
@@ -133,6 +147,14 @@ export function whyNoLinks(
       title: 'No radio could be read',
       description: `The read failed on ${plural(counts.failed, 'device')}. The reasons are listed below.`,
       next: 'read',
+    };
+  }
+  const unknown = devices.filter(typeUnknown).length;
+  if (unknown > 0 && counts.held === 0 && unknown === counts.never) {
+    return {
+      title: 'No radio has been read',
+      description: `What ${unknown === 1 ? 'one of your devices is' : `${formatCount(unknown)} of your devices are`} has not been found out yet, and radios are read only where the device type is known. Test the connection on the device’s page, or choose its type there.`,
+      next: 'add_devices',
     };
   }
   if (counts.never > 0 || counts.held > 0) {

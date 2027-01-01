@@ -64,6 +64,7 @@ fn chosen(air: &Air, wanted: &[String]) -> AppResult<(Vec<String>, Vec<Skipped>)
         }
         let why = match air.reads_radios(device) {
             Some(false) if !device.has_cli => "it has no command line to ask it on",
+            Some(false) if device.profile.is_none() => "no device type here reads radios",
             Some(false) => "it is of a type whose radios are not read",
             // The type is found out when a session is opened.
             Some(true) | None => {

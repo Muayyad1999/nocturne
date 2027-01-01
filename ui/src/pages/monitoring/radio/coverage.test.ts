@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RadioDeviceCoverage, RadioReadState } from '@/api/types/monitor';
-import { countStates, coverageSentence, unread, whyNoLinks, whyNoneToChoose } from './coverage';
+import { anyToAsk, countStates, coverageSentence, unread, whyNoLinks, whyNoneToChoose } from './coverage';
 
 function devices(...states: RadioReadState[]): RadioDeviceCoverage[] {
   return states.map((state, index) => ({ device_id: `d${index}`, state, at: null, unverified: false, error: null }));
@@ -104,6 +104,27 @@ describe('an empty list of links', () => {
     expect(whyNoLinks(devices('unsupported'), after(3), unknown).title).toBe('Radios are not collected from your devices');
     // What was read before the type that read it was taken away was read all the same.
     expect(whyNoLinks(devices('ok'), after(3), { ...ALL, typesRead: false }).title).toBe('No point-to-point link was found');
+  });
+
+  it('says what a device waits for whose type nobody has found out, and that no reading would ask it', () => {
+    const [known, auto] = devices('never', 'never');
+    const unknown = { ...auto!, error: 'what kind of device it is has not been found out yet' };
+    const asked = { typesRead: true, byItself: false };
+    const { title, description, next } = whyNoLinks([unknown, ...devices('unsupported')], after(3), asked);
+    expect(title).toBe('No radio has been read');
+    expect(description).toContain('What one of your devices is has not been found out yet');
+    expect(next).toBe('add_devices');
+    expect(anyToAsk([unknown, ...devices('unsupported')])).toBe(false);
+    // One that is known to have a way is asked, whatever the others are.
+    expect(whyNoLinks([unknown, known!], after(3), asked).next).toBe('read');
+    expect(anyToAsk([unknown, known!])).toBe(true);
+  });
+
+  it('offers no further reading of radios whose device type was taken away', () => {
+    const { description, next } = whyNoLinks(devices('ok'), after(3), { typesRead: false, byItself: false });
+    expect(description).toContain('No device type here reads radios any more');
+    expect(description).not.toContain('read them here');
+    expect(next).toBe('pair');
   });
 
   it('promises no reading by itself where nothing reads radios unasked', () => {

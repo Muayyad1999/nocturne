@@ -231,18 +231,19 @@ async fn without_a_device_type_that_reads_radios_every_device_says_so_and_nothin
         // of that page and this test are both out of date.
         panic!("a built-in device type reads radios now: see `docs/dev/features/radio.md`");
     }
-    for profile in ["mikrotik_routeros", "cisco_ios"] {
+    // The last one is left for Nocturne to find out, as most are.
+    for (name, profile) in [("A", "mikrotik_routeros"), ("B", "cisco_ios"), ("NEW", "")] {
         rpc(
             &app,
             "devices.create",
-            json!({"name": profile, "address": "192.0.2.1", "profile": profile}),
+            json!({"name": name, "address": "192.0.2.1", "profile": profile}),
         )
         .await;
     }
     let page = rpc(&app, "radio.links", json!({})).await;
     let devices = page["coverage"]["devices"].as_array().expect("devices");
     let states: Vec<&Value> = devices.iter().map(|device| &device["state"]).collect();
-    assert_eq!(states, ["unsupported", "unsupported"]);
+    assert_eq!(states, ["unsupported", "unsupported", "unsupported"]);
     // Nothing is missing of a device that is never asked.
     assert_eq!(page["gaps"], json!([]));
     let refused = app
@@ -254,8 +255,28 @@ async fn without_a_device_type_that_reads_radios_every_device_says_so_and_nothin
         "{refused}"
     );
 
+    let refused = app
+        .rpc("radio.links.refresh", json!({"device_ids": ["NEW"]}))
+        .await
+        .expect_err("what it is makes no difference");
+    assert!(
+        refused
+            .to_string()
+            .contains("no device type here reads radios"),
+        "{refused}"
+    );
+
     rpc(&app, "profiles.save", json!({"yaml": TWO_RADIOS})).await;
     assert!(reads(&rpc(&app, "profiles.list", json!({})).await));
+    // From now on it does make one.
+    let page = rpc(&app, "radio.links", json!({})).await;
+    let new = &page["coverage"]["devices"][2];
+    assert_eq!(new["state"], "never", "{new}");
+    assert!(
+        new["error"]
+            .to_string()
+            .contains("has not been found out yet")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

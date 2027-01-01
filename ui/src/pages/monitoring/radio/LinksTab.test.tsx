@@ -363,6 +363,18 @@ describe('a list with nothing in it', () => {
     expect(text()).not.toContain('No point-to-point link was found');
   });
 
+  it('offers no read either where a type can, and no device is known to be of it', async () => {
+    world.coverage = world.coverage.map((entry, index) =>
+      index === 0
+        ? { ...entry, state: 'never' as const, at: null, error: 'what kind of device it is has not been found out yet' }
+        : { ...entry, state: 'unsupported' as const, at: null },
+    );
+    await open();
+    expect(text()).toContain('has not been found out yet, and radios are read only where the device type is known');
+    expect(control('Go to Devices').getAttribute('href')).toBe('/devices');
+    expect(controls('Read the radios…')).toEqual([]);
+  });
+
   it('says that nobody reads the radios unasked where nothing does', async () => {
     world.methods.delete('monitor.radio');
     world.coverage = world.coverage.map((entry) => ({ ...entry, state: 'never' as const, at: null }));
@@ -494,12 +506,17 @@ describe('the tab', () => {
     for (const method of world.methods) {
       if (method.startsWith('radio.') && !first.includes(method)) world.methods.delete(method);
     }
+    // The address came from a version that could filter by it: here nobody could undo that.
     await mount(
       <Routes>
         <Route path="*" element={<RadioTab />} />
       </Routes>,
+      '/monitoring/radio?control=none',
     );
     expect(names()).toHaveLength(5);
+    // No state is offered that no link can be in.
+    const states = [...document.querySelectorAll<HTMLOptionElement>('select[aria-label="State"] option')];
+    expect(states.map(({ value }) => value)).toEqual(['', 'observing', 'held']);
     expect(world.asked('radio.status')).toEqual([]);
     expect([...world.unknown]).toEqual([]);
     // Nobody controls a link whose changes cannot be asked for, or evaluates one where nothing does.
