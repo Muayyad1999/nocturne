@@ -1,6 +1,8 @@
 //! The interface table: one row per device and port, filtered, sorted and
 //! paged in SQL because a campus has a hundred thousand of them.
 
+use std::collections::HashSet;
+
 use nocturne_app::{App, AppError, AppResult};
 use rusqlite::{Row, params};
 use serde::Deserialize;
@@ -66,6 +68,16 @@ pub fn of_device(app: &App, device_id: &str) -> AppResult<Vec<IfStatus>> {
             ..InterfaceQuery::default()
         },
     )
+}
+
+/// The name of every interface recorded for one device. All of them, where a
+/// list of rows ends with its page.
+pub fn names_of_device(app: &App, device_id: &str) -> AppResult<HashSet<String>> {
+    app.store().with(|conn| {
+        conn.prepare_cached("SELECT name FROM monitor_interfaces WHERE device_id = ?1")?
+            .query_map(params![device_id], |row| row.get(0))?
+            .collect()
+    })
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
