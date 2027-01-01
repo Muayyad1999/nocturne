@@ -728,23 +728,39 @@ impl Cli {
         let mut parts = self.parts_of(line);
         // A script can write a script that writes a script. Nobody who means
         // well goes further.
-        let mut kept = self.kept(line);
+        let mut lines = vec![line.to_string()];
         for _ in 0..3 {
-            for text in &kept {
-                parts.extend(self.parts_of(text));
+            let mut written = Vec::new();
+            for (text, had_escapes) in lines.iter().flat_map(|line| self.kept(line)) {
+                parts.extend(self.parts_of(&text));
+                // Otherwise what it writes stands in this line as it is, and
+                // was found there.
+                if had_escapes {
+                    written.push(text);
+                }
             }
-            kept = kept.iter().flat_map(|text| self.kept(text)).collect();
+            lines = written;
         }
         parts
     }
 
-    /// The lines of every text in this one that the device keeps and runs later.
-    fn kept(&self, line: &str) -> Vec<String> {
+    /// The lines of every text in this one that the device keeps and runs
+    /// later, each with whether the text was written with escapes.
+    fn kept(&self, line: &str) -> Vec<(String, bool)> {
         let mut found = Vec::new();
         for pattern in &self.scripts {
             for before in pattern.find_iter(line) {
                 let text = &line[before.end()..];
+                // Without a quotation mark nothing says where it ends. The
+                // lists look at the first words, and a pasted line may be a
+                // megabyte of these.
+                let open = text.starts_with(|ch| self.quotes.contains_key(&ch));
+                let text = match text.char_indices().nth(200) {
+                    Some((end, _)) if !open => &text[..end],
+                    _ => text,
+                };
                 let mut lines = vec![String::new()];
+                let mut had_escapes = false;
                 let mut chars = text.chars().peekable();
                 let quote = chars.next_if(|ch| self.quotes.contains_key(ch));
                 while let Some(ch) = chars.next() {
@@ -755,6 +771,7 @@ impl Cli {
                         Some(next) if quote.is_some() && Some(ch) == self.escape => {
                             let next = *next;
                             chars.next();
+                            had_escapes = true;
                             match next {
                                 'n' | 'r' => '\n',
                                 't' | '_' => ' ',
@@ -768,7 +785,8 @@ impl Cli {
                         ch => lines.last_mut().expect("there is always one").push(ch),
                     }
                 }
-                found.extend(lines.into_iter().filter(|line| !line.trim().is_empty()));
+                let lines = lines.into_iter().filter(|line| !line.trim().is_empty());
+                found.extend(lines.map(|line| (line, had_escapes)));
             }
         }
         found
