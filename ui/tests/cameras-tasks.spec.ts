@@ -107,11 +107,12 @@ test('no camera is named without its place', async ({ page }) => {
     for (const stop of stops) {
       await page.setViewportSize({ width: 1280, height: 800 });
       await stop.open(page, world);
-      const parts = await page.locator(stop.each).allInnerTexts();
+      // Not the inner text: what is not in sight is laid out only when it is.
+      const parts = await page.locator(stop.each).allTextContents();
       expect(parts.length, stop.name).toBeGreaterThan(0);
       for (const part of parts) {
         const flat = part.replace(/\s+/g, ' ');
-        const named = rows.filter((row) => flat.split(/\s·\s|\s/).join(' ').includes(row.name));
+        const named = rows.filter((row) => flat.includes(row.name));
         // The longest name that stands there: `Gate` is in `Gate north` too.
         const row = named.sort((a, b) => b.name.length - a.name.length)[0];
         expect(row, `${stop.name}: "${flat}" names no camera of the list`).toBeDefined();

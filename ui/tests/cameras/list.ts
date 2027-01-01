@@ -18,7 +18,7 @@ export const stops: Stop[] = [
     open: async (page) => {
       await page.setViewportSize({ width: 390, height: 844 });
       await goTo(page, '/cameras?by=none');
-      await expect(page.getByRole('heading', { name: 'Cameras' }).first()).toBeVisible();
+      await expect(page.getByRole('link', { name: /Attic 1$/ })).toBeVisible();
     },
     each: 'section li:has(a[href*="/cameras/c/"])',
   },
