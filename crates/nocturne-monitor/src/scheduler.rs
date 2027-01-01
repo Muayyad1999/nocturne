@@ -160,6 +160,9 @@ async fn scheduler(app: App) {
     let mut listed_at: Option<i64> = None;
     let mut announced_at: Option<i64> = None;
     let mut was_locked = false;
+    // Whether monitoring was on, as last written down; `None` at a start,
+    // which may find it switched since the last one.
+    let mut was_on: Option<bool> = None;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(TICK_MS)).await;
         // Before the switch below, not after it: with polling switched off
@@ -180,6 +183,14 @@ async fn scheduler(app: App) {
             }
         }
         let settings = MonitorSettings::load(&app);
+        if was_on != Some(settings.enabled) {
+            match alerts::monitoring_is(&app, settings.enabled, state.now()) {
+                Ok(()) => was_on = Some(settings.enabled),
+                Err(err) => {
+                    tracing::warn!(%err, "that monitoring was switched could not be written down")
+                }
+            }
+        }
         if !settings.enabled {
             continue;
         }
