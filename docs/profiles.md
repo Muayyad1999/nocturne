@@ -626,14 +626,14 @@ out, never written as zero:
 false`. Left out, the field says "not read", and a radio whose answer was not
 read is never taken for one that said no.
 
-A `radio_peers` row must name its `interface` and the peer's `peer_mac`; a
-row without the MAC is dropped and counted as a problem. `stack` is written by
-the collector, as in `radio`. The rest is optional: `peer_name`, `signal_dbm` (what this end receives), `signal_chains`
-(per chain, `-61,-63`), `remote_signal_dbm` (what the peer says it
-receives), `noise_floor_dbm`, `snr_db`, `tx_rate_bps`, `rx_rate_bps`,
-`tx_mcs`, `rx_mcs`, `tx_quality_pct`, `rx_quality_pct`, `quality_kind`,
-`tx_frames`, `tx_retries`, `uptime_s` and `distance_m`. Two of them need
-care:
+A `radio_peers` row must name its `interface` and the peer's `peer_mac`; a row
+without the MAC is dropped and counted as a problem. `stack` is written by the
+collector, as in `radio`. The rest is optional: `peer_name`, `signal_dbm`
+(what this end receives), `signal_chains` (per chain, `-61,-63`),
+`remote_signal_dbm` (what the peer says it receives), `noise_floor_dbm`,
+`snr_db`, `tx_rate_bps`, `rx_rate_bps`, `tx_mcs`, `rx_mcs`, `tx_quality_pct`,
+`rx_quality_pct`, `quality_kind`, `tx_frames`, `tx_retries`, `uptime_s` and
+`distance_m`. Two of them need care:
 
 * `quality_kind` says what the quality figures are: `ccq`, where 100 is good,
   or `per`, an error rate, where 0 is good. Fill it wherever you fill them; an
@@ -841,7 +841,7 @@ radio:
     check: show schedule {name}
     armed: {run_count: 'runs=(\d+)', next_run: 'next=(\S+ \S+)', formats: ['%Y-%m-%d %H:%M:%S']}
     tolerance_s: 10
-    mark_read: {command: show log, present: '{name} ran'}
+    mark_read: {command: show log marks, present: '{name} ran'}
     disarm: ['schedule remove {name}']
     leftover: {command: show schedule, name: '(?m)^(nocturne-guard-\S+)'}
     line: '^schedule add nocturne-guard-'
@@ -870,7 +870,22 @@ once whatever becomes of the rest, and last leaves a mark, which is the only
 proof that it ran. The joined body goes through `escape`, one replacement after
 the other, and into `arm`. Its four reads (`clock`, `check`, `mark_read`,
 `leftover`) have patterns of their own, whose first group is the value. A date
-format is written with `%Y %m %d %e %b %a %H %M %S` and literal text.
+format is written with `%Y %m %d %e %b %a %H %M %S` and literal text, and
+gives a whole date and time; one of `armed.formats` may leave out the year or
+the whole date, and then means the next such moment from the device's clock on.
+
+Two things to try on a real device before anything else, because both look
+right and are not on RouterOS:
+
+* **When the first run is.** An entry with `start-time=startup` runs a whole
+  number of intervals after the *router* started, which can be a second after
+  it was armed. Without a start time it runs one interval after it was added,
+  and goes on doing so after a reboot.
+* **Whether the mark is there before the revert ran.** RouterOS 7 logs a new
+  scheduler entry with its whole script, so a body with
+  `:log info "{name} ran"` in it leaves its mark by being armed. Write the mark
+  so that the body does not hold its text:
+  `:log info ("{name}" . " ran")`.
 
 The loader refuses, among other things:
 
@@ -898,8 +913,8 @@ a slave, nor one of `wireless` about `wifi`. So neither `radio` nor
 `unverified.operations`, for each of `allowed`, `effective_scan_list`, a
 survey's `id`, `set_channel`, `set_scan`, `config_check` and `single_peer` the
 roles it was not checked on; the guard has a list of its own. While
-`single_peer` is listed the field is left out of every row, and while a slave's
-reads are listed so are its `width_mhz` and `offset_mhz`.
+`single_peer` is listed, that field is left out of every row; while `slave` is
+listed under `reads`, a slave's row has no `width_mhz` and no `offset_mhz`.
 
 ### `snmp`
 

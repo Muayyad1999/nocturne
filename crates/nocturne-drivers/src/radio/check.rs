@@ -595,12 +595,17 @@ impl Stack<'_> {
             let Some(pattern) = self.stack.values.get(name) else {
                 continue;
             };
+            // Once for all that is tried below; one that does not compile has
+            // been said of `values`.
+            let Ok(value) = whole(pattern) else {
+                continue;
+            };
             let place = format!("{{{name}}}");
             let in_quotes = command
                 .match_indices(&place)
                 .all(|(at, _)| inside_quotes(&command[..at]));
             let active = if in_quotes { IN_QUOTES } else { BARE };
-            if let Some(found) = active.chars().find(|ch| admits_char(pattern, name, *ch)) {
+            if let Some(found) = active.chars().find(|ch| admits_char(&value, name, *ch)) {
                 let advice = if in_quotes {
                     "which means something between double quotes"
                 } else {
@@ -886,10 +891,16 @@ impl Guard<'_> {
         }
         let fields: Vec<&str> = guard.clock.fields.keys().map(String::as_str).collect();
         self.template("clock.instant", &guard.clock.instant, &fields, &fields);
-        self.formats("clock.formats", &guard.clock.formats);
+        self.formats("clock.formats", &guard.clock.formats, &[DATE]);
         self.picks("armed.run_count", &guard.armed.run_count);
         self.picks("armed.next_run", &guard.armed.next_run);
-        self.formats("armed.formats", &guard.armed.formats);
+        // The clock is read with it, and says the rest: RouterOS 6 prints
+        // `05:22:26` for today and `jan/02 11:20:43` for another day.
+        self.formats(
+            "armed.formats",
+            &guard.armed.formats,
+            &[DATE, &DATE[1..], &[]],
+        );
         self.picks("leftover.name", &guard.leftover.name);
         if guard.tolerance_s == 0 {
             self.problem(
@@ -1095,12 +1106,12 @@ impl Guard<'_> {
         }
     }
 
-    fn formats(&mut self, key: &str, formats: &[String]) {
+    fn formats(&mut self, key: &str, formats: &[String], dates: &[&[&str]]) {
         if formats.is_empty() {
             self.problem(key, "say how the device writes a date and a time");
         }
         for (index, format) in formats.iter().enumerate() {
-            if let Err(reason) = check_format(format) {
+            if let Err(reason) = check_format(format, dates) {
                 self.problem(&format!("{key}[{index}]"), reason);
             }
         }
@@ -1121,10 +1132,15 @@ const TOKENS: [(char, &str); 9] = [
     ('a', ""),
 ];
 
-/// A format is literal text and tokens of the small set, and gives each part
-/// of an instant once: with the year left out, or the second, two readings of
-/// one clock could not be told apart.
-fn check_format(format: &str) -> Result<(), String> {
+/// The parts of a date, and those of a time of day.
+const DATE: &[&str] = &["the year", "the month", "the day"];
+const TIME: &[&str] = &["the hour", "the minute", "the second"];
+
+/// A format is literal text and tokens of the small set. It gives each part of
+/// the time of day once, and a date in one of the forms of `dates`: with a part
+/// left out that nothing else says, two readings of one clock could not be told
+/// apart.
+fn check_format(format: &str, dates: &[&[&str]]) -> Result<(), String> {
     let mut given: Vec<&str> = Vec::new();
     let mut chars = format.chars();
     while let Some(ch) = chars.next() {
@@ -1146,12 +1162,22 @@ fn check_format(format: &str) -> Result<(), String> {
             given.push(part);
         }
     }
-    let mut missing: Vec<&str> = TOKENS
+    let date: Vec<&str> = DATE
         .iter()
-        .map(|(_, part)| *part)
-        .filter(|part| !part.is_empty() && !given.contains(part))
+        .filter(|part| given.contains(part))
+        .copied()
         .collect();
-    missing.dedup();
+    let wanted = if dates.contains(&date.as_slice()) {
+        &[]
+    } else {
+        DATE
+    };
+    let missing: Vec<&str> = wanted
+        .iter()
+        .chain(TIME)
+        .filter(|part| !given.contains(part))
+        .copied()
+        .collect();
     if missing.is_empty() {
         Ok(())
     } else {
@@ -1180,10 +1206,10 @@ fn inside_quotes(before: &str) -> bool {
     inside
 }
 
-/// Whether a value with `ch` in it can match the pattern: tried with the
+/// Whether a value with `ch` in it can match the whole pattern: tried with the
 /// samples of the name, because a pattern cannot be asked what it admits. What
 /// is sent is looked at again when it is there.
-fn admits_char(pattern: &str, name: &str, ch: char) -> bool {
+fn admits_char(pattern: &Regex, name: &str, ch: char) -> bool {
     samples(name).iter().chain(&["a", "1"]).any(|text| {
         [
             format!("{ch}"),
@@ -1192,7 +1218,7 @@ fn admits_char(pattern: &str, name: &str, ch: char) -> bool {
             format!("{text}{ch}{text}"),
         ]
         .iter()
-        .any(|value| admits(pattern, value))
+        .any(|value| pattern.is_match(value))
     })
 }
 

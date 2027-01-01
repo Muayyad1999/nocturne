@@ -443,6 +443,8 @@ pub struct GuardClock {
 pub struct GuardArmed {
     pub run_count: String,
     pub next_run: String,
+    /// As the clock's, and one may leave out the year, or the whole date: it
+    /// then reads the next such moment from the device's clock on.
     pub formats: Vec<String>,
 }
 

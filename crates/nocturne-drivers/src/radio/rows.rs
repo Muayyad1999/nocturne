@@ -164,11 +164,10 @@ fn lay_out(name: &str, stack: &RadioStack, row: &mut Row) -> Option<String> {
 fn disagrees((width, offset): &(Option<Value>, Option<Value>), layout: &Layout) -> Option<String> {
     let differs = |live: &Option<Value>, configured: i64| {
         // A text that is no number was printed all the same, and it is not
-        // the configured one; a blank says nothing.
+        // the configured one. (A blank is not here: the collector maps none.)
         live.as_ref()
             .filter(|live| number(live) != Some(configured))
             .map(text)
-            .filter(|live| !live.is_empty())
     };
     let width = differs(width, i64::from(layout.width));
     let offset = differs(offset, i64::from(layout.offset));

@@ -1,9 +1,12 @@
 //! The `radio:` section: what loads, what is refused and where, and what its
 //! tables make of a radio that was read.
 //!
-//! No radio has been recorded. `ROUTER` is written from RouterOS's manual as
-//! `docs/dev/spec-radio.md` quotes it, and what it prints here was written for
-//! these tests; `BRIDGE` has the words of the simulator's radio. They show
+//! No radio has been recorded. The stack of `ROUTER` is written from
+//! RouterOS's manual as `docs/dev/spec-radio.md` quotes it, and what it prints
+//! here was written for these tests. Its guard was tried on a real RouterOS
+//! 7.16.2 and 6.49.17 (Cloud Hosted Router, 1 January 2027, with a change of
+//! the router's name for the rollback): it armed, ran once and left its mark.
+//! `BRIDGE` has the words of the simulator's radio. They show
 //! that the section can say what both need said, and nothing about a device.
 
 use std::sync::Arc;
@@ -108,10 +111,10 @@ radio:
     body:
       - '/system scheduler remove [find name={name}]'
       - '{rollback}'
-      - ':log info "{name} ran"'
+      - ':log info ("{name}" . " ran")'
     join: '; '
     escape: [['\', '\\'], ['"', '\"'], ['$', '\$']]
-    arm: ['/system scheduler add name={name} start-time=startup interval={delay} on-event="{body}"']
+    arm: ['/system scheduler add name={name} interval={delay} on-event="{body}"']
     delay: '{seconds}s'
     clock:
       command: /system clock print
@@ -122,7 +125,7 @@ radio:
     armed:
       run_count: 'run-count=(\d+)'
       next_run: 'next-run=(\S+( \S+)?)'
-      formats: ['%b/%d/%Y %H:%M:%S', '%Y-%m-%d %H:%M:%S']
+      formats: ['%Y-%m-%d %H:%M:%S', '%b/%d %H:%M:%S', '%H:%M:%S']
     tolerance_s: 10
     mark_read:
       command: '/log print without-paging where message~"{name} ran"'
@@ -1255,7 +1258,7 @@ fn a_table_that_contradicts_itself_or_says_nothing_is_refused() {
 #[test]
 fn a_revert_that_could_run_twice_or_leave_no_mark_is_refused() {
     let removes = "      - '/system scheduler remove [find name={name}]'\n";
-    let marks = "      - ':log info \"{name} ran\"'\n";
+    let marks = "      - ':log info (\"{name}\" . \" ran\")'\n";
     for (old, new, says) in [
         (removes, "", "it must remove its own entry by `{name}`"),
         (marks, "", "it must leave a mark that holds `{name}`"),
@@ -1365,6 +1368,33 @@ fn a_date_format_that_leaves_part_of_an_instant_out_is_refused() {
             &format!("formats: ['{format}',"),
             "radio.guard.clock.formats[0]",
             says,
+        );
+    }
+}
+
+#[test]
+fn only_a_next_run_may_leave_its_date_to_the_clock() {
+    // RouterOS 6 prints a next run as `05:22:26`, and as `jan/02 11:20:43`
+    // when it is not today.
+    let written = "formats: ['%Y-%m-%d %H:%M:%S', '%b/%d %H:%M:%S', '%H:%M:%S']";
+    for (format, says) in [
+        ("%H:%M", "does not give the second"),
+        ("%d %H:%M:%S", "does not give the year, the month"),
+        ("%Y %H:%M:%S", "does not give the month, the day"),
+    ] {
+        one_problem(
+            written,
+            &format!("formats: ['{format}']"),
+            "radio.guard.armed.formats[0]",
+            says,
+        );
+    }
+    for format in ["%H:%M:%S", "%b/%d %H:%M:%S"] {
+        one_problem(
+            "formats: ['%b/%d/%Y %H:%M:%S',",
+            &format!("formats: ['{format}',"),
+            "radio.guard.clock.formats[0]",
+            "does not give the year",
         );
     }
 }
