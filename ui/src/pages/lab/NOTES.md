@@ -15,6 +15,7 @@ TwinDrawer.tsx      `labs.twin`: pick real devices, watch seven steps fill in, r
 Comparison.tsx      `labs.node.compare`: a copy beside its device, three tables
 CompareDrawer.tsx   the same from the inspector of a copied node
 TryIt.tsx           three things to try in a running demo network; stands on the Overview
+RunState.tsx        Running, Starting or Stopped, as the list and the editor say it
 Editor.tsx          one lab: toolbar, palette, canvas, inspector, console dock
 Canvas.tsx          the SVG scene on `design/Viewport`: notes, cables, nodes, dragging
 Palette.tsx         `labs.catalog`, and the cable tool
@@ -55,6 +56,10 @@ simulator is the thing being tested, so there is nothing worth mocking.
   `labs.get`; `clockNow` decides between the two. A tick without `links` says
   nothing about the lights, so they stay. A stopped lab's lights are out in
   the snapshot itself.
+* **Starting is a state of its own** (`starting` of `labs.get` and
+  `labs.list`, whoever pressed Start), and its button is Stop: it ends the
+  start. Start turns into Stop under the pointer, so the second click of a
+  double click is not taken for one (`secondOfDoubleClick`).
 * **What a cable can be put into is the backend's answer** (`LabView.ports`),
   never the node's interface list, which has VLAN interfaces in it.
 * **A node is not a device.** A cloud, a telephone and a printer have no

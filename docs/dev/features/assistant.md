@@ -236,7 +236,7 @@ offered.
 | `propose_change` | create a change (one or more devices; lines or intended config) and plan it; returns per device the exact commands, predicted diff, risk and protected hits, and the change id | `changes.create` + `changes.plan` (waits for the plan) |
 | `get_change`, `list_changes` | `list_changes {state?, device?, limit?}` reads the change engine's summaries (`devices[].name`), inside a data block | `changes.get/list` |
 | `apply_change` | ask to apply a planned change; the change engine's autonomy policy answers | `changes.assistant_apply` |
-| `design_network`, `create_lab`, `list_labs`, `lab_connectivity`, `lab_probe` | design from requirements; build it as a lab; test it | `design.generate/create_lab`, `labs.list/connectivity/probe` |
+| `design_network`, `create_lab`, `list_labs`, `lab_connectivity`, `lab_probe` | design from requirements; build the design of the same requirements as a lab (made, not started: that is the user’s click); test a running one | `design.generate/create_lab`, `labs.list/connectivity/probe` |
 | `search_notes` | `{query?, device?, site?}` — the team's runbooks: titles and, when search words are given, the passage they were found in. A list of notes never carries a note's body, and no method that returns one is on the allow-list: the tool says the user can open the note | `notes.list` |
 | `validate_profile` | check a device-type profile the model drafted; returns problems. Saving is the user's click, never a tool. | `profiles.validate` |
 | `explain_terminal` | last lines of the terminal session in context | `terminal.snapshot` |
