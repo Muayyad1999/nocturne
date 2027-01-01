@@ -307,8 +307,9 @@ fn leading_keywords(words: &[&str], known: usize) -> Look {
 const EITHER_CASE: &[&str] = &["dot1q"];
 
 /// The keywords `cos` follows where it means a class-of-service marking:
-/// `match cos`, `set cos`, `mls qos trust cos`, `mls qos cos 5`.
-const COS_AFTER: &[&str] = &["match", "set", "trust", "qos"];
+/// `match cos`, `set cos`, `mls qos trust cos`, `mls qos cos 5`, `switchport
+/// priority extend cos 3`.
+const COS_AFTER: &[&str] = &["extend", "match", "set", "trust", "qos"];
 
 fn is_capitals(word: &str) -> bool {
     !word.contains(|c: char| c.is_ascii_lowercase())
@@ -365,7 +366,9 @@ const FREE_TEXT: &[&str] = &[
 ///
 /// It does not have to be complete: a word that is not here and is not a
 /// prefix of anything here is reported as unknown, which keeps the line but
-/// stops the change from being called low risk.
+/// stops the change from being called low risk. But what *is* a word and
+/// starts a longer one has to be here beside it (`proxy` beside `proxy-arp`,
+/// `up` beside `uplinkfast`), or nobody can send a line with it.
 const KEYWORDS: &[&str] = &[
     "aaa",
     "access",
@@ -391,11 +394,13 @@ const KEYWORDS: &[&str] = &[
     "aux",
     "average",
     "backup",
+    "band",
     "bandwidth",
     "banner",
     "bgp",
     "boot",
     "both",
+    "bpdu",
     "bpduguard",
     "bridge",
     "bridge-domain",
@@ -411,6 +416,7 @@ const KEYWORDS: &[&str] = &[
     "comment",
     "con",
     "conform-action",
+    "connect",
     "connected",
     "console",
     "contact",
@@ -457,6 +463,7 @@ const KEYWORDS: &[&str] = &[
     "exit-vrf",
     "exp",
     "export",
+    "extend",
     "extended",
     "fair-queue",
     "filter",
@@ -480,6 +487,7 @@ const KEYWORDS: &[&str] = &[
     "hostname",
     "http",
     "icmp",
+    "id",
     "idle",
     "igmp",
     "import",
@@ -504,12 +512,14 @@ const KEYWORDS: &[&str] = &[
     "link-status",
     "list",
     "lldp",
+    "load",
     "load-interval",
     "local",
     "location",
     "log",
     "logging",
     "login",
+    "loop",
     "loopback",
     "lt",
     "mac",
@@ -579,9 +589,11 @@ const KEYWORDS: &[&str] = &[
     "primary",
     "priority",
     "priority-queue",
+    "priv",
     "private-vlan",
     "privilege",
     "protocol",
+    "proxy",
     "proxy-arp",
     "pvst",
     "qos",
@@ -611,6 +623,7 @@ const KEYWORDS: &[&str] = &[
     "router-id",
     "routing",
     "rp-address",
+    "run",
     "runts",
     "schedule",
     "scheduler",
@@ -619,6 +632,7 @@ const KEYWORDS: &[&str] = &[
     "send",
     "seq",
     "sequence",
+    "serve",
     "server",
     "service",
     "service-policy",
@@ -672,7 +686,11 @@ const KEYWORDS: &[&str] = &[
     "undo",
     "unicast",
     "untrusted",
+    "up",
+    "uplink",
     "uplinkfast",
+    "use",
+    "user",
     "username",
     "version",
     "violate-action",

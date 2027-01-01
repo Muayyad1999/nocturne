@@ -7,6 +7,7 @@
 //! A configuration line names ports too, one ([`mentions`]) or many at once
 //! ([`list`]).
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// `(canonical long name, accepted short spellings)` for IOS-style platforms.
@@ -169,6 +170,26 @@ pub fn header(line: &str) -> Option<Header> {
         name,
         rest: words.collect::<Vec<_>>().join(" "),
     })
+}
+
+/// The name in the header of a section, as it stands there: `Vlan99`, and the
+/// `ethernet 1/1/1` of a switch that prints a blank in front of the number.
+pub fn name_of(header: &str) -> Option<&str> {
+    let text = header.strip_prefix("interface ")?.trim_start();
+    let word = |from: usize| {
+        let rest = text[from..].trim_start();
+        let start = text.len() - rest.len();
+        start..start + rest.find(char::is_whitespace).unwrap_or(rest.len())
+    };
+    let first = word(0);
+    let second = word(first.end);
+    let digit = |c: char| c.is_ascii_digit();
+    let end = if !text[first.clone()].contains(digit) && text[second.clone()].starts_with(digit) {
+        second.end
+    } else {
+        first.end
+    };
+    Some(&text[..end]).filter(|name| !name.is_empty())
 }
 
 /// What every spelling of a configuration line has in common: its words, one
@@ -596,6 +617,15 @@ pub fn list(text: &str) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     let mut kind = String::new();
     let mut shape = Vec::new();
+    // All ranges together: a line of a few hundred long ones, typed or printed
+    // by a device, would be a million names.
+    let mut left = LONGEST_LIST;
+    let mut seen = HashSet::new();
+    let mut push = |name: String| {
+        if seen.insert(name.clone()) {
+            out.push(name);
+        }
+    };
     for item in text.split(',') {
         let item = item.trim();
         let (first, last) = match range_of(item) {
@@ -619,7 +649,7 @@ pub fn list(text: &str) -> Result<Vec<String>, String> {
         }
         shape = separators;
         let Some(last) = last else {
-            push(&mut out, format!("{kind}{number}"));
+            push(format!("{kind}{number}"));
             continue;
         };
         let range = format!("`{item}`");
@@ -649,20 +679,17 @@ pub fn list(text: &str) -> Result<Vec<String>, String> {
         if to < from {
             return Err(format!("{range} counts backwards"));
         }
-        if to - from >= LONGEST_LIST {
-            return Err(format!("{range} is more interfaces than a device has"));
+        if to - from >= left {
+            return Err(format!(
+                "{range} makes it more interfaces than a device has"
+            ));
         }
+        left -= to - from;
         for last in from..=to {
-            push(&mut out, format!("{kind}{stem}{last}"));
+            push(format!("{kind}{stem}{last}"));
         }
     }
     Ok(out)
-}
-
-fn push(names: &mut Vec<String>, name: String) {
-    if !names.contains(&name) {
-        names.push(name);
-    }
 }
 
 /// `fa0/1 - 4` → `fa0/1` and `4`; the hyphen of `Port-channel1` is none.
@@ -733,6 +760,25 @@ mod tests {
                     other.is_some_and(|other| format!("{other} ").starts_with(&format!("{key} ")));
                 assert_eq!(meant.begins(line), more, "{wanted} / {line}");
             }
+        }
+    }
+
+    #[test]
+    fn the_name_in_a_header_is_told_as_it_stands() {
+        for (header, name) in [
+            ("interface Vlan99", Some("Vlan99")),
+            ("interface ethernet 1/1/1", Some("ethernet 1/1/1")),
+            ("interface 7", Some("7")),
+            (
+                "interface Serial0/0/0.1 point-to-point",
+                Some("Serial0/0/0.1"),
+            ),
+            ("interface port-channel 1 mode x", Some("port-channel 1")),
+            ("interface range", Some("range")),
+            ("interface ", None),
+            ("vlan 99", None),
+        ] {
+            assert_eq!(name_of(header), name, "{header}");
         }
     }
 
@@ -1096,6 +1142,22 @@ mod tests {
             let error = list(text).expect_err(text);
             assert!(error.contains(why), "{text}: {error}");
         }
+    }
+
+    #[test]
+    fn many_long_ranges_in_one_line_are_no_list_either() {
+        let ranges = |slots: std::ops::RangeInclusive<u32>| {
+            let each = slots.map(|slot| format!("Ethernet{slot}/1-2000"));
+            each.collect::<Vec<_>>().join(",")
+        };
+        assert_eq!(list(&ranges(1..=2)).unwrap().len(), 4000);
+        let error = list(&ranges(1..=500)).unwrap_err();
+        assert!(
+            error.contains("`Ethernet3/1-2000` makes it more interfaces"),
+            "{error}"
+        );
+        // Said over and over, the same ones are as much work.
+        list(&ranges(1..=1).repeat(3).replace("2000E", "2000,E")).unwrap_err();
     }
 
     #[test]

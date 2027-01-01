@@ -1141,6 +1141,7 @@ The console is a raw byte stream, exactly like a serial console or an SSH shell:
 * `?` (immediate, no Enter) prints context help: at a word boundary the list of
   valid next words with descriptions; mid-word the matching completions; then
   the prompt and the partial line are redrawn. `Tab` completes a unique prefix.
+  `Ctrl-V` makes the next key a letter: `Ctrl-V ?` puts a `?` into the line.
 * Any unambiguous abbreviation is accepted (`sh ip int br`, `conf t`, `int
   g0/1`, `wr`, `no sh`). Ambiguous → `% Ambiguous command:  "…"`. Unknown →
   the classic caret marker line plus `% Invalid input detected at '^' marker.`

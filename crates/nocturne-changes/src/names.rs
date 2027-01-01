@@ -84,12 +84,15 @@ impl<'a> Names<'a> {
         let mut interfaces = BTreeMap::new();
         let mut kinds: Vec<String> = Vec::new();
         for node in &running.roots {
-            let Some(Header { name, rest, .. }) =
-                ifname::header(&node.text).filter(|header| header.verb.is_empty())
+            let (Some(name), Some(Header { rest, .. })) =
+                (ifname::name_of(&node.text), ifname::header(&node.text))
             else {
                 continue;
             };
-            let (kind, _) = ifname::split(&name);
+            let name = name.to_string();
+            // With the blank after it, where that is how the device writes it.
+            let (_, number) = ifname::split(&name);
+            let kind = &name[..name.len() - number.len()];
             if !kind.is_empty() && !kinds.iter().any(|known| known == kind) {
                 kinds.push(kind.to_string());
             }

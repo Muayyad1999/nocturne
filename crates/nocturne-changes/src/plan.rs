@@ -26,6 +26,7 @@ use crate::apart::{self, Running};
 use crate::apply;
 use crate::compare;
 use crate::db;
+use crate::meant::{self, Configured, Doubt, Typed};
 use crate::model::{GuardPlan, Intent, Options, Plan, ProtectedHit, RiskLevel};
 use crate::names;
 use crate::protect;
@@ -33,7 +34,7 @@ use crate::redact::{self, Hider};
 use crate::risk;
 use crate::rollback::named;
 use crate::settings::Settings;
-use crate::typed::{self, Configured, Doubt, Typed};
+use crate::typed;
 
 /// Apply `commands` to `running` and give back the predicted configuration.
 pub fn predict(running: &str, commands: &[String], syntax: Syntax) -> (ConfigTree, ApplyReport) {
@@ -223,11 +224,15 @@ pub(crate) fn still_worked_out(
 
 /// The commands a change means on this device, and why they are or are not
 /// safe. The session is used to read; nothing is written.
+///
+/// `undo`: this takes a change back. Nobody can edit such a plan, so a line
+/// of it that cannot be typed is left out and said, and not refused.
 pub async fn plan_on(
     app: &App,
     cli: &mut Cli,
     intent: &Intent,
     options: &Options,
+    undo: bool,
 ) -> AppResult<Plan> {
     let device = cli.device.clone();
     let platform = cli.platform.clone();
@@ -277,9 +282,16 @@ pub async fn plan_on(
     // What was asked for, in the words this device writes it in: everything
     // below goes by what a line says.
     let tree = ConfigTree::parse(&running, syntax);
-    let mut names = typed::Device::of(&tree, &platform, &device.name);
+    let mut names = meant::Device::of(&tree, &platform, &device.name);
     let asked = match intent {
-        Intent::Lines { lines } => typed::lines(lines, &mut names, &hide)?,
+        Intent::Lines { lines } => {
+            // First whether the lines mean something here, then whether they
+            // can be typed: of `desc Zürich` a person learns both in turn.
+            let typing = &platform.profile.cli.typing;
+            let asked = meant::lines(lines, typing, &mut names, &hide)?;
+            typed::check_lines(lines, Some(&platform), &device.name, &hide)?;
+            asked
+        }
         Intent::Intended {
             config,
             exact,
@@ -302,7 +314,7 @@ pub async fn plan_on(
                 text: mut config,
                 written,
                 mut doubts,
-            } = typed::config(&config, *exact, &mut names)
+            } = meant::config(&config, *exact, &mut names)
                 .map_err(|why| AppError::invalid(hide.text(&why)))?;
             // A port this device says nothing about has nothing set on it; it
             // is not one that is to go.
@@ -358,13 +370,13 @@ pub async fn plan_on(
             // An exact configuration is a device's own far more often than
             // somebody's: what is unusual in it was there before.
             if !exact {
-                typed::no_session_lines(&commands, &names, &hide).map_err(AppError::invalid)?;
+                meant::no_session_lines(&commands, &names, &hide).map_err(AppError::invalid)?;
                 doubts.extend(
-                    typed::short_lines(&commands, syntax, &hide).map_err(AppError::invalid)?,
+                    meant::short_lines(&commands, syntax, &hide).map_err(AppError::invalid)?,
                 );
             }
             // Of a whole configuration only what the change is about.
-            let written = typed::sent_for(written, &commands);
+            let written = meant::sent_for(written, &commands);
             Typed {
                 commands,
                 written,
@@ -385,6 +397,17 @@ pub async fn plan_on(
         .map(|Doubt { warning, reason }| (warning, reason))
         .unzip();
     warnings.extend(said);
+
+    let mut lost = Vec::new();
+    if undo {
+        let (kept, left_out) = typed::way_back(commands.clone(), &platform, &hide);
+        if !kept.is_empty() {
+            commands = kept;
+            warnings.extend(typed::lost_warning(&left_out, &device.name));
+            lost = left_out;
+        }
+    }
+    typed::check_commands(&commands, &platform, &device.name, &hide)?;
 
     // The pipeline configures; it does not operate the device.
     if let Some((command, verdict)) = commands
@@ -574,7 +597,9 @@ pub async fn plan_on(
         // by line.)
         let to = names::with_the_ports_of(&predicted_tree, &base_render);
         let back = spec.remediate(&predicted, &to);
-        rollback = back.commands;
+        let (kept, left_out) = typed::way_back(back.commands, &platform, &hide);
+        rollback = kept;
+        warnings.extend(typed::lost_warning(&left_out, &device.name));
         if !back.supported {
             warnings.push(
                 "Nocturne cannot compute how to undo this change on this platform; it would have to be undone by hand."
@@ -653,6 +678,7 @@ pub async fn plan_on(
         doubts: &doubts,
         prediction_supported,
     });
+    typed::falls_short(&mut risk, &lost);
 
     // A switch an earlier change left armed here goes off whatever this one
     // does. Where the device still holds something of that change, the switch
