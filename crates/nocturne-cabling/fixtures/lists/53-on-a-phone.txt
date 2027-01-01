@@ -1,0 +1,6 @@
+Unmanaged switches
+POE-01 B
+POE-02 B
+POE-03 C
+POE-04 C
+POE-05 7

@@ -1,0 +1,13 @@
+about things | cells parted by comma | no headings
+column "-" is name
+column "-" is address (Devices of the inventory are found by it. It is written nowhere: for things that are not in the inventory, make it a field of your own.)
+column "-" is leave
+ASKS [number:2] 8 stands in every row: the number of ports, or the building? (The number of ports | The building | Neither: leave it out) rows [1, 2, 3]
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [1, 2, 3] taken: kind:switch
+rows: 3 ask
+
+1 ask: Waits for an answer
+
+2 ask: Waits for an answer
+
+3 ask: Waits for an answer

@@ -136,11 +136,10 @@ async fn real_echo_requests_reach_loopback() {
     let probes = RealProbes::default();
     let address = "127.0.0.1".parse().unwrap();
     match probes.echo(address, TIMEOUT).await {
-        Some(rtt) => assert!((0.0..2000.0).contains(&rtt), "{rtt}"),
-        None => eprintln!(
-            "skipping the assertion: this machine cannot send an echo request at all \
-             (no unprivileged ICMP socket, no raw socket, no `ping`)"
-        ),
+        Ok(Some(rtt)) => assert!((0.0..2000.0).contains(&rtt), "{rtt}"),
+        Ok(None) => panic!("loopback did not answer an echo request"),
+        // No ICMP socket, no call of the system and no `ping` program.
+        Err(reason) => eprintln!("skipping the assertion: {reason}"),
     }
     // An address nothing is listening on: silence, never a made-up reply.
     assert!(

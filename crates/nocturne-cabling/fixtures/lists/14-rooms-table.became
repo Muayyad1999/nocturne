@@ -1,0 +1,32 @@
+about places | cells parted by semicolon | headings in row 1
+column "Building" is building
+column "Floor" is floor
+column "Room number" is number
+column "Room name" is room
+column "Key" is key
+column "Contact" is call
+column "Phone" is phone
+rows: 3 new, 1 skipped
+makes closet "Server room" in "HQ / Building A / Floor 1" for 1 rows
+makes room "Staff room" in "HQ / Building A / Floor 1" for 1 rows
+makes floor "Floor 2" in "HQ / Building A" for 1 rows
+makes room "Computer lab" in "HQ / Building A / Floor 2" for 1 rows
+makes 1 contacts
+
+1 skipped: The headings
+
+2 new: Makes a closet in Floor 1
+    "Building A" is place:a
+    "1" means "Floor 1", is place:a1
+    "Omar Haddad" is contact:omar
+  > place.save access={"key":"blue 7","call":["contact:omar"]} ref="tmp:p1" number="A101"
+
+3 new: Makes a room in Floor 1
+    "Building A" is place:a
+    "1" means "Floor 1", is place:a1
+  > place.save number="A102" ref="tmp:p2"
+
+4 new: Makes a room in Floor 2
+    "Building A" is place:a
+    "2" means "Floor 2"
+  > place.save access={"key":"green 2","call":["tmp:c1"]} ref="tmp:p4" number="A201"

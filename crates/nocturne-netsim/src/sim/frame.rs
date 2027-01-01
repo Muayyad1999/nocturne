@@ -17,6 +17,9 @@ pub(crate) struct Meta {
     pub(crate) via: u32,
     /// Bridges crossed; bounds the damage of a layer-2 loop.
     pub(crate) hops: u8,
+    /// One of several copies a node on the way made of the frame: what becomes
+    /// of it need not be what becomes of the PDU.
+    pub(crate) copy: bool,
 }
 
 #[derive(Clone, Debug)]

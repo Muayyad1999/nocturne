@@ -1,0 +1,3 @@
+# What people send is data, not text: two of these lists have the line ends
+# and the encoding of the spreadsheet they came from.
+lists/** -text
