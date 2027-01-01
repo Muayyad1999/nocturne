@@ -70,6 +70,13 @@ pub(crate) enum Timer {
     Scan {
         id: u32,
     },
+    /// An entry of the node's schedule is due; the world runs its lines. A
+    /// fault can hold it back once: then it comes again, `late`.
+    Schedule {
+        name: String,
+        token: u32,
+        late: bool,
+    },
 }
 
 /// How much a dropped frame says about why a traced PDU failed.

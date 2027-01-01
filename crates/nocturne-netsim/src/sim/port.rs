@@ -250,9 +250,9 @@ impl Node {
                 group,
                 token,
             } => self.hsrp_timer(fx, iface, group, token),
-            // Restarting a node and saying what is in the air are the world's
-            // to do (`World::dispatch`).
-            Timer::Reload { .. } | Timer::Scan { .. } => {}
+            // Restarting a node, saying what is in the air and running the
+            // lines of a schedule are the world's to do (`World::dispatch`).
+            Timer::Reload { .. } | Timer::Scan { .. } | Timer::Schedule { .. } => {}
         }
     }
 }

@@ -31,6 +31,7 @@ pub(crate) mod reconcile;
 pub(crate) mod rib;
 pub(crate) mod rip;
 pub(crate) mod scan;
+pub(crate) mod schedule;
 pub(crate) mod stp;
 pub(crate) mod switching;
 pub(crate) mod syslog;
@@ -661,6 +662,9 @@ impl World {
                 match timer {
                     _ if !live => {}
                     Timer::Scan { id } => self.scan_listened(node, id),
+                    Timer::Schedule { name, token, late } => {
+                        self.schedule_due(node, &name, token, late);
+                    }
                     _ => {
                         self.with_node(node, |n, fx| n.on_timer(fx, timer));
                     }

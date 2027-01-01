@@ -137,7 +137,17 @@ impl World {
             | Fault::HighCpu { node, .. }
             | Fault::PowerOff { node }
             | Fault::Radar { node, .. }
-            | Fault::ScanNeverEnds { node } => *node != id,
+            | Fault::ScanNeverEnds { node }
+            | Fault::GuardRunsAtOnce { node }
+            | Fault::GuardRunsLate { node, .. }
+            | Fault::GuardDueEarly { node }
+            | Fault::GuardNoNextRun { node }
+            | Fault::GuardKeepsEntry { node }
+            | Fault::GuardRemoveKeepsEntry { node }
+            | Fault::GuardStopsAfterRemove { node }
+            | Fault::SettingNotTaken { node, .. }
+            | Fault::SetAlsoChanges { node, .. }
+            | Fault::ClockStep { node, .. } => *node != id,
             Fault::Interferer { source } => Some(&source.node) != name.as_ref(),
             Fault::LinkDown { .. }
             | Fault::PacketLoss { .. }
@@ -498,6 +508,8 @@ impl Node {
         self.last_config_change = None;
         self.reload_at = None;
         self.radio_run.clear();
+        self.schedule_runs.clear();
+        self.marks.clear();
         self.ifs.retain(|id, _| id.is_physical());
         for state in self.ifs.values_mut() {
             let (mac, link, speed) = (state.mac, state.link, state.speed);

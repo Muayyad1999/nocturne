@@ -289,7 +289,8 @@ pub(crate) fn table(role: Role) -> Table {
     ];
     if role == Role::Radio {
         // A bridge managed on BVI1: who it is, who may log in, where it logs
-        // and what it says over SNMP, its default gateway, and its radio.
+        // and what it says over SNMP, its default gateway, its radio and its
+        // schedule.
         const RADIO_CONFIG: [&str; 28] = [
             "hostname",
             "enable secret",
@@ -322,6 +323,7 @@ pub(crate) fn table(role: Role) -> Table {
         ];
         t.retain(|cmd| RADIO_CONFIG.iter().any(|p| cmd.pattern.starts_with(p)));
         t.extend(crate::device::ios::radio::config_table());
+        t.extend(crate::device::ios::schedule::config_table());
         return t;
     }
     t.extend(crate::device::ios::config_qos::global_table());

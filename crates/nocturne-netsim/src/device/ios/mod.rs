@@ -14,6 +14,7 @@ mod config_sub;
 mod exec;
 mod help;
 mod radio;
+mod schedule;
 pub(crate) mod runcfg;
 pub(crate) mod show;
 
@@ -24,6 +25,7 @@ use crate::catalog::Role;
 use crate::device::cli::grammar::{Args, Cmd, Grammar, Parsed};
 use crate::device::cli::{LineId, Next, Reply, Tag};
 use crate::device::config::{DeviceConfig, LineConfig, LoginMode};
+use crate::device::schedule::split_outside_quotes;
 use crate::ifname::IfId;
 use crate::sim::fx::Fx;
 use crate::sim::node::Node;
@@ -217,6 +219,8 @@ pub(crate) struct IosShell {
     pub(crate) history: Vec<String>,
     /// Still at the login prompt.
     logging_in: bool,
+    /// Nobody types here: these are the lines of this entry of the schedule.
+    pub(crate) scheduled: Option<String>,
 }
 
 impl IosShell {
@@ -232,6 +236,7 @@ impl IosShell {
             banner: None,
             history: Vec::new(),
             logging_in: false,
+            scheduled: None,
         }
     }
 
@@ -964,8 +969,10 @@ fn error_reply(parsed: Parsed<Handler>, line: &str, column: usize) -> Reply {
 
 /// Split `show ... | include x` into the command and the modifier text.
 fn split_modifier(line: &str) -> (&str, Option<&str>) {
-    match line.split_once('|') {
-        Some((command, modifier)) if !command.trim().is_empty() => {
+    // A `|` between quotes belongs to the text there.
+    let command = split_outside_quotes(line, '|').next().unwrap_or(line);
+    match line.get(command.len() + 1..) {
+        Some(modifier) if !command.trim().is_empty() => {
             (command.trim_end(), Some(modifier.trim()))
         }
         _ => (line, None),

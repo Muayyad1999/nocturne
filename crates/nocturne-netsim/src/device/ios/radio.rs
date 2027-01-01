@@ -13,6 +13,7 @@ use crate::device::cli::grammar::Args;
 use crate::device::ios::show::radio::radio_port;
 use crate::device::ios::{Cx, Table, c};
 use crate::device::radio::{PROPERTIES, RadioSettings};
+use crate::device::schedule;
 use crate::ifname::IfId;
 use crate::sim::node::Node;
 
@@ -125,10 +126,11 @@ fn take(cx: &mut Cx, port: IfId, next: RadioSettings) {
     cx.stored = true;
 }
 
-/// Rewrite the radio lines of the startup configuration from the running
-/// settings, leaving every other line as it was. While a device boots from
-/// its startup configuration the lines it applies are the stored ones.
-fn store(node: &mut Node) {
+/// Rewrite the radio's and the schedule's lines of the startup configuration
+/// from the running ones, leaving every other line as it was. While a device
+/// boots from its startup configuration the lines it applies are the stored
+/// ones.
+pub(crate) fn store(node: &mut Node) {
     if node.booting {
         return;
     }
@@ -137,18 +139,24 @@ fn store(node: &mut Node) {
         .radios
         .iter()
         .map(|(port, settings)| settings.export(*port))
+        .chain(
+            node.cfg
+                .schedules
+                .iter()
+                .map(|(name, entry)| entry.export(name)),
+        )
         .collect();
     let text = node.startup.take().unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
     let mut placed = false;
     for line in text.lines() {
-        let radio = line.starts_with("radio ");
+        let ours = line.starts_with("radio ") || schedule::is_entry(line);
         // Before `end`: a device stops reading its configuration there.
-        if !placed && (radio || line.trim() == "end") {
+        if !placed && (ours || line.trim() == "end") {
             out.extend(lines.iter().cloned());
             placed = true;
         }
-        if !radio {
+        if !ours {
             out.push(line.to_string());
         }
     }
