@@ -288,6 +288,52 @@ async fn a_startup_configuration_can_be_replaced_and_says_what_was_refused() {
     );
 }
 
+/// A simulated radio prints its key as `key=…` in the middle of a line of
+/// settings, where no word but `key` says what it is.
+#[tokio::test]
+async fn the_key_of_a_simulated_radio_leaves_the_lab_in_no_answer() {
+    let app = app();
+    let lab = app
+        .rpc(
+            "labs.import",
+            json!({"spec": {
+                "format": 1, "name": "Towers",
+                "nodes": [{"name": "AP1", "model": "radio-bridge"}],
+            }}),
+        )
+        .await
+        .unwrap();
+    let id = lab["id"].as_str().unwrap().to_string();
+    let answered = app
+        .rpc(
+            "labs.node.config_set",
+            json!({"lab_id": id, "node": "AP1", "startup":
+                   "hostname AP1\nradio Dot11Radio0 role=root ssid=field key=qzfieldkey channel=auto\nend\n"}),
+        )
+        .await
+        .unwrap();
+    let read = app
+        .rpc("labs.node.config", json!({"lab_id": id, "node": "AP1"}))
+        .await
+        .unwrap();
+    let mut answers = vec![answered, read];
+    for format in ["json", "yaml"] {
+        answers.push(
+            app.rpc("labs.export", json!({"id": id, "format": format}))
+                .await
+                .unwrap(),
+        );
+    }
+    for answer in answers {
+        let text = answer["text"].as_str().unwrap();
+        assert!(
+            text.contains("ssid=field key=<secret:"),
+            "the line is there without its key: {text}"
+        );
+        assert!(!answer.to_string().contains("qzfieldkey"), "{answer}");
+    }
+}
+
 /// What `labs.node.config_set` answers is a configuration like any other: its
 /// secrets are placeholders unless the caller asks for it whole, and asking
 /// is written to the audit trail.

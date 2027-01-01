@@ -52,6 +52,8 @@ pub enum Place {
     Diff,
     /// Named with the section it stands in (`line vty 0 4 / password …`).
     Path,
+    /// Taken back, the way a change undoes a line it sent.
+    Undone,
 }
 
 pub const PLACES: &[Place] = &[
@@ -62,6 +64,7 @@ pub const PLACES: &[Place] = &[
     Place::Alone,
     Place::Diff,
     Place::Path,
+    Place::Undone,
 ];
 
 impl Entry {
@@ -128,6 +131,17 @@ impl Entry {
             Place::Alone => text.to_string(),
             Place::Diff => format!(" hostname CORE\n-{text}\n+{text}\n end\n"),
             Place::Path => format!("section of it / {}", text.trim_start()),
+            Place::Undone => {
+                let no = match self.platform {
+                    // A server's files hold no commands to take back.
+                    "linux" => return None,
+                    "huawei_vrp" | "h3c_comware" => "undo",
+                    _ => "no",
+                };
+                let line = text.trim_start();
+                let indent = &text[..text.len() - line.len()];
+                format!("{indent}{no} {line}")
+            }
         })
     }
 }

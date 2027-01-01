@@ -117,8 +117,9 @@ mod tests {
         let (registry, _) = Registry::builtin();
         for platform in registry.platforms() {
             let id = platform.profile.id.as_str();
-            // What nobody recognised has no commands of its own.
-            if id == "generic" {
+            // What nobody recognised has no commands of its own, and a base
+            // other profiles build on (`_…`) is no device's type.
+            if id == "generic" || id.starts_with('_') {
                 continue;
             }
             hold(id, &corpus_of(id), PLACES, Wanted::NoValue, |text| {

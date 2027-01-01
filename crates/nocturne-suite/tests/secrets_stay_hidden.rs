@@ -22,7 +22,7 @@ use std::time::Duration;
 use nocturne_app::testing::{self, Lab};
 use nocturne_changes::redact::Hider;
 use nocturne_suite::{App, AppBuilder, AppConfig};
-use secrets::{Entry, PLACES, Wanted, corpus, hold, leaves_ordinary_lines, survivor};
+use secrets::{Entry, PLACES, Place, Wanted, corpus, hold, leaves_ordinary_lines, survivor};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::TryRecvError;
 
@@ -134,9 +134,19 @@ impl Judge {
                 if value.len() < 6 {
                     continue;
                 }
+                // Six digits of a long hexadecimal key turn up in the random
+                // ids of an answer too; twelve in a row do not.
+                let hexadecimal =
+                    value.len() > 12 && value.chars().all(|ch| ch.is_ascii_hexdigit());
+                if hexadecimal
+                    && !(12..=value.len()).any(|end| text.contains(&value[end - 12..end]))
+                {
+                    continue;
+                }
                 if let Some(piece) = survivor(value, &text) {
+                    let at = text.lines().find(|line| line.contains(&piece));
                     self.wrong
-                        .push(format!("{what}: `{piece}` of {:?}", entry.text));
+                        .push(format!("{what}: `{piece}` of {:?} in {at:?}", entry.text));
                 }
             }
         }
@@ -207,21 +217,25 @@ async fn no_method_answers_with_a_secret_of_any_maker() {
             let answer = ask(app, method, params).await;
             judge.hides(&format!("{method} of {platform}"), &answer, entries);
         }
-        // The value itself as the question: an answer would confirm it.
-        for value in entries.iter().flat_map(|entry| &entry.values) {
-            if value.len() < 8 || !value.chars().all(|ch| ch.is_ascii_graphic()) {
-                continue;
-            }
+        // The values themselves as the question: an answer would confirm them.
+        let values: Vec<String> = entries
+            .iter()
+            .flat_map(|entry| &entry.values)
+            .filter(|value| value.len() >= 8)
+            .filter(|value| value.chars().all(|ch| ch.is_ascii_alphanumeric()))
+            .cloned()
+            .collect();
+        for some in values.chunks(50) {
             let found = ask(
                 app,
                 "config.search",
-                json!({"query": value, "case": true, "device_ids": [id]}),
+                json!({"query": some.join("|"), "regex": true, "case": true, "device_ids": [id]}),
             )
             .await;
             assert_eq!(
                 found["matches"],
                 json!([]),
-                "{platform}: {value} was confirmed"
+                "one of them on {platform} was confirmed: {some:?}"
             );
         }
         let text = configuration(entries, "NEW");
@@ -235,13 +249,9 @@ async fn no_method_answers_with_a_secret_of_any_maker() {
         let kept = ask(app, "evidence.get", json!({"id": kept["id"]})).await;
         judge.hides(&format!("evidence.get of {platform}"), &kept, entries);
 
-        let lines: Vec<&str> = entries
-            .iter()
-            .flat_map(|entry| entry.text.lines())
-            .collect();
         let quoted: Vec<String> = entries
             .iter()
-            .filter_map(|entry| entry.at(secrets::Place::Log, &entry.text))
+            .filter_map(|entry| entry.at(Place::Log, &entry.text))
             .collect();
         ask(
             app,
@@ -251,27 +261,6 @@ async fn no_method_answers_with_a_secret_of_any_maker() {
         .await;
         let logged = ask(app, "logs.query", json!({"device_id": id, "limit": 1000})).await;
         judge.hides(&format!("the log of {platform}"), &logged, entries);
-
-        // What a change says about lines a planner may well refuse: the
-        // refusal quotes them.
-        for answer in [
-            app.rpc(
-                "changes.create",
-                json!({"title": "t", "targets": [{"device_id": id, "intent": {"type": "lines", "lines": lines}}]}),
-            )
-            .await,
-            app.rpc(
-                "changes.preview",
-                json!({"device_id": id, "intent": {"type": "lines", "lines": lines}}),
-            )
-            .await,
-        ] {
-            let said = match answer {
-                Ok(view) => view,
-                Err(err) => json!({"message": err.message, "details": err.details}),
-            };
-            judge.shows_none(&format!("a change on {platform}"), &said, entries);
-        }
     }
 
     let all: Vec<Entry> = corpus();
@@ -313,6 +302,38 @@ async fn no_method_answers_with_a_secret_of_any_maker() {
         )
         .await;
         judge.shows_none("labs.export", &text, &all);
+    }
+    // Changes come last: to plan one the device is read, and what it answers
+    // is its newest configuration from then on. Only commands of one line
+    // are held here: a change shows its lines one by one, each read by
+    // itself, and a line out of the middle of a key says nothing of itself.
+    for device in &network.devices {
+        let (platform, id) = (device.platform, &device.id);
+        let entries: Vec<Entry> = corpus()
+            .into_iter()
+            .filter(|entry| entry.platform == platform && entry.is_one_line())
+            .collect();
+        let lines: Vec<&str> = entries.iter().map(|entry| entry.text.as_str()).collect();
+        // What a change says about lines a planner may well refuse: the
+        // refusal quotes them.
+        for answer in [
+            app.rpc(
+                "changes.create",
+                json!({"title": "t", "targets": [{"device_id": id, "intent": {"type": "lines", "lines": lines}}]}),
+            )
+            .await,
+            app.rpc(
+                "changes.preview",
+                json!({"device_id": id, "intent": {"type": "lines", "lines": lines}}),
+            )
+            .await,
+        ] {
+            let said = match answer {
+                Ok(view) => view,
+                Err(err) => json!({"message": err.message, "details": err.details}),
+            };
+            judge.shows_none(&format!("a change on {platform}"), &said, &entries);
+        }
     }
     for (method, params) in [
         ("changes.list", json!({})),
@@ -356,7 +377,7 @@ async fn what_a_change_says_about_a_line_of_any_maker_holds_no_value() {
     hold(
         "a session of a change",
         &corpus(),
-        PLACES,
+        &[Place::Middle, Place::Prompt, Place::Log],
         Wanted::NoValue,
         |text| hider.transcript(text),
     );

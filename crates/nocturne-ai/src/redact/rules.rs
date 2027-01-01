@@ -90,7 +90,7 @@ const RULES: &[(Sure, &str)] = &[
     // closes it.
     (
         Line,
-        r"(?:\benable (?:secret|password)(?: level \d+)?|\busername \S+ (?:password|secret)|(?:^[ \t]+|^[+-] ?|[#>$%\]] ?|\bcommand[:=] ?|[ \t]/ )password) {T}(?P<secret>[^\s\x22][^\r\n]*)$",
+        r"(?:\benable (?:secret|password)(?: level \d+)?|\busername \S+ (?:password|secret)|(?:^[ \t]+(?:(?:no|undo) )?|^[+-] ?|[#>$%\]] ?|\bcommand[:=] ?|[ \t]/ )password) {T}(?P<secret>[^\s\x22][^\r\n]*)$",
     ),
     (
         Line,
@@ -306,7 +306,7 @@ const RULES: &[(Sure, &str)] = &[
     (Word, r"{C}[\w-]+-key {T}{V}{E}"),
     (
         Number,
-        r"(?:^|[#>/%\]:'\x22] ?)[ \t]*[+-]?[ \t]*set (?:[^\n]*? )?(?:[\w.-]*(?:password|passwd|passphrase|uploadpass|secret|[-_]psk|phash|pwd|token|[-_]key|keystring)|key|authkey|enckey)(?:\d|-remote|-token|-l[12])?(?: \d+)? {T}{V}",
+        r"(?:^|[#>/%\]:'\x22] ?)[ \t]*[+-]?[ \t]*(?:(?:no|undo) )?set (?:[^\n]*? )?(?:[\w.-]*(?:password|passwd|passphrase|uploadpass|secret|[-_]psk|phash|pwd|token|[-_]key|keystring)|key|authkey|enckey)(?:\d|-remote|-token|-l[12])?(?: \d+)? {T}{V}",
     ),
     (
         Number,
@@ -329,6 +329,8 @@ const RULES: &[(Sure, &str)] = &[
         r#"\b[\w.-]*private[_-]key=(?P<secret>"[^/"\r\n][^"\r\n]*"?|[^/"\s][^\s]*)"#,
     ),
     (Word, r#"(?:^|[\x20\t;{(,."])key={V}"#),
+    (Number, r"\bradio \S+ (?:set key |[^\n]*?\bkey=){V}"),
+    (Word, r"(?:{C}|: )key:[ \t]+{V}$"),
     (
         Word,
         r"(?:^|[^\w])(?:[\w-]+[-_])?pwd=(?P<secret>[^/\s][^\s]*)",
