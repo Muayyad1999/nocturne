@@ -1,0 +1,114 @@
+[
+ {
+  "name": "shutdown-of-a-vlan-is-nothing",
+  "file": "crates/nocturne-changes/src/protect.rs",
+  "old": "\"shutdown\" => \"shutting down\",",
+  "new": "\"shutdown --\" => \"shutting down\",",
+  "test": "cargo test -p nocturne-changes --lib protect && cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "apart-not-in-the-hash",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "        field(\"--apart--\");\n        field(apart);\n",
+  "new": "        field(\"--apart--\");\n        let _ = apart;\n",
+  "test": "cargo test -p nocturne-changes --lib plan && cargo test -p nocturne-changes --test kept_apart && cargo test -p nocturne-changes --test planning"
+ },
+ {
+  "name": "an-old-undo-leaves-the-alarm-words",
+  "file": "crates/nocturne-changes/src/rollback.rs",
+  "old": "        kept.error = None;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test undo && cargo test -p nocturne-changes --test guard && cargo test -p nocturne-changes --test interrupted"
+ },
+ {
+  "name": "a-cut-off-failure-has-no-way-back",
+  "file": "crates/nocturne-changes/src/rollback.rs",
+  "old": "TargetState::Failed => result.steps.iter().any(|step| step.name == \"apply\"),",
+  "new": "TargetState::Failed => false,",
+  "test": "cargo test -p nocturne-changes --test undo && cargo test -p nocturne-changes --test guard && cargo test -p nocturne-changes --test interrupted && cargo test -p nocturne-changes --test applying"
+ },
+ {
+  "name": "one-unreadable-record-stops-the-recovery",
+  "file": "crates/nocturne-changes/src/db.rs",
+  "old": "                tracing::error!(%err, change_id = id, \"an interrupted change could not be closed\");\n",
+  "new": "                tracing::error!(%err, change_id = id, \"an interrupted change could not be closed\");\n                return Err(err);\n",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ },
+ {
+  "name": "the-prompt-is-not-asked-for",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "                    && let Err(err) = cli.session().sync().await\n",
+  "new": "                    && let Err(err) = cli.session().sync().await\n                    && false\n",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "a-switch-nobody-can-cancel-is-armed",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    if guard.disarm.is_empty() {\n        return Err",
+  "new": "    if guard.disarm.is_empty() && guard.arm.is_empty() {\n        return Err",
+  "test": "cargo test -p nocturne-changes --test guard && cargo test -p nocturne-changes --test applying"
+ },
+ {
+  "name": "a-list-without-vlan-1005-is-the-list",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "                found = found || expressions.truthy(condition, row)?;",
+  "new": "                found = expressions.truthy(condition, row)? || !row.is_null();",
+  "test": "cargo test -p nocturne-drivers --lib profile && cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "a-suspended-vlan-is-not-read-as-one",
+  "file": "crates/nocturne-drivers/profiles/cisco_ios.yaml",
+  "old": "      - \"' state suspend' if status is matching('^sus')\"\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers && cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "saved-on-another-minute-of-the-clock",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "        Saved::Unread(err) => {\n            return Some(format!(\n                \"Nocturne could not read what",
+  "new": "        Saved::Unread(err) => {\n            if !err.is_empty() {\n                return None;\n            }\n            return Some(format!(\n                \"Nocturne could not read what",
+  "test": "cargo test -p nocturne-changes --test guard && cargo test -p nocturne-changes --test planning && cargo test -p nocturne-changes --test failed_rollback"
+ },
+ {
+  "name": "no-port-is-asked-about-its-rate",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "                section(&now.roots, &path)\n                    .and_then(|port| short_on(&now.roots, port, &mut HashSet::new()))\n",
+  "new": "                None::<String>\n",
+  "test": "cargo test -p nocturne-drivers --lib hier"
+ },
+ {
+  "name": "a-shaper-is-not-about-shares",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "\"bandwidth\" | \"speed\" | \"priority\" | \"shape\" | \"service-policy\"",
+  "new": "\"bandwidth\" | \"speed\" | \"priority\" | \"service-policy\"",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order && cargo test -p nocturne-changes --test failed_rollback"
+ },
+ {
+  "name": "a-policy-put-on-is-not-about-shares",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "\"bandwidth\" | \"speed\" | \"priority\" | \"shape\" | \"service-policy\"",
+  "new": "\"bandwidth\" | \"speed\" | \"priority\" | \"shape\"",
+  "test": "cargo test -p nocturne-drivers --lib hier && cargo test -p nocturne-changes --test qos_order && cargo test -p nocturne-changes --test failed_rollback"
+ },
+ {
+  "name": "the-state-alone-decides-the-sentence",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "  if (change.state === 'failed' && results.some(mayHoldTheChange))\n    return 'It did",
+  "new": "  if (change.state === 'draft' && results.some(mayHoldTheChange))\n    return 'It did",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ },
+ {
+  "name": "a-result-means-it-was-sent",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "  if (result.sent.length > 0)",
+  "new": "  if (result.sent.length >= 0)",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ },
+ {
+  "name": "a-design-names-vlan-1",
+  "file": "crates/nocturne-design/src/config.rs",
+  "old": "vlans.iter().filter(|(id, _)| *id != 1)",
+  "new": "vlans.iter().filter(|(id, _)| *id != 0)",
+  "test": "cargo test -p nocturne-design --test hostile"
+ }
+]
