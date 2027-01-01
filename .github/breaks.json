@@ -1,0 +1,44 @@
+[
+ {
+  "name": "a port of a cut name is in no VLAN without a word",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "        interface not in lists and not interface is matching",
+  "new": "        false and interface not in lists and not interface is matching",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a cut name in the table of VLANs is a port",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "        (tagged ~ ',' ~ untagged ~ ',' ~ current_untagged) | parts\n",
+  "new": "        '' | parts\n",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "the routing table behind a gateway is part of its name",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)(?:[%@].*)?$')",
+  "new": "[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)(?:%.*)?$')",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a comma in the name of an interface makes two next hops",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "| list | length) < 2\n        else gateway | parts",
+  "new": "| list | length) < 1\n        else gateway | parts",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "the pager is asked to dump",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "    key: ' '\n",
+  "new": "    key: 'd'\n",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a port that stands for a list is an unknown interface",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "        [interface]\n        | reject('in', known) | reject('in', lists) |",
+  "new": "        [interface]\n        | reject('in', known) |",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ }
+]
