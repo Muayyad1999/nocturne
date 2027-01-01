@@ -1,0 +1,37 @@
+[
+ {
+  "name": "terms that were to follow stay when the plan ends",
+  "file": "crates/nocturne-isp/src/records.rs",
+  "old": "            if *first > follow_until {",
+  "new": "            if *first > follow_until && *first < 0 {",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "cancelling leaves the plans running",
+  "file": "crates/nocturne-isp/src/records.rs",
+  "old": "ended = end_with_the_account(conn, &business, &customer.id, last_day, now)?;",
+  "new": "ended = Vec::new(); let _ = end_with_the_account;",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "an amendment keeps the old tariff's name",
+  "file": "crates/nocturne-isp/src/records.rs",
+  "old": "            tariff_name: tariff.name.clone(),\n            mbit: tariff.mbit,\n            unit: tariff.unit,\n            unit_price: tariff.price,\n            period: tariff.period,\n            ..before.clone()",
+  "new": "            mbit: tariff.mbit,\n            unit: tariff.unit,\n            unit_price: tariff.price,\n            period: tariff.period,\n            ..before.clone()",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "one sentence for every state",
+  "file": "crates/nocturne-isp/src/records.rs",
+  "old": "let after = match state {",
+  "new": "let after = match if ended < 99 { CustomerState::Suspended } else { state } {",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "what was billed beyond the last day is not said",
+  "file": "crates/nocturne-isp/src/plans.rs",
+  "old": "            beyond: self.beyond()?,",
+  "new": "            beyond: self.beyond()?.into_iter().take(0).collect(),",
+  "test": "cargo test -p nocturne-isp --test plans"
+ }
+]
