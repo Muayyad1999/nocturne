@@ -25,7 +25,7 @@ Reachability.tsx    `labs.probe` (path + why it died) and `labs.connectivity` (m
 TablesDrawer.tsx    `labs.node.tables` as nine tabs
 model.ts            geometry, icons, lights, addresses, the sim clock   (unit tested)
 twin.ts             the steps of a twin and the words for how true a copy is (unit tested)
-tryit.ts            the switch, the cable and the PCs the three lines speak of (unit tested)
+suggestions.ts      the switch, the cable and the PCs the three lines speak of (unit tested)
 words.ts            nodes and devices, counted apart                       (unit tested)
 cabling.ts          the two-click cable gesture and its refusals        (unit tested)
 consoles.ts         which `terminal.list` sessions belong to this lab   (unit tested)

@@ -620,6 +620,7 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "labs.flow.list",
             "labs.get",
             "labs.links",
+            "labs.node.compare",
             "labs.node.config",
             "labs.node.metrics",
             "labs.node.tables",

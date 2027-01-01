@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IfView, LabSnapshot, LinkView, NodeKind, NodeView } from '@/api/types/lab';
-import { cableLink, consoleLink, hostLink, whatToTry } from './tryit';
+import { cableLink, consoleLink, hostLink, whatToTry } from './suggestions';
 
 function node(id: number, name: string, kind: NodeKind, ip: string | null = null): NodeView {
   const port: IfView = {

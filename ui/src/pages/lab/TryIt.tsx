@@ -4,7 +4,7 @@
  * somebody puts it away.
  *
  * Every line is true of the lab that is running. The switch and the cable are
- * picked from it (`tryit.ts`), and a PC is only offered once `locate.host`
+ * picked from it (`suggestions.ts`), and a PC is only offered once `locate.host`
  * has found it: that needs the ARP and MAC tables the engine reads when the
  * demo runs for the first time, and the line says so while it waits.
  */
@@ -23,7 +23,7 @@ import { Card } from '@/design/Card';
 import { Icon, type LucideIcon } from '@/design/Icon';
 import { readStored, storageKey, writeStored } from '@/lib/storage';
 import styles from './TryIt.module.css';
-import { cableLink, consoleLink, hostLink, whatToTry, type Host } from './tryit';
+import { cableLink, consoleLink, hostLink, whatToTry, type Host } from './suggestions';
 
 /** The id `labs.examples` lists the demo campus with. */
 const DEMO = 'demo';
