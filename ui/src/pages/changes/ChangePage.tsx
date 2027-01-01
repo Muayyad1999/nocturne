@@ -86,7 +86,7 @@ import {
   riskTone,
   rollbackCandidates,
   STATE_LABEL,
-  STATE_SENTENCE,
+  stateSentence,
   stateTone,
   undoNotices,
 } from './change';
@@ -105,7 +105,7 @@ import {
   radioFacts,
   radioNotices,
   radioStep,
-  stateSentence,
+  stateSentence as radioStateSentence,
   stopSentence,
   undoQuestion,
 } from './radio/words';
@@ -510,11 +510,11 @@ export default function ChangePage({ id }: ChangePageProps) {
           </div>
           <p className={styles.sentence} data-testid="state-sentence">
             {radio
-              ? stateSentence(data.state, radio, only?.result ?? undefined, {
+              ? radioStateSentence(data.state, radio, only?.result ?? undefined, {
                   lapsed: lapse?.lapsed,
                   how: how.status,
                 })
-              : STATE_SENTENCE[data.state]}
+              : stateSentence(data)}
           </p>
           {data.description !== '' && <p className={styles.description}>{data.description}</p>}
           <p className={styles.meta}>

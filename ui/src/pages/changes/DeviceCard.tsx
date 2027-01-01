@@ -22,7 +22,14 @@ import { formatDateTime } from '@/lib/time';
 import { ApplyStepper, Checks } from './ApplyStepper';
 import { CommandList } from './CommandList';
 import { plural } from '@/lib/format';
-import { hitKindLabel, RISK_LABEL, riskTone, TARGET_STATE_LABEL, targetStateTone } from './change';
+import {
+  hitKindLabel,
+  RISK_LABEL,
+  riskTone,
+  sendingWords,
+  TARGET_STATE_LABEL,
+  targetStateTone,
+} from './change';
 import { PlanDiff } from './PlanDiff';
 import styles from './DeviceCard.module.css';
 
@@ -54,6 +61,7 @@ export function DeviceCard({
   const plan = target.plan ?? undefined;
   const result = target.result ?? undefined;
   const hits = plan?.protected_hits ?? [];
+  const sending = sendingWords(result);
 
   /** The plan this card has reported as read. */
   const seen = useRef<string | null>(null);
@@ -80,8 +88,6 @@ export function DeviceCard({
   }, [defaultOpen, plan?.plan_hash]);
 
   const applying = change.state === 'applying';
-  // The engine writes down the lines and their answers when it is done with the device.
-  const working = applying && (result?.state === 'pending' || result?.state === 'applying');
 
   return (
     <section className={styles.card} data-open={open || undefined} data-testid="device-card">
@@ -196,16 +202,8 @@ export function DeviceCard({
               )}
 
               <div className={styles.block}>
-                <h4 className={styles.blockTitle}>
-                  {working ? 'What is sent' : result ? 'What was sent' : 'What will be sent'}
-                </h4>
-                <p className={styles.caption}>
-                  {working
-                    ? `In configuration mode, in this order, one line at a time. What ${name} answered is shown here once it is done with.`
-                    : result
-                      ? 'Sent in configuration mode, in this order, one line at a time, with what the device answered.'
-                      : 'In configuration mode, in this order, one line at a time. A line the device rejects stops it there and the change is rolled back.'}
-                </p>
+                <h4 className={styles.blockTitle}>{sending.title}</h4>
+                <p className={styles.caption}>{sending.caption}</p>
                 <CommandList
                   commands={plan.commands}
                   sent={result?.sent}

@@ -11,6 +11,9 @@ import {
   planRefusal,
   predictedLines,
   rollbackCandidates,
+  sendingWords,
+  STATE_SENTENCE,
+  stateSentence,
   stateTone,
   stepper,
   undoNotices,
@@ -135,6 +138,58 @@ describe('the states of a change', () => {
     expect(stateTone('applied')).toBe('ok');
     expect(stateTone('failed')).toBe('crit');
     expect(stateTone('planned')).toBe('warn');
+  });
+});
+
+describe('stateSentence', () => {
+  const ended = (state: Change['state'], ...results: TargetResult[]) =>
+    stateSentence({
+      state,
+      targets: results.map((result, index) => ({
+        device_id: `d${index}`,
+        intent: { type: 'lines', lines: ['x'] },
+        result,
+      })),
+    });
+
+  it('says that nothing was left changed only where that is known', () => {
+    const drifted = result('failed', ['drift check', false]);
+    expect(ended('failed', drifted)).toBe(STATE_SENTENCE.failed);
+    for (const left of [
+      result('guard_fired', ['apply', false]),
+      result('rollback_failed', ['apply', true], ['rollback', false]),
+      result('failed', ['apply', false]),
+    ]) {
+      expect(ended('failed', drifted, left)).toContain('may still be on a device');
+    }
+  });
+
+  it('says of a change that could not be saved that something is left to do', () => {
+    const saved = result('applied', ['save', true]);
+    expect(ended('applied', saved)).toBe(STATE_SENTENCE.applied);
+    expect(ended('applied', saved, { ...saved, error: 'it could not be saved' })).toContain(
+      'something is left for you to do',
+    );
+  });
+});
+
+describe('sendingWords', () => {
+  it('says that commands were sent only where the device answered them', () => {
+    const sent = [{ command: 'x', output: '', elapsed_ms: 1 }];
+    expect(sendingWords(undefined).title).toBe('What will be sent');
+    expect(sendingWords(result('pending')).title).toBe('What will be sent');
+    // The engine writes the lines and their answers down when it is done with the device.
+    expect(sendingWords(result('applying', ['apply', true])).title).toBe('What is sent');
+    expect(sendingWords({ ...result('applied', ['apply', true]), sent }).title).toBe(
+      'What was sent',
+    );
+    expect(sendingWords(result('failed', ['drift check', false]))).toEqual({
+      title: 'What was to be sent',
+      caption: 'None of it was sent to the device.',
+    });
+    expect(sendingWords(result('guard_fired', ['apply', false])).caption).toContain(
+      'how much of this it took is not known',
+    );
   });
 });
 
