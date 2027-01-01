@@ -1,0 +1,12 @@
+[
+ {"name": "a start does not look again at what it loaded",
+  "file": "crates/nocturne-lab/src/runtime.rs",
+  "old": "if now.spec != record.spec {",
+  "new": "if now.spec.nodes.len() == usize::MAX {",
+  "test": "cargo test -p nocturne-lab --test busy"},
+ {"name": "a deleted lab finishes its start",
+  "file": "crates/nocturne-lab/src/runtime.rs",
+  "old": "let now = model::load(app, id)?;",
+  "new": "let now = model::load(app, id).unwrap_or_else(|_| record.clone());",
+  "test": "cargo test -p nocturne-lab --test busy"}
+]
