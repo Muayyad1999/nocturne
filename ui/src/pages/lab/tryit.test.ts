@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import type { IfView, LabSnapshot, LinkView, NodeKind, NodeView } from '@/api/types/lab';
+import { cableLink, consoleLink, hostLink, whatToTry } from './tryit';
+
+function node(id: number, name: string, kind: NodeKind, ip: string | null = null): NodeView {
+  const port: IfView = {
+    name: 'Ethernet0',
+    short: 'Et0',
+    link: null,
+    admin_up: true,
+    oper_up: true,
+    light: 'green',
+    ip,
+    mode: 'host',
+    description: '',
+  };
+  return {
+    id,
+    name,
+    hostname: name,
+    model: kind,
+    kind,
+    x: 0,
+    y: 0,
+    powered: true,
+    cli: 'ios',
+    interfaces: [port],
+    mgmt_ip: null,
+  };
+}
+
+function link(id: number, a: number, b: number, up = true): LinkView {
+  const light = up ? 'green' : 'red';
+  return { id, a, a_if: 'x', b, b_if: 'y', cable: 'auto', up, a_light: light, b_light: light, bps_ab: 0, bps_ba: 0 };
+}
+
+function lab(nodes: NodeView[], links: LinkView[]) {
+  const snapshot: LabSnapshot = { name: 'Campus', description: '', now: 0, nodes, links, notes: [] };
+  return { snapshot, devices: Object.fromEntries(nodes.map((item) => [item.name, `d${item.id}`])) };
+}
+
+const DS1 = node(1, 'DS1', 'l3_switch');
+const DS2 = node(2, 'DS2', 'l3_switch');
+const AS1 = node(3, 'AS1', 'switch');
+const PC1 = node(4, 'PC1', 'pc', '10.10.10.101/24');
+
+describe('what to try in a running lab', () => {
+  it('is a switch, a cable it can do without, and the PCs with an address', () => {
+    const found = whatToTry(lab([DS1, DS2, AS1, PC1, node(5, 'PC2', 'pc')], [link(7, 3, 1), link(8, 2, 3)]));
+    expect(found).toEqual({
+      login: 'AS1',
+      cable: { id: 7, from: 'AS1', to: 'DS1', other: 'DS2' },
+      hosts: [{ name: 'PC1', address: '10.10.10.101' }],
+    });
+  });
+
+  it('offers no cable whose loss would cut the switch off', () => {
+    const both = [link(7, 3, 1), link(9, 1, 3)];
+    expect(whatToTry(lab([DS1, AS1], both)).cable).toBeNull();
+    const down = [link(7, 3, 1), link(8, 3, 2, false)];
+    expect(whatToTry(lab([DS1, DS2, AS1], down)).cable).toBeNull();
+  });
+
+  it('offers no switch that is powered off', () => {
+    expect(whatToTry(lab([{ ...AS1, powered: false }], [])).login).toBeNull();
+  });
+
+  it('leads to the place itself', () => {
+    expect(consoleLink('l1', 'AS 1')).toBe('/lab/l1?console=AS%201');
+    expect(cableLink('l1', 7)).toBe('/lab/l1?cable=7');
+    expect(hostLink('10.0.0.1')).toBe('/topology?find=10.0.0.1');
+  });
+});

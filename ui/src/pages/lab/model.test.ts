@@ -6,11 +6,12 @@ import {
   addressableNodes,
   cableGeometry,
   edgePoint,
-  freeInterfaces,
+  clockNow,
   freeSpot,
   nodeAddress,
   nodeIndex,
   portLabel,
+  portsOf,
   sceneBounds,
   simClock,
   withLights,
@@ -101,11 +102,10 @@ describe('cableGeometry', () => {
 });
 
 describe('interfaces', () => {
-  it('counts a port as free only when no link is on it', () => {
-    const subject = node(1, 'R1', {
-      interfaces: [port('GigabitEthernet0/0', { link: 3 }), port('GigabitEthernet0/1')],
-    });
-    expect(freeInterfaces(subject).map((item) => item.name)).toEqual(['GigabitEthernet0/1']);
+  it('takes the ports from the backend, and none for a node it does not name', () => {
+    const ports = { R1: { free: ['GigabitEthernet0/1'], total: 2, console: 'Console' } };
+    expect(portsOf({ ports }, 'R1').free).toEqual(['GigabitEthernet0/1']);
+    expect(portsOf({ ports }, 'R2')).toEqual({ free: [], total: 0, console: null });
   });
 
   it('labels a port by the short name the device uses', () => {
@@ -218,5 +218,27 @@ describe('simClock', () => {
 
   it('never shows a negative clock', () => {
     expect(simClock(-5)).toBe('0:00:00');
+  });
+});
+
+describe('clockNow', () => {
+  const second = 1_000_000;
+  const lab = { sim_time: 60 * second, speed: 1 };
+
+  it('shows what was read while no tick has come', () => {
+    expect(clockNow(lab, 1000, null)).toBe(60 * second);
+  });
+
+  it('goes on with every tick after it', () => {
+    expect(clockNow(lab, 1000, { simTime: 75 * second, at: 16_000 })).toBe(75 * second);
+  });
+
+  it('does not turn back because a reading and a tick overtook each other', () => {
+    expect(clockNow(lab, 1000, { simTime: 61 * second, at: 990 })).toBe(61 * second);
+  });
+
+  it('begins again when the lab was reset after the last tick', () => {
+    const reset = { sim_time: 12 * second, speed: 1 };
+    expect(clockNow(reset, 5000, { simTime: 900 * second, at: 4900 })).toBe(12 * second);
   });
 });

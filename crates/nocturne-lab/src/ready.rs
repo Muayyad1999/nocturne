@@ -206,7 +206,7 @@ impl Shut {
 async fn log_in(app: &App, target: &Target) -> Result<Cli, Shut> {
     let mut cli = connect::cli(app, &target.device_id, CliOptions::default())
         .await
-        .map_err(|err| match &*err.code {
+        .map_err(|err| match err.code {
             "unauthorized" => Shut::Login(err.message),
             _ => Shut::Other(err.message),
         })?;

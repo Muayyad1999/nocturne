@@ -236,9 +236,13 @@ export interface LabSummary {
   name: string;
   description: string;
   nodes: number;
+  /** How many of them are inventory devices: those with a command line. */
+  devices: number;
   links: number;
   running: boolean;
   updated_at: number;
+  /** The {@link ExampleInfo.id} it was made from; what was changed in it since is not said here. */
+  example?: string | null;
 }
 
 /** Everything the lab screen needs about one lab. */
@@ -249,14 +253,62 @@ export interface LabView {
   running: boolean;
   /** Simulated seconds per real second; `0` while paused. */
   speed: number;
-  /** Microseconds of simulated time since the lab was created; `0` when stopped. */
+  /** Microseconds of simulated time since the lab was started; `0` when stopped. */
   sim_time: number;
+  /** A stopped lab is shown as what it is: no light on any port. */
   snapshot: LabSnapshot;
+  /** Node name → what a cable can be put into there. */
+  ports: Record<string, NodePorts>;
   /** Node name → inventory device id, for the nodes that have a console. */
   devices: Record<string, string>;
   /** Nodes whose running configuration a stop would lose. */
   unsaved_nodes: string[];
   capture: boolean;
+  /** Node name → the real device it is a copy of. Empty for a lab that is no twin. */
+  copies: Record<string, CopyOf>;
+  /** The login its devices ask for, when Nocturne made it (`design.create_lab`). */
+  login?: LoginView | null;
+}
+
+/**
+ * The ports of one node that take an ordinary cable. An interface that only
+ * the configuration makes (a VLAN interface, a loopback, a port channel) is
+ * not one of them, and neither is the radio of a radio bridge.
+ */
+export interface NodePorts {
+  /** Those nothing is plugged into, by full name, in the order of the device's front. */
+  free: string[];
+  /** How many there are, cabled or not. */
+  total: number;
+  /** The port a console cable can be put into; `null` when there is none, or it has one. */
+  console?: string | null;
+}
+
+/** Which real device a node is a copy of, and how true a copy it is. */
+export interface CopyOf {
+  device_id: string;
+  /** What the device was called when the copy was made. */
+  device: string;
+  made_at: number;
+  config_lines: number;
+  accepted: number;
+  /**
+   * What else of the device the copy does not have, each in words: "VLAN 998
+   * without its name". Whoever says how many lines were accepted says this too.
+   */
+  missing: string[];
+  /** The lines that opened the copy's console because its device's login does not work on it. */
+  opened: string[];
+}
+
+/** The login of a designed lab: where it is kept, not what it is. */
+export interface LoginView {
+  credential_id: string;
+  /** What the credential is called in the vault. */
+  credential: string;
+  username: string;
+  /** Only in the answer of `design.create_lab {show_login: true}`, once. */
+  password?: string;
 }
 
 /** One of the simulator's ready-made labs. */
@@ -266,6 +318,10 @@ export interface ExampleInfo {
   name: string;
   description: string;
   nodes: number;
+  /** How many of the nodes become inventory devices. */
+  devices: number;
+  /** The nodes that do not, by name: they have no command line to log in to. */
+  not_devices: string[];
   /** The lab's own on-canvas notes: what it is there to show. */
   teaches: string[];
 }
@@ -280,6 +336,8 @@ export interface LabsCreateParams {
   name?: string;
   /** An {@link ExampleInfo.id}; omit for an empty lab. */
   example?: string;
+  /** Read and back up its devices once, as soon as it runs for the first time (job `labs.first_read`). */
+  first_read?: boolean;
 }
 
 /** `labs.create` {@link LabsCreateParams} → {@link LabView} */
@@ -301,6 +359,8 @@ export interface LabDeleted {
   deleted: boolean;
   /** Simulated devices removed from the inventory with the lab. */
   devices_removed: number;
+  /** The login made for a designed lab went from the vault with it. */
+  credential_removed: boolean;
 }
 
 /** `labs.delete` {@link LabIdParams} → {@link LabDeleted} (and open consoles close) */
@@ -958,6 +1018,12 @@ export interface ExposedRow {
   /** `"127.0.0.1:34567"`: what a client connects to. */
   address: string;
   opened_at: number;
+  /**
+   * Whether the simulated device asks for a login of its own. The port itself
+   * takes any user name and password: with `false`, whoever reaches it works
+   * on the device. `null` when the device could not be asked.
+   */
+  asks_login?: boolean | null;
 }
 
 /** `labs.expose` {@link LabsExposeParams} → {@link ExposedRow} */
@@ -991,10 +1057,15 @@ export interface TwinNode {
   device: string;
   /** Its name in the lab. */
   node: string;
-  /** The {@link ModelInfo.id} it was put on. */
+  /** The {@link ModelInfo.id} it was put on, and the catalog's name for it. */
   model: string;
+  model_label: string;
   /** Which backup the configuration came from: `running` or `startup`. */
   config_source: string;
+  /** Since when the device's backups have had this configuration. */
+  config_at: number;
+  /** When its interfaces were last read. */
+  read_at: number;
   /** Configuration lines tried (blank lines and comments do not count). */
   config_lines: number;
   accepted: number;
@@ -1005,10 +1076,37 @@ export interface TwinNode {
    * `<hidden>`: the result is the job's record.
    */
   rejected: RejectedLine[];
+  /** What else of the device the copy does not have: {@link CopyOf.missing}. */
+  missing: string[];
   /** Real interfaces the chosen model has. */
   interfaces_mapped: string[];
   /** Real interfaces no model has: anything configured on them is lost. */
   interfaces_unmapped: string[];
+  /** What came of logging in to the copy; `null` when the lab did not start. */
+  copy?: TwinCopy | null;
+}
+
+/** A copy after the start: whether it can be worked with. */
+export interface TwinCopy {
+  node: string;
+  device_id: string;
+  /** What it said to its device's login, when its console had to be opened because of that. */
+  opened?: string | null;
+  /** What it has and could not be read, each with the reason. */
+  problems: string[];
+  /** Why nothing was read from it at all. */
+  error?: string | null;
+  /** Why it has no backup of its own; `null` when it has one. */
+  not_backed_up?: string | null;
+  tables: TwinTable[];
+}
+
+/** One table of a copy beside its device's, counted; `labs.node.compare` has the rows. */
+export interface TwinTable extends CompareCounts {
+  kind: CompareKind;
+  command: string;
+  /** Both were read. With `false` there is nothing to compare. */
+  known: boolean;
 }
 
 /** A device that could not be twinned, and why. */
@@ -1035,13 +1133,77 @@ export interface TwinResult {
   nodes: TwinNode[];
   links: TwinLink[];
   refused: TwinRefusal[];
+  /** Why the lab is there and does not run; its copies are then read at its first start. */
+  not_started?: string | null;
 }
 
 /**
  * `labs.twin` {@link LabsTwinParams} → `{job_id}`; the job's result is a
- * {@link TwinResult}. Devices with no collected data or no backup are refused
- * with the reason, never guessed at.
+ * {@link TwinResult}. What was never read or backed up of a device is read
+ * and backed up by the job itself; a device that cannot be reached is refused
+ * with the reason, never guessed at. The job's `done` counts its seven steps
+ * (`pages/lab/twin.ts`).
  */
+
+// ------------------------------------------------- a copy beside its device
+
+export interface LabsNodeCompareParams {
+  lab_id: string;
+  /** A node of {@link LabView.copies}. */
+  node: string;
+}
+
+export type CompareKind = 'vlans' | 'interfaces' | 'routes';
+
+/** `explained`: it differs, and what a lab is makes it so ({@link CompareRow.why}). */
+export type CompareState = 'different' | 'explained' | 'same';
+
+export interface CompareCounts {
+  same: number;
+  explained: number;
+  different: number;
+}
+
+export interface CompareSide {
+  /** `null` when it is not in the inventory (any more). */
+  device_id?: string | null;
+  name: string;
+}
+
+export interface CompareRow {
+  key: string;
+  /** One value for each column after the first; `null` when that side has no such row. */
+  device?: string[] | null;
+  copy?: string[] | null;
+  state: CompareState;
+  why?: string | null;
+}
+
+/** `show vlan brief`, `show ip interface brief` or `show ip route`, of both. */
+export interface CompareTable extends CompareCounts {
+  kind: CompareKind;
+  command: string;
+  /** The first is the row's key. */
+  columns: string[];
+  /** When it was read from each; `null` when it never was, and then there are no rows. */
+  device_at?: number | null;
+  copy_at?: number | null;
+  /** Those that differ first. */
+  rows: CompareRow[];
+  /** Rows that are the same on both sides and too many to hand out. */
+  left_out: number;
+}
+
+export interface LabComparison {
+  lab_id: string;
+  node: string;
+  of: CopyOf;
+  device: CompareSide;
+  copy: CompareSide;
+  tables: CompareTable[];
+}
+
+/** `labs.node.compare` {@link LabsNodeCompareParams} → {@link LabComparison} */
 
 // --------------------------------------------------------------------- events
 
@@ -1060,14 +1222,16 @@ export interface LabsChangedEvent {
 }
 
 /**
- * `labs.tick` — at most four a second per running lab, and only while
- * something about the cables changed.
+ * `labs.tick` — at most four a second per running lab while something about
+ * the cables changes, and about once a second for the clock alone; none while
+ * it is paused.
  */
 export interface LabsTickEvent {
   lab_id: string;
   /** Simulated time, microseconds. */
   sim_time: number;
-  links: LabsTickLink[];
+  /** Every cable, when one of them is not what it was; left out otherwise. */
+  links?: LabsTickLink[];
 }
 
 export interface LabsTickLink {

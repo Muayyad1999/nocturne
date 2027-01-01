@@ -206,6 +206,7 @@ function Scene({
           <Cable
             key={link.id}
             link={withLights(link, lights)}
+            running={lab.running}
             a={index.get(link.a)}
             b={index.get(link.b)}
             aAt={positionAt(index.get(link.a), dragged)}
@@ -245,6 +246,8 @@ function positionAt(node: NodeView | undefined, dragged: { name: string; at: Poi
 
 interface CableProps {
   link: LinkView;
+  /** A stopped lab has no light to show, which is not the same as a red one. */
+  running: boolean;
   a: NodeView | undefined;
   b: NodeView | undefined;
   aAt: Point | undefined;
@@ -253,14 +256,14 @@ interface CableProps {
   onSelect: () => void;
 }
 
-function Cable({ link, a, b, aAt, bAt, selected, onSelect }: CableProps) {
+function Cable({ link, running, a, b, aAt, bAt, selected, onSelect }: CableProps) {
   if (!aAt || !bAt) return null;
   const geometry = cableGeometry(aAt, bAt);
   const traffic = link.bps_ab + link.bps_ba;
   const aName = portLabel(a, link.a_if);
   const bName = portLabel(b, link.b_if);
   const title = `${a?.name ?? link.a} ${aName} to ${b?.name ?? link.b} ${bName}: ${
-    link.up ? 'up' : 'down'
+    running ? (link.up ? 'up' : 'down') : 'the lab is stopped'
   }${traffic > 0 ? `, ${formatRate(traffic)}` : ''}`;
 
   return (

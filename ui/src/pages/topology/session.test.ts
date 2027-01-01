@@ -60,6 +60,8 @@ function lab(extra: Partial<LabView> = {}): LabView {
       notes: [],
     },
     devices: { AS1: 'dev-1' },
+    ports: {},
+    copies: {},
     unsaved_nodes: [],
     capture: false,
     ...extra,

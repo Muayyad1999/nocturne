@@ -2,21 +2,32 @@
  * A twin: a lab built from the real network, so a change can be rehearsed on
  * a copy before it touches anything.
  *
- * The nodes come from what has been collected from each device, the cables
- * from its neighbour tables and the configuration from its latest backup —
- * **as far as the simulator accepts it**. That last part is why this screen
- * shows the accounting rather than a tick: a twin whose fidelity is not
- * stated is a twin nobody should trust. Every line the simulated device
- * refused is listed, and every device that could not be twinned says why in
- * the backend's own words.
+ * One press does the whole of it: the job reads and backs up what nobody has
+ * read or backed up yet, builds the lab, starts it, logs in to each copy and
+ * holds it beside its device. This drawer shows those seven steps fill in,
+ * and then the accounting rather than a tick: the lines each copy took are
+ * never said without what it does not have, every line the simulated device
+ * refused is listed, its VLANs, interfaces and routes stand beside the
+ * device's, and a device that could not be copied says why in the backend's
+ * own words. A twin whose fidelity is not stated is a twin nobody should
+ * trust.
  */
 
-import { CircleCheck, Copy, TriangleExclamationPoint } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import {
+  Circle,
+  CircleCheck,
+  CircleDashed,
+  CircleStop,
+  Copy,
+  Square,
+  TriangleExclamationPoint,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
+import type { RpcError } from '@/api/errors';
 import { useRpc, useRpcMutation } from '@/api/hooks';
-import type { DeviceRow, Job } from '@/api/types/core';
-import type { TwinResult } from '@/api/types/lab';
+import type { DeviceRow, Job, ProfileList } from '@/api/types/core';
+import type { TwinCopy, TwinNode, TwinResult } from '@/api/types/lab';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { Checkbox } from '@/design/Checkbox';
@@ -26,10 +37,22 @@ import { ErrorState } from '@/design/ErrorState';
 import { Field } from '@/design/Field';
 import { Icon } from '@/design/Icon';
 import { Input } from '@/design/Input';
-import { ProgressBar } from '@/design/ProgressBar';
 import { SearchInput } from '@/design/SearchInput';
 import { Skeleton } from '@/design/Skeleton';
+import { Spinner } from '@/design/Spinner';
+import { plural } from '@/lib/format';
+import { Comparison } from './Comparison';
 import styles from './TwinDrawer.module.css';
+import {
+  isTrueCopy,
+  isWhole,
+  linesWords,
+  stoppedWords,
+  tableTone,
+  tableWords,
+  twinSteps,
+  type StepState,
+} from './twin';
 
 export interface TwinDrawerProps {
   open: boolean;
@@ -51,11 +74,31 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
     'labs.twin',
     { errorToast: 'The twin was not built' },
   );
+  const cancel = useRpcMutation<unknown, { id: string }>('jobs.cancel', {
+    invalidates: ['jobs.'],
+    errorToast: 'The job was not stopped',
+  });
   const job = useRpc<Job>(
     'jobs.get',
     { id: jobId },
-    { enabled: jobId !== null, invalidateOn: ['jobs.changed'] },
+    { enabled: jobId !== null, invalidateOn: ['jobs.changed', 'jobs.log'] },
   );
+  // A twin under way belongs to the engine, not to this window: whoever opens
+  // the drawer while one is being built sees that one.
+  const underWay = useRpc<Job[]>(
+    'jobs.list',
+    { kind: 'labs.twin', state: 'running', limit: 1 },
+    { enabled: open && jobId === null },
+  );
+  const found = underWay.data?.[0]?.id;
+  useEffect(() => {
+    if (open && found !== undefined) setJobId((current) => current ?? found);
+  }, [open, found]);
+
+  // `cisco_ios` is what a file is called; people call it Cisco IOS.
+  const profiles = useRpc<ProfileList>('profiles.list', undefined, { enabled: open });
+  const typeName = (id: string) =>
+    id === '' ? 'type not set' : (profiles.data?.profiles.find((row) => row.id === id)?.name ?? id);
 
   // A lab device is already simulated; the backend refuses to twin one, so it
   // is not offered.
@@ -67,7 +110,7 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
     const needle = query.trim().toLowerCase();
     if (needle === '') return real;
     return real.filter((device) =>
-      [device.name, device.address, device.site, device.role].some((field) =>
+      [device.name, device.address, device.site, device.role, typeName(device.profile)].some((field) =>
         field?.toLowerCase().includes(needle),
       ),
     );
@@ -76,10 +119,15 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
   const result = job.data?.state === 'succeeded' ? (job.data.result as TwinResult | null) : null;
   const running = job.data?.state === 'running';
 
-  const close = () => {
+  const forget = () => {
     setJobId(null);
     setChosen(new Set());
     setQuery('');
+    setName('');
+  };
+  const close = () => {
+    // The job goes on without this drawer, and is found again by the next one.
+    forget();
     onClose();
   };
 
@@ -89,7 +137,7 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
       onClose={close}
       size="lg"
       title="Build a lab from the real network"
-      description="A copy of devices you already manage: their interfaces, the cables their neighbour tables imply and their latest backed-up configuration, in the simulator."
+      description="A copy of devices you manage, in the simulator: their interfaces, VLANs and configuration, and the cables between them."
       footer={
         result ? (
           <>
@@ -104,13 +152,34 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
               Open {result.name}
             </Button>
           </>
+        ) : jobId !== null && job.data && !running ? (
+          <>
+            <Button onClick={close}>Close</Button>
+            <Button variant="primary" onClick={forget}>
+              Choose devices again
+            </Button>
+          </>
+        ) : jobId !== null ? (
+          <>
+            <Button onClick={close} title="The lab goes on being built, and appears in the list">
+              Close
+            </Button>
+            <Button
+              icon={Square}
+              loading={cancel.isPending}
+              disabled={!running}
+              onClick={() => cancel.mutate({ id: jobId })}
+            >
+              Stop
+            </Button>
+          </>
         ) : (
           <>
             <Button onClick={close}>Cancel</Button>
             <Button
               variant="primary"
               icon={Copy}
-              loading={twin.isPending || running}
+              loading={twin.isPending}
               disabled={chosen.size === 0}
               onClick={() =>
                 twin.mutate(
@@ -131,9 +200,9 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
       {jobId === null ? (
         <>
           <p className={styles.caveat}>
-            A device can only be twinned once Nocturne has collected its interfaces and taken a
-            configuration backup. Anything the simulator will not accept is reported line by line
-            when the twin is built, so you know exactly how faithful the copy is.
+            Nocturne reads and backs up what it does not know of these devices yet, then builds the
+            lab, starts it and logs in to each copy with its device’s login. Nothing is changed on a
+            real device. What a copy does not have of its device is listed when it is done.
           </p>
 
           <Field label="Name" hint="A unique name; “Twin” by default.">
@@ -161,8 +230,11 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
               icon={Copy}
               size="compact"
               title="There is nothing to twin yet"
-              description="Every device in this inventory is already a simulated one. Add a real device and collect from it, then its twin can be built here."
+              description="Every device in this inventory is a simulated one. Add a real device, then a copy of it can be built here."
             />
+          )}
+          {real.length > 0 && shown.length === 0 && (
+            <p className={styles.nothing}>No device matches “{query.trim()}”.</p>
           )}
           {shown.length > 0 && (
             <ul className={styles.devices}>
@@ -179,7 +251,7 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
                   >
                     <span className={styles.deviceName}>{device.name}</span>
                     <span className={styles.deviceMeta}>
-                      {device.address || 'no address'} · {device.profile || 'type not set'}
+                      {device.address || 'no address'} · {typeName(device.profile)}
                       {device.site ? ` · ${device.site}` : ''}
                     </span>
                   </Checkbox>
@@ -189,117 +261,224 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
           )}
         </>
       ) : (
-        <TwinProgress job={job.data} result={result} />
+        <TwinProgress
+          job={job.data}
+          error={job.error}
+          onRetry={() => void job.refetch()}
+          result={result}
+        />
       )}
     </Drawer>
   );
 }
 
-function TwinProgress({ job, result }: { job: Job | undefined; result: TwinResult | null }) {
-  if (!job) return <Skeleton height={120} shape="block" />;
+interface TwinProgressProps {
+  job: Job | undefined;
+  error: RpcError | null;
+  onRetry: () => void;
+  result: TwinResult | null;
+}
 
-  if (job.state === 'failed') {
-    return (
-      <>
+function TwinProgress({ job, error, onRetry, result }: TwinProgressProps) {
+  if (!job) {
+    return error ? (
+      <ErrorState title="The job could not be read" error={error} onRetry={onRetry} size="compact" />
+    ) : (
+      <Skeleton height={120} shape="block" />
+    );
+  }
+  if (result) return <TwinReport result={result} />;
+
+  return (
+    <div className={styles.progress}>
+      {job.state === 'failed' && (
         <ErrorState title="No twin was built" error={job.error ?? 'the job failed'} size="compact" />
-        <h3 className={styles.heading}>What the engine found</h3>
-        <ul className={styles.log}>
-          {job.log.map((line, index) => (
-            <li key={index} data-level={line.level}>
-              {line.message}
-            </li>
-          ))}
-        </ul>
-      </>
-    );
-  }
+      )}
+      {job.state === 'cancelled' && (
+        <p className={styles.caveat} role="status">
+          Stopped. {stoppedWords(job)}
+        </p>
+      )}
+      <Steps job={job} />
+      {job.log.length > 0 && (
+        <>
+          <h3 className={styles.heading}>What was found</h3>
+          <ul className={styles.log}>
+            {job.log.map((line, index) => (
+              <li key={index} data-level={line.level}>
+                {line.message}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
 
-  if (!result) {
-    return (
-      <div className={styles.progress}>
-        <ProgressBar
-          value={job.total > 0 ? job.done : undefined}
-          max={Math.max(1, job.total)}
-          aria-label="Building the twin"
-          valueText={job.message}
-        />
-        <p className={styles.message}>{job.message}</p>
-        <ul className={styles.log}>
-          {job.log.map((line, index) => (
-            <li key={index} data-level={line.level}>
-              {line.message}
-            </li>
-          ))}
-        </ul>
-      </div>
-    );
-  }
+const STEP_ICON: Record<Exclude<StepState, 'now'>, typeof Circle> = {
+  done: CircleCheck,
+  waiting: CircleDashed,
+  stopped: CircleStop,
+};
 
-  const perfect = result.nodes.every((node) => node.rejected.length === 0 && node.interfaces_unmapped.length === 0);
+const STEP_WORD: Record<StepState, string> = {
+  done: 'done',
+  now: 'under way',
+  waiting: 'not begun',
+  stopped: 'ended here',
+};
+
+function Steps({ job }: { job: Job }) {
+  const steps = twinSteps(job);
+  const now = steps.find((step) => step.state === 'now');
+  return (
+    <>
+      <p className="visually-hidden" role="status">
+        {now ? `${now.label} ${now.detail}` : ''}
+      </p>
+      <ol className={styles.steps} aria-label="Building the twin">
+        {steps.map((step) => (
+          <li key={step.label} data-state={step.state} aria-current={step.state === 'now' ? 'step' : undefined}>
+            {step.state === 'now' ? <Spinner size={14} /> : <Icon icon={STEP_ICON[step.state]} size={14} />}
+            <span>{step.label}</span>
+            <span className="visually-hidden">{STEP_WORD[step.state]}</span>
+            {step.detail && <span className={styles.count}>{step.detail}</span>}
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+/** How true each copy is, and what nobody could copy. */
+export function TwinReport({ result }: { result: TwinResult }) {
+  const perfect = result.nodes.every(isTrueCopy) && result.refused.length === 0;
 
   return (
     <div className={styles.result}>
       <header className={styles.verdict} data-ok={perfect || undefined}>
         <Icon icon={perfect ? CircleCheck : TriangleExclamationPoint} size={16} />
         <strong>
-          {result.name}: {result.nodes.length} device{result.nodes.length === 1 ? '' : 's'},{' '}
-          {result.links.length} cable{result.links.length === 1 ? '' : 's'}
+          {result.name}: {plural(result.nodes.length, 'device')}, {plural(result.links.length, 'cable')}
         </strong>
       </header>
 
+      {result.not_started && (
+        <p className={styles.caveat}>
+          The lab is built, and it does not run: {result.not_started}. Its copies are read and backed up
+          when it is started.
+        </p>
+      )}
+
       {result.nodes.map((node) => (
-        <section key={node.device_id} className={styles.node}>
-          <header className={styles.nodeHead}>
-            <span className={styles.nodeName}>
-              {node.device} → {node.node}
-            </span>
-            <Badge tone={node.rejected.length === 0 ? 'ok' : 'warn'}>
-              {node.accepted} of {node.config_lines} lines
-            </Badge>
-            <Badge>{node.model}</Badge>
-            <Badge tone="neutral" title="Which backup the configuration came from">
-              {node.config_source}-config
-            </Badge>
-          </header>
-
-          {node.interfaces_unmapped.length > 0 && (
-            <p className={styles.unmapped}>
-              No simulated model has {node.interfaces_unmapped.join(', ')}; anything configured on
-              those interfaces is not in the twin.
-            </p>
-          )}
-
-          {node.rejected.length > 0 && (
-            <details className={styles.rejected}>
-              <summary>
-                {node.rejected.length} line{node.rejected.length === 1 ? '' : 's'} the simulator
-                would not take
-              </summary>
-              <ul>
-                {node.rejected.map((line, index) => (
-                  <li key={index}>
-                    <code>{line.line}</code>
-                    <span>{line.error}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </section>
+        <Copied key={node.device_id} node={node} labId={result.lab_id} />
       ))}
 
       {result.refused.length > 0 && (
         <section className={styles.node}>
-          <h3 className={styles.heading}>Not twinned</h3>
+          <h3 className={styles.heading}>Not copied</h3>
           <ul className={styles.refused}>
             {result.refused.map((refusal) => (
               <li key={refusal.device_id}>
-                <strong>{refusal.device}</strong> — {refusal.reason}
+                <strong>{refusal.device}</strong>: {refusal.reason}
               </li>
             ))}
           </ul>
         </section>
       )}
     </div>
+  );
+}
+
+function Copied({ node, labId }: { node: TwinNode; labId: string }) {
+  const [beside, setBeside] = useState(false);
+
+  return (
+    <section className={styles.node} aria-label={node.device}>
+      <header className={styles.nodeHead}>
+        <span className={styles.nodeName}>
+          {node.device} → {node.node}
+        </span>
+        <Badge>{node.model_label}</Badge>
+      </header>
+
+      <p className={styles.lines} data-ok={isWhole(node) || undefined}>
+        It took {linesWords(node)} of the {node.config_source} configuration
+        {node.missing.length === 0 ? '.' : ', and does not have:'}
+      </p>
+      {node.missing.length > 0 && (
+        <ul className={styles.missing}>
+          {node.missing.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+
+      {node.rejected.length > 0 && (
+        <details className={styles.rejected}>
+          <summary>{plural(node.rejected.length, 'line')} the simulator would not take</summary>
+          <ul>
+            {node.rejected.map((line, index) => (
+              <li key={index}>
+                <code>{line.line}</code>
+                <span>{line.error}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {node.copy && (
+        <>
+          <CopyState copy={node.copy} />
+          <ul className={styles.tables}>
+            {node.copy.tables.map((table) => (
+              <li key={table.kind}>
+                <code>{table.command}</code>
+                <Badge tone={tableTone(table)}>{tableWords(table)}</Badge>
+              </li>
+            ))}
+          </ul>
+          <Button size="sm" aria-expanded={beside} onClick={() => setBeside(!beside)}>
+            {beside ? 'Hide the two sides' : 'Show both side by side'}
+          </Button>
+          {beside && (
+            <div className={styles.beside}>
+              <Comparison labId={labId} node={node.node} />
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Whether the copy can be worked with, and if not, why. */
+function CopyState({ copy }: { copy: TwinCopy }) {
+  const wrong: string[] = [];
+  if (copy.opened) {
+    wrong.push(
+      `Its device’s login does not work on the copy, so its console was opened and asks for no login. What the copy said: ${copy.opened}`,
+    );
+  }
+  if (copy.error) wrong.push(`Nothing could be read from the copy: ${copy.error}`);
+  wrong.push(...copy.problems.map((problem) => `Could not be read from the copy: ${problem}`));
+  if (copy.not_backed_up) wrong.push(`The copy has no backup yet: ${copy.not_backed_up}`);
+
+  if (wrong.length === 0) {
+    return (
+      <p className={styles.ready}>
+        <Icon icon={CircleCheck} size={13} /> Ready to work with: it takes its device’s login, and has been
+        read and backed up.
+      </p>
+    );
+  }
+  return (
+    <ul className={styles.missing}>
+      {wrong.map((line) => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
   );
 }
