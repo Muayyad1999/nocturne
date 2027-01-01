@@ -1,0 +1,37 @@
+[
+ {
+  "name": "the window is not told what was lost with the forwarder",
+  "file": "apps/desktop/src-tauri/src/events.rs",
+  "old": "                *missed = 1;\n",
+  "new": "",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib events::"
+ },
+ {
+  "name": "a notice that died with the forwarder is not said again",
+  "file": "apps/desktop/src-tauri/src/events.rs",
+  "old": "        if *missed > 0 {\n            windows.emit(",
+  "new": "        if *missed > 0 {\n            let missed = &mut std::mem::take(missed);\n            windows.emit(",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib events::"
+ },
+ {
+  "name": "the forwarder stays dead",
+  "file": "apps/desktop/src-tauri/src/events.rs",
+  "old": "            _ = tokio::time::sleep(REST) => {}",
+  "new": "            _ = tokio::time::sleep(REST) => return,",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib events::"
+ },
+ {
+  "name": "a forwarder that rests does not hear the application stop",
+  "file": "apps/desktop/src-tauri/src/events.rs",
+  "old": "            _ = shutdown.cancelled() => return,\n            _ = tokio::time::sleep(REST)",
+  "new": "            _ = std::future::pending::<()>() => return,\n            _ = tokio::time::sleep(REST * 9)",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib events::"
+ },
+ {
+  "name": "what came while it rested is thrown away",
+  "file": "apps/desktop/src-tauri/src/events.rs",
+  "old": "            _ = tokio::time::sleep(REST) => {}",
+  "new": "            _ = tokio::time::sleep(REST) => { events = app.subscribe(); }",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib events::"
+ }
+]
