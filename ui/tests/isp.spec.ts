@@ -2295,7 +2295,7 @@ test('an installation is in the price list, is sold with a plan, and is on the n
   const adding = page.getByRole('dialog', { name: 'Add a single charge' });
   await adding.getByLabel('What for').fill('Installation');
   await adding.getByRole('combobox', { name: 'Currency' }).selectOption('IQD');
-  await adding.getByLabel('Price', { exact: true }).fill('30.000');
+  await adding.getByLabel(/^Price/).fill('30.000');
   await adding.getByRole('button', { name: 'Add the charge' }).click();
   await expect(prices.getByRole('table')).toContainText(/Installation\s*30\s000\sIQD/);
 
