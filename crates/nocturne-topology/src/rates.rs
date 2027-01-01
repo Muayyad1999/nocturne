@@ -1,10 +1,10 @@
 //! The rates monitoring last measured on the ports that links end on.
 //!
 //! The numbers are the monitor feature's (`monitor.interfaces`); the ports
-//! are this feature's. A link end is always spelled the canonical way
-//! (`TenGigabitEthernet0/0/0/1`), while monitoring keeps a device's own
-//! spelling where its profile says to (`TenGigE0/0/0/1` on IOS XR). So the
-//! two are joined here, next to [`ifname`], with both names put through the
+//! are this feature's. A link end is spelled as the device's list of
+//! interfaces has it, or written out (`TenGigabitEthernet0/0/0/1`) where there
+//! is no list, while monitoring keeps a device's own spelling where its profile
+//! says to (`TenGigE0/0/0/1` on IOS XR). So the two are joined here, next to [`ifname`], with both names put through the
 //! same function before they are compared — not by every caller with a table
 //! of abbreviations of its own.
 //!

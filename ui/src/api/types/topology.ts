@@ -88,7 +88,7 @@ export type Algorithm =
 /** One end of a link. */
 export interface End {
   node: string;
-  /** Canonical interface name (`GigabitEthernet1/0/1`), when it is known. */
+  /** The port as its device's list of interfaces spells it, when it is known. */
   interface?: string;
   ip?: string;
 }
@@ -389,9 +389,9 @@ export interface PortRate {
 
 /**
  * `topology.rates` result: one entry for each port asked about that
- * monitoring has a row for. The backend joins the names (a link end is
- * canonical, monitoring keeps some devices' own spelling), so nothing here
- * needs comparing as text.
+ * monitoring has a row for. The backend joins the names (the map and
+ * monitoring may spell one port differently), so nothing here needs comparing
+ * as text.
  */
 export interface Rates {
   /**
