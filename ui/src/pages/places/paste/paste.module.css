@@ -342,7 +342,11 @@
 }
 
 .grid thead th > * {
-  display: block;
+  /* A field of a list lays its own parts out. */
+  &:not([data-control]) {
+    display: block;
+  }
+
   margin-bottom: var(--sp-4);
 }
 
@@ -498,6 +502,11 @@
   color: var(--crit);
 }
 
+/* Worth a look, and written all the same. */
+.problem[data-level='look'] {
+  color: var(--text-3);
+}
+
 .held {
   color: var(--text-3);
   font-style: italic;
@@ -531,14 +540,14 @@
 /* What writes is always in reach, however long the list is. */
 .bar {
   position: sticky;
-  bottom: calc(-1 * var(--sp-16));
+  bottom: calc(-1 * var(--sp-20));
   z-index: 4;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-8);
-  margin-inline: calc(-1 * var(--sp-16));
-  padding: var(--sp-8) var(--sp-16);
+  margin-inline: calc(-1 * var(--sp-20));
+  padding: var(--sp-8) var(--sp-20);
   border-top: 1px solid var(--line-strong);
   background: var(--bg-1);
 }
@@ -624,9 +633,17 @@
     width: 100%;
   }
 
+  /* Two lines of the small screen and not four. */
+  .wide {
+    display: none;
+  }
+
   .barText {
+    flex-basis: 0;
+    font-size: var(--fs-11);
+  }
+
+  .bar > :last-child {
     flex-basis: 100%;
-    order: -1;
-    text-align: start;
   }
 }

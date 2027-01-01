@@ -276,7 +276,7 @@ function What({
   onTake: RowsProps['onTake'];
 }) {
   const { sign, word, tone } = STATUS[row.status];
-  const problems = (row.problems ?? []).map((problem) => problem.text).filter((text) => text !== row.say);
+  const problems = (row.problems ?? []).filter((problem) => problem.text !== row.say);
   const differs = row.cells.some((cell) => cell.there !== undefined);
   return (
     <>
@@ -289,8 +289,8 @@ function What({
           {row.say}
         </span>
       </span>
-      {problems.map((text) => (
-        <span key={text} className={styles.problem} dir="auto">
+      {problems.map(({ text, level }) => (
+        <span key={text} className={styles.problem} data-level={level} dir="auto">
           {text}
         </span>
       ))}

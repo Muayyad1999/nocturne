@@ -1,5 +1,6 @@
-.where,
-.cell {
+.cell,
+.line,
+.known {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-4);
@@ -7,8 +8,22 @@
   max-width: 100%;
 }
 
+/* Where it is, and below it what it hangs on. */
 .where {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+
+.line {
   flex-wrap: wrap;
+  column-gap: var(--sp-8);
+}
+
+/* The sign stays with the first word, also where the way needs two lines. */
+.known {
+  align-items: baseline;
 }
 
 .text {

@@ -320,12 +320,14 @@ function OnTheNetwork({ address }: { address: string }) {
           <p className={parts.name}>
             <Name>{best.device}</Name> <bdi className="mono">{best.interface}</bdi>
             {isLab && ' (of a lab)'}
+            {/* Only an access port is where something is plugged in. */}
+            {best.kind !== 'access' && ' (or behind it)'}
           </p>
           <FoundPlace query={address} port={best} isLab={isLab} pathOf={goPlace} />
           <p className={parts.quiet}>{best.why}</p>
         </div>
       ) : (
-        <p className={parts.quiet}>It was seen, but on no port that leads to it alone.</p>
+        <p className={parts.quiet}>No switch that Nocturne reads has it in its table now.</p>
       )}
     </section>
   );

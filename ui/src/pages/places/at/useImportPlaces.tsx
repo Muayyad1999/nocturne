@@ -7,7 +7,7 @@
 import { useMemo } from 'react';
 import { useHasMethod } from '@/api/hooks';
 import type { ImportResult, ImportRow } from '@/api/types/core';
-import type { Op } from '@/api/types/places/door';
+import type { Op, PlaceKind } from '@/api/types/places/door';
 import type { TableColumn } from '@/design/Table';
 import { toast } from '@/design/Toast';
 import { plural } from '@/lib/format';
@@ -15,11 +15,12 @@ import { useDoor } from '../door/useDoor';
 import { type Choice, choiceText, NewPlaces } from '../pick/choice';
 import { placeForText } from '../pick/match';
 import { doorName } from '../shared/fold';
-import type { Places } from '../shared/places';
+import { above, GAP, type Places } from '../shared/places';
 import { listed } from '../shared/text';
 import { usePlaces } from '../shared/usePlaces';
 import styles from './at.module.css';
 import { refOfDevice } from './useWhere';
+import { OUTSIDE, shortened } from './words';
 
 /** Every text once: forty rows with one new building are one new building. */
 export function choicesOf(texts: Iterable<string>, places: Places): Map<string, Choice | null> {
@@ -46,6 +47,19 @@ export function importOps(
     else puts.push({ op: 'gear.put', ref: refOfDevice(row.device_id), place: made.said(choice) });
   }
   return { ops: [...made.ops, ...puts], placed: puts.length, unclear: [...unclear] };
+}
+
+/** Its way for a narrow column: the building and the closet are what tells two rows apart. */
+function briefly(choice: Choice, places: Places): string[] {
+  if (choice.is === 'nowhere') return [choiceText(choice, places)];
+  const under = places.byRef.get((choice.is === 'place' ? choice.ref : choice.under) ?? '');
+  const way: { name: string; kind: PlaceKind }[] = [
+    ...(under ? [...above(under), under].map((placed) => placed.row) : []),
+    ...(choice.is === 'new' ? choice.levels : []),
+  ];
+  if (way.length === 0) return [choiceText(choice, places)];
+  const from = way.findIndex((one) => !OUTSIDE.has(one.kind));
+  return shortened((way.length > 2 && from > 0 ? way.slice(from) : way).map((one) => one.name));
 }
 
 export interface ImportPlaces<Row extends ImportRow> {
@@ -86,7 +100,7 @@ export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | un
                 const text = choiceText(choice, places);
                 return (
                   <span title={choice.is === 'new' ? `${text} is made` : text}>
-                    <bdi>{text}</bdi>
+                    <bdi>{briefly(choice, places).join(GAP)}</bdi>
                     {choice.is === 'new' && <span className={styles.muted}> (new)</span>}
                   </span>
                 );

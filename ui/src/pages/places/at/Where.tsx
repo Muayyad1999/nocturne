@@ -19,7 +19,7 @@ import { Name, Way } from '../shared/Way';
 import { PutDialog } from '../things/PutDialog';
 import styles from './at.module.css';
 import { refOfDevice, useWhere } from './useWhere';
-import { fromBuilding, onText, onTitle } from './words';
+import { fromBuilding, onShort, onText, onTitle } from './words';
 
 /** What of a device these parts need. */
 export interface Located {
@@ -30,7 +30,7 @@ export interface Located {
 
 export function OnWhat({ on, linked = false }: { on: HangsOn; linked?: boolean }) {
   const to = linked ? refPath(on.ref) : null;
-  const text = <bdi>{onText(on)}</bdi>;
+  const text = <bdi>{linked ? onText(on) : onShort(on)}</bdi>;
   return (
     <Tooltip content={onTitle(on)}>
       <span className={styles.text} {...(linked ? {} : { tabIndex: -1 })}>
@@ -51,32 +51,34 @@ export function OnWhat({ on, linked = false }: { on: HangsOn; linked?: boolean }
 function WhereValue({ row, children }: { row: OfRow; children?: React.ReactNode }) {
   return (
     <span className={styles.where}>
-      {row.place ? (
-        <>
-          <Known basis={row.place.basis} />
-          <span className={styles.text}>
-            <Link className={styles.link} to={placePath(row.place.id)}>
-              <Way names={fromBuilding(row)} />
-            </Link>
-            {row.at && (
-              <>
-                , <Name>{row.at}</Name>
-              </>
-            )}
+      <span className={styles.line}>
+        {row.place ? (
+          <span className={styles.known}>
+            <Known basis={row.place.basis} />
+            <span className={styles.text}>
+              <Link className={styles.link} to={placePath(row.place.id)}>
+                <Way names={fromBuilding(row)} />
+              </Link>
+              {row.at && (
+                <>
+                  , <Name>{row.at}</Name>
+                </>
+              )}
+            </span>
           </span>
-        </>
-      ) : row.nowhere ? (
-        <span>No place needed: {NOWHERE_WORDS[row.nowhere]}</span>
-      ) : (
-        <span className={styles.muted}>Place not set</span>
-      )}
+        ) : row.nowhere ? (
+          <span>No place needed: {NOWHERE_WORDS[row.nowhere]}</span>
+        ) : (
+          <span className={styles.muted}>Place not set</span>
+        )}
+        {children}
+      </span>
       {row.on && (
         <span>
-          {row.on.way === 'up' ? '· hangs on ' : '· joined to '}
+          {row.on.way === 'up' ? 'hangs on ' : 'joined to '}
           <OnWhat on={row.on} linked />
         </span>
       )}
-      {children}
     </span>
   );
 }
@@ -101,7 +103,7 @@ export function useWhereItem(device: Located | undefined): KeyValueItem[] {
       value: row ? (
         <WhereValue row={row}>{canSet && !isLab && <SetPlace device={device} now={choiceNow(row)} />}</WhereValue>
       ) : where.error ? (
-        <span className={styles.where}>
+        <span className={styles.line}>
           <span className={styles.muted}>Could not be read: {where.error.message}</span>
           <Button size="sm" onClick={where.refetch}>
             Try again

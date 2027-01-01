@@ -152,7 +152,7 @@ describe('the columns Place and Hangs on', () => {
   const devices = ['1', '2', '3'].map((id) => ({ id, name: `SW-${id}` }));
 
   it('tell a place that is not written from one that was not read', async () => {
-    of = [inCloset('1', { on: core }), { device_id: '2', nowhere: 'cloud' }];
+    of = [inCloset('1', { on: { ...core, port: 'GigabitEthernet1/0/5' } }), { device_id: '2', nowhere: 'cloud' }];
     await show(<Columns devices={devices} />);
     expect(cells()).toEqual([
       ['SW-1', 'Building B / Closet 2A', 'SW-CORE Gi1/0/5'],

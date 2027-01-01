@@ -43,6 +43,8 @@ beforeEach(() => {
         access: { key: { text: 'K 114', of: { ref: 'place:b', name: 'Building B' } } },
         contacts: [{ ref: 'contact:s', role: 'holder', name: 'Sara', phone: '+49 151 555 01 00' }],
       };
+    if (method === 'locate.host' && (params as { query: string }).query.endsWith('66'))
+      return { network: null, also_in: [], mac: '00:11:22:33:44:66', locations: [], how: [] };
     if (method === 'locate.host') throw Object.assign(new Error('No table has it.'), { code: 'not_found' });
     throw new Error(`nobody answers ${method}`);
   });
@@ -111,6 +113,11 @@ describe('Nocturne in one hand', () => {
     expect(text()).toContain('On the network');
     expect(text()).toContain('No table has it.');
     expect(text()).toContain('No thing that is written down has this address.');
+  });
+
+  it('does not say of an address no switch knows that it was seen', async () => {
+    await open('/go/find?q=00:11:22:33:44:66');
+    expect(text()).toContain('No switch that Nocturne reads has it in its table now.');
   });
 
   it('leads one layer up from a place, and has one large button to call whom it says', async () => {

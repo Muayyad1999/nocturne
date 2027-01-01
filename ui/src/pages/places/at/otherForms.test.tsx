@@ -131,7 +131,9 @@ describe('a list of devices with their places', () => {
 
   it('shows what becomes of each before anything is written, and writes them all in one step after it', async () => {
     await openWith();
-    expect(document.body.textContent).toContain('HQ / Building D (new)');
+    // The floor may go from a narrow column; the building and the closet not.
+    const ways = [...document.querySelectorAll('tbody tr')].map((line) => [...line.querySelectorAll('td')].at(-2)?.textContent);
+    expect(ways).toEqual(['Building B / … / Closet 2A', 'HQ / Building D (new)', 'Closet 1: which one?', '—']);
     expect(document.body.textContent).toContain('Closet 1: which one?');
     expect(asked('places.apply')).toEqual([]);
     click(byName('button', 'Import 4 devices'));

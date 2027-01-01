@@ -35,6 +35,8 @@ import type {
 import type { LucideIcon } from '@/design/Icon';
 import type { Bounds } from '@/design/Viewport';
 
+export { shortInterface } from '@/lib/ports';
+
 /**
  * The drawn size of a node, in world units. The backend's layout separates
  * nodes by `NODE_WIDTH` 190 × `NODE_HEIGHT` 64 and leaves a 48px gap, so a
@@ -485,31 +487,6 @@ function detour(
 }
 
 /**
- * An interface name as a port label: the short form every network engineer
- * writes. Full names (`GigabitEthernet1/0/11`) are four times as wide as the
- * gap between two cards, so a drawing labelled with them is a drawing of
- * overlapping text — which is what the backend's own first attempt looked
- * like. The long form stays in the panels, where there is room for it.
- */
-const SHORT_FORMS: readonly (readonly [string, string])[] = [
-  ['TenGigabitEthernet', 'Te'],
-  ['TwentyFiveGigE', 'Twe'],
-  ['FortyGigabitEthernet', 'Fo'],
-  ['HundredGigE', 'Hu'],
-  ['GigabitEthernet', 'Gi'],
-  ['FastEthernet', 'Fa'],
-  ['Port-channel', 'Po'],
-  ['Bundle-Ether', 'BE'],
-  ['TenGigE', 'Te'],
-  ['Ethernet', 'Et'],
-  ['Loopback', 'Lo'],
-  ['Vlan', 'Vl'],
-  ['Tunnel', 'Tu'],
-  ['Serial', 'Se'],
-  ['Management', 'Ma'],
-];
-
-/**
  * The widest a name can be on a card, in characters. A card is 184 units
  * wide, 38 of them the icon and 10 the right margin, and Inter at 12.5px
  * averages about 6.9 units a character — but the name starts 38 units in,
@@ -534,14 +511,6 @@ export function fitName(name: string, limit: number = NAME_LIMIT): string {
   // and `Campus/Guest-Laptop2` cut at the end are the same card twice.
   const tail = 6;
   return `${name.slice(0, limit - tail - 1)}…${name.slice(-tail)}`;
-}
-
-export function shortInterface(name: string | undefined): string {
-  if (!name) return '';
-  for (const [long, short] of SHORT_FORMS) {
-    if (name.startsWith(long)) return `${short}${name.slice(long.length)}`;
-  }
-  return name;
 }
 
 /** The extent of everything drawn, for the Viewport's fit. */

@@ -2,11 +2,12 @@
 
 import type { PlaceKind } from '@/api/types/places/door';
 import type { HangsOn, OfRow } from '@/api/types/places/tree';
+import { shortInterface } from '@/lib/ports';
 import { NOWHERE_WORDS } from '../pick/choice';
 import { apart } from '../shared/text';
 
 /** From here on a way is said whole; what the building is in, nobody asks for. */
-const OUTSIDE: ReadonlySet<PlaceKind> = new Set(['site']);
+export const OUTSIDE: ReadonlySet<PlaceKind> = new Set(['site']);
 
 /** The way from the building on: `Building B / Closet 2A`. */
 export function fromBuilding(row: OfRow): string[] {
@@ -17,12 +18,19 @@ export function fromBuilding(row: OfRow): string[] {
 
 /** For a column: the building and the closet. Which floor that is, is in the title. */
 export function shortWay(row: OfRow): string[] {
-  const way = fromBuilding(row);
+  return shortened(fromBuilding(row));
+}
+
+/** The first and the last of a way: cut off at its end, it would lose the closet. */
+export function shortened(way: string[]): string[] {
   const [first, last] = [way[0], way.at(-1)];
   return way.length > 2 && first && last ? [first, '…', last] : way;
 }
 
 export const onText = (on: HangsOn): string => [on.name, on.port].filter(Boolean).join(' ');
+
+/** For a column: the name of a port is longer than that of its switch. */
+export const onShort = (on: HangsOn): string => [on.name, shortInterface(on.port)].filter(Boolean).join(' ');
 
 /** Why it is said so, for the title of the value. */
 export function onTitle(on: HangsOn): string {
