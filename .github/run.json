@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-monitor --lib -- zz_probe --nocapture --test-threads 4", "cargo test -p nocturne-monitor --lib -- tests::screens tests::routing tests::owed tests::lifecycle tests::notifications"], "tests": [], "keep": []}
