@@ -181,7 +181,9 @@ fn killed_after(n: usize, options: &Value) -> Option<()> {
 /// Killed at every single line it types, with a dead-man switch and without.
 #[test]
 fn a_nocturne_killed_at_any_line_of_an_apply_says_what_it_left_on_the_device() {
-    for options in [json!({"guard_minutes": 10}), json!({"guard_minutes": 0})] {
+    for guard in [10, 0] {
+        // No line is typed while the device is left to settle.
+        let options = json!({"guard_minutes": guard, "verify": {"settle_s": 0}});
         let mut lines = 0;
         for n in 1.. {
             assert!(n < 60, "the apply never ends");
@@ -259,7 +261,8 @@ async fn a_fault_on_one_device_does_not_drop_the_others_in_the_middle_of_theirs(
     let change = over(
         app,
         &lab.ids(),
-        json!({"parallel": 2, "stop_on_failure": false, "guard_minutes": 0}),
+        json!({"parallel": 2, "stop_on_failure": false, "guard_minutes": 0,
+               "verify": {"settle_s": 0}}),
     )
     .await;
     approve(app, &change).await.expect("approve");
@@ -291,7 +294,8 @@ async fn a_store_that_will_not_write_for_a_moment_loses_neither_device_nor_recor
     let change = over(
         app,
         &lab.ids(),
-        json!({"parallel": 2, "stop_on_failure": false, "guard_minutes": 0}),
+        json!({"parallel": 2, "stop_on_failure": false, "guard_minutes": 0,
+               "verify": {"settle_s": 0}}),
     )
     .await;
     approve(app, &change).await.expect("approve");
