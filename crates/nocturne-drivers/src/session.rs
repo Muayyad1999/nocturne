@@ -2193,10 +2193,14 @@ mod tests {
                 "Enter TEXT message.  End with the character '^'.\nAuthorised access only\nCall the NOC\n^C",
             ),
         ];
+        let ios = crate::profile::Registry::builtin()
+            .0
+            .get("cisco_ios")
+            .unwrap();
         for (what, command, packets, output) in &cases {
             let packets: Vec<&str> = packets.iter().map(String::as_str).collect();
             let mut session = Canned::session(
-                platform(),
+                ios.clone(),
                 "SW1#",
                 &[
                     (*command, &packets[..]),
