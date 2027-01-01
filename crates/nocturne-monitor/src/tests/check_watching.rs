@@ -8,12 +8,13 @@
 //! lie that stays on the screen. The same goes for the alerts of a rule that
 //! is switched off, deleted, or made to cover other devices.
 
+use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use serde_json::json;
 
 use crate::checks::model::CheckStatus;
-use crate::testing::Harness;
+use crate::testing::{Harness, HostState};
 
 fn titles(alerts: &[crate::model::Alert]) -> Vec<&str> {
     alerts.iter().map(|alert| alert.title.as_str()).collect()
@@ -290,6 +291,77 @@ async fn an_evaluation_closes_what_its_rules_no_longer_look_at_without_having_be
     switch(false).await;
     harness.run_check(&check).await;
     assert_eq!(titles(&harness.open_alerts()), Vec::<&str>::new());
+}
+
+/// An evaluation reads the device when it begins, and by the time it raises
+/// its alert the switch can have been thrown and everything open closed. That
+/// alert is then one nothing would ever look at again, so the evaluation has
+/// to look at the device once more before it ends. Two threads, many times
+/// over: the moment is a short one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn monitoring_switched_off_during_an_evaluation_leaves_nothing_open() {
+    let harness = Harness::new().await;
+    harness.only_rule("none").await;
+    harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"name": "Slow", "for_s": 0,
+                   "condition": {"type": "threshold", "metric": "icmp.rtt_ms",
+                                 "op": "gt", "value": 100.0}}),
+        )
+        .await;
+    let device = harness.device("SW9", "10.5.0.9", json!({})).await;
+    harness.probe.set(
+        "10.5.0.9",
+        HostState {
+            rtt_ms: 900.0,
+            ..HostState::default()
+        },
+    );
+    let poll = Arc::new(harness.poll(&device).await);
+
+    let (mut raised, mut left_open) = (0, 0);
+    for _ in 0..200 {
+        let before = harness.all_alerts().len();
+        let mut row = nocturne_app::inventory::get(&harness.app, &device).unwrap();
+        let store = |app: &nocturne_app::App, row: &nocturne_app::model::Device| {
+            app.store()
+                .put(nocturne_app::model::collections::DEVICES, &row.id, row)
+                .unwrap();
+        };
+        row.monitor.enabled = true;
+        store(&harness.app, &row);
+
+        let together = Arc::new(Barrier::new(2));
+        let evaluation = tokio::task::spawn_blocking({
+            let (app, poll, together) = (harness.app.clone(), poll.clone(), together.clone());
+            let runtime = tokio::runtime::Handle::current();
+            move || {
+                together.wait();
+                runtime.block_on(crate::rules::evaluate(&app, &poll));
+            }
+        });
+        // What the scheduler's event task does when it hears of the switch.
+        let switch = tokio::task::spawn_blocking({
+            let (app, now) = (harness.app.clone(), harness.now());
+            move || {
+                together.wait();
+                row.monitor.enabled = false;
+                store(&app, &row);
+                crate::rules::stand_down(&app, &row, now).unwrap();
+            }
+        });
+        evaluation.await.unwrap();
+        switch.await.unwrap();
+
+        raised += harness.all_alerts().len() - before;
+        left_open += harness.open_alerts().len();
+        for alert in harness.open_alerts() {
+            harness.rpc("alerts.resolve", json!({"id": alert.id})).await;
+        }
+    }
+    assert!(raised > 0, "no evaluation ever got in before the switch");
+    assert_eq!(left_open, 0, "alerts nothing looks at again");
 }
 
 #[tokio::test]

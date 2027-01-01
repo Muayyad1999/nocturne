@@ -281,7 +281,7 @@ async fn open_about(harness: &Harness, device: &str) -> Value {
 
 #[tokio::test]
 async fn a_fresh_installation_has_one_builtin_screen_channel_that_cannot_be_deleted() {
-    let (harness, _clock) = harness().await;
+    let (harness, clock) = harness().await;
 
     let listed = channels(&harness).await;
     assert_eq!(listed.len(), 1, "{listed:?}");
@@ -353,6 +353,7 @@ async fn a_fresh_installation_has_one_builtin_screen_channel_that_cannot_be_dele
     );
 
     // It can be renamed and switched off; `builtin` is not a parameter.
+    clock.advance(5 * MINUTES);
     let edited = harness
         .rpc(
             "notify.channels.save",
@@ -363,6 +364,11 @@ async fn a_fresh_installation_has_one_builtin_screen_channel_that_cannot_be_dele
     assert_eq!(
         (&edited["name"], &edited["enabled"], &edited["builtin"]),
         (&json!("NOC wall"), &json!(false), &json!(true))
+    );
+    assert_eq!(
+        (&edited["created_at"], &edited["updated_at"]),
+        (&builtin["created_at"], &json!(harness.now())),
+        "an edit is not a new channel"
     );
     // "Why did nothing ring last night" is answered by the audit trail.
     let saves = audit_entries(&harness, "notify.channel.save");
