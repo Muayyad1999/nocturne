@@ -188,6 +188,16 @@ fn take_in(customer: &mut Customer, invoice: &Value, seen: &mut Seen) {
         .map(|line| line["amount"]["minor"].as_i64().expect("whole units"))
         .sum();
     assert_eq!(invoice["total"]["minor"], json!(sum), "{told}");
+    // Rounded to what there are notes for, and by less than the next one.
+    if let Some(step) = invoice["rounding"].as_i64() {
+        let off: i64 = lines
+            .iter()
+            .filter(|line| line["kind"] == "rounding")
+            .map(|line| line["amount"]["minor"].as_i64().expect("whole units"))
+            .sum();
+        assert!(sum % step == 0 || sum < step, "{told}");
+        assert!(2 * off.abs() <= step, "{told}");
+    }
     let window = (
         day_at(&invoice["period_start"], offset),
         day_at(&invoice["period_end"], offset)
@@ -272,37 +282,58 @@ fn take_in(customer: &mut Customer, invoice: &Value, seen: &mut Seen) {
     seen.bills += 1;
 }
 
+/// The rows under this key in an answer: beside its reason in a run, and in
+/// the details of a refusal.
+fn rows(answer: &Value, key: &str) -> Vec<Value> {
+    [&answer[key], &answer["details"][key]]
+        .into_iter()
+        .filter_map(Value::as_array)
+        .flatten()
+        .cloned()
+        .collect()
+}
+
 /// Every day of the period that is on no bill after this answer is named in
-/// it, by the plan and the days; `names` is the answer's own text.
+/// it: the plan and the day, or the plan and that it is billed for a quarter
+/// or a year of its own.
 fn nothing_is_passed_over(
     customer: &Customer,
     first: NaiveDate,
     last: NaiveDate,
     only: Option<usize>,
-    names: &Value,
+    answer: &Value,
     seen: &mut Seen,
 ) {
-    let text = names.to_string();
+    let unbilled = rows(answer, "unbilled");
+    let mut apart = rows(answer, "skipped");
+    apart.extend(rows(answer, "skipped_subscriptions"));
     for (at, plan) in customer.plans.iter().enumerate() {
         if only.is_some_and(|only| only != at) {
             continue;
         }
-        let left = plan.open(first, last, true);
-        if let (Some(from), Some(to)) = (left.first(), left.last()) {
-            assert!(
-                text.contains(&from.to_string()) && text.contains(&to.to_string()),
-                "{from} to {to} is on no bill and nobody is told: {names:#}\n{:#?}",
-                customer.story
-            );
-            seen.left_out_by_name += 1;
-        }
-        for day in plan.open(first, last, false) {
-            let period = plan.on(day).expect("its terms").period;
-            assert!(
-                text.contains("own_period") && text.contains(period),
-                "{day} of a {period} plan is on no bill and nobody is told: {names:#}\n{:#?}",
-                customer.story
-            );
+        let of_it = |row: &&Value| plan.is(row["subscription_id"].as_str().expect("an id"));
+        let named = |day: NaiveDate| {
+            unbilled.iter().filter(of_it).any(|row| {
+                let end = |key: &str| date(row[key].as_str().expect("a day"));
+                end("first_day") <= day && day <= end("last_day")
+            })
+        };
+        let billed_apart = apart
+            .iter()
+            .filter(of_it)
+            .any(|row| row["code"] == "own_period");
+        for (monthly, left) in [
+            (true, plan.open(first, last, true)),
+            (false, plan.open(first, last, false)),
+        ] {
+            for day in left {
+                assert!(
+                    named(day) || (!monthly && billed_apart),
+                    "{day} is on no bill and nobody is told: {answer:#}\n{:#?}\n{plan:#?}",
+                    customer.story
+                );
+                seen.left_out_by_name += 1;
+            }
         }
     }
 }
@@ -734,10 +765,12 @@ impl Business {
         }
         if self.dice.roll(5) == 0 {
             let offset = *self.dice.pick(&[0_i64, 180, 210, -480, 840, -720]);
+            let dinars = *self.dice.pick(&[0_i64, 250, 1000]);
             self.isp
                 .ok(
                     "settings.set",
-                    json!({"section": "isp", "value": {"utc_offset_minutes": offset}}),
+                    json!({"section": "isp", "value": {"utc_offset_minutes": offset,
+                                                       "bill_rounding": {"IQD": dinars}}}),
                 )
                 .await;
         }

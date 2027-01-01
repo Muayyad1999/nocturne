@@ -638,20 +638,22 @@ fn share_of<'a>(
     share
 }
 
-/// The days of a customer's plans in this window that are on no bill, for a
-/// refusal that has to say what is left to do. Plans this window is not the
-/// period of are not among them.
-fn left_over(plans: &[Plan<'_>], window: Window) -> Vec<(String, String, Days)> {
-    let mut left = Vec::new();
-    for plan in plans {
-        let taken = plan.taken();
-        for (terms, days) in &plan.terms {
-            if terms.period != Period::Monthly && window.span.period() != Some(terms.period) {
-                continue;
+/// What a bill for this window would charge, as days of each set of terms,
+/// for a refusal that has to say what is left to do. Asked of the function the
+/// bill itself is made with, so that whatever is named here can be drafted.
+fn left_over(parts: &[Part<'_>]) -> Vec<(String, String, Days)> {
+    let mut left: Vec<(String, String, Days)> = Vec::new();
+    for part in parts {
+        match left.last_mut() {
+            // A month, and the next month of the same terms.
+            Some((id, _, days)) if *id == part.terms.id && days.end == part.days.first => {
+                days.end = part.days.end;
             }
-            for days in days.meet(window.days).without(&taken) {
-                left.push((terms.id.clone(), terms.tariff_name.clone(), days));
-            }
+            _ => left.push((
+                part.terms.id.clone(),
+                part.terms.tariff_name.clone(),
+                part.days,
+            )),
         }
     }
     left
@@ -669,12 +671,18 @@ fn period_billed_already(
     existing: &Invoice,
     identical: bool,
 ) -> AppError {
-    let left = left_over(plans, window);
-    let own: Vec<Skipped> = plans
-        .iter()
-        .flat_map(|plan| share_of(plan, window, customer.currency, calendar).skipped)
-        .filter(|skip| skip.code == SkipCode::OwnPeriod)
-        .collect();
+    let mut left = Vec::new();
+    let mut own: Vec<Skipped> = Vec::new();
+    for plan in plans {
+        let share = share_of(plan, window, customer.currency, calendar);
+        left.extend(left_over(&share.parts));
+        own.extend(
+            share
+                .skipped
+                .into_iter()
+                .filter(|skip| skip.code == SkipCode::OwnPeriod),
+        );
+    }
     let apart: String = own
         .iter()
         .map(|skip| format!(" {} is billed for a period of its own.", skip.tariff_name))

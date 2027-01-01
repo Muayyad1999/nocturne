@@ -627,6 +627,17 @@ async fn a_change_that_has_not_begun_is_taken_back_and_the_old_terms_go_on() {
         .await;
     assert_eq!(err.code, "conflict");
     assert!(err.message.contains(&in_days(-1)), "{}", err.message);
+    // Today is such a day: it is the new terms' from its first hour.
+    let other = sold(&isp, &customer, &tariff, &first).await;
+    isp.ok(
+        "isp.subscription.amend",
+        json!({"id": other, "mbit": 100, "first_day": in_days(0)}),
+    )
+    .await;
+    let err = isp
+        .err("isp.subscription.end", json!({"id": other, "undo": true}))
+        .await;
+    assert_eq!(err.code, "conflict", "{}", err.message);
 }
 
 /// A plan that was to stop on a day stops then on its new terms too.
