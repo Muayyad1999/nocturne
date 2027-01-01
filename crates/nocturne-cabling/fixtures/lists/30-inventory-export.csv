@@ -1,0 +1,4 @@
+ID,Hostname,Management IP,Vendor,Model,Serial No,Site,Comments
+17,SW-CORE,10.0.0.1/24,Cisco,C9300-48P,FCW2140L0GH,HQ,
+18,sw-b2.example.com,10.0.2.2,Cisco,C2960X-24PS-L,FOC1111AAAA,HQ,
+19,AP-1,10.0.9.1,Ubiquiti,U6-Pro,,HQ,ceiling

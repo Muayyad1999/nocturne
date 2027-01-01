@@ -185,7 +185,7 @@ impl Node {
             pdu: fx.new_pdu(),
             trace: cause.trace,
             via: cause.via,
-            hops: 0,
+            ..Meta::default()
         }
     }
 

@@ -132,8 +132,8 @@ rather than lasting for the size of the step.)
   from the last reading are dropped when the source that produced them was
   asked again and did not answer — not when the other source failed, and
   not on a poll at which the CLI was simply not due.
-* **Not asked is not silent** (`Poll::unknown`). Two kinds of poll find out
-  nothing, and neither is a device that did not answer. *The vault is
+* **Not asked is not silent** (`Poll::unknown`). Three kinds of poll find out
+  nothing, and none is a device that did not answer. *The vault is
   locked*, and what the device would have been asked with (its SNMP access,
   its login) is in it; one that answered echoes when it was last seen is
   still judged by those, and by nothing else: one that was failing or down
@@ -141,10 +141,17 @@ rather than lasting for the size of the step.)
   logged in to is polled every `interval_s` and logged in to every
   `cli_interval_s`. So is one with SNMP switched on whose agent was silent,
   or had no credential, while a login found the device well: that it is
-  silent in between as well is no news.
+  silent in between as well is no news. *This machine did not send the
+  echo requests*: its own firewall refuses them, or it has no way left to
+  send one. Then only the silence of something else that answered when the
+  device was last seen (`answered.port`, its management port; `answered.snmp`)
+  is a failure. So a firewall rule here never raises *Device down* for a
+  device that only answers echoes, also not while a refusal is remembered
+  (`docs/dev/spec-netprobe.md`, `ping/refused.rs`), and `last_error` says
+  that it was this machine.
   Such a poll writes no `up`, counts as neither a failure nor a success,
   raises, repeats and resolves no alert, and publishes `monitor.polled` with
-  `ok: null`. Behind a locked vault `reachable` is then `null`, unless the
+  `ok: null`. Behind a locked vault or such a firewall `reachable` is then `null`, unless the
   device was down, which it stays; and it stays `null` after an opening until
   the device has answered or is down: one failure is not "down" yet, and not
   "up" either. So it is with a device that has never answered. A poll nothing
@@ -542,7 +549,7 @@ until the check's own next run, on its own schedule.
 | Method | Params → Result |
 |---|---|
 | `monitor.status` | → `{enabled, devices_monitored, polls_per_min, last_cycle_ms, ping_method, checks: {total, up, warning, down, unknown, cannot_run, disabled}, problems: [..]}` — `problems` has `checks` for what is down and `checks_blind` for what cannot run, counted apart because a blind spot is not a failure; `disabled` is every check that is not being watched (switched off itself, or by its device's or the installation's monitoring switch), and those are in none of the other figures. `vault_locked` comes first when something waits for a locked vault, with the sentence that says how much does and `count` the devices: one problem for the one cause, and none for each device it is the cause for |
-| `monitor.poll_now` | `{device_ids}` → `{job_id}`. The job's result is `{polled, up, down, unknown, failed}`: `unknown` is a device that could not be asked because the vault is locked, `failed` one whose poll broke down |
+| `monitor.poll_now` | `{device_ids}` → `{job_id}`. The job's result is `{polled, up, down, unknown, failed}`: `unknown` is a device that could not be asked because the vault is locked or this machine sends no echo requests, `failed` one whose poll broke down |
 | `monitor.device` | `{device_id}` → `{state: DeviceState, health: {cpu_pct?, mem_pct?, temp_c?, uptime_s?, at?}, interfaces: [IfStatus], checks: [ServiceCheckView], sources: {icmp, snmp, cli}}`. A source is `{enabled, ok, at, via, error}`; `at` is when that source was last asked, which for `sources.cli` can be minutes before the last poll; `sources.snmp` can have `ok: true` and an `error`, which then says which health figures the agent's answer could not make (Health over SNMP, above) |
 | `monitor.interfaces` | `{device_id?, filter?, problem_only?, sort?, limit?, cursor?}` → `[IfStatus{device_id, device, name, description, admin_up, oper_up, speed_bps, in_bps, out_bps, util_pct, in_err_ps, out_err_ps, at}]` |
 | `monitor.qos` | `{device_id?, interface?, problem_only?, limit?: 200, cursor?}` → `{rows: [QosStatus], next_cursor, coverage: {devices: [{device_id, state: ok\|unsupported\|failed\|never, at?, unverified, series_capped, error?, classes, series}]}}` — the current QoS table, one row per class, by device and then in the stable class order. `interface` is matched by any spelling of the name (`Gi0/1`), and `""` asks for the classes attached to no interface. `limit` at most 5,000; `next_cursor` is `null` after the last page and is otherwise passed back as `cursor` (`invalid` for anything else); a read that lands between two pages neither repeats nor skips a class that is there before and after it. The coverage is of the device named, or of every device monitoring watches and any other it still holds a read of, and comes with every page. `not_found` for an unknown device. See QoS |

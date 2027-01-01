@@ -1,0 +1,30 @@
+[package]
+name = "nocturne-cabling"
+description = "Buildings, racks, ports and cables as plain data: the records and the operations that change them, references and names as people type them, ranges, rules and escaping. No I/O, no clock and no knowledge of the application."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+## A handful of rows for the tests of whoever uses this ([`testing`]).
+testing = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# `ifname`: one spelling for `Gi1/0/5` and `GigabitEthernet1/0/5`, where a
+# device's profile says its names are of that family.
+nocturne-drivers.workspace = true
+# Names are found without case, accents and dashes, in any script.
+icu_normalizer.workspace = true
+# Lists as people send them: any separator, any of the usual encodings.
+csv.workspace = true
+encoding_rs.workspace = true
+
+[dev-dependencies]
+pretty_assertions.workspace = true
+
+[lints]
+workspace = true

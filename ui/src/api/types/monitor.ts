@@ -980,7 +980,7 @@ export interface Sources {
 /** `nocturne_app::model::DeviceState`, as the inventory keeps it. */
 export interface DeviceState {
   device_id: string;
-  /** `null` until the first check. */
+  /** `null` until the first check, and while this machine cannot ask the device. */
   reachable: boolean | null;
   rtt_ms: number | null;
   last_seen: number | null;
@@ -1015,7 +1015,7 @@ export interface MonitorStatus {
   polls_per_min: number;
   /** How long the last full round of polls took. */
   last_cycle_ms: number;
-  /** `icmp_datagram`, `icmp_raw` or `system_command`. */
+  /** `icmp_datagram`, `icmp_raw`, `icmp_helper` or `system_command`. */
   ping_method: string;
   /** The service checks, counted by what they are saying. */
   checks: CheckCounts;
