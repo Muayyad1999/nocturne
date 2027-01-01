@@ -104,14 +104,16 @@ are marked *(not in the contract)* in `api/types/radio.ts`; every one is
 optional, and without them the list asks `radio.history` for the last move of
 the rows in sight.
 
-On 25 December 2026 the screens were driven once in a browser in front of the
-real `nocturne-radio` as far as it was built then (its links, not its
-evaluations), in a server made for that and thrown away. Its answers fit the
+On 25 December 2026 and again on 1 January 2027 the screens were driven in a
+browser in front of the real `nocturne-radio` as far as it was built then (its
+links, not its evaluations), in a server made for that and thrown away. Its answers fit the
 types: `radio.links`, `radio.link.get`, `.save`, `.delete`,
 `radio.links.refresh` and the job it starts, `radio.history`. What nothing
 real has answered yet: `radio.status`, every method that makes a change,
 `radio.surveys`, an evaluation, `changes.guards`, a reach and a proof, and
-`monitor.radio` with its series.
+`monitor.radio` with its series. The peer that the pairing form offers for the
+other end comes from `monitor.radio`, and has been seen on the mocked backend
+only.
 
 Whether it writes `null` for what it has nothing for or leaves the field out
 does not matter: `nulls.test.tsx` reads every screen both ways. A field the
