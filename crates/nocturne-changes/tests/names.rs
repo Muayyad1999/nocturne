@@ -1309,6 +1309,28 @@ async fn what_belongs_to_the_session_is_named_and_is_no_configuration() {
         .collect();
     assert_eq!(told, [0, 1, 4, 5, 6, 7, 8]);
 
+    // Nor in a configuration somebody wrote, where a device's own closing
+    // `end` is no line.
+    let intended = |config: &str| json!({"type": "intended", "config": config});
+    for pasted in ["wr mem", "configure terminal", "do show run"] {
+        let config = format!("interface GigabitEthernet0/2\n description desk 14\nend\n{pasted}\n");
+        let error = app
+            .rpc(
+                "changes.preview",
+                json!({"device_id": id, "intent": intended(&config)}),
+            )
+            .await
+            .expect_err(pasted);
+        assert!(
+            error.message.contains(pasted) && error.message.ends_with("leave it out"),
+            "{}",
+            error.message
+        );
+    }
+    let config = "interface GigabitEthernet0/2\n description desk 14\nend\n";
+    let change = planned(app, &id, intended(config), json!({})).await;
+    assert_eq!(commands(&change).len(), 3, "{:?}", commands(&change));
+
     // Without them it is the change that was meant; an `end` with nothing
     // behind it does no harm.
     let change = typed(app, &id, &["interface gi0/2", "description desk 14", "end"]).await;

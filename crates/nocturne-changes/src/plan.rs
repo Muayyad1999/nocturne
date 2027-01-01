@@ -304,6 +304,7 @@ pub async fn plan_on(
             // An exact configuration is a device's own far more often than
             // somebody's: what is unusual in it was there before.
             if !exact {
+                typed::no_session_lines(&commands, &names, &hide).map_err(AppError::invalid)?;
                 doubts.extend(
                     typed::short_lines(&commands, syntax, &hide).map_err(AppError::invalid)?,
                 );

@@ -558,7 +558,8 @@ along with it, is refused with what it does and no `full`: how the
 configuration is entered and saved (`config.enter` and `config.save` of the
 device type, however short: `conf t`, `wr`; `copy running-config
 startup-config`), `do …`, what only shows something (`policy.read_only`), and
-an `end` with more lines behind it. Saved in the middle of a change, the
+an `end` with more lines behind it. So it is among the commands worked out from
+an intended configuration that is not `exact`. Saved in the middle of a change, the
 configuration its dead-man switch goes back to would be the changed one.
 
 ### Risk and protected resources

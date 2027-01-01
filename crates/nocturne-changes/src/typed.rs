@@ -1075,6 +1075,23 @@ fn cut_short(line: &str, exact: bool) -> Option<String> {
     })
 }
 
+/// The commands worked out from a configuration somebody wrote hold nothing that
+/// belongs to the session it was copied from. An error is what does.
+pub(crate) fn no_session_lines(
+    commands: &[String],
+    device: &Device,
+    hide: &Hider,
+) -> Result<(), String> {
+    let mut place = Place::default();
+    for line in commands {
+        if let Some(why) = device.is_for_the_session(line, Mode::of(place.open())) {
+            return Err(format!("`{}` {why}", hide.line(line)));
+        }
+        place.follow(line, device.syntax());
+    }
+    Ok(())
+}
+
 /// The lines of an intended configuration that look cut short, among the
 /// commands worked out from it: they are sent as they are, and the device
 /// will write them otherwise. An error is one with a secret value behind the

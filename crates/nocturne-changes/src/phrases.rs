@@ -11,11 +11,11 @@
 //! the rules that hide a value know it by the keyword before it, and a
 //! keyword cut short is none of theirs (`username ops privilege 15 sec …`).
 //!
-//! Other than that it does not have to be complete. A word that is not here is read by the
-//! list in [`abbrev`](crate::abbrev), and nothing is refused for being
-//! unknown. But a word that *is* a word, and is missing here beside a longer
-//! one that starts with it, would be taken for that one cut short: whoever
-//! adds `domain-name` adds `domain`.
+//! Other than that it does not have to be complete. A word that is not here is
+//! read by the list in [`abbrev`](crate::abbrev), and nothing is refused for
+//! being unknown. But a word that *is* a word, and is missing here beside a
+//! longer one that starts with it, would be taken for that one cut short:
+//! whoever adds `domain-name` adds `domain`.
 
 use std::sync::LazyLock;
 
