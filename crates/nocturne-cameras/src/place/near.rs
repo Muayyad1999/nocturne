@@ -114,8 +114,10 @@ pub struct Looked<'a> {
     world: &'a World,
     tables: &'a Tables,
     /// What a neighbour protocol says is at the end of a port, by switch and
-    /// short name of the port. None: only things at which the network ends.
-    neighbours: HashMap<(&'a str, String), Option<Beyond<'a>>>,
+    /// short name of the port. There are several where a small switch passes
+    /// their words on, and none where only things are at which the network
+    /// ends.
+    neighbours: HashMap<(&'a str, String), Vec<Beyond<'a>>>,
     /// The switches each switch knows of, with the port towards them.
     links: HashMap<&'a str, BTreeSet<(String, &'a str)>>,
     nearest: HashMap<&'a str, Nearest>,
@@ -228,10 +230,12 @@ impl<'a> Looked<'a> {
                     let links = self.links.entry(&switch.id).or_default();
                     links.insert((port, &other.id));
                 }
-                beyond.get_or_insert_with(|| {
-                    let name = known.map_or(&neighbour.device, |device| &device.name);
-                    (name.clone(), known)
-                });
+                // One may speak two protocols and say its name in two lengths.
+                let name = known.map_or(&neighbour.device, |device| &device.name);
+                let short = |name: &str| name.split('.').next().unwrap_or_default().to_lowercase();
+                if !beyond.iter().any(|(other, _)| short(other) == short(name)) {
+                    beyond.push((name.clone(), known));
+                }
             }
         }
         for (id, ports) in &tables.leads {
@@ -451,7 +455,7 @@ impl<'a> Looked<'a> {
         let ends = matches!(
             self.neighbours
                 .get(&(sighting.device_id.as_str(), port.clone())),
-            Some(None)
+            Some(beyond) if beyond.is_empty()
         );
         let trunk = || {
             self.tables
@@ -477,13 +481,19 @@ impl<'a> Looked<'a> {
         let Some(first) = ends.first().copied() else {
             return self.beyond(&sightings);
         };
+        // With a third one that may be it as well, naming two of them would leave
+        // out the right one.
+        let third = ends
+            .get(2)
+            .is_some_and(|third| !third.carries && (first.others > 0 || third.others == 0));
         if let Some(second) = ends.get(1)
             && !first.carries
             && !second.carries
+            && !third
         {
             return Nearest::Two(first.clone(), (*second).clone());
         }
-        if first.others > 0 {
+        if first.others > 0 || third {
             // The port with the fewest others is not the nearest because of
             // that: seen from a small switch, the whole network is at the end
             // of one port with a few of its addresses. What does not reach
@@ -542,14 +552,15 @@ impl<'a> Looked<'a> {
 
     /// The switch at the other end of a port: by the word of a neighbour
     /// protocol, or by the one address of a switch that port has learnt. Where
-    /// it has learnt several, any of them may be the next.
+    /// there are several, any of them may be the next.
     fn next(&self, seen: &Seen) -> Option<Next> {
         let (name, known) = match self
             .neighbours
             .get(&(seen.switch_id.as_str(), ifname::short(&seen.port)))
         {
-            Some(Some((name, known))) => (name.clone(), *known),
-            Some(None) | None => {
+            Some(beyond) if beyond.len() > 1 => return None,
+            Some(beyond) if beyond.len() == 1 => beyond[0].clone(),
+            _ => {
                 let mut all = self.tables.led_to(&seen.switch_id, &seen.port);
                 let only = self.world.device(all.next()?)?;
                 if all.next().is_some() {
@@ -570,6 +581,36 @@ impl<'a> Looked<'a> {
             device_id: known.map(|device| device.id.clone()),
             read_at,
         })
+    }
+
+    /// Every switch known to be somewhere beyond a port, the next ones and
+    /// those behind them. None for one that is not in the inventory.
+    pub(super) fn known_beyond(&self, switch_id: &str, port: &str) -> Vec<Option<&str>> {
+        let port = ifname::short(port);
+        let strangers = self
+            .neighbours
+            .get(&(switch_id, port.clone()))
+            .into_iter()
+            .flatten()
+            .filter(|(_, known)| known.is_none())
+            .map(|_| None);
+        let links = self.links.get(switch_id).into_iter().flatten();
+        links
+            .filter(|(own, _)| *own == port)
+            .map(|(_, other)| Some(*other))
+            .chain(strangers)
+            .collect()
+    }
+
+    /// Whether a switch is known to reach another one by a port that is not
+    /// this one: what it lists here is then not on the way there.
+    pub(super) fn leads_there_elsewhere(&self, from: &str, port: &str, to: &str) -> bool {
+        let port = ifname::short(port);
+        self.links
+            .get(from)
+            .into_iter()
+            .flatten()
+            .any(|(own, _)| *own != port && self.leads_to(from, own, to))
     }
 
     /// Whether a port of one switch is known to be the way to another one.

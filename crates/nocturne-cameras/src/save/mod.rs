@@ -91,7 +91,11 @@ pub fn field_now(device: &Device, kept: &Kept, field: &str) -> AppResult<Value> 
         "port" => device.port.into(),
         "notes" => device.notes.clone().into(),
         "tags" => json!(device.tags),
-        "kind" => json!(Kind::of(device)),
+        // Of a device that is none yet, what it was: *Undo* gives it back.
+        "kind" => match Kind::of(device) {
+            Some(kind) => json!(kind),
+            None => device.role.clone().into(),
+        },
         "monitor" => json!(device.monitor),
         _ => serde_json::to_value(&kept.camera)?
             .get(field)
@@ -100,7 +104,7 @@ pub fn field_now(device: &Device, kept: &Kept, field: &str) -> AppResult<Value> 
     })
 }
 
-fn device_input(device_id: &str, field: &str, value: &Value) -> AppResult<DeviceInput> {
+fn device_input(device_id: &str, field: &str, value: &Value, mode: Mode) -> AppResult<DeviceInput> {
     let text = || -> AppResult<String> {
         match value {
             Value::Null => Ok(String::new()),
@@ -152,6 +156,7 @@ fn device_input(device_id: &str, field: &str, value: &Value) -> AppResult<Device
             };
             input.port = Some(port as u32);
         }
+        "kind" if mode == Mode::PutBack => input.role = Some(text()?),
         "kind" => {
             let kind: Kind = serde_json::from_value(value.clone()).map_err(|_| {
                 refused(
@@ -359,7 +364,7 @@ pub fn write(
             let now = field_now(&draft.device, &draft.before, field)?;
             let of_device = DEVICE_FIELDS.contains(&field.as_str()) || field == "monitor";
             let wanted = if of_device {
-                let input = device_input(&row.device_id, field, value)?;
+                let input = device_input(&row.device_id, field, value, mode)?;
                 let wanted = after_input(&draft.device, &input, field, value);
                 merge(&mut draft.input, input);
                 wanted
@@ -597,7 +602,7 @@ fn after_input(device: &Device, input: &DeviceInput, field: &str, value: &Value)
             json!(tags)
         }
         "port" => json!(input.port.filter(|port| *port != 0)),
-        "kind" => json!(input.role.as_deref().and_then(Kind::of_role)),
+        "kind" => json!(input.role),
         "monitor" => json!(input.monitor.as_ref().unwrap_or(&device.monitor)),
         _ => value.clone(),
     }

@@ -497,3 +497,97 @@ async fn a_table_of_last_week_says_that_it_is_of_last_week() {
     net.learn(&mac(14), vec![alone(&b2, "7")]);
     assert!(!net.line(&camera).await.contains("table of"));
 }
+
+/// A small switch between them passes on what each of them says of itself, so
+/// one port has two neighbours.
+#[tokio::test]
+async fn of_two_switches_on_one_port_neither_is_said_to_have_the_camera() {
+    let net = net();
+    let core = net.switch("SW-CORE", "Building A").await;
+    net.unread_switch("SW-C1", "Building C").await;
+    net.unread_switch("SW-D1", "Building D").await;
+    let camera = net.camera(json!({"name": "Gate", "mac": mac(14)})).await;
+    let line = async |second: &str| {
+        net.read(
+            &core,
+            Kind::Neighbors,
+            vec![
+                json!({"local_interface": "5", "device": "SW-C1"}),
+                json!({"local_interface": "5", "device": second}),
+            ],
+        );
+        net.learn(&mac(14), vec![uplink(&core, "5", 9)]);
+        net.line(&camera).await
+    };
+    for second in ["SW-OTHER", "SW-D1"] {
+        assert_eq!(
+            line(second).await,
+            "Behind SW-CORE port 5, which leads to another switch"
+        );
+    }
+    // The same one by two protocols.
+    assert_eq!(
+        line("SW-C1.campus.example").await,
+        "On SW-C1 or behind it; SW-C1 was never read · ~Building C"
+    );
+}
+
+/// A box somebody named stands between the port and two managed switches that
+/// were never read: the camera may be on any of the three.
+#[tokio::test]
+async fn a_box_with_unread_switches_behind_it_is_not_the_place_of_what_is_listed_there() {
+    let net = net();
+    let core = net.switch("SW-CORE", "Building A").await;
+    let c1 = net.unread_switch("SW-C1", "Building C").await;
+    let d1 = net.unread_switch("SW-D1", "Building D").await;
+    net.read(
+        &core,
+        Kind::Neighbors,
+        vec![
+            json!({"local_interface": "5", "device": "SW-C1"}),
+            json!({"local_interface": "5", "device": "SW-D1"}),
+        ],
+    );
+    net.add(json!({"boxes": [
+        {"name": "ATTIC-A", "building": "Attic", "hangs_on": "SW-CORE port 5"},
+    ]}))
+    .await;
+    let camera = net.camera(json!({"name": "Gate", "mac": mac(14)})).await;
+    net.learn(&mac(14), vec![uplink(&core, "5", 9)]);
+    let line = not_known(&net, &camera).await;
+    assert!(
+        line.starts_with("Behind SW-CORE port 5, which leads to another switch"),
+        "{line}"
+    );
+    let offers = net.row(&camera).await["where"]["offers"].clone();
+    let asked = offers[0]["does"]["params"]["device_ids"].to_string();
+    assert!(asked.contains(&c1) && asked.contains(&d1), "{offers:#}");
+
+    // Both are read and neither lists it: then it is on the box.
+    for id in [&c1, &d1] {
+        net.read(id, Kind::MacTable, Vec::new());
+    }
+    net.learn(&mac(14), vec![uplink(&core, "5", 9)]);
+    let place = net.row(&camera).await["where"].clone();
+    assert_eq!(place["building"]["name"], "Attic", "{place:#}");
+}
+
+/// Two of three ports would leave out the third, and that may be the one.
+#[tokio::test]
+async fn a_camera_listed_on_three_ports_is_not_said_to_be_on_one_of_two() {
+    let net = net();
+    let a = net.switch("SW-A", "Building A").await;
+    let b = net.switch("SW-B", "Building A").await;
+    let c = net.switch("SW-C", "Building C").await;
+    let camera = net.camera(json!({"name": "Gate", "mac": mac(14)})).await;
+    for ports in [
+        vec![with(&a, "1", 3), with(&b, "2", 5), with(&c, "3", 9)],
+        vec![alone(&a, "1"), alone(&b, "2"), alone(&c, "3")],
+    ] {
+        net.learn(&mac(14), ports);
+        let line = not_known(&net, &camera).await;
+        for port in ["SW-A port 1", "SW-B port 2", "SW-C port 3"] {
+            assert!(line.contains(port), "{line}");
+        }
+    }
+}

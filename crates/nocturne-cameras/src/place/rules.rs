@@ -21,7 +21,7 @@ use super::line::{self, Said};
 pub use super::near::Looked;
 use super::near::{Nearest, Next, Seen, TOGETHER_MS};
 use super::{Building, NotRead, Offer, Place, Places, Port, Reading, Word};
-use crate::db::World;
+use crate::db::{LastSeen, World};
 use crate::model::{Direct, How, Kind, OnBox};
 use crate::say::time::{day, when};
 
@@ -435,6 +435,11 @@ impl Rules<'_> {
                 line::on(&switch.name, &seen.port),
                 when(seen.at, self.now)
             ));
+        } else if let Some(hangs) = hangs
+            && let Some(doubt) =
+                self.was_elsewhere(camera, on, nearest, &hangs.switch_id, hangs.port.as_deref())
+        {
+            said.shown.doubt = Some(doubt);
         } else if let Some(ports) = self.boxes.split.get(&on.device) {
             said.shown.doubt = Some(format!(
                 "the cameras written on {} are seen on {ports} different ports",
@@ -462,6 +467,58 @@ impl Rules<'_> {
         said
     }
 
+    /// Seen nowhere now, and after somebody wrote where it is it was seen
+    /// somewhere else. A camera that has moved does not move back by falling
+    /// silent, and that is the moment somebody is sent to it.
+    fn was_elsewhere(
+        &self,
+        camera: &Device,
+        on: &OnBox,
+        nearest: &Nearest,
+        switch_id: &str,
+        port: Option<&str>,
+    ) -> Option<String> {
+        if !matches!(
+            nearest,
+            Nearest::Never | Nearest::NoMac | Nearest::Stranger | Nearest::NotRead
+        ) {
+            return None;
+        }
+        let last: &LastSeen = self.tables.last.get(&camera.id)?;
+        let there = last.switch_id == switch_id
+            && port.is_none_or(|port| ifname::same(port, &last.port))
+            || self.looked.leads_to(&last.switch_id, &last.port, switch_id);
+        if there
+            || last.at <= on.at
+            || !self.past_it(&last.switch_id, &last.port, last.at, switch_id)
+            || !ask::still_its_own(last, camera, self.world, &self.tables.own_macs)
+        {
+            return None;
+        }
+        let switch = self.world.device(&last.switch_id)?;
+        Some(format!(
+            "written {}, but it was last seen on {}, {}",
+            day(on.at, self.now),
+            line::on(&switch.name, &last.port),
+            when(last.at, self.now)
+        ))
+    }
+
+    /// Whether a switch was seen not to be beyond a port: one that leads on may
+    /// lead there as long as nobody has read that switch since.
+    fn past_it(&self, from: &str, port: &str, at: i64, switch_id: &str) -> bool {
+        self.looked.known_beyond(from, port).is_empty() || self.read_since(switch_id, at)
+    }
+
+    fn read_since(&self, switch_id: &str, at: i64) -> bool {
+        self.tables
+            .switches
+            .iter()
+            .find(|switch| switch.device_id == switch_id)
+            .and_then(|switch| switch.read_at)
+            .is_some_and(|read| read + TOGETHER_MS >= at)
+    }
+
     /// A port the camera is seen on that is neither the one of its box nor the
     /// way there.
     fn elsewhere<'n>(&self, nearest: &'n Nearest, hangs: &Hangs) -> Option<&'n Seen> {
@@ -480,14 +537,6 @@ impl Rules<'_> {
                     .is_none_or(|port| ifname::same(&seen.port, port))
         };
         let own = all.iter().copied().find(|seen| on_it(seen));
-        // A port that leads on may lead to the box, as long as nobody has read
-        // the switch the box hangs on.
-        let read_at = self
-            .tables
-            .switches
-            .iter()
-            .find(|switch| switch.device_id == hangs.switch_id)
-            .and_then(|switch| switch.read_at);
         all.into_iter().find(|seen| {
             let on_the_way = seen.switch_id != hangs.switch_id
                 && self
@@ -497,9 +546,20 @@ impl Rules<'_> {
                 && !on_the_way
                 && match own {
                     // Its box's port lists it: what is written is so, unless a
-                    // port with no more devices on it has listed it since.
-                    Some(own) => seen.at > own.at + TOGETHER_MS && seen.others <= own.others,
-                    None => !seen.leads_on || read_at.is_some_and(|at| at + TOGETHER_MS >= seen.at),
+                    // port with no more devices on it has listed it since, or
+                    // one of a switch that reaches the box by another port.
+                    Some(own) => {
+                        seen.at > own.at + TOGETHER_MS
+                            && (seen.others <= own.others
+                                || self.looked.leads_there_elsewhere(
+                                    &seen.switch_id,
+                                    &seen.port,
+                                    &hangs.switch_id,
+                                ))
+                    }
+                    // A port that leads on may lead to the box, as long as
+                    // nobody has read the switch the box hangs on.
+                    None => !seen.leads_on || self.read_since(&hangs.switch_id, seen.at),
                 }
         })
     }
@@ -571,7 +631,11 @@ impl Rules<'_> {
                         || seen.others == 1 && self.phone_on(&seen.switch_id, &seen.port).is_some()
                 });
                 match (told.next(), told.next()) {
-                    (Some(seen), None) => self.on_port(device, seen, written, direct),
+                    (Some(seen), None) => {
+                        let mut said = self.on_port(device, seen, written, direct);
+                        self.unless(&mut said, seen, all);
+                        said
+                    }
                     _ => self.among(all),
                 }
             }
@@ -590,11 +654,56 @@ impl Rules<'_> {
             Nearest::Answered(owner) => self.answered(device, owner, deep),
             _ => {
                 if let Some((on, switch)) = written {
-                    return self.written_only(on, switch, nearest);
+                    return self.written_only(device, on, switch, nearest);
                 }
                 self.nowhere(device, nearest)
             }
         }
+    }
+
+    /// It is listed on a port somebody has named, and on others. They are on
+    /// the way there only if more devices are behind each of them, and if none
+    /// of them has listed it since.
+    fn unless(&self, said: &mut Said, seen: &Seen, all: &[Seen]) {
+        let others = || all.iter().filter(|other| *other != seen);
+        let later = others().find(|other| other.at > seen.at + TOGETHER_MS);
+        let Some(other) = later.or_else(|| others().find(|other| other.others <= seen.others))
+        else {
+            return;
+        };
+        let Some(switch) = self.world.device(&other.switch_id) else {
+            return;
+        };
+        let port = line::on(&switch.name, &other.port);
+        let why = if later.is_some() {
+            format!("but seen on {port} since {}", when(other.at, self.now))
+        } else {
+            format!("unless it is behind {port}: which of them leads to the other is not known")
+        };
+        said.shown.exact = false;
+        if let Some(building) = &mut said.shown.building {
+            building.sure = false;
+        }
+        match &said.shown.doubt {
+            None => said.shown.doubt = Some(why),
+            Some(_) => said.how.push(why),
+        }
+        said.shown
+            .offers
+            .insert(0, self.read_again(&self.named([seen, other])));
+    }
+
+    /// The switches known to be beyond a port, where one of them was not read
+    /// since: what the port lists may hang on that one, whatever box stands in
+    /// between. One that is not in the inventory nobody can read.
+    fn unread_beyond(&self, seen: &Seen) -> Option<Vec<String>> {
+        let all = self.looked.known_beyond(&seen.switch_id, &seen.port);
+        let unread: Vec<Option<&str>> = all
+            .into_iter()
+            .filter(|id| id.is_none_or(|id| !self.read_since(id, seen.at)))
+            .collect();
+        let ids = || unread.iter().flatten().map(ToString::to_string).collect();
+        (!unread.is_empty()).then(ids)
     }
 
     fn on_port(
@@ -673,6 +782,14 @@ impl Rules<'_> {
             return said;
         }
 
+        if let Some(unread) = self.unread_beyond(seen) {
+            said.shown.word = Word::Behind;
+            said.leads_on = true;
+            if !unread.is_empty() {
+                said.shown.offers.push(read("Read what is there", unread));
+            }
+            return said;
+        }
         let boxes = self.boxes.on(self.world, &switch.id, &seen.port);
         match boxes.as_slice() {
             [one] => {
@@ -852,12 +969,15 @@ impl Rules<'_> {
             .map(|(switch, seen)| line::on(&switch.name, &seen.port))
             .collect();
         said.shown.at = all.iter().map(|seen| seen.at).min();
-        said.how.push(
-            "every one of these ports has learnt other devices as well, and nothing read so far \
-             says which of them leads to which: neither a neighbour protocol nor the switches' \
-             own addresses"
-                .into(),
-        );
+        said.how.push(format!(
+            "{}nothing read so far says which of these ports leads to which: neither a neighbour \
+             protocol nor the switches' own addresses",
+            if all.iter().all(|seen| seen.others > 0) {
+                "every one of them has learnt other devices as well, and "
+            } else {
+                ""
+            }
+        ));
         said.shown.offers.push(self.read_again(&names));
         if let Some((switch, seen)) = names.first() {
             said.shown
@@ -971,7 +1091,14 @@ impl Rules<'_> {
     }
 
     /// Somebody wrote the port and no table lists the camera now.
-    fn written_only(&self, on: &OnBox, switch: &Device, nearest: &Nearest) -> Said {
+    fn written_only(
+        &self,
+        device: &Device,
+        on: &OnBox,
+        switch: &Device,
+        nearest: &Nearest,
+    ) -> Said {
+        let elsewhere = self.was_elsewhere(device, on, nearest, &switch.id, on.port.as_deref());
         let mut said = Said::new(if on.port.is_some() {
             Word::BoxPort
         } else {
@@ -980,12 +1107,11 @@ impl Rules<'_> {
         said.written = Some((on.how, on.by.clone(), on.at));
         // It can be read, so it is the switch, and not a box below one.
         said.shown.switch = Some(port_of(switch, on.port.as_deref()));
-        said.shown.building = building_of(switch, "switch", true);
+        said.shown.building = building_of(switch, "switch", elsewhere.is_none());
         said.how
             .push(format!("written by {} on {}", on.by, day(on.at, self.now)));
-        if matches!(nearest, Nearest::Never) {
-            said.shown.doubt = Some("no table lists it now".into());
-        }
+        said.shown.doubt = elsewhere
+            .or_else(|| matches!(nearest, Nearest::Never).then(|| "no table lists it now".into()));
         said
     }
 

@@ -31,9 +31,9 @@ pub struct Before {
     pub logins: Vec<String>,
 }
 
-/// A step that was refused on the way: put everything back, and let go of it
-/// whatever comes of that. At the next start others will have written in these
-/// devices, and that must not be put back with it.
+/// A step that was refused or cut off on the way: put everything back, and let
+/// go of it whatever comes of that. At the next start others will have written
+/// in these devices, and that must not be put back with it.
 pub fn give_up(app: &App, step: &str, before: &Before) {
     if let Err(err) = take_back(app, before).and(db::finished(app, step)) {
         tracing::error!(%err, "what a refused step had written could not all be put back");
@@ -41,6 +41,9 @@ pub fn give_up(app: &App, step: &str, before: &Before) {
 }
 
 /// Put everything back as it was before.
+///
+/// One thing that cannot be is no reason to leave the others: they are tried
+/// once, and nobody comes back to them.
 fn take_back(app: &App, before: &Before) -> AppResult<()> {
     let world = World::load(app)?;
     let names: HashSet<String> = before
@@ -59,8 +62,10 @@ fn take_back(app: &App, before: &Before) -> AppResult<()> {
         })
         .map(|device| device.id.clone())
         .collect();
-    if !made.is_empty() {
-        inventory::delete(app, &made)?;
+    if !made.is_empty()
+        && let Err(err) = inventory::delete(app, &made)
+    {
+        tracing::error!(%err, "what half a step had added stays");
     }
     put_devices_back(app, &world, &before.devices);
     for entry in credentials::list(app)? {
@@ -120,7 +125,7 @@ pub fn recover(app: &App) -> AppResult<()> {
     for (step, before) in db::unfinished(app)? {
         match before {
             Some(before) => {
-                take_back(app, &before)?;
+                give_up(app, &step, &before);
                 app.audit(
                     "cameras.save",
                     None,
@@ -128,11 +133,28 @@ pub fn recover(app: &App) -> AppResult<()> {
                     json!({"step": step, "devices": before.devices.len()}),
                 );
             }
-            None => {
-                super::finish_undo(app, &step)?;
-            }
+            // What somebody has worked on since stays, so this can be tried at
+            // every start until it is done.
+            None => match super::finish_undo(app, &step) {
+                Ok(gone) => {
+                    db::finished(app, &step)?;
+                    app.audit(
+                        "cameras.undo",
+                        None,
+                        "Nocturne was ended while a step was being taken back: that is done now",
+                        json!({
+                            "step": step,
+                            "removed": gone.removed,
+                            "kept": gone.kept,
+                            "logins_kept": gone.logins_kept,
+                        }),
+                    );
+                }
+                Err(err) => {
+                    tracing::error!(%err, "a step is still not taken back; the next start tries again");
+                }
+            },
         }
-        db::finished(app, &step)?;
     }
     Ok(())
 }

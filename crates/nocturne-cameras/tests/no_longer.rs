@@ -330,3 +330,150 @@ async fn a_place_remembered_under_a_wrong_address_is_forgotten_with_it() {
         assert!(place.get("switch").is_none(), "{place:#}");
     }
 }
+
+/// Somebody is sent to a camera because it is silent. That is not the moment
+/// to forget that it was seen somewhere else than on the box it is written on.
+#[tokio::test]
+async fn a_camera_that_moved_does_not_move_back_by_falling_silent() {
+    let net = net();
+    let b2 = net.switch("SW-B2", "Building B").await;
+    let c1 = net.switch("SW-C1", "Building C").await;
+    net.add(json!({"boxes": [
+        {"name": "ATTIC-B", "building": "Attic", "hangs_on": "SW-B2 port 12"},
+    ]}))
+    .await;
+    let boxed = net
+        .camera(json!({"name": "Gate", "mac": mac(14), "hangs_on": "ATTIC-B port 3"}))
+        .await;
+    let ported = net
+        .camera(json!({"name": "Yard", "mac": mac(15), "hangs_on": "SW-B2 port 7"}))
+        .await;
+    let silent_after = async |camera: &str, address: String, port: Learnt| {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        let at = nocturne_app::util::now_ms();
+        net.learn(&address, vec![Learnt { at, ..port }]);
+        place(&net, camera).await;
+        net.learn(&address, Vec::new());
+        place(&net, camera).await
+    };
+
+    // Where it is written, and gone: nothing says it is anywhere else.
+    let there = silent_after(&boxed, mac(14), with(&b2, "12", 5)).await;
+    assert_eq!(building(&there).as_deref(), Some("Attic"), "{there:#}");
+    let there = silent_after(&ported, mac(15), alone(&b2, "7")).await;
+    assert_eq!(building(&there).as_deref(), Some("Building B"), "{there:#}");
+    assert_eq!(doubt(&there), "no table lists it now");
+
+    for (camera, address, written) in [
+        (&boxed, mac(14), "~Attic"),
+        (&ported, mac(15), "~Building B"),
+    ] {
+        let moved = silent_after(camera, address, alone(&c1, "3")).await;
+        assert!(
+            doubt(&moved).contains("but it was last seen on SW-C1 port 3"),
+            "{moved:#}"
+        );
+        assert_eq!(moved["exact"], false, "{moved:#}");
+        assert_eq!(building(&moved).as_deref(), Some(written));
+    }
+
+    // Somebody went there and writes where it is now.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    net.save(&ported, json!({"on_box": {"box": c1, "port": "3"}}))
+        .await;
+    let said = place(&net, &ported).await;
+    assert_eq!(building(&said).as_deref(), Some("Building C"), "{said:#}");
+    assert_eq!(doubt(&said), "no table lists it now");
+}
+
+/// The core lists every camera, with more devices on the port than the small
+/// switch has. Where it is known to reach that switch by another port, the
+/// camera has left.
+#[tokio::test]
+async fn a_camera_listed_behind_another_way_than_to_its_box_has_left_it() {
+    let net = net();
+    let b2 = net.switch("SW-B2", "Building B").await;
+    let core = net.switch("SW-CORE", "Building A").await;
+    net.add(json!({"boxes": [
+        {"name": "ATTIC-B", "building": "Attic", "hangs_on": "SW-B2 port 12"},
+    ]}))
+    .await;
+    let camera = net
+        .camera(json!({"name": "Gate", "mac": mac(14), "hangs_on": "ATTIC-B port 3"}))
+        .await;
+    let listed = async |port: &'static str| {
+        net.learn(
+            &mac(14),
+            vec![ago(10, with(&b2, "12", 5)), with(&core, port, 40)],
+        );
+        place(&net, &camera).await
+    };
+    // Which port of the core leads where is not known: it may be the way.
+    assert_eq!(building(&listed("2").await).as_deref(), Some("Attic"));
+    net.read(
+        &core,
+        Kind::Neighbors,
+        vec![json!({"local_interface": "1", "device": "SW-B2"})],
+    );
+    assert_eq!(building(&listed("1").await).as_deref(), Some("Attic"));
+    let left = listed("2").await;
+    assert_eq!(building(&left).as_deref(), Some("~Attic"), "{left:#}");
+    assert!(
+        doubt(&left).contains("but it is seen on SW-CORE port 2 since"),
+        "{left:#}"
+    );
+}
+
+/// Where no switch speaks a neighbour protocol, a camera is listed on the port
+/// of its box and on the uplink of every other switch. The name of the box
+/// helps there, and only as far as the other ports allow.
+#[tokio::test]
+async fn a_named_box_is_the_place_until_another_port_has_listed_the_camera_since() {
+    let net = net();
+    let a = net.switch("SW-A", "Building A").await;
+    let core = net.switch("SW-CORE", "Data centre").await;
+    let other = net.switch("SW-D", "Building D").await;
+    net.add(json!({"boxes": [
+        {"name": "ATTIC-A", "building": "Attic", "hangs_on": "SW-A port 5"},
+    ]}))
+    .await;
+    let camera = net.camera(json!({"name": "Gate", "mac": mac(14)})).await;
+    let seen = async |ports: Vec<Learnt>| {
+        net.learn(&mac(14), ports);
+        place(&net, &camera).await
+    };
+    let three = |late| {
+        vec![
+            ago(late, with(&a, "5", 4)),
+            with(&core, "8", 30),
+            with(&other, "24", 60),
+        ]
+    };
+    let now = seen(three(0)).await;
+    assert_eq!(now["box"]["name"], "ATTIC-A", "{now:#}");
+    assert_eq!(building(&now).as_deref(), Some("Attic"));
+    // Two switches are as good as three.
+    let two = seen(three(0)[..2].to_vec()).await;
+    assert_eq!(two["box"]["name"], "ATTIC-A", "{two:#}");
+    assert_eq!(building(&two).as_deref(), Some("Attic"));
+
+    // It was unplugged, and what lists it since may lead anywhere.
+    for ports in [three(10), three(10)[..2].to_vec()] {
+        let old = seen(ports).await;
+        assert_ne!(building(&old).as_deref(), Some("Attic"), "{old:#}");
+        assert_eq!(old["exact"], false, "{old:#}");
+        assert!(old.to_string().contains("SW-CORE port 8"), "{old:#}");
+    }
+    // The port with the box has more behind it than another one.
+    let crowded = seen(vec![
+        with(&a, "5", 9),
+        with(&core, "8", 3),
+        with(&other, "24", 60),
+    ])
+    .await;
+    assert_ne!(building(&crowded).as_deref(), Some("Attic"), "{crowded:#}");
+    assert!(
+        crowded.to_string().contains("SW-CORE port 8"),
+        "{crowded:#}"
+    );
+}
