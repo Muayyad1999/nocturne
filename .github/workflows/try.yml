@@ -1,0 +1,99 @@
+name: Try
+
+# Commands of somebody at work, on a machine with nothing else to do: a build,
+# one test, a server to look at. This file stands in for try.yml on a branch
+# that only a tool writes (try/<track>-run); it is never on main.
+run-name: try ${{ inputs.label || github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        type: string
+        default: ""
+      ui:
+        description: The commands need the interface's packages
+        type: boolean
+        default: false
+      browser:
+        description: The commands need a browser
+        type: boolean
+        default: false
+      interop:
+        description: The commands need net-snmp, OpenSSH and telnetd
+        type: boolean
+        default: false
+      label:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  NO_COLOR: "1"
+
+jobs:
+  # The name of the job is part of the name of the build cache that ci.yml
+  # writes on main: hence `e2e`.
+  e2e:
+    name: Run
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Install net-snmp, OpenSSH server and telnetd
+        if: inputs.interop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends snmpd snmp openssh-server sshpass inetutils-telnetd telnet
+      - uses: pnpm/action-setup@v4
+        if: inputs.ui || inputs.browser
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v4
+        if: inputs.ui || inputs.browser
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm --dir ui install --frozen-lockfile
+        if: inputs.ui || inputs.browser
+      - run: pnpm --dir ui exec playwright install --with-deps chromium
+        if: inputs.browser
+      - name: Commands
+        env:
+          TRACK: ${{ inputs.track }}
+          AS_ROOT: ${{ inputs.interop && 'sudo -E env' || 'env' }}
+        # The checkout is also reached under the path it has on the machine the
+        # result goes back to, so that a test binary built here finds its
+        # recorded device output there.
+        run: |
+          here="/home/user/wt/$TRACK"
+          sudo mkdir -p "$here" && sudo mount --bind "$GITHUB_WORKSPACE" "$here"
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          cd "$here"
+          $AS_ROOT "PATH=$PATH" "HOME=$HOME" "CARGO_TARGET_DIR=$CARGO_TARGET_DIR" python3 .github/run.py run .github/run.json
+      - name: What goes back
+        if: always()
+        id: back
+        run: |
+          if [ -d out ]; then
+            sudo chown -R "$(id -u)" out
+            tar -C out -c . | xz -T0 -2 > back.tar.xz
+            echo "there=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.back.outputs.there == 'yes'
+        with:
+          name: back
+          path: back.tar.xz
+          retention-days: 1
+          compression-level: 0
