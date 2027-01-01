@@ -488,7 +488,7 @@ async fn a_switch_of_a_lab_says_nothing_about_a_camera_of_the_real_network() {
     let net = net();
     let real = net.switch("SW-B2", "Building B").await;
     let copy = net.switch("SW-B2 copy", "Nowhere").await;
-    net.into_lab(&copy, "twin");
+    net.put_into_lab(&copy, "twin");
     let gate = net
         .camera(json!({"name": "Gate", "address": "192.0.2.14"}))
         .await;

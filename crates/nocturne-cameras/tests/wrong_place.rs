@@ -448,14 +448,14 @@ async fn the_same_address_in_a_lab_and_outside_has_two_places() {
     let net = net();
     let real = net.switch("SW-B2", "Building B").await;
     let copy = net.switch("SW-B2 twin", "Lab room").await;
-    net.into_lab(&copy, "twin");
+    net.put_into_lab(&copy, "twin");
     let gate = net
         .camera(json!({"name": "Gate", "address": "192.0.2.14"}))
         .await;
     let twin = net
         .camera(json!({"name": "Gate twin", "address": "192.0.2.99"}))
         .await;
-    net.into_lab(&twin, "twin");
+    net.put_into_lab(&twin, "twin");
     net.rpc(
         "devices.update",
         json!({"id": twin, "address": "192.0.2.14"}),
@@ -473,7 +473,7 @@ async fn the_same_address_in_a_lab_and_outside_has_two_places() {
 
     // The neighbour the real one names is the real one of that name.
     let far = net.unread_switch("SW-C1", "Building C").await;
-    net.into_lab(&far, "twin");
+    net.put_into_lab(&far, "twin");
     net.read(
         &real,
         Kind::Neighbors,

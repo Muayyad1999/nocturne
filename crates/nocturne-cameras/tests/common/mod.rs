@@ -200,7 +200,7 @@ impl Net {
     }
 
     /// The device is one of a lab.
-    pub fn into_lab(&self, device_id: &str, lab: &str) {
+    pub fn put_into_lab(&self, device_id: &str, lab: &str) {
         nocturne_app::inventory::update(
             &self.app,
             device_id,

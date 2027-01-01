@@ -546,7 +546,7 @@ async fn a_camera_is_written_on_no_switch_that_is_only_called_alike() {
     net.switch("SW-HQ", "Headquarters").await;
     net.switch("Attic", "Attic").await;
     let copy = net.switch("SW-LAB", "Lab room").await;
-    net.into_lab(&copy, "twin");
+    net.put_into_lab(&copy, "twin");
     for cell in [
         "SW-HQ-2 port 3",
         "SW-HQ_B",
