@@ -231,6 +231,10 @@ async fn https_never_falls_back_to_http_by_itself() {
 
     let err = by_hand(&app, &fake, &device, json!({})).await.unwrap_err();
     assert_eq!(reason(&err), "no_https", "{err:?}");
+    assert!(
+        err.message.contains("what answers there speaks no TLS"),
+        "{err:?}"
+    );
     assert_eq!(fake.heard().len(), 0, "nothing was asked in clear");
 
     // A person says so, and from then on it is known.

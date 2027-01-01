@@ -79,11 +79,13 @@ test('before there is anything', async ({ page }) => {
 test('the cameras', async ({ request }) => {
   const rpc = rpcFor(request, backend);
   const { id: credential_id } = await rpc<{ id: string }>('credentials.create', { name: 'Cameras', ...CAMERA_LOGIN });
-  for (const name of ['Gate', 'Yard', 'Lobby', 'Barn', LONG]) {
-    const camera = await startCamera({ tls: name !== 'Barn' });
+  for (const [at, name] of ['Gate', 'Yard', 'Lobby', 'Barn', LONG].entries()) {
+    // Each at an address of its own, as they are: what is tried at one counts for all that are there.
+    const host = `127.0.0.${at + 2}`;
+    const camera = await startCamera({ tls: name !== 'Barn', host });
     const { id } = await rpc<{ id: string }>('devices.create', {
       name,
-      address: '127.0.0.1',
+      address: host,
       transport: 'none',
       profile: 'uniview_camera',
       credential_id,
@@ -114,20 +116,20 @@ for (const theme of ['dark', 'light'] as const) {
     const up = () => heading.evaluate((node) => node.scrollIntoView({ block: 'start' }));
     await everywhere(page, theme, 'lists', up);
 
-    await logins.getByRole('button', { name: 'Look at it… Yard' }).click();
+    await logins.getByRole('button', { name: 'Look at it… Yard, Typed by hand' }).click();
     const drawer = page.getByRole('dialog', { name: 'Login at Yard' });
     await drawer.getByText('One more wrong try could lock').waitFor();
     await everywhere(page, theme, 'refused');
     await drawer.getByRole('button', { name: 'Close' }).click();
 
-    await logins.getByRole('button', { name: 'Look at it… Gate' }).click();
+    await logins.getByRole('button', { name: 'Look at it… Gate, Cameras' }).click();
     const gate = page.getByRole('dialog', { name: 'Login at Gate' });
     await gate.getByRole('button', { name: 'Try it' }).click();
     await gate.getByText('The login works').waitFor();
     await everywhere(page, theme, 'worked', () => gate.getByText('The login works').scrollIntoViewIfNeeded());
     await gate.getByRole('button', { name: 'Close' }).click();
 
-    await logins.getByRole('button', { name: 'Look at it… Barn' }).click();
+    await logins.getByRole('button', { name: 'Look at it… Barn, Cameras' }).click();
     const barn = page.getByRole('dialog', { name: 'Login at Barn' });
     await barn.getByText('Where and how').click();
     await barn.getByLabel('Way in').selectOption('rtsp');

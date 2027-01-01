@@ -63,7 +63,7 @@ export interface Camera {
 }
 
 /** Starts one on this machine. `locksAfter` wrong logins it takes none for the rest of the test. */
-export async function startCamera({ tls = true, locksAfter = 5 } = {}): Promise<Camera> {
+export async function startCamera({ tls = true, locksAfter = 5, host = '127.0.0.1' } = {}): Promise<Camera> {
   const nonces = new Set<string>();
   // With a serial number in it, as makers do: by this two at one address are told apart.
   const realm = `Login to ${randomBytes(8).toString('hex').replace(/^..../, '4F0A')}`;
@@ -99,7 +99,7 @@ export async function startCamera({ tls = true, locksAfter = 5 } = {}): Promise<
     new Promise<Server>((done, failed) => {
       const server = tls ? createSecureServer(newCertificate(), answer) : createServer(answer);
       server.once('error', failed);
-      server.listen(at, '127.0.0.1', () => done(server));
+      server.listen(at, host, () => done(server));
     });
   const stop = (server: Server) =>
     new Promise<void>((done) => {

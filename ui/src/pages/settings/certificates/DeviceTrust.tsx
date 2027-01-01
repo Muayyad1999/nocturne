@@ -118,7 +118,7 @@ function LoginsAndCertificates() {
     {
       id: 'login',
       header: 'Login',
-      width: 150,
+      width: 130,
       sortValue: (login) => loginName(login.credential_id),
       cell: (login) => (
         <span title={loginName(login.credential_id)}>
@@ -130,7 +130,7 @@ function LoginsAndCertificates() {
     {
       id: 'word',
       header: 'State',
-      width: 156,
+      width: 164,
       required: true,
       sortValue: (login) => stateOf(login).order,
       cell: (login) => {
@@ -141,7 +141,7 @@ function LoginsAndCertificates() {
     {
       id: 'tries',
       header: 'Our wrong tries',
-      width: 128,
+      width: 142,
       align: 'right',
       sortValue: (login) => login.tries,
       cell: countOf,
@@ -158,11 +158,16 @@ function LoginsAndCertificates() {
     {
       id: 'open',
       header: 'Decide',
-      width: 100,
+      width: 114,
       align: 'right',
       required: true,
       cell: (login) => (
-        <Button size="sm" aria-label={`Look at it… ${nameOf(login.device_id)}`} onClick={() => open(login)}>
+        // A device has a row for each login: by its name alone two buttons sound alike.
+        <Button
+          size="sm"
+          aria-label={`Look at it… ${nameOf(login.device_id)}, ${loginName(login.credential_id)}`}
+          onClick={() => open(login)}
+        >
           Look at it…
         </Button>
       ),
@@ -177,7 +182,7 @@ function LoginsAndCertificates() {
       sortValue: (entry) => nameOf(entry.device_id),
       cell: (entry) => <DeviceName device={byId.get(entry.device_id)} />,
     },
-    { id: 'port', header: 'Port', width: 64, align: 'right', mono: true, sortValue: (entry) => entry.port, cell: (entry) => entry.port },
+    { id: 'port', header: 'Port', width: 76, align: 'right', mono: true, sortValue: (entry) => entry.port, cell: (entry) => entry.port },
     {
       id: 'state',
       header: 'Shows',
@@ -190,7 +195,7 @@ function LoginsAndCertificates() {
     {
       id: 'sha256',
       header: 'SHA-256 fingerprint',
-      width: 190,
+      width: 170,
       mono: true,
       sortValue: (entry) => entry.sha256,
       cell: (entry) => <span title={entry.sha256}>{entry.sha256}</span>,
@@ -215,7 +220,7 @@ function LoginsAndCertificates() {
     {
       id: 'first_seen',
       header: 'First seen',
-      width: 104,
+      width: 112,
       align: 'right',
       sortValue: (entry) => entry.first_seen,
       cell: (entry) => <TimeAgo at={entry.first_seen} />,
@@ -223,7 +228,7 @@ function LoginsAndCertificates() {
     {
       id: 'judge',
       header: 'Decide',
-      width: 100,
+      width: 114,
       align: 'right',
       cell: (entry) =>
         entry.refused && (
