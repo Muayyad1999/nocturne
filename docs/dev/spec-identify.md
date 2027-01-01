@@ -337,8 +337,8 @@ file. The rows come while one reads:
 * **Two with one address**: both rows, both ports, because each switch saw
   another MAC.
 * **In a lab** (`lab_id`) nothing leaves this computer: the same questions go
-  into the lab's own network through the core's `SimConnector::ask`, from its
-  node `nms`, and the simulated cameras answer them as real ones would. Things
+  into the lab's own network through the core's `SimConnector::ask` and `.stream`, from
+  its node `nms`, and the simulated cameras answer them as real ones would. Things
   found there are never joined with real ones.
 * Everything a thing ever said is found by the search: serial, model, an old
   name or address, a MAC in any spelling, the last four characters of either.
@@ -421,13 +421,22 @@ make; discovery joins the two:
 mod packs { fn load(folder: &Path) -> Result<Packs, Refused> /* every mistake with its file and line */; }
 impl Packs { fn built_in() -> Arc<Packs>; fn identify(&self, seen: &[Observation], now: i64) -> Identity;
              fn finder(&self, id: &str) -> Option<&Finder>; fn finders(&self) -> impl Iterator<Item = &Finder> }
+impl Packs { fn question(&self, id: &str) -> Option<&WebQuestion> }   impl WebQuestion { fn read(&self, status: u16, realm: Option<&str>, body: &[u8]) -> Vec<(String, Value)> /* field, value */ }
 impl Finder { fn question(&self, uuid: &str) -> Packet;
               fn read(&self, uuid: &str, datagram: &[u8], at: i64, via: &str) -> Result<Vec<Observation>, Unread> }
 struct Packet { to: Vec<To>, port: u16, group: Option<IpAddr>, bytes: Vec<u8>, again_ms: Vec<u64>, hear_ms: u64, hear: Option<Hear> }
 enum To { Group, Broadcast, OneAddress }      struct Hear { udp: u16, join: Option<IpAddr>, always: bool }
-// nocturne-netprobe::finders (S2): sockets, and no maker
-fn ask(packet: Packet, targets: Targets /* cards for everybody; addresses one after the other */) -> impl Stream<Item = Heard>;
+// nocturne-netprobe::finders (S2): sockets, and no maker. The crate depends on nocturne-identify for Packet, WebQuestion and Observation
+fn ask(packet: Packet, targets: Targets) -> impl Stream<Item = Heard>;
+enum Targets { Everybody { cards: Vec<Card> }, Each { addresses: Vec<IpAddr>, a_second: u32 } /* one after the other, where the finder allows OneAddress */ }
 struct Heard { bytes: Vec<u8>, from: SocketAddr, card: Card { name, address }, at: i64 }
+// nocturne-netprobe::traces (S2): one question to one device, an answer or a refusal as observations of the table "Where the evidence comes from"
+async fn trace(dial: &dyn Dial, what: &Trace, limits: &Limits) -> Vec<Observation>;
+enum Trace { Page { port, tls }, Icon { port, tls, path }, Certificate { port }, Greeting { port }, Video { port }, OnvifClock { port }, Web { port, tls, question: WebQuestion },
+             Ports(Vec<u16>), Printer, Telephone, NetBios, Smb, SnmpEngine, ReverseName }
+struct Limits { connect_ms, answer_ms, bytes }         // those of "Manners"
+#[async_trait] trait Dial { async fn tcp(&self, port: u16) -> io::Result<Box<dyn Duplex>>; async fn udp(&self, port: u16, bytes: &[u8], hear_ms: u64) -> io::Result<Vec<Vec<u8>>>; fn address(&self) -> IpAddr; }
+// `Direct(IpAddr)` of netprobe opens sockets; for a thing of a lab discovery hands in one over the core's `SimConnector::{stream, ask}`
 ```
 
 Times are milliseconds since 1970 (`i64`). An answer that is no answer to this

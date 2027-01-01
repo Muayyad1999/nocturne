@@ -294,6 +294,7 @@ nocturne-cameras ── nocturne-onvif · nocturne-video · nocturne-drivers::we
 
 ```rust
 // nocturne-onvif
+pub enum Purpose { Read, Use, Change }                                           // a plain word of this crate; the core puts its own here, whose `Change` holds the key
 pub fn question(op: Op, args: &Args, purpose: Purpose, login: Option<&Token>) -> Result<Request, Unasked>;  // refuses an operation that is of another class than `purpose`
 pub fn answer(op: Op, body: &[u8]) -> Result<Value, Fault>;
 impl Op { pub fn class(self) -> Class /* Read | Use | Change | Disruptive | Dangerous */; pub fn reads_back(self) -> Option<Op>; }
@@ -435,7 +436,7 @@ program or firmware.
 | `reads` | the readings by topic, and only what is **not** a setting |
 | `settings` | for each property a list of ways |
 | `operations` | restart, passwords, firmware …: ways, what they keep, how long they take, the way back |
-| `streams`, `use`, `events`, `recordings`, `channels`, `limits` | addresses; steering, lamp, talk; what it reports; how film is found, and where a recorder can search by itself (`search: [{by: words\|plate\|colour\|text, …}]`; none of the files has one yet); what a recorder says of its cameras; how much at once |
+| `streams`, `use`, `events`, `recordings`, `channels`, `limits` | addresses; steering, lamp, talk; what it reports; how film is found, and where a recorder can search by itself (`search`; none of the files has one yet); what a recorder says of its cameras; how much at once |
 | `proven` | the recordings of real devices that prove lines of this file. Empty today |
 
 **Inheritance.** `maturity`, `proven`, `detect` and `description` are not
@@ -491,14 +492,15 @@ settings:   {<property>: [<way>]}
 operations: {<operation>: {ways: [<way>], only: true, by_hand: text, keeps: [address|accounts], way_back: <operation>|old_password|old_position|settings_copy|none_needed|none,
              evidence: text, back_within_s: n, takes_min: n, assumed: true, becomes: new, then_try: [web|rtsp|onvif],
              watch: {request: <name>, state: <path>, percent: <path>, good: [value], has_it: [value], ask_again: [value], bad: [value], says: {<value>: text}}}}
-streams:    {main|light|third|still: [{rtsp: <path>} | {ask: <request>, with: {…}, at: <path>} | {onvif: <operation>, with: {…}} | {request: <name>, needs: <property>}],
+streams:    {main|light|third|still|together: [{rtsp: <path>} | {ask: <request>, with: {…}, at: <path>} | {onvif: <operation>, with: {…}} | {request: <name>, needs: <property>}],
              playback: [{rtsp: <path> | onvif: GetReplayUri, clock: utc|device_local, format: epoch|<strftime>, speed: reopen|scale}]}
 use:        {<use>: [{request: <name> | onvif: <operation> | rtsp_back: true, code: value, codes: {<word>: value}, with: {…}, args: [<argument>|n], range: [n, n], grid: n,
              stops_itself: bool, always_send_both: true, start: {…}, stop: {…}, state: {request: <name>, at: <path>}, can: {request: <name>, at: <path>},
              ask_each_time: true, rows: <path>, map: {…}, codec: pcma|pcmu, rate: n, only: true, from: seen}]}
 events:     [{request: <name>, read: multipart_lines|multipart_xml, beat_s: n, beat: {<their kind>: <state>}, map: {what, state, channel, at}, names: {<theirs>: <ours>}} | {onvif: PullPoint}]
 recordings: [{find: <request> | open, start, next, close: <request>, token: <path>, rows: <path>, map: {from, to, kinds, path, bytes}, clock: utc|device_local, sorted: bool,
-             read_until: found_none|first_row_again|{at: <path>, not: value}, days: [{request: <name>, at: <path>, as: {none, event, some}}], fetch: <request>, fetch_span: <request>, container: dav|mp4} | {onvif: FindRecordings, clock: utc}]
+             read_until: found_none|first_row_again|{at: <path>, not: value}, days: [{request: <name>, at: <path>, as: {none, event, some}}], fetch: <request>, fetch_span: <request>, container: dav|mp4} | {onvif: FindRecordings, clock: utc}
+             | {search: [{by: words|plate|colour|text, request: <name>, with: {…}, rows: <path>, map: {channel, at, what}, clock: utc|device_local}]}]     # what was asked for is the argument named like `by`
 channels:   {steps: [<read>], states: {here|gone|trying|nothing|asleep: [value]}, reasons: {<ours>: [value]}, power: {good|too_little|overloaded|needs_none: [value]},
              says_state: bool, own_network: {addresses: <network>, says_port: bool}}
              # reasons, ours: fine, trying, wrong_login, refused_unknown, unreachable, new_camera, no_stream, no_power, too_much, weak_password, address_twice
@@ -667,7 +669,7 @@ recordings    from to kinds path bytes
 |---|---|
 | `restart`, `defaults`, `factory` | – |
 | `picture_normal` | `{channel}` |
-| `format` | `{path}` of a disk just read |
+| `format` · `film_lock` | `{path}` of a disk just read · `{channel, path, locked: bool}` of a film just read; its way back is the same with the other word |
 | `firmware` · `camera_firmware` | `{sha256}` from the shelf · `{channel, sha256}`: a camera only its recorder can reach |
 | `password`, `onvif_password` | `{user, credential_id}`: the vault's entry that holds the new one |
 | `account_add` · `account_remove` | `{user, group \| level, credential_id}` · `{user}` |
@@ -684,7 +686,9 @@ its own.
 
 **Uses**: `move, stop, goto, presets, centre, focus, focus_auto, iris, patrol,
 lamp, heater, siren, wiper, relay, talk, key_picture`. **Streams**: `main,
-light, third, still, playback`. **Events**: `motion, person, vehicle, line,
+light, third, still, playback`, and `together`: a recorder's combined picture of
+all its cameras, asked without a channel (none of the files has one yet).
+**Events**: `motion, person, vehicle, line,
 zone, covered, turned, no_signal, input, sound, no_disk, disk_failed, disk_full,
 login_refused, link_lost, address_twice`; a maker's word that is on no list is
 kept and shown in quotes.
@@ -706,10 +710,19 @@ write that went unanswered is never sent by the other twin.
 | change | `SetHostname, SetOSD, SetDNS, SetNetworkDefaultGateway, SetNetworkInterfaces, SetNetworkProtocols, SetIPAddressFilter, SetDiscoveryMode, SetNTP, SetSystemDateAndTime, SetVideoEncoderConfiguration, SetImagingSettings, SetVideoSourceConfiguration, SetMask, SetUser, CreateUsers, DeleteUsers, SetPreset, RemovePreset` |
 | disruptive · dangerous | `SystemReboot` · `SetSystemFactoryDefault, StartFirmwareUpgrade` |
 
+These a file may name. **The engine asks a few more by itself**, and a file that
+names one does not load. To read: `GetCapabilities` (a device that has no
+`GetServices`), `GetServiceCapabilities`, `GetOptions` of the picture,
+`GetOSDOptions`, `GetMaskOptions`, `GetVideoSourceConfigurationOptions` (what
+this device allows), `GetNodes`, `GetStatus` (what the dome can, where it
+stands), `GetRelayOutputs` (the token that `SetRelayOutputState` wants). To
+change, and of that class: `CreateOSD`, `DeleteOSD`, `CreateMask`, `DeleteMask`,
+because `enabled` of a text or a mask means here that the entry is there.
+
 | Property | Written by · read by | Our field: theirs |
 |---|---|---|
 | `name.device` | `SetHostname` · `GetHostname` | `text`: `Name` |
-| `name.channel`, `text.name`, `text.clock`, `text.own` | `SetOSD` · `GetOSDs` | `text`: `TextString.PlainText`; `enabled`: the entry is there; `left`, `top`: `Position.Pos` (x, y from −1 to 1, y upwards); the clock is the entry of type `DateAndTime` |
+| `name.channel`, `text.name`, `text.clock`, `text.own` | `SetOSD`, and `CreateOSD`, `DeleteOSD` for `enabled` · `GetOSDs` | `text`: `TextString.PlainText`; `enabled`: the entry is there; `left`, `top`: `Position.Pos` (x, y from −1 to 1, y upwards); the clock is the entry of type `DateAndTime` |
 | `network.ipv4` | `SetNetworkInterfaces`, `SetNetworkDefaultGateway`, `SetDNS` · `GetNetworkInterfaces`, `GetNetworkDefaultGateway`, `GetDNS` | `dhcp`: `IPv4.Config.DHCP`; `address`, `prefix`: `IPv4.Config.Manual[0].{Address, PrefixLength}`; `gateway`: `IPv4Address[0]`; `dns1`, `dns2`: `DNSManual[0..1].IPv4Address` |
 | `network.ports` | `SetNetworkProtocols` · `GetNetworkProtocols` | `http`, `https`, `rtsp`: `Port[0]` of the entry of that name |
 | `network.allow` | `SetIPAddressFilter` · `GetIPAddressFilter` | `kind`: `Type` (`Allow` only, `Deny` never); the list: `IPv4Address[]` |
@@ -718,7 +731,7 @@ write that went unanswered is never sent by the other twin.
 | `time.zone`, `time.summer`, `time.now` | `SetSystemDateAndTime` · `GetSystemDateAndTime` | `TimeZone.TZ` (POSIX text: `posix_zone`, `posix_summer`), `DaylightSavings`, `UTCDateTime` |
 | `video.main`, `video.light` | `SetVideoEncoderConfiguration` · `GetVideoEncoderConfigurations` | `codec`: `Encoding`; `width`, `height`: `Resolution`; `fps`: `RateControl.FrameRateLimit`; `kbps`: `RateControl.BitrateLimit`; `quality`: `Quality`; `key_every`: `GovLength` |
 | `picture.look`, `.sharp`, `.backlight`, `.exposure`, `.daynight` | `SetImagingSettings` · `GetImagingSettings` | `Brightness`, `Contrast`, `ColorSaturation`, `Sharpness`, `BacklightCompensation` and `WideDynamicRange`, `Exposure`, `IrCutFilter` (`AUTO` auto, `ON` colour, `OFF` bw), all laid upon the range of `GetOptions` |
-| `picture.turn` · `picture.masks` | `SetVideoSourceConfiguration` · `GetVideoSourceConfigurations`; `SetMask` · `GetMasks` | `Extension.Rotate`; the corners of `Polygon`, a rectangle only |
+| `picture.turn` · `picture.masks` | `SetVideoSourceConfiguration` · `GetVideoSourceConfigurations`; `SetMask`, `CreateMask`, `DeleteMask` · `GetMasks` | `Extension.Rotate`; the corners of `Polygon`, a rectangle only |
 | accounts · presets | `SetUser, CreateUsers, DeleteUsers` · `GetUsers`; `SetPreset, RemovePreset` · `GetPresets` | `Username`, `UserLevel`; `PresetToken`, `Name` |
 
 The test `the_standards_requests_are_one_list_in_both_engines` compares this
@@ -1091,7 +1104,8 @@ The camera is asked directly where that works; else its recorder's channel. A
 recorder sends a moving grey picture for a camera that is gone, so through a
 recorder the word is never plain *Live*: it is "Live from NVR-1, asked 12 s
 ago", the age of what it last said about this channel. That is what it pushes
-by itself where its make does so (`channel` events), else a question every 30 s,
+by itself where its make does so (`no_signal` with the number of the channel),
+else a question every 30 s,
 and one at once when size or rate of the pictures jumps.
 
 ### The media channel (contract)
@@ -1337,8 +1351,8 @@ times; it never jumps by itself.
   keep two clips at a time and 2 GB in all (`clips_each_gb`), and is told when
   that is reached; what others kept never goes to make room for it.
 * **A stretch that must not be lost**: "Keep 10:28 to 10:36 until 4 August"
-  copies it now; where a make documents a lock on the recorder, that is
-  offered as a change. On the date it asks once.
+  copies it now; a lock on the recorder itself is the operation `film_lock`,
+  offered as a change where its file has a way for it, which none has yet. On the date it asks once.
 * **A film file from elsewhere** (*Open a film file …*): `.dav` and `.mp4`, from
   a stick or from a colleague. It plays, steps, and is saved as MP4 with the
   original beside it. On the desktop it is read where it lies; to a server it
@@ -1783,6 +1797,7 @@ bottom it is also the order inside one plan.
 | restart | ● ● ● ○ | low for one, medium for many | dark for its start-up time | same serial number, picture, clock | not needed |
 | firmware | ● ● ● ○ | critical | dark for ten minutes; nothing cuts its power for `takes_min` and its start-up | the new version, read after the restart | none, said before |
 | defaults · factory state | ● ○ ● ○ | high · critical | dark | the settings read before are put back · it is found again as new | the copy · none |
+| a film locked on the recorder · freed again | – – – – | low · high, *evidence* | – | the recorder's own list says so | the other word |
 | format a card | ● – – – | critical, *evidence* | – | empty, and recording | none |
 
 **Protected** (`protected_hits`): admin right and typed words whatever the
@@ -2155,7 +2170,7 @@ Standing { id, change_id, switch: { device_id, interface }, camera: device_id, b
 | `cameras.recorded` | `{lenses ≤ 16, from, to, again?}` → `[{lens, where: Short, source: {kind, recorder_id?, name}, word: 'recorded'\|'nothing'\|'could_not_ask'\|'not_asked', why?, asked_at, spans: [Span], clock: {off_ms, uncertain_ms, of_day}}]` | back* | thing | 17 |
 | `cameras.back.open`, `.move`, `.thumbs`, `.close` | `{view_id, lenses: [{track, device_id, channel}], at, source?}` → `{back_id, sources, plays: int, of: int}`; `{back_id, at? \| speed? \| step? \| hold? \| backwards?}`; `{back_id, lens, times ≤ 60}`: pictures come through the view | back | own, a lease | 17 |
 | `cameras.motion` | `{lens, from, to, box}` → `{job_id}`: by the recorder where it can; else whole pictures for the window to compare, and it says how closely it looked | back | thing | 17 |
-| `cameras.stream.keep` | `{seconds 0–120}` for the caller's views | watch | own | 17 |
+| `cameras.stream.keep` | `{seconds 0–30}` for the caller's views | watch | own | 17 |
 | `cameras.clips.start`, `.stop`, `.list`, `.get`, `.save`, `.remove` | `.start {device_id, channel, before_s ≤ what the memory holds, reason?}` → `{clip_id, before_s}`; [Clip]; `.save {clip_id, note?, until? \| no_end_why?}` | the first two watch, else back | thing | 18 |
 | `cameras.marks.*`, `cameras.cases.*` | `list, save, remove`: [Mark]; `list, get, save, add, close, remove`: [Case] | back; copy, `.add` watch | thing | 18 |
 | `cameras.film.open`, `.close` | `{path \| piece: Piece}` → `{film_id, tracks, from?, to?, clock: 'known'\|'not_known'}`, then played through a view like any other source | back | own | 18 |
@@ -2251,7 +2266,7 @@ things go away with them or people are concerned:
 | `last_picture` | not answered: off (m) |
 | `knock_s` · `clock_every_min` · `recorder_every_min` · `read_every_h` · `picture_proof` | 60 · 60 · 1 · 12 · `nightly` |
 | `clock_note_from_s` · `clock_alarm_from_s` | 2 · 30 |
-| `wall_max_mbps` · `ring_seconds` · `letter_box` | 200 · 30 · `whole` (or `fill`, `stretch`) |
+| `wall_max_mbps` · `ring_seconds` · `letter_box` | 200 · 30 (at most; 0 keeps none) · `whole` (or `fill`, `stretch`) |
 | `disk_floor_gb`, which every folder obeys | 5 (m) |
 | `clips_max_gb` · `clips_each_gb` · `keep_clips_days` · `rule_clips_days` · `clip_ends_after_min` | 20 (m) · 2 · 90 (m) · 30 (m) · 10 |
 | `pieces_max_gb` · `pieces_hours` · `copies_max_gb` · `copies_days` | 20 · 48 · 50 (m) · 30 (m) |
@@ -2732,7 +2747,8 @@ what all browser tests here use: SW-CORE and SW-B2, both read by command line,
 because nothing in the lab answers SNMP yet · SW-B2 with PoE and a budget of 60
 W · ATTIC-B, a box of 8 + 2 on SW-B2 port 12 with eight cameras · ATTIC-EAST, 4
 + 1, on ATTIC-B with three · **one camera alone behind a third box** on SW-B2
-port 9, which looks exactly like a camera plugged in directly · a radio link to
+port 9, which looks exactly like a camera plugged in directly · **one camera plugged in
+directly**, SW-B2 port 7, which gives it its power · a radio link to
 a gate house with a box and two cameras · NVR-1 and NVR-2, one of them with
 three cameras on its own sockets; the one gives a single film at a time, the
 other four · one camera with an old password in NVR-1, one with a clock 61 min
@@ -2756,7 +2772,8 @@ day its last part is built) ·
 `no_camera_is_named_without_its_place`, which walks every screen and every
 method that names one (S8a) · `no_method_event_log_or_file_carries_a_secret`,
 which looks for a marked password and a marked user name in all of them (S8a).
-Two belong to the suite: `the_change_key_is_given_once` (S6b),
+Two belong to the suite: `the_change_key_is_given_once` (S6a, with two features of the test's own; from
+S29 on the change engine is the one that asks),
 `every_method_that_changes_something_leaves_a_line` (S8a).
 
 **S3, ONVIF** (`crates/nocturne-onvif`):
@@ -2856,13 +2873,12 @@ request in its error), `a_login_in_use_is_not_deleted_in_silence`,
 `a_list_from_a_spreadsheet_becomes_cameras_and_its_passwords_do_not`,
 `a_list_is_gone_from_the_disk_once_it_was_read` (the marked password is looked
 for in every file), `an_address_typed_with_a_login_is_kept_without_it`,
-`each_reading_carries_its_age`, `a_camera_without_an_address_is_no_failure`,
+`a_camera_without_an_address_is_no_failure`,
 `an_empty_text_finds_no_camera_without_an_address` (in the core),
 `a_claim_never_moves_a_camera_of_the_inventory`,
 `a_name_with_letters_missing_is_found`,
 `an_undone_edit_leaves_what_others_wrote`,
-`a_name_that_wants_to_be_code_does_no_harm_in_any_form`,
-`who_else_signs_in_is_told_to_whoever_keeps_the_logins`. In the browser, on rows
+`a_name_that_wants_to_be_code_does_no_harm_in_any_form`. In the browser, on rows
 that are typed and pasted: this delivery needs no lab.
 
 **S8b, signed in and read**:
@@ -2870,6 +2886,8 @@ that are typed and pasted: this delivery needs no lab.
 `refused_empty_and_could_not_ask_are_three_things`,
 `the_same_address_with_another_serial_is_another_camera`,
 `a_camera_that_moved_to_a_new_address_is_the_same_camera`,
+`each_reading_carries_its_age`,
+`who_else_signs_in_is_told_to_whoever_keeps_the_logins`,
 `a_reading_that_failed_leaves_the_last_one_with_its_age` (in the core, for any
 topic), `what_a_camera_says_of_itself_stands_on_the_page_of_every_device`,
 `a_still_is_kept_only_where_somebody_allowed_it`,
@@ -3014,7 +3032,8 @@ lease range), `an_address_out_of_reach_wants_other_witnesses`,
 `a_wall_gives_in_in_the_written_order_and_says_so`,
 `one_key_covers_every_picture`,
 `the_state_word_stays_when_the_tile_is_small`, `the_wall_by_keys_alone`,
-`from_an_empty_program_to_forty_cameras_with_building_and_picture`.
+`from_an_empty_program_to_forty_cameras_with_building_and_picture` (it signs in,
+so it comes with S8b where that lands later than this).
 
 **S16b, tours, windows, the guard's page**: `a_tour_never_takes_a_held_tile`,
 `the_next_page_is_open_before_it_is_shown`,
@@ -3211,7 +3230,7 @@ its line; "**not**" gives the reason.
 | V2–V4 | layouts, saved views, groups and trees | the same layouts, own ones; views and trees make themselves from places, switches, recorders; shared or one's own; *All cameras* and *Without a place* are ready | S16a |
 | V5, V6 | which stream; full screen | by itself, with a key to set it; enlarging shows a picture at once | S10, S16a |
 | V7 | tours | pages and single tiles that go through several cameras, by day and hour if wanted, held under the mouse; the next page is opened before it is shown | S16b |
-| V8 | a recorder's combined picture | as a stream of a recorder, in thin mode, where the profile has its address | S26 |
+| V8 | a recorder's combined picture | as a stream of a recorder, in thin mode, where the profile has its address (`streams.together`; none has one yet) | S26 |
 | V9 | digital zoom, cut-outs | zoom everywhere, live and back; cut-outs as tiles of their own | S16a |
 | V10 | snapshots, one or three in a row | one key for one, `Shift+S` for the whole wall. One at an interval is the time-lapse. **Not** three in a row by one press: three presses make three, and any picture of the last 30 s can still be taken afterwards | S10, S16a, S18 |
 | V11 | recording here, one or all | *keep* begins up to 30 s earlier and ends by itself; `Shift+K` the whole wall | S18 |
@@ -3239,7 +3258,7 @@ its line; "**not**" gives the reason.
 | V44 | clips kept here | the same time line, and a list with who, why and until when; the day as 24 pictures | S17, S18 |
 | V45, V46, V49, V57 | full or light recording; from live to back; a view played back; around an alarm | the same tile led back; the whole wall at one moment; from 10 s before the event | S17, S22 |
 | V47 | search by words or by a cut-out | asked of a recorder that can, answered as its answer. **Not** by us for others: we see no content | S22 |
-| V48 | lock, bookmark | marks and stretches kept here; a lock on the recorder where published | S18 |
+| V48 | lock, bookmark | marks and stretches kept here; a lock on the recorder where its file has one (`film_lock`; none yet) | S18 |
 | V50 | events as pictures | the inbox with stills, kept over a restart | S22 |
 | V51–V56 | causes, actions, times, list, handling, levels | rules in sentences, tried on what was kept; states with holidays; take, pass on, note; levels by building, hour and thing | S22 |
 | V58, V60, V61 | hold my picture; counter when small; alarm by hand | an alarm has its own tile and takes nobody's picture; the desktop's symbol counts; `F9` | S16a, S22 |
@@ -3582,11 +3601,11 @@ S12 in `spec-identify.md`).
 | S | A person has | Needs | Owns | Outside, and after whom | Contract | Size |
 |---|---|---|---|---|---|---|
 | **S1** Telling what a thing is | what a thing is, how sure, and why, from anything that was seen of it | – | `nocturne-identify` with the packs; `docs/dev/features/identify.md` | – | `spec-identify.md`: the model, how sure, the packs, the appendix | L |
-| **S2** Finders, traces | sixty new cameras at one address are sixty answers | – ; begins with S1's questions as soon as they are there | netprobe `finders/`, `traces/` | netprobe: the names of five ports (not beside `kinds`) | `spec-identify.md`: where the evidence comes from, the makers' questions, manners | M |
+| **S2** Finders, traces | sixty new cameras at one address are sixty answers | S1, of which the first commit with `Packet`, `WebQuestion` and `Observation` is enough | netprobe `finders/`, `traces/` | netprobe: the names of five ports (not beside `kinds`) | `spec-identify.md`: where the evidence comes from, the makers' questions, manners | M |
 | **S3** ONVIF | any make that speaks the standard | – ; signs in with `digest/` of S4 | `nocturne-onvif`; `docs/dev/features/onvif.md` | – | Doors; Operations of the standard; limits in What must hold | L |
 | **S4** Video | streams, clips and the test camera, by bytes | – ; its first commit is transport `digest/` alone, merged at once, because S3 and S6a sign in with it | `nocturne-video` (feature `camera`: RTSP and JPEG, ships; feature `testing`: our own H.264 and H.265, does not); transport `digest/`; `docs/dev/features/video.md` | – | Doors; The picture; wire facts; The test camera | L |
 | **S5** Makes as files | eleven device types, and a guide to write the twelfth | – | drivers `web/`, `camera.rs`, `profiles/{the eleven files}`; `tests/web/<id>/`, one documented answer a request | drivers `profile.rs`: the merge learns the path it is at, ways of a child stand before its parent's, the new blocks (after `base`; not beside `changes`); `docs/profiles.md`, its chapter on cameras | A make is a file, whole; the eleven files; What a simulated device answers | L |
-| **S6a** Streams, logins, certificates | a camera's account is never locked by us | – ; signs in with `digest/` of S4 | core `stream/`, `logins/`, `certificates/`, `change_key.rs`; transport `tunnel.rs`; `ui/src/pages/settings/certificates/` | core: `connect.rs` (`SimConnector::stream` and `.ask`, each with a body that says "not in this build"), two steps in `store.rs` (after `vault`, `base`) | Doors; the login ledger; methods `logins.*`, `certificates.*` | L |
+| **S6a** Streams, logins, certificates | every make is signed in to through one door; we stop one try before the lock the device names | – ; signs in with `digest/` of S4 | core `stream/`, `logins/`, `certificates/`, `change_key.rs`; transport `tunnel.rs`; `ui/src/pages/settings/certificates/` | core: `connect.rs` (`SimConnector::stream` and `.ask`, each with a body that says "not in this build"), two steps in `store.rs` (after `vault`, `base`) | Doors; the login ledger; methods `logins.*`, `certificates.*` | L |
 | **S6b** Questions in a make's words | reading that cannot write; *Record a device* | S3, S5, S6a | core `api/`, `record.rs`; `ui/src/pages/settings/record/` | core `profiles.rs`: a file that is not ours is agreed to (after `settings`) | Doors, What may go out; Three levels of trust; `profiles.record` | M |
 | **S7** Found and named | *Find devices*: everything on the network with kind, make, model, port and building, and a live search for new boxes | S1, S2; its tests in a lab need S11; better with S5 | discovery `seen/`, `finders/`, `live/`, `identity/`, `lend/`; `ui/src/pages/discovery/{everything,live}/`; `ui/src/things/` | discovery `scan.rs`, `add.rs`, `settings.rs` (after `discovery`) | `spec-identify.md`: methods, screens, manners, a lent address | L |
 | **S8a** My cameras | every camera in one list with number, name, switch, port and building; added, pasted, found by half a word | – ; device types with S5, finds with S7 | the crate's frame; `k/{model,db,list,one,save,add,import,search,place}`; `u/{frame,list,add,first,settings}`, `u/one/{frame,about}`, `u/offers.ts`; assistant `tools/cameras/` with `look_up.rs`; `ui/src/pages/settings/sections/cameras/` | core `inventory.rs`: an empty address with `transport: none`, and an empty text finds nothing (Places D2 or D3 or this, whoever comes first); `routes.tsx`, `destinations.ts`; its section in Settings (after `settings`; before it a link on the page) | The model; Where it is; screens List, A camera, First steps; methods marked 8a | L |
@@ -3657,7 +3676,6 @@ a report that says what was not checked. Nothing about a make counts as working
 because the test camera took it: a recording of a real device is named in the
 profile's `proven`, with the date in `docs/STATUS.md`.
 
-'''
 ## Asked of others
 
 One line each. Without it the delivery named still works, in the smaller way
