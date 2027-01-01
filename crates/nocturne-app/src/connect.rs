@@ -42,7 +42,7 @@ use crate::{inventory, profiles, settings};
 
 mod hostkeys;
 
-pub use hostkeys::KnownHost;
+pub use hostkeys::{KnownHost, canonical_host};
 use hostkeys::{Refusals, StoreVerifier};
 
 /// Profile used when nothing identifies the device.
@@ -815,6 +815,9 @@ struct ExecParams {
 
 pub fn init(builder: &mut AppBuilder) {
     builder.state(ConnectState::default());
+    if let Err(err) = hostkeys::respell(builder.store()) {
+        tracing::error!(%err, "the remembered SSH host keys could not be looked through");
+    }
     settings::declare(builder, "connections", &ConnectionSettings::default());
 
     let router = &mut builder.router;

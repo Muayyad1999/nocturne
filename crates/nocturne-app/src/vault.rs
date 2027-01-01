@@ -130,6 +130,9 @@ impl Vault {
             status: watch::Sender::new(status(VaultState::Locked)),
             attempts: Attempts::default(),
         };
+        if let KeyPlace::File(path) = &vault.place {
+            remove_leftover(path);
+        }
         let key = match vault.read_key_file()? {
             None => {
                 let mut key = Zeroizing::new([0u8; KEY_LEN]);
@@ -137,12 +140,8 @@ impl Vault {
                 vault.write_plain(&key)?;
                 Some(key)
             }
-            Some(file) if file.mode == "plain" => {
-                let encoded = file.key.ok_or_else(|| corrupt("the key is missing"))?;
-                Some(decode_key(&encoded)?)
-            }
             Some(file) if file.mode == "password" => None,
-            Some(file) => return Err(corrupt(&format!("unknown mode `{}`", file.mode))),
+            Some(file) => Some(plain_key(file)?),
         };
         if key.is_some() {
             *vault.key.write() = key;
@@ -180,9 +179,26 @@ impl Vault {
         &self.attempts
     }
 
-    /// Put `key` in its place and say what the vault is now.
-    fn enter(&self, key: Option<Zeroizing<[u8; KEY_LEN]>>, state: VaultState) {
+    /// Put `key` in its place and say what the vault is now. Answers with what
+    /// it was until then: that may not be what it was when the caller began,
+    /// because a key derivation leaves others the time to lock it meanwhile.
+    fn enter(&self, key: Option<Zeroizing<[u8; KEY_LEN]>>, state: VaultState) -> VaultState {
+        self.enter_from(key, state, |_| true)
+    }
+
+    /// [`enter`](Self::enter), if `when` agrees to the state it is in. Nothing
+    /// can change that state between the question and the answer.
+    fn enter_from(
+        &self,
+        key: Option<Zeroizing<[u8; KEY_LEN]>>,
+        state: VaultState,
+        when: impl FnOnce(VaultState) -> bool,
+    ) -> VaultState {
         let mut held = self.key.write();
+        let before = self.state();
+        if !when(before) {
+            return before;
+        }
         *held = key;
         self.status.send_if_modified(|status| {
             // A changed password leaves it as unlocked as it was.
@@ -195,28 +211,37 @@ impl Vault {
             }
             changed
         });
+        before
     }
 
-    /// Unlock a password-protected vault.
+    /// Unlock a password-protected vault. Answers with the state it was in.
     ///
     /// Costs a key derivation, which is meant to be slow, and does not
     /// count or record anything: `vault.unlock` does, and is the way in.
-    pub(crate) fn unlock(&self, password: &str) -> AppResult<()> {
+    pub(crate) fn unlock(&self, password: &str) -> AppResult<VaultState> {
         let file = self.require_key_file()?;
-        if file.mode != "password" {
-            return Ok(());
+        if file.mode == "password" {
+            let key = unwrap_key(&file, password)?;
+            return Ok(self.enter(Some(key), VaultState::Unlocked));
         }
-        let key = unwrap_key(&file, password)?;
-        self.enter(Some(key), VaultState::Unlocked);
-        Ok(())
+        // Without a master password there is nothing to check. But a locked
+        // vault had one: somebody who forgot it has put back a `vault.key`
+        // from before it was set. The next start would take that file, so it
+        // is taken now; an answer of "done" that leaves the vault locked
+        // would be asked for the password again and again.
+        let key = plain_key(file)?;
+        Ok(self.enter_from(Some(key), VaultState::Open, |state| {
+            state == VaultState::Locked
+        }))
     }
 
     /// Forget the key until [`unlock`](Self::unlock) is called again. No-op
     /// for a vault without a master password (it could not be reopened).
-    pub fn lock(&self) {
-        if self.state() != VaultState::Open {
-            self.enter(None, VaultState::Locked);
-        }
+    /// Answers with the state it was in.
+    pub fn lock(&self) -> VaultState {
+        // Looked at and locked in one step: a master password that is taken
+        // away at this moment would leave a vault locked that has none.
+        self.enter_from(None, VaultState::Locked, |state| state != VaultState::Open)
     }
 
     /// Set, change or (with `new: None`) remove the master password.
@@ -225,8 +250,13 @@ impl Vault {
     /// this on a locked vault as well — unlocking first would ask for the
     /// same password twice — and finds the vault usable afterwards.
     ///
-    /// Like [`unlock`](Self::unlock), this counts and records nothing.
-    pub(crate) fn set_password(&self, current: Option<&str>, new: Option<&str>) -> AppResult<()> {
+    /// Like [`unlock`](Self::unlock), this counts and records nothing, and
+    /// answers with the state the vault was in.
+    pub(crate) fn set_password(
+        &self,
+        current: Option<&str>,
+        new: Option<&str>,
+    ) -> AppResult<VaultState> {
         let key = if self.state() == VaultState::Open {
             self.key.read().clone().ok_or_else(AppError::vault_locked)?
         } else {
@@ -266,14 +296,13 @@ impl Vault {
                     salt: Some(BASE64.encode(salt)),
                     wrapped: Some(BASE64.encode(wrapped)),
                 })?;
-                self.enter(Some(key), VaultState::Unlocked);
+                Ok(self.enter(Some(key), VaultState::Unlocked))
             }
             None => {
                 self.write_plain(&key)?;
-                self.enter(Some(key), VaultState::Open);
+                Ok(self.enter(Some(key), VaultState::Open))
             }
         }
-        Ok(())
     }
 
     /// Store a secret (replacing any previous value under the same id).
@@ -392,15 +421,11 @@ impl Vault {
 /// bytes go into a new file of their own, which is synced and only then
 /// renamed into place.
 fn replace_durably(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let temporary = path.with_extension("key.tmp");
+    let temporary = temporary(path);
     // Left by an interrupted write, or by anybody who can write here.
     // Opening it again would keep its permissions and follow it if it is a
     // link, so it goes, and the file is made new.
-    match std::fs::remove_file(&temporary) {
-        Ok(()) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(err),
-    }
+    remove_if_there(&temporary)?;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     // Private from its first byte. Windows has no mode bits: the file
@@ -423,6 +448,31 @@ fn replace_durably(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
     sync_directory(path);
     Ok(())
+}
+
+/// Where a key file is written before it is put in its place.
+fn temporary(path: &Path) -> PathBuf {
+    path.with_extension("key.tmp")
+}
+
+fn remove_if_there(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
+}
+
+/// Remove what a write that was cut short has left beside the key file. Cut
+/// short while the master password was being taken away, it holds the key in
+/// the clear, beside a key file that says a password protects it.
+fn remove_leftover(path: &Path) {
+    let temporary = temporary(path);
+    if let Err(err) = remove_if_there(&temporary) {
+        tracing::warn!(
+            %err, file = %temporary.display(),
+            "a file left by an interrupted change of the master password could not be removed; it may hold the vault key, so remove it by hand"
+        );
+    }
 }
 
 /// Make the new name itself survive a power cut. The file is in place by
@@ -480,6 +530,14 @@ fn unwrap_key(file: &KeyFile, password: &str) -> AppResult<Zeroizing<[u8; KEY_LE
         .try_into()
         .map_err(|_| corrupt("the vault key has the wrong length"))?;
     Ok(Zeroizing::new(key))
+}
+
+/// The key out of a file that no master password protects.
+fn plain_key(file: KeyFile) -> AppResult<Zeroizing<[u8; KEY_LEN]>> {
+    if file.mode != "plain" {
+        return Err(corrupt(&format!("unknown mode `{}`", file.mode)));
+    }
+    decode_key(&file.key.ok_or_else(|| corrupt("the key is missing"))?)
 }
 
 fn decode_key(encoded: &str) -> AppResult<Zeroizing<[u8; KEY_LEN]>> {
@@ -653,6 +711,34 @@ mod tests {
             reopened.get("s").unwrap().unwrap().as_str(),
             "kept across restarts"
         );
+    }
+
+    #[test]
+    fn a_change_of_the_password_that_was_cut_short_leaves_no_key_lying_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("n.db");
+        let key_path = dir.path().join("vault.key");
+        let open = || Vault::open(Arc::new(Store::open(&db).unwrap()), Some(&key_path)).unwrap();
+        open().put("s", "value").unwrap();
+        // What is on the disk when the power goes after the key was written
+        // without its password, and before that file got its name.
+        let in_the_clear = std::fs::read(&key_path).unwrap();
+        open().set_password(None, Some("correct horse")).unwrap();
+        let leftover = dir.path().join("vault.key.tmp");
+        std::fs::write(&leftover, in_the_clear).unwrap();
+
+        let vault = open();
+        assert_eq!(
+            vault.state(),
+            VaultState::Locked,
+            "the change did not happen"
+        );
+        assert!(
+            !leftover.exists(),
+            "the key lay in the clear beside a vault that says it is locked"
+        );
+        vault.unlock("correct horse").unwrap();
+        assert_eq!(vault.get("s").unwrap().unwrap().as_str(), "value");
     }
 
     #[cfg(unix)]
