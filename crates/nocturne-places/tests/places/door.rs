@@ -175,7 +175,19 @@ async fn a_preview_holds_while_others_write_somewhere_else() {
         .await;
     assert_eq!(written["counts"]["changed"], 1);
 
-    // The hash of one list is not one for another.
+    // The hash of one list is not one for another, not even where both are
+    // about the same row.
+    let mine = json!([{"op": "place.save", "ref": "Building C", "number": "18"}]);
+    let shown_mine = world.preview(mine).await;
+    let other = json!([{"op": "place.save", "ref": "Building C", "number": "19"}]);
+    let err = world
+        .refused(
+            "places.apply",
+            json!({"ops": other, "hash": shown_mine["hash"]}),
+        )
+        .await;
+    assert_eq!(err.code, "conflict", "nobody has looked at 19: {err}");
+    assert_eq!(world.get("Building C").await["record"]["number"], "17");
     let err = world
         .refused(
             "places.apply",
