@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test --release -p nocturne-identify --test speed -- --nocapture"], "tests": [], "keep": []}
