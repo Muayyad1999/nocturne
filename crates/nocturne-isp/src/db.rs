@@ -2305,14 +2305,27 @@ mod tests {
             &Payment {
                 id: id.to_string(),
                 customer_id: "c1".to_string(),
-                invoice_id: invoice.map(str::to_string),
                 amount,
-                settled: invoice.map(|_| amount),
                 at: 1_000,
                 ..Payment::default()
             },
         )
         .expect("a payment");
+        let Some(invoice) = invoice else { return };
+        put_settlement(
+            store,
+            &Settlement {
+                id: format!("{id}s"),
+                payment_id: id.to_string(),
+                customer_id: "c1".to_string(),
+                invoice_id: invoice.to_string(),
+                amount,
+                settled: amount,
+                at: 1_000,
+                ..Settlement::default()
+            },
+        )
+        .expect("what it settles");
     }
 
     fn credited(store: &Store, id: &str, invoice: Option<&str>, minor: i64) {
