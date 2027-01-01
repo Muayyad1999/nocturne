@@ -10,6 +10,7 @@
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
+use super::attempts::Turn;
 use super::{MIN_PASSWORD, Vault, VaultState, VaultStatus, is_wrong_password, too_short};
 use crate::app::{App, NoParams, Router};
 use crate::error::{AppError, AppResult};
@@ -22,7 +23,7 @@ pub(crate) fn register(router: &mut Router) {
         unlock(&app, params).await
     });
     router.add("vault.lock", |app: App, _: NoParams| async move {
-        match app.vault().state() {
+        match app.vault().lock() {
             VaultState::Open => {
                 return Err(AppError::invalid(
                     "set a master password first; without one there is nothing to lock",
@@ -31,7 +32,6 @@ pub(crate) fn register(router: &mut Router) {
             // Pressed twice, or on two screens: it is what was asked for.
             VaultState::Locked => {}
             VaultState::Unlocked => {
-                app.vault().lock();
                 app.audit(
                     "vault.lock",
                     None,
@@ -191,8 +191,9 @@ async fn set_password(app: &App, params: Value) -> AppResult<VaultStatus> {
     .await
 }
 
-/// Take a turn, and let `check` try the password it holds. `done` records
-/// what the right one was for, given the state the vault was in before.
+/// Take a turn, and let `check` try the password it holds. `check` answers
+/// with the state the vault was in until then, and `done` records what the
+/// right password was for, given that state.
 ///
 /// The check and everything that has to be said about it run on a task of
 /// their own. The caller may be gone by then — a browser is closed, a request
@@ -201,43 +202,25 @@ async fn set_password(app: &App, params: Value) -> AppResult<VaultStatus> {
 async fn attempt(
     app: &App,
     method: &'static str,
-    check: impl FnOnce(&Vault) -> AppResult<()> + Send + 'static,
+    check: impl FnOnce(&Vault) -> AppResult<VaultState> + Send + 'static,
     done: impl FnOnce(&App, VaultState) + Send + 'static,
 ) -> AppResult<VaultStatus> {
     let mut turn = app.vault().attempts().turn().await?;
     let app = app.clone();
     let finished = tokio::spawn(async move {
-        let before = app.vault().state();
         let vault = app.vault().clone();
         // The key derivation keeps a processor busy for a while, which is no
         // work for a thread that everything else is waiting for.
         let checked = tokio::task::spawn_blocking(move || check(&vault))
             .await
             .map_err(|_| could_not_check())?;
-        if let Err(err) = checked {
-            if !is_wrong_password(&err) {
-                return Err(err);
-            }
-            let wait = turn.wrong();
-            app.audit(
-                "vault.wrong_password",
-                None,
-                "Refused a wrong password for the credential vault",
-                json!({ "method": method }),
-            );
-            return Err(match (wait.as_millis() as u64, err.details.clone()) {
-                (wait @ 1.., Some(mut details)) => {
-                    // For the dialog, which can then say why the next answer
-                    // takes longer instead of just taking longer.
-                    details["retry_in_ms"] = json!(wait);
-                    err.with_details(details)
-                }
-                _ => err,
-            });
-        }
+        let before = match checked {
+            Ok(before) => before,
+            Err(err) if !is_wrong_password(&err) => return Err(err),
+            Err(err) => return Err(wrong(&app, method, &mut turn, err)),
+        };
         turn.right();
-        let status = app.vault().status();
-        if before == VaultState::Locked && status.state != VaultState::Locked {
+        if before == VaultState::Locked {
             app.audit(
                 "vault.unlock",
                 None,
@@ -246,10 +229,32 @@ async fn attempt(
             );
         }
         done(&app, before);
+        // What it is now, which somebody may have changed again since.
+        let status = app.vault().status();
         app.publish("vault.changed", &status);
         Ok(status)
     });
     finished.await.map_err(|_| could_not_check())?
+}
+
+/// Record a wrong password, and say how long the next one will wait.
+fn wrong(app: &App, method: &str, turn: &mut Turn, err: AppError) -> AppError {
+    let wait = turn.wrong();
+    app.audit(
+        "vault.wrong_password",
+        None,
+        "Refused a wrong password for the credential vault",
+        json!({ "method": method }),
+    );
+    match (wait.as_millis() as u64, err.details.clone()) {
+        (wait @ 1.., Some(mut details)) => {
+            // For the dialog, which can then say why the next answer takes
+            // longer instead of just taking longer.
+            details["retry_in_ms"] = json!(wait);
+            err.with_details(details)
+        }
+        _ => err,
+    }
 }
 
 /// The check itself broke. Without the reason, which nobody has written with
@@ -531,6 +536,62 @@ mod tests {
         .unwrap();
         assert_eq!(removed["state"], "open");
         assert_eq!(app.vault().get("a").unwrap().unwrap().as_str(), "secret");
+    }
+
+    /// Who has forgotten the master password and has a copy of `vault.key` from
+    /// before it was set puts that back, with the question on the screen.
+    #[tokio::test]
+    async fn a_key_file_from_before_the_master_password_opens_the_locked_vault() {
+        let (dir, app) = app_on_disk();
+        let key_file = dir.path().join("vault.key");
+        let before = std::fs::read(&key_file).unwrap();
+        app.vault().put("a", "secret").unwrap();
+        locked_with(&app, "correct horse").await;
+        let mut events = app.subscribe();
+
+        std::fs::write(&key_file, before).unwrap();
+        let opened = call(&app, "vault.unlock", json!({"password": "whatever it was"}))
+            .await
+            .unwrap();
+        assert_eq!(opened["state"], "open", "as the next start would find it");
+        assert_eq!(app.vault().get("a").unwrap().unwrap().as_str(), "secret");
+        assert_eq!(audited(&app, "vault.unlock").await.len(), 1);
+        let told = std::iter::from_fn(|| events.try_recv().ok())
+            .find(|event| event.topic == "vault.changed")
+            .expect("every window is told");
+        assert_eq!(told.payload, opened);
+    }
+
+    /// The check takes long enough for somebody else to press "Lock now".
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_vault_locked_while_its_password_is_changed_is_not_opened_unrecorded() {
+        let app = app(AppConfig::in_memory());
+        call(&app, "vault.set_password", json!({"new": "correct horse"}))
+            .await
+            .unwrap();
+        let changing = {
+            let app = app.clone();
+            tokio::spawn(async move {
+                call(
+                    &app,
+                    "vault.set_password",
+                    json!({"current": "correct horse", "new": "battery staple"}),
+                )
+                .await
+            })
+        };
+        // Two key derivations; this is well before the end of the second.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        call(&app, "vault.lock", Value::Null).await.unwrap();
+        changing.await.unwrap().unwrap();
+
+        // Whichever of the two came last, the trail says how the vault came
+        // to be what it is.
+        let now = state(&app).await;
+        let lockings = audited(&app, "vault.lock").await.len();
+        let openings = audited(&app, "vault.unlock").await.len();
+        assert_eq!(lockings, 1);
+        assert_eq!(openings, usize::from(now == "unlocked"), "{now}");
     }
 
     #[tokio::test]

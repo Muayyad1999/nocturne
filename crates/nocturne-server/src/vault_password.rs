@@ -54,6 +54,12 @@ impl Password {
     /// but its owner can read.
     pub fn read(file: &Path) -> anyhow::Result<Password> {
         let name = file.display();
+        // Opening a named pipe waits for somebody to write into it, and by
+        // now a request to stop is only noted: a server that could neither
+        // start nor be stopped.
+        if std::fs::metadata(file).is_ok_and(|about| !about.is_file()) {
+            bail!("the vault password file `{name}` is not a file");
+        }
         // Looked at and read through one handle, so that what was judged is
         // what was read.
         let mut opened = File::open(file)
@@ -130,8 +136,12 @@ impl Password {
             }
             Err(err) => tracing::error!(
                 %file,
-                "the master password in this file did not open the vault: {}. The server runs with \
-                 a locked vault until somebody enters the right one in the interface",
+                // Said whether there is one or not: what is in the file is
+                // not for the log, and `echo password > file` at a command
+                // prompt writes the space in front of the `>` too.
+                "the master password in this file did not open the vault: {}. A space at either \
+                 end of the line counts as part of it. The server runs with a locked vault until \
+                 somebody enters the right one in the interface",
                 err.message.trim_end_matches('.')
             ),
         }
@@ -287,8 +297,9 @@ mod tests {
         let missing = dir.path().join("password");
         assert!(refusal(Password::read(&missing)).contains("could not be opened"));
         assert!(refusal(Password::read(&missing)).contains("password"));
-        // Opening a directory fails on Windows and works elsewhere.
-        assert!(refusal(Password::read(dir.path())).contains(&dir.path().display().to_string()));
+        let said = refusal(Password::read(dir.path()));
+        assert!(said.contains(&dir.path().display().to_string()), "{said}");
+        assert!(said.contains("is not a file"), "{said}");
     }
 
     #[cfg(unix)]
@@ -317,6 +328,25 @@ mod tests {
                 assert!(!said.contains("horse"), "{said}");
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_nobody_writes_into_is_refused_instead_of_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("password");
+        let made = std::process::Command::new("mkfifo")
+            .args(["-m", "600"])
+            .arg(&pipe)
+            .status();
+        assert!(made.is_ok_and(|ended| ended.success()), "mkfifo is POSIX");
+        // On a thread of its own, because a test that waits would never end.
+        let (said, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || said.send(refusal(Password::read(&pipe))));
+        let said = answer
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("it is refused, not waited for");
+        assert!(said.contains("is not a file"), "{said}");
     }
 
     /// For a service with a user of its own, systemd leaves the file with

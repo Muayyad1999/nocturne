@@ -167,7 +167,8 @@ unlocks it at start, before the address is printed.
 * The file holds the password on **one line**, and nothing else. What Windows'
   own tools put around a line is taken off (CR LF, the byte order mark of
   Notepad, the UTF-16 that `>` in Windows PowerShell writes); spaces belong to
-  the password. An empty file, two lines, or more than 4 KiB are refused.
+  the password, also the one that `echo password > file` at a command prompt
+  writes in front of the `>`. An empty file, two lines, or more than 4 KiB are refused.
 * The password itself has no option and no environment variable: every user of a
   machine can read the command lines on it, and a service manager keeps both.
 * **A file that somebody else can read is refused**, and the server does not

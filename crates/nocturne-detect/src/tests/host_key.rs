@@ -127,6 +127,28 @@ async fn a_host_that_is_no_inventory_device_or_is_several_is_filed_under_none() 
 }
 
 #[tokio::test]
+async fn devices_on_one_ipv6_address_are_found_however_it_is_written() {
+    let world = world(Build::FULL).await;
+    let app = &world.app;
+    let a = world.device("V6-A", "2001:DB8::9").await;
+    let b = world.device("V6-B", "2001:db8:0:0::9").await;
+
+    mismatch(app, "2001:db8::9", 22, PRESENTED);
+    settle(app).await;
+
+    let hits = hits_of(app, ID).await;
+    assert_eq!(hits.len(), 1, "{hits:#?}");
+    assert_eq!(
+        hits[0].get("device_id"),
+        None,
+        "one of two would be a guess"
+    );
+    let named = hits[0]["evidence"]["device_ids"].as_array().unwrap();
+    assert_eq!(named.len(), 2, "{named:?}");
+    assert!(named.contains(&json!(a)) && named.contains(&json!(b)));
+}
+
+#[tokio::test]
 async fn a_port_that_is_not_the_devices_is_not_that_device() {
     let world = world(Build::FULL).await;
     let app = &world.app;

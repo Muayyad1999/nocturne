@@ -25,10 +25,11 @@ const REPEAT_MS: i64 = 24 * 60 * 60_000;
 /// exactly one, because picking one of several would be a guess.
 fn devices_at(app: &App, host: &str, port: u64) -> Vec<Device> {
     let devices: Vec<Device> = app.store().list(collections::DEVICES).unwrap_or_default();
+    let host = connect::canonical_host(host);
     devices
         .into_iter()
         .filter(|device| device.transport == Transport::Ssh)
-        .filter(|device| device.address.trim().eq_ignore_ascii_case(host.trim()))
+        .filter(|device| connect::canonical_host(&device.address) == host)
         .filter(|device| u64::from(device.port.unwrap_or(22)) == port)
         .collect()
 }

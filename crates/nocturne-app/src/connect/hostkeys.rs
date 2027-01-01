@@ -16,6 +16,7 @@
 //! meets the same key again.
 
 use std::collections::HashMap;
+use std::net::Ipv6Addr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -32,10 +33,17 @@ use crate::app::{App, NoParams, Router};
 use crate::error::{AppError, AppResult};
 use crate::model::collections::DEVICES;
 use crate::model::{Device, Transport};
+use crate::store::Store;
 use crate::util::now_ms;
 use crate::{inventory, profiles};
 
 const KNOWN_HOSTS: &str = "known_hosts";
+
+/// How long a key that turned up is remembered after it was last seen, when
+/// the host has shown its right one in between. Two devices on one address
+/// answer in turns, and each turn would otherwise be a new finding: one more
+/// entry in the audit trail every few minutes, and "first seen" always now.
+const REMEMBERED_FOR: i64 = 24 * 60 * 60_000;
 
 /// A host key Nocturne has accepted.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -126,46 +134,126 @@ struct Refusal {
     at: i64,
 }
 
-/// The refused keys, by [`known_host_id`].
+/// The refused keys.
 #[derive(Default)]
-pub(super) struct Refusals(Mutex<HashMap<String, Refusal>>);
+pub(super) struct Refusals(Mutex<Book>);
+
+#[derive(Default)]
+struct Book {
+    /// What waits for a decision, by [`known_host_id`].
+    waiting: HashMap<String, Refusal>,
+    /// When each key was first and last refused, for as long as
+    /// [`REMEMBERED_FOR`].
+    met: HashMap<Met, (i64, i64)>,
+}
+
+/// A key that was refused, and what it was compared with. Both, because a
+/// key nobody had confirmed (strict) that turns up again where another is
+/// known by then is no longer a new device but a changed key.
+#[derive(PartialEq, Eq, Hash)]
+struct Met {
+    id: String,
+    known: Option<String>,
+    presented: String,
+}
+
+impl Met {
+    fn of(id: &str, mismatch: &Mismatch) -> Met {
+        Met {
+            id: id.to_string(),
+            known: mismatch.known.as_ref().map(|key| key.fingerprint.clone()),
+            presented: mismatch.presented.fingerprint.clone(),
+        }
+    }
+}
 
 impl Refusals {
-    /// Remember a refusal. `true` when this key was not refused here before.
+    /// Remember a refusal. `true` when this key was not refused here before,
+    /// in comparison with the same one.
     fn note(&self, id: &str, mismatch: Mismatch, now: i64) -> bool {
-        let mut refusals = self.0.lock();
-        let since = refusals
-            .get(id)
-            .filter(|before| before.mismatch.presented == mismatch.presented)
-            .map(|before| before.since);
-        refusals.insert(
+        let mut book = self.0.lock();
+        book.met.retain(|_, (_, last)| now - *last < REMEMBERED_FOR);
+        let met = Met::of(id, &mismatch);
+        let earlier = book.met.get(&met).map(|(first, _)| *first);
+        let waiting = book.waiting.get(id);
+        let new = earlier.is_none()
+            && waiting.is_none_or(|waiting| Met::of(id, &waiting.mismatch) != met);
+        // The hour it first turned up stays, whatever it is compared with now.
+        let since = waiting
+            .filter(|waiting| waiting.mismatch.presented == mismatch.presented)
+            .map(|waiting| waiting.since)
+            .or(earlier)
+            .unwrap_or(now);
+        book.met.insert(met, (since, now));
+        book.waiting.insert(
             id.to_string(),
             Refusal {
                 mismatch,
-                since: since.unwrap_or(now),
+                since,
                 at: now,
             },
         );
-        since.is_none()
+        new
     }
 
     /// Drop a refusal that `over` says is settled. `true` when there was one.
     fn settle(&self, id: &str, over: impl FnOnce(&Refusal) -> bool) -> bool {
-        let mut refusals = self.0.lock();
-        let settled = refusals.get(id).is_some_and(over);
+        let mut book = self.0.lock();
+        let settled = book.waiting.get(id).is_some_and(over);
         if settled {
-            refusals.remove(id);
+            book.waiting.remove(id);
         }
         settled
     }
 
+    /// Somebody has decided about this host: a key that is refused here
+    /// afterwards is news, also one that was refused before.
+    fn decided(&self, id: &str) {
+        self.0.lock().met.retain(|met, _| met.id != id);
+    }
+
     fn list(&self) -> Vec<Refusal> {
-        self.0.lock().values().cloned().collect()
+        self.0.lock().waiting.values().cloned().collect()
+    }
+}
+
+/// One way to write a host, however it was typed. An IPv6 address has many
+/// (`2001:DB8::1`, `2001:db8:0:0::1`), and a key remembered under one of them
+/// has to be the key under all: under another it would be a first contact,
+/// and whatever key was shown there would be taken.
+pub fn canonical_host(host: &str) -> String {
+    let host = host.trim();
+    match host.parse::<Ipv6Addr>() {
+        Ok(address) => address.to_string(),
+        Err(_) => host.to_ascii_lowercase(),
     }
 }
 
 fn known_host_id(host: &str, port: u16) -> String {
-    format!("{}:{port}", host.trim().to_ascii_lowercase())
+    format!("{}:{port}", canonical_host(host))
+}
+
+/// Put the keys that were remembered under another spelling of their address,
+/// before there was one for all, where they are looked for. Left there, the
+/// next connection would be a first contact and take any key.
+pub(super) fn respell(store: &Store) -> AppResult<()> {
+    for known in store.list::<KnownHost>(KNOWN_HOSTS)? {
+        let id = known_host_id(&known.host, known.port);
+        let before = format!("{}:{}", known.host, known.port);
+        if before == id {
+            continue;
+        }
+        // Two spellings of one host may have two keys. The one that was
+        // confirmed last is the likelier; the other is asked about if it
+        // turns up.
+        let there: Option<KnownHost> = store.get(KNOWN_HOSTS, &id)?;
+        if there.is_none_or(|there| there.last_seen < known.last_seen) {
+            let host = canonical_host(&known.host);
+            store.put(KNOWN_HOSTS, &id, &KnownHost { host, ..known })?;
+        }
+        store.delete(KNOWN_HOSTS, &before)?;
+    }
+    Ok(())
 }
 
 /// Say that what is trusted or refused for a host is not what it was, so that
@@ -235,7 +323,7 @@ impl HostKeyVerifier for StoreVerifier {
         let now = now_ms();
         let remember = |first_seen: i64| {
             let record = KnownHost {
-                host: host.trim().to_ascii_lowercase(),
+                host: canonical_host(host),
                 port,
                 algorithm: key.algorithm.clone(),
                 fingerprint: key.fingerprint.clone(),
@@ -343,16 +431,25 @@ struct Refused {
     devices: Vec<Owner>,
 }
 
-/// The inventory devices with this address and SSH port.
-fn devices_at(app: &App, devices: &[Device], host: &str, port: u16) -> Vec<Owner> {
-    let id = known_host_id(host, port);
+/// The inventory devices that are reached over SSH, by [`known_host_id`].
+fn by_endpoint(devices: &[Device]) -> HashMap<String, Vec<&Device>> {
+    let mut endpoints: HashMap<String, Vec<&Device>> = HashMap::new();
+    for device in devices {
+        if device.transport == Transport::Ssh
+            && let Ok(port) = u16::try_from(device.port.unwrap_or(22))
+        {
+            endpoints
+                .entry(known_host_id(&device.address, port))
+                .or_default()
+                .push(device);
+        }
+    }
+    endpoints
+}
+
+fn owners(app: &App, devices: &[&Device]) -> Vec<Owner> {
     let mut owners: Vec<Owner> = devices
         .iter()
-        .filter(|device| device.transport == Transport::Ssh)
-        .filter(|device| {
-            u16::try_from(device.port.unwrap_or(22))
-                .is_ok_and(|port| known_host_id(&device.address, port) == id)
-        })
         .map(|device| Owner {
             id: device.id.clone(),
             name: device.name.clone(),
@@ -382,6 +479,9 @@ fn key_command(app: &App, device: &Device) -> Option<String> {
 
 fn refused(app: &App) -> AppResult<Vec<Refused>> {
     let devices: Vec<Device> = app.store().list(DEVICES)?;
+    // Looked up, not searched for: under the strict policy every device of a
+    // large network can wait here at once.
+    let endpoints = by_endpoint(&devices);
     let mut refusals = app.state::<ConnectState>().refusals.list();
     // The newest first: it is most likely the one somebody has come for.
     refusals.sort_by(|a, b| {
@@ -393,9 +493,15 @@ fn refused(app: &App) -> AppResult<Vec<Refused>> {
     });
     Ok(refusals
         .into_iter()
-        .map(|refusal| Refused {
-            devices: devices_at(app, &devices, &refusal.mismatch.host, refusal.mismatch.port),
-            refusal,
+        .map(|refusal| {
+            let id = known_host_id(&refusal.mismatch.host, refusal.mismatch.port);
+            Refused {
+                devices: endpoints
+                    .get(&id)
+                    .map(|devices| owners(app, devices))
+                    .unwrap_or_default(),
+                refusal,
+            }
         })
         .collect())
 }
@@ -443,7 +549,7 @@ fn trust(app: &App, params: TrustParams) -> AppResult<KnownHost> {
     let before: Option<KnownHost> = app.store().get(KNOWN_HOSTS, &id)?;
     let now = now_ms();
     let record = KnownHost {
-        host: params.host.trim().to_ascii_lowercase(),
+        host: canonical_host(&params.host),
         port: params.port,
         algorithm: params.algorithm,
         fingerprint: params.fingerprint,
@@ -452,16 +558,18 @@ fn trust(app: &App, params: TrustParams) -> AppResult<KnownHost> {
         last_seen: now,
     };
     app.store().put(KNOWN_HOSTS, &id, &record)?;
-    app.state::<ConnectState>().refusals.settle(&id, |refusal| {
+    let connect = app.state::<ConnectState>();
+    connect.refusals.settle(&id, |refusal| {
         refusal.mismatch.presented.fingerprint == record.fingerprint
     });
+    connect.refusals.decided(&id);
     let devices: Vec<Device> = app.store().list(DEVICES)?;
-    let owners = devices_at(app, &devices, &record.host, record.port);
+    let endpoints = by_endpoint(&devices);
     app.audit(
         "hostkeys.trust",
         // Filed under the device when it can only be the one.
-        match owners.as_slice() {
-            [only] => Some(only.id.as_str()),
+        match endpoints.get(&id).map(Vec::as_slice) {
+            Some([only]) => Some(only.id.as_str()),
             _ => None,
         },
         format!(
@@ -487,10 +595,11 @@ fn trust(app: &App, params: TrustParams) -> AppResult<KnownHost> {
 fn forget(app: &App, params: HostParams) -> AppResult<bool> {
     let id = known_host_id(&params.host, params.port);
     let removed = app.store().delete(KNOWN_HOSTS, &id)?;
-    let settled = app
-        .state::<ConnectState>()
+    let connect = app.state::<ConnectState>();
+    let settled = connect
         .refusals
         .settle(&id, |refusal| refusal.mismatch.known.is_some());
+    connect.refusals.decided(&id);
     if removed {
         app.audit(
             "hostkeys.forget",
@@ -529,6 +638,7 @@ mod tests {
     use super::super::tests::ssh_server;
     use super::super::{CliOptions, cli};
     use super::*;
+    use crate::app::{AppBuilder, AppConfig};
     use crate::testing::{self, Lab, lab};
 
     const HOST: &str = "192.0.2.10";
@@ -739,6 +849,154 @@ mod tests {
         assert_eq!(listed[0]["presented"]["fingerprint"], "SHA256:newer");
         assert!(listed[0]["since"].as_i64() > since.as_i64());
         assert_eq!(audited(app, "connect.host_key_changed").await.len(), 2);
+    }
+
+    /// Two devices that were given one address, or somebody who steps in only
+    /// now and then: the right key is shown in between.
+    #[tokio::test]
+    async fn a_wrong_key_that_comes_and_goes_is_one_finding_and_keeps_its_first_hour() {
+        let (lab, _) = with_device().await;
+        let app = &lab.app;
+        shows(app, HOST, &key("old")).await.unwrap();
+        let mut since = Vec::new();
+        for _ in 0..4 {
+            shows(app, HOST, &key("other")).await.unwrap_err();
+            since.push(refused(app).await[0]["since"].as_i64().unwrap());
+            shows(app, HOST, &key("old")).await.unwrap();
+            assert!(refused(app).await.is_empty());
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+        assert!(since.iter().all(|at| *at == since[0]), "{since:?}");
+        assert_eq!(audited(app, "connect.host_key_changed").await.len(), 1);
+
+        // Once somebody has decided about it, its return is news.
+        trust(app, HOST, &key("other")).await;
+        trust(app, HOST, &key("old")).await;
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        shows(app, HOST, &key("other")).await.unwrap_err();
+        assert!(refused(app).await[0]["since"].as_i64().unwrap() > since[0]);
+        assert_eq!(audited(app, "connect.host_key_changed").await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_key_nobody_confirmed_is_a_changed_key_once_another_is_known() {
+        let (lab, _) = with_device().await;
+        let app = &lab.app;
+        policy(app, "strict").await;
+        shows(app, HOST, &key("stranger")).await.unwrap_err();
+        assert!(audited(app, "connect.host_key_changed").await.is_empty());
+        // The device itself is met for the first time under another policy.
+        policy(app, "tofu").await;
+        shows(app, HOST, &key("right")).await.unwrap();
+        shows(app, HOST, &key("stranger")).await.unwrap_err();
+        assert_eq!(audited(app, "connect.host_key_changed").await.len(), 1);
+
+        // And by hand, while the stranger is still to be judged.
+        trust(app, HOST, &key("made again")).await;
+        shows(app, HOST, &key("stranger")).await.unwrap_err();
+        assert_eq!(audited(app, "connect.host_key_changed").await.len(), 2);
+        assert_eq!(
+            refused(app).await[0]["known"]["fingerprint"],
+            "SHA256:made again"
+        );
+    }
+
+    #[test]
+    fn a_key_that_has_not_turned_up_for_a_day_is_news_when_it_does() {
+        let refusals = Refusals::default();
+        let mismatch = Mismatch {
+            host: HOST.into(),
+            port: 22,
+            known: None,
+            presented: (&key("other")).into(),
+            accepted: false,
+        };
+        let comes_and_goes = |now| {
+            let new = refusals.note("h:22", mismatch.clone(), now);
+            refusals.settle("h:22", |_| true);
+            new
+        };
+        assert!(comes_and_goes(0));
+        assert!(!comes_and_goes(REMEMBERED_FOR - 1));
+        assert!(comes_and_goes(2 * REMEMBERED_FOR), "a day and more later");
+        // While it waits to be judged it is never news, however seldom the
+        // host is asked.
+        refusals.note("h:22", mismatch.clone(), 3 * REMEMBERED_FOR);
+        assert!(!refusals.note("h:22", mismatch.clone(), 9 * REMEMBERED_FOR));
+    }
+
+    #[tokio::test]
+    async fn a_key_is_known_however_its_ipv6_address_is_written() {
+        let (lab, _) = with_device().await;
+        let app = &lab.app;
+        for (name, address) in [("V6-1", "2001:DB8:0:0::10"), ("V6-2", "2001:db8::1")] {
+            device(app, json!({"name": name, "address": address})).await;
+        }
+        shows(app, "2001:db8::10", &key("right")).await.unwrap();
+        // A first contact would take any key.
+        for written in ["2001:DB8::10", "2001:0db8:0:0:0:0:0:10", " 2001:db8:0::10 "] {
+            shows(app, written, &key("wrong")).await.unwrap_err();
+            shows(app, written, &key("right")).await.unwrap();
+        }
+        shows(app, "2001:db8:0::10", &key("wrong"))
+            .await
+            .unwrap_err();
+        let listed = refused(app).await;
+        assert_eq!(listed.len(), 1, "{listed:#?}");
+        assert_eq!(listed[0]["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["devices"][0]["name"], "V6-1");
+        trust(app, "2001:0DB8::10", &key("wrong")).await;
+        shows(app, "2001:db8::10", &key("wrong")).await.unwrap();
+        assert!(refused(app).await.is_empty());
+        let known = app.rpc("hostkeys.list", Value::Null).await.unwrap();
+        assert_eq!(known.as_array().unwrap().len(), 1, "{known:#}");
+        assert_eq!(known[0]["host"], "2001:db8::10");
+    }
+
+    #[test]
+    fn a_key_remembered_under_another_spelling_is_still_the_one_it_has_to_be() {
+        let mut builder = AppBuilder::new(AppConfig::in_memory()).unwrap();
+        let store = builder.store().clone();
+        let known = |host: &str, fingerprint: &str, last_seen| KnownHost {
+            host: host.into(),
+            port: 22,
+            fingerprint: fingerprint.into(),
+            last_seen,
+            ..KnownHost::default()
+        };
+        for known in [
+            known("2001:db8:0::1", "SHA256:one", 5),
+            known("2001:db8:0::2", "SHA256:earlier", 5),
+            known("2001:db8::2", "SHA256:later", 9),
+            known("2001:db8:0::3", "SHA256:later", 9),
+            known("2001:db8::3", "SHA256:earlier", 5),
+            known("sw1.example.net", "SHA256:name", 5),
+        ] {
+            let id = format!("{}:{}", known.host, known.port);
+            store.put(KNOWN_HOSTS, &id, &known).unwrap();
+        }
+        crate::init(&mut builder);
+        // Every start looks; the second has nothing to do.
+        for _ in 0..2 {
+            let mut listed: Vec<KnownHost> = store.list(KNOWN_HOSTS).unwrap();
+            listed.sort_by(|a, b| a.host.cmp(&b.host));
+            let listed: Vec<(&str, &str)> = listed
+                .iter()
+                .map(|known| (known.host.as_str(), known.fingerprint.as_str()))
+                .collect();
+            assert_eq!(
+                listed,
+                [
+                    ("2001:db8::1", "SHA256:one"),
+                    ("2001:db8::2", "SHA256:later"),
+                    ("2001:db8::3", "SHA256:later"),
+                    ("sw1.example.net", "SHA256:name"),
+                ]
+            );
+            let found: Option<KnownHost> = store.get(KNOWN_HOSTS, "2001:db8::1:22").unwrap();
+            assert_eq!(found.unwrap().fingerprint, "SHA256:one");
+            respell(&store).unwrap();
+        }
     }
 
     #[tokio::test]
