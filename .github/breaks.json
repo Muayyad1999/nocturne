@@ -1,0 +1,58 @@
+[
+ {
+  "name": "what was looked at is looked at again",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "if depth > NESTED || !seen.insert(policy) {",
+  "new": "seen.insert(policy);\n        if depth > NESTED {",
+  "test": "cargo test -p nocturne-drivers --lib -- hier"
+ },
+ {
+  "name": "an earlier change whose version is gone needs no switch",
+  "file": "crates/nocturne-changes/src/db.rs",
+  "old": "needed: before.is_none_or(",
+  "new": "needed: before.is_some_and(",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "a switch the device refused is on record",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "None => db::guard_cancelled(app, device_id),",
+  "new": "None => {}",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "a session lost while VLANs are read is not one",
+  "file": "crates/nocturne-changes/src/apart.rs",
+  "old": "if let Some(lost) = session.lost {",
+  "new": "if let Some(lost) = session.lost.filter(|_| false) {",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "VLANs are kept with the secrets in them",
+  "file": "crates/nocturne-changes/src/redact.rs",
+  "old": "        plan.apart = plan.apart.as_deref().map(|text| self.text(text));\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --lib -- redact"
+ },
+ {
+  "name": "an apply whose end cannot be written stays applying",
+  "file": "crates/nocturne-changes/src/rpc.rs",
+  "old": "if outcome.is_err()\n                && let Err",
+  "new": "if outcome.is_ok()\n                && let Err",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ },
+ {
+  "name": "the policy inside a class goes after the class has lost its rate",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        (Some(inside), None) => out.remove(path, inside),\n",
+  "new": "        (Some(_), None) => {}\n",
+  "test": "cargo test -p nocturne-drivers --lib -- hier"
+ },
+ {
+  "name": "a store that still refuses is not asked again",
+  "file": "crates/nocturne-changes/src/rpc.rs",
+  "old": "if close_unwritten(&app, &change_id).is_ok() {",
+  "new": "if change_id.is_empty() {",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ }
+]
