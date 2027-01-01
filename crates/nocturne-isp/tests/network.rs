@@ -976,3 +976,59 @@ async fn new_terms_for_a_day_to_come_are_not_sold_twice_until_it_comes() {
     amend(&second, 30, 7_000, 30).await;
     sold(20, 2, 10_000, "and changed from later still").await;
 }
+
+/// Home 50 from a day to come, and then twenty megabits from today until
+/// that day: three sets of terms and one plan, of which one is in force.
+#[tokio::test]
+async fn terms_put_in_before_a_change_already_agreed_do_not_make_it_a_second_plan() {
+    let isp = Isp::start(false, &[]).await;
+    let tariff = isp
+        .tariff("Home 10", 10, "flat", 5_000, "USD", "monthly")
+        .await;
+    let customer = isp
+        .customer("Changed Their Mind", "USD", json!({"tower": "Tower A"}))
+        .await;
+    isp.ok(
+        "isp.link.save",
+        json!({"name": "Tower A feed", "tower": "Tower A", "capacity_mbit": 100}),
+    )
+    .await;
+    let first = isp
+        .subscribe(&customer, &tariff, Some(now() - 40 * DAY_MS))
+        .await;
+    let day = |days: i64| day_text(Calendar::stored(0).day(now()) + days);
+    let amend = async |mbit: i64, from: String| {
+        isp.ok(
+            "isp.subscription.amend",
+            json!({"id": first, "mbit": mbit, "first_day": from}),
+        )
+        .await["subscription"]["id"]
+            .clone()
+    };
+    let agreed = amend(50, day(20)).await;
+    let between = amend(20, day(0)).await;
+
+    let usage = isp.ok("isp.usage", json!({})).await;
+    let row = usage_row(&usage, &customer);
+    assert_eq!(
+        (&row["sold_mbit"], &row["subscriptions"]),
+        (&json!(20), &json!(1)),
+        "{row}"
+    );
+    let capacity = list(&isp.ok("isp.capacity", json!({})).await);
+    assert_eq!(capacity[0]["sold_mbit"], json!(20));
+    let rows = list(
+        &isp.ok("isp.subscriptions", json!({"customer_id": customer}))
+            .await,
+    );
+    let of = |id: &serde_json::Value| {
+        rows.iter()
+            .find(|row| row["id"] == *id)
+            .expect("the terms")
+            .clone()
+    };
+    assert_eq!(of(&agreed)["amends"], between, "it follows those now");
+    assert_eq!(of(&agreed)["first_day"], json!(day(20)));
+    assert_eq!(of(&between)["last_day"], json!(day(19)));
+    assert_eq!(of(&between)["amends"], json!(first));
+}

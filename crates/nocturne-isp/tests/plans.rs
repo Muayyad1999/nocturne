@@ -1070,3 +1070,47 @@ async fn a_plan_keeps_its_days_when_the_business_changes_its_calendar() {
     );
     assert_eq!(DAY_MS, 86_400_000);
 }
+
+/// A change that was taken back stays taken back once other terms have gone
+/// on over its day: with both in force, every day from then on would be
+/// charged twice.
+#[tokio::test]
+async fn a_change_that_was_taken_back_cannot_go_on_beside_the_terms_that_came_instead() {
+    let isp = Isp::start(false, &[]).await;
+    let customer = isp.customer("Twice Amended", "IQD", json!({})).await;
+    let tariff = isp
+        .tariff("Home 50", 50, "flat", 35_000, "IQD", "monthly")
+        .await;
+    let first = sold(&isp, &customer, &tariff, &in_days(-40)).await;
+    let amend = async |mbit: i64, from: String| {
+        isp.ok(
+            "isp.subscription.amend",
+            json!({"id": first, "mbit": mbit, "first_day": from}),
+        )
+        .await["subscription"]
+            .clone()
+    };
+    let dropped = amend(100, in_days(20)).await;
+    isp.ok(
+        "isp.subscription.end",
+        json!({"id": dropped["id"], "ended_at": dropped["started_at"]}),
+    )
+    .await;
+    isp.ok("isp.subscription.end", json!({"id": first, "undo": true}))
+        .await;
+    amend(20, in_days(0)).await;
+    let err = isp
+        .err(
+            "isp.subscription.end",
+            json!({"id": dropped["id"], "undo": true}),
+        )
+        .await;
+    assert_eq!(err.code, "conflict", "{}", err.message);
+    let going_on = isp
+        .ok(
+            "isp.subscriptions",
+            json!({"customer_id": customer, "state": "active"}),
+        )
+        .await;
+    assert_eq!(list(&going_on).len(), 1, "{going_on:#}");
+}

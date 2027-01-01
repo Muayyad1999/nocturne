@@ -620,6 +620,11 @@ test reads the schema back to keep it that way. TypeScript:
     plan that is sold and has yet to begin replaces nothing, and counts from
     the day it is sold, as a tower's capacity has to.
 
+    **Terms put in before a change that is agreed already come between.** Home
+    50 from 1 February and then twenty megabits from today are one plan on
+    three sets of terms: the ones of today count until 31 January, and the
+    change of February now amends those (`amends`) and not the ones before.
+
     **`undo: true` takes an end back**, and the plan goes on as if none had
     been named. It is refused (`conflict`) when the plan has no end, when
     other terms have taken its place already — two plans would then charge

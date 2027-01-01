@@ -1182,6 +1182,28 @@ pub fn amend_subscription(
             updated_at: now,
             ..before
         };
+        // What was agreed for a later day in place of the old terms follows
+        // these ones now. Left pointing at terms that are over, it would be
+        // counted as a plan of its own until its day came, and could be let
+        // go on beside the plan it was to change.
+        for later in db::subscriptions(
+            conn,
+            &db::SubscriptionQuery {
+                customer_id: Some(after.customer_id.clone()),
+                ..db::SubscriptionQuery::default()
+            },
+        )? {
+            if later.amends.as_ref() == Some(&ended.id) && later.started_at > from {
+                db::put_subscription(
+                    conn,
+                    &Subscription {
+                        amends: Some(after.id.clone()),
+                        updated_at: now,
+                        ..later
+                    },
+                )?;
+            }
+        }
         db::put_subscription(conn, &ended)?;
         db::put_subscription(conn, &after)?;
         let warnings = billed_at_the_old_terms(conn, &business, &after)?;
