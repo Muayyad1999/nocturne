@@ -1,0 +1,23 @@
+[
+ {
+  "name": "2 Enter takes the first of the list",
+  "file": "ui/src/pages/terminal/SessionList.tsx",
+  "old": "go(entered);",
+  "new": "go(matches[1] ?? entered);",
+  "test": "pnpm --dir ui build && pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --trace off --retries=0 -g \"a name and Enter\""
+ },
+ {
+  "name": "poll behind the lock reads as done",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "                        unknown += 1;\n                        ctx.device(\n                            id,\n                            \"error\",",
+  "new": "                        unknown += 1;\n                        ctx.device(\n                            id,\n                            \"warn\",",
+  "test": "cargo test -p nocturne-monitor --lib -- locked"
+ },
+ {
+  "name": "a cancelled poll ends as done",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "return ctx.cut_short(result);",
+  "new": "return Ok(result);",
+  "test": "cargo test -p nocturne-monitor --lib -- rpc::"
+ }
+]
