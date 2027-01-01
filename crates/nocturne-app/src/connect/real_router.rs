@@ -156,7 +156,7 @@ async fn a_real_router_is_identified_and_then_read_whole() {
 async fn a_real_router_stores_long_lines_whole_and_their_echo_is_no_output() {
     let real = Real::from_environment();
     let mut session = real.sign_in("admin").await;
-    for (at, length) in [90, 300, 420, 490, 600, 900].into_iter().enumerate() {
+    for (at, length) in [90, 300, 420, 490, 600, 900, 2000].into_iter().enumerate() {
         let line = long_entry(at + 1, length);
         let comment = line.split('"').nth(1).unwrap().len();
         quietly(&mut session, &line).await;

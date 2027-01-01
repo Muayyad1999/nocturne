@@ -28,6 +28,11 @@ const WITH_OPTIONS: &str = "admin+ct511w4098h";
 #[derive(Clone, Default)]
 struct Router {
     signed_in: Arc<Mutex<Vec<String>>>,
+    /// Lets in one session at a time, as a device with one line does.
+    one_at_a_time: bool,
+    inside: Arc<Mutex<bool>>,
+    /// Somebody locks the vault of this app while a session is being ended.
+    locks: Option<App>,
 }
 
 impl Router {
@@ -80,15 +85,18 @@ impl SessionHandler for Router {
             kind: Some(TransportKind::Sim),
             ..ConnectionInfo::default()
         };
+        if std::mem::replace(&mut *self.inside.lock(), true) && self.one_at_a_time {
+            return None;
+        }
         let (connection, backend) = Connection::pair(info, 64);
-        tokio::spawn(Router::console(backend));
+        tokio::spawn(self.clone().console(backend));
         Some(connection)
     }
 }
 
 impl Router {
     /// The console, from the greeting until somebody quits.
-    async fn console(mut backend: Backend) {
+    async fn console(self, mut backend: Backend) {
         let say = |text: String| backend.output.send(Output::Data(text.into_bytes().into()));
         let prompt = "[admin@core-rtr] > ";
         let _ = say(format!("\r\n  MikroTik RouterOS 7.15.1\r\n\r\n{prompt}")).await;
@@ -108,6 +116,11 @@ impl Router {
                 }
                 let command = std::mem::take(&mut line);
                 if command == "quit" {
+                    if let Some(app) = &self.locks {
+                        app.rpc("vault.lock", Value::Null).await.unwrap();
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    *self.inside.lock() = false;
                     let _ = backend.output.send(Output::Closed { reason: None }).await;
                     return;
                 }
@@ -118,6 +131,9 @@ impl Router {
                 let _ = say(format!("{command}\r\n{answer}\r\n\r\n{prompt}")).await;
             }
         }
+        // Whoever goes without a word is missed a while later.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        *self.inside.lock() = false;
     }
 }
 
@@ -272,6 +288,42 @@ async fn a_device_that_refuses_the_options_after_it_was_identified_says_so_and_s
 }
 
 #[tokio::test]
+async fn a_device_that_lets_in_one_at_a_time_is_left_before_it_is_entered_again() {
+    let router = Router {
+        one_at_a_time: true,
+        ..Router::default()
+    };
+    let server = router.serve(&["admin", WITH_OPTIONS]).await;
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({"profile": ""})).await;
+    let mut session = cli(&app, &id, CliOptions::default()).await.unwrap();
+    session.read("/system identity print").await.unwrap();
+    session.close().await;
+    assert_eq!(router.signed_in(), ["admin", WITH_OPTIONS]);
+}
+
+#[tokio::test]
+async fn a_vault_locked_between_the_two_logins_is_what_the_error_says() {
+    let (app, credential) = app_as("admin").await;
+    app.rpc("vault.set_password", json!({"new": "correct horse"}))
+        .await
+        .unwrap();
+    let router = Router {
+        locks: Some(app.clone()),
+        ..Router::default()
+    };
+    let server = router.serve(&["admin", WITH_OPTIONS]).await;
+    let id = device(&app, &credential, &server, json!({"profile": ""})).await;
+
+    let err = cli(&app, &id, CliOptions::default()).await.err().unwrap();
+    assert!(err.message.contains("vault is locked"), "{err:?}");
+    assert_eq!(router.signed_in(), ["admin"]);
+    // Nothing is left half done: the next session is an ordinary one.
+    let known = inventory::state_of(&app, &id).unwrap().detected_profile;
+    assert_eq!(known.as_deref(), Some("mikrotik_routeros"));
+}
+
+#[tokio::test]
 async fn a_name_with_its_own_options_is_signed_in_once_to_be_identified() {
     let router = Router::default();
     let server = router.serve(&["admin+ct511w"]).await;
@@ -367,7 +419,7 @@ impl SessionHandler for TelnetRouter {
                     if typed.lock().len() % 2 == 1 {
                         say.push_str("\r\nPassword: ");
                     } else if lets_in {
-                        return Router::console(backend).await;
+                        return Router::default().console(backend).await;
                     } else {
                         say.push_str(
                             "\r\nLogin failed, incorrect username or password\r\n\r\nLogin: ",

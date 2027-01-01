@@ -503,6 +503,19 @@ impl CliSession {
         }
     }
 
+    /// [`CliSession::close`] for somebody about to sign in again: wait until
+    /// the device has ended the session too, for `within` at most. A device
+    /// that lets in one at a time refuses the next one until then, and a line
+    /// dropped before the last command was read leaves the session behind.
+    pub async fn close_and_wait(mut self, within: Duration) {
+        let exit = self.platform.profile.cli.exit.clone();
+        if exit.is_empty() || self.send_line(&exit, false).await.is_err() {
+            return;
+        }
+        let ended = async { while let Ok(Some(_)) = self.channel.recv().await {} };
+        let _ = tokio::time::timeout(within, ended).await;
+    }
+
     /// From now on Enter is `enter`, until the session is bound to another profile.
     pub(crate) fn set_enter(&mut self, enter: Option<String>) {
         self.enter = enter;
@@ -2191,8 +2204,10 @@ mod tests {
                 ],
             )
             .await;
+            // Only configuration takes a text of several lines.
+            let (wait, several) = (session.default_timeout(), command.contains('\n'));
             assert_eq!(
-                session.exec(command).await.unwrap().output,
+                session.roundtrip(command, wait, several).await.unwrap(),
                 *output,
                 "{what}"
             );

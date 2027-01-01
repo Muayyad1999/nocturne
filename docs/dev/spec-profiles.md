@@ -324,7 +324,8 @@ Every non-abstract profile fills, as far as the platform allows:
   `connect::cli` in the app hands it to the SSH server; `connect::open`, SFTP
   and jump hosts use the plain name. So does the session that asks a device of
   unknown type what it is; over SSH and Telnet `connect::cli` then ends that
-  session and hands out a second one, signed in with the suffix, because what
+  session, waits until the device has ended it too (3 s at most; some let in
+  one at a time), and hands out a second one, signed in with the suffix, because what
   the first would list is wrapped at 80 columns (seen on RouterOS 6.49.17 and
   7.16.2). On a serial line the first session stays: the port may still be held
   by it. A device whose type does not exist is not connected to at all, and the
