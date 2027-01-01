@@ -87,9 +87,9 @@ async fn trust(app: &App, host: &str, fingerprint: &str) {
 async fn the_alert_ends_when_somebody_trusts_the_key_and_the_next_refusal_is_news() {
     let world = world(Build::FULL).await;
     let app = &world.app;
-    world.device("SW1", "10.0.0.1").await;
+    let sw1 = world.device("SW1", "10.0.0.1").await;
     mismatch(app, "10.0.0.1", 22, PRESENTED);
-    mismatch(app, "10.0.0.2", 22, PRESENTED);
+    mismatch(app, "10.0.0.2", 22, ANOTHER);
     settle(app).await;
 
     // The right key again is nobody's decision.
@@ -101,14 +101,14 @@ async fn the_alert_ends_when_somebody_trusts_the_key_and_the_next_refusal_is_new
     assert_eq!(*world.fakes.cleared.lock(), Vec::<String>::new());
 
     trust(app, "10.0.0.1", PRESENTED).await;
-    let ended = world.fakes.cleared.lock().clone();
-    assert!(
-        ended.contains(&alert_key("10.0.0.1:22", PRESENTED)),
-        "{ended:?}"
-    );
-    assert!(
-        ended.iter().all(|key| key.contains(":10.0.0.1:22:")),
-        "the other host's key is still to be judged: {ended:?}"
+    assert_eq!(
+        *world.fakes.cleared.lock(),
+        [
+            alert_key("10.0.0.1:22", PRESENTED),
+            // As it was raised while an alert was the device's.
+            format!("detect:host_key_changed:{sw1}:10.0.0.1:22:{PRESENTED}"),
+        ],
+        "and the other host's key is still to be judged"
     );
 
     // A connection that met the key just before it was trusted.
