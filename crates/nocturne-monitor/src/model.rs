@@ -809,17 +809,31 @@ pub struct DeviceRecord {
     pub failures: u32,
     /// The damped verdict: `true` once `down_after` polls in a row failed.
     pub down: bool,
-    /// Whether something else than an echo (its management port, SNMP)
-    /// answered at the last poll that found the device there. Where this
-    /// machine may send no echo, only the silence of that says it is gone.
-    pub answers_otherwise: bool,
     /// When the device was last declared up again after being down; `None`
     /// until that has happened. Whatever a service check found before this
     /// was found on a device that was not there, and says nothing about the
     /// service now.
     pub up_since: Option<i64>,
+    /// What had answered when the device last proved to be there; `None`
+    /// until it has (and for one last polled before this was written down).
+    pub answered: Option<Answered>,
     /// The outcome of the last QoS read.
     pub qos: QosRecord,
+}
+
+/// Which of the questions every poll asks a device had answered when it last
+/// proved to be there. Silence to one of the others is how it always is, and
+/// no news: a firewall that drops echoes, an agent nobody ever switched on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Answered {
+    /// An echo, or a connection to its management port.
+    pub echoes: bool,
+    /// Its management port, which is asked where no echo was answered. While
+    /// this machine can send no echo, only the silence of that, or of SNMP,
+    /// says that the device is gone.
+    pub port: bool,
+    pub snmp: bool,
 }
 
 #[cfg(test)]

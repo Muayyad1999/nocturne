@@ -6,6 +6,7 @@ use nocturne_app::{App, AppResult, Router, inventory};
 use serde::Serialize;
 
 use crate::db::collections;
+use crate::held::Blind;
 use crate::interfaces::{self, InterfaceQuery};
 use crate::model::{Channel, DeviceHealth, DeviceRecord, IfStatus, Sources};
 use crate::poll::{self, PollNowParams};
@@ -17,8 +18,9 @@ use crate::{maintenance, snmp};
 /// device: a credential that is not set, a channel that cannot be reached.
 #[derive(Debug, Serialize)]
 pub struct Problem {
-    /// `unreachable`, `no_probe`, `snmp_credential`, `channel`, `ping_method`,
-    /// `maintenance`, `interfaces`, `checks`, `checks_blind`.
+    /// `vault_locked`, `unreachable`, `no_probe`, `snmp_credential`,
+    /// `channel`, `ping_method`, `maintenance`, `interfaces`, `checks`,
+    /// `checks_blind`.
     pub kind: &'static str,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -52,6 +54,19 @@ pub fn status(app: &App) -> AppResult<Status> {
 
     let mut monitored = 0u64;
     let mut problems = Vec::new();
+    // One problem for the one cause, before everything that follows from it
+    // and in the place of a line for each device it is the cause for.
+    if app.vault().is_locked() {
+        let blind = Blind::of(app)?;
+        if let Some(message) = blind.sentence() {
+            problems.push(Problem {
+                kind: "vault_locked",
+                message,
+                device_id: None,
+                count: Some(blind.devices as u64),
+            });
+        }
+    }
     let mut down: Vec<String> = Vec::new();
     for row in &devices {
         let device = &row.device;
@@ -74,6 +89,7 @@ pub fn status(app: &App) -> AppResult<Status> {
         monitored += 1;
         if plan.snmp
             && let Err(err) = snmp::target(app, device)
+            && !err.is_vault_locked()
         {
             problems.push(Problem {
                 kind: "snmp_credential",

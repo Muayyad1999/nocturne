@@ -1,0 +1,130 @@
+# Whole devices: what is seen of each, and what must come out. These were thought up with the rules, to show one thing each; the ones in
+# `published.yaml` were recorded somewhere.
+cases:
+  - {name: only a Dahua address, sees: {mac.registry: Zhejiang Dahua Technology},
+     expect: {builder: [possible, dahua], kind: unknown}}
+  - {name: a Dahua address on a powered port, sees: {mac.registry: Zhejiang Dahua Technology, port.poe_state: delivering},
+     expect: {builder: [possible, dahua], kind: [possible, camera]}}
+  - {name: 'a Dahua stream, no login',
+     sees: {mac.registry: Zhejiang Dahua Technology, ports.tcp: [80, 554, 37777], rtsp.status: 401,
+        rtsp.realm: Login to 4K0ABCDPAJ12345},
+     expect: {builder: [sure, dahua], kind: [likely, [camera, recorder]], model: unknown}}
+  - {name: the same after a Probe answer,
+     sees: {mac.registry: Zhejiang Dahua Technology, rtsp.status: 401, onvif.answers: true,
+        onvif.scope.hardware: DH-IPC-HFW2431S-S-S2},
+     expect: {model: [sure, DH-IPC-HFW2431S-S-S2], kind: [sure, camera], builder: [sure, dahua]}}
+  - {name: the same after a login,
+     sees: {mac.registry: Zhejiang Dahua Technology, onvif.manufacturer: Dahua, onvif.model: IPC-HFW2431S-S-S2},
+     login: [onvif.manufacturer, onvif.model],
+     expect: {brand: [confirmed, dahua], builder: [confirmed, dahua], model: [confirmed, IPC-HFW2431S-S-S2],
+        kind: [confirmed, camera]}}
+  - {name: a label on Dahua firmware,
+     sees: {mac.registry: Amcrest Technologies, onvif.manufacturer: Amcrest,
+        rtsp.realm: Login to 7ad8b2c5f0a14d0e9c3b1a2f4e5d6c7b},
+     login: [onvif.manufacturer], expect: {brand: [confirmed, amcrest], builder: [likely, dahua]}}
+  - {name: a manufacturer that says nothing,
+     sees: {mac.registry: Zhejiang Dahua Technology, onvif.manufacturer: General,
+        rtsp.sdp: "s=Media Server\na=packetization-supported:DH"},
+     login: [onvif.manufacturer], expect: {brand: [possible, dahua], builder: [sure, dahua]}}
+  - {name: a GeoVision with Uniview firmware,
+     sees: {mac.registry: GeoVision, onvif.manufacturer: GeoVision, rtsp.sdp: 's=VCP IPC Realtime stream'},
+     login: [onvif.manufacturer], expect: {brand: [confirmed, geovision], builder: [likely, uniview]}}
+  - {name: "a Wi-Fi camera with a module's address",
+     sees: {mac.registry: Hui Zhou Gaoshengda Technology, ports.tcp: [554, 2020],
+        rtsp.sdp: 's=Session streamed by "TP-LINK RTSP Server"'},
+     expect: {builder: [likely, tp_link], kind: [likely, [camera, recorder]]}}
+  - {name: a phone with a computer behind it,
+     sees: {mac.registry: YEALINK(XIAMEN) NETWORK TECHNOLOGY, lldp.med.class: 3, lldp.med.model: T46S,
+        lldp.capabilities: [bridge, telephone]},
+     expect: {kind: [sure, phone], model: [sure, T46S]}}
+  - {name: a printer,
+     sees: {mac.registry: Hewlett Packard, ports.tcp: [80, 631, 9100], ipp.make_and_model: HP LaserJet M404dn},
+     expect: {kind: [sure, printer], brand: [sure, hp], model: [sure, LaserJet M404dn]}}
+  - {name: a UPS,
+     sees: {mac.registry: AMERICAN POWER CONVERSION, ups.answers: true, ups.manufacturer: APC, ups.model: Smart-UPS 1500},
+     expect: {kind: [confirmed, ups], brand: [confirmed, apc], model: [confirmed, Smart-UPS 1500]}}
+  - {name: a random address, sees: {mac.local: true, name.any: iPhone}, expect: {kind: unknown, brand: unknown}}
+  - {name: a scale factory is not a camera, sees: {mac.registry: Shanghai Dahua Scale Factory},
+     expect: {builder: unknown, brand: unknown}}
+  - {name: nameless recorder, sees: {ports.tcp: [80, 34567], http.title: NETSurveillance WEB},
+     expect: {builder: [likely, xiongmai], kind: [likely, [camera, recorder]]}}
+  - {name: two B families that agree, sees: {mdns.type: _ipp._tcp, ipp.make_and_model: Brother HL-L5200DW series},
+     expect: {kind: [confirmed, printer], brand: [sure, brother]}}
+  - {name: a Uniview camera asked without a login,
+     sees: {mac.registry: Zhejiang Uniview Technologies, rtsp.status: 401,
+        ask.uniview_lapi.body: '{"Response":{"ResponseURL":"/LAPI/V1.0/System/DeviceBasicInfo","ResponseCode":3}}'},
+     expect: {builder: [sure, uniview], kind: [likely, [camera, recorder]]}}
+  - {name: a Dahua camera found by the standard question (a recorded answer),
+     sees: {onvif.answers: true, onvif.scope.name: Dahua, onvif.scope.hardware: IPC-HFW2228M-I1-V2},
+     expect: {brand: [sure, dahua], model: [sure, IPC-HFW2228M-I1-V2], kind: [sure, camera]}}
+  - {name: "a Dahua camera found by the maker's own search",
+     sees: {mac.registry: Zhejiang Dahua Technology, maker.brand: Dahua, maker.model: IPC-HDW2431T,
+        maker.serial: '5A0ABCDPAG12345', onvif.scope.hardware: IPC-HDW2431T},
+     expect: {brand: [sure, dahua], model: [confirmed, IPC-HDW2431T], serial: [sure, '5A0ABCDPAG12345'], kind: [confirmed, camera]}}
+  - {name: "the maker's interface after a login",
+     sees: {maker.brand: Hikvision, maker.model: DS-2CD2143G0-I, maker.serial: DS-2CD2143G0-I20190101AAWRD12345678},
+     login: [maker.brand, maker.model, maker.serial],
+     expect: {brand: [confirmed, hikvision], builder: [confirmed, hikvision], model: [confirmed, DS-2CD2143G0-I],
+        kind: [confirmed, camera]}}
+  - {name: a Dahua recorder over SNMP (a recorded answer),
+     sees: {snmp.sys_object_id: '1.3.6.1.4.1.1004849.3.2.10', snmp.sys_descr: DH-NVR4108HS-8P-4KS2},
+     expect: {builder: [sure, dahua], model: [sure, DH-NVR4108HS-8P-4KS2], kind: [sure, recorder]}}
+  - {name: "net-snmp's own number names nobody", sees: {snmp.sys_object_id: '1.3.6.1.4.1.8072.3.2.10'},
+     expect: {brand: unknown, builder: unknown}}
+  - {name: a number is compared arc by arc, sees: {snmp.sys_object_id: '1.3.6.1.4.1.99.1'}, expect: {brand: unknown}}
+  - {name: an engine number without any credential, sees: {snmp.engine_number: 318, mac.registry: AMERICAN POWER CONVERSION},
+     expect: {brand: [possible, apc], kind: unknown}}
+  - {name: two statements that exclude each other, sees: {ipp.make_and_model: HP LaserJet M404dn, mdns.type: _axis-nvr._tcp},
+     expect: {kind: [possible, [printer, recorder]]}}
+  - {name: weak signs stay weak,
+     sees: {ports.tcp: [554], port.poe_state: delivering, port.traffic_shape: steady-in,
+        mac.registry: Zhejiang Uniview Technologies},
+     expect: {kind: [possible, camera], builder: [possible, uniview]}}
+  - {name: a person says otherwise,
+     sees: {person.kind: recorder, rtsp.status: 401, onvif.scope.hardware: DH-IPC-HFW2431S-S-S2,
+        mac.registry: Zhejiang Dahua Technology},
+     expect: {kind: [sure, recorder]}, note: 'one word lower because the device says something else; both are shown'}
+  - {name: Hikvision made for another label, sees: {maker.oem: LTS, maker.model: CMIP9382},
+     expect: {brand: [sure, LTS], builder: [sure, hikvision], model: [sure, CMIP9382]}}
+  - {name: "a recorder that answers with somebody else's number",
+     sees: {mac.registry: Hangzhou Hikvision Digital Technology, snmp.sys_descr: Hikvision company products,
+        snmp.sys_object_id: '1.3.6.1.4.1.50001'},
+     expect: {builder: [sure, hikvision]}}
+  - {name: a camera known only through its recorder,
+     sees: {told.brand: Hikvision, told.model: DS-2CD2143G0-I, told.connected: true},
+     expect: {brand: [sure, hikvision], builder: [sure, hikvision], model: [sure, DS-2CD2143G0-I], kind: [sure, camera]}}
+  - {name: a new Dahua camera that nobody signed in to,
+     sees: {mac.registry: Zhejiang Dahua Technology, maker.search: dahua_search, maker.class: IPC,
+        maker.model: IPC-HFW2431S, maker.serial: '5A0ABCDPAG12345', maker.brand: General},
+     expect: {builder: [sure, dahua], kind: [sure, camera], model: [sure, IPC-HFW2431S], brand: [possible, dahua]}}
+  - {name: a door station under another label,
+     sees: {mac.registry: Zhejiang Dahua Technology, maker.search: dahua_search, maker.class: VTO, maker.model: VTO2000A},
+     expect: {builder: [sure, dahua], kind: [sure, intercom]}}
+  - {name: a phone by its neighbour entry, sees: {mac.registry: Cisco Systems, cdp.platform: Cisco IP Phone 8845},
+     expect: {kind: [sure, phone], brand: [possible, cisco]}}
+  - {name: a switch that answers its own tables,
+     sees: {snmp.forwards: bridge, snmp.bridge_ports: 24, snmp.sys_object_id: '1.3.6.1.4.1.14988.1', ports.tcp: [22, 80]},
+     expect: {kind: [sure, switch], brand: [possible, mikrotik]}}
+  - {name: a few ports switched together may be those of a small router,
+     sees: {snmp.forwards: bridge, snmp.bridge_ports: 5, snmp.sys_object_id: '1.3.6.1.4.1.14988.1'},
+     expect: {kind: [sure, [access_point, radio_bridge, router, switch, wireless_controller]], brand: [possible, mikrotik]}}
+
+  # What only looks like the thing it is taken for.
+  - {name: a server with virtual machines is no switch and no router,
+     sees: {mac.registry: Dell, snmp.forwards: router, snmp.bridge_ports: 1, ports.tcp: [22, 111, 443, 3306], port.behind: virtual},
+     expect: {kind: [possible, [hypervisor, server]]}}
+  - {name: a server that forwards for its containers, sees: {snmp.forwards: router, ports.tcp: [22, 2375, 9000]},
+     expect: {kind: unknown}}
+  - {name: a storage box that streams is no camera,
+     sees: {mac.registry: Synology, ports.tcp: [22, 80, 445, 554, 5000], rtsp.status: 401},
+     expect: {kind: [possible, storage], builder: [possible, synology]}}
+  - {name: "a recorder's list from before the last swap",
+     sees: {told.connected: false, told.brand: Hikvision, told.model: DS-2CD2143G0-I,
+        told.serial: DS-2CD2143G0-I20190101AAWRD12345678, mac.registry: Zhejiang Dahua Technology, maker.search: dahua_search,
+        maker.class: IPC, maker.model: IPC-HFW2431S, maker.serial: '5A0ABCDPAG12345'},
+     expect: {builder: [sure, dahua], brand: [possible, dahua], model: [sure, IPC-HFW2431S], serial: [sure, '5A0ABCDPAG12345'],
+        kind: [sure, camera]}}
+  - {name: a recorder's list that does not say whether it was checked, sees: {told.brand: Hikvision, told.model: DS-2CD2143G0-I},
+     expect: {brand: unknown, model: unknown, kind: unknown}}
+  - {name: a bridge table with one port is an uplink and no switch, sees: {snmp.forwards: bridge, snmp.bridge_ports: 1},
+     expect: {kind: unknown}}

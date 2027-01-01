@@ -15,6 +15,7 @@ import {
   formatNumber,
   formatPercent,
   formatRate,
+  plural,
   type Numeric,
 } from '@/lib/format';
 import { formatDateTime } from '@/lib/time';
@@ -451,4 +452,13 @@ export function deviceStatus(device: {
 /** The tone of a count badge: quiet at zero, loud when it is a problem. */
 export function countTone(count: number, tone: Tone): Tone {
   return count > 0 ? tone : 'neutral';
+}
+
+/** What a locked vault means for a notification channel, and how many notices it holds up. */
+export function waitsForVault(channel: Pick<ChannelRow, 'held'>): string {
+  const goesOut =
+    channel.held > 0
+      ? `${plural(channel.held, 'notice waits and goes out by itself', 'notices wait and go out by themselves')} then.`
+      : 'What there is to say goes out by itself then.';
+  return `Nothing is sent to this channel until somebody enters the master password: its address or password is in the vault. ${goesOut}`;
 }

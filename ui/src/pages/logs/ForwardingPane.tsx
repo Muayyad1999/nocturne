@@ -119,7 +119,7 @@ export function ForwardingPane({ capabilities, status }: ForwardingPaneProps) {
       // whether a forwarder is failing is the column that must not be out of view.
       id: 'state',
       header: 'State',
-      width: 150,
+      width: 168,
       required: true,
       cell: ({ status: reported }) => {
         const view = stateView(reported);
