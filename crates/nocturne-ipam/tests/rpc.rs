@@ -1053,7 +1053,28 @@ async fn an_address_a_router_holds_is_not_free_because_its_agent_does_not_serve_
         json!(["2001:db8:35::1/64"]),
         "{now}"
     );
+    // Each address is as old as its own read, and not seen anew with every poll.
+    let mut stored =
+        nocturne_app::collect::latest(&app, &router, nocturne_drivers::model::Kind::Interfaces)
+            .expect("the store answers")
+            .expect("it has been read");
+    let months_ago = stored.collected_at - 90 * 86_400_000;
+    for kept in &mut stored.kept {
+        kept.at = months_ago;
+    }
+    app.store()
+        .put("collected.interfaces", &router, &stored)
+        .expect("stored");
     ok(&app, "ipam.sync", json!({})).await;
+    for (ip, source, at) in [
+        ("10.35.1.1", "snmp", stored.collected_at),
+        ("2001:db8:35::1", "cli", months_ago),
+    ] {
+        let one = ok(&app, "ipam.address.get", json!({"ip": ip})).await;
+        let seen = &one["address"]["observations"][0];
+        assert_eq!(seen["collector"], source, "{one}");
+        assert_eq!(seen["collected_at"], at, "{one}");
+    }
 
     for (cidr, own, free) in [
         ("10.35.1.0/24", "10.35.1.1", "10.35.1.2"),

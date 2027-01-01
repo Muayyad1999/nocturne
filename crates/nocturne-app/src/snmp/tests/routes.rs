@@ -104,7 +104,7 @@ async fn what_an_agent_does_not_know_of_a_route_is_not_made_up() {
         setup.missing("routes").await[0]
             .as_str()
             .unwrap()
-            .contains("1 routes name an interface the agent does not list")
+            .contains("1 route is over an interface the agent does not list")
     );
 }
 
@@ -217,6 +217,6 @@ async fn no_routes_no_table_and_a_table_that_makes_no_sense_are_three_things() {
         setup.missing("routes").await[0]
             .as_str()
             .unwrap()
-            .contains("1 of 2 routes are left out")
+            .contains("1 route is left out of 2,")
     );
 }

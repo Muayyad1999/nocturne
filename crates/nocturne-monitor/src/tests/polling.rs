@@ -57,6 +57,8 @@ async fn partial_loss_is_recorded_without_calling_the_device_down() {
 async fn down_takes_two_failures_and_up_takes_one_success() {
     let harness = Harness::new().await;
     let id = harness.device("SW1", "10.0.0.1", json!({})).await;
+    assert!(harness.poll(&id).await.ok);
+    tokio::time::sleep(Duration::from_secs(60)).await;
     harness.probe.down("10.0.0.1");
 
     // One failure: still up, because one lost poll is not an outage.

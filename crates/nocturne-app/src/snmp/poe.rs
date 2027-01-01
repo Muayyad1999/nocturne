@@ -188,7 +188,8 @@ impl Reader {
         }
         if lost > 0 && !by_interface {
             self.missing(format!(
-                "{lost} ports that can give power are left out, because nothing the agent says ties them to an interface"
+                "{} left out, because nothing the agent says ties it to an interface",
+                text::there_are(lost, "power port")
             ));
         }
         Ok(Some(

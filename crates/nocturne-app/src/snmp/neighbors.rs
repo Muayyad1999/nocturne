@@ -146,17 +146,20 @@ impl Reader {
         }
         if unreadable > 0 {
             self.missing(format!(
-                "{unreadable} LLDP neighbours are left out, because the agent lists them under numbers that LLDP-MIB does not have"
+                "{} left out, because the agent's numbers for it are not those of LLDP-MIB",
+                text::there_are(unreadable, "LLDP neighbour")
             ));
         }
         if nameless > 0 {
             self.missing(format!(
-                "{nameless} LLDP neighbours are listed with neither a name nor an address, so there is nothing to call them by"
+                "{} listed with neither a name nor an address, so there is nothing to go by",
+                text::there_are(nameless, "LLDP neighbour")
             ));
         }
         if nowhere > 0 {
             self.missing(format!(
-                "the agent does not say on which interface {nowhere} of its LLDP neighbours are"
+                "{} listed without a word about the interface",
+                text::there_are(nowhere, "LLDP neighbour")
             ));
         }
         Ok(Heard::From(found))
@@ -402,7 +405,8 @@ impl Reader {
         }
         if unknown > 0 {
             self.missing(format!(
-                "{unknown} CDP neighbours are on an interface the agent does not list"
+                "{} on an interface the agent does not list",
+                text::there_are(unknown, "CDP neighbour")
             ));
         }
         Ok(Heard::From(found))

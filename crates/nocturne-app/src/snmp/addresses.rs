@@ -120,7 +120,8 @@ impl Reader {
         }
         if elsewhere > 0 {
             self.missing(format!(
-                "{elsewhere} of the device's IP addresses are on interfaces the agent does not list"
+                "{} on an interface the agent does not list",
+                text::there_are(elsewhere, "IP address")
             ));
         }
         Ok(addresses)

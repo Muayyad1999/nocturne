@@ -142,14 +142,15 @@ impl Reader {
         }
         if table.unreadable > 0 {
             self.missing(format!(
-                "{} of {} routes are left out, because where they lead cannot be read",
-                table.unreadable, table.listed
+                "{} left out of {}, because where it leads cannot be read",
+                text::there_are(table.unreadable, "route"),
+                table.listed
             ));
         }
         if table.elsewhere > 0 {
             self.missing(format!(
-                "{} routes name an interface the agent does not list, so theirs is left empty",
-                table.elsewhere
+                "{} over an interface the agent does not list, which is left empty",
+                text::there_are(table.elsewhere, "route")
             ));
         }
         Ok(Some(table.routes.into_values().collect()))

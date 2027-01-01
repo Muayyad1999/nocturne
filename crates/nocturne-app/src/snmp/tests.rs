@@ -435,7 +435,7 @@ async fn an_address_that_cannot_be_put_on_a_port_is_said_to_be_missing_and_none_
     assert_eq!(on(&stored["rows"]).len(), 2, "{stored}");
     assert_eq!(
         stored["missing"],
-        json!(["1 addresses are on bridge ports 57, which the agent ties to no interface"])
+        json!(["1 address is on a bridge port the agent ties to no interface: 57"])
     );
     let status = setup
         .app

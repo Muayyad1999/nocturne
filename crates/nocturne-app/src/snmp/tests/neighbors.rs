@@ -165,7 +165,7 @@ async fn a_neighbour_is_put_on_the_port_the_agent_means_whichever_way_it_numbers
         if on.is_empty() {
             assert_eq!(
                 missing,
-                json!(["the agent does not say on which interface 1 of its LLDP neighbours are"]),
+                json!(["1 LLDP neighbour is listed without a word about the interface"]),
                 "it says so rather than taking one"
             );
         } else {
@@ -355,7 +355,7 @@ async fn a_neighbour_under_a_number_the_mib_does_not_have_is_counted_and_spoils_
     );
     let missing = stored["missing"][0].as_str().unwrap();
     assert!(
-        missing.contains("1 LLDP neighbours are left out"),
+        missing.contains("1 LLDP neighbour is left out"),
         "{missing}"
     );
 
@@ -444,7 +444,7 @@ async fn a_neighbour_may_announce_anything_and_stays_one_row_of_text() {
     assert_eq!(
         setup.missing("neighbors").await,
         json!([
-            "1 LLDP neighbours are listed with neither a name nor an address, so there is nothing to call them by"
+            "1 LLDP neighbour is listed with neither a name nor an address, so there is nothing to go by"
         ])
     );
 }

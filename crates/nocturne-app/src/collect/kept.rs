@@ -34,6 +34,13 @@ pub struct Kept {
     pub rows: Vec<String>,
 }
 
+impl Kept {
+    /// Whether it is this column, of the row with this name.
+    pub fn is_of(&self, field: &str, row: &str) -> bool {
+        self.field == field && (self.rows.is_empty() || self.rows.iter().any(|name| name == row))
+    }
+}
+
 /// Among which rows a new read has to say a column of one of them, for the
 /// others to have none.
 #[derive(Clone, Copy, PartialEq, Eq)]

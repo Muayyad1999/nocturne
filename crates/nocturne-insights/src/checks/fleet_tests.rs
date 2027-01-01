@@ -72,9 +72,24 @@ fn software_inconsistent_table() {
         ("d", "C9300-48P", "Everest 16.6.7"),
     ]);
     two_ways.devices[3].facts.as_mut().unwrap().source = "snmp".into();
-    let two_ways = run("software_inconsistent", &two_ways);
-    assert!(two_ways.findings.is_empty());
-    assert_eq!(two_ways.skips().count(), 1);
+    let report = run("software_inconsistent", &two_ways);
+    assert!(report.findings.is_empty());
+    assert_eq!(report.skips().count(), 1);
+
+    // Nor when the agents were asked last, and one of them says no version, so
+    // that the command line's was kept.
+    for (at, data) in two_ways.devices.iter_mut().enumerate() {
+        let facts = data.facts.as_mut().unwrap();
+        facts.source = "snmp".into();
+        if at < 3 {
+            facts.rows[0].os_version = "Everest 16.6.7".into();
+        } else {
+            facts.rows[0].os_version = "16.6.7".into();
+            facts.kept = vec![kept("os_version", "cli", &[])];
+        }
+    }
+    let report = run("software_inconsistent", &two_ways);
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
 
     // Not enough data: two devices on two versions. There is no majority, so
     // there is no way to say which is the odd one out.

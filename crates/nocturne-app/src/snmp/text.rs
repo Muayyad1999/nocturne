@@ -8,6 +8,15 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use nocturne_snmp::Value;
 
+/// The beginning of a sentence about how many: "1 route is", "2 addresses are".
+pub fn there_are(count: usize, of_what: &str) -> String {
+    match count {
+        1 => format!("1 {of_what} is"),
+        _ if of_what.ends_with('s') => format!("{count} {of_what}es are"),
+        _ => format!("{count} {of_what}s are"),
+    }
+}
+
 /// The most characters of one string that are kept. A `DisplayString` and
 /// every string of LLDP end at 255; an agent that sends sixty thousand is not
 /// naming anything.

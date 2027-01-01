@@ -42,7 +42,7 @@ fn software_of(
         let facts = data.facts.as_ref()?;
         Some((
             facts.one()?.model.trim().to_string(),
-            facts.source == "snmp",
+            facts.source_of("os_version", "") == "snmp",
         ))
     };
     // (model, whether an agent said so) → version → devices

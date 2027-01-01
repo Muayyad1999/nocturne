@@ -194,14 +194,14 @@ pub fn harvest(app: &App, device_ids: &[String]) -> AppResult<Harvest> {
             Some(stored) => {
                 coverage.interfaces_at = Some(stored.collected_at);
                 for interface in stored.typed::<Interface>() {
-                    for text in interface.ipv4.iter().chain(interface.ipv6.iter()) {
-                        match from_interface(
-                            device,
-                            &interface,
-                            text,
-                            stored.collected_at,
-                            &stored.source,
-                        ) {
+                    // An address the last read could not say is as old as the
+                    // read that did, and is not seen anew with every poll.
+                    let v4 = stored.read_of("ipv4", &interface.name);
+                    let v6 = stored.read_of("ipv6", &interface.name);
+                    let addresses = interface.ipv4.iter().map(|text| (text, v4));
+                    let addresses = addresses.chain(interface.ipv6.iter().map(|text| (text, v6)));
+                    for (text, (source, at)) in addresses {
+                        match from_interface(device, &interface, text, at, source) {
                             Some(observation) => {
                                 coverage.addresses_configured += 1;
                                 harvest.interfaces.push(observation);

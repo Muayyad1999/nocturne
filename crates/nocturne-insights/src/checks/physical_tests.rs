@@ -327,6 +327,17 @@ fn mtu_mismatch_table() {
     let report = run("mtu_mismatch", &over_snmp);
     assert!(report.findings.is_empty());
     assert_eq!(report.skips().count(), 2);
+
+    // Whoever read the rest of the port since: it goes by who said the MTU.
+    let read = over_snmp.devices[0].interfaces.as_mut().unwrap();
+    let name = read.rows[0].name.clone();
+    read.source = "cli".into();
+    read.kept = vec![kept("mtu", "snmp", &[&name])];
+    assert!(run("mtu_mismatch", &over_snmp).findings.is_empty());
+    let read = over_snmp.devices[0].interfaces.as_mut().unwrap();
+    read.source = "snmp".into();
+    read.kept = vec![kept("mtu", "cli", &[&name])];
+    assert_eq!(run("mtu_mismatch", &over_snmp).findings.len(), 1);
 }
 
 // --------------------------------------------------------- interface errors

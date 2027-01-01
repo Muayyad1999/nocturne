@@ -1,7 +1,8 @@
 /**
  * What is wrong with what was read of one kind: that the last read failed, and
- * why; what the device has that could not be read into a row; and which columns
- * are older than the rest, because this way to the device does not say them.
+ * why; that the device has since been asked and had none to give; what it has
+ * that could not be read into a row; and which columns are older than the rest,
+ * because this way to the device does not say them.
  *
  * A failed read never replaces what an earlier one stored, so the rows on the
  * screen may be true and old. Saying only how old they are would leave the
@@ -11,10 +12,17 @@
 import { Info, TriangleAlert } from 'lucide-react';
 import { useMemo } from 'react';
 import { useRpc } from '@/api/hooks';
-import type { CollectFailure, CollectFailuresParams, KeptColumn, Kind } from '@/api/types/core';
+import type {
+  CollectAbsence,
+  CollectFailure,
+  CollectFailuresParams,
+  KeptColumn,
+  Kind,
+} from '@/api/types/core';
 import { Icon } from '@/design/Icon';
 import { TimeAgo } from '@/design/TimeAgo';
 import { plural } from '@/lib/format';
+import { Absent } from './Absent';
 import { KIND_LABEL, SOURCE_LABEL } from './device';
 import styles from './ReadTrouble.module.css';
 
@@ -80,14 +88,19 @@ function byRead(kept: readonly KeptColumn[]): { source: string; at: number; what
 
 export interface ReadTroubleProps {
   failure: CollectFailure | undefined;
+  /**
+   * For what has been read before: that the device had none to give since, which
+   * is why it grows old, and how else it is to be had.
+   */
+  absence?: CollectAbsence;
   /** As `collect.get` and `collect.status` have it. */
   missing?: readonly string[];
   /** As `collect.get` has it. */
   kept?: readonly KeptColumn[];
 }
 
-export function ReadTrouble({ failure, missing = [], kept = [] }: ReadTroubleProps) {
-  if (!failure && missing.length === 0 && kept.length === 0) return null;
+export function ReadTrouble({ failure, absence, missing = [], kept = [] }: ReadTroubleProps) {
+  if (!failure && !absence && missing.length === 0 && kept.length === 0) return null;
   return (
     <div className={styles.trouble} data-tone={failure ? 'warn' : 'note'}>
       <Icon icon={failure ? TriangleAlert : Info} size={14} className={styles.icon} />
@@ -115,6 +128,7 @@ export function ReadTrouble({ failure, missing = [], kept = [] }: ReadTroublePro
             </p>
           </>
         )}
+        {absence && !failure && <Absent absence={absence} />}
         {missing.length > 0 && (
           <>
             <p>

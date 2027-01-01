@@ -91,6 +91,26 @@ export const toast = {
 };
 
 export const notifications = {
+  /**
+   * Adds a line to the bell's history and its unread count without showing a
+   * toast: for something the person was already told another way (an alert
+   * that rang, with its strip), so a person coming back sees what happened.
+   */
+  record(tone: ToastTone, title: string, options: Pick<ToastOptions, 'description'> = {}): number {
+    const item: ToastItem = {
+      id: nextId++,
+      tone,
+      title,
+      description: options.description,
+      duration: null,
+      at: Date.now(),
+    };
+    useToasts.setState((state) => ({
+      history: [item, ...state.history].slice(0, HISTORY_LIMIT),
+      unread: state.unread + 1,
+    }));
+    return item.id;
+  },
   markAllRead(): void {
     useToasts.setState({ unread: 0 });
   },

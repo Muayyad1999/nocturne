@@ -1,0 +1,140 @@
+# Whole devices nobody here thought up: what each says over a protocol stands here word for word as somebody published it (`from`), from
+# recordings and from the tests of other projects. One device is often not recorded as a whole. What was put beside the recording,
+# because such a device shows it anyway or to make it harder (the register of its MAC block, open ports, power from its port, a text of
+# another recording), is named in its `note` after "added". What must come out was written down first. Where the packs were wrong they
+# were changed; where the expectation was wrong, by one word of certainty or by a label, it was.
+cases:
+  # ---- pictures and doors
+  - {name: an Axis camera on Wi-Fi, from: ha,
+     sees: {mac.registry: Axis Communications AB, dhcp.host_name: axis-00408c123456, mdns.type: _axis-video._tcp,
+        mdns.name: AXIS M1065-LW - 00408C123456, ssdp.manufacturer: AXIS, ssdp.model: AXIS M1065-LW,
+        ssdp.friendly_name: AXIS M1065-LW - 00408C123456, ssdp.server: 'Linux/4.14.173-axis8, UPnP/1.0, Portable SDK for UPnP devices/1.8.7',
+        ssdp.device_type: 'urn:schemas-upnp-org:device:Basic:1'},
+     expect: {kind: [confirmed, camera], brand: [sure, axis], builder: [sure, axis], model: [sure, M1065-LW]}}
+  - {name: an old Axis camera that only greets over FTP, from: recog,
+     sees: {ftp.banner: 'AXIS 216FD Network Fixed Dome Camera 4.47 (Mar 13 2008) ready.'},
+     expect: {kind: [likely, camera], brand: [likely, axis]}}
+  - {name: an Axis door controller, from: recog,
+     sees: {ftp.banner: 'AXIS A1001 Network Door Controller 1.65.1.1 (2018) ready.'},
+     expect: {kind: [likely, access_control], brand: [likely, axis]}}
+  - {name: an Axis door station that is called like a telephone, from: recog,
+     sees: {sip.user_agent: AXIS A8105-E Network Video Door Station},
+     expect: {kind: [sure, intercom], brand: [sure, axis], model: [sure, A8105-E]}}
+  - {name: a door station that announces the service of another maker, from: ha,
+     sees: {mac.registry: Bird Home Automation, mdns.type: _axis-video._tcp, mdns.name: Doorstation - abc123},
+     expect: {kind: [sure, intercom], builder: [possible, doorbird]}}
+  - {name: a Dahua camera by its stream alone, from: retina,
+     sees: {rtsp.sdp: "v=0\r\no=- 2252542845 2252542845 IN IP4 0.0.0.0\r\ns=Media Server\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\na=control:*\r\na=packetization-supported:DH\r\na=rtppayload-supported:DH\r\nm=video 0 RTP/AVP 96\r\n"},
+     expect: {builder: [likely, dahua], brand: unknown}}
+  - {name: a camera under another label with the same stream, from: retina, note: 'added: the register and the ports; its label is that of a maker who sells Dahua cameras',
+     sees: {mac.registry: Amcrest Technologies, ports.tcp: [80, 554, 37777],
+        rtsp.sdp: "v=0\r\no=- 2253040596 2253040596 IN IP4 0.0.0.0\r\ns=Media Server\r\na=packetization-supported:DH\r\nm=video 0 RTP/AVP 98\r\n"},
+     expect: {builder: [likely, dahua], brand: [possible, amcrest]}}
+  - {name: a Reolink camera by its stream, from: retina, note: 'added: the register and the name, from ha',
+     sees: {mac.registry: Reolink Innovation, dhcp.host_name: Reolink,
+        rtsp.sdp: "v=0\r\no=- 1619813458434609 1 IN IP4 192.168.5.206\r\ns=Session streamed by \"preview\"\r\ni=h264Preview_01_main\r\na=tool:LIVE555 Streaming Media v2013.04.08\r\na=type:broadcast\r\nm=video 0 RTP/AVP 96\r\n"},
+     expect: {builder: [sure, reolink], brand: [possible, reolink]}}
+  - {name: a nameless camera on Wi-Fi, from: recog, note: 'added: the register, of a maker of radio modules', sees: {mac.registry: Hui Zhou Gaoshengda Technology, rtsp.server: Hipcam RealServer/V1.0},
+     expect: {kind: [likely, camera], brand: unknown}}
+  - {name: a camera or a recorder by the certificate the works gave it, from: recog,
+     note: 'it says DVRNVR; that no camera carries it nobody has shown',
+     sees: {tls.subject: 'CN=www.hikvision.com,OU=DVRNVR,O=HIKVISION,L=HangZhou,ST=ZheJiang,C=CN'},
+     expect: {builder: [likely, hikvision], kind: [likely, [camera, recorder]]}}
+
+  # ---- the network
+  - {name: an access point of UniFi, from: recog, note: 'added: the register', sees: {snmp.sys_descr: UAP-AC-Mesh-Pro 4.3.21.11325, mac.registry: Ubiquiti},
+     expect: {kind: [sure, access_point], brand: [sure, ubiquiti], model: [sure, UAP-AC-Mesh-Pro]}}
+  - {name: an access point that asks for its address, from: recog, note: 'added: the register', sees: {dhcp.class: Cisco AP c701, mac.registry: Cisco Systems},
+     expect: {kind: [sure, access_point], brand: [sure, cisco]}}
+  - {name: a switch with its number in the text, from: recog, note: 'added: that it switches, and between how many ports',
+     sees: {snmp.sys_descr: 'ProCurve J9145A 2910al-24G Switch, revision W.14.03, ROM W.14.04 (/sw/code/build/sbm(t4a_RC3))',
+        snmp.forwards: bridge, snmp.bridge_ports: 24},
+     expect: {kind: [sure, switch], brand: [sure, hp], model: [sure, J9145A]}}
+  - {name: RouterOS that greets with its version, from: recog, sees: {telnet.banner: "MikroTik v6.42.3 (stable)\r\nLogin:\n"},
+     expect: {brand: [likely, mikrotik], kind: [likely, [access_point, radio_bridge, router, switch]]}}
+  - {name: RouterOS 7 as it comes, from: chr, note: 'everything one machine answered; it has the name and the engine number every new one has',
+     sees: {ssh.banner: SSH-2.0-ROSSSH, ftp.banner: 220 MikroTik FTP server (MikroTik 7.16.2) ready, http.title: RouterOS,
+        snmp.sys_descr: RouterOS CHR, snmp.sys_object_id: 1.3.6.1.4.1.14988.1, snmp.sys_name: MikroTik, snmp.engine_id: 80003a8c04,
+        mndp.mac: '52:54:00:d5:03:02', mndp.identity: MikroTik, mndp.platform: MikroTik, mndp.board: CHR,
+        mndp.version: '7.16.2 (stable) 2024-11-26 12:09:40'},
+     expect: {brand: [confirmed, mikrotik], builder: [confirmed, mikrotik], kind: [confirmed, router], model: [confirmed, CHR],
+        firmware: [sure, '7.16.2 (stable) 2024-11-26 12:09:40']}}
+  - {name: a router as its neighbour hears it, from: known, note: 'recorded: the second neighbour in the captures of nocturne-drivers',
+     sees: {lldp.system_descr: 'MikroTik RouterOS 7.15.1 (stable) 2024-06-07 12:49:11 RB450Gx4', lldp.capabilities: [bridge, router],
+        mndp.platform: MikroTik, mndp.board: RB450Gx4, mndp.version: '7.15.1 (stable) 2024-06-07 12:49:11'},
+     expect: {brand: [sure, mikrotik], kind: [sure, [access_point, radio_bridge, router, switch]], model: [sure, RB450Gx4],
+        firmware: [sure, '7.15.1 (stable) 2024-06-07 12:49:11']}}
+  - {name: a firewall by the title of its page, from: recog, note: 'added: that it forwards', sees: {http.title: FortiGate, snmp.forwards: router},
+     expect: {kind: [likely, firewall], brand: [likely, fortinet]}}
+
+  # ---- paper
+  - {name: a printer that says everything when it asks for its address, from: recog,
+     sees: {dhcp.class: 'Mfg=LEXMARK;Typ=MFP;Mod=Lexmark MX410de;Ser=12345ABC6D7EF;'},
+     expect: {kind: [sure, printer], brand: [sure, lexmark], model: [sure, MX410de]}}
+  - {name: an office printer over SNMP, from: recog, note: 'added: the ports', sees: {snmp.sys_descr: KONICA MINOLTA bizhub C252, ports.tcp: [80, 515, 631, 9100]},
+     expect: {kind: [sure, printer], brand: [sure, konica], model: [sure, C252]}}
+  - {name: a label printer, from: recog, note: 'added: the port', sees: {dhcp.class: Zebra Technologies ZTC ZD410-203dpi ZPL, ports.tcp: [9100]},
+     expect: {kind: [sure, label_printer], brand: [sure, zebra], model: [sure, ZD410]}}
+
+  # ---- telephones
+  - {name: a desk telephone, from: recog, note: 'added: the register and the power it takes', sees: {sip.server: Cisco-CP-7821-3PCC/11.0.0, mac.registry: Cisco Systems, port.poe_state: delivering},
+     expect: {kind: [sure, phone], brand: [sure, cisco], model: [sure, '7821']}}
+  - {name: a room for meetings, from: recog, sees: {sip.server: TANDBERG/529 (ce9.15.0.d97b604b745) Cisco-RoomKit},
+     expect: {kind: [sure, conference], brand: [sure, cisco]}}
+  - {name: a box that puts old telephones on the network, from: recog, sees: {dhcp.class: CISCO SPA112},
+     expect: {kind: [sure, voice_gateway], brand: [sure, cisco], model: [sure, SPA112]}}
+
+  # ---- power
+  - {name: the network card of a battery supply, from: recog, note: 'added: the register',
+     sees: {mac.registry: AMERICAN POWER CONVERSION,
+        snmp.sys_descr: 'APC Web/SNMP Management Card (MB:v3.6.8 PF:v2.6.4 PN:apc_hw02_aos_264.bin AF1:v2.6.1 AN1:apc_hw02_sy_261.bin MN:AP9619 HR:A10 SN: ZA0624022354 MD:06/09/2006) (Embedded PowerNet SNMP Agent SW v2.2 compatible)'},
+     expect: {kind: [sure, ups], brand: [sure, apc], model: unknown}}
+  - {name: 'the same card in a bar of sockets', from: recog,
+     sees: {snmp.sys_descr: 'APC Web/SNMP Management Card (MB:v3.2.0 PF:v3.0.3 PN:aos303.bin AF1:v2.2.0 AN1:ms220.bin MN: AP9606 HR: G9 SN: JA0130009715 MD: 07/26/2001)'},
+     expect: {kind: [sure, pdu], brand: [sure, apc]}}
+  - {name: an inverter on the roof, from: ha, sees: {mac.registry: Fronius Schweissmaschinen, dhcp.host_name: Fronius-Symo},
+     expect: {builder: [possible, fronius], kind: unknown}}
+
+  # ---- computers and storage
+  - {name: a storage box that names itself twice, from: ha, note: 'added: the title of its page, from recog',
+     sees: {mac.registry: Synology, ssdp.friendly_name: mydsm, ssdp.serial: 001132XXXX99, mdns.type: _http._tcp, mdns.name: mydsm,
+        http.title: 'DS218&nbsp;-&nbsp;Synology&nbsp;DiskStation'},
+     expect: {kind: [likely, storage], brand: [sure, synology], label: mydsm}}
+  - {name: the management of a server, from: recog, note: 'added: the register', sees: {http.title: iLO 4, mac.registry: Hewlett Packard Enterprise},
+     expect: {kind: [likely, management_processor], brand: [likely, hp]}}
+  - {name: a portable computer, from: recog, note: 'added: that its address is a private one', sees: {mdns.device_info: 'model=MacBookPro18,3', mac.local: true},
+     expect: {kind: [sure, computer], brand: [sure, apple]}}
+
+  # ---- show and sound
+  - {name: a television, from: ha,
+     sees: {mac.registry: Samsung Electronics, ssdp.device_type: 'urn:samsung.com:device:MainTVServer2:1', ssdp.manufacturer: Samsung Electronics,
+        ssdp.model: UE55H6400, ssdp.serial: '20100621', ssdp.friendly_name: '[TV]Samsung LED55',
+        ssdp.server: 'SHP, UPnP/1.0, Samsung UPnP SDK/1.0'},
+     expect: {kind: [sure, tv], brand: [sure, samsung], model: [sure, UE55H6400], label: '[TV]Samsung LED55'}}
+  - {name: a television that gives no maker, from: ha, note: 'added: the register',
+     sees: {ssdp.friendly_name: Living TV, ssdp.model: KE-55XH9096, ssdp.device_type: 'urn:schemas-upnp-org:device:MediaRenderer:1',
+        mac.registry: Sony},
+     expect: {kind: [sure, tv], model: [sure, KE-55XH9096], brand: [possible, sony]}}
+  - {name: a loudspeaker of a house, from: ha, note: 'added: the register',
+     sees: {mac.registry: Sonos, mdns.type: _sonos._tcp, mdns.name: Sonos-aaa@Living Room,
+        ssdp.device_type: 'urn:schemas-upnp-org:device:ZonePlayer:1'},
+     expect: {kind: [confirmed, speaker], brand: [possible, sonos]}}
+  - {name: an amplifier, from: ha,
+     sees: {ssdp.device_type: 'urn:schemas-denon-com:device:AiosDevice:1', ssdp.friendly_name: Office, ssdp.manufacturer: Denon,
+        ssdp.model: HEOS Drive, mdns.type: _heos-audio._tcp},
+     expect: {kind: [confirmed, [media_player, speaker]], brand: [sure, denon], model: [sure, HEOS Drive]}}
+  - {name: a loudspeaker on the ceiling that is called, from: recog, sees: {sip.user_agent: AXIS C1004-E Network Cabinet Speaker},
+     expect: {kind: [sure, speaker], brand: [sure, axis], model: [sure, C1004-E]}}
+
+  # ---- controllers: left alone
+  - {name: the controller of a building, from: recog, note: 'added: the port of BACnet', sees: {http.server: Niagara Web Server/3.8.111, ports.any: [47808]},
+     expect: {kind: [likely, building_controller], careful: true}}
+  - {name: the controller of a machine, from: recog, note: 'added: the port of EtherNet/IP', sees: {snmp.sys_descr: Rockwell Automation 1756-EN2T/A, ports.any: [44818]},
+     expect: {kind: [sure, industrial_controller], brand: [sure, rockwell], model: [sure, 1756-EN2T/A], careful: true}}
+
+  # ---- small things
+  - {name: a switched socket, from: ha, sees: {mdns.type: _shelly._tcp, mdns.name: 'Shelly Plus 2PM [DDEEFF]'},
+     expect: {kind: [sure, small_thing]}}
+  - {name: a bridge of lamps, from: ha, sees: {mdns.type: _hue._tcp, mdns.host: Philips-hue, mdns.name: Philips Hue - ABCABC},
+     expect: {kind: [sure, small_thing]}}
+  - {name: a lamp, from: ha, sees: {mdns.type: _lifx._udp, mdns.name: My Bulb}, expect: {kind: [sure, light]}}

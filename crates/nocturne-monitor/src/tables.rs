@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use nocturne_app::collect::{self, Failure, Line, Reach};
 use nocturne_app::model::Device;
-use nocturne_app::vault::VaultState;
+use nocturne_app::snmp::waits_for_the_vault;
 use nocturne_app::{App, AppError, inventory};
 use nocturne_drivers::model::Kind;
 use tokio::sync::Semaphore;
@@ -214,7 +214,7 @@ pub fn start_due(
     gate: &Arc<Semaphore>,
     now: i64,
 ) {
-    if !may_read(app, settings) {
+    if !may_read(settings) {
         return;
     }
     for device in devices {
@@ -222,7 +222,7 @@ pub fn start_due(
         if !device.monitor.snmp || device.lab.is_some() {
             continue;
         }
-        let (mut turn, before) = {
+        let turn = {
             let mut runtime = state.runtime.lock();
             if runtime.tables_in_flight.contains(&device.id) {
                 continue;
@@ -231,13 +231,19 @@ pub fn start_due(
             if entry.down {
                 continue;
             }
-            let Some(turn) = entry.tables.turn(&device.id, settings, now) else {
-                continue;
-            };
+            entry.tables.turn(&device.id, settings, now)
+        };
+        // Its turn stays its turn until the vault has been opened.
+        let Some(mut turn) = turn.filter(|_| !waits_for_the_vault(app, device)) else {
+            continue;
+        };
+        let before = {
+            let mut runtime = state.runtime.lock();
+            let entry = runtime.devices.entry(device.id.clone()).or_default();
             let before = entry.tables;
             entry.tables.begin(turn, now);
             runtime.tables_in_flight.insert(device.id.clone());
-            (turn, before)
+            before
         };
         let (app, state, gate) = (app.clone(), state.clone(), gate.clone());
         let device_id = device.id.clone();
@@ -266,11 +272,9 @@ pub fn start_due(
     }
 }
 
-/// Whether tables are to be read at all. With the vault locked there is no
-/// community to ask with, which is not the devices' failure: two hundred of
-/// them would be recorded as failing until somebody comes to unlock it.
-fn may_read(app: &App, settings: &MonitorSettings) -> bool {
-    settings.enabled && settings.tables_enabled && app.vault().state() != VaultState::Locked
+/// Whether tables are to be read at all.
+fn may_read(settings: &MonitorSettings) -> bool {
+    settings.enabled && settings.tables_enabled
 }
 
 /// Whether a device whose turn came a while ago is still to be read.
@@ -282,9 +286,10 @@ fn is_still_due(app: &App, state: &MonitorState, device_id: &str) -> bool {
         .get(device_id)
         .is_none_or(|device| device.down);
     !down
-        && may_read(app, &MonitorSettings::load(app))
-        && inventory::get(app, device_id)
-            .is_ok_and(|device| device.monitor.enabled && device.monitor.snmp)
+        && may_read(&MonitorSettings::load(app))
+        && inventory::get(app, device_id).is_ok_and(|device| {
+            device.monitor.enabled && device.monitor.snmp && !waits_for_the_vault(app, &device)
+        })
 }
 
 /// The kinds to ask for in a turn, with what has failed so far.
@@ -331,8 +336,10 @@ async fn read(app: &App, state: &MonitorState, device_id: &str, turn: Turn) {
 /// Remember what came of a login: `None` when it worked.
 fn note_login(app: &App, state: &MonitorState, device_id: &str, refusal: Option<AppError>) {
     // Nocturne's own reason, not the device's: it was not spoken to.
-    let busy = |err: &AppError| err.details.as_ref().is_some_and(|it| it["busy"] == true);
-    if refusal.as_ref().is_some_and(busy) {
+    let not_asked = |err: &AppError| {
+        err.is_vault_locked() || err.details.as_ref().is_some_and(|it| it["busy"] == true)
+    };
+    if refusal.as_ref().is_some_and(not_asked) {
         return;
     }
     let now = state.monotonic();

@@ -46,6 +46,8 @@ This document is the map. Each box below has its own specification under
 │  tools     subnet/VLSM maths, MAC/OUI, secret decoders, converters, references   │
 │  netsim    deterministic network simulator with an IOS-style CLI                 │
 │  design    requirements → complete network design, proven in the simulator       │
+│  onvif     the open standard of cameras: writes its questions, reads its answers,│
+│            over any pipe handed in; opens no socket and keeps no login           │
 │  ai        model providers (Anthropic, OpenAI-compatible, Ollama), agent loop,   │
 │            secret redaction                                                      │
 └─────────────────────────────────────────────────────────────────────────────────┘
@@ -102,6 +104,11 @@ puts none of them into documents, events, logs, job output or anything sent
 to a model. Device configuration is redacted (stable placeholders) before a
 model sees it, and by default before a human does. What a person types to the
 assistant is theirs and goes to the model as it was typed.
+
+A vault with a master password is locked after every start. That is a state to
+work in, not a failure: what needs a secret waits, says so, and goes on by itself
+when somebody has entered the password, on whatever page they are
+(`docs/dev/spec-way-back-in.md`).
 
 **Lab devices are devices.** A simulated router is an inventory device with
 `transport: sim`. Monitoring, backup, the change pipeline and the assistant

@@ -3,9 +3,13 @@
 
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CollectFailure } from '@/api/types/core';
 import { oneReason, ReadTrouble } from './ReadTrouble';
+
+vi.mock('./Absent', () => ({
+  Absent: ({ absence }: { absence: { message: string } }) => <span>Has none: {absence.message}</span>,
+}));
 
 let root: Root;
 let host: HTMLElement;
@@ -101,4 +105,22 @@ it('says which columns are older than the rest, and where they are from', () => 
   expect(text).toContain('over the command line of the lab');
   expect(text).toContain('version.');
   expect(shown(<ReadTrouble failure={undefined} kept={[]} />)).toBe('');
+});
+
+it('says why what is here grows old: the device has had none to give since', () => {
+  const absence = {
+    device_id: 'a',
+    kind: 'mac_table',
+    source: 'snmp',
+    at: NOW - 60_000,
+    message: 'no such table',
+    over_cli: true,
+  } as const;
+  expect(shown(<ReadTrouble failure={undefined} absence={absence} />)).toBe(
+    'Has none: no such table',
+  );
+  // One trouble at a time, and the one that is newer and worse.
+  const both = shown(<ReadTrouble failure={failure()} absence={absence} />);
+  expect(both).toContain('could not be read');
+  expect(both).not.toContain('Has none');
 });

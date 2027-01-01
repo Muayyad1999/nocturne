@@ -965,6 +965,27 @@ async fn an_agent_without_a_table_has_not_failed_to_read_it() {
 }
 
 #[tokio::test]
+async fn behind_a_locked_vault_no_device_has_failed_to_answer() {
+    let both = Both::new().await;
+    let secret = json!({"new": "correct horse battery"});
+    both.app.rpc("vault.set_password", secret).await.unwrap();
+    both.app.rpc("vault.lock", json!({})).await.unwrap();
+    // Over SNMP, and over a command line.
+    for snmp in [true, false] {
+        both.app
+            .rpc(
+                "devices.update",
+                json!({"id": both.id, "monitor": {"icmp": false, "snmp": snmp}}),
+            )
+            .await
+            .unwrap();
+        let read = run(&both.app, &both.id, &[Kind::Arp, Kind::Vlans]).await;
+        assert!(read.is_err_and(|err| err.is_vault_locked()), "{snmp}");
+        assert_eq!(failures(&both.app, None, None).unwrap(), [], "{snmp}");
+    }
+}
+
+#[tokio::test]
 async fn an_agent_that_cannot_be_asked_does_not_keep_the_command_line_from_it() {
     let both = Both::new().await;
     // No type, so that the agent would be asked what the device is; and its

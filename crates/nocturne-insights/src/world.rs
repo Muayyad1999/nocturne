@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use nocturne_app::collect::Kept;
 use nocturne_app::model::{Device, DeviceRow};
 use nocturne_app::store::{ConfigVersion, Store};
 use nocturne_app::{App, AppResult, collect, inventory, profiles};
@@ -32,9 +33,17 @@ pub struct Data<T> {
     pub rows: Vec<T>,
     pub at: i64,
     pub source: String,
+    /// The columns that are of another read than the rest.
+    pub kept: Vec<Kept>,
 }
 
 impl<T> Data<T> {
+    /// What one column of one row was read over ([`collect::Stored::read_of`]).
+    pub fn source_of(&self, field: &str, row: &str) -> &str {
+        let kept = self.kept.iter().find(|kept| kept.is_of(field, row));
+        kept.map_or(&self.source, |kept| &kept.source)
+    }
+
     /// The single row of a kind that describes the device as a whole.
     pub fn one(&self) -> Option<&T> {
         self.rows.first()
@@ -573,6 +582,7 @@ fn fill<T: DeserializeOwned>(
                 rows: typed_rows(&stored),
                 at: stored.collected_at,
                 source: stored.source,
+                kept: stored.kept,
             },
         );
     }
@@ -588,6 +598,7 @@ fn previous<T: DeserializeOwned>(
         rows: typed_rows(&stored),
         at: stored.collected_at,
         source: stored.source,
+        kept: stored.kept,
     }))
 }
 

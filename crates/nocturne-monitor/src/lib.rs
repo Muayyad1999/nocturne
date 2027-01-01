@@ -30,6 +30,7 @@ pub mod alerts;
 pub mod checks;
 pub mod clock;
 mod db;
+pub mod held;
 pub mod ifindex;
 pub mod interfaces;
 pub mod maintenance;
@@ -104,6 +105,11 @@ pub fn init(builder: &mut nocturne_app::AppBuilder) {
         let state = app.state::<state::MonitorState>();
         if let Some(agents) = &state.snmp {
             app.state::<snmp::SnmpState>().set_transport(agents.clone());
+        }
+        // After the rules, which it may join the channel to; before the
+        // scheduler, whose first announcements choose their screens from it.
+        if let Err(err) = notify::ensure_builtin_screens(app) {
+            tracing::error!(%err, "the built-in screen channel could not be written");
         }
         if state.autostart {
             scheduler::spawn(app);

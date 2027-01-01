@@ -399,10 +399,10 @@ pub fn mtu_mismatch(world: &World, _settings: &Settings, report: &mut CheckRepor
             skip_link(report, link, "one end reports no MTU");
             continue;
         };
-        if [a, b].iter().any(|end| {
+        if [(a, a_port), (b, b_port)].iter().any(|(end, port)| {
             end.interfaces
                 .as_ref()
-                .is_some_and(|read| read.source == "snmp")
+                .is_some_and(|read| read.source_of("mtu", &port.name) == "snmp")
         }) {
             skip_link(
                 report,

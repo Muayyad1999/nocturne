@@ -194,6 +194,7 @@ async fn every_method_and_event_has_exactly_the_specified_fields() {
         [
             "rule",
             "device_id",
+            "instance",
             "severity",
             "title",
             "detail",

@@ -63,8 +63,9 @@
   color: var(--accent);
 }
 
-/* The section on the right. */
+/* The section on the right. Its rows fold by its own width: with the assistant open beside it, a wide window leaves it little. */
 .body {
+  container: settings / inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--sp-20);
@@ -87,13 +88,22 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--bg-1);
+  /* What is inside goes by the room the card has, which is the window's less two lists beside it. */
+  container-type: inline-size;
 }
 
 .groupHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--sp-12);
+}
+
+/* The buttons go below the words before the words become a column of single ones. */
+.groupHead > div:first-child {
+  flex: 1 1 280px;
+  min-width: 0;
 }
 
 .groupTitle {
@@ -110,9 +120,22 @@
 
 .groupActions {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   gap: var(--sp-8);
+  min-width: 0;
+}
+
+/* A card narrower than its longest button: the words go on two lines, not out of the card. */
+@container (max-width: 240px) {
+  .groupActions button {
+    max-width: 100%;
+    height: auto;
+    min-height: var(--control-md);
+    padding-block: var(--sp-4);
+    line-height: var(--lh);
+    white-space: normal;
+  }
 }
 
 .groupBody {
@@ -140,7 +163,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 160px);
 }
 
-@media (max-width: 640px) {
+@container settings (max-width: 600px) {
   .setting,
   .setting[data-narrow] {
     grid-template-columns: 1fr;
@@ -245,6 +268,35 @@
 
 .table {
   min-height: 160px;
+}
+
+/* A refused key: whose it is, and where that is. */
+.refused {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-8);
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.refusedName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.refusedAddress {
+  flex: none;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+
+/* A narrow column has room for one of the two, and a person knows the name. The title has both. */
+@container (max-width: 240px) {
+  .refusedAddress {
+    display: none;
+  }
 }
 
 .secretState {
