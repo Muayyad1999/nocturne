@@ -356,5 +356,15 @@ places speed -- --nocapture --test-threads 1`, 1 January 2027):
 | 10,000 rows shown; written; taken back | 2; 3; 5 s | 0.17; 0.39; 0.23 s |
 | the longest anybody else waited for the database meanwhile | 500 ms | 91 ms |
 | 20,000 cords in one step | 5 s | 1.4 s |
+| `places.search` | 100 ms | 0.2 to 3.4 ms |
+| `places.where` for 500 devices of the inventory, the map at hand | 200 ms | 34 ms |
+| `review.summary` | 50 ms | 3.4 ms |
 
 The 10,000 rows were written to a disk, the rest to memory.
+
+What takes time in `places.where` is the map: one `locate.host` loads every table
+of every network. In a lab of 21 switches and 100 cameras, on the real server (a
+release build), one took about 150 ms; all hundred cameras took 8.1 s the first
+time and 48 ms the second, and every one was on the switch and port where the
+simulator has it. What a question has no time for says `not_looked` and is
+there for the next one.
