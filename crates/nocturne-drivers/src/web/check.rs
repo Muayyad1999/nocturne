@@ -291,7 +291,15 @@ impl Check<'_> {
             if fill::name_twice(&request.line) {
                 self.say(&place, "has one name twice: the device chooses for us");
             }
-            if request.line.to_lowercase().contains("getcameraall") {
+            let mut asks_for_passwords = fill::is_never_asked(&request.line);
+            match &request.body {
+                Body::Json(body) => super::spec::walk_texts(body, &mut |text| {
+                    asks_for_passwords |= fill::is_never_asked(text);
+                }),
+                Body::Xml(body) => asks_for_passwords |= fill::is_never_asked(body),
+                _ => {}
+            }
+            if asks_for_passwords {
                 self.say(
                     &place,
                     "answers the password of every camera in clear; no file may ask for it",
@@ -605,6 +613,20 @@ impl Check<'_> {
             }
         }
 
+        for way in make.uses.get("move").into_iter().flatten() {
+            let stops = way.stops_itself || !way.stop.is_empty() || way.stop_by.is_some();
+            let is_told = make.uses.get("stop").into_iter().flatten().any(|stop| {
+                // Two ways to speak to a camera: what one began the other need
+                // not end.
+                matches!(stop.by, UseBy::Standard(_)) == matches!(way.by, UseBy::Standard(_))
+            });
+            if !stops && !is_told && !self.is_abstract {
+                self.say(
+                    &way.place,
+                    "goes on until it is told to stop, and no `stop` tells it the same way",
+                );
+            }
+        }
         for (word, ways) in &make.uses {
             let args = args_of_use(word);
             for way in ways {
@@ -1270,6 +1292,16 @@ impl Check<'_> {
             for step in ways.iter().flat_map(|way| &way.steps) {
                 if let By::Doc(doc) = &step.by {
                     self.known_by_name(&step.place, doc);
+                    // Where single fields go back, a field names its document
+                    // itself, and could name another than `doc`.
+                    if make.api.store.as_ref().is_some_and(|store| !store.whole) {
+                        let fields = step.keys.values().flat_map(|field| field.at.paths());
+                        let beside = step.with.iter().map(|(name, _)| name.as_str());
+                        for name in fields.chain(beside) {
+                            let begins = step.base.as_deref().unwrap_or(name);
+                            self.known_by_name(&step.place, begins);
+                        }
+                    }
                 }
                 if let Some((each, _)) = &step.with_each {
                     self.say(

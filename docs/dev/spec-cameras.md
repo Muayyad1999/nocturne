@@ -557,6 +557,12 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, count: <pa
   JSON or XML, from an address this firmware does not serve). A write whose
   answer is empty, broken or missing is *unknown*: it is judged by reading, and
   never sent a second time, by this way or another.
+* **Nothing is *empty* unless this device said so.** A page for people with
+  status 200 (a login page, a proxy, another device at the old address), an
+  answer in XML from a make of JSON or the other way round, and an answer that
+  has neither the data (`inside`) nor the place where this make says that it is
+  `done`, are *broken*: "this recorder has no cameras" would be a lie. Only a
+  make of lines (`keys`) may answer in JSON or XML as well.
 * **What a good answer looks like** is `dialect.done`, or the request's own.
   Where it is a text (`OK`), that text is a good answer to a read too: opening
   and closing a search is answered with it. An error inside an answer with
@@ -570,8 +576,12 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, count: <pa
   kept **beside the login**, for that device and that login, over every visit
   and every restart of the program: out of the ledger and back into it. One that
   is made anew for each visit lets a poller offer a wrong password every minute,
-  until the camera locks. Only another login or a person (`logins.forget`)
-  empties it, never an answer of the device.
+  until the camera locks. Only another login, a new password typed for this one,
+  or a person (`logins.forget`) empties it, never an answer of the device. Two
+  visits at once both look before either has its answer: whoever lets questions
+  wait for each other looks again when the turn of one comes. *Not allowed* is
+  not counted there; for a login that never worked here the ledger does it
+  (rule 1 of the ledger).
 * **What a list adds to another** (`merge_on`) is asked only where that other
   one gave a row, and a reading with nothing in it is *empty* only where nothing
   that was asked for it failed (`optional` ones aside).
@@ -788,7 +798,10 @@ line only for a mistake of YAML itself, because a merged file has no lines):
    true or false (`on`, `off`, `yes`, `no`, `y`, `n`).
 2. A request named and written nowhere, or written and named nowhere; an
    operation or a use the engine does not have, or one of the wrong class for
-   its place; a `done` with nothing in it.
+   its place; a `done` with nothing in it; a `move` that goes on until it is
+   told to stop (`stops_itself: false`), and no `stop` of its own or under
+   `use` that tells it the same way (the maker's or the standard's): the dome
+   would turn for ever.
 3. A `read` or a `use` whose finished line, and for a use whose code, the policy
    does not know as one; a `change`, `disruptive` or `dangerous` the policy
    would let through as either. Two makes write with `GET`: the HTTP verb proves
@@ -801,7 +814,8 @@ line only for a mistake of YAML itself, because a merged file has no lines):
    fill every field it stands for; several places without `by` or `which`.
 7. A setting on something **known by name only** (`api.read_only_docs`). Such
    documents may be recorded, never written: also where a request that changes
-   something names one in its line or its body.
+   something names one in its line or its body, and where single fields go back
+   (`store.whole: false`) and a `base`, a key or a `with` begins with one.
 8. A secret in a request that is not on its `hide` list; answers that may hold
    secrets without patterns that take them out; a login in an address; a `page`
    that is not on the device itself.
@@ -815,8 +829,9 @@ line only for a mistake of YAML itself, because a merged file has no lines):
     whose `action` is, or begins with, one of `set, reboot, reset, delete, add,
     modify, restore, format, upload, shutdown, remove, erase, clear` (followed
     by a capital letter or its end), or is `getCameraAll`, which answers every
-    camera's password in clear and is refused in every class: this list is the
-    program's own and no file lifts it. The word is looked for in the path,
+    camera's password in clear and is refused in every class, wherever it
+    stands in the line or in the body: this list is the
+    program's own and no file lifts it. An order is looked for in the path,
     behind `action, code, method, cmd, command, op, operation, function`, in a
     JSON body and among the names of the elements of an XML one. `empty` or
     `broken` meant for anything but a read; a line with two slashes at its

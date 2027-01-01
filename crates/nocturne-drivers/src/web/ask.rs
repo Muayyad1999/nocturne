@@ -74,8 +74,16 @@ pub trait Device: Send {
 /// minute uses up the few tries a camera gives within minutes, and then nobody
 /// gets in. In the application it comes out of the ledger of logins and goes
 /// back into it. It is emptied (`Refusals::default()`) only when another login
-/// is chosen or a person says *try again*, and by nothing a device answers: some
-/// answer a question without looking at the login at all.
+/// is chosen, when the password of this one was typed anew, or when a person
+/// says *try again*, and by nothing a device answers: some answer a question
+/// without looking at the login at all.
+///
+/// Two visits at once both look before either has an answer. So whoever lets
+/// the questions to one device wait for each other asks [`Refusals::may_try`]
+/// again when the turn of a question comes.
+///
+/// [`Outcome::NotAllowed`] is not counted here: whether this login ever worked,
+/// which makes it a refusal or none, only the ledger knows.
 ///
 /// A picture that is asked for outside a visit ([`super::From::Picture`])
 /// counts as well: [`Refusals::may_try`] before, [`Refusals::heard`] after.

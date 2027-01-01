@@ -807,10 +807,7 @@ impl Make {
     /// what no file can lift.
     pub(super) fn may_go(&self, class: Class, rendered: &Rendered) -> bool {
         // Whatever it is called, and whichever value brought the word in.
-        if decoded(&rendered.line)
-            .to_ascii_lowercase()
-            .contains(NEVER_ASKED)
-        {
+        if asks_for_passwords(rendered) {
             return false;
         }
         let line = format!("{} {}", rendered.verb.as_str(), rendered.line);
@@ -868,12 +865,27 @@ pub(super) fn is_order_verb(class: Class, verb: Verb) -> bool {
     }
 }
 
+/// Whether it asks for what no file may ask for, in its line or in its body.
+fn asks_for_passwords(rendered: &Rendered) -> bool {
+    let body = match &rendered.body {
+        Sent::Text { text, .. } => text.as_str(),
+        _ => "",
+    };
+    [&*decoded(&rendered.line), body]
+        .iter()
+        .any(|text| is_never_asked(text))
+}
+
+pub(super) fn is_never_asked(text: &str) -> bool {
+    text.to_ascii_lowercase().contains(NEVER_ASKED)
+}
+
 /// Whether a request that is called a reading or a use has the name of an order.
 pub(super) fn writes(rendered: &Rendered) -> bool {
-    let line = decoded(&rendered.line);
-    if line.to_ascii_lowercase().contains(NEVER_ASKED) {
+    if asks_for_passwords(rendered) {
         return true;
     }
+    let line = decoded(&rendered.line);
     let (path, query) = line.split_once('?').unwrap_or((&line, ""));
     let in_path = path
         .split('/')

@@ -1718,6 +1718,28 @@ fn the_password_of_every_camera_is_asked_for_by_no_door() {
     let write = |doc: &str| make.render(Purpose::Use, &Ask::new("picture").with("doc", doc), &know);
     assert!(write("lenses").is_ok());
     assert!(write("getCameraAll").is_err());
+
+    // Nor when the word goes in the body, and the line says nothing.
+    let make = eye_with(&[
+        (
+            "json: {cmd: \"{code}\",",
+            "json: {cmd: \"{code}\", what: \"{doc}\",",
+        ),
+        (
+            "stops_itself: false}",
+            "stops_itself: false, with: {doc: lenses}}",
+        ),
+        ("with: {pan: 0}", "with: {pan: 0, doc: lenses}"),
+    ]);
+    let write = |doc: &str| {
+        let ask = Ask::new("turn")
+            .with("doc", doc)
+            .with("code", 1)
+            .with("pan", 1);
+        make.render(Purpose::Use, &ask, &know)
+    };
+    write("lenses").expect("a use");
+    assert!(write("getcameraall").is_err());
 }
 
 #[test]
@@ -1838,6 +1860,105 @@ fn a_list_that_could_not_be_read_is_not_called_empty() {
         ..Reading::default()
     };
     assert_eq!(reading.word(), Word::Timeout);
+}
+
+#[test]
+fn a_page_for_people_is_never_taken_for_a_device_with_nothing_in_it() {
+    // A login page with status 200, a proxy in between, another device at the
+    // old address: none of them says "this recorder has no cameras".
+    let html = "<html><head><title>Login</title></head><body><p>Hi</p></body></html>";
+    let pages = [
+        html.to_string(),
+        format!("<!DOCTYPE html>\n{html}"),
+        format!(
+            "<?xml version=\"1.0\"?><!-- x -->{}",
+            html.replace("html", "HTML")
+        ),
+        "<html><body><br><p>open".to_string(),
+    ];
+    for id in ["dahua_recorder", "uniview_recorder", "hikvision_recorder"] {
+        let make = make(id);
+        for page in &pages {
+            let mut bench = Bench::new(make.clone());
+            for name in make.api.requests.keys() {
+                bench.answers(name, 200, page);
+            }
+            let mut visit = Visit::new(&make, &mut bench);
+            for topic in make.reads.keys() {
+                let reading = now(visit.topic(topic, ONE, None));
+                assert!(!reading.answered, "{id} {topic}: {reading:?}");
+            }
+            let reading = now(visit.channels());
+            assert_ne!(reading.word(), Word::Empty, "{id}: {page}");
+            assert!(!reading.answered && !reading.gaps.is_empty(), "{id}");
+        }
+    }
+}
+
+#[test]
+fn an_answer_in_another_makes_words_is_not_called_empty() {
+    let judge = |id: &str, request: &str, body: &str| {
+        let make = make(id);
+        make.judge(
+            make.request(request).expect(request),
+            &Reply {
+                status: 200,
+                kind: "",
+                body: body.as_bytes(),
+            },
+        )
+        .outcome
+    };
+    for body in [
+        "{}",
+        "[]",
+        r#"{"error": {"code": 1}}"#,
+        r#"{"Response": {}}"#,
+    ] {
+        assert_eq!(
+            judge("uniview_camera", "who", body),
+            Outcome::Broken,
+            "{body}"
+        );
+    }
+    // One that is in no language of this make: an address it does not serve.
+    assert_eq!(judge("uniview_camera", "who", "<a>1</a>"), Outcome::Absent);
+    assert_eq!(
+        judge("hikvision_camera", "get_thing", r#"{"a": 1}"#),
+        Outcome::Broken
+    );
+    // A make of lines answers some questions in JSON.
+    assert_eq!(judge("dahua_camera", "model", r#"{"a": 1}"#), Outcome::Done);
+    // And "done, and there is nothing" is still what it says.
+    for data in ["", r#", "Data": null"#] {
+        let body = format!(r#"{{"Response": {{"ResponseCode": 0, "StatusCode": 0{data}}}}}"#);
+        assert_eq!(judge("uniview_camera", "who", &body), Outcome::Empty);
+    }
+}
+
+#[test]
+fn a_piece_behind_the_number_of_pieces_is_none() {
+    // The list keeps its length and the number says how many of them count.
+    let make = make("uniview_camera");
+    let doc = "/Channels/0/Alarm/MotionDetection/WeekPlan";
+    let there = documented("uniview_camera", "get_thing", Some(doc)).expect(doc);
+    let whole: Value = serde_json::from_slice(&there.body).expect("JSON");
+    let read = |count: u64| {
+        let mut whole = whole.clone();
+        let day = &mut whole["Response"]["Data"]["Days"][5];
+        assert_eq!(day["TimeSectionInfos"].as_array().map(Vec::len), Some(2));
+        day["Num"] = count.into();
+        let mut bench = Bench::new(make.clone());
+        bench.answers("get_thing", 200, &whole.to_string());
+        let week =
+            now(Visit::new(&make, &mut bench).setting("motion.week", ONE)).ours["week"].clone();
+        week.as_array()
+            .map(|week| week.iter().filter(|piece| piece["day"] == "sat").count())
+    };
+    assert_eq!((read(2), read(1), read(0)), (Some(2), Some(1), Some(0)));
+    // More than it sent: part of the plan is missing, and nobody is shown the
+    // rest as the whole of it.
+    assert_eq!(read(3), None);
 }
 
 #[test]

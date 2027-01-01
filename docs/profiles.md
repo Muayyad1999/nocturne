@@ -1486,6 +1486,8 @@ and never after a refusal or silence. And `login.refused` is the status after
 which Nocturne stops asking: three wrong passwords in a row lock a camera for
 everybody. So a login that was refused once is not offered again until a person
 chooses another one or says *try again*.
+A login page, or an answer in another maker's words, is an error and never an
+empty list, even with status 200.
 Without any `done` the status alone decides whether an order was carried out, so
 leave it out only where you know that this maker never hides an error.
 
@@ -1627,7 +1629,9 @@ is not sent one.
 * **Every operation says its way back**, also if that is `none`.
 * **A movement that does not end by itself** (`stops_itself: false`) needs a
   `stop`. It is sent when the button is let go, and nobody is asked anything
-  then: what the order needs, the file says (`with: {pan: 0}`).
+  then: what the order needs, the file says (`with: {pan: 0}`). Without one
+  that goes the same way, by the maker's own requests or by the standard, the
+  file does not load.
 
 ### Step 4 — a recorder
 
@@ -1748,7 +1752,7 @@ outermost element stands before no path.
 | `login` | `ways`: `digest`, `token`. `basic: ask`: also in clear, after a person agreed. `onvif_accounts`: `same` list for page and standard, or `own`: then nothing of the standard is asked until a login was chosen for it. `refused`, `refused_in_answer`, `not_allowed`, `not_allowed_in_answer`: statuses, or places with values, that mean "wrong login" and "not for this account". `lock`: `tries`, `minutes`, what it `locks` (`account`, `address`), `ask: login.lock` where the device can be asked, `assumed`. `tells_tries_left`: `request`, and in its answer `tries`, `unlock_s`, `locked` (`at`, `as`) |
 | `pace` | `at_once` requests, `gap_ms` between them, `answer_s` to wait, `answer_kib` at most |
 | `channel` | `asks_from`, `tells_from`: 0 or 1, the number of the first camera in a request and in an answer |
-| `dialect` | `answers`: `json`, `xml` or `keys` (`name=value` lines). `strip`: what stands before every name (`table.`). `inside`: the place under which everything lies. `done`, `refused`: a pattern over the text, or places with values. `absent`: `status`, `codes`, `empty`, `broken`. `restart_needed`: places that say "after a restart". `plain`: signs the maker wants unescaped. `empty_body_needs_length`. `encrypt`: `key` (the request that gives the device's key), `scheme: rsa_pkcs1`, `encoding: base64`, `send_key_as` |
+| `dialect` | `answers`: `json`, `xml` or `keys` (`name=value` lines; such a make may answer in the other two as well). `strip`: what stands before every name (`table.`). `inside`: the place under which everything lies. `done`, `refused`: a pattern over the text, or places with values. `absent`: `status`, `codes`, `empty`, `broken`. `restart_needed`: places that say "after a restart". `plain`: signs the maker wants unescaped. `empty_body_needs_length`. `encrypt`: `key` (the request that gives the device's key), `scheme: rsa_pkcs1`, `encoding: base64`, `send_key_as` |
 | `secrets` | Patterns over the **names** of fields. What fits is taken out of everything that is shown, kept or recorded. |
 | `store` | How settings are kept: the requests that `read` and `write` one document, and whether the `whole` one goes back. |
 | `read_only_docs` | Documents known by name only: may be recorded, never written. |
@@ -2016,7 +2020,7 @@ place in the file. All of a file's mistakes are told together.
    no (`on`, `off`, `y`).
 2. A request that is named and not written, or written and named nowhere; one of
    the wrong class for its place; a `done` with nothing in it, which would take
-   every answer for success.
+   every answer for success; a `move` that nothing stops.
 3. A `read` or `use` that the policy does not know as one, and a `change` that
    it would let through.
 4. A placeholder without a pattern or without a source; an example that does not
@@ -2025,7 +2029,8 @@ place in the file. All of a file's mistakes are told together.
    back.
 6. A table that cannot be read backwards.
 7. A setting on a document known by name only, also where a request that changes
-   something names it in its line or its body.
+   something names it in its line or its body, or a field of a setting begins
+   with its name.
 8. A secret that is not on the `hide` list of its request; answers that may hold
    secrets, in a file without patterns that take them out; a login in an
    address; a `page` that is not on the device itself.
@@ -2039,7 +2044,8 @@ place in the file. All of a file's mistakes are told together.
     whether the word stands in the path, behind `action`, `code`, `method`,
     `cmd`, `command`, `op`, `operation` or `function`, or in the body; a `read`
     that goes out with `put` or `delete`; the question that makes a
-    recorder answer the password of each of its cameras, in any class; a line
+    recorder answer the password of each of its cameras, in any class, in the
+    line or in the body; a line
     with a blank, a control sign, `@`, `#` or a backslash in it, and `;` among
     the signs left `plain`.
 

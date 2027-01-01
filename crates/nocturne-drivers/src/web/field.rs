@@ -432,7 +432,19 @@ fn week_objects(week: &WeekForm, spot: &Spot<'_>, path: &Path) -> Option<Vec<for
         let Some((day, _)) = week.days.iter().find(|(_, theirs)| *theirs == number) else {
             continue;
         };
-        for (_, slot) in node.each(&slots) {
+        let mut slots = node.each(&slots);
+        // Some keep the list as long as it can be and say beside it how many
+        // of its pieces count. More than there are: a part did not come.
+        if let Some(count) = &week.count {
+            let count: usize = said(&node.text_at(&Path::read(count).ok()?)?)?
+                .parse()
+                .ok()?;
+            if count > slots.len() {
+                return None;
+            }
+            slots.truncate(count);
+        }
+        for (_, slot) in slots {
             let text = |path: &str| said(&slot.text_at(&Path::read(path).ok()?)?);
             let kinds = match &kinds_at {
                 Some(Ok(path)) => said(&slot.text_at(path)?)?.parse().ok()?,
