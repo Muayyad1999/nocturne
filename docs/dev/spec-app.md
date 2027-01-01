@@ -14,7 +14,7 @@ switches with a command line, and many small PoE switches. One or two of those
 can be managed, by SNMP and a web page, and have no command line at all; the
 others cannot be managed and have no address. A device of the second kind is
 worth having only when it can be *given the login it is asked with*; one of the
-third kind is not a device to add, and the form says what to do instead.
+third kind can be on the list, without an address, and is never asked anything.
 
 ## Words
 
@@ -25,6 +25,9 @@ third kind is not a device to add, and the form says what to do instead.
   community (versions 1 and 2c) or a version 3 user. One login can be both.
 * **Only monitored** — `transport: "none"`, *Monitor only* on the screen:
   Nocturne never logs in to it. It is pinged and read over SNMP.
+* **Without an address** — only monitored, and `address` is empty: a switch
+  without management, a camera behind its recorder. Nobody can be asked, so it is
+  on the list and not watched.
 * **Simulated** — a device of a lab (`lab` is set). It has no SNMP agent and is
   read through its command line. Its address, if it has one, belongs to somebody
   else on the real network, so a test sends nothing there and neither the form
@@ -60,6 +63,12 @@ outside its limits is brought to the nearer one.
   form (which does not let anybody *make* it so), the bulk edit, the test, the
   device's page, and Monitoring's "SNMP cannot be read".
 
+* **Without an address nothing is watched.** Only a device that is only monitored
+  and a simulated one may have none; every other connection is refused without it,
+  at `address`. `enabled` of a device that is only monitored is stored as `false`
+  for as long as its address is empty, whoever switches it on, a bulk edit
+  included. Giving it an address does not switch it on again: the form offers that.
+
 ### Refusals
 
 A refusal about one parameter is `invalid` and carries
@@ -84,6 +93,8 @@ that is taken is `conflict`.
 | `interval_s` | 5 to 86400 seconds; anything else is refused, not brought nearer: a mistake made for forty devices at once should be seen |
 | `add_tags`, `remove_tags` | lists |
 
+* **Each of them once.** An id that is named twice is one device, in `count` and
+  in the audit entry.
 * **All of them or none.** The whole edit is worked out and checked for every
   device before the first is stored, and they are stored together. One audit entry and one `devices.changed`
   name all of them.
@@ -103,7 +114,7 @@ test that fails is a call that succeeds. Nothing is changed on the device.
   info, hostname, profile, profile_detected, detection, warnings: [..],
   snmp: {
     ok: bool,
-    sys_name: string|null,        // what it calls itself; null when it has no name
+    sys_name: string|null,        // what it calls itself, on one line; null when it has no name
     sys_descr: string|null,       // how it describes itself
     detection: Detection|null,    // the device type that description belongs to
     warnings: [string],           // what to know although it answered
@@ -117,6 +128,7 @@ test that fails is a call that succeeds. Nothing is changed on the device.
 |---|---|---|
 | with a command line | logging in, whatever SNMP says | `connect`, `login` |
 | only monitored, SNMP on | what SNMP came to: it is the whole test | `snmp` |
+| without an address | nothing: `error` is `invalid` at `address`, `snmp` is null | null |
 | only monitored, SNMP off | nothing: `ok` is false, `error` says that there is nothing to test, `snmp` is null | null |
 
 The login and SNMP are tried side by side. A password that is wrong says nothing
@@ -179,6 +191,13 @@ One form for adding and editing, for every kind of device. Under the switch
   could be chosen, switching SNMP on opens the box by itself. Its name is filled
   in ("SNMP"), because one community usually opens every switch of a building.
   Enter keeps it; Escape leaves the box and not the form.
+* **A login nobody uses in the end is asked about.** When the form is closed and a
+  login that was made in it is used neither by this device nor by any other, it
+  would stay in the vault where nobody knows what it is for: "Keep the login
+  “SNMP”?", with *Take out of the vault* and *Keep it*. Escape keeps it. A login
+  that was there before, or was only changed here, is never asked about.
+* **A locked vault is no dead end.** When a login cannot be kept because of it, the
+  box says so with *Unlock the vault…* beside it, and what was typed stays.
 * **What was typed is not lost.** Saving the device keeps a login that was typed
   and not saved yet, first; so does a test, or the old login would answer for the
   new one.
@@ -231,17 +250,24 @@ that is off from a community that is wrong. What is not the device's doing is pu
 right from the answer: a refused host key leads to its question, and a locked
 vault has *Unlock the vault…*, once, also when the login and SNMP both wait for
 it (`spec-way-back-in.md`). Where nothing was sent because of how the device is set
-up here (no login, a camera), it says that the device was not tried, and not that the
-address may be wrong. Every answer stands below the end of
+up here or of Nocturne itself (no login, a camera, a jump host without a login, a lab
+that is gone: `unauthorized`, `invalid`, `not_found`, `unavailable` or `internal` at
+`connect`), it says that the device was not tried, and not that the address may be
+wrong. That *Monitor only* is the choice for a device with only a web page is said
+when it is this device's own login that is missing. Every answer stands below the end of
 a long form, so it is brought into sight whole once it has arrived, and in one
 step for somebody who asked the system for less motion.
 
-**A switch with no address** is the case the form cannot help with, and it says
-so where the address is asked for ("What if it has no address?"): a switch
-without management cannot be asked anything; it is drawn on the map on the port
-of the managed switch it hangs on, and that port is what can be watched. How to
-tell one from the other stands there too, by the CONSOLE socket, the SYS light
-and, for ONV, the M in the model name.
+**A switch with no address** is added with *Monitor only*, a name, and the address
+left empty; any other connection still asks for the address. The form then says at
+its top that nothing is asked of it, that it is on the list and not watched, and
+*Monitor this device* is off and cannot be switched on. "What if it has no
+address?", where the address is asked for, says this beforehand, and that the port
+of the managed switch it hangs on, drawn on the map, is what can be watched. How to
+tell one from the other stands there too, by the CONSOLE socket, the SYS light and,
+for ONV, the M in the model name. When such a device is given an address later, the
+form offers *Watch it from now on*. Its page says "None: it has no address to ask",
+and a bulk edit that switches monitoring on names the devices that stay unwatched.
 
 `/devices/<id>?edit=monitoring` opens the form of a device at how it is
 monitored: with the focus on the SNMP login, and when that is missing the reason

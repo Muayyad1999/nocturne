@@ -171,7 +171,7 @@ the window still hides, and starting Nocturne again is the way back.
 
 ## Pointing it at something real
 
-**Devices → Add device.** It needs an address, and a credential when Nocturne
+**Devices → Add device.** It needs an address (one exception is below), and a credential when Nocturne
 is to log in; something you only want to see up or down (a camera, a small
 switch without a login) needs none. The credential is encrypted at rest and
 never appears in a log, an event, a job output or anything a model is shown.
@@ -183,9 +183,10 @@ and health over SNMP** and type its community; *Save and test SNMP* then says
 what the switch calls itself. SNMP has to be switched on in the switch's own web
 page first, and that page also says which community may read.
 
-**A switch without management** has no address, so there is nothing to add. Put
-it on the map: **Topology → Links drawn by hand** draws it on the port of the
-managed switch it hangs on, and that port is what can be watched.
+**A switch without management** has no address, so nothing can ask it anything.
+To have it on the list, add it with *Monitor only*, a name and no address; it is
+not watched. To see what it is doing, **Topology → Links drawn by hand** draws it on
+the port of the managed switch it hangs on, and that port is what can be watched.
 
 Four things worth knowing before you do:
 
