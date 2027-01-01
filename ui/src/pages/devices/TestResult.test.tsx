@@ -347,6 +347,7 @@ describe('a failure that is put right from here', () => {
 
     render({ ...failed(locked), snmp });
     expect(ways()).toHaveLength(1);
+    expect(host?.textContent, 'nothing was tried, so nothing took a time').not.toMatch(/\d\s?ms/);
     act(() => root?.unmount());
 
     useVaultGate.setState({ carriedOn: 1 });

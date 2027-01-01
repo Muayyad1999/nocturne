@@ -218,7 +218,10 @@ typed, the button says that it saves first (*Save and test SNMP*).
 A device that answered is worth more than "ok". When its description is one a
 device type knows, that type is offered; when it is listed under its address, the
 name it gives itself is. After silence there is *Ping it*, which tells a switch
-that is off from a community that is wrong. Every answer stands below the end of
+that is off from a community that is wrong. What is not the device's doing is put
+right from the answer: a refused host key leads to its question, and a locked
+vault has *Unlock the vault…*, once, also when the login and SNMP both wait for
+it (`spec-way-back-in.md`). Every answer stands below the end of
 a long form, so it is brought into sight whole once it has arrived, and in one
 step for somebody who asked the system for less motion.
 
@@ -234,7 +237,8 @@ monitored: with the focus on the SNMP login, and when that is missing the reason
 beside it, or on the first switch when SNMP or all of the monitoring is off. It
 is where a message that a device cannot be read over SNMP, or that nothing is
 switched on for it, has to lead; the device's own page does. Closing the form
-takes the parameter out of the address.
+takes the parameter out of the address. While Nocturne asks for the master
+password the form waits: it would lie on top of the question.
 
 **Bulk edit** sets the same four (SNMP, its login with *New…*, its port, *Ask
 every*), says in one sentence what it is about to do, and names the devices that
