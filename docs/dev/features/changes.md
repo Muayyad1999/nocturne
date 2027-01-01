@@ -559,15 +559,18 @@ is none the rules know (`username ops privilege 15 sec …`, `snmp-server host
 10.1.1.1 ver 2c …`). So the words that stand in front of passwords, keys and
 communities are in `phrases.rs` in full, such a line is refused, and its value
 is hidden in the refusal; in an intended configuration it is refused as well.
+What is left is a command Nocturne does not know at all (`server-private
+10.1.1.1 ke …` in a group of servers): nothing behind its first word is looked
+at, and a value behind a keyword cut short there is shown.
 
 What belongs to the session and not to the configuration, which people copy
 along with it, is refused with what it does and no `full`: how the
 configuration is entered, put into force, thrown away and saved
 (`config.enter`, `.commit`, `.abort`, `.exit` and `.save` of the device type,
 on every grammar, however short and whatever follows: `conf t`, `wr`,
-`commit confirmed 5`), and on IOS syntax `copy running-config
-startup-config`, `do …`, what only shows something (`policy.read_only`), and
-an `end` with more lines behind it. So it is among the commands worked out from
+`commit confirmed 5`), and on IOS syntax `copy …`, `write …`, `do …`, what
+only shows something (`policy.read_only`), and an `end` with more lines behind
+it. So it is among the commands worked out from
 an intended configuration that is not `exact`. Saved in the middle of a change, the
 configuration its dead-man switch goes back to would be the changed one;
 committed in the middle, half of a change would be in force unchecked.
@@ -1049,8 +1052,8 @@ qualifiers `match-any`/`match-all` and `input`/`output` where they stand
 `precedence`, `class-default`, `mls`, `priority-queue`, `rate-limit` are
 keywords, and the rest of a line after `dscp`, `cos` or `precedence` is
 markings. None of that lets through what was refused before: `cos` is the
-word only where a marking is meant (after `match`, `set`, `trust` or `qos`),
-and elsewhere still the abbreviation of `cost` it always was (`ip ospf cos
+word only where a marking is meant (after `match`, `set`, `trust`, `qos` or
+`extend`), and elsewhere still the abbreviation of `cost` it always was (`ip ospf cos
 10` is refused); a qualifier cut short in front of the name is an
 abbreviation, not the name (`service-policy inp WAN`, `service-policy out
 WAN` — the device completes both to `input`/`output` — and `class-map
