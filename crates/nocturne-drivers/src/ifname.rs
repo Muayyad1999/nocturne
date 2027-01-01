@@ -7,6 +7,7 @@
 //! A configuration line names ports too, one ([`mentions`]) or many at once
 //! ([`list`]).
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// `(canonical long name, accepted short spellings)` for IOS-style platforms.
@@ -616,6 +617,15 @@ pub fn list(text: &str) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     let mut kind = String::new();
     let mut shape = Vec::new();
+    // All ranges together: a line of a few hundred long ones, typed or printed
+    // by a device, would be a million names.
+    let mut left = LONGEST_LIST;
+    let mut seen = HashSet::new();
+    let mut push = |name: String| {
+        if seen.insert(name.clone()) {
+            out.push(name);
+        }
+    };
     for item in text.split(',') {
         let item = item.trim();
         let (first, last) = match range_of(item) {
@@ -639,7 +649,7 @@ pub fn list(text: &str) -> Result<Vec<String>, String> {
         }
         shape = separators;
         let Some(last) = last else {
-            push(&mut out, format!("{kind}{number}"));
+            push(format!("{kind}{number}"));
             continue;
         };
         let range = format!("`{item}`");
@@ -669,20 +679,17 @@ pub fn list(text: &str) -> Result<Vec<String>, String> {
         if to < from {
             return Err(format!("{range} counts backwards"));
         }
-        if to - from >= LONGEST_LIST {
-            return Err(format!("{range} is more interfaces than a device has"));
+        if to - from >= left {
+            return Err(format!(
+                "{range} makes it more interfaces than a device has"
+            ));
         }
+        left -= to - from;
         for last in from..=to {
-            push(&mut out, format!("{kind}{stem}{last}"));
+            push(format!("{kind}{stem}{last}"));
         }
     }
     Ok(out)
-}
-
-fn push(names: &mut Vec<String>, name: String) {
-    if !names.contains(&name) {
-        names.push(name);
-    }
 }
 
 /// `fa0/1 - 4` → `fa0/1` and `4`; the hyphen of `Port-channel1` is none.
@@ -1135,6 +1142,22 @@ mod tests {
             let error = list(text).expect_err(text);
             assert!(error.contains(why), "{text}: {error}");
         }
+    }
+
+    #[test]
+    fn many_long_ranges_in_one_line_are_no_list_either() {
+        let ranges = |slots: std::ops::RangeInclusive<u32>| {
+            let each = slots.map(|slot| format!("Ethernet{slot}/1-2000"));
+            each.collect::<Vec<_>>().join(",")
+        };
+        assert_eq!(list(&ranges(1..=2)).unwrap().len(), 4000);
+        let error = list(&ranges(1..=500)).unwrap_err();
+        assert!(
+            error.contains("`Ethernet3/1-2000` makes it more interfaces"),
+            "{error}"
+        );
+        // Said over and over, the same ones are as much work.
+        list(&ranges(1..=1).repeat(3).replace("2000E", "2000,E")).unwrap_err();
     }
 
     #[test]
