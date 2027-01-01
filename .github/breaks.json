@@ -1,0 +1,100 @@
+[
+ {
+  "name": "what is on a thing stays behind",
+  "file": "crates/nocturne-places/src/ops/gear.rs",
+  "old": "self.what_is_on_it_goes_along(of, place.as_ref());",
+  "new": "let _ = place;",
+  "test": "cargo test -p nocturne-places --test places arrange"
+ },
+ {
+  "name": "a remark about a port outlives its thing",
+  "file": "crates/nocturne-places/src/ops/place.rs",
+  "old": "|| remark.of.gear_of_port().as_ref() == Some(gone)",
+  "new": "|| false",
+  "test": "cargo test -p nocturne-places --test places arrange"
+ },
+ {
+  "name": "a remark about a port hangs on nothing",
+  "file": "crates/nocturne-places/src/picture/records.rs",
+  "old": "whom.extend(remark.of.gear_of_port());",
+  "new": "",
+  "test": "cargo test -p nocturne-places --test places arrange"
+ },
+ {
+  "name": "a port without a record has no name",
+  "file": "crates/nocturne-places/src/ops/names.rs",
+  "old": "if kinds.contains(&RefKind::Port)\n",
+  "new": "if kinds.is_empty()\n",
+  "test": "cargo test -p nocturne-places --test places arrange"
+ },
+ {
+  "name": "everybody's deletes are overwritten from then on",
+  "file": "crates/nocturne-app/src/store.rs",
+  "old": "\"PRAGMA secure_delete = OFF\"",
+  "new": "\"PRAGMA secure_delete = ON\"",
+  "test": "cargo test -p nocturne-app store"
+ },
+ {
+  "name": "somebody who is gone still has the key",
+  "file": "crates/nocturne-places/src/ops/contact.rs",
+  "old": "self.unname(&of, None);",
+  "new": "",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "a whole run takes the cable in the wall out",
+  "file": "crates/nocturne-places/src/ops/cable.rs",
+  "old": "if is_fixed {\n                    stays += 1;",
+  "new": "if is_fixed && stays > 99 {\n                    stays += 1;",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "who tested a cable is whoever the list says",
+  "file": "crates/nocturne-places/src/ops/cable.rs",
+  "old": "if !was.contains(test) {",
+  "new": "if was.contains(test) {",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "the key of a decision is anything",
+  "file": "crates/nocturne-cabling/src/op/decide.rs",
+  "old": "if Ref::parse(&format!(\"decision:{}\", op.key)).is_none() {",
+  "new": "if op.key.is_empty() && false {",
+  "test": "cargo test -p nocturne-cabling --lib && cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "how one gets in is asked at the building first",
+  "file": "crates/nocturne-places/src/tree/one.rs",
+  "old": "chain.iter().find_map(|at| {\n            let text",
+  "new": "chain.iter().rev().find_map(|at| {\n            let text",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "copper of no named type may be any length",
+  "file": "crates/nocturne-cabling/src/rules/cord.rs",
+  "old": "facts.cable_type.is_none_or(is_copper)",
+  "new": "facts.cable_type.is_some_and(is_copper)",
+  "test": "cargo test -p nocturne-cabling --lib"
+ },
+ {
+  "name": "two letters are nearly like any two others",
+  "file": "crates/nocturne-cabling/src/ident/near.rs",
+  "old": "0..=2 => 0,",
+  "new": "0..=2 => 1,",
+  "test": "cargo test -p nocturne-cabling --lib"
+ },
+ {
+  "name": "of two notes one is lost in a merge",
+  "file": "crates/nocturne-places/src/ops/merge.rs",
+  "old": "Some(format!(\"{a}\\n{b}\"))",
+  "new": "Some(a.clone().max(b.chars().take(0).collect()))",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "a cable leaves its old socket taken",
+  "file": "crates/nocturne-places/src/door/write.rs",
+  "old": "take_out.execute(params![change.of.as_str()])?;",
+  "new": "let _ = &mut take_out;",
+  "test": "cargo test -p nocturne-places --test places"
+ }
+]
