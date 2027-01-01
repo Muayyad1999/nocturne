@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-drivers --test typed --lib", "cargo test -p nocturne-changes --test typed --lib", "cargo test -p nocturne-netsim --test tier1_cli", "cargo test -p nocturne-assistant --test typed --test tools", "cargo test -p nocturne-automation --test typed --test templates", "cargo test -p nocturne-config --lib"], "tests": [], "keep": []}

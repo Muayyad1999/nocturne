@@ -88,8 +88,13 @@ fn validate_lines(
     let mut commands: Vec<String> = Vec::new();
     let mut unknown: Vec<String> = Vec::new();
     let mut section: Option<String> = None;
-    for (index, raw) in lines.iter().enumerate() {
-        let line = raw.trim();
+    for typed::Written {
+        index,
+        text,
+        banner,
+    } in typed::commands_of(lines, syntax)
+    {
+        let line = text.trim();
         if line.is_empty() || line.starts_with('!') || line.starts_with('#') {
             continue;
         }
@@ -103,7 +108,7 @@ fn validate_lines(
                 "section": section.as_deref().map(|open| hide.line(open)),
             })))
         };
-        if line.contains(['\n', '\r']) {
+        if !banner && line.contains(['\n', '\r']) {
             return refuse(format!(
                 "`{shown}` contains a line break; give one command per line"
             ));
@@ -119,7 +124,8 @@ fn validate_lines(
             // of lower-case letters is a value, not a keyword somebody
             // abbreviated or one Nocturne does not know — and the word that
             // is reported ends up in an error or in the reasons for the risk.
-            match abbrev::inspect(shown) {
+            // (Of a banner only the first line is a command.)
+            match abbrev::inspect(shown.lines().next().unwrap_or(shown)) {
                 Verdict::Full => {}
                 Verdict::Refuse(message) => {
                     // The rules know a secret by the keywords in front of it,

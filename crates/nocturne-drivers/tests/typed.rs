@@ -296,8 +296,6 @@ async fn typed_whole_or_not_at_all(platform: Arc<Platform>, habits: Habits, seed
         let result = session.exec(&line).await;
         let (bytes, ran) = typed(&seen);
         match result {
-            // A banner outside configuration mode is no command: the console
-            // is asked for nothing else with it here.
             Ok(_) => assert_eq!(ran, [line.as_str()]),
             Err(DriverError::Untypable { .. }) => {
                 assert!(ran.is_empty() && bytes.is_empty(), "{line:?} ran {ran:?}")

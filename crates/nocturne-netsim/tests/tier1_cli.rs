@@ -45,6 +45,18 @@ fn echo_editing_and_history() {
     // Ctrl-U discards the line, Ctrl-W the last word.
     lab.console_input(c, b"garbage here\x15show clock junk\x17\r");
     assert!(output(&mut lab, c).contains("UTC Mon Mar 1 1993"));
+    // Ctrl-V makes a letter of the help key after it, and of that one only.
+    lab.console_input(c, b"show clock | include 19\x16?93\r");
+    let out = output(&mut lab, c);
+    assert!(
+        out.starts_with("show clock | include 19?93\r\n*00:00:"),
+        "{out:?}"
+    );
+    lab.console_input(c, b"show clo\x16c?");
+    let out = output(&mut lab, c);
+    assert!(out.starts_with("show cloc?\r\n  clock"), "{out:?}");
+    lab.console_input(c, b"\x15");
+    output(&mut lab, c);
 
     // Up arrow recalls, twice goes further back, down comes forward again.
     typed(&mut lab, c, "show privilege");

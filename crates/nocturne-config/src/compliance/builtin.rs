@@ -85,4 +85,32 @@ mod tests {
             }
         }
     }
+
+    /// What a policy offers as the repair becomes lines of a change, and
+    /// those are refused when a console would not take them as text.
+    #[test]
+    fn every_repair_that_ships_can_be_typed_on_the_device_type_it_is_for() {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        let mut lines = 0;
+        for policy in all() {
+            let platform = match policy.id.as_str() {
+                "builtin.ios_hardening" => "cisco_ios",
+                "builtin.routeros_hardening" => "mikrotik_routeros",
+                other => panic!("say here which device type `{other}` is for"),
+            };
+            let platform = registry.get(platform).unwrap();
+            for line in policy
+                .rules
+                .iter()
+                .filter_map(|rule| rule.remediation.as_ref())
+                .flatten()
+            {
+                if let Err(problem) = platform.keys_for(line.trim(), true) {
+                    panic!("{}: `{line}`: {problem}", policy.id);
+                }
+                lines += 1;
+            }
+        }
+        assert!(lines > 10, "only {lines} lines were looked at");
+    }
 }

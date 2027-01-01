@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use nocturne_app::error::AppError;
 use nocturne_app::testing::Lab;
+use nocturne_changes::ChangeState;
 use serde_json::{Value, json};
 
 /// A change of these lines for `SW1`, as `changes.create` answers it.
@@ -157,7 +158,7 @@ async fn a_tab_between_words_is_a_blank_in_the_plan_and_on_the_device() {
     );
     lab.fake("SW1").clear_seen();
     let done = apply(&lab.app, &change).await;
-    assert_eq!(target_state(&done), "verified", "{done:#}");
+    assert_eq!(target_state(&done), "applied", "{done:#}");
     let seen = lab.fake("SW1").seen();
     assert!(
         seen.iter().any(|line| line == "description till 4"),
@@ -180,5 +181,282 @@ async fn a_secret_is_not_told_by_the_refusal_of_the_line_it_stands_in() {
     assert!(
         !said.contains("Hunter") && !said.contains("2-is-long"),
         "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_letter_the_switch_would_take_for_enter_is_refused_with_the_way_out() {
+    let lab = lab(&["SW1"]).await;
+    let refused = create(
+        &lab,
+        &["interface GigabitEthernet0/2", "description مكتب علي"],
+    )
+    .await
+    .expect_err("a refusal");
+    assert!(
+        refused.message.starts_with(
+            "`م` (letter 13) cannot be typed on `SW1`: it reads only plain Latin letters, digits and signs, and may take it for Ctrl+E. Write the description in Latin letters."
+        ),
+        "{}",
+        refused.message
+    );
+    // What a document puts in is named with the sign to write instead.
+    let refused = create(
+        &lab,
+        &[
+            "interface GigabitEthernet0/2",
+            "description Ali\u{2019}s desk",
+        ],
+    )
+    .await
+    .expect_err("a refusal");
+    assert!(
+        refused.message.contains("A curly apostrophe (letter 16)")
+            && refused.message.contains("Write `'` instead."),
+        "{}",
+        refused.message
+    );
+    assert_eq!(refused.details.unwrap()["instead"], "'");
+    // A comment is never sent.
+    create(
+        &lab,
+        &[
+            "! مكتب علي",
+            "interface GigabitEthernet0/2",
+            "description Ali",
+        ],
+    )
+    .await
+    .expect("a change");
+}
+
+#[tokio::test]
+async fn a_letter_in_a_secret_is_refused_without_telling_it() {
+    let lab = lab(&["SW1"]).await;
+    let refused = create(&lab, &["username admin secret Hunt\u{e9}r2-is-long"])
+        .await
+        .expect_err("a refusal");
+    let said = format!(
+        "{} {}",
+        refused.message,
+        refused.details.clone().unwrap_or_default()
+    );
+    assert!(
+        said.contains("The secret value in this line") && said.contains("`SW1`"),
+        "{said}"
+    );
+    for part in ["Hunt", "r2-is", "\u{e9}", "E9", "letter\":"] {
+        assert!(!said.contains(part), "{part}: {said}");
+    }
+}
+
+#[tokio::test]
+async fn a_line_worked_out_from_an_intended_configuration_is_held_to_the_same() {
+    let lab = lab(&["SW1"]).await;
+    let refused = lab
+        .app
+        .rpc(
+            "changes.preview",
+            json!({
+                "device_id": lab.id("SW1"),
+                "intent": {"type": "intended", "config": "interface GigabitEthernet0/2\n description caf\u{e9}\n"},
+            }),
+        )
+        .await
+        .expect_err("a refusal");
+    assert_eq!(refused.code, "invalid");
+    assert!(
+        refused.message.contains("`\u{e9}` (letter 16)")
+            && refused.message.contains("Write `e` instead.")
+            && refused
+                .message
+                .contains("worked out from the configurations: `description caf\u{e9}`"),
+        "{}",
+        refused.message
+    );
+}
+
+/// `SW1` with a description on a port that came there another way than over
+/// its console.
+async fn with_a_letter_on_the_device() -> Lab {
+    let lab = lab(&["SW1"]).await;
+    load(
+        &lab,
+        "SW1",
+        &BASE_CONFIG.replace(" description desk 12", " description caf\u{e9}"),
+    );
+    lab
+}
+
+#[tokio::test]
+async fn a_way_back_that_cannot_be_typed_is_said_before_the_approval_and_never_low() {
+    let lab = with_a_letter_on_the_device().await;
+    let change = planned(
+        &lab.app,
+        &lab.id("SW1"),
+        json!({"type": "lines", "lines": ["interface GigabitEthernet0/2", "description till 4"]}),
+        json!({}),
+    )
+    .await;
+    let plan = &change["targets"][0]["plan"];
+    assert_ne!(plan["risk"]["level"], "low", "{plan:#}");
+    let warnings = plan["warnings"].to_string();
+    assert!(
+        warnings.contains("cannot put this back on `SW1`")
+            && warnings.contains(
+                "`interface GigabitEthernet0/2 / description caf\u{e9}` (`\u{e9}`, letter 16)"
+            ),
+        "{warnings}"
+    );
+    let rollback = plan["rollback"].to_string();
+    assert!(!rollback.contains('\u{e9}'), "{rollback}");
+    // It can still be approved and applied: the warning was the point.
+    let done = apply(&lab.app, &change).await;
+    assert_eq!(target_state(&done), "applied", "{done:#}");
+
+    // Nor is the undo of it refused for the one line nobody can edit in it.
+    let undo = lab
+        .app
+        .rpc("changes.rollback", json!({"id": change["id"]}))
+        .await
+        .unwrap();
+    let job = finish(&lab.app, &undo).await;
+    assert_eq!(job.error, None, "{job:#?}");
+    let undo = lab
+        .app
+        .rpc("changes.get", json!({"id": undo["change"]["id"]}))
+        .await
+        .unwrap();
+    let plan = &undo["targets"][0]["plan"];
+    assert!(!commands(&undo).join(" ").contains('\u{e9}'), "{plan:#}");
+    assert!(
+        plan["warnings"]
+            .to_string()
+            .contains("cannot put this back"),
+        "{plan:#}"
+    );
+    assert_ne!(plan["risk"]["level"], "low");
+}
+
+#[tokio::test]
+async fn a_question_mark_in_a_description_is_planned_sent_and_verified_as_written() {
+    let lab = lab(&["SW1"]).await;
+    let change = planned(
+        &lab.app,
+        &lab.id("SW1"),
+        json!({"type": "lines", "lines": ["interface GigabitEthernet0/2", "description who?"]}),
+        json!({}),
+    )
+    .await;
+    assert_eq!(commands(&change)[1], "description who?");
+    let done = apply(&lab.app, &change).await;
+    assert_eq!(target_state(&done), "applied", "{done:#}");
+    assert!(
+        lab.fake("SW1")
+            .running_config()
+            .contains(" description who?\n"),
+    );
+}
+
+#[tokio::test]
+async fn a_plan_older_than_this_is_neither_approved_nor_applied() {
+    let lab = lab(&["SW1"]).await;
+    let change = planned(
+        &lab.app,
+        &lab.id("SW1"),
+        json!({"type": "lines", "lines": ["interface GigabitEthernet0/2", "description till 4"]}),
+        json!({}),
+    )
+    .await;
+    let id = change["id"].as_str().unwrap();
+    let hash = change["targets"][0]["plan"]["plan_hash"].clone();
+    let store = |rollback: bool, state: ChangeState| {
+        let mut change = nocturne_changes::db::get(&lab.app, id).unwrap();
+        let plan = change.targets[0].plan.as_mut().unwrap();
+        let lines = if rollback {
+            &mut plan.rollback
+        } else {
+            &mut plan.commands
+        };
+        lines[1] = HIDDEN[1].to_string();
+        change.state = state;
+        change.approval =
+            (state == ChangeState::Approved).then(|| nocturne_changes::model::Approval {
+                plan_hashes: vec![plan.plan_hash.clone()],
+                ..Default::default()
+            });
+        nocturne_changes::db::save(&lab.app, &mut change).unwrap();
+    };
+    lab.fake("SW1").clear_seen();
+    for rollback in [true, false] {
+        store(rollback, ChangeState::Planned);
+        let refused = lab
+            .app
+            .rpc("changes.approve", json!({"id": id, "plan_hashes": [hash]}))
+            .await
+            .expect_err("a refusal");
+        assert_eq!(refused.code, "conflict");
+        assert!(
+            refused.message.starts_with("Plan `") && refused.message.contains("`^U` (letter 14)"),
+            "{}",
+            refused.message
+        );
+        store(rollback, ChangeState::Approved);
+        let refused = lab
+            .app
+            .rpc("changes.apply", json!({"id": id}))
+            .await
+            .expect_err("a refusal");
+        assert!(refused.message.contains("`^U`"), "{}", refused.message);
+    }
+    assert!(lab.fake("SW1").seen().is_empty());
+}
+
+#[tokio::test]
+async fn a_banner_over_several_lines_is_one_command_and_its_text_is_kept() {
+    let lab = lab(&["SW1"]).await;
+    // As the built-in template for it renders it, and with a text that
+    // would be a comment or another command if it stood alone.
+    for (lines, command) in [
+        (
+            vec!["banner login ^C", "Authorised use only.", "^C"],
+            "banner login ^C\nAuthorised use only.\n^C",
+        ),
+        (
+            vec!["banner motd %", "! private", "  # no shutdown?", "%"],
+            "banner motd %\n! private\n  # no shutdown?\n%",
+        ),
+    ] {
+        let mut lines = lines;
+        lines.push("ntp server 192.0.2.1");
+        let change = planned(
+            &lab.app,
+            &lab.id("SW1"),
+            json!({"type": "lines", "lines": lines}),
+            json!({}),
+        )
+        .await;
+        assert_eq!(commands(&change), [command, "ntp server 192.0.2.1"]);
+    }
+    // Something in its text that cannot be typed is said about that line.
+    let refused = create(&lab, &["banner login ^C", "Welcome", "caf\u{e9}", "^C"])
+        .await
+        .expect_err("a refusal");
+    let details = refused.details.unwrap();
+    assert_eq!(
+        (&details["index"], &details["letter"]),
+        (&json!(2), &json!(4))
+    );
+    // Without its end the commands after it would be its text.
+    let refused = create(
+        &lab,
+        &["banner login ^C", "Welcome", "ntp server 192.0.2.1"],
+    )
+    .await
+    .expect_err("a refusal");
+    assert!(
+        refused.message.contains("does not end where it should"),
+        "{}",
+        refused.message
     );
 }
