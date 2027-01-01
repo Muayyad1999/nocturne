@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?><Envelope xmlns="http://www.w3.org/2003/05/soap-envelope" xmlns:_xmlns="xmlns" _xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" _xmlns:SOAP-ENC="http://www.w3.org/2003/05/soap-encoding" _xmlns:tt="http://www.onvif.org/ver10/schema" _xmlns:tds="http://www.onvif.org/ver10/device/wsdl">
+  <Body xmlns="http://www.w3.org/2003/05/soap-envelope">
+    <GetCapabilitiesResponse xmlns="http://www.onvif.org/ver10/device/wsdl">
+      <Capabilities xmlns="http://www.onvif.org/ver10/device/wsdl">
+        <Device xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.57/onvif/device_service</XAddr>
+          <Network xmlns="http://www.onvif.org/ver10/schema">
+            <IPFilter xmlns="http://www.onvif.org/ver10/schema">false</IPFilter>
+            <ZeroConfiguration xmlns="http://www.onvif.org/ver10/schema">true</ZeroConfiguration>
+            <IPVersion6 xmlns="http://www.onvif.org/ver10/schema">false</IPVersion6>
+            <DynDNS xmlns="http://www.onvif.org/ver10/schema">false</DynDNS>
+          </Network>
+          <System xmlns="http://www.onvif.org/ver10/schema">
+            <DiscoveryResolve xmlns="http://www.onvif.org/ver10/schema">false</DiscoveryResolve>
+            <DiscoveryBye xmlns="http://www.onvif.org/ver10/schema">false</DiscoveryBye>
+            <RemoteDiscovery xmlns="http://www.onvif.org/ver10/schema">false</RemoteDiscovery>
+            <SystemBackup xmlns="http://www.onvif.org/ver10/schema">false</SystemBackup>
+            <SystemLogging xmlns="http://www.onvif.org/ver10/schema">false</SystemLogging>
+            <FirmwareUpgrade xmlns="http://www.onvif.org/ver10/schema">false</FirmwareUpgrade>
+            <SupportedVersions xmlns="http://www.onvif.org/ver10/schema">
+              <Major xmlns="http://www.onvif.org/ver10/schema">1</Major>
+              <Minor xmlns="http://www.onvif.org/ver10/schema">2</Minor>
+            </SupportedVersions>
+            <SupportedVersions xmlns="http://www.onvif.org/ver10/schema">
+              <Major xmlns="http://www.onvif.org/ver10/schema">2</Major>
+              <Minor xmlns="http://www.onvif.org/ver10/schema">0</Minor>
+            </SupportedVersions>
+            <Extension xmlns="http://www.onvif.org/ver10/schema">
+              <HttpFirmwareUpgrade xmlns="http://www.onvif.org/ver10/schema">true</HttpFirmwareUpgrade>
+              <HttpSystemBackup xmlns="http://www.onvif.org/ver10/schema">false</HttpSystemBackup>
+              <HttpSystemLogging xmlns="http://www.onvif.org/ver10/schema">false</HttpSystemLogging>
+              <HttpSupportInformation xmlns="http://www.onvif.org/ver10/schema">false</HttpSupportInformation>
+            </Extension>
+          </System>
+          <IO xmlns="http://www.onvif.org/ver10/schema">
+            <InputConnectors xmlns="http://www.onvif.org/ver10/schema">2</InputConnectors>
+            <RelayOutputs xmlns="http://www.onvif.org/ver10/schema">1</RelayOutputs>
+          </IO>
+          <Security xmlns="http://www.onvif.org/ver10/schema">
+            <TLS1.1 xmlns="http://www.onvif.org/ver10/schema">true</TLS1.1>
+            <TLS1.2 xmlns="http://www.onvif.org/ver10/schema">true</TLS1.2>
+            <OnboardKeyGeneration xmlns="http://www.onvif.org/ver10/schema">false</OnboardKeyGeneration>
+            <AccessPolicyConfig xmlns="http://www.onvif.org/ver10/schema">false</AccessPolicyConfig>
+            <X.509Token xmlns="http://www.onvif.org/ver10/schema">false</X.509Token>
+            <SAMLToken xmlns="http://www.onvif.org/ver10/schema">false</SAMLToken>
+            <KerberosToken xmlns="http://www.onvif.org/ver10/schema">false</KerberosToken>
+            <RELToken xmlns="http://www.onvif.org/ver10/schema">false</RELToken>
+            <Extension xmlns="http://www.onvif.org/ver10/schema">
+              <TLS1.0 xmlns="http://www.onvif.org/ver10/schema">true</TLS1.0>
+              <Extension xmlns="http://www.onvif.org/ver10/schema">
+                <Dot1X xmlns="http://www.onvif.org/ver10/schema">false</Dot1X>
+                <RemoteUserHandling xmlns="http://www.onvif.org/ver10/schema">false</RemoteUserHandling>
+              </Extension>
+            </Extension>
+          </Security>
+        </Device>
+        <Events xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.57/onvif/event_service</XAddr>
+          <WSSubscriptionPolicySupport xmlns="http://www.onvif.org/ver10/schema">false</WSSubscriptionPolicySupport>
+          <WSPullPointSupport xmlns="http://www.onvif.org/ver10/schema">false</WSPullPointSupport>
+          <WSPausableSubscriptionManagerInterfaceSupport xmlns="http://www.onvif.org/ver10/schema">false</WSPausableSubscriptionManagerInterfaceSupport>
+        </Events>
+        <Imaging xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.57/onvif/imaging_service</XAddr>
+        </Imaging>
+        <Media xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.57/onvif/media_service</XAddr>
+          <StreamingCapabilities xmlns="http://www.onvif.org/ver10/schema">
+            <RTPMulticast xmlns="http://www.onvif.org/ver10/schema">true</RTPMulticast>
+            <RTP_TCP xmlns="http://www.onvif.org/ver10/schema">false</RTP_TCP>
+            <RTP_RTSP_TCP xmlns="http://www.onvif.org/ver10/schema">true</RTP_RTSP_TCP>
+          </StreamingCapabilities>
+          <Extension xmlns="http://www.onvif.org/ver10/schema">
+            <ProfileCapabilities xmlns="http://www.onvif.org/ver10/schema">
+              <MaximumNumberOfProfiles xmlns="http://www.onvif.org/ver10/schema">16</MaximumNumberOfProfiles>
+            </ProfileCapabilities>
+          </Extension>
+        </Media>
+        <PTZ xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.57/onvif/ptz_service</XAddr>
+        </PTZ>
+        <Extension xmlns="http://www.onvif.org/ver10/schema">
+          <DeviceIO xmlns="http://www.onvif.org/ver10/schema">
+            <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.57/onvif/DeviceIO_service</XAddr>
+            <VideoSources xmlns="http://www.onvif.org/ver10/schema">1</VideoSources>
+            <VideoOutputs xmlns="http://www.onvif.org/ver10/schema">0</VideoOutputs>
+            <AudioSources xmlns="http://www.onvif.org/ver10/schema">1</AudioSources>
+            <AudioOutputs xmlns="http://www.onvif.org/ver10/schema">1</AudioOutputs>
+            <RelayOutputs xmlns="http://www.onvif.org/ver10/schema">1</RelayOutputs>
+          </DeviceIO>
+          <Recording xmlns="http://www.onvif.org/ver10/schema">
+            <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.57/onvif/Rec_service</XAddr>
+            <ReceiverSource xmlns="http://www.onvif.org/ver10/schema">false</ReceiverSource>
+            <MediaProfileSource xmlns="http://www.onvif.org/ver10/schema">true</MediaProfileSource>
+            <DynamicRecordings xmlns="http://www.onvif.org/ver10/schema">false</DynamicRecordings>
+            <DynamicTracks xmlns="http://www.onvif.org/ver10/schema">false</DynamicTracks>
+            <MaxStringLength xmlns="http://www.onvif.org/ver10/schema">0</MaxStringLength>
+          </Recording>
+          <Search xmlns="http://www.onvif.org/ver10/schema">
+            <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.57/onvif/search_service</XAddr>
+            <MetadataSearch xmlns="http://www.onvif.org/ver10/schema">false</MetadataSearch>
+          </Search>
+          <Replay xmlns="http://www.onvif.org/ver10/schema">
+            <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.57/onvif/replay_service</XAddr>
+          </Replay>
+        </Extension>
+      </Capabilities>
+    </GetCapabilitiesResponse>
+  </Body>
+</Envelope>
