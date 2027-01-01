@@ -1,0 +1,128 @@
+[
+ {
+  "name": "databases that are merely counted are believed to be VLAN numbers",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "    if !databases.iter().all(counted) {",
+  "new": "    if databases.iter().any(counted) || !databases.iter().all(counted) {",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "an address in two VLANs nobody can tell is two addresses on its port",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "        entries.dedup();\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "entries whose address cannot be read are dropped without a word",
+  "file": "crates/nocturne-app/src/snmp/arp.rs",
+  "old": "            self.unreadable += 1;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "the address of a box is its serial number",
+  "file": "crates/nocturne-app/src/snmp/entities.rs",
+  "old": "let mac = labelled_mac(&serial);",
+  "new": "let mac = labelled_mac(&serial).filter(|_| false);",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "a route somebody configured out of an interface is a connected network",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": "(learned.is_empty() && listed.next_hop.is_none())",
+  "new": "listed.next_hop.is_none()",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "a neighbour under an unreadable number is not counted",
+  "file": "crates/nocturne-app/src/snmp/neighbors.rs",
+  "old": "let unreadable = rows.len() - remotes.len();",
+  "new": "let unreadable = 0 * (rows.len() - remotes.len());",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "one odd row decides how long the index of every neighbour is",
+  "file": "crates/nocturne-app/src/snmp/neighbors.rs",
+  "old": "let arcs = remotes.iter().map(|(_, row)| row.index.len()).max();",
+  "new": "let arcs = rows.iter().map(|row| row.index.len()).max();",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "the worst of a neighbour's addresses is offered",
+  "file": "crates/nocturne-app/src/snmp/neighbors.rs",
+  "old": "*best = (*best).min(ranked)",
+  "new": "*best = (*best).max(ranked)",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "a table without groups beside one with them is another set of ports",
+  "file": "crates/nocturne-app/src/snmp/poe.rs",
+  "old": "    if !plain.is_empty() && !grouped.is_empty() {",
+  "new": "    if plain.len() > numbers.len() {",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "names that leave a choice are as good as no names",
+  "file": "crates/nocturne-app/src/snmp/poe.rs",
+  "old": "(named, Some(bridged)) => named.contains(&bridged).then_some(bridged),",
+  "new": "(named, Some(bridged)) => (named.len() != 1 || named.contains(&bridged)).then_some(bridged),",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "the class of what is powered is one too high",
+  "file": "crates/nocturne-app/src/snmp/poe.rs",
+  "old": "        .and_then(|value| value.checked_sub(1))\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "a name may hide marks that turn the text around it",
+  "file": "crates/nocturne-app/src/snmp/text.rs",
+  "old": "| '\\u{202a}'..='\\u{202e}'\n",
+  "new": "\n",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "an address every device has says where a switch is",
+  "file": "crates/nocturne-app/src/snmp/addresses.rs",
+  "old": "            if !says_where(address) {\n                continue;\n            }\n",
+  "new": "            if !says_where(address) && address.is_loopback() {\n                continue;\n            }\n",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "a speed in megabits is a thousand times too small",
+  "file": "crates/nocturne-app/src/snmp/interfaces.rs",
+  "old": "megabits.saturating_mul(1_000_000)",
+  "new": "megabits.saturating_mul(1_000)",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "the ports of every VLAN are counted out one by one",
+  "file": "crates/nocturne-app/src/snmp/vlans.rs",
+  "old": "        let mut any: Vec<u8> = Vec::new();\n        for list in lists {\n            let Ports(octets) = self.ports(list);\n            any.resize(any.len().max(octets.len()), 0);\n            for (any, octet) in any.iter_mut().zip(octets.iter()) {\n                *any |= octet;\n            }\n        }\n        Ports(any.into()).iter().collect()\n",
+  "new": "        let sets = lists.iter().map(|list| self.ports(list).iter().collect::<BTreeSet<u32>>());\n        sets.fold(BTreeSet::new(), |all, one| &all | &one)\n",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "a port is without a tag where it has one",
+  "file": "crates/nocturne-app/src/snmp/vlans.rs",
+  "old": "let plain = untagged.has(*port);",
+  "new": "let plain = !untagged.has(*port);",
+  "test": "cargo test -p nocturne-app --lib snmp"
+ },
+ {
+  "name": "the watts of a TP-Link are ten times what they are",
+  "file": "crates/nocturne-drivers/profiles/generic.yaml",
+  "old": "1.3.6.1.4.1.11863.6.56.1.1.2.1.1.7, scale: 0.1",
+  "new": "1.3.6.1.4.1.11863.6.56.1.1.2.1.1.7, scale: 1.0",
+  "test": "cargo test -p nocturne-app --lib snmp && cargo test -p nocturne-drivers"
+ },
+ {
+  "name": "a device without powered ports has failed to answer",
+  "file": "crates/nocturne-drivers/src/model.rs",
+  "old": "        matches!(self, Kind::Poe | Kind::PoeBudget)\n",
+  "new": "        matches!(self, Kind::PoeBudget)\n",
+  "test": "cargo test -p nocturne-drivers"
+ }
+]
