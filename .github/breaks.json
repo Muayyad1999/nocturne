@@ -1,0 +1,114 @@
+[
+ {
+  "name": "one as bad as what was shown does not wait either",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "if rank >= worst {",
+  "new": "if rank > worst {",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "nothing worse is told before the gap ends",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "if rank >= worst {",
+  "new": "if rank < usize::MAX {",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "a worse one puts the count off",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "                ends\n            }\n            _ =>",
+  "new": "                ends + MIN_GAP\n            }\n            _ =>",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "a worse one is not remembered as the worst",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "self.gap = Some(Gap { ends, worst: rank });",
+  "new": "self.gap = Some(Gap { ends, worst: self.gap.map_or(rank, |gap| gap.worst) });",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "after a count everything is worse",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "                ends: Instant::now() + MIN_GAP,\n                worst,",
+  "new": "                ends: Instant::now() + MIN_GAP,\n                worst: worst.max(usize::MAX),",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "after a count nothing is worse",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "                ends: Instant::now() + MIN_GAP,\n                worst,",
+  "new": "                ends: Instant::now() + MIN_GAP,\n                worst: worst.min(0),",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "an unknown severity is the worst of all",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": ".unwrap_or(WORST_FIRST.len())",
+  "new": ".unwrap_or(0)",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "an edit among missed events is never read",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "\"alert notifications fell behind the event stream\");\n                    notices.channels.stale = true;",
+  "new": "\"alert notifications fell behind the event stream\");",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "a store in trouble is asked for every alert",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "at.elapsed() < READ_AGAIN",
+  "new": "at.elapsed() < Duration::ZERO",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "a test's name is not cleaned",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "let name = clean(channel);",
+  "new": "let name = channel.to_string();",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "a zero read before the alert takes its request back",
+  "file": "apps/desktop/src-tauri/src/attention.rs",
+  "old": "stands.asked_at >= read_at",
+  "new": "stands.asked_at >= read_at && read_at > stands.asked_at",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "a lesser alert after a critical one does not count as asking",
+  "file": "apps/desktop/src-tauri/src/attention.rs",
+  "old": "                stands.asked_at = asked_at;\n",
+  "new": "",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "the moment of the count is taken after it was read",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "                            apply(firing, before);",
+  "new": "                            apply(firing, before.max(std::time::Instant::now()));",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "the count is not read again after missed events",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "Err(RecvError::Lagged(_)) => true,",
+  "new": "Err(RecvError::Lagged(_)) => false,",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "a count that could not be read is given up",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "                            due = Some(Instant::now() + ASK_AGAIN);\n",
+  "new": "",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "the status bar is not told that it is the desktop's",
+  "file": "ui/src/app/LocalAlerts/statusItem.ts",
+  "old": "soundItem({ state, desktop, connected, reason: gate.reason, prefs, quiet })",
+  "new": "soundItem({ state, desktop: false, connected, reason: gate.reason, prefs, quiet })",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/LocalAlerts.test.tsx src/app/LocalAlerts/runtime.test.ts src/app/LocalAlerts/statusItem.test.ts"
+ }
+]
