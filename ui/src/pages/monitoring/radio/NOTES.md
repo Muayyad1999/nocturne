@@ -88,6 +88,11 @@ loses the button or the panel and says so; it is never asked for what
   it stops there): a list that held one page would sort and search that page
   and look complete. Events are gathered to one read in two seconds, because
   at noon every link is evaluated and each says so.
+* **A question that failed is said in the place of its answer** (`NotRead` in
+  `parts.tsx`): the moves back that may be waiting, the reverts that may still
+  be armed, what one end recorded, the surveys. With nothing there, a failed
+  read looks like the answer "there is none". The same for an answer without
+  the part that was asked for (a survey without its networks).
 * **What stands in no list is accounted for below it**: sectors, radios that
   are no end of a link, devices whose read failed, waits or never ran.
 * **A mark is on the plot and in words**: `TimeSeriesChart` took `marks` for
@@ -98,8 +103,9 @@ loses the button or the panel and says so; it is never asked for what
 
 The screens were built on a mocked backend (`tests/support/radio.ts`, one
 world for the unit, component and browser tests and for the pictures). It
-answers in the shapes of the contract; the engine's sentences in it are those
-of `nocturne-rf`. Fields the screens can use and the contract does not have
+answers in the shapes of the contract; its sentences and the names of its links
+are those of `nocturne-rf` and of `nocturne-radio` as it was on 1 January 2027.
+Fields the screens can use and the contract does not have
 are marked *(not in the contract)* in `api/types/radio.ts`; every one is
 optional, and without them the list asks `radio.history` for the last move of
 the rows in sight.

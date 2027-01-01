@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, type Page } from '@playwright/test';
 import { openApp, settle, type Theme } from './support/app';
-import { channel, evaluation, ladder, link, manyLinks, NOW, proof, RadioWorld, SEEN_WITH_MORE, unprepared } from './support/radio';
+import { channel, evaluation, ladder, link, manyLinks, NOW, proof, RadioWorld, Refusal, SEEN_WITH_MORE, unprepared } from './support/radio';
 
 test.describe.configure({ timeout: 240_000 });
 
@@ -151,6 +151,23 @@ test('the questions behind the buttons', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'Pair by hand…' }).click();
   await page.getByRole('button', { name: 'Use this radio' }).waitFor();
   await shoot(page, 'light', 'pair-offer', 1000);
+});
+
+test('what could not be read beside a link', async ({ page }) => {
+  const world = new RadioWorld();
+  for (const method of ['radio.status', 'changes.guards', 'metrics.series']) {
+    world.overrides[method] = () => {
+      throw new Refusal('internal', 'the store is busy');
+    };
+  }
+  const backend = await world.serve(page);
+  await openApp(page, '/monitoring/radio?link=rl-tower', { backend, theme: 'light' });
+  await linkPage(page);
+  await shoot(page, 'light', 'link-unread', 1800);
+  await page.setViewportSize({ width: 320, height: 900 });
+  await openApp(page, '/monitoring/radio?link=rl-tower', { backend, theme: 'light', navCollapsed: true });
+  await linkPage(page);
+  await shoot(page, 'light', 'link-unread-320', 4200);
 });
 
 test('empty, failing and very full', async ({ page }) => {
