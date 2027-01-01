@@ -4533,13 +4533,22 @@ uses a lab.
 ## The interface
 
 No new entry in the navigation rail. **Monitoring → Radio links** is a tab
-offered when `radio.status` answers. The plan and its approval stay where
-every plan is approved, in **Changes**.
+offered when `radio.links` answers. The plan and its approval stay where
+every plan is approved, in **Changes**. The page of a link and the list are
+built (K1a), and so is the view of a radio change (K2).
 
 *The list.* One row per link: name; both ends with their roles and how each
 is reached; what Nocturne controls; channel; signal at each end;
 signal-to-noise and quality where available; state; last move. Below it,
-"not point-to-point": masters with several peers.
+"not point-to-point", masters with several peers, and the radios that are no
+end of a link, each with its reason; a master or a slave among them can be
+paired by hand from its row, with the one peer it reports offered for the
+other end. An empty list says which of its meanings it has: no device type
+here reads radios ("This version of Nocturne cannot read radios yet": the
+radios are not at fault and nothing was sent to them), none of the devices is
+of a type that does, a read that failed, a device whose type is not known yet
+(it is asked when Nocturne first connects to it), or devices that have no
+radio. No reading is offered that would ask nobody.
 
 *A link.* The two ends side by side, every figure with its age. Charts of
 signal, signal-to-noise, quality, rates and frequency, moves marked. The
@@ -4549,14 +4558,30 @@ of the week showing which hours have observations at each end; surveys per
 end with their time, hours, kind and coverage. The candidates in their three
 kinds: possible targets ranked with both directions, `Q`, `harm` and `A`;
 scored and not a target, each with its reasons; not scored, each with its
-reason. The recommendation in a sentence, with what is holding it. The
+reason. The recommendation in a sentence, with what is holding it, and with
+the move, where the link has moved since it was made. The
 history of moves, predicted gain against realised.
+
+*Beside the link* the page asks the ledger, the series, the surveys and the
+status. Where one of those questions fails, that is said in the place of its
+answer, and the rest of the page stands.
 
 *What a person can do*, each a button that creates a change and opens it in
 Changes: **Survey this end…** (states the outage; disabled, with the reason,
 for an end that is not reached directly); **Test the revert…**; **Add to the
-slave's list…**; **Move to 5795/40…**; and, on a device the ledger names,
-**Remove the leftover revert…**.
+slave's list…** (every entry makes each later reconnection slower, for good);
+**Move to 5795/40…**; and, on a device the ledger names,
+**Remove the leftover revert…**. Where Nocturne cannot write the master there
+is no button that moves the link, and the recommendation is for whoever
+controls it. While the ledger has an open entry on either radio, every one of
+these is disabled with that reason, except the removal of that revert and the
+move home that "The ledger" allows. The button's reasons save a person a plan
+that would come back refused; the planner decides.
+
+*What a build cannot do is not shown as something nobody has done.* The
+deliveries arrive one by one. Where nothing records figures there is no week
+of hours that were not read; where no change can be planned there is no next
+step and no ladder that waits for one.
 
 *A radio change in Changes* has its own plan view: the steps in order, the
 device each runs on, how that device is reached and on what evidence (the
@@ -4572,9 +4597,30 @@ revert on the slave it goes ahead of among it. The ledger of a device is
 shown on its plan, with **Remove the leftover revert…** where an entry is
 open.
 
-*Nothing is automatic, and the screens say so.* The link page says, under
-the recommendation, "Nocturne does not change this link by itself: every
-change is a plan you approve in Changes"; a move back that probation asked
+*What a change can have become, and how it is told:*
+
+* A plan that **lapsed** (`plan_valid_h`) says so and offers to plan again. One
+  the engine would refuse because `changes.allow_unverified_writes` is off
+  says that before anybody approves it, and links to the switch in Settings.
+* A change that is `applying` while its job has ended is **interrupted**, not
+  at work: the next start of Nocturne finishes it. Where its progress cannot
+  be read, that is said, and nothing is made of the steps that are missing.
+* **What became of a change is told only from a read of it made after its job
+  ended**, repeated while that read fails. A step that failed after the
+  decision (`witness`, the final backup) is no way back; after a failed
+  `disarmed` the page says that the revert is still armed and when it fires.
+  Until the engine has the state `put_back`, `guard_fired` together with
+  `rolled_back` reads as put back by the device.
+* A list of armed reverts that cannot be read again is shown and called old,
+  and an old empty one reads as "not known".
+* A planning a person stopped is told as stopped, with the number of devices
+  that have no plan now, and not as a failure. Plans that outlive a planning
+  that failed are called plans from before, with the reason of the failure.
+
+*Nothing is automatic, and the screens say so.* Where a change can be planned
+at all, the link page says, under the recommendation, "Nocturne does not
+change this link by itself: every change is a plan you approve in Changes"; a
+move back that probation asked
 for appears as a planned change linked from its alert, or, where it could
 not be planned, the alert's reason and what to do instead.
 
@@ -4593,10 +4639,12 @@ Devices → a device → Data gains the two tables (the two kinds join `Kind`,
 `KINDS` and the table labels). The lab editor gains the radio cable (an
 object on the wire, and several of them at one radio port), the radio node
 with its site and its options, RF sources and the faults. TypeScript types
-in `ui/src/api/types/radio.ts` (new), with additions in `core.ts` (whose
-`ConnectionInfo` already has `local_addr` and `peer_addr`, which
-`terminal.ts` re-exports), `changes.ts`, `monitor.ts`, `lab.ts` and, for the
-fourth command class, `terminal.ts`.
+are in `ui/src/api/types/radio.ts`, with additions in `core.ts`,
+`changes.ts`, `monitor.ts`, `terminal.ts` (the fourth command class) and
+`lab.ts`, which gets the radio faults and options with the lab's own screens (H
+or K3). **One definition of each type**: `changes.ts` owns `Channel`, `Proof`,
+`Survey`, `SurveyRow`, `SurveyNetwork` and `GuardEntry`, and `radio.ts`, which
+still has its own, imports them (K1b).
 No route is added: the radio tab lives under `monitoring/:tab?` and the radio
 plan view inside the existing change page.
 
