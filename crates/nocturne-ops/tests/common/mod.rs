@@ -44,6 +44,9 @@ pub struct With {
     pub maintenance: bool,
     /// `metrics.query_many`, over the core's sample store.
     pub metrics: bool,
+    /// The monitor's settings section, which says how often a device that
+    /// has only a command line is logged in to.
+    pub monitoring: bool,
 }
 
 impl With {
@@ -65,6 +68,7 @@ impl With {
             topology: true,
             maintenance: true,
             metrics: true,
+            monitoring: true,
         }
     }
 
@@ -214,6 +218,13 @@ pub async fn lab(names: &[&str], with: With) -> Lab {
         "summary": {"devices": 0, "rules": 0, "pass": 0, "fail": 0, "score_pct": 100.0},
     });
 
+    if with.monitoring {
+        nocturne_app::settings::declare(
+            &mut builder,
+            "monitoring",
+            &json!({"cli_interval_s": 300}),
+        );
+    }
     if with.alerts {
         stub!(builder, "alerts.list", |app, params| {
             let alerts = app.state::<Fixture>().alerts.lock().clone();

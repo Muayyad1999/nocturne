@@ -7,11 +7,13 @@ import { AssistantDock } from './AssistantDock/AssistantDock';
 import { useBuiltinCommands, useShellStatusItems } from './builtins';
 import { CommandPalette } from './CommandPalette';
 import { Header } from './Header';
+import { HostKeyDialog } from './HostKeyDialog';
 import { useLayout } from './layout';
 import { LocalAlerts } from './LocalAlerts/LocalAlerts';
 import { Nav } from './Nav';
 import { useGlobalShortcuts } from './shortcuts';
 import { StatusBar } from './StatusBar';
+import { VaultBand, VaultGate } from './VaultGate';
 
 // The shift log's key is rarely the first thing pressed, and what the first
 // page loads is counted (`tests/bundle.spec.ts`).
@@ -39,6 +41,7 @@ export function AppShell() {
       <Nav />
       <Header />
       <main ref={mainRef} className={styles.main} tabIndex={-1}>
+        <VaultBand />
         <Outlet />
       </main>
       {dockOpen && <AssistantDock />}
@@ -48,6 +51,8 @@ export function AppShell() {
         <ShiftLogKey />
       </Suspense>
       <ConfirmHost />
+      <HostKeyDialog />
+      <VaultGate />
       <Toaster />
     </div>
   );

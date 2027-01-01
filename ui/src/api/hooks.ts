@@ -107,10 +107,12 @@ export interface UseRpcMutationOptions {
   successToast?: string;
   /**
    * A failed call always tells the user: by default the error's message is
-   * shown as a toast. Pass a title to put in front of it, or `false` when the
-   * screen shows `mutation.error` itself.
+   * shown as a toast. Pass a title to put in front of it, `false` when the
+   * screen shows `mutation.error` itself, or a function that says it another
+   * way. (A callback of `mutate` is not the place: it is dropped when another
+   * call is made before this one has failed.)
    */
-  errorToast?: string | false;
+  errorToast?: string | false | ((error: RpcError) => void);
 }
 
 /**
@@ -131,7 +133,8 @@ export function useRpcMutation<T, P = unknown>(
     },
     onError: (error) => {
       if (errorToast === false) return;
-      if (errorToast) toast.error(errorToast, { description: error.message });
+      if (typeof errorToast === 'function') errorToast(error);
+      else if (errorToast) toast.error(errorToast, { description: error.message });
       else toast.error(error.message);
     },
   });

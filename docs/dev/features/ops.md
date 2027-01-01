@@ -197,6 +197,9 @@ machine or a dispute.
   time between the observations says, however often somebody pressed *Poll
   now* in it. (Causes from the monitor will replace this rule when it has
   them.)
+  The handover reads how often a device is asked as the availability report
+  does: one that is only logged in to is told by its logins, and a cut is
+  noticed as late as the slowest of its devices is asked.
 * **Planned work** has its agreed end and its real end. The agreed end is the
   one that was in force when the work began, from the trail of
   `maintenance.save` (the first save of a window is only what was agreed when
@@ -352,6 +355,15 @@ content, generated_at, rows}`; `reports.save` / `.list` / `.get` /
 * `availability` — per device over the period from `icmp` reachability
   samples: % up, outages (count, longest), with the sampling coverage stated;
   devices with < 50 % coverage are listed separately, not given a percentage.
+  A device that is only ever logged in to (no echoes, no SNMP) is expected to
+  be seen every `monitoring.cli_interval_s`, not at every poll: between two
+  logins nothing is written and nothing was missed. So is a device without
+  echoes whose SNMP is switched on and silent, which the distance between its
+  observations tells. A login comes with the first poll that finds it due, so
+  what is expected is a whole number of polls. A failure that was looked at
+  again well before its turn stands for the time until that look, not for a
+  whole interval, in the percentage as in the outage. Hours in which a locked
+  vault kept anybody from asking are not covered: neither up nor down.
 * `changes` — applied / failed / rolled back, by origin, with tickets.
 * `backups` — coverage, age of newest backup, devices never backed up.
 * `compliance` — latest run by policy and by device.

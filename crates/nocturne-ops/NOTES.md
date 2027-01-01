@@ -107,6 +107,13 @@ Clippy clean with `-D warnings`, `cargo fmt --check` clean, no `unsafe`.
 - **Availability states its own coverage**, and a device observed for less
   than half the period is listed separately with no percentage. A device with
   no samples at all is in a third list: unknown is not 0 %.
+- **How often a device is seen is read off the device and one setting of the
+  monitor's** (`reach::asked_every_ms`). The monitor writes `up` only when it
+  asked, and one that is only logged in to is asked every
+  `monitoring.cli_interval_s`. The setting is read by name, and a build
+  without a monitor has none. The handover goes by the same figure
+  (`Analysis::asked_every_ms`), for where an outage began and for which
+  outages are one cut.
 - **No single most-common version, no "out of step".** Two versions on equal
   numbers of a model means the model has no standard version, and naming one
   would be the report's own invention.

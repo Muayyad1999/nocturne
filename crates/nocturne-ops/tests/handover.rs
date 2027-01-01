@@ -705,6 +705,68 @@ async fn a_device_that_was_down_when_the_shift_began_is_down_since_it_went_down(
     assert_eq!(back["ongoing"], false);
 }
 
+/// Polled every minute, and only ever logged in to, which is done every five:
+/// two minutes in three say nothing of it, and nothing was missed.
+#[tokio::test]
+async fn a_device_that_is_only_logged_in_to_is_told_by_its_logins() {
+    let lab = lab(&[], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let since = now - HOUR;
+    // One has been down since three hours before the shift. The other two lost
+    // one uplink, and were logged in to four minutes after each other.
+    for (name, site, seen) in [
+        ("OLD", "Attic", "1....".repeat(12) + &"0....".repeat(48)),
+        (
+            "SW1",
+            "Annex",
+            "1....".repeat(50) + &"0....".repeat(3) + &"1....".repeat(7),
+        ),
+        (
+            "SW2",
+            "Annex",
+            "....1".repeat(50) + &"....0".repeat(3) + &"....1".repeat(7),
+        ),
+    ] {
+        let device = rpc(
+            app,
+            "devices.create",
+            json!({"name": name, "address": "10.0.0.1", "transport": "ssh", "site": site,
+                   "monitor": {"enabled": true, "icmp": false, "snmp": false, "interval_s": 60}}),
+        )
+        .await;
+        let id = device["id"].as_str().unwrap();
+        backdate(app, id, since - 10 * HOUR);
+        reachability(app, id, since - 4 * HOUR, &seen);
+    }
+
+    let handover = rpc(
+        app,
+        "handover.generate",
+        json!({"since": since, "until": now}),
+    )
+    .await;
+    let went_down = handover["devices"]["went_down"].as_array().unwrap();
+    assert_eq!(
+        went_down.len(),
+        3,
+        "each of them went down once, not once a login: {went_down:#?}"
+    );
+    let old = went_down.iter().find(|row| row["name"] == "OLD").unwrap();
+    assert!(
+        (old["at"].as_i64().unwrap() - (since - 3 * HOUR)).abs() <= 5 * MINUTE,
+        "{old}"
+    );
+    assert_eq!(old["ongoing"], true);
+    let happened = handover["happened"].as_array().unwrap();
+    assert!(
+        happened
+            .iter()
+            .any(|event| event["devices"].as_array().unwrap().len() == 2),
+        "one cut, noticed by two logins: {happened:#?}"
+    );
+}
+
 #[tokio::test]
 async fn a_removed_device_is_recovered_from_the_audit_trail() {
     let lab = lab(&["SW1", "SW2"], With::nothing()).await;

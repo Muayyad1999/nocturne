@@ -390,8 +390,8 @@ async fn gather(app: &App, period: Period, before: &Before) -> AppResult<Value> 
         config.availability_max_devices,
         before,
     ) {
-        Ok((moved, unseen)) => {
-            let mut events = events_of(app, &devices, &moved.went_down).await;
+        Ok((moved, unseen, slowest)) => {
+            let mut events = events_of(app, &moved.went_down, slowest).await;
             match planned::in_period(app, &devices, &unseen, period, &mut events).await {
                 Ok(mut work) => {
                     for work in &mut work {
@@ -605,7 +605,7 @@ fn acknowledged(
 
 /// The outages put together into events, by time, site and what is plugged
 /// into what.
-async fn events_of(app: &App, devices: &Devices, went_down: &[WentDown]) -> Vec<Event> {
+async fn events_of(app: &App, went_down: &[WentDown], slowest: i64) -> Vec<Event> {
     // One device is one event without a map. A build without a topology, or
     // one that does not answer, loses nothing but the wiring: time and site
     // still say what belongs together.
@@ -614,14 +614,8 @@ async fn events_of(app: &App, devices: &Devices, went_down: &[WentDown]) -> Vec<
     } else {
         Map::default()
     };
-    // Devices that are polled every ten minutes notice one cut ten minutes
+    // Devices that are asked every ten minutes notice one cut ten minutes
     // apart.
-    let slowest = went_down
-        .iter()
-        .filter_map(|down| devices.get(&down.device.id))
-        .map(|row| i64::from(row.device.monitor.interval_s) * 1_000)
-        .max()
-        .unwrap_or(0);
     happened::events(went_down, &map, SAME_MINUTES_MS.max(slowest * 3 / 2))
 }
 
@@ -704,15 +698,16 @@ async fn config_section(
         .collect()
 }
 
-/// What happened to the inventory and to its reachability, and the devices of
-/// which the latter is not known.
+/// What happened to the inventory and to its reachability, the devices of
+/// which the latter is not known, and how often the one of those that went
+/// down was asked that is asked least.
 fn devices_section(
     app: &App,
     devices: &Devices,
     period: Period,
     max_measured: usize,
     before: &Before,
-) -> AppResult<(DevicesMoved, Unseen)> {
+) -> AppResult<(DevicesMoved, Unseen, i64)> {
     let added = devices
         .rows()
         .iter()
@@ -742,6 +737,7 @@ fn devices_section(
         .collect();
 
     let mut went_down: Vec<WentDown> = Vec::new();
+    let mut slowest = 0;
     // Whether these went down is unknown — not "no".
     let mut unseen = Unseen::default();
     let (mut measured, mut not_recorded, mut never) = (0, 0, 0);
@@ -751,7 +747,7 @@ fn devices_section(
             continue;
         }
         let Some((series, analysis)) =
-            reach::of_device(app.store(), &row.device, period.since, period.until)?
+            reach::of_device(app, &row.device, period.since, period.until)?
         else {
             never += 1;
             unseen.unwatched.insert(row.device.id.clone());
@@ -764,10 +760,13 @@ fn devices_section(
             continue;
         }
         measured += 1;
+        if !analysis.outages.is_empty() {
+            slowest = slowest.max(analysis.asked_every_ms);
+        }
         for (index, outage) in analysis.outages.iter().enumerate() {
             // The first one may have been going on when the shift began.
             let at = match index {
-                0 => reach::began(app.store(), &row.device, outage.start)?,
+                0 => reach::began(app, &row.device, outage.start)?,
                 _ => outage.start,
             };
             went_down.push(WentDown {
@@ -803,6 +802,7 @@ fn devices_section(
             measured: Some(measured),
         },
         unseen,
+        slowest,
     ))
 }
 
