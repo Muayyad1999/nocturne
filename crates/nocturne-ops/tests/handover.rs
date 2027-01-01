@@ -1316,6 +1316,30 @@ async fn i_have_taken_over_keeps_the_name_and_the_time() {
         1,
         "twice pressed is once taken over"
     );
+    // Each under its own action and with the record it is about: that is what
+    // somebody looks for who wants to know how a name got off a handover.
+    let of_this_one: Vec<(&str, &str)> = audit["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["detail"]["handover_id"] == saved["id"])
+        .map(|entry| {
+            let message = entry["message"].as_str().unwrap();
+            (
+                entry["action"].as_str().unwrap(),
+                message.split(" the shift handover").next().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        of_this_one,
+        [
+            ("handover.delete", "Deleted"),
+            ("handover.give_back", "Sara has not taken over"),
+            ("handover.take_over", "Sara took over"),
+            ("handover.save", "Saved"),
+        ]
+    );
 }
 
 #[tokio::test]
