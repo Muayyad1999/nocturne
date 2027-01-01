@@ -10,7 +10,7 @@ mod common;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use common::{Isp, list};
+use common::{Isp, START_OF_2025, list};
 use serde_json::{Value, json};
 
 /// The part of a source file that ends up in the program: no comments, no SQL
@@ -281,7 +281,7 @@ async fn a_refusal_names_the_bill_by_its_number_and_never_by_an_id() {
     let tariff = isp
         .tariff("Home 50", 50, "flat", 35_000, "IQD", "monthly")
         .await;
-    isp.subscribe(&customer, &tariff, None).await;
+    isp.subscribe(&customer, &tariff, Some(START_OF_2025)).await;
     let month = json!({"customer_id": customer, "month": "2025-12"});
     let draft = isp.ok("isp.invoice.draft", month.clone()).await["invoice"]["id"].clone();
     // While it is a draft it has no number, and is called what it is.
