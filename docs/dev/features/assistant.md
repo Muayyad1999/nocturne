@@ -50,7 +50,7 @@ product's AI and is fixed here:
   out of a store of other people's details.
 * It must never contain: `changes.approve`, `changes.apply`,
   `changes.update` of someone else's approved change, `credentials.*`,
-  `vault.*`, `hostkeys.*`, `settings.set`, `profiles.save` / `.delete`,
+  `vault.*`, `hostkeys.*`, `logins.*`, `certificates.*`, `settings.set`, `profiles.save` / `.delete`,
   `devices.delete` / `devices.update` / `devices.create`, `terminal.input*`
   (typing into a human's terminal would bypass the command policy),
   `sftp.*`, `tftp.*`, `labs.expose`, `schedules.*`, `ansible.run`, anything

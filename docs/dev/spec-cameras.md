@@ -235,8 +235,8 @@ difference a device and day) (S8b); `camera_proof`, `camera_watched` (S10);
 `camera_event`, `camera_rule`, `camera_arming`, `camera_inbox` (S22);
 `camera_firmware`, `camera_house` (S24); `camera_round` (S25). In changes:
 `change_consent`, `change_worked` (S14), `change_port_login` (S29),
-`change_standing` (S31). Only the core's `logins` and `certificates` (S6a) and
-`readings` (S8b) are steps of `SCHEMA`.
+`change_standing` (S31). Only the core's `readings` (S8b) is a step of `SCHEMA`;
+its `logins` and `certificates` (S6a) are collections.
 
 Files under `cameras/` in the data folder: `last/<device_id>-<channel>.jpg`
 (the newest only), `reference/`, `clips/` (a `.json` beside each),
@@ -282,7 +282,7 @@ nocturne-cameras ── nocturne-onvif · nocturne-video · nocturne-drivers::we
           │                              │
           ├── settings, operations ──► nocturne-changes ──► approve ──► send ──► prove
           ▼                              ▼
-   core: connect::stream · connect::api · logins · media   ◄── one door for every byte
+   core: stream::stream · connect::api · logins · media   ◄── one door for every byte
 ```
 
 | Crate | Is | Never |
@@ -359,7 +359,7 @@ trait SimConnector { open(..); async fn stream(&self, app, lab_id, to: IpAddr, p
   profile's policy allows it for this purpose, tested on the finished request.
   **The standard goes through the same door**: all its questions are the same
   `POST` to the same address, so there the class of the operation decides, where
-  the question is made. `connect::stream` with the lane `Stream` serves video
+  the question is made. `stream::stream` with the lane `Stream` serves video
   only: its verbs are a closed list (`OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE,
   GET_PARAMETER, TEARDOWN`), its addresses those of the profile's `streams` or
   of `Camera.streams`. `Purpose::Change` needs the key that the core hands out
@@ -390,7 +390,8 @@ trait SimConnector { open(..); async fn stream(&self, app, lab_id, to: IpAddr, p
 
 **The login ledger**: `LoginState {device_id, credential_id, list: device|onvif,
 word: worked|refused|locked|refused_or_locked|not_tried, at, tries, tries_left?,
-locked_until?, lock_from: device|assumed}`. Four rules:
+locked_until?, lock_from: device|assumed}`, and what a page needs beside it
+(`features/sign-in.md`). Four rules:
 
 1. **What a refusal is.** A 401 to a request signed with a nonce never used
    before, or the maker's own word for it: some answer 200 with the refusal
@@ -2225,7 +2226,7 @@ Short { line, word, exact: bool }                                             //
 Lamp { tone: 'ok'|'warn'|'bad'|'unknown'|'behind', word, at?, why? }          // 'behind': it lies behind an earlier broken lamp
 Offer { label, does: { method, params } | { go: path }, costs?, needs?: right, why_not? }   // a button: what it says and what it calls. It does nothing before the press
 Piece { name, offset, data /* base64, 1 MiB at most, in order */, last: bool }
-LoginState { device_id, credential_id, list: 'device'|'onvif', word: 'worked'|'refused'|'locked'|'refused_or_locked'|'not_tried', at, tries, tries_left?, locked_until?, lock_from: 'device'|'assumed' }
+LoginState { device_id, credential_id, list: 'device'|'onvif', word: 'worked'|'refused'|'locked'|'refused_or_locked'|'not_tried', at, tries, tries_left?, locked_until?, lock_from: 'device'|'assumed', .. }   // all of it in `features/sign-in.md`; what nobody knows is null
 // looking
 View { id, name, shared, rev, layout: "1"|"4"|"6"|"8"|"9"|"16"|"25"|"36"|"64"|{cols, rows, areas}, tiles: [Tile], tour?: { every_s, pages: [view_id | [Tile]], when?: Week }, start?: bool }
 Tile { at, lens? | lenses?: [Lens] /* in turn */, every_s?, does?: 'alarm'|'fills_itself', quality?, cut?: [x, y, w, h], turn?: 0|90|180|270, look?: { brightness, contrast, saturation } /* this window only */ }
@@ -2380,7 +2381,7 @@ answered; a screen reads what it shows.
 | `cameras.inbox.changed` · `cameras.arming.changed` | `{ids}` · `{place?, state, until?, by}` | watch |
 | `cameras.ptz.changed` | `{device_id, channel, by?, until?}` | watch |
 | `cameras.clip.changed` · `cameras.copy.changed` | `{id, state, done?, of?}` | who it belongs to |
-| `logins.changed` · `certificates.changed` · `connect.certificate_changed` | `{device_id, list, word}` · `{device_id, port}` · `{device_id, port, known, presented}` | see |
+| `logins.changed` · `certificates.changed` · `connect.certificate_changed` | `{device_id, list, word}` · `{device_id, port}` · `{device_id, port, known, presented, reason}` | see |
 | `window.seen` (from the desktop) | `{seen}` | that window |
 
 **Settings**, section `cameras`; those marked m need `manage`, because kept
@@ -3701,9 +3702,10 @@ methods and its words (`k/say/<module>.rs`). The page finds its tabs, columns,
 cards, rows of a camera, lines of the phone's page and groups of settings by
 `import.meta.glob`. So a delivery fills folders nobody else touches; its types
 are `ui/src/api/types/cameras/<module>.ts`, its words `u/words/<module>.ts`, its
-browser test `ui/tests/cameras-<delivery>.spec.ts`. Only the core's tables
-`logins` and `certificates` (S6a) and `readings` (S8b) are steps at the end of
-`SCHEMA`; nobody else writes there.
+browser test `ui/tests/cameras-<delivery>.spec.ts`. Only the core's table
+`readings` (S8b) is a step at the end of `SCHEMA`; nobody else writes there.
+`logins` and `certificates` (S6a) are collections of documents, one document for
+a device and one for a device and a port, and need none.
 
 **Lines beside each other** (a `mod`, a call, a route, a component in a list)
 are the merge's business and not named in the table. What a delivery needs in
@@ -3830,7 +3832,7 @@ that stands in its chapter.
 **What others may ask of us**, by name: `cameras.list {on}` and
 `cameras.summary` (who hangs behind a port, how all are) · `cameras.attachments`
 (a recorder's own sockets, for Places) · `cameras.still` · `identity.of` (what a
-MAC is) · `logins.state` · in the core `connect::stream`, the ledger and
+MAC is) · `logins.state` · in the core the stream, the ledger and
 `media`, which know no camera and serve whatever comes next.
 
 ## Decisions
