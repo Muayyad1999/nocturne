@@ -200,6 +200,8 @@ function screenChannel(id: string, patch: Partial<ChannelRow> = {}, screen: Part
     updated_at: 0,
     builtin: false,
     refused: null,
+    locked: false,
+    held: 0,
     screen: {
       sounds: { critical: 'siren', high: 'alarm', medium: 'double', low: 'chime', info: 'none' },
       resolved: 'chime',

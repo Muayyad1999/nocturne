@@ -71,6 +71,7 @@ pub async fn from_log(
         detail.push_str(UNAUTHENTICATED);
     }
     Ok(Some(Finding {
+        place: None,
         detection: UNPLANNED_CONFIG_CHANGE,
         at,
         device_id: Some(device_id.to_string()),
@@ -154,6 +155,7 @@ pub async fn from_backup(
     };
     let name = device_name(app, device_id);
     Ok(Some(Finding {
+        place: None,
         detection: UNPLANNED_CONFIG_CHANGE,
         at: to,
         device_id: Some(device_id.to_string()),

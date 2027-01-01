@@ -209,6 +209,9 @@ pub mod collections {
     pub const MAINTENANCE: &str = "monitor_maintenance";
     /// The channels that send something somewhere: the URL kinds and e-mail.
     pub const CHANNELS: &str = "monitor_channels";
+    /// Notices that wait for the vault to be opened, one for each alert and
+    /// channel.
+    pub const HELD: &str = "monitor_held";
     /// The screen channels, apart from the others. A build from before them
     /// does not know their kind, and one document a build cannot read is the
     /// whole list it cannot read. Both editions open one data folder and are

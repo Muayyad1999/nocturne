@@ -255,6 +255,7 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "vault.lock",
             "vault.set_password",
             "hostkeys.list",
+            "hostkeys.refused",
             "hostkeys.trust",
             "hostkeys.forget",
             "keys.generate",
