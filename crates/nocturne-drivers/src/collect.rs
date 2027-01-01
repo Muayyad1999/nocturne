@@ -25,7 +25,8 @@
 //!
 //! # How steps combine
 //!
-//! Steps of a kind run in order.
+//! Steps of a kind run in order; those that list a radio stack come first
+//! ([below](self#radio-stacks)).
 //!
 //! * A step **without** `merge_on` creates rows: its rows are appended.
 //! * A step **with** `merge_on: <field>` enriches rows: each of its rows is
@@ -39,6 +40,33 @@
 //! * `facts` and `health` are a single row: every row of every step is merged
 //!   into it, first value wins. A step that could not add anything — every
 //!   field it maps is already filled — is not run and reported as skipped.
+//!
+//! # Radio stacks
+//!
+//! Every step of `radio` and `radio_peers` reads one of the menus the platform
+//! keeps radios in, its `stack` ([`radio`]).
+//!
+//! * A step that lists a stack may name the answers that say the device has no
+//!   such menu (`absent`). The stack was read, then, and it is empty.
+//! * A stack that could not be listed fails the kind, also when the step is
+//!   `optional`: a table without it would say that the device has none of its
+//!   radios. The other stacks are still listed, to say which of them can be.
+//!   Nothing else is run: it would add to a table that is not stored, or list
+//!   the same stack in another way, and be shown what the first one had asked
+//!   to be left out.
+//! * So does a stack that was listed and none of whose rows can be read into
+//!   the model. Every item of a listing is such a row, also one `map` finds
+//!   nothing in.
+//! * A step that adds to rows adds to those of its own stack, and is not run
+//!   where that stack gave none: the device may not know the menu.
+//! * A `per: row` step runs its command once for each radio of its stack, with
+//!   the radio's name in it, and for a thousand of them at most. A name that
+//!   may not be put into the command is not sent; the radio stays in the table.
+//!   A [`ProblemCode::Partial`] problem says which radios were not asked, and
+//!   which gave nothing that the step reads (unless it is `optional`).
+//! * Every stack is listed before anything else is asked, and a kind with such a
+//!   step is collected after the others, because a radio that does not answer
+//!   ends the session.
 //!
 //! # When things go wrong
 //!
@@ -61,6 +89,8 @@
 //!   without touching the device.
 //! * Once the session is lost (timeout, disconnect), the remaining steps are
 //!   not attempted.
+//! * Problems and the errors of steps quote what the device printed. Whatever
+//!   `config.secrets` finds in it is written `********` there.
 //!
 //! Interface names are canonicalised with [`ifname::long`] in every model
 //! field that holds one of the device's own interfaces, so that `Gi1/0/1`
@@ -70,7 +100,8 @@
 //! platform, and is kept as it was advertised; compare it with
 //! [`ifname::same`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -89,7 +120,8 @@ use crate::model::{
 };
 use crate::parse::{self, Row};
 use crate::policy::CommandClass;
-use crate::profile::{CollectStep, InterfaceNames, Parser, Platform};
+use crate::profile::{CollectStep, FoundSecret, InterfaceNames, Parser, Platform};
+use crate::radio;
 use crate::session::{CliSession, DriverError};
 
 /// Anything that can run one read-only command and return its cleaned output.
@@ -101,14 +133,22 @@ pub trait Runner: Send {
 #[async_trait]
 impl Runner for CliSession {
     /// Runs the command with [`CliSession::exec`]. Output that matches one of
-    /// the platform's error patterns becomes [`DriverError::Rejected`].
+    /// the platform's error patterns becomes [`DriverError::Rejected`], whose
+    /// error is the output from that line on: a listing that holds such a line
+    /// in a comment goes on after it, and a refusal does not.
     async fn run(&mut self, command: &str) -> Result<String, DriverError> {
         let output = self.exec(command).await?;
         match output.error {
-            Some(error) => Err(DriverError::Rejected {
-                command: command.to_string(),
-                error,
-            }),
+            Some(error) => {
+                let from = output
+                    .output
+                    .split_inclusive('\n')
+                    .skip_while(|line| line.trim() != error);
+                Err(DriverError::Rejected {
+                    command: command.to_string(),
+                    error: from.collect::<String>().trim().to_string(),
+                })
+            }
             None => Ok(output.output),
         }
     }
@@ -120,7 +160,8 @@ impl Runner for CliSession {
 /// command it does not know.
 #[derive(Clone, Debug, Default)]
 pub struct Recorded {
-    outputs: IndexMap<String, String>,
+    /// What each command prints, or the words it is refused with.
+    outputs: IndexMap<String, Result<String, String>>,
     run: Vec<String>,
 }
 
@@ -132,7 +173,15 @@ impl Recorded {
     /// Record what `command` prints.
     pub fn with(mut self, command: &str, output: &str) -> Recorded {
         self.outputs
-            .insert(command.trim().to_string(), output.to_string());
+            .insert(command.trim().to_string(), Ok(output.to_string()));
+        self
+    }
+
+    /// Record that the device refuses `command`, and what it says: the line
+    /// [`Platform::find_error`] finds in an output, and what comes after it.
+    pub fn refusing(mut self, command: &str, error: &str) -> Recorded {
+        self.outputs
+            .insert(command.trim().to_string(), Err(error.trim().to_string()));
         self
     }
 
@@ -150,31 +199,103 @@ impl Runner for Recorded {
         self.outputs
             .get(command)
             .cloned()
-            .ok_or_else(|| DriverError::Rejected {
+            .unwrap_or_else(|| Err("no output was recorded for this command".into()))
+            .map_err(|error| DriverError::Rejected {
                 command: command.to_string(),
-                error: "no output was recorded for this command".into(),
+                error,
             })
     }
 }
+
+/// The most characters of [`command_slug`]. A listing that names each property
+/// it wants makes a name of three hundred, where no file may have more than
+/// 255 and a whole path on Windows, unless it is told otherwise, 260.
+const SLUG_LIMIT: usize = 80;
 
 /// A command as a file name, the way recorded output is stored for
 /// [`Recorded`] sessions and the profile tests: `show mac address-table` →
 /// `show_mac_address-table`, `/ip route print terse without-paging` →
 /// `ip_route_print_terse_without-paging`, `cat /proc/meminfo` →
-/// `cat_proc_meminfo`.
+/// `cat_proc_meminfo`. A long one is cut, and ends in `~` and a checksum of
+/// the whole command: two listings may only differ in their last property.
 pub fn command_slug(command: &str) -> String {
+    let command = command.trim();
     let mut slug = String::with_capacity(command.len());
-    for ch in command.trim().chars() {
+    for ch in command.chars() {
         if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '+' | '-') {
             slug.push(ch);
         } else if !slug.ends_with('_') {
             slug.push('_');
         }
     }
-    slug.trim_matches('_').to_string()
+    let slug = slug.trim_matches('_');
+    if slug.len() <= SLUG_LIMIT {
+        return slug.to_string();
+    }
+    // FNV-1a, by hand: files are called by it, so it must not change with the
+    // release of a library.
+    let sum = command.bytes().fold(0x811c_9dc5_u32, |sum, byte| {
+        (sum ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    format!("{}~{sum:08x}", &slug[..SLUG_LIMIT - 9])
 }
 
-/// What happened to one step of a collection.
+/// The name the output of a `per: row` step is recorded under for one
+/// interface: the [`command_slug`] of the command as the profile writes it,
+/// then `@` and the interface. `/interface wireless monitor {interface} once`
+/// for `wlan1` → `interface_wireless_monitor_interface_once@wlan1`.
+///
+/// What cannot stand in a file name everywhere is written as its bytes
+/// (`0/1` → `0%2F1`), so that the name still says which interface it was.
+pub fn row_slug(command: &str, interface: &str) -> String {
+    let mut name = command_slug(command);
+    name.push('@');
+    for byte in interface.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-' | b'_') {
+            name.push(char::from(byte));
+        } else {
+            name.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    name
+}
+
+/// The command whose output is recorded under a name: [`command_slug`] and
+/// [`row_slug`] read backwards, over the commands the platform's collectors
+/// run. The error says why they never run one that is recorded like that.
+pub fn recorded_command(platform: &Platform, name: &str) -> Result<String, String> {
+    let (slug, interface) = match name.split_once('@') {
+        Some((slug, interface)) => (slug, Some(interface)),
+        None => (name, None),
+    };
+    let step = platform
+        .profile
+        .collect
+        .values()
+        .flatten()
+        .find(|step| {
+            step.per.is_some() == interface.is_some() && command_slug(&step.command) == slug
+        })
+        .ok_or("no collector of this profile runs a command with this file name")?;
+    let Some(interface) = interface else {
+        return Ok(step.command.trim().to_string());
+    };
+    let mut parts = interface.split('%');
+    let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        let byte = part
+            .get(..2)
+            .and_then(|code| u8::from_str_radix(code, 16).ok())
+            .ok_or("`%` in a file name stands for a byte, in two hexadecimal digits")?;
+        bytes.push(byte);
+        bytes.extend_from_slice(&part.as_bytes()[2..]);
+    }
+    radio::row_command(platform, step, &String::from_utf8_lossy(&bytes))
+        .map_err(|reason| format!("the collector never asks for this radio: {reason}"))
+}
+
+/// What happened to one step of a collection. A `per: row` step has one of
+/// these for each row it was run for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StepReport {
     pub kind: Kind,
@@ -184,7 +305,8 @@ pub struct StepReport {
     pub rows: usize,
     pub error: Option<String>,
     pub elapsed_ms: u64,
-    /// An optional step that failed, or a step that was not run because it had nothing to add.
+    /// An optional step that failed, or a step that was not run because it had
+    /// nothing to add or because a radio stack could not be listed.
     pub skipped: bool,
 }
 
@@ -230,7 +352,8 @@ pub struct Problem {
 pub enum ProblemCode {
     /// The profile defines no steps for this kind.
     Unsupported,
-    /// No step that creates rows succeeded.
+    /// No step that creates rows succeeded, or one that lists a radio stack
+    /// did not: nothing is stored.
     Failed,
     /// Some steps, rows or fields could not be collected or mapped.
     Partial,
@@ -298,11 +421,29 @@ pub struct Collector {
 }
 
 /// One step's rows after parsing, filtering and mapping.
+#[derive(Default)]
 struct Mapped {
     rows: Vec<Row>,
     /// How many field expressions failed, and the first failure.
     field_errors: usize,
     first_field_error: Option<String>,
+    /// `when` was not true of a row.
+    left_out: bool,
+}
+
+/// The most radios a `per: row` step is run for in one collection. Each is a
+/// command for the device, and how many there are is what the device says: a
+/// controller lists hundreds, and one that lists a hundred thousand is wrong.
+const RADIO_LIMIT: usize = 1_000;
+
+/// One command to run for a kind.
+struct Run<'a> {
+    /// Which of the kind's steps it belongs to.
+    index: usize,
+    step: &'a CollectStep,
+    command: String,
+    /// The row it is run for, once a `per: row` step has been given its rows.
+    row: Option<usize>,
 }
 
 impl Collector {
@@ -313,7 +454,8 @@ impl Collector {
 
     /// Collect several kinds over one session. A command that appears in the
     /// steps of several kinds is run once. Facts are collected first, whatever
-    /// their place in `kinds`, so that other kinds can refer to them.
+    /// their place in `kinds`, so that other kinds can refer to them, and a
+    /// kind that asks one radio after another last.
     pub async fn collect(
         &self,
         runner: &mut dyn Runner,
@@ -326,7 +468,13 @@ impl Collector {
                 order.push(*kind);
             }
         }
-        order.sort_by_key(|kind| *kind != Kind::Facts);
+        // A radio that does not answer ends the session. That may cost what was
+        // still to be asked about radios, and no table that one command reads.
+        let asks_each = |kind: &Kind| {
+            let mut steps = platform.profile.collect.get(kind).into_iter().flatten();
+            steps.any(|step| step.per.is_some())
+        };
+        order.sort_by_key(|kind| (*kind != Kind::Facts, asks_each(kind)));
 
         let mut snapshot = Snapshot::default();
         let mut outputs = Outputs {
@@ -336,13 +484,15 @@ impl Collector {
         };
         let mut facts: Option<Value> = None;
         for kind in order {
-            let Some(rows) = self
+            let Some((rows, stacks)) = self
                 .collect_kind(&mut outputs, platform, kind, facts.as_ref(), &mut snapshot)
                 .await
             else {
                 continue;
             };
-            store(&mut snapshot, kind, rows);
+            store(&mut snapshot, kind, rows, &stacks, &|text| {
+                outputs.secrets(platform).hide(text)
+            });
             if kind == Kind::Facts {
                 facts = snapshot
                     .facts
@@ -352,16 +502,18 @@ impl Collector {
         }
         // These messages quote what the device printed — the line no rule
         // could place, the value that did not fit — and they travel on into
-        // job results and events. A device can print a line of any length.
-        for problem in &mut snapshot.problems {
-            bound(&mut problem.message);
-        }
-        for error in snapshot
-            .steps
-            .iter_mut()
-            .filter_map(|step| step.error.as_mut())
-        {
-            bound(error);
+        // job results and events. A device can print a line of any length, and
+        // a passphrase in it.
+        let mut secrets = None;
+        let problems = snapshot.problems.iter_mut();
+        for message in problems.map(|problem| &mut problem.message).chain(
+            snapshot
+                .steps
+                .iter_mut()
+                .filter_map(|step| step.error.as_mut()),
+        ) {
+            let secrets = secrets.get_or_insert_with(|| outputs.secrets(platform));
+            *message = secrets.hide(message);
         }
         snapshot
     }
@@ -380,10 +532,39 @@ impl Collector {
         step: &CollectStep,
         output: &str,
     ) -> Result<Vec<Row>, String> {
-        let mapped = self.map_rows(platform, step, output, None)?;
-        match mapped.first_field_error {
-            Some(error) => Err(error),
-            None => Ok(mapped.rows),
+        let result = self
+            .read(platform, step, Ok(output.to_string()), None)
+            .and_then(|mapped| match mapped.first_field_error {
+                Some(error) => Err(error),
+                None => Ok(mapped.rows),
+            });
+        result.map_err(|error| Secrets::of(platform, [output]).hide(&error))
+    }
+
+    /// What a step reads in the device's answer to its command.
+    fn read(
+        &self,
+        platform: &Platform,
+        step: &CollectStep,
+        answer: Result<String, Failure>,
+        facts: Option<&Value>,
+    ) -> Result<Mapped, String> {
+        let (said, outcome) = match answer {
+            Ok(output) => {
+                let outcome = self.map_rows(platform, step, &output, facts);
+                (Some(output), outcome)
+            }
+            Err(failure) => (failure.refusal, Err(failure.message)),
+        };
+        // No row, or rows with nothing in them: some parsers make a row of any
+        // text. Where the device says that it has no such stack, that was
+        // read, and there is none.
+        let nothing = outcome
+            .as_ref()
+            .map_or(true, |mapped| mapped.rows.iter().all(Row::is_empty));
+        match said {
+            Some(said) if nothing && radio::says_absent(step, &said) => Ok(Mapped::default()),
+            _ => outcome,
         }
     }
 
@@ -416,8 +597,7 @@ impl Collector {
 
         let mut mapped = Mapped {
             rows: Vec::with_capacity(parsed.len()),
-            field_errors: 0,
-            first_field_error: None,
+            ..Mapped::default()
         };
         for (number, parsed_row) in parsed.into_iter().enumerate() {
             let variables = variables(parsed_row, lower_case_aliases, facts);
@@ -427,6 +607,7 @@ impl Collector {
                     .truthy(&context)
                     .map_err(|err| format!("when: {err} (row {})", number + 1))?
             {
+                mapped.left_out = true;
                 continue;
             }
             let mut row = Row::new();
@@ -452,23 +633,26 @@ impl Collector {
                     }
                 }
             }
-            if !row.is_empty() {
+            // What is listed is there, whether or not anything of it was
+            // found: the model refuses such a row, and it is counted.
+            if !row.is_empty() || step.lists_stack().is_some() {
                 mapped.rows.push(row);
             }
         }
         Ok(mapped)
     }
 
-    /// Run the steps of one kind. `None` when the kind could not be collected
-    /// (the reason is added to `snapshot.problems`).
-    async fn collect_kind(
+    /// Run the steps of one kind: its rows, and the radio stack each was
+    /// listed in. `None` when the kind could not be collected (the reason is
+    /// added to `snapshot.problems`).
+    async fn collect_kind<'p>(
         &self,
         outputs: &mut Outputs<'_>,
-        platform: &Platform,
+        platform: &'p Platform,
         kind: Kind,
         facts: Option<&Value>,
         snapshot: &mut Snapshot,
-    ) -> Option<Vec<Row>> {
+    ) -> Option<(Vec<Row>, Vec<Option<&'p str>>)> {
         let steps = match platform.profile.collect.get(&kind) {
             Some(steps) if !steps.is_empty() => steps,
             _ => {
@@ -488,6 +672,9 @@ impl Collector {
         let single = kind.is_single_row();
 
         let mut rows: Vec<Row> = Vec::new();
+        // The radio stack each of them was listed in (`None` in other kinds):
+        // what a step adds, it adds to the rows of its own.
+        let mut stacks: Vec<Option<&str>> = Vec::new();
         // Whether a step that creates rows has succeeded.
         let mut created = false;
         let mut failures: Vec<String> = Vec::new();
@@ -496,9 +683,29 @@ impl Collector {
         let mut first_field_error: Option<String> = None;
         // Steps that read rows and placed none of them.
         let mut unmerged: Vec<String> = Vec::new();
+        // Radio stacks that could not be listed.
+        let mut unread: Vec<&str> = Vec::new();
+        // Radios a `per: row` step is for and was not run for: name → why.
+        let mut unasked: IndexMap<String, String> = IndexMap::new();
 
-        for (index, step) in steps.iter().enumerate() {
-            let command = step.command.trim();
+        let mut runs: Vec<Run> = steps
+            .iter()
+            .enumerate()
+            .map(|(index, step)| Run {
+                index,
+                step,
+                command: step.command.trim().to_string(),
+                row: None,
+            })
+            .collect();
+        // Every radio stack is listed before any radio is asked for more. A
+        // radio that does not answer ends the session, and with it would go
+        // the listings that were still to come, and so the whole table.
+        runs.sort_by_key(|run| run.step.lists_stack().is_none());
+        let mut runs = VecDeque::from(runs);
+        while let Some(run) = runs.pop_front() {
+            let Run { index, step, .. } = run;
+            let command = run.command.as_str();
             let mut report = StepReport {
                 kind,
                 command: command.to_string(),
@@ -519,17 +726,87 @@ impl Collector {
                 snapshot.steps.push(report);
                 continue;
             }
+            // Nothing will be stored once a stack could not be listed. What is
+            // left to learn is whether the other stacks can be. The same one is
+            // not asked in another way: a listing that asked for some
+            // properties only, so as not to be sent the passphrase, would be
+            // followed by one that asks for everything.
+            if let Some(failed) = unread.first()
+                && step
+                    .lists_stack()
+                    .is_none_or(|stack| unread.contains(&stack))
+            {
+                report.skipped = true;
+                report.error = Some(format!("not run: the `{failed}` stack could not be read"));
+                snapshot.steps.push(report);
+                continue;
+            }
+            // Where its stack gave no rows a step has nothing to add to, and
+            // the device may not know the menu it would ask.
+            if step.stack.is_some()
+                && step.lists_stack().is_none()
+                && !stacks.contains(&step.stack.as_deref())
+            {
+                report.ok = true;
+                report.skipped = true;
+                snapshot.steps.push(report);
+                continue;
+            }
+            if step.per.is_some() && run.row.is_none() {
+                let (radios, count) = self.per_row(platform, step, &rows, &stacks, facts);
+                if count > radios.len() {
+                    snapshot.problems.push(Problem {
+                        kind,
+                        code: ProblemCode::Partial,
+                        message: format!(
+                            "`{command}` is run for no more than {RADIO_LIMIT} radios in one collection, and there are {count}: what it gives of the others is missing"
+                        ),
+                    });
+                }
+                if radios.is_empty() {
+                    // Its `for` picks none of them.
+                    report.ok = true;
+                    report.skipped = true;
+                    snapshot.steps.push(report);
+                    continue;
+                }
+                let mut asked = Vec::with_capacity(radios.len());
+                for (row, name, command) in radios {
+                    match command {
+                        Ok(command) => asked.push(Run {
+                            index,
+                            step,
+                            command,
+                            row: Some(row),
+                        }),
+                        Err(reason) => {
+                            let mut report = report.clone();
+                            report.error = Some(format!("not run for {name:?}: {reason}"));
+                            snapshot.steps.push(report);
+                            unasked.entry(name).or_insert(reason);
+                        }
+                    }
+                }
+                // Before the steps after this one, which may build on them.
+                for run in asked.into_iter().rev() {
+                    runs.push_front(run);
+                }
+                continue;
+            }
 
             let started = Instant::now();
-            let outcome = match outputs.get(platform, command).await {
-                Ok(output) => self.map_rows(platform, step, &output, facts),
-                Err(error) => Err(error),
-            };
+            let answer = outputs.get(platform, command).await;
+            let outcome = self.read(platform, step, answer, facts);
             report.elapsed_ms = started.elapsed().as_millis() as u64;
             match outcome {
                 Ok(mut mapped) => {
                     for row in &mut mapped.rows {
                         names.canonicalise(row);
+                        if let Some(stack) = step.lists_stack()
+                            && model.contains_key("stack")
+                        {
+                            row.insert("stack".into(), stack.into());
+                        }
                     }
                     report.ok = true;
                     report.rows = if single {
@@ -542,8 +819,42 @@ impl Collector {
                         }
                         created = true;
                         count
+                    } else if let Some(at) = run.row {
+                        // Asked about this radio, so said of this radio. A
+                        // step without a `map` passes on whatever was parsed,
+                        // the words of a refusal among it.
+                        let says = |row: &&Row| {
+                            row.keys().any(|field| {
+                                step.merge_on.as_ref() != Some(field) && model.contains_key(field)
+                            })
+                        };
+                        let count = mapped.rows.iter().filter(says).count();
+                        // It is there, so there was something to say of it.
+                        if count == 0
+                            && !step.optional
+                            && !mapped.left_out
+                            && mapped.field_errors == 0
+                        {
+                            // Often a refusal `cli.errors` does not know.
+                            unmerged.push(match outputs.first_line(command) {
+                                Some(line) => format!(
+                                    "`{command}` printed nothing the step reads; it begins `{line}`"
+                                ),
+                                None => format!("`{command}` printed nothing"),
+                            });
+                        }
+                        for row in mapped.rows {
+                            fill(&mut rows[at], row, &model);
+                        }
+                        count
                     } else if let Some(key) = step.merge_on.as_deref() {
-                        let (merged, offered) = merge(&mut rows, mapped.rows, key, &names, &model);
+                        let mut own: Vec<&mut Row> = rows
+                            .iter_mut()
+                            .zip(&stacks)
+                            .filter(|(_, stack)| **stack == step.stack.as_deref())
+                            .map(|(row, _)| row)
+                            .collect();
+                        let (merged, offered) = merge(&mut own, mapped.rows, key, &names, &model);
                         if merged == 0 && offered > 0 {
                             unmerged.push(format!(
                                 "`{command}` read {} but none of them matched an existing row on `{key}`",
@@ -554,6 +865,7 @@ impl Collector {
                     } else {
                         let count = mapped.rows.len();
                         rows.extend(mapped.rows);
+                        stacks.resize(rows.len(), step.lists_stack());
                         created = true;
                         count
                     };
@@ -567,7 +879,9 @@ impl Collector {
                 Err(error) => {
                     let described = format!("`{command}`: {error}");
                     failures.push(described.clone());
-                    if step.optional {
+                    if let Some(stack) = step.lists_stack() {
+                        unread.push(stack);
+                    } else if step.optional {
                         report.skipped = true;
                     } else {
                         required_failures.push(described);
@@ -578,6 +892,26 @@ impl Collector {
             snapshot.steps.push(report);
         }
 
+        // A table that lacks a stack nobody could read says that the device has
+        // none of its radios, to whoever decides by it. `optional` or not, and
+        // whatever the other stacks gave: the table stored before stays.
+        if !unread.is_empty() {
+            let (stacks, them, are) = if unread.len() == 1 {
+                ("stack", "it", "it is")
+            } else {
+                ("stacks", "them", "they are")
+            };
+            snapshot.problems.push(Problem {
+                kind,
+                code: ProblemCode::Failed,
+                message: format!(
+                    "the radio {stacks} `{}` could not be read, so nothing was stored (a table without {them} would say that {are} empty): {}",
+                    unread.join("`, `"),
+                    failures.join("; ")
+                ),
+            });
+            return None;
+        }
         if !created {
             let message = if failures.is_empty() {
                 // Only possible when every step has `merge_on`; profile validation rejects that.
@@ -601,10 +935,11 @@ impl Collector {
             });
             return None;
         }
-        // A step that enriches rows and matched none of them added nothing at
-        // all. The collection is still good — this is `Partial`, not
-        // `Failed` — but it must not pass for complete, because every field
-        // that step was there to fill is missing and nothing else says so.
+        // A step that enriches rows and matched none of them, or read nothing
+        // of the radio it was run for, added nothing at all. The collection is
+        // still good — this is `Partial`, not `Failed` — but it must not pass
+        // for complete, because every field that step was there to fill is
+        // missing and nothing else says so.
         if !unmerged.is_empty() {
             snapshot.problems.push(Problem {
                 kind,
@@ -613,6 +948,25 @@ impl Collector {
                     "{} added nothing: {}",
                     plural(unmerged.len(), "step"),
                     unmerged.join("; ")
+                ),
+            });
+        }
+        if !unasked.is_empty() {
+            let reasons: Vec<String> = unasked
+                .iter()
+                .map(|(name, reason)| format!("{name:?}: {reason}"))
+                .collect();
+            snapshot.problems.push(Problem {
+                kind,
+                code: ProblemCode::Partial,
+                message: format!(
+                    "{} listed and not asked for more, so what only the radio's own command gives is missing: {}",
+                    if unasked.len() == 1 {
+                        "1 radio was".to_string()
+                    } else {
+                        format!("{} radios were", unasked.len())
+                    },
+                    reasons.join("; ")
                 ),
             });
         }
@@ -643,7 +997,51 @@ impl Collector {
                 ),
             });
         }
-        Some(rows)
+        Some((rows, stacks))
+    }
+
+    /// The radios a `per: row` step is for, by their place in `rows` and their
+    /// name, each with the command to run for it or why none may be sent: the
+    /// first [`RADIO_LIMIT`] of them, and how many there are.
+    fn per_row(
+        &self,
+        platform: &Platform,
+        step: &CollectStep,
+        rows: &[Row],
+        stacks: &[Option<&str>],
+        facts: Option<&Value>,
+    ) -> (Vec<(usize, String, Result<String, String>)>, usize) {
+        let mut radios = Vec::new();
+        let mut count = 0;
+        for (at, (row, stack)) in rows.iter().zip(stacks).enumerate() {
+            if *stack != step.stack.as_deref() {
+                continue;
+            }
+            // Without a name there is nothing to ask for, and the row itself is
+            // dropped, and counted, for the lack of it.
+            let name = match row.get("interface") {
+                Some(Value::String(name)) => name.clone(),
+                Some(name) => name.to_string(),
+                None => continue,
+            };
+            let chosen = step.only_for.as_deref().map_or(Ok(true), |condition| {
+                let row = variables(row.clone(), false, facts);
+                self.expressions.truthy(condition, &row)
+            });
+            if chosen == Ok(false) {
+                continue;
+            }
+            count += 1;
+            if count > RADIO_LIMIT {
+                continue;
+            }
+            let command = match chosen {
+                Ok(_) => radio::row_command(platform, step, &name),
+                Err(err) => Err(format!("for: {err}")),
+            };
+            radios.push((at, name, command));
+        }
+        (radios, count)
     }
 }
 
@@ -651,15 +1049,11 @@ impl Collector {
 /// are kept.
 const MESSAGE_LIMIT: usize = 2_000;
 
-/// Cut a message down to [`MESSAGE_LIMIT`] characters, saying how much of it
-/// was left out.
-fn bound(message: &mut String) {
-    let Some((at, _)) = message.char_indices().nth(MESSAGE_LIMIT) else {
-        return;
-    };
-    let left_out = message[at..].chars().count();
-    message.truncate(at);
-    message.push_str(&format!("… ({left_out} more characters)"));
+/// The first `limit` characters of a text, or all of it.
+fn beginning(text: &str, limit: usize) -> &str {
+    text.char_indices()
+        .nth(limit)
+        .map_or(text, |(at, _)| &text[..at])
 }
 
 fn plural(count: usize, noun: &str) -> String {
@@ -670,16 +1064,264 @@ fn plural(count: usize, noun: &str) -> String {
     }
 }
 
+/// What stands in a message where a secret stood. Whatever hides secrets
+/// further on takes it for one that is hidden already.
+const MASK: &str = "********";
+
+/// What a message must not repeat of a device's output.
+///
+/// `config.secrets` says how the device prints a secret, and a message quotes
+/// the device in other ways too: a row that did not fit is quoted as JSON,
+/// without the line it came from. So the patterns are asked about the output
+/// itself, and what they find is taken out of the message wherever it stands.
+/// Asked about the message they would find our own words: "the `key=value`
+/// form" holds a RouterOS key.
+struct Secrets {
+    /// In the order of their text, each once.
+    spelled: Vec<Spelled>,
+}
+
+/// One text to look for.
+struct Spelled {
+    said: String,
+    /// How many bytes of it stay: the key a value stands behind.
+    stays: usize,
+    /// The place of the longest other one that this one begins with.
+    begins_with: Option<usize>,
+    /// The place of a shorter one it begins with, further off: a device can
+    /// print `a`, `aa`, `aaa` and so on, and not every one is looked at.
+    skips_to: Option<usize>,
+}
+
+impl Secrets {
+    fn of<'t>(platform: &Platform, outputs: impl IntoIterator<Item = &'t str>) -> Secrets {
+        let commands: Vec<&str> = platform
+            .profile
+            .collect
+            .values()
+            .flatten()
+            .map(|step| step.command.as_str())
+            .collect();
+        let mut spelled: Vec<(String, usize)> = Vec::new();
+        let found = outputs
+            .into_iter()
+            .flat_map(|output| platform.secrets_in(output))
+            // `\S+` takes along what the device writes after a value
+            // (`"…";`, `…,`), and a message may quote the value alone.
+            .flat_map(|found| {
+                let value = found.value.trim_end_matches(['"', ';', ',']);
+                let more = found.value.len() - value.len();
+                let alone = FoundSecret {
+                    said: &found.said[..found.said.len() - more],
+                    value,
+                };
+                let differs = more > 0 && !value.is_empty();
+                [Some(found), differs.then_some(alone)]
+            })
+            .flatten();
+        for found in found {
+            let key = &found.said[..found.said.len() - found.value.len()];
+            // A pattern may find a value that has no key in front.
+            if !key.trim().is_empty() {
+                let keys = spellings(key).into_iter();
+                spelled.extend(
+                    spellings(found.said)
+                        .into_iter()
+                        .zip(keys)
+                        .map(|(said, key)| {
+                            let stays = if said.starts_with(&key) { key.len() } else { 0 };
+                            (said, stays)
+                        }),
+                );
+            }
+            // A device wraps a long line and a parser joins it again, so a
+            // value that runs over two lines is looked for as its two parts.
+            for part in found.value.lines().map(str::trim) {
+                // Away from its key, a very short value or number may be any
+                // word of a message; and in place of a word of the command
+                // (`/interface wireless print`), the mask would tell what is
+                // hidden.
+                let tells = |value: &String| {
+                    let number = value.bytes().all(|byte| byte.is_ascii_digit());
+                    value.chars().count() >= if number { 6 } else { 4 }
+                        && !commands
+                            .iter()
+                            .any(|command| command.contains(value.as_str()))
+                };
+                let values = spellings(part).into_iter().filter(tells);
+                spelled.extend(values.map(|value| (value, 0)));
+            }
+        }
+        for (said, _) in &mut spelled {
+            // No message shows more of it.
+            said.truncate(beginning(said, MESSAGE_LIMIT).len());
+        }
+        spelled.sort();
+        // The first of two has less that stays.
+        spelled.dedup_by(|next, last| next.0 == last.0);
+        let mut places = Vec::with_capacity(spelled.len());
+        let mut open: Vec<usize> = Vec::new();
+        for (at, (said, _)) in spelled.iter().enumerate() {
+            while open
+                .last()
+                .is_some_and(|last| !said.starts_with(&spelled[*last].0))
+            {
+                open.pop();
+            }
+            // As many of them as their number without its lowest bit: with these
+            // two ways to go back, a few dozen steps cross the longest row.
+            let far = open.len() & open.len().wrapping_sub(1);
+            places.push((open.last().copied(), open.get(far).copied()));
+            open.push(at);
+        }
+        let spelled = spelled
+            .into_iter()
+            .zip(places)
+            .map(|((said, stays), (begins_with, skips_to))| Spelled {
+                said,
+                stays,
+                begins_with,
+                skips_to,
+            })
+            .collect();
+        Secrets { spelled }
+    }
+
+    /// The message as it is passed on: [`MASK`] where a secret stood, and the
+    /// first [`MESSAGE_LIMIT`] characters, with a note of how many are left
+    /// out.
+    ///
+    /// The secrets are looked for before the cut: with half of it gone, one
+    /// would not be known for what it is. But no further than one that begins
+    /// before the cut can reach, and not one after the other: a device can print
+    /// a hundred thousand of them, a line of many megabytes, and a refusal for
+    /// each of a thousand radios.
+    fn hide(&self, message: &str) -> String {
+        let cut = beginning(message, MESSAGE_LIMIT).len();
+        let reach = beginning(message, 2 * MESSAGE_LIMIT);
+        let mut secret: Vec<Range<usize>> = Vec::new();
+        for (at, _) in reach.char_indices().take_while(|(at, _)| *at < cut) {
+            let rest = &reach[at..];
+            // Whatever the rest of the message begins with sorts before it, and
+            // the last one that does so begins with all the others: the longest
+            // is that one, or what it begins with.
+            let before = self.spelled.partition_point(|one| *one.said <= *rest);
+            let mut next = before.checked_sub(1);
+            // How far that one and the message are alike, once for all it begins
+            // with.
+            let alike = next.map_or(0, |place| {
+                let said = self.spelled[place].said.bytes();
+                said.zip(rest.bytes()).take_while(|(a, b)| a == b).count()
+            });
+            while let Some(one) = next.map(|place| &self.spelled[place]) {
+                if one.said.len() > alike {
+                    next = one
+                        .skips_to
+                        .filter(|far| self.spelled[*far].said.len() > alike)
+                        .or(one.begins_with);
+                    continue;
+                }
+                next = one.begins_with;
+                let range = at + one.stays..at + one.said.len();
+                if range.start < range.end.min(cut)
+                    && secret
+                        .last()
+                        .is_none_or(|last| range.start < last.start || last.end < range.end)
+                {
+                    secret.push(range);
+                }
+                // Each further one is shorter: it only matters where it leaves
+                // less of the key.
+                if one.stays == 0 {
+                    break;
+                }
+            }
+        }
+        secret.sort_by_key(|at| at.start);
+        let mut shown = String::with_capacity(cut);
+        let mut from = 0;
+        for at in secret {
+            if from <= at.start {
+                shown.push_str(&message[from..at.start]);
+                shown.push_str(MASK);
+            }
+            from = from.max(at.end);
+        }
+        if from < cut {
+            shown.push_str(&message[from..cut]);
+        }
+        // A mask can be longer than what stood there.
+        let kept = beginning(&shown, MESSAGE_LIMIT).len();
+        let left_out = message[cut..].chars().count() + shown[kept..].chars().count();
+        shown.truncate(kept);
+        if left_out > 0 {
+            shown.push_str(&format!("… ({left_out} more characters)"));
+        }
+        shown
+    }
+}
+
+/// How a message may spell a piece of a device's text: as it was printed, or
+/// with its escapes read (`\"` is `"` in a field), and either inside JSON.
+fn spellings(text: &str) -> [String; 4] {
+    let mut read = String::with_capacity(text.len());
+    let mut escaped = false;
+    for ch in text.chars() {
+        escaped = ch == '\\' && !escaped;
+        if !escaped {
+            read.push(ch);
+        }
+    }
+    let quoted = |text: &str| {
+        let json = Value::from(text).to_string();
+        json[1..json.len() - 1].to_string()
+    };
+    [text.to_string(), quoted(text), quoted(&read), read]
+}
+
+/// Why a command gave nothing to read.
+#[derive(Clone)]
+struct Failure {
+    message: String,
+    /// The line the device refused the command with and all it said after it,
+    /// where it did.
+    refusal: Option<String>,
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Failure {
+        Failure {
+            message,
+            refusal: None,
+        }
+    }
+}
+
 /// Runs each command once and remembers what it printed.
 struct Outputs<'a> {
     runner: &'a mut dyn Runner,
-    cache: HashMap<String, Result<String, String>>,
+    cache: HashMap<String, Result<String, Failure>>,
     /// The command during which the session was lost, once that has happened.
     lost: Option<String>,
 }
 
 impl Outputs<'_> {
-    async fn get(&mut self, platform: &Platform, command: &str) -> Result<String, String> {
+    /// What must not be repeated of everything the device has printed so far.
+    fn secrets(&self, platform: &Platform) -> Secrets {
+        let printed = self.cache.values().filter_map(|seen| match seen {
+            Ok(output) => Some(output.as_str()),
+            Err(failure) => failure.refusal.as_deref(),
+        });
+        Secrets::of(platform, printed)
+    }
+
+    /// The first line with something on it that a command printed.
+    fn first_line(&self, command: &str) -> Option<&str> {
+        let output = self.cache.get(command)?.as_ref().ok()?;
+        output.lines().map(str::trim).find(|line| !line.is_empty())
+    }
+
+    async fn get(&mut self, platform: &Platform, command: &str) -> Result<String, Failure> {
         let verdict = platform.policy.classify(command);
         if verdict.class != CommandClass::ReadOnly {
             // The disruptive and dangerous lists are tested before the
@@ -699,15 +1341,14 @@ impl Outputs<'_> {
                 "not run: collectors only run read-only commands, and {}. This is a mistake in the `{}` profile: {fix}",
                 verdict.reason,
                 platform.id()
-            ));
+            )
+            .into());
         }
         if let Some(cached) = self.cache.get(command) {
             return cached.clone();
         }
         if let Some(lost) = &self.lost {
-            return Err(format!(
-                "not run: the session was lost while running `{lost}`"
-            ));
+            return Err(format!("not run: the session was lost while running `{lost}`").into());
         }
         let result = match self.runner.run(command).await {
             Ok(output) => Ok(output),
@@ -721,10 +1362,14 @@ impl Outputs<'_> {
                     self.lost = Some(command.to_string());
                 }
                 Err(match err {
-                    DriverError::Rejected { error, .. } => {
-                        format!("the device rejected the command: {error}")
-                    }
-                    other => other.to_string(),
+                    DriverError::Rejected { error, .. } => Failure {
+                        message: format!(
+                            "the device rejected the command: {}",
+                            error.lines().next().unwrap_or_default()
+                        ),
+                        refusal: Some(error),
+                    },
+                    other => other.to_string().into(),
                 })
             }
         };
@@ -750,11 +1395,18 @@ fn parse_output(platform: &Platform, step: &CollectStep, output: &str) -> Result
             // No rows from a listing that does list something: it is printed
             // in a form this parser does not read (a table). That is a read
             // that failed, and it must not pass for "the device has none".
-            match parse::kv_unread_item(output).filter(|_| rows.is_empty()) {
-                Some(line) => Err(format!(
+            if let Some(line) = parse::kv_unread_item(output).filter(|_| rows.is_empty()) {
+                return Err(format!(
                     "the listing has items, but not in the `key=value` form this parser reads (is it printed as a table?); first: {line}"
+                ));
+            }
+            // Nor may an answer nobody has declared, where an empty listing
+            // means that the device has no radio.
+            match parse::kv_other_text(output) {
+                Some(line) if rows.is_empty() && step.lists_stack().is_some() => Err(format!(
+                    "the device answered something that is neither a listing nor one of the step's `absent` answers: {line}"
                 )),
-                None => Ok(rows),
+                _ => Ok(rows),
             }
         }
         Parser::Colon => Ok(parse::parse_colon(output)),
@@ -913,7 +1565,13 @@ fn extend_list(current: &mut Value, incoming: Value) {
 /// exactly how a step can look fine for months while contributing nothing —
 /// the key is wrong, or the names normalise differently, or the output came
 /// from a different device than the rows it was meant to enrich.
-fn merge(rows: &mut [Row], new: Vec<Row>, key: &str, names: &Names, model: &Row) -> (usize, usize) {
+fn merge(
+    rows: &mut [&mut Row],
+    new: Vec<Row>,
+    key: &str,
+    names: &Names,
+    model: &Row,
+) -> (usize, usize) {
     let mut targets: HashMap<String, Vec<usize>> = HashMap::new();
     for (position, row) in rows.iter().enumerate() {
         if let Some(value) = row.get(key).filter(|value| !is_blank(value)) {
@@ -941,12 +1599,12 @@ fn merge(rows: &mut [Row], new: Vec<Row>, key: &str, names: &Names, model: &Row)
         merged += group.len();
         if group.len() == positions.len() {
             for (position, row) in positions.iter().zip(group) {
-                fill(&mut rows[*position], row, model);
+                fill(rows[*position], row, model);
             }
         } else {
             for row in group {
                 for position in positions {
-                    fill(&mut rows[*position], row.clone(), model);
+                    fill(rows[*position], row.clone(), model);
                 }
             }
         }
@@ -1002,13 +1660,36 @@ impl Names {
 
 /// Read rows into the model and put them in the snapshot. Rows that do not
 /// fit are dropped and counted in one `Partial` problem; when none of them
-/// fits, the kind is `None` and the problem is `Failed`.
-fn store(snapshot: &mut Snapshot, kind: Kind, rows: Vec<Row>) {
-    fn typed<T: DeserializeOwned>(rows: Vec<Row>, model: &Row) -> (Vec<T>, usize, Option<String>) {
+/// fits, or none of those of one radio stack (`stacks` has each row's), the
+/// kind is `None` and the problem is `Failed`. `hide` takes the secrets out of
+/// the row the problem quotes.
+fn store(
+    snapshot: &mut Snapshot,
+    kind: Kind,
+    rows: Vec<Row>,
+    stacks: &[Option<&str>],
+    hide: &dyn Fn(&str) -> String,
+) {
+    /// What became of the rows of one radio stack, or of all of them where
+    /// there are no stacks.
+    #[derive(Default)]
+    struct Judged {
+        rows: usize,
+        dropped: usize,
+        /// Why the first of those was.
+        first: String,
+    }
+    fn typed<'s, T: DeserializeOwned>(
+        rows: Vec<Row>,
+        stacks: &[Option<&'s str>],
+        model: &Row,
+        hide: &dyn Fn(&str) -> String,
+    ) -> (Vec<T>, IndexMap<Option<&'s str>, Judged>) {
         let mut out = Vec::with_capacity(rows.len());
-        let mut dropped = 0;
-        let mut first = None;
-        for mut row in rows {
+        let mut judged: IndexMap<Option<&str>, Judged> = IndexMap::new();
+        for (at, mut row) in rows.into_iter().enumerate() {
+            let judged = judged.entry(stacks.get(at).copied().flatten()).or_default();
+            judged.rows += 1;
             stringify_free_form(&mut row, model);
             // Only the model's own fields can be why a row does not fit, so
             // only they are quoted. A row passed through whole (an empty
@@ -1024,37 +1705,41 @@ fn store(snapshot: &mut Snapshot, kind: Kind, rows: Vec<Row>) {
             match serde_json::from_value::<T>(Value::Object(row)) {
                 Ok(item) => out.push(item),
                 Err(err) => {
-                    dropped += 1;
-                    first.get_or_insert_with(|| {
-                        let shown: String = shown.chars().take(300).collect();
-                        format!("{err} in {shown}")
-                    });
+                    judged.dropped += 1;
+                    if judged.dropped == 1 {
+                        // Before the cut: half a secret is not found any more.
+                        let shown: String = hide(&shown).chars().take(300).collect();
+                        judged.first = format!("{err} in {shown}");
+                    }
                 }
             }
         }
-        (out, dropped, first)
+        (out, judged)
     }
 
     let model = kind.empty_row();
-    let total = rows.len();
     // Rows were read and not one of them could be understood: that is not a
     // device with none, and storing an empty table would say it is (a radio
-    // whose every row lacks its role would vanish from the reach walk).
+    // whose every row lacks its role would vanish from the reach walk). Nor is
+    // it when the rows of another stack could be.
     macro_rules! many {
         ($field:ident) => {{
-            let (items, dropped, first) = typed(rows, &model);
-            snapshot.$field = (!items.is_empty() || dropped == 0).then_some(items);
-            (dropped, first)
+            let (items, judged) = typed(rows, stacks, &model, hide);
+            snapshot.$field = judged
+                .values()
+                .all(|judged| judged.dropped < judged.rows)
+                .then_some(items);
+            judged
         }};
     }
     macro_rules! one {
         ($field:ident) => {{
-            let (mut items, dropped, first) = typed(rows, &model);
+            let (mut items, judged) = typed(rows, stacks, &model, hide);
             snapshot.$field = items.pop();
-            (dropped, first)
+            judged
         }};
     }
-    let (dropped, first) = match kind {
+    let judged = match kind {
         Kind::Facts => one!(facts),
         Kind::Health => one!(health),
         Kind::Interfaces => many!(interfaces),
@@ -1068,31 +1753,52 @@ fn store(snapshot: &mut Snapshot, kind: Kind, rows: Vec<Row>) {
         Kind::Radio => many!(radio),
         Kind::RadioPeers => many!(radio_peers),
     };
-    if let Some(first) = first {
-        let single = kind.is_single_row();
-        snapshot.problems.push(Problem {
-            kind,
-            code: if single || dropped == total {
-                ProblemCode::Failed
-            } else {
-                ProblemCode::Partial
-            },
-            message: if single {
-                format!("the collected values do not fit the model: {first}")
-            } else if dropped == total {
-                format!(
-                    "no row fits the model ({} read), so nothing was stored; first: {first}",
-                    plural(total, "row"),
-                )
-            } else {
-                format!(
-                    "{dropped} of {} did not fit the model and {} dropped; first: {first}",
-                    plural(total, "row"),
-                    if dropped == 1 { "was" } else { "were" },
-                )
-            },
-        });
-    }
+    let lost = judged
+        .iter()
+        .find(|(_, judged)| judged.dropped == judged.rows);
+    let Some((stack, Judged { rows, first, .. })) =
+        lost.or_else(|| judged.iter().find(|(_, judged)| judged.dropped > 0))
+    else {
+        return;
+    };
+    let total = judged.values().map(|judged| judged.rows).sum();
+    let dropped: usize = judged.values().map(|judged| judged.dropped).sum();
+    let (code, message) = if kind.is_single_row() {
+        (
+            ProblemCode::Failed,
+            format!("the collected values do not fit the model: {first}"),
+        )
+    } else if dropped == total {
+        (
+            ProblemCode::Failed,
+            format!(
+                "no row fits the model ({} read), so nothing was stored; first: {first}",
+                plural(total, "row"),
+            ),
+        )
+    } else if let (Some(_), Some(stack)) = (lost, stack) {
+        (
+            ProblemCode::Failed,
+            format!(
+                "no row of the radio stack `{stack}` fits the model ({} read), so nothing was stored (a table without it would say that it is empty); first: {first}",
+                plural(*rows, "row"),
+            ),
+        )
+    } else {
+        (
+            ProblemCode::Partial,
+            format!(
+                "{dropped} of {} did not fit the model and {} dropped; first: {first}",
+                plural(total, "row"),
+                if dropped == 1 { "was" } else { "were" },
+            ),
+        )
+    };
+    snapshot.problems.push(Problem {
+        kind,
+        code,
+        message,
+    });
 }
 
 /// Free-form string maps (`extra`) take whatever the expressions produced, as text.
@@ -1762,19 +2468,22 @@ name: Radio OS
 interface_names: verbatim
 policy:
   read_only: ['^radio (?:print|peers)$']
+radio:
+  stacks: {wireless: {}}
 collect:
   radio:
     - command: radio print
+      stack: wireless
       parser: {regex: '(?m)^(?P<name>\S+) mode=(?P<mode>\S+)(?: freq=(?P<freq>\d+))?$'}
       map:
         interface: name
-        stack: "'wireless'"
         role: "'master' if mode == 'ap-bridge' else 'slave' if mode == 'station' else none"
         mode: mode
         frequency_mhz: freq
         managed_by: "'none'"
   radio_peers:
     - command: radio peers
+      stack: wireless
       parser: {regex: '(?m)^(?P<radio>\S+)(?: mac=(?P<mac>\S+))? signal=(?P<signal>-?\d+)$'}
       map: {interface: radio, peer_mac: mac, signal_dbm: signal}
 "#;
@@ -1809,11 +2518,18 @@ collect:
         let stored = snapshot.rows(Kind::Radio).unwrap();
         assert_eq!(
             (
+                &stored[1]["stack"],
                 &stored[1]["role"],
                 &stored[1]["frequency_mhz"],
                 &stored[1]["managed_by"]
             ),
-            (&json!("slave"), &json!(null), &json!("none"))
+            (
+                &json!("wireless"),
+                &json!("slave"),
+                &json!(null),
+                &json!("none")
+            ),
+            "the stack is the one the step says it reads"
         );
         let peers = snapshot.radio_peers.as_ref().expect("the peer read worked");
         assert_eq!(
@@ -1866,6 +2582,8 @@ collect:
                 json!({"interface": "wlan1", "stack": "wireless", "mode": "ap-bridge"}),
                 json!({"interface": "wlan2", "stack": "wireless", "mode": "station"}),
             ]),
+            &[],
+            &str::to_string,
         );
         assert!(!snapshot.has(Kind::Radio), "{:?}", snapshot.radio);
         assert_eq!(codes(&snapshot, Kind::Radio), vec![ProblemCode::Failed]);
@@ -1879,7 +2597,13 @@ collect:
 
         // No row at all is an answer: no peer is registered.
         let mut snapshot = Snapshot::default();
-        store(&mut snapshot, Kind::RadioPeers, Vec::new());
+        store(
+            &mut snapshot,
+            Kind::RadioPeers,
+            Vec::new(),
+            &[],
+            &str::to_string,
+        );
         assert_eq!(snapshot.radio_peers, Some(vec![]));
         assert_eq!(snapshot.problems, vec![]);
     }
@@ -1900,6 +2624,8 @@ collect:
             &mut snapshot,
             Kind::Radio,
             vec![row.as_object().cloned().unwrap()],
+            &[],
+            &str::to_string,
         );
         let message = &snapshot.problems[0].message;
         assert!(
@@ -1921,6 +2647,8 @@ id: names_os
 name: Names OS
 policy:
   read_only: ['^show\b']
+radio:
+  stacks: {test: {}}
 collect:
   interfaces:
     - command: show interfaces
@@ -1935,8 +2663,9 @@ collect:
       map: {mac: mac, interface: port, bridge: bridge}
   radio:
     - command: show radio
+      stack: test
       parser: {regex: '(?m)^(?P<name>\S+) (?P<factory>\S+) (?P<on>\S+)$'}
-      map: {interface: name, default_name: factory, virtual_of: on, stack: "'test'", role: "'master'"}
+      map: {interface: name, default_name: factory, virtual_of: on, role: "'master'"}
 "#;
         let mut registry = Registry::empty();
         let platform = registry.add(NAMES, Origin::Builtin).unwrap();
@@ -2154,7 +2883,7 @@ collect:
         .into_iter()
         .filter_map(|row| row.as_object().cloned())
         .collect();
-        store(&mut snapshot, Kind::Interfaces, rows);
+        store(&mut snapshot, Kind::Interfaces, rows, &[], &str::to_string);
         let interfaces = snapshot.interfaces.as_ref().unwrap();
         assert_eq!(interfaces.len(), 1);
         assert_eq!(interfaces[0].counters.in_errors, Some(7));
@@ -2177,6 +2906,8 @@ collect:
             &mut snapshot,
             Kind::Facts,
             vec![facts.as_object().cloned().unwrap()],
+            &[],
+            &str::to_string,
         );
         let extra = &snapshot.facts.as_ref().unwrap().extra;
         assert_eq!(
@@ -2205,7 +2936,7 @@ collect:
         // The same listing parsed twice: two rows are called Gi0/2 and each keeps its own counters.
         let mut existing = rows(json!([{"name": "Gi0/1"}, {"name": "Gi0/2"}, {"name": "Gi0/2"}]));
         let merged = merge(
-            &mut existing,
+            &mut existing.iter_mut().collect::<Vec<_>>(),
             rows(json!([
                 {"name": "Gi0/2", "mtu": 1500},
                 {"name": "Gi0/1", "mtu": 9000},
@@ -2232,7 +2963,7 @@ collect:
         // One row per key on one side only: every new row goes into every row with that key.
         let mut existing = rows(json!([{"name": "Vlan10"}, {"name": "Vlan10"}]));
         let merged = merge(
-            &mut existing,
+            &mut existing.iter_mut().collect::<Vec<_>>(),
             rows(json!([{"name": "Vl10", "ipv4": ["10.0.0.1/24"]}])),
             "name",
             &names,
@@ -2263,6 +2994,362 @@ collect:
             ),
         ] {
             assert_eq!(command_slug(command), slug);
+        }
+    }
+
+    /// Whole, the name of such a listing is longer than any file's may be, and
+    /// a repository with it in cannot be checked out on Windows.
+    #[test]
+    fn a_listing_that_names_every_property_it_wants_has_a_name_a_file_can_have() {
+        const LONG: &str = r#"
+id: long_os
+name: Long OS
+policy:
+  read_only: ['^/interface wireless print\b']
+radio:
+  stacks: {wireless: {}}
+collect:
+  radio:
+    - command: /interface wireless print detail without-paging proplist=name,default-name,disabled,mode,ssid,band,channel-width,frequency,scan-list,country,distance
+      stack: wireless
+      parser: kv
+      map: {interface: name, role: "'master'"}
+    - command: /interface wireless print detail without-paging proplist=name,default-name,disabled,mode,ssid,band,channel-width,frequency,scan-list,country,tx-power
+      stack: wireless
+      merge_on: interface
+      parser: kv
+      map: {interface: name}
+"#;
+        let platform = Registry::empty().add(LONG, Origin::Builtin).unwrap();
+        let steps = &platform.profile.collect[&Kind::Radio];
+        // The two differ in their last word only. The checksums were worked
+        // out elsewhere: captures that exist are called by them.
+        for (step, name) in steps.iter().zip([
+            "interface_wireless_print_detail_without-paging_proplist_name_default-na~0703fc7c",
+            "interface_wireless_print_detail_without-paging_proplist_name_default-na~3c3350ff",
+        ]) {
+            assert_eq!(command_slug(&step.command), name);
+            assert_eq!(name.len(), SLUG_LIMIT);
+            assert_eq!(recorded_command(&platform, name), Ok(step.command.clone()));
+        }
+    }
+
+    #[test]
+    fn a_file_name_says_which_command_and_which_radio_its_output_is_of() {
+        const RADIO_OS: &str = r#"
+id: radio_os
+name: Radio OS
+policy:
+  read_only: ['^show\b']
+radio:
+  stacks: {radio: {values: {interface: '[\w /.-]+'}}}
+collect:
+  radio:
+    - {command: show radio brief, stack: radio, parser: kv, map: {interface: name, role: "'master'"}}
+    - {command: "show radio {interface} status", stack: radio, per: row, merge_on: interface, parser: colon, map: {state: state}}
+"#;
+        let platform = Registry::empty().add(RADIO_OS, Origin::Builtin).unwrap();
+        let status = "show radio {interface} status";
+        // `0/1` and `0_1` can be two radios of one device.
+        for (interface, name) in [
+            ("wlan1", "show_radio_interface_status@wlan1"),
+            ("0/1", "show_radio_interface_status@0%2F1"),
+            ("0_1", "show_radio_interface_status@0_1"),
+            ("Türm A", "show_radio_interface_status@T%C3%BCrm%20A"),
+        ] {
+            assert_eq!(row_slug(status, interface), name);
+            assert_eq!(
+                recorded_command(&platform, name),
+                Ok(format!("show radio {interface} status"))
+            );
+        }
+        assert_eq!(
+            recorded_command(&platform, "show_radio_brief"),
+            Ok("show radio brief".to_string())
+        );
+        for (name, reason) in [
+            // Neither of the two is a command of the other form.
+            (
+                "show_radio_interface_status",
+                "runs a command with this file name",
+            ),
+            (
+                "show_radio_brief@wlan1",
+                "runs a command with this file name",
+            ),
+            (
+                "show_radio_interface_status@wlan1%3B",
+                "never asks for this radio",
+            ),
+            ("show_radio_interface_status@", "never asks for this radio"),
+            ("show_radio_interface_status@0%2", "two hexadecimal digits"),
+        ] {
+            let error = recorded_command(&platform, name).unwrap_err();
+            assert!(error.contains(reason), "{name}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_secret_is_taken_out_of_a_message_however_the_message_spells_it() {
+        const SECRETIVE: &str = r#"
+id: secretive_os
+name: Secretive OS
+config:
+  secrets:
+    - '\bpassphrase="(?P<secret>(?:[^"\\]|\\.)*)"'
+    - '\bkey=(?P<secret>"[^"]*"|\S+)'
+    - 'WPA-\w+'
+    - '^(?P<secret>\S+) is the key$'
+policy:
+  read_only: ['^show\b']
+collect:
+  interfaces:
+    - {command: show wireless interfaces, parser: kv, map: {name: name}}
+"#;
+        let mut registry = Registry::empty();
+        let platform = registry.add(SECRETIVE, Origin::Builtin).unwrap();
+        let escaped = r#"0 passphrase="a \"b\" horse""#;
+        for (output, message, shown) in [
+            // As it was printed; as the parser reads it, where `\"` is a
+            // quote; and that inside JSON.
+            (
+                escaped,
+                r#"first: 0 passphrase="a \"b\" horse""#,
+                r#"first: 0 passphrase="********""#,
+            ),
+            (
+                escaped,
+                r#"cannot add 1 to a "b" horse"#,
+                "cannot add 1 to ********",
+            ),
+            (
+                escaped,
+                r#"missing field `role` in {"mode":"a \"b\" horse"}"#,
+                r#"missing field `role` in {"mode":"********"}"#,
+            ),
+            // The device wrapped the line and the parser joined it again.
+            (
+                "0 passphrase=\"correct\n   horse\"",
+                "in {\"mode\":\"correct horse\"}",
+                "in {\"mode\":\"******** ********\"}",
+            ),
+            // The whole match, where a pattern does not say which part.
+            (
+                "phrase WPA-horsebattery",
+                "WPA-horsebattery is no number",
+                "******** is no number",
+            ),
+            // Short, it is hidden where its key gives it away, and is any
+            // number elsewhere.
+            (
+                "0 key=5180 frequency=5180",
+                "first: 0 key=5180 frequency=5180",
+                "first: 0 key=******** frequency=5180",
+            ),
+            // A mask in our own command would tell what is hidden.
+            (
+                "0 passphrase=\"wireless\"",
+                "`show wireless interfaces`: first: 0 passphrase=\"wireless\"",
+                "`show wireless interfaces`: first: 0 passphrase=\"********\"",
+            ),
+            // With no word in front of it, there is nothing to know a short one
+            // by; and the pattern is written for one line of the output.
+            (
+                "one line\nab is the key\nab1cd is the key\nanother",
+                "a table of ab1cd",
+                "a table of ********",
+            ),
+            // However the device ends its lines.
+            (
+                "one line\r\nab1cd is the key\r\nanother",
+                "a table of ab1cd",
+                "a table of ********",
+            ),
+            // Nor by what is left of one when its escapes are read.
+            (
+                r#"0 passphrase="\"ab""#,
+                r#"first: 0 passphrase="\"ab" in {"name":"ab"}"#,
+                r#"first: 0 passphrase="********" in {"name":"ab"}"#,
+            ),
+            // Two that overlap leave nothing of either.
+            (
+                "0 key=horse-battery\n1 key=battery-staple",
+                "in horse-battery-staple",
+                "in ********",
+            ),
+            // One that begins like another, where only the shorter stands.
+            (
+                "0 key=horse\n1 key=horse-battery-staple",
+                "in horse-battery/2 and horse-battery-staple",
+                "in ********-battery/2 and ********",
+            ),
+            // One that runs into itself.
+            (
+                "0 key=coco",
+                "in cocococo and cococo",
+                "in ******** and ********",
+            ),
+            // Our own words look like a secret here, and are none.
+            (
+                "0 key=horse-battery",
+                "not in the `key=value` form; first: 0 key=horse-battery",
+                "not in the `key=value` form; first: 0 key=********",
+            ),
+            // No value is no secret, and a mask is one already.
+            (
+                "0 passphrase=\"\" key=********",
+                "first: 0 passphrase=\"\" key=********",
+                "first: 0 passphrase=\"\" key=********",
+            ),
+        ] {
+            assert_eq!(Secrets::of(&platform, [output]).hide(message), shown);
+        }
+
+        // The preview of a step quotes the output as well.
+        let collector = Collector::new(registry.expressions());
+        let listing = &platform.profile.collect[&Kind::Interfaces][0];
+        let error = collector
+            .map_output(&platform, listing, "0 R ether1 key=horse-battery\n")
+            .unwrap_err();
+        assert!(error.ends_with("first: 0 R ether1 key=********"), "{error}");
+    }
+
+    /// Junos has a pattern for the value in quotes and one for the value
+    /// without them, and the second takes the quote and the semicolon along.
+    /// What a parser makes of the line has neither.
+    #[test]
+    fn a_secret_is_hidden_as_every_pattern_that_finds_it_has_it() {
+        let (registry, _) = Registry::builtin();
+        for (profile, output) in [
+            ("juniper_junos", "encrypted-password \"$1$horse$battery\";"),
+            ("juniper_junos", "encrypted-password $1$horse$battery;"),
+            ("linux", "secret=\"$1$horse$battery\", user=admin"),
+        ] {
+            let platform = registry.get(profile).expect("a built-in profile");
+            let secrets = Secrets::of(&platform, [output]);
+            for (message, shown) in [
+                ("`$1$horse$battery` is no number", "`********` is no number"),
+                (
+                    r#"in {"mode":"$1$horse$battery"}"#,
+                    r#"in {"mode":"********"}"#,
+                ),
+            ] {
+                assert_eq!(secrets.hide(message), shown, "{profile}: {output}");
+            }
+            let quoted = secrets.hide(&format!("first: {output}"));
+            assert!(!quoted.contains("horse"), "{quoted}");
+        }
+    }
+
+    /// The patterns that ship for the IOS family end in `$`, and a secret is
+    /// seldom on the last line of what a device prints.
+    #[tokio::test]
+    async fn a_secret_at_the_end_of_any_line_is_hidden_not_only_on_the_last() {
+        for more in ["", "\n", "\n and more\n", "\r\n and more\r\n"] {
+            let snapshot = read_policies(&format!("tunnel key 7 0822455D0A16{more}")).await;
+            let message = failure(&snapshot);
+            assert!(message.contains("tunnel key 7 ********"), "{message}");
+            let said = format!("{:?}{:?}", snapshot.problems, snapshot.steps);
+            assert!(!said.contains("0822455D0A16"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_secret_is_hidden_wherever_the_cut_of_a_message_falls() {
+        let platform = Registry::empty()
+            .add(
+                "id: a\nname: A\nconfig: {secrets: ['key=(?P<secret>\\S+)']}\n",
+                Origin::Builtin,
+            )
+            .unwrap();
+        // One that the cut goes through, and one longer than any message.
+        for secret in ["correct-horse", &"horse".repeat(MESSAGE_LIMIT)] {
+            let secrets = Secrets::of(&platform, [format!("0 key={secret}").as_str()]);
+            for before in MESSAGE_LIMIT - 20..MESSAGE_LIMIT + 2 {
+                // As the device says it, and as we do, without its key.
+                for key in ["key=", ""] {
+                    let message = format!("{}{key}{secret} and more", "é".repeat(before));
+                    let shown = secrets.hide(&message);
+                    assert!(
+                        !shown.contains("cor") && !shown.contains("hor"),
+                        "{before} before {key}: {shown}"
+                    );
+                    let (text, _) = shown.split_once('…').expect("it was cut");
+                    let begins = before + key.len();
+                    let after = MESSAGE_LIMIT.saturating_sub(begins + secret.len());
+                    assert_eq!(
+                        text.chars().count(),
+                        MESSAGE_LIMIT.min(begins + MASK.len() + after),
+                        "{before} before {key}"
+                    );
+                }
+            }
+        }
+        // The note counts what is not shown of the message.
+        let secrets = Secrets::of(&platform, ["key=correct-horse"]);
+        let message = format!("correct-horse{}", "é".repeat(MESSAGE_LIMIT));
+        assert_eq!(
+            secrets.hide(&message),
+            format!(
+                "{MASK}{}… (13 more characters)",
+                "é".repeat(MESSAGE_LIMIT - 13)
+            )
+        );
+    }
+
+    /// Against the plain way of doing it, one secret after another, which a
+    /// device that prints thousands of them would make too slow.
+    #[test]
+    fn what_a_message_shows_is_all_that_no_secret_covers() {
+        let platform = Registry::empty()
+            .add(
+                "id: a\nname: A\nconfig: {secrets: ['k=(?P<secret>\\S+)']}\n",
+                Origin::Builtin,
+            )
+            .unwrap();
+        // The same texts on every run, of few letters: secrets that begin with
+        // one another, overlap, and stand behind their key or without it.
+        let mut state = 0x2545_f491_u32;
+        let mut text = |longest: u32| {
+            let mut next = |below: u32| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state % below
+            };
+            let pieces = ["a", "a", "b", "k=", "\"", "\\", "é", " "];
+            (0..next(longest))
+                .map(|_| pieces[next(8) as usize])
+                .collect::<String>()
+        };
+        for round in 0..2_000 {
+            let row = (1..12).map(|length| "a".repeat(length)).skip(round % 12);
+            let output: String = (0..6)
+                .map(|_| text(9))
+                .chain(row)
+                .map(|secret| format!("k={secret}\n"))
+                .collect();
+            let secrets = Secrets::of(&platform, [output.as_str()]);
+            let message = text(40);
+            let mut covered = vec![false; message.len()];
+            for one in &secrets.spelled {
+                for (at, _) in message.char_indices() {
+                    if message[at..].starts_with(&one.said) {
+                        covered[at + one.stays..at + one.said.len()].fill(true);
+                    }
+                }
+            }
+            let plain: Vec<u8> = message
+                .bytes()
+                .zip(covered)
+                .filter_map(|(byte, covered)| (!covered).then_some(byte))
+                .collect();
+            let shown = secrets.hide(&message);
+            assert_eq!(
+                shown.replace(MASK, "").into_bytes(),
+                plain,
+                "{message:?} became {shown:?} beside {output:?}"
+            );
         }
     }
 
@@ -2749,11 +3836,10 @@ collect:
         assert!(step_error.chars().count() < MESSAGE_LIMIT + 40);
 
         // A message that fits is left as it is, whatever it is made of.
-        let mut short = "é".repeat(MESSAGE_LIMIT);
-        bound(&mut short);
-        assert_eq!(short.chars().count(), MESSAGE_LIMIT);
-        let mut long = "é".repeat(MESSAGE_LIMIT + 3);
-        bound(&mut long);
+        let no_secrets = Secrets { spelled: vec![] };
+        let short = "é".repeat(MESSAGE_LIMIT);
+        assert_eq!(no_secrets.hide(&short), short);
+        let long = no_secrets.hide(&"é".repeat(MESSAGE_LIMIT + 3));
         assert!(
             long.ends_with("é… (3 more characters)"),
             "{}",
