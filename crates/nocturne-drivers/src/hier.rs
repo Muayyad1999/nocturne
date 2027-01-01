@@ -1097,6 +1097,11 @@ const CLOSES: &[(&str, &str)] = &[
     ("exit-vrf", "vrf"),
 ];
 
+/// Whether the IOS family ends a nested section with this line.
+pub fn closes_section(line: &str) -> bool {
+    closed_by(line).is_some()
+}
+
 fn closed_by(line: &str) -> Option<&'static str> {
     CLOSES
         .iter()

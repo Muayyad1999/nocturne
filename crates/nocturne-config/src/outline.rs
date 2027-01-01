@@ -16,7 +16,7 @@
 
 use std::sync::LazyLock;
 
-use nocturne_drivers::hier::{Node, Syntax};
+use nocturne_drivers::hier::{self, Node, Syntax};
 use regex::Regex;
 
 /// One logical configuration line.
@@ -209,7 +209,8 @@ impl Outline {
 
     /// The configuration as a tree. RouterOS becomes a flat list of complete
     /// statements, so that a block written in one export style can be compared
-    /// with a configuration fetched in the other.
+    /// with a configuration fetched in the other. What closes a section
+    /// (`exit-address-family`) is a line of the text and not of the tree.
     pub fn tree(&self) -> Vec<Node> {
         fn build(outline: &Outline, range: std::ops::Range<usize>) -> Vec<Node> {
             let mut nodes = Vec::new();
@@ -217,6 +218,11 @@ impl Outline {
             while index < range.end {
                 let inner = outline.descendants(index);
                 let next = inner.end;
+                if outline.syntax == Syntax::Ios && hier::closes_section(&outline.lines[index].text)
+                {
+                    index = next;
+                    continue;
+                }
                 nodes.push(Node {
                     text: outline.lines[index].text.clone(),
                     children: build(outline, inner),
