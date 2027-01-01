@@ -1,0 +1,28 @@
+source: LAPI for cameras and recorders, NTPServerInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/System/Time/NTP",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Num": 1,
+   "NTPServerInfos": [
+    {
+     "Enabled": 1,
+     "AddressType": 0,
+     "IPAddress": "192.0.2.123",
+     "DomainName": "",
+     "Port": 123,
+     "SynchronizeInterval": 600
+    }
+   ]
+  }
+ }
+}

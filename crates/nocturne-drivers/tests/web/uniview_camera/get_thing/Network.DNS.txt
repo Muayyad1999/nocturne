@@ -1,0 +1,28 @@
+source: LAPI for cameras and recorders, DNSInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Network/DNS",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Num": 2,
+   "DNSList": [
+    {
+     "AddressType": 0,
+     "IPAddress": "192.0.2.53"
+    },
+    {
+     "AddressType": 0,
+     "IPAddress": "198.51.100.53"
+    }
+   ]
+  }
+ }
+}

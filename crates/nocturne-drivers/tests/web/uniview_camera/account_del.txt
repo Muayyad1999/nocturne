@@ -1,0 +1,16 @@
+source: answers printed by independent projects, User
+mark: seen
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.1/System/Security/User",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": null
+ }
+}

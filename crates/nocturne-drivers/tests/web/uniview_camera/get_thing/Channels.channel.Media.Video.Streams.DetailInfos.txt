@@ -1,0 +1,83 @@
+source: LAPI for cameras and recorders, VideoStreamInfoList
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/Media/Video/Streams/DetailInfos",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Num": 3,
+   "VideoStreamInfos": [
+    {
+     "ID": 0,
+     "MainStreamType": 0,
+     "Enabled": 1,
+     "VideoEncodeInfo": {
+      "EncodeFormat": 2,
+      "Resolution": {
+       "Width": 2688,
+       "Height": 1520
+      },
+      "BitRate": 4096,
+      "BitRateType": 0,
+      "FrameRate": 25,
+      "GOPType": 0,
+      "IFrameInterval": 50,
+      "ImageQuality": 9,
+      "SmoothLevel": 5,
+      "SVCMode": 0,
+      "SmartEncodeMode": 0
+     }
+    },
+    {
+     "ID": 1,
+     "MainStreamType": 0,
+     "Enabled": 1,
+     "VideoEncodeInfo": {
+      "EncodeFormat": 2,
+      "Resolution": {
+       "Width": 720,
+       "Height": 576
+      },
+      "BitRate": 512,
+      "BitRateType": 0,
+      "FrameRate": 25,
+      "GOPType": 0,
+      "IFrameInterval": 50,
+      "ImageQuality": 9,
+      "SmoothLevel": 5,
+      "SVCMode": 0,
+      "SmartEncodeMode": 0
+     }
+    },
+    {
+     "ID": 2,
+     "MainStreamType": 0,
+     "Enabled": 0,
+     "VideoEncodeInfo": {
+      "EncodeFormat": 2,
+      "Resolution": {
+       "Width": 640,
+       "Height": 360
+      },
+      "BitRate": 256,
+      "BitRateType": 0,
+      "FrameRate": 25,
+      "GOPType": 0,
+      "IFrameInterval": 50,
+      "ImageQuality": 9,
+      "SmoothLevel": 5,
+      "SVCMode": 0,
+      "SmartEncodeMode": 0
+     }
+    }
+   ]
+  }
+ }
+}
