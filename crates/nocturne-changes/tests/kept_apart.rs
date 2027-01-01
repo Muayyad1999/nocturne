@@ -269,6 +269,30 @@ async fn an_undo_asked_for_later_takes_back_the_vlans_of_the_change_and_names_th
             "`vlan 50 / name guests`",
         ],
     );
+    // It is the first thing to read, and however many there are, each is named.
+    let first = |undo: &Value| {
+        plan(undo)["warnings"][0]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert_eq!(first(&undo).find("`SW1` has changed since"), Some(0));
+    let id_of_undo = undo["id"].clone();
+    lab.app()
+        .rpc("changes.cancel", json!({"id": id_of_undo}))
+        .await
+        .expect("cancelled");
+    for vlan in 51..56 {
+        lab.by_hand(
+            "SW1",
+            &[format!("vlan {vlan}"), format!(" name floor{vlan}")],
+        );
+    }
+    let undo = undo_of(lab.app(), &id, json!([])).await;
+    says(
+        &first(&undo),
+        &["(added since: `vlan 50`, `vlan 51`, `vlan 52`, `vlan 53`, `vlan 54`, `vlan 55`)"],
+    );
     let undone = apply(lab.app(), &undo).await;
     assert_eq!(target_state(&undone), "applied", "{}", story(&undone));
     assert_eq!(

@@ -181,6 +181,17 @@ export function DeviceCard({
                 </div>
               )}
 
+              {plan.warnings.length > 0 && (
+                <div className={styles.block}>
+                  <h4 className={styles.blockTitle}>Read before you approve</h4>
+                  <ul className={styles.reasons} data-testid="plan-warnings">
+                    {plan.warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               <div className={styles.block}>
                 <h4 className={styles.blockTitle}>
                   {result ? 'What was sent' : 'What will be sent'}
@@ -242,17 +253,6 @@ export function DeviceCard({
                         <code className={styles.hitCommand}>{hit.command}</code>
                         <span className={styles.hitWhy}>{hit.why}</span>
                       </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {plan.warnings.length > 0 && (
-                <div className={styles.block}>
-                  <h4 className={styles.blockTitle}>Read before you approve</h4>
-                  <ul className={styles.reasons} data-testid="plan-warnings">
-                    {plan.warnings.map((warning) => (
-                      <li key={warning}>{warning}</li>
                     ))}
                   </ul>
                 </div>

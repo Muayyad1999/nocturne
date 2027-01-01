@@ -14,6 +14,8 @@
 //! what its plan says about the device having moved on since, and marking
 //! the original rolled back once its undo has put the devices back.
 
+use std::collections::HashSet;
+
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::{new_id, now_ms};
 use nocturne_app::{App, inventory, profiles};
@@ -236,6 +238,30 @@ pub(crate) fn named(lines: &[String], hide: &Hider) -> String {
     }
 }
 
+/// The same where each is somebody's work that will be gone: of more than a
+/// few lines the sections are named without what is in them, so that three
+/// VLANs with their names are three VLANs, and not two and two more lines.
+fn outline(lines: &[String], hide: &Hider) -> String {
+    const MOST: usize = 12;
+    if lines.len() <= 4 {
+        return named(lines, hide);
+    }
+    let all: HashSet<&str> = lines.iter().map(String::as_str).collect();
+    let sections: Vec<String> = lines
+        .iter()
+        .filter(|line| {
+            !line
+                .match_indices(" / ")
+                .any(|(at, _)| all.contains(&line[..at]))
+        })
+        .map(|line| format!("`{}`", hide.path(line)))
+        .collect();
+    match sections.len().saturating_sub(MOST) {
+        0 => sections.join(", "),
+        more => format!("{} and {more} more", sections[..MOST].join(", ")),
+    }
+}
+
 /// What the plan of an undo says beyond what any plan says: that the device
 /// has been changed since the change being undone left it (the way back
 /// takes that too), and whether the commands really reach the configuration
@@ -297,12 +323,14 @@ pub fn review(app: &App, original_id: &str, device_id: &str, intent: &Intent, pl
             if !since.is_empty() {
                 let mut moved: Vec<String> = Vec::new();
                 if !since.unexpected.is_empty() {
-                    moved.push(format!("added since: {}", named(&since.unexpected, &hide)));
+                    moved.push(format!("added since: {}", outline(&since.unexpected, &hide)));
                 }
                 if !since.missing.is_empty() {
-                    moved.push(format!("removed since: {}", named(&since.missing, &hide)));
+                    moved.push(format!("removed since: {}", outline(&since.missing, &hide)));
                 }
-                plan.warnings.push(format!(
+                // Before all else there is to read: it is somebody else's work
+                // that goes, and the lines that take it away look like the rest.
+                plan.warnings.insert(0, format!(
                     "`{device}` has changed since `{}` left it ({}). Undoing the change takes that back as well: what this puts back is the configuration from before that change.",
                     original.title,
                     moved.join("; ")

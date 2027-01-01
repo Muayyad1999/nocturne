@@ -97,6 +97,16 @@ pub(crate) enum VtpMode {
     Server,
     Client,
     Transparent,
+    /// As transparent, and VTP messages are not even passed on. The lab sends
+    /// none in any mode.
+    Off,
+}
+
+impl VtpMode {
+    /// In these the VLANs are the switch's own, and its configuration has them.
+    pub(crate) fn prints_vlans(self) -> bool {
+        matches!(self, VtpMode::Transparent | VtpMode::Off)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

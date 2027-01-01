@@ -754,7 +754,7 @@ renamed; no secrets in it, so `hidden` is 0):
 
 Once planned (somebody had added `ntp server 192.0.2.99` since), its plan's
 commands were `["interface GigabitEthernet0/2","description desk 12","exit","no ntp server 192.0.2.99"]`
-with the warning ``"`SW1` has changed since `test change` left it (added since: `ntp server 192.0.2.99`). Undoing the change takes that back as well: what this puts back is the configuration from before that change."``.
+with, as the first of its warnings, ``"`SW1` has changed since `test change` left it (added since: `ntp server 192.0.2.99`). Undoing the change takes that back as well: what this puts back is the configuration from before that change."``.
 The original then read `"undone_by":"43hw5s4mbp4w2h7o"` and stayed
 `applied`; after the undo was applied it read `rolled_back`, its device
 `rolled_back` with the last step

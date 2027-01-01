@@ -745,7 +745,22 @@ fn remove_level(
                 .iter()
                 .any(|other| out.grammar.slot(&other.text) == Some(slot))
         });
-        if !replaced {
+        // `no ip http server` is taken back by `ip http server`, and `no ip
+        // address` by the address. Where that is wanted, it is among what is
+        // added; `ip address` by itself is no command at all.
+        let taken_back = || {
+            matches!(
+                out.grammar.negate(&node.text),
+                Negation::Command(command)
+                    if intended.iter().any(|other| {
+                        (other.text == command
+                            || node.text.starts_with("no ")
+                                && other.text.starts_with(&format!("{command} ")))
+                            && !running.iter().any(|now| now.text == other.text)
+                    })
+            )
+        };
+        if !replaced && !taken_back() {
             out.remove(path, node);
         }
     }
@@ -6235,6 +6250,37 @@ interface GigabitEthernet0/1
                 ]),
             ),
             None
+        );
+    }
+
+    /// A device prints some things it does not do. What takes such a line back
+    /// is the line that was asked for, and it was sent twice.
+    #[test]
+    fn a_line_and_its_negation_are_one_command_apart() {
+        for (from, to) in [
+            ("no ip http server\n", "ip http server\n"),
+            ("ip http server\n", "no ip http server\n"),
+        ] {
+            assert_eq!(
+                remediate(from, to, Syntax::Ios).commands,
+                [to.trim_end()],
+                "{from} -> {to}"
+            );
+        }
+        let port = |lines: &str| format!("interface GigabitEthernet0/1\n{lines}");
+        assert_eq!(
+            remediate(
+                &port(" no ip address\n shutdown\n"),
+                &port(" ip address 10.0.0.1 255.255.255.0\n no shutdown\n"),
+                Syntax::Ios
+            )
+            .commands,
+            strings(&[
+                "interface GigabitEthernet0/1",
+                "ip address 10.0.0.1 255.255.255.0",
+                "no shutdown",
+                "exit",
+            ])
         );
     }
 
