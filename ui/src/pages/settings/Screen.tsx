@@ -39,6 +39,7 @@ import {
   useLocalVoices,
   useNotificationAccess,
   useOwnSoundProblem,
+  useSoundRefusedAtLoad,
   useSoundState,
   useThisScreen,
   type GateSnapshot,
@@ -125,7 +126,7 @@ export function Screen() {
       )}
       {channels ? <Now now={now} desktop={desktop} /> : query.isPending && <Skeleton height={54} shape="block" />}
       {!desktop && <Listening {...part} channels={channels} />}
-      <Sound {...part} gate={gate} />
+      <Sound {...part} />
       <Speech {...part} ringing={ringing} />
       {!desktop && <OutOfSight {...part} ringing={ringing} />}
       <OwnSound {...part} />
@@ -636,18 +637,11 @@ function howToAllow(): string {
   return 'look for autoplay in its settings for this site.';
 }
 
-/**
- * That the browser refused stays true until the page loads again: the first
- * click ends the wait, and going to another section is no answer either. Only
- * a page that was on this section by then can know.
- */
-let refusedAtLoad = false;
-
-function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnapshot }) {
+function Sound({ prefs, change, saved, desktop }: Part) {
   const [sample, setSample] = useState(SAMPLES[0]!.value);
   const [heard, play] = useSample(prefs, desktop);
   const tabs = useElectionMode();
-  if (gate.reason === 'policy') refusedAtLoad = true;
+  const refusedAtLoad = useSoundRefusedAtLoad();
 
   return (
     <Group title="Sound">
