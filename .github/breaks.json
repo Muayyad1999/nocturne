@@ -1,0 +1,9 @@
+[
+ {
+  "name": "an echo that gets out changes nothing",
+  "file": "crates/nocturne-netprobe/src/ping/mod.rs",
+  "old": "            Some(Ok(reply)) => {\n                refused.forget(echo);",
+  "new": "            Some(Ok(reply)) => {",
+  "test": "sudo sysctl -q -w net.ipv4.ping_group_range=\"0 2147483647\" && cargo test -p nocturne-netprobe --lib -- ping::refused"
+ }
+]
