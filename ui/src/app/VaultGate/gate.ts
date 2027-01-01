@@ -39,9 +39,11 @@ function remember(since: number | null): void {
 interface VaultGateState {
   /** The lock somebody carries on without the password through. */
   carriedOn: number | null;
+  /** Somebody has just asked for the question, and has not been answered yet. */
+  sought: boolean;
 }
 
-export const useVaultGate = create<VaultGateState>(() => ({ carriedOn: remembered() }));
+export const useVaultGate = create<VaultGateState>(() => ({ carriedOn: remembered(), sought: false }));
 
 /** Closes the question for as long as the vault stays locked as it is now. */
 export function carryOnWithout(since: number): void {
@@ -49,10 +51,14 @@ export function carryOnWithout(since: number): void {
   useVaultGate.setState({ carriedOn: since });
 }
 
-/** Asks for the master password: what every "Unlock…" does. */
+/**
+ * Asks for the master password: what every "Unlock…" does. Some of them stand
+ * beside a failure that is older than the vault's state, and then the vault is
+ * open already; `VaultGate` says so.
+ */
 export function openVaultGate(): void {
   remember(null);
-  useVaultGate.setState({ carriedOn: null });
+  useVaultGate.setState({ carriedOn: null, sought: true });
 }
 
 /** What the vault is, for the whole interface: it follows every change of it. */

@@ -67,6 +67,7 @@ a.tile:hover {
 .off,
 .problem {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-8);
   font-size: var(--fs-12);
@@ -83,9 +84,10 @@ a.tile:hover {
   color: var(--warn);
 }
 
+/* What is beside it goes below before the sentence becomes a column of single words. */
 .problemText {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 min(200px, calc(100% - 24px));
 }
 
 .problemLink {

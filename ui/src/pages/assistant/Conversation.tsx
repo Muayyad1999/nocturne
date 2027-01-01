@@ -5,6 +5,7 @@ import { RpcError } from '@/api/errors';
 import { useRpc } from '@/api/hooks';
 import type { AiCancelled, AiPreset, AiTurnStarted, ProviderEntry } from '@/api/types/ai';
 import { DockComposer, DockTranscript } from '@/app/AssistantDock';
+import { openVaultGate, useGate } from '@/app/VaultGate';
 import { Badge } from '@/design/Badge';
 import { ErrorState } from '@/design/ErrorState';
 import { Icon } from '@/design/Icon';
@@ -27,6 +28,9 @@ export interface ConversationProps {
   /** `dock` is 320–640px wide and shows less around the conversation. */
   variant: 'dock' | 'page';
 }
+
+const BEHIND_THE_VAULT =
+  'Your message was not sent. The assistant hides the passwords Nocturne knows from the model, and cannot while the vault is locked.';
 
 /**
  * The conversation itself: the transcript, the approvals it is waiting on and
@@ -53,6 +57,13 @@ export function Conversation({ bootstrap, onAddProvider, variant }: Conversation
     setSending(false);
   }, [chatId]);
 
+  // While the vault is locked the engine takes no message (`vault_locked`), and
+  // the field is emptied by the time it has said so.
+  const locked = useGate() !== null;
+  useEffect(() => {
+    if (!locked) setRefused(null);
+  }, [locked]);
+
   const configured = status.data?.configured ?? false;
   const answering = isAnswering(chat.snapshot, chat.view?.chat.pending_turn);
   const provider = providers.data?.find((entry) => entry.id === chat.view?.chat.provider_id);
@@ -68,6 +79,11 @@ export function Conversation({ bootstrap, onAddProvider, variant }: Conversation
         .catch((failure: unknown) => {
           if (failure instanceof RpcError) setRefused(failure.message);
         });
+      return false;
+    }
+    if (locked) {
+      setRefused(BEHIND_THE_VAULT);
+      openVaultGate();
       return false;
     }
     setSending(true);

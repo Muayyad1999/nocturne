@@ -143,7 +143,7 @@ beforeEach(() => {
     'alerts.list': () => [],
   };
   useToasts.setState({ toasts: [], history: [], unread: 0 });
-  openVaultGate();
+  useVaultGate.setState({ carriedOn: null, sought: false });
 });
 
 afterEach(() => {
@@ -180,6 +180,13 @@ describe('a locked vault', () => {
     await open();
     expect(gate()).toBeNull();
     expect(band()).toBeUndefined();
+  });
+
+  it('stays, with what was typed, when somebody presses beside it', async () => {
+    await open();
+    type('correct horse');
+    act(() => document.querySelector('article')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    expect(field().value).toBe('correct horse');
   });
 
   it('opens with the right password, and says that what waited goes on', async () => {
@@ -260,7 +267,35 @@ describe('carrying on without it', () => {
 
     press('Unlock…');
     expect(gate()).not.toBeNull();
-    expect(band()).toBeUndefined();
+  });
+
+  it('gives the focus back to the button that asked when the question is closed again', async () => {
+    await open();
+    press('Carry on without it');
+    const unlock = [...document.querySelectorAll('button')].find((each) => each.textContent?.trim() === 'Unlock…');
+    act(() => unlock?.focus());
+    press('Unlock…');
+    expect(document.activeElement).toBe(field());
+    press('Carry on without it');
+    expect(unlock?.isConnected).toBe(true);
+    expect(document.activeElement).toBe(unlock);
+  });
+
+  it('has no button that does nothing: it says so when the vault was opened meanwhile', async () => {
+    await open();
+    press('Carry on without it');
+    await become('unlocked', 2_000);
+    expect(useToasts.getState().toasts).toEqual([]);
+    // Beside the result of a test that was made before.
+    act(() => openVaultGate());
+    await settle();
+    expect(gate()).toBeNull();
+    expect(useToasts.getState().toasts.map((item) => item.title)).toEqual(['The vault is unlocked already']);
+
+    // And it is no answer to keep: the next locking is asked about, and nothing more is said of this.
+    await become('locked', 3_000);
+    expect(gate()).not.toBeNull();
+    expect(useToasts.getState().toasts).toHaveLength(1);
   });
 
   it('is an answer about this locking: a reload does not ask again, the next locking does', async () => {

@@ -13,6 +13,7 @@ import { CircleCheck, CircleX, TriangleAlert } from 'lucide-react';
 import { Fragment } from 'react';
 import { lookAtHostKey } from '@/app/HostKeyDialog';
 import { openVaultGate } from '@/app/VaultGate';
+import { isBehindTheVault, refusedKeyOf } from '@/app/wayBackIn';
 import { Button } from '@/design/Button';
 import { Icon } from '@/design/Icon';
 import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
@@ -40,17 +41,16 @@ interface Cause {
 function causeOf(result: ConnectionTest): Cause | null {
   const { error } = result;
   if (!error) return null;
-  const details = (error.details ?? {}) as { host?: unknown; port?: unknown; reason?: unknown };
-  const { host, port } = details;
-  if (error.code === 'host_key' && typeof host === 'string' && typeof port === 'number') {
+  const key = refusedKeyOf(error);
+  if (key) {
     return {
       // It was reached: it answered with a key.
       stage: 'login',
       hint: 'The device answered, and Nocturne hung up before anything was sent to it.',
-      way: { label: 'Look at the key…', go: () => lookAtHostKey({ host, port }) },
+      way: { label: 'Look at the key…', go: () => lookAtHostKey(key) },
     };
   }
-  if (details.reason === 'vault_locked') {
+  if (isBehindTheVault(error)) {
     return {
       stage: null,
       hint: 'The device was not tried: what to log in with is in the vault.',
