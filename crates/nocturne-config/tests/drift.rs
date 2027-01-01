@@ -352,3 +352,90 @@ async fn drift_on_a_device_type_whose_grammar_is_unknown_is_shown_but_not_derive
     assert!(err.message.contains("not modelled"), "{err}");
     assert!(changes.calls().is_empty());
 }
+
+/// A router's configuration is items: two firewall rules that changed places
+/// let other traffic through, and a value written another way does nothing.
+#[tokio::test]
+async fn on_a_router_drift_is_about_items_and_their_order() {
+    const ACCEPT: &str =
+        "/ip firewall filter add action=accept chain=forward dst-address=10.20.20.0/24\n";
+    const DROP: &str = "/ip firewall filter add action=drop chain=forward\n";
+    let router = |rules: &str| format!("/interface bridge add name=bridge1\n{rules}");
+    let (lab, changes) = lab_with_changes(&[]).await;
+    let id = lab
+        .app
+        .rpc(
+            "devices.create",
+            json!({"name": "R1", "address": "192.0.2.10", "profile": "mikrotik_routeros"}),
+        )
+        .await
+        .expect("the device")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    lab.app
+        .store()
+        .config_insert(
+            &id,
+            "running",
+            &router(&format!("{DROP}{ACCEPT}")),
+            "import",
+            "",
+        )
+        .expect("a stored configuration");
+
+    let drift = async |text: String, exact: bool| {
+        lab.app
+            .rpc(
+                "config.intended.set",
+                json!({"device_id": &id, "text": text, "exact": exact}),
+            )
+            .await
+            .expect("stored");
+        lab.app
+            .rpc("config.drift", json!({"device_id": &id}))
+            .await
+            .expect("the drift")
+    };
+
+    let swapped = drift(router(&format!("{ACCEPT}{DROP}")), true).await;
+    assert_eq!(swapped["in_sync"], false, "{swapped:#}");
+    let commands = swapped["commands"].as_array().unwrap();
+    assert!(
+        commands.len() == 1
+            && commands[0]
+                .as_str()
+                .unwrap()
+                .starts_with("/ip firewall filter move "),
+        "{swapped:#}"
+    );
+    assert!(swapped["diff"]["added"].as_u64() > Some(0), "{swapped:#}");
+
+    // The same as the router prints it without `terse`, with a default
+    // spelled out.
+    let same = drift(
+        "/interface bridge\nadd name=bridge1\n/ip firewall filter\nadd chain=forward action=drop disabled=no\nadd chain=forward action=accept \\\n    dst-address=10.20.20.0/24\n".into(),
+        true,
+    )
+    .await;
+    assert_eq!(same["in_sync"], true, "{same:#}");
+
+    // What only has to be there takes nothing away, and a fix hands the
+    // wanted text on as it was written.
+    let text = "/interface bridge\nadd name=bridge2\n";
+    let present = drift(text.into(), false).await;
+    assert_eq!(
+        present["commands"],
+        json!(["/interface bridge add name=bridge2"])
+    );
+    lab.app
+        .rpc("config.drift.fix", json!({"device_id": &id}))
+        .await
+        .expect("a change");
+    let asked = changes
+        .lock()
+        .last()
+        .cloned()
+        .expect("a change was asked for");
+    assert_eq!(asked["targets"][0]["intent"]["config"], text, "{asked:#}");
+}

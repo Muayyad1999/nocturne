@@ -436,9 +436,20 @@ pub fn differences(expected: &Config, actual: &Config) -> Differences {
             (value::shown(&entry.render()), String::new())
         };
         let differ = |have: &Item, want: &Item, out: &mut Differences| {
+            // An export is silent about what the router's own version takes by
+            // itself. Which version printed it is not known here.
+            let unsure = |name: &String| {
+                let (one, other) = match (have.get(name), want.get(name)) {
+                    (Some(value), None) => (value, want),
+                    (None, Some(value)) => (value, have),
+                    _ => return false,
+                };
+                menu.on_one_version(other.fixed(&menu), name, one)
+            };
             let other: BTreeSet<String> = either(have, want)
                 .into_iter()
                 .filter(|name| matches!(compared(&menu, name, have, want), Compared::Other))
+                .filter(|name| !unsure(name))
                 .collect();
             if other.is_empty() {
                 return;
@@ -552,6 +563,8 @@ struct Work<'a> {
     next: usize,
     /// Items whose place is right, or will be when their turn comes.
     settled: BTreeSet<usize>,
+    /// Items that are to be removed.
+    going: BTreeSet<usize>,
     have_secrets: bool,
     want_secrets: bool,
 }
@@ -572,9 +585,17 @@ pub fn work_out(running: &str, wanted: &str, mode: Mode) -> Way {
         wanted: &wanted,
         way: Way::default(),
         settled: BTreeSet::new(),
+        going: BTreeSet::new(),
     };
     work.rename();
     let (doing, removing) = work.steps();
+    work.going = removing
+        .iter()
+        .filter_map(|doing| match doing.step {
+            Step::Remove { id } => Some(id),
+            _ => None,
+        })
+        .collect();
     work.schedule(doing, removing);
     work.way
 }
@@ -1304,14 +1325,10 @@ impl Work<'_> {
         let item = self.state.item(at).ok_or("it could not be read")?;
         match &item.handle {
             Some(Handle::Only) => return Ok(Handle::Only),
-            // The router's own numbers, as its export writes them.
+            // The router's own word or number for a thing that is always
+            // there, as its export writes it.
             Some(Handle::Word(word)) if menu.fixed(word) == Some(word.as_str()) => {
-                let number = word.trim_start_matches('*');
-                if number.chars().all(|c| c.is_ascii_hexdigit())
-                    && (word.starts_with('*') || number.parse::<u32>().is_ok())
-                {
-                    return Ok(Handle::Word(word.clone()));
-                }
+                return Ok(Handle::Word(word.clone()));
             }
             _ => {}
         }
@@ -1320,6 +1337,9 @@ impl Work<'_> {
             let Untold::Is(value) = item.is(menu, name) else {
                 return None;
             };
+            if menu.unknown && secret(menu, name) {
+                return None;
+            }
             value::condition(menu, name, &value)?;
             Some(Condition::Is(name.to_string(), value))
         };
@@ -1348,9 +1368,6 @@ impl Work<'_> {
                 {
                     conditions.push(condition);
                 }
-            }
-            if conditions.is_empty() {
-                return Err("nothing it holds can be looked for on the router".into());
             }
             conditions.push(dynamic);
         }
@@ -1381,12 +1398,17 @@ impl Work<'_> {
             .ok_or("it cannot be told from others")?;
         if answer.len() > 1 && !menu.ordered {
             // Where the router keeps no order, a number means nothing, unless
-            // it does not matter which of them it is.
-            let same = answer.iter().all(|found| {
-                found
-                    .and_then(|at| self.state.item(at))
-                    .is_some_and(|other| alike(menu, other, item) && alike(menu, item, other))
+            // it does not matter which of them it is: they are all the same, or
+            // they all go.
+            let all_go = answer.iter().all(|found| {
+                found.is_some_and(|at| self.going.contains(&self.state.entries[at].id))
             });
+            let same = all_go
+                || answer.iter().all(|found| {
+                    found
+                        .and_then(|at| self.state.item(at))
+                        .is_some_and(|other| alike(menu, other, item) && alike(menu, item, other))
+                });
             if !same {
                 return Err(format!(
                     "{} items hold the same as far as RouterOS can look for it",

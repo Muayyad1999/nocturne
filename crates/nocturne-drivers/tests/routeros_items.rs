@@ -158,3 +158,328 @@ fn a_router_emptied_by_hand_gets_everything_back_but_what_nobody_knows() {
         assert_eq!(differ(&empty, &played(&after, &back.commands)), "");
     }
 }
+
+// ------------------------------------------------------------ single cases
+
+/// The same four lines in front of everything below: what an export has.
+const BASE: &str = "\
+/interface bridge add name=bridge1
+/interface vlan add interface=bridge1 name=vlan10 vlan-id=10
+/ip pool add name=pool10 ranges=10.20.10.10-10.20.10.200
+/ip dhcp-server add address-pool=pool10 interface=vlan10 name=dhcp10
+/ip address add address=10.20.10.1/24 interface=vlan10 network=10.20.10.0
+/ip address add address=10.255.0.1 interface=bridge1 network=10.255.0.1
+/ip firewall filter add action=accept chain=forward comment=\"users to servers\" dst-address=10.20.20.0/24 src-address=10.20.10.0/24
+/ip firewall filter add action=drop chain=forward comment=\"users isolated\" src-address=10.20.10.0/24
+/ip firewall filter add action=drop chain=forward
+/queue simple add max-limit=10M/20M name=q1 target=10.20.10.0/24
+/system logging add action=remote topics=info
+/system script add name=two source=\":log info \\\"one\\\"\\r\\n:log info two\"
+";
+
+/// The commands that take one configuration to another, which are then played:
+/// they have to arrive, and the way back as well.
+#[track_caller]
+fn way(from: &str, to: &str) -> Vec<String> {
+    let out = work_out(from, to, Mode::Exact);
+    assert_eq!(out.left, Vec::<String>::new());
+    let there = played(from, &out.commands);
+    assert_eq!(differ(to, &there), "", "{:#?}", out.commands);
+    let back = work_out(&there, from, Mode::Exact);
+    assert_eq!(back.left, Vec::<String>::new());
+    assert_eq!(differ(from, &played(&there, &back.commands)), "");
+    out.commands
+}
+
+fn without(line: &str) -> String {
+    assert!(BASE.contains(line), "{line}");
+    BASE.lines()
+        .filter(|other| !other.contains(line))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+#[test]
+fn a_rule_whose_properties_others_share_is_told_from_them() {
+    let wanted = BASE.replace("/ip firewall filter add action=drop chain=forward\n", "");
+    let commands = way(BASE, &wanted);
+    // Two rules are `action=drop chain=forward`. The one that goes has neither
+    // a comment nor an address, and the router counts before it removes.
+    assert_eq!(
+        commands,
+        vec![
+            "/ip firewall filter remove [:if ([:len [find where action=\"drop\" chain=\"forward\" !comment !src-address !dynamic]]!=1) do={:error \"failure: this is not the one item it was when the change was planned\"}; find where action=\"drop\" chain=\"forward\" !comment !src-address !dynamic]"
+        ]
+    );
+}
+
+#[test]
+fn a_removal_that_would_find_another_number_of_items_is_refused() {
+    let wanted = without("name=q1");
+    let commands = way(BASE, &wanted);
+    let mut router = Config::read(&wanted);
+    for line in read::read(&commands.join("\n")) {
+        assert!(router.apply(&line).is_err(), "it is gone already");
+    }
+    assert_eq!(router, Config::read(&wanted), "and nothing else is touched");
+}
+
+#[test]
+fn every_value_a_router_is_asked_for_stands_in_quotes() {
+    for line in [
+        "10.20.10.1/24",
+        "address=10.255.0.1",
+        "topics=info",
+        "name=q1",
+    ] {
+        let commands = way(BASE, &without(line)).join("\n");
+        assert!(
+            commands.contains("address=\"10.20.10.1/24\"")
+                || commands.contains("address=\"10.255.0.1/32\"")
+                || commands.contains("topics=\"info\"")
+                || commands.contains("name=\"q1\""),
+            "{commands}"
+        );
+    }
+}
+
+#[test]
+fn a_rule_is_added_where_it_belongs_and_not_at_the_end() {
+    let rule = "/ip firewall filter add action=accept chain=forward dst-address=10.20.30.0/24\n";
+    let isolated = "/ip firewall filter add action=drop chain=forward comment=\"users isolated\"";
+    let wanted = BASE.replace(isolated, &format!("{rule}{isolated}"));
+    let commands = way(BASE, &wanted);
+    assert_eq!(commands.len(), 1);
+    assert!(
+        commands[0].starts_with("/ip firewall filter add action=accept chain=forward dst-address=10.20.30.0/24 place-before=[")
+            && commands[0].contains("comment=\"users isolated\""),
+        "{commands:#?}"
+    );
+}
+
+#[test]
+fn rules_that_changed_places_are_moved_and_not_made_again() {
+    let mut lines: Vec<&str> = BASE.lines().collect();
+    let first = lines
+        .iter()
+        .position(|line| line.contains("to servers"))
+        .unwrap();
+    lines.swap(first, first + 1);
+    let wanted = lines.join("\n");
+    assert!(
+        differ(BASE, &wanted).contains("in its place"),
+        "{}",
+        differ(BASE, &wanted)
+    );
+    let commands = way(BASE, &wanted);
+    assert_eq!(commands.len(), 1);
+    assert!(
+        commands[0].starts_with("/ip firewall filter move ["),
+        "{commands:#?}"
+    );
+}
+
+#[test]
+fn what_is_other_is_set_and_everything_else_stays_as_it_is() {
+    for (from, to, menu) in [
+        ("max-limit=10M/20M", "max-limit=5M/5M", "/queue simple"),
+        ("\"users isolated\"", "management", "/ip firewall filter"),
+        ("vlan-id=10", "vlan-id=10 disabled=yes", "/interface vlan"),
+        ("log info two", "log info three", "/system script"),
+        (
+            "network=10.20.10.0",
+            "network=10.20.10.0 comment=x",
+            "/ip address",
+        ),
+    ] {
+        let commands = way(BASE, &BASE.replace(from, to));
+        assert_eq!(commands.len(), 1, "{commands:#?}");
+        assert!(
+            commands[0].starts_with(&format!("{menu} set [")),
+            "{commands:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_rule_that_is_there_twice_is_a_difference_and_one_of_the_two_goes() {
+    let rule = "/ip firewall filter add action=log chain=input\n";
+    let (once, twice) = (format!("{BASE}{rule}"), format!("{BASE}{rule}{rule}"));
+    assert_eq!(differ(&once, &twice), format!("+ {rule}"));
+    let commands = way(&twice, &once);
+    assert_eq!(commands.len(), 1);
+    assert!(
+        commands[0].contains("]]!=2)"),
+        "both are counted: {commands:#?}"
+    );
+}
+
+#[test]
+fn things_are_made_before_what_names_them_and_go_after_it() {
+    let empty = "/interface bridge add name=bridge1\n";
+    let commands = way(empty, BASE);
+    let place = |what: &str| {
+        commands
+            .iter()
+            .position(|line| line.contains(what))
+            .unwrap()
+    };
+    assert!(place("/interface vlan add") < place("/ip address add address=10.20.10.1"));
+    assert!(place("/ip pool add") < place("/ip dhcp-server add"));
+    let back = way(BASE, empty);
+    let place = |what: &str| back.iter().position(|line| line.contains(what)).unwrap();
+    assert!(place("/ip dhcp-server remove") < place("/ip pool remove"));
+    assert!(place("/ip address remove") < place("/interface vlan remove"));
+}
+
+#[test]
+fn what_must_be_present_takes_nothing_away_whatever_is_missing() {
+    let wanted = "/interface vlan\nadd interface=bridge1 name=vlan60 vlan-id=60\n/ip address\nadd address=10.20.60.1/24 interface=vlan60 \\\n    network=10.20.60.0\n/queue simple add name=q1 target=10.20.10.0/24 max-limit=1M/1M\n";
+    let out = work_out(BASE, wanted, Mode::Present);
+    assert_eq!(out.left, Vec::<String>::new());
+    assert_eq!(out.gone, Vec::<String>::new());
+    assert_eq!(out.commands.len(), 3, "{:#?}", out.commands);
+    let after = played(BASE, &out.commands);
+    let expected = BASE.replace("max-limit=10M/20M", "max-limit=1M/1M")
+        + "/interface vlan add interface=bridge1 name=vlan60 vlan-id=60\n/ip address add address=10.20.60.1/24 interface=vlan60 network=10.20.60.0\n";
+    assert_eq!(differ(&expected, &after), "");
+    assert_eq!(
+        work_out(&after, wanted, Mode::Present).commands,
+        Vec::<String>::new(),
+        "and the second time there is nothing to do"
+    );
+}
+
+#[test]
+fn a_secret_nobody_knows_is_never_written_as_an_empty_one() {
+    let account = "/ppp secret add name=site1 service=pppoe\n";
+    let radius = "/radius add address=192.0.2.50 service=ppp\n";
+    let wanted = format!("{BASE}{account}{radius}");
+    let out = work_out(BASE, &wanted, Mode::Exact);
+    assert_eq!(out.commands, Vec::<String>::new());
+    assert_eq!(out.left.len(), 2, "{:#?}", out.left);
+    assert!(out.left[0].contains("/ppp secret name=site1") && out.left[0].contains("password"));
+    assert!(out.left[1].contains("/radius") && out.left[1].contains("secret"));
+    // One that is there stays as it is, whatever else of it changes.
+    let other = wanted.replace("name=site1", "name=site1 comment=x");
+    let commands = way(&wanted, &other);
+    assert!(
+        commands.len() == 1 && !commands[0].contains("password"),
+        "{commands:#?}"
+    );
+    // And whoever writes it gets what was written.
+    let told = format!("{BASE}/ppp secret add name=site1 password=\"\" service=pppoe\n");
+    let out = work_out(BASE, &told, Mode::Exact);
+    assert_eq!(
+        out.commands,
+        vec!["/ppp secret add name=site1 password=\"\" service=pppoe"]
+    );
+}
+
+#[test]
+fn a_menu_nobody_wrote_down_is_compared_by_everything_and_that_is_said() {
+    let from = "/iot new-thing add kind=a speed=1\n/iot new-thing add kind=b speed=2\n";
+    let to = "/iot new-thing add kind=b speed=2\n/iot new-thing add kind=a speed=3\n";
+    let out = work_out(from, to, Mode::Exact);
+    assert!(
+        out.notes
+            .iter()
+            .any(|note| note.contains("does not know the menu `/iot new-thing`")),
+        "{:#?}",
+        out.notes
+    );
+    assert_ne!(differ(from, to), "");
+    assert_eq!(differ(to, &played(from, &out.commands)), "");
+}
+
+#[test]
+fn what_cannot_be_read_is_kept_and_named_and_its_menu_is_left_alone() {
+    let odd = "/ip address add address=10.9.0.1/24 interface=\"never closed\n";
+    let config = Config::read(&format!("{BASE}{odd}"));
+    assert!(
+        config
+            .lines()
+            .iter()
+            .any(|line| line.contains("never closed")),
+        "{:#?}",
+        config.lines()
+    );
+    let out = work_out(&format!("{BASE}{odd}"), &without("10.255.0.1"), Mode::Exact);
+    assert_eq!(out.commands, Vec::<String>::new());
+    assert!(
+        out.left.iter().any(|left| left.contains("/ip address")),
+        "{:#?}",
+        out.left
+    );
+}
+
+#[test]
+fn text_reaches_both_versions_as_it_was_written() {
+    // Version 6 takes a `?` for a question even in quotes and throws away
+    // letters that are not ASCII; `$` and `[` are code on both.
+    let wanted = format!(
+        "{BASE}/ip firewall filter add action=log chain=x comment=\"why\\? \\$5 [x] \u{645}\u{631} \\\\\"\n"
+    );
+    let commands = way(BASE, &wanted);
+    assert_eq!(
+        commands,
+        vec![
+            "/ip firewall filter add action=log chain=x comment=\"why\\3F \\$5 [x] \\D9\\85\\D8\\B1 \\\\\""
+        ]
+    );
+}
+
+#[test]
+fn the_number_of_a_built_in_queue_type_is_a_place_and_its_name_is_what_counts() {
+    // Recorded on 7.16.2: one item was added, and the numbers behind it moved.
+    let before = "/queue type set 5 pcq-rate=5M\n";
+    let after = "/queue type add kind=pfifo name=aaa\n/queue type set 6 pcq-rate=5M\n";
+    let commands = way(before, after);
+    assert_eq!(commands, vec!["/queue type add kind=pfifo name=aaa"]);
+    let commands = way(after, "/queue type add kind=pfifo name=aaa\n");
+    assert!(
+        commands.len() == 1 && commands[0].contains("name=\"pcq-upload-default\""),
+        "{commands:#?}"
+    );
+}
+
+#[test]
+fn a_state_comment_between_a_menu_and_its_item_changes_nothing() {
+    // Recorded: outside its hours a rule with `time=` is printed on three lines.
+    let plain =
+        format!("{BASE}/ip firewall filter add action=drop chain=forward time=8h-17h,mon\n");
+    let inactive = format!(
+        "{BASE}/ip firewall filter\n# inactive time\nadd action=drop chain=forward time=8h-17h,mon\n"
+    );
+    assert_eq!(differ(&plain, &inactive), "");
+}
+
+#[test]
+fn items_in_braces_belong_to_the_menu_in_front_of_them() {
+    let braces = "/ip firewall filter {\n  add action=log chain=x\n  add action=drop chain=x\n}\n/ip dns set servers=9.9.9.9\n";
+    let plain = "/ip firewall filter add action=log chain=x\n/ip firewall filter add action=drop chain=x\n/ip dns set servers=9.9.9.9\n";
+    assert_eq!(Config::read(braces).lines(), Config::read(plain).lines());
+}
+
+#[test]
+fn every_menu_of_the_data_makes_sense() {
+    let known = nocturne_drivers::routeros::menus::known();
+    let mut seen = std::collections::BTreeSet::new();
+    for menu in known.menus() {
+        assert!(
+            seen.insert(menu.menu.clone()),
+            "{} is there twice",
+            menu.menu
+        );
+        assert!(menu.menu.starts_with('/'), "{}", menu.menu);
+        assert!(!(menu.only && !menu.key.is_empty()), "{}", menu.menu);
+    }
+    for name in ["filter", "nat", "mangle", "raw"] {
+        assert!(
+            known.menu(&format!("/ip firewall {name}")).ordered,
+            "{name}"
+        );
+    }
+    assert!(known.menu("/queue simple").ordered);
+    assert!(known.menu("/nobody knows").unknown);
+}

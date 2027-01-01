@@ -117,7 +117,12 @@ Events: `compliance.finished {run_id, summary}`.
   fragments are both fine.
 * `config.drift {device_id}` → `{supported, commands: [..], warnings, diff}`:
   `hier::remediate(latest running, intended, syntax)` — what would have to be
-  sent to make the device match. `config.drift.fix {device_id}` →
+  sent to make the device match. On RouterOS this goes by items
+  ([changes](changes.md#routeros-a-configuration-is-items)): two rules that
+  changed places are a difference, a value written another way is none, `diff`
+  shows the running configuration and what the commands make of it, and an item
+  that is there twice is there twice. A secret the router does not show is no
+  drift: the commands set it again and `warnings` says why. `config.drift.fix {device_id}` →
   `{change_id}` via `changes.create` (intent `intended`).
 * `config.restore {version_id}` → `{change_id}`: a change whose intent is
   "make the running-config equal to this stored version" — computed by diff,

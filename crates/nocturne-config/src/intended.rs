@@ -203,6 +203,9 @@ fn drift(app: &App, target: &Target, context: usize, redact: bool) -> AppResult<
     let computed = compute(app, target, &intended)?;
     let diff = hier::text_diff(&computed.before, &computed.after, Some(context));
     let in_sync = computed.in_sync(&diff);
+    // What a person should know about the comparison, whatever its outcome.
+    let mut said = computed.remediation.warnings.clone();
+    said.extend(computed.remediation.notes.iter().cloned());
     let (commands, warnings, diff) = if redact {
         let redaction = Redaction::for_profiles(app, [target.profile.as_str()]);
         let each = |lines: &[String]| -> Vec<String> {
@@ -210,7 +213,7 @@ fn drift(app: &App, target: &Target, context: usize, redact: bool) -> AppResult<
         };
         (
             each(&computed.remediation.commands),
-            each(&computed.remediation.warnings),
+            each(&said),
             hier::text_diff(
                 &redaction.text(&computed.before),
                 &redaction.text(&computed.after),
@@ -224,11 +227,7 @@ fn drift(app: &App, target: &Target, context: usize, redact: bool) -> AppResult<
             &target.device.name,
             json!({"what": "drift", "version_id": computed.version.id}),
         );
-        (
-            computed.remediation.commands.clone(),
-            computed.remediation.warnings.clone(),
-            diff,
-        )
+        (computed.remediation.commands.clone(), said, diff)
     };
     Ok(Drift {
         device_id: target.device.id.clone(),

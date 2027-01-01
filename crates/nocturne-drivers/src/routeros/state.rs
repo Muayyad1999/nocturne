@@ -225,8 +225,9 @@ impl Config {
                     }
                 }
                 Said::Set { item, properties } => {
-                    // `set` of something this text made itself belongs to it.
                     let data = known().menu(&menu);
+                    let item = &config.by_name(&data, item);
+                    // `set` of something this text made itself belongs to it.
                     if let [only] = config.found(&data, item).as_slice()
                         && let What::Item(known) = &mut config.entries[*only].what
                     {
@@ -244,6 +245,68 @@ impl Config {
             config.entries.push(Entry { id: 0, menu, what });
         }
         config
+    }
+
+    /// The number an export gives a built-in item is its place among all of
+    /// them at that moment, and another one as soon as something is added. Its
+    /// name stays.
+    fn by_name(&self, menu: &Menu, handle: &Handle) -> Handle {
+        let Handle::Word(word) = handle else {
+            return handle.clone();
+        };
+        let added = self
+            .of(&menu.menu)
+            .into_iter()
+            .filter(|at| self.item(*at).is_some_and(|item| item.handle.is_none()))
+            .count();
+        word.parse::<usize>()
+            .ok()
+            .and_then(|place| menu.numbered.get(place.checked_sub(added)?))
+            .map_or_else(|| handle.clone(), |name| Handle::Word(name.clone()))
+    }
+
+    /// Play a command and give the items it is about, each on a line that
+    /// spells them out: as they were, and as they are afterwards. A `set` or a
+    /// `remove` names its item by whatever finds it, which says little to
+    /// somebody who has to judge the line. Empty where that is not known.
+    pub fn play_out(&mut self, command: &str) -> Vec<String> {
+        let mut about = Vec::new();
+        for line in read::read(command) {
+            let menu = known().menu(&line.menu);
+            let spell = |config: &Config, at: usize| -> Option<String> {
+                let mut item = config.item(at)?.clone();
+                for name in &menu.key {
+                    if item.get(name).is_none()
+                        && let Untold::Is(value) = item.is(&menu, name)
+                    {
+                        item.put(name, value);
+                    }
+                }
+                let spelled = Line {
+                    menu: line.menu.clone(),
+                    said: Said::Add {
+                        properties: item.properties,
+                        before: None,
+                    },
+                    text: String::new(),
+                };
+                Some(spelled.render())
+            };
+            let items: Vec<usize> = match &line.said {
+                Said::Set { item, .. } | Said::Remove { item } | Said::Move { item, .. } => {
+                    self.found(&menu, item)
+                }
+                Said::Add { .. } | Said::Unread(_) => Vec::new(),
+            };
+            about.extend(items.iter().filter_map(|at| spell(self, *at)));
+            if let Ok(at) = self.apply(&line)
+                && !matches!(line.said, Said::Remove { .. })
+            {
+                about.extend(at.and_then(|at| spell(self, at)));
+            }
+        }
+        about.dedup();
+        about
     }
 
     /// Every entry on a line of its own.

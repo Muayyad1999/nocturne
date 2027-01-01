@@ -267,7 +267,8 @@ For each target, over one CLI session:
      `exact: false` drop the removals, and the entries of an access list the
      device has already: what is missing in it is added at its end, and where
      the configuration given has it in front of one that is there, a warning
-     says so.
+     says so. On RouterOS both are worked out item by item
+     ([RouterOS](#routeros-a-configuration-is-items)).
    On platforms where `remediate` reports `supported: false`, `Intended` is
    refused with the reason; `Lines` still works.
 3. Predict the result by applying the commands to the tree (`ConfigTree`
@@ -506,6 +507,73 @@ What the devices print is from the makers' documentation and the recorded
 configurations in this repository. Nobody here has seen a real device answer
 these lines.
 
+### RouterOS: a configuration is items
+
+What an export prints as lines are items in menus. An item has properties, some
+menus go by the order of their items, some items are always there and only ever
+set, and properties name other items. Nothing is worked out on the text: it is
+read into items (`nocturne_drivers::routeros`), and everything here, the plan,
+the prediction, the check, the way back, the undo, and drift and restore in
+[config](config.md), goes by those.
+
+**Reading.** `/export`, terse or not, of version 7 and 6: wrapped lines and
+values broken in the middle, comments (the `# inactive time` the router puts
+between a menu and its item), scripts of several lines, every escape, `set` of
+fixed items (`[ find default=yes ]`, `telnet`, a number), items in braces. A
+number is a place among all items at that moment, so a built-in queue type is
+known by its name. What cannot be read is kept as it stands and named, and its
+menu is left alone.
+
+**What is known of a menu is data**, `routeros/menus.yaml`, 245 menus, read off
+real routers (CHR 7.16.2 and 6.49.17): what makes an item itself, whether order
+counts, which values may not be there twice, which properties name other items,
+what is always there, what each property is when an export does not mention it,
+which are secrets and which of those version 7 leaves out, and what `find` does
+not find. A menu that is not in it is not guessed at: its items are compared by
+everything they hold and in their order, and the plan says so.
+
+**The difference** is what is new, gone, other (property by property), in
+another place, or there twice. Two ways to write a value, and a default that is
+spelled out, are no difference. Where versions 6 and 7 have different defaults
+(27 properties), a configuration that does not mention one may mean either, and
+that is not counted as a difference.
+
+**The commands:**
+
+* an item that is there is `set`, only what is other; one that is missing is
+  added, where order counts in front of the one it belongs before
+  (`place-before`); one that stands elsewhere is moved;
+* whatever is changed, moved or removed is found by its values, in quotes, and
+  **counted in the same line on the router before anything happens to it**:
+  `remove [:if ([:len [find where …]]!=1) do={:error "failure: this is not the
+  one item it was when the change was planned"}; find where …]`. Another number
+  than the plan saw refuses the line, and the change is taken back. Of several
+  items that are the same in everything, one is taken by its place among them;
+* a thing is made before what names it and goes after it; a value two items may
+  not share is free before it is given away;
+* text is written so that both versions keep it: `?` as `\3F`, `$` as `\$`,
+  what is not ASCII byte by byte.
+
+An item that cannot be told from others that differ (the router's `find` does
+not find everything) is left alone and named. So is a change back to a default
+that is not known.
+
+**`exact: false`** adds and sets, and never removes, moves, or resets anything.
+**`exact: true`** removes, and the plan's warnings count and name what goes.
+
+**Secrets.** Version 7 leaves passwords, pre-shared keys and private keys out of
+what it exports. One that was left out is no difference, and is never written as
+an empty value: an item that is there keeps the one it has, and one that would
+have to be made anew is not made, with a warning that names it and the property.
+`password=""`, written out, is an empty password. A secret that is given for an
+item that is there is set again, since nobody can see whether it is another one,
+and the plan says so.
+
+**Not covered:** what an export does not show, `/user` and files among it. Typed
+lines are predicted where they are of a form above (`add`, `set`, `remove`,
+`move` with values, a `find` of plain comparisons); others leave the change
+without a prediction.
+
 ### Lines that are refused
 
 Keywords that are cut short or in capitals (`int fa0/3`, `desc`, `sw acc vl
@@ -576,7 +644,8 @@ approval, whatever the autonomy setting):
   `username`, `enable secret`, `ip ssh`, `crypto key`, ACLs applied to VTY or
   to the management interface (`access-class`, `ip access-group` there), and
   the entries of those ACLs; RouterOS `/ip service`, `/user`, firewall input
-  chain;
+  chain, whatever a line finds its item by: a `set` or a `remove` is judged by
+  the item in the running configuration, as it was and as it becomes;
 * **trunk allowed-VLAN lists**: any `switchport trunk allowed vlan <list>`
   without `add`/`remove` on an interface that currently allows more — it
   replaces the list and can black-hole every other VLAN on the trunk. The
@@ -665,11 +734,13 @@ Per device (in `options.parallel` lanes, in target order):
    and is the same configuration); the classes of each policy map are the
    exception and are compared in order, because a packet takes the first
    class that matches it (``missing from the device: `policy-map WAN /
-   classes in the order VOICE, VIDEO` ``). The same comparison decides
+   classes in the order VOICE, VIDEO` ``). On RouterOS items are compared,
+   with their order where the router goes by it. The same comparison decides
    whether a rollback put the device back. Then run the neighbour / interface
    / route comparisons and the pings.
    Any failed check → rollback. Where the result could not be predicted (a
-   grammar the engine cannot apply commands to: RouterOS, Junos `set`), the
+   grammar the engine cannot apply commands to, Junos `set` for one, or a line
+   whose effect it does not know), the
    configuration check fails — unless the intent is an exact intended
    configuration (a restore, an undo), which says what the device must be
    afterwards: then the device is compared with that configuration instead.
@@ -1334,8 +1405,15 @@ reachable again; guard armed and disarmed around a clean apply and never
 saved while armed; a guard with no command to cancel it never armed and
 nothing sent; `stop_on_failure` over three devices; parallel lanes;
 cancel mid-apply; restart recovery of `applying`; an exact intended
-configuration on a grammar nothing predicts (a RouterOS-styled fake) checked
-against itself, reached and not reached. Approval: wrong or missing hash,
+configuration on a grammar nothing predicts (a Junos-styled fake) checked
+against itself, reached and not reached. RouterOS (`tests/routeros.rs`, on a
+router that plays commands on items): present and exact, one rule among those
+that share its properties, order, a changed property, a password nobody knows,
+a line the router refuses. `tests/real_router.rs` takes the same road on real
+routers over SSH when `NOCTURNE_ROUTEROS` names some; so does
+`nocturne-drivers/tests/routeros_real.rs`, with configurations made up by the
+hundred, from one to the other and back, compared with what the router exports
+afterwards. What its generator does not cover stands at its head. Approval: wrong or missing hash,
 missing typed confirmation, re-plan invalidation. Autonomy: each mode ×
 lab/real × risk/protected matrix; an approved change refused to the
 assistant under `draft` and still applied by the person; under the most

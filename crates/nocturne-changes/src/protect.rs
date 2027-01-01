@@ -22,6 +22,7 @@ use nocturne_app::model::Device;
 use nocturne_drivers::hier::{ConfigTree, Node, Syntax, parse_vlan_ranges};
 use nocturne_drivers::ifname;
 use nocturne_drivers::model::{Interface, Neighbor};
+use nocturne_drivers::routeros;
 
 use crate::model::ProtectedHit;
 
@@ -52,6 +53,8 @@ pub const QOS_ON_UPLINK: &str = "qos_on_uplink";
 /// and its collected data.
 #[derive(Clone, Debug, Default)]
 pub struct Survey {
+    /// The items of a RouterOS configuration.
+    router: routeros::Config,
     /// Canonical name of the interface carrying the management address.
     pub management_interface: Option<String>,
     pub management_address: String,
@@ -405,6 +408,7 @@ fn survey_interface(survey: &mut Survey, name: &str, node: &Node) {
 }
 
 fn survey_routeros(survey: &mut Survey, running: &ConfigTree) {
+    survey.router = routeros::Config::read(&running.render());
     for node in &running.roots {
         let line = norm(&node.text);
         if line.starts_with("/queue tree add")
@@ -618,6 +622,35 @@ pub fn detect(
             }
         }
     }
+    if syntax == Syntax::Routeros {
+        // A line that changes or removes an item names it by whatever finds
+        // it. What the rules have to see is the item.
+        let mut router = survey.router.clone();
+        for item in locate(commands, syntax) {
+            let about = router.play_out(&item.raw);
+            let mut judge = |item: &Located| {
+                routeros_rules(survey, item, &mut hits);
+                if let Some(landing) = queue_landing(&queue_parents, &item.line) {
+                    qos_hits(survey, &landing, item, &mut hits);
+                }
+            };
+            if about.is_empty() {
+                judge(&item);
+            }
+            for line in about {
+                judge(&Located {
+                    line: norm(&line),
+                    ..item.clone()
+                });
+            }
+        }
+        // An item before and after the line is mostly about the same things.
+        let mut seen = HashSet::new();
+        hits.retain(|hit| {
+            seen.insert((hit.kind.clone(), hit.subject.clone(), hit.command.clone()))
+        });
+        return hits;
+    }
     let located = locate(commands, syntax);
     // A template this change gives a policy holds traffic back wherever it
     // is applied, like one that has a policy already.
@@ -631,13 +664,6 @@ pub fn detect(
         }
     }
     for item in located {
-        if syntax == Syntax::Routeros {
-            routeros_rules(survey, &item, &mut hits);
-            if let Some(landing) = queue_landing(&queue_parents, &item.line) {
-                qos_hits(survey, &landing, &item, &mut hits);
-            }
-            continue;
-        }
         if item.sections.is_empty() {
             global_rules(survey, &item, &mut hits);
         }
@@ -2149,6 +2175,49 @@ line vty 0 4
             vec![QOS_ON_MANAGEMENT]
         );
         assert!(kinds("/queue type add name=pcq-down kind=pcq").is_empty());
+    }
+
+    #[test]
+    fn a_routeros_line_is_judged_by_the_item_it_finds() {
+        let running = "/ip address add address=192.168.88.1/24 interface=ether2 comment=office\n/ip route add gateway=192.168.88.254\n/ip firewall filter add chain=input action=accept comment=mgmt\n/queue simple add name=q1 target=10.20.10.0/24 max-limit=1M/1M\n/queue simple add name=q2 target=ether2 max-limit=1M/1M\n";
+        let mut router = device();
+        router.address = "192.168.88.1".into();
+        let survey = survey(
+            &router,
+            &ConfigTree::parse(running, Syntax::Routeros),
+            Syntax::Routeros,
+            &[],
+            &[],
+        );
+        let kinds = |line: &str| -> Vec<String> {
+            detect(&router, &survey, &[line.to_string()], Syntax::Routeros)
+                .into_iter()
+                .map(|hit| hit.kind)
+                .collect()
+        };
+        assert_eq!(
+            kinds("/ip address remove [find where comment=\"office\"]"),
+            vec!["management_interface"]
+        );
+        assert_eq!(
+            kinds("/ip firewall filter set [find where comment=\"mgmt\"] action=drop"),
+            vec!["access_firewall"]
+        );
+        // An export leaves the destination of a default route out.
+        assert_eq!(
+            kinds("/ip route remove [find where gateway=\"192.168.88.254\"]"),
+            vec!["default_route"]
+        );
+        // The queue says whose traffic it holds, and that is not ours.
+        assert!(kinds("/queue simple set [find where name=\"q1\"] max-limit=5M/5M").is_empty());
+        assert_eq!(
+            kinds("/queue simple set [find where name=\"q1\"] target=192.168.88.0/24"),
+            vec![QOS_ON_MANAGEMENT]
+        );
+        assert!(
+            kinds("/queue simple remove [find where name=\"q2\"]")
+                .contains(&QOS_ON_MANAGEMENT.to_string())
+        );
     }
 
     #[test]
