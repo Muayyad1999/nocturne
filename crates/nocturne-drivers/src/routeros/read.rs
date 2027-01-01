@@ -244,10 +244,7 @@ pub fn read(text: &str) -> Vec<Line> {
             match outer.pop() {
                 // A brace belongs to the menu it opened, and that menu stands
                 // in the one before it.
-                Some(opened) => {
-                    menu = opened;
-                    menu = outer.last().cloned().unwrap_or_default();
-                }
+                Some(_) => menu = outer.last().cloned().unwrap_or_default(),
                 None => lines.push(unread(
                     &menu,
                     &statement,

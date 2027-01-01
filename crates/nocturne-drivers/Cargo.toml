@@ -25,6 +25,8 @@ include_dir = "0.7"
 async-trait.workspace = true
 
 [dev-dependencies]
+# For the tests that talk to a real router, and for nothing else.
+nocturne-transport.workspace = true
 pretty_assertions.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
