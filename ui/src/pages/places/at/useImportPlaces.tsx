@@ -9,6 +9,7 @@ import { useHasMethod } from '@/api/hooks';
 import type { ImportResult, ImportRow } from '@/api/types/core';
 import type { Op } from '@/api/types/places/door';
 import type { TableColumn } from '@/design/Table';
+import { toast } from '@/design/Toast';
 import { plural } from '@/lib/format';
 import { useDoor } from '../door/useDoor';
 import { type Choice, choiceText, NewPlaces } from '../pick/choice';
@@ -115,7 +116,13 @@ export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | un
                 .filter(Boolean)
                 .join(' ') || null,
     async put(result) {
-      if (!choices || !result.places?.length) return;
+      if (!result.places?.length || offered !== true) return;
+      if (!choices) {
+        toast.warning(`${plural(result.places.length, 'device')} without the place the list says`, {
+          description: 'The places could not be read. Import the same list again, or choose the places in Devices.',
+        });
+        return;
+      }
       const { ops, placed } = importOps(result.places, places);
       if (placed === 0) return;
       const [only] = result.places;

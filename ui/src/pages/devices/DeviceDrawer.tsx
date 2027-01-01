@@ -206,13 +206,16 @@ function OpenDrawer({
   const loginTyped = !monitorOnly && Boolean(newLogin?.username || newLogin?.password);
   const snmpTyped =
     snmp.draft !== null && form.monitor_snmp && !simulated && draftTouched(snmp.draft);
+  const place = usePlaceField({ device: stored });
   const unsaved =
-    stored === null || !sameForm(form, fromDevice(stored)) || loginTyped || snmpTyped;
+    stored === null ||
+    !sameForm(form, fromDevice(stored)) ||
+    loginTyped ||
+    snmpTyped ||
+    place.isChanged;
   const problems = problemsOf(form, stored, logins);
   const broken = logins !== null && unreadable(stored, logins);
   const check = checkOf(form, simulated);
-
-  const place = usePlaceField({ device: stored });
 
   const edit = (patch: Partial<DeviceForm>) => {
     setForm((current) => ({ ...current, ...patch }));
@@ -356,7 +359,7 @@ function OpenDrawer({
     setTest(null);
     ping.clear();
     const subject = stored && !unsaved ? stored : await save();
-    if (!subject) return;
+    if (!subject || (place.isChanged && !(await place.put([subject])))) return;
     try {
       setTest({ result: await runTest.mutateAsync({ id: subject.id }), login });
     } catch {

@@ -877,7 +877,10 @@ pub fn import_apply(
                 } else {
                     result.updated += 1;
                 }
-                if let Some(place) = place {
+                // A simulated device stands in no real building.
+                if let Some(place) = place
+                    && device.lab.is_none()
+                {
                     result.places.push(ImportedPlace {
                         device_id: device.id.clone(),
                         name: device.name.clone(),
@@ -2251,6 +2254,24 @@ mod tests {
         );
         let one = app.rpc("devices.get", json!({"id": "sw1"})).await.unwrap();
         assert_eq!(one["site"], "HQ", "a place is no site");
+
+        add(
+            &app,
+            "r1",
+            "10.99.0.1",
+            json!({"lab": {"lab_id": "demo", "node": "r1"}}),
+        )
+        .await;
+        let simulated = "name,address,place\nr1,10.99.0.1,Building B\n";
+        let result = app
+            .rpc(
+                "devices.import",
+                json!({"text": simulated, "update_existing": true}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["updated"], 1, "{result}");
+        assert_eq!(result.get("places"), None, "no lab stands in a building");
 
         let without = "name,address\nsw7,10.0.0.7\n";
         let result = app

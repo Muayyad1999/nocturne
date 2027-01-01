@@ -28,6 +28,14 @@ vi.mock('@/api/hooks', () => ({
   useRpc: () => ({ data: undefined, isPending: false, isError: false, error: null }),
 }));
 
+// Which building that is, is said by Places, which has its own tests: here it
+// counts which port it is asked about, and that it knows when that is of a lab.
+vi.mock('@/pages/places/at/FoundPlace', () => ({
+  FoundPlace: ({ query, port, isLab }: { query: string; port: { device: string }; isLab: boolean }) => (
+    <i>{`[place of ${query} at ${port.device}, ${isLab ? 'a lab' : 'real'}]`}</i>
+  ),
+}));
+
 const campus: LabNetwork = { lab_id: 'l1', name: 'Campus' };
 
 let root: Root | null = null;
@@ -157,6 +165,7 @@ describe('find a host', () => {
     render(panel({ located: located(null, [campus], 'SW1') }));
     expect(words()).toContain('This is about the real network.');
     expect(words()).toContain('The lab Campus has this address too.');
+    expect(words()).toContain('[place of 10.1.10.55 at SW1, real]');
     press('Look there, in the lab Campus');
     expect(asked).toEqual([campus]);
   });
@@ -166,6 +175,7 @@ describe('find a host', () => {
     expect(words()).toContain('LAB');
     expect(words()).toContain('This is about the lab Campus.');
     expect(words()).toContain('The real network has this address too.');
+    expect(words()).toContain('[place of 10.1.10.55 at Campus/SW1, a lab]');
     press('Look there, in the real network');
     expect(asked).toEqual([null]);
   });
