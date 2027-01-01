@@ -1,0 +1,51 @@
+[
+ {
+  "name": "a property may occur twice in an entry",
+  "file": "crates/nocturne-ai/src/redact/printed.rs",
+  "old": "next == \".id=\"",
+  "new": "!next.is_empty()",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus real_routeros"
+ },
+ {
+  "name": "a sentence tells no secret",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": "    if sure == Told {\n        return ",
+  "new": "    if sure == Told {\n        return false && ",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus built_in_rules_hide"
+ },
+ {
+  "name": "a word in a sentence is a secret",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": "    if sure == Told {\n        return ",
+  "new": "    if sure == Told {\n        return true || ",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus line_without_a_secret"
+ },
+ {
+  "name": "the menu of DHCP options is not known",
+  "file": "crates/nocturne-ai/src/redact/spans.rs",
+  "old": "dhcp-(?:server|client)[ /]option$\"",
+  "new": "dhcp-(?:server|client)[ /]optionz$\"",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus built_in_rules_hide"
+ },
+ {
+  "name": "a broken line of a section is read as far as the break",
+  "file": "crates/nocturne-ai/src/redact/spans.rs",
+  "old": "            joined.push_joined(text, lines);",
+  "new": "            joined.push_joined(text, start..super::line_end(text, start));",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus built_in_rules_hide"
+ },
+ {
+  "name": "a value in a script runs on into the next command",
+  "file": "crates/nocturne-ai/src/redact/spans.rs",
+  "old": "        end = start + end_of_script_line(&text[start..end]);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus built_in_rules_hide"
+ },
+ {
+  "name": "a menu with a bracket in its command keeps the section before it",
+  "file": "crates/nocturne-ai/src/redact/spans.rs",
+  "old": ".or_else(|| words.starts_with('/').then_some(\"\"))",
+  "new": ".or_else(|| words.starts_with('/').then_some(\"\").filter(|_| false))",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus byte_for_byte"
+ }
+]
