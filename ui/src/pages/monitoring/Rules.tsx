@@ -120,9 +120,10 @@ function AlertRules() {
       id: 'name',
       header: 'Rule',
       required: true,
-      // As wide as Nocturne's own longest name with its badge: sharing what the
-      // others leave, a narrow window cut the names to a few letters.
-      width: 296,
+      // Room for the names of Nocturne's own rules beside their badge, all but
+      // the longest: sharing what the others leave, a narrow window cut them
+      // to a few letters. The table scrolls sideways there.
+      width: 368,
       sortValue: (rule) => rule.name,
       cell: (rule) => (
         <span className={styles.cell} title={rule.name}>
