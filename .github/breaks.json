@@ -1,0 +1,170 @@
+[
+ {
+  "name": "half a proof reads as a whole one",
+  "file": "ui/src/pages/monitoring/radio/Ladder.tsx",
+  "old": "if (stages.real_line) return",
+  "new": "if (stages.frame) return",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "the survey step holds up the next one",
+  "file": "ui/src/pages/monitoring/radio/Ladder.tsx",
+  "old": "rung !== 1 && done.get(rung)?.done === false",
+  "new": "done.get(rung)?.done === false",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "anybody's move can be taken back unprepared",
+  "file": "ui/src/pages/monitoring/radio/can.ts",
+  "old": "latest?.by === 'person' ?",
+  "new": "latest ?",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/can.test.ts src/pages/monitoring/radio/Asks.test.tsx"
+ },
+ {
+  "name": "the charts are of whichever peer comes first",
+  "file": "ui/src/pages/monitoring/radio/lines.ts",
+  "old": "  return mine.find((entry) => macs.has(plainMac(entry.instance.slice(entry.instance.lastIndexOf('|') + 1))));",
+  "new": "  return macs.size > 0 ? mine[0] : undefined;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/lines.test.ts"
+ },
+ {
+  "name": "an error rate is shown as quality",
+  "file": "ui/src/pages/monitoring/radio/figures.ts",
+  "old": "peer?.quality_kind === 'per'",
+  "new": "peer?.quality_kind !== 'per'",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/figures.test.ts"
+ },
+ {
+  "name": "nothing committed is a commitment of nothing",
+  "file": "ui/src/pages/monitoring/radio/linkForm.ts",
+  "old": "if (!trimmed) return { bps: null };",
+  "new": "if (!trimmed) return { bps: 0 };",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/linkForm.test.ts"
+ },
+ {
+  "name": "a survey without its networks heard none",
+  "file": "ui/src/pages/monitoring/radio/SurveyDrawer.tsx",
+  "old": "  const heard = survey.measures === 'networks' ? whole?.networks : whole?.rows;",
+  "new": "  const heard = (survey.measures === 'networks' ? whole?.networks : whole?.rows) ?? [];",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx src/pages/monitoring/radio/nulls.test.tsx"
+ },
+ {
+  "name": "a failed status looks like nothing planned",
+  "file": "ui/src/pages/monitoring/radio/parts.tsx",
+  "old": "  if (!status) return unread;",
+  "new": "  if (!status) return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/parts.test.tsx src/pages/monitoring/radio/LinkPage.test.tsx src/pages/monitoring/radio/LinksTab.test.tsx"
+ },
+ {
+  "name": "a failed ledger looks like no leftover revert",
+  "file": "ui/src/pages/monitoring/radio/LinkPage.tsx",
+  "old": "        <NotRead what=\"Whether a revert was left armed on one of these radios\" query={ledger} />\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "one unread end has nothing recorded",
+  "file": "ui/src/pages/monitoring/radio/LinkCharts.tsx",
+  "old": "(first.data ? null : first.error) ?? (second.data ? null : second.error)",
+  "new": "(first.data || second.data ? null : first.error ?? second.error)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "fifty surveys are all there ever were",
+  "file": "ui/src/pages/monitoring/radio/Evidence.tsx",
+  "old": "more={Boolean(surveys.data?.next_cursor)}",
+  "new": "more={false}",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "a switched off feature promises links",
+  "file": "ui/src/pages/monitoring/radio/coverage.ts",
+  "old": "settings?.enabled === false",
+  "new": "settings === null",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/coverage.test.ts"
+ },
+ {
+  "name": "the revert is tested on the other radio",
+  "file": "ui/src/pages/monitoring/radio/Asks.tsx",
+  "old": "onAsk={() => ask.run({ link_id: detail.link.id, end: side === 0 ? 'master' : 'slave' })}",
+  "new": "onAsk={() => ask.run({ link_id: detail.link.id, end: side === 1 ? 'master' : 'slave' })}",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/Asks.test.tsx"
+ },
+ {
+  "name": "a leftover is removed from a device that is gone",
+  "file": "ui/src/pages/monitoring/radio/Asks.tsx",
+  "old": "detail.ends[side].end.device_id ?? entry.device_id;",
+  "new": "entry.device_id;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/Asks.test.tsx"
+ },
+ {
+  "name": "the old channel is said to be on the slave's list",
+  "file": "ui/src/pages/monitoring/radio/Asks.tsx",
+  "old": "const beside = home !== null &&",
+  "new": "const beside = home === undefined &&",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/Asks.test.tsx"
+ },
+ {
+  "name": "the interface the form was opened for is lost",
+  "file": "ui/src/pages/monitoring/radio/PairDrawer.tsx",
+  "old": "value.interface && !found.some((radio) => radio.interface === value.interface)",
+  "new": "value.interface && found.length < 0",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/PairDrawer.test.tsx src/pages/monitoring/radio/LinksTab.test.tsx"
+ },
+ {
+  "name": "older moves cannot be reached",
+  "file": "ui/src/pages/monitoring/radio/History.tsx",
+  "old": "          {older && (",
+  "new": "          {older && error && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx src/pages/monitoring/radio/nulls.test.tsx"
+ },
+ {
+  "name": "a failed re-read of the history is not told",
+  "file": "ui/src/pages/monitoring/radio/History.tsx",
+  "old": "error ? `The history could not be read again (${error.message}).` : older",
+  "new": "error ? null : older",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx src/pages/monitoring/radio/nulls.test.tsx"
+ },
+ {
+  "name": "a stored survey time looks like the evaluation was made by this version",
+  "file": "ui/src/pages/monitoring/radio/Recommendation.tsx",
+  "old": "evaluation.ok && evaluation.why == null &&",
+  "new": "evaluation.ok && evaluation.why === '' &&",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "a better channel is offered before one that is ready",
+  "file": "ui/src/pages/monitoring/radio/Recommendation.tsx",
+  "old": "  if (best && !sameChannel(best, missing)) steps.reverse();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx src/pages/monitoring/radio/Asks.test.tsx"
+ },
+ {
+  "name": "an edit of the settings forgets what may not be used",
+  "file": "ui/src/pages/monitoring/radio/LinkSettings.tsx",
+  "old": "                  policy,\n",
+  "new": "                  policy: { ...policy, exclude_mhz: [] },\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "the tab is there without the feature",
+  "file": "ui/src/pages/monitoring/index.tsx",
+  "old": "(entry.id !== 'radio' || hasRadio !== false)",
+  "new": "(entry.id !== 'radio' || hasRadio !== null)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring"
+ },
+ {
+  "name": "a radio is named as the store writes it",
+  "file": "ui/src/pages/monitoring/vocab.ts",
+  "old": "instance.replace('|', ' to ')",
+  "new": "instance",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/metrics.test.ts"
+ },
+ {
+  "name": "a panel's head lies over its button",
+  "file": "ui/src/design/Panel/Panel.module.css",
+  "old": "  /* What does not fit beside the title goes under it, and not over it. */\n  flex-wrap: wrap;\n",
+  "new": "",
+  "test": "pnpm --dir ui build && pnpm --dir ui exec playwright test tests/radio.spec.ts --project=e2e --trace off -g 'nothing that runs out of the page'"
+ }
+]
