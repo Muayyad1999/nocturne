@@ -1,0 +1,37 @@
+[
+ {
+  "name": "U1 a MAC nobody real has seen is said to be there too",
+  "file": "ui/src/pages/topology/HostPanel.tsx",
+  "old": "(byName || located.ip !== undefined || located.locations.length > 0);",
+  "new": "(byName || located.mac !== undefined || located.locations.length > 0);",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "U2 a name counts like an address",
+  "file": "ui/src/pages/topology/HostPanel.tsx",
+  "old": "(byName || located.ip",
+  "new": "(located.ip",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "U3 the offer is there while another question waits",
+  "file": "ui/src/pages/topology/HostPanel.tsx",
+  "old": "answer={pending ? null : answer}",
+  "new": "answer={answer}",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "U4 a path that did not arrive has both ends too",
+  "file": "ui/src/pages/topology/PathPanel.tsx",
+  "old": "found={trace?.complete ?? false}",
+  "new": "found={trace !== undefined}",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "U5 one lab alone is not the whole name of several",
+  "file": "ui/src/pages/topology/network.ts",
+  "old": "names.size === 1 && only !== undefined ?",
+  "new": "only !== undefined ?",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ }
+]
