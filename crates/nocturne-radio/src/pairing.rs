@@ -94,6 +94,8 @@ fn unread(air: &Air, device_id: &str) -> &'static str {
         "its radios cannot be read"
     } else if air.failure(device_id).is_some() {
         "the last read of its radios did not work"
+    } else if air.has_no_radio(device_id) {
+        "it had no radio when it was last read"
     } else if read {
         "which of its radios it is was not found"
     } else {
@@ -796,11 +798,21 @@ impl Seeking<'_> {
         self.agreed(&slave, address, since, &station)?;
         // One station at night is a link, or a phone on an access point that
         // everybody else has left. It is a link when its other end is a
-        // radio Nocturne knows, or when the master takes no second one.
-        if slave.device_id.is_none() && !serves_one(self.air, &spot) {
+        // radio Nocturne knows, or when the master takes no second one. A
+        // device that was asked and has no radio is not one that is known.
+        let radioless = slave.device_id.as_deref();
+        let radioless = radioless.filter(|id| self.air.has_no_radio(id));
+        if (slave.device_id.is_none() || radioless.is_some()) && !serves_one(self.air, &spot) {
+            let asked = match radioless {
+                Some(id) => format!(
+                    "{} had no radio when it was last read, and ",
+                    device_name(self.air, id)
+                ),
+                None => String::new(),
+            };
             return Err(format!(
-                "one station, and nothing says that this access point serves only one: save the \
-                 link by hand if {station} is its other end"
+                "one station, and {asked}nothing says that this access point serves only one: \
+                 save the link by hand if {station} is its other end"
             ));
         }
         let reads = reads.map_or(0, |reads| reads.serving(physical, mac).len() as u32);

@@ -744,6 +744,14 @@ impl Air {
         })
     }
 
+    /// The device was asked for its radios and has none. Not so while a row
+    /// of them was not understood, and not of one that was never asked.
+    pub fn has_no_radio(&self, device_id: &str) -> bool {
+        self.reads(device_id)
+            .and_then(|reads| reads.radios.as_ref())
+            .is_some_and(|table| table.rows.is_empty() && table.unreadable == 0)
+    }
+
     /// How many radios of its own a device has.
     pub fn physical_radios(&self, device_id: &str) -> usize {
         self.reads(device_id)

@@ -402,6 +402,64 @@ async fn an_ordinary_access_point_is_a_link_with_a_station_nocturne_knows() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_device_that_says_it_has_no_radio_is_not_a_radio_nocturne_knows() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let house = net.device("HOUSE-7").await;
+    net.read_interfaces(&house, &[json!({"name": "ether1", "mac": B})])
+        .await;
+    net.read(&house, &[], &[]).await;
+    let station = [peer("wlan1", B, "house")];
+    for _ in 0..3 {
+        net.read(&tower, &[access_point("wlan1", A)], &station)
+            .await;
+    }
+    assert_eq!(
+        net.unpaired("TOWER-A", "wlan1").await,
+        "one station, and HOUSE-7 had no radio when it was last read, and nothing says that this \
+         access point serves only one: save the link by hand if HOUSE-7 ether1 is its other end"
+    );
+
+    // A master that takes no second one has it for its other end all the
+    // same, and nothing can be done with the radio of that end.
+    for _ in 0..3 {
+        net.read(&tower, &[master("wlan1", A)], &station).await;
+    }
+    let link = net.link().await;
+    assert_eq!(
+        (
+            &link["ends"][1]["device_id"],
+            &link["ends"][1]["manageable"]
+        ),
+        (&json!(house), &json!("read_only"))
+    );
+    assert_eq!(link["control"], "master_only");
+    assert_eq!(
+        sentences(&link["pairing"]["evidence"])[2],
+        "seen from one end only: HOUSE-7: it had no radio when it was last read"
+    );
+
+    // Whoever knows better names the address, as the refusal says.
+    net.call("radio.link.delete", json!({"id": link["id"]}))
+        .await;
+    let by = |end: Value| json!({"ends": [{"device_id": tower, "interface": "wlan1"}, end]});
+    let refused = net
+        .refused("radio.link.save", by(json!({"device_id": house})))
+        .await;
+    assert!(
+        refused
+            .message
+            .contains("name this end by its address (MAC)"),
+        "{refused:?}"
+    );
+    let made = net.call("radio.link.save", by(json!({"mac": B}))).await;
+    assert_eq!(
+        (&made["name"], &made["held_by"]),
+        (&json!("TOWER-A – HOUSE-7"), &json!([]))
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_master_with_several_stations_is_a_sector_and_no_link() {
     let net = Net::start().await;
     let tower = net.device("TOWER-A").await;

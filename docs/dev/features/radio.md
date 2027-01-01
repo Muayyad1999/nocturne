@@ -75,7 +75,7 @@ network is held and says which device is missing.
 | Value | When |
 |---|---|
 | `yes` | in the inventory, with a command line, of a device type that reads radios, and not known to be down |
-| `read_only` | in the inventory, and Nocturne has no way to its radio: no command line, or a device type that reads none, or one that is not known yet |
+| `read_only` | in the inventory, and Nocturne has no way to its radio: no command line, or a device type that reads none, or one that is not known yet, or the device was asked and has none |
 | `unreachable` | the same as `yes`, and the device does not answer |
 | `not_in_inventory` | only an address, or its device has left the inventory |
 
@@ -107,7 +107,8 @@ type cannot tell, it is taken to serve many). Otherwise the master is listed
 in `unpaired` with that reason, and a person who knows better saves the link
 by hand. "Knows" is that a device of the inventory has the address, also one
 whose radios cannot be read: the link then says that it was seen from one
-end only, and why.
+end only, and why. A device that was asked and has no radio is not one that
+is known, whatever address it has on a port.
 
 What another read says against a pair is overtaken once the master has had
 its one station on `pair_after_reads` reads running since. A radio that said
@@ -314,8 +315,9 @@ were read, so its short or long form or other capitals will do; it may be
 left out when it can only be one, which takes that each radio of the device
 was understood and that all but one are access points on top of it. While
 the radios have not been read it has to be named, and is looked up once they
-are. Or an end is `{mac, seen_as?}`: when a device of the link's world has
-that address the end is that device's radio. Beside a device `seen_as` is
+are. A device that had no radio when it was last read is refused by name; by
+the address, as below, it is taken. Or an end is `{mac, seen_as?}`: when a
+device of the link's world has that address the end is that device's radio. Beside a device `seen_as` is
 not used: a device goes by its own name.
 
 Refused with `invalid`: ends in two worlds, on one device or with one
@@ -345,7 +347,7 @@ permission. Nothing reads it yet.
 
 A pair that is deleted is remembered and does not come back by itself, also
 when the interface of its master goes by another name now; saved by hand, it
-does.
+does. Two radios that have changed their roles since are another pair.
 
 ### `radio.links.refresh`
 

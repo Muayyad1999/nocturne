@@ -370,9 +370,10 @@ fn radio_of(air: &Air, device: &Device, given: Option<&str>) -> AppResult<String
             ))
         });
     };
-    if table.rows.is_empty() && table.unreadable == 0 {
+    if air.has_no_radio(&device.id) {
         return Err(AppError::invalid(format!(
-            "{name} had no radio when it was last read"
+            "{name} had no radio when it was last read: name this end by its address (MAC) if it \
+             has one all the same"
         )));
     }
     match given {

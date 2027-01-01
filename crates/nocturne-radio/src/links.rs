@@ -347,13 +347,15 @@ fn end_view(air: &Air, end: &EndRecord, role: RadioRole) -> LinkEnd {
 
 /// What can be done with an end, from what is known of its device.
 ///
-/// A device whose type reads no radios has no way to change one either: it
-/// was found by its address, and all of it that this feature can see is what
-/// the other end says.
+/// A device whose type reads no radios has no way to change one either, and
+/// no more has one that was asked and has none: it was found by its address,
+/// and all of it that this feature can see is what the other end says.
 pub fn manageable(air: &Air, device: Option<&Device>) -> Manageable {
     match device {
         None => Manageable::NotInInventory,
-        Some(device) if air.reads_radios(device) != Some(true) => Manageable::ReadOnly,
+        Some(device) if air.reads_radios(device) != Some(true) || air.has_no_radio(&device.id) => {
+            Manageable::ReadOnly
+        }
         Some(device) if device.reachable == Some(false) => Manageable::Unreachable,
         Some(_) => Manageable::Yes,
     }
