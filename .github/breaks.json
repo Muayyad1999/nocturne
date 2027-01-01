@@ -1,0 +1,135 @@
+[
+ {
+  "name": "silent table not asked for column by column",
+  "file": "crates/nocturne-app/src/snmp/ask.rs",
+  "old": "is_there == Some(true) && walk.ask_one_by_one()",
+  "new": "is_there == Some(false) && walk.ask_one_by_one()",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "a silent table ends the whole read",
+  "file": "crates/nocturne-app/src/snmp/ask.rs",
+  "old": "self.mute >= MUTE_TABLES || !self.is_there().await",
+  "new": "self.mute >= 1 || !self.is_there().await",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "the address table is not given time to fill",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "        for _ in 0..TIMES_TO_FILL {\n            tokio::time::sleep(TIME_TO_FILL).await;",
+  "new": "        for _ in 0..0 {\n            tokio::time::sleep(TIME_TO_FILL).await;",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::routeros"
+ },
+ {
+  "name": "the older table is read as the profile says whatever its numbers are",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "    port > index\n",
+  "new": "    port > index + 1_000_000\n",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "bridge ports are always preferred to ifIndexes",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "    port > index\n",
+  "new": "    port >= index\n",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "the word of the profile about databases is not used",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "self.spec.mac_database == Some(SnmpMacDatabase::Vlan)",
+  "new": "self.spec.mac_database.is_none() && databases.is_empty()",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "an agent without a list of VLANs has an empty one",
+  "file": "crates/nocturne-app/src/snmp/vlans.rs",
+  "old": "vlans.rows = has_a_list.then_some(rows);",
+  "new": "vlans.rows = Some(rows);",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "ports that were cut are not said to be",
+  "file": "crates/nocturne-app/src/snmp/vlans.rs",
+  "old": "if too_long > 0 {",
+  "new": "if too_long > 1_000_000 {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "a command line asked in vain is offered again",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "absence.over_cli = absence.nor_over_cli.is_none()\n                    && has_login",
+  "new": "absence.over_cli = absence.nor_over_cli.is_none_or(|at| at > 0)\n                    && has_login",
+  "test": "cargo test -p nocturne-app --lib -- collect"
+ },
+ {
+  "name": "an agent that misses one poll in two is taken for one that came back",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "runtime.agent_silent >= settings.down_after.max(2)",
+  "new": "runtime.agent_silent >= 1",
+  "test": "cargo test -p nocturne-monitor --lib"
+ },
+ {
+  "name": "the command line is asked for tables although nobody switched it on",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "let line = if !settings.tables_over_cli {",
+  "new": "let line = if settings.tables_over_cli && !settings.tables_over_cli {",
+  "test": "cargo test -p nocturne-monitor --lib"
+ },
+ {
+  "name": "the address of the box is not known to the map",
+  "file": "crates/nocturne-topology/src/data.rs",
+  "old": "facts.extra.get(\"base_mac\")",
+  "new": "facts.extra.get(\"base_mac_\")",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::over_snmp"
+ },
+ {
+  "name": "a reading over SNMP wipes what the command line said",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "        Some(before) => kept::keep(kind, source, at, &mut reading.rows, before),",
+  "new": "        Some(before) if before.rows.is_empty() => kept::keep(kind, source, at, &mut reading.rows, before),\n        Some(_) => Vec::new(),",
+  "test": "cargo test -p nocturne-ipam --test rpc"
+ },
+ {
+  "name": "what was kept is as new as the document it is in",
+  "file": "crates/nocturne-app/src/collect/kept.rs",
+  "old": "                .get(&(*field, text(row, name)))",
+  "new": "                .get(&(\"\", text(row, name)))",
+  "test": "cargo test -p nocturne-app --lib -- collect routeros"
+ },
+ {
+  "name": "the version is kept over a restart",
+  "file": "crates/nocturne-app/src/collect/kept.rs",
+  "old": ".is_some_and(|up| at.saturating_sub(up.saturating_mul(1_000)) > since)",
+  "new": ".is_some_and(|up| at.saturating_sub(up.saturating_mul(1_000)) > at + since)",
+  "test": "cargo test -p nocturne-app --lib -- collect"
+ },
+ {
+  "name": "a restart that took longer than a poll is not told",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "let rebooted = told || elapsed",
+  "new": "let rebooted = (told && runtime.time_base.is_some()) || elapsed",
+  "test": "cargo test -p nocturne-monitor --lib -- counters"
+ },
+ {
+  "name": "a clock that ran off its end is a restart",
+  "file": "crates/nocturne-monitor/src/rates.rs",
+  "old": "due.abs_diff(as_wrapped) > slack",
+  "new": "due.abs_diff(as_wrapped) > 0 || slack == 0",
+  "test": "cargo test -p nocturne-monitor --lib -- rates"
+ },
+ {
+  "name": "one garbled page costs the table",
+  "file": "crates/nocturne-snmp/src/client/walk.rs",
+  "old": "                    self.singly = granted.max(1);\n                    return Ok(true);",
+  "new": "                    self.singly = granted.max(1);\n                    return Err(SnmpError::decode(\"garbled\"));",
+  "test": "cargo test -p nocturne-snmp --lib"
+ },
+ {
+  "name": "the garbled page is asked for every time",
+  "file": "crates/nocturne-snmp/src/client/walk.rs",
+  "old": "self.0.push((asked.to_vec(), Instant::now()));",
+  "new": "self.0.push((Vec::new(), Instant::now()));",
+  "test": "cargo test -p nocturne-snmp --lib"
+ }
+]
