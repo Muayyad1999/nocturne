@@ -1,0 +1,345 @@
+[
+ {
+  "name": "restart keeps marks",
+  "file": "crates/nocturne-netsim/src/sim/edit.rs",
+  "old": "        self.marks.clear();\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_restart_resets_the_run_count_and_retimes_the_entry -- --exact"
+ },
+ {
+  "name": "restart keeps the count",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "                count: 0,",
+  "new": "                count: self.schedule_runs.get(name).map_or(1, |run| run.count),",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_restart_resets_the_run_count_and_retimes_the_entry -- --exact"
+ },
+ {
+  "name": "runs once only",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "            fx.arm(\n                u64::from(entry.interval_s) * SECOND,\n                due(name, token, false),\n            );\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_schedule_fires_with_no_console_and_again_after_a_restart -- --exact"
+ },
+ {
+  "name": "an old timer still counts",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": ".is_some_and(|run| run.token == token)",
+  "new": ".is_some()",
+  "test": "cargo test -p nocturne-netsim --test radio_guard an_entry_that_was_removed_and_added_again_counts_from_then -- --exact"
+ },
+ {
+  "name": "not stored at once",
+  "file": "crates/nocturne-netsim/src/device/ios/schedule.rs",
+  "old": "    radio::store(cx.n);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard an_entry_is_configuration_that_is_stored_at_once_and_types_back -- --exact"
+ },
+ {
+  "name": "a banner taken for a radio line",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "is_export(line) ||",
+  "new": "line.starts_with(\"radio \") ||",
+  "test": "cargo test -p nocturne-netsim --test radio_guard an_entry_is_configuration_that_is_stored_at_once_and_types_back -- --exact"
+ },
+ {
+  "name": "a banner taken for an entry",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "schedule::is_entry(line)",
+  "new": "line.starts_with(\"schedule \")",
+  "test": "cargo test -p nocturne-netsim --test radio_guard an_entry_is_configuration_that_is_stored_at_once_and_types_back -- --exact"
+ },
+ {
+  "name": "typing back re-times",
+  "file": "crates/nocturne-netsim/src/device/ios/schedule.rs",
+  "old": "        Ok((name, entry)) if cx.n.cfg.schedules.get(&name) == Some(&entry) => {}\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard an_entry_is_configuration_that_is_stored_at_once_and_types_back -- --exact"
+ },
+ {
+  "name": "semicolon in quotes cuts",
+  "file": "crates/nocturne-netsim/src/device/schedule.rs",
+  "old": "c == at && !inside",
+  "new": "c == at",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_schedule_body_with_a_quoted_string_runs_it -- --exact"
+ },
+ {
+  "name": "backslash not escaped",
+  "file": "crates/nocturne-netsim/src/device/schedule.rs",
+  "old": "text.replace('\\\\', \"\\\\\\\\\").replace",
+  "new": "text.replace",
+  "test": "cargo test -p nocturne-netsim --test radio no_radio_input_panics_and_every_state_it_leaves_types_back -- --exact"
+ },
+ {
+  "name": "a refused line goes on",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "if reply.error || alone {",
+  "new": "if alone {",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_line_that_is_refused_ends_the_run_and_not_the_entry -- --exact"
+ },
+ {
+  "name": "a job goes on",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "if reply.error || alone {",
+  "new": "if reply.error {",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_line_that_is_refused_ends_the_run_and_not_the_entry -- --exact"
+ },
+ {
+  "name": "pipe cuts a quoted text",
+  "file": "crates/nocturne-netsim/src/device/ios/mod.rs",
+  "old": "let command = split_outside_quotes(line, '|').next().unwrap_or(line);",
+  "new": "let command = line.split('|').next().unwrap_or(line);",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_schedule_body_with_a_quoted_string_runs_it -- --exact"
+ },
+ {
+  "name": "existing name replaced",
+  "file": "crates/nocturne-netsim/src/device/ios/schedule.rs",
+  "old": "if cx.n.cfg.schedules.contains_key(&name) => {",
+  "new": "if false && cx.n.cfg.schedules.contains_key(&name) => {",
+  "test": "cargo test -p nocturne-netsim --test radio_guard an_entry_that_is_not_one_is_refused_and_nothing_is_stored -- --exact"
+ },
+ {
+  "name": "schedule at the user prompt",
+  "file": "crates/nocturne-netsim/src/device/ios/schedule.rs",
+  "old": "    if privileged {",
+  "new": "    if privileged || !privileged {",
+  "test": "cargo test -p nocturne-netsim --test radio_guard an_entry_that_is_not_one_is_refused_and_nothing_is_stored -- --exact"
+ },
+ {
+  "name": "next run in iso",
+  "file": "crates/nocturne-netsim/src/device/ios/schedule.rs",
+  "old": "\" next-run={}/{:02}/{:02}-",
+  "new": "\" next-run={}-{:02}-{:02}T",
+  "test": "cargo test -p nocturne-netsim --test radio_guard the_clock_and_the_next_run_are_printed_in_two_forms_neither_of_them_iso -- --exact"
+ },
+ {
+  "name": "clock step ignored",
+  "file": "crates/nocturne-netsim/src/sim/node.rs",
+  "old": "            .saturating_add(self.faulty.clock_ahead_s.saturating_mul(1000))\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_clock_step_moves_the_printed_time_and_not_the_simulated_one -- --exact"
+ },
+ {
+  "name": "one day of seconds lost at the end of arming",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "let next = node.clock_ms(fx.now) +",
+  "new": "let next = fx.now as i64 / 1000 +",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_clock_step_moves_the_printed_time_and_not_the_simulated_one -- --exact"
+ },
+ {
+  "name": "at once ignored",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "if self.faulty.runs_at_once {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "late ignored",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "late_s > 0 && !late",
+  "new": "false && late_s > 0 && !late",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "early ignored",
+  "file": "crates/nocturne-netsim/src/device/ios/schedule.rs",
+  "old": "if node.faulty.due_early {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "no next run ignored",
+  "file": "crates/nocturne-netsim/src/device/ios/schedule.rs",
+  "old": "run.filter(|_| !node.faulty.no_next_run)",
+  "new": "run",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "keeps entry ignored",
+  "file": "crates/nocturne-netsim/src/device/ios/schedule.rs",
+  "old": "cx.n.faulty.keeps_entry && running == name",
+  "new": "false && running == name",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "keeps entry for every entry",
+  "file": "crates/nocturne-netsim/src/device/ios/schedule.rs",
+  "old": "cx.n.faulty.keeps_entry && running == name",
+  "new": "cx.n.faulty.keeps_entry && !running.is_empty()",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "remove keeps entry ignored",
+  "file": "crates/nocturne-netsim/src/device/ios/schedule.rs",
+  "old": "None => cx.n.faulty.remove_keeps_entry",
+  "new": "None => false",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "stops after remove ignored",
+  "file": "crates/nocturne-netsim/src/sim/schedule.rs",
+  "old": "node.faulty.stops_after_remove &&",
+  "new": "false &&",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "not taken ignored",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "            let _ = next.set(lost, &current.value(lost));\n",
+  "new": "            let _ = (lost, &current);\n",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "also changes ignored",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "                next.drift(drifts);\n",
+  "new": "                let _ = drifts;\n",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "also changes its own",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "named.iter().any(|property| property != drifts)",
+  "new": "!named.is_empty()",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "also changes at boot",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "    if !cx.n.booting {\n        for lost",
+  "new": "    {\n        for lost",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "faults not cleared on the node",
+  "file": "crates/nocturne-netsim/src/sim/faults.rs",
+  "old": "let mut all = NodeFaults::default();",
+  "new": "let mut all = self.nodes.get(&id).map(|n| n.faulty.clone()).unwrap_or_default();",
+  "test": "cargo test -p nocturne-netsim --test radio_guard each_fault_does_what_it_says -- --exact"
+ },
+ {
+  "name": "retune at once",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "(retunes && wait > 0).then(",
+  "new": "(retunes && false && wait > 0).then(",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_root_answers_its_set_before_it_retunes -- --exact"
+ },
+ {
+  "name": "a retune holds other changes back",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "&& run.sig.as_ref().is_some_and(|old| old.retunes_to(&sig))",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_root_answers_its_set_before_it_retunes -- --exact"
+ },
+ {
+  "name": "settle does not wait for a retune",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "                    || run.stays_until.is_some_and(|at| at > self.now)\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard settling_waits_for_a_retune_that_was_answered_for -- --exact"
+ },
+ {
+  "name": "no wake at the retune",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "            self.wake_radios(stays_until);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_root_answers_its_set_before_it_retunes -- --exact"
+ },
+ {
+  "name": "unmarked radar ignored",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "let wait = wait.max(self.unmarked_wait(radio, on));",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_channel_the_list_does_not_mark_can_still_make_the_root_wait -- --exact"
+ },
+ {
+  "name": "list option ignored",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "let new_list = options.list_change_restarts",
+  "new": "let new_list = false",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_list_change_restarts_an_associated_station_only_where_the_option_says_so -- --exact"
+ },
+ {
+  "name": "list always restarts",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "let new_list = options.list_change_restarts",
+  "new": "let new_list = true",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_list_change_restarts_an_associated_station_only_where_the_option_says_so -- --exact"
+ },
+ {
+  "name": "same value ignored",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "let same_value = options.same_value_restarts",
+  "new": "let same_value = false",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_value_set_again_restarts_the_radio_only_where_the_option_says_so -- --exact"
+ },
+ {
+  "name": "software ignored",
+  "file": "crates/nocturne-netsim/src/sim/node.rs",
+  "old": "if self.role() == Role::Radio => version",
+  "new": "if version.is_empty() => version",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_node_reports_the_software_it_is_given -- --exact"
+ },
+ {
+  "name": "station ports ignored",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "node.options.station_ports && matches!",
+  "new": "false && matches!",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_root_with_station_ports_learns_each_station_on_a_port_of_its_own -- --exact"
+ },
+ {
+  "name": "a station leaves its addresses",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "                    node.macs.flush_port(radio.1.with_sub(number));\n",
+  "new": "                    let _ = number;\n",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_root_with_station_ports_learns_each_station_on_a_port_of_its_own -- --exact"
+ },
+ {
+  "name": "options not checked",
+  "file": "crates/nocturne-netsim/src/sim/edit.rs",
+  "old": "        if let Some(software) = options.software.as_deref().filter(|text| !version(text)) {",
+  "new": "        if let Some(software) = options.software.as_deref().filter(|text| !version(text) && false) {",
+  "test": "cargo test -p nocturne-netsim --test radio_guard an_option_that_cannot_be_is_refused_and_nothing_changes -- --exact"
+ },
+ {
+  "name": "property not checked",
+  "file": "crates/nocturne-netsim/src/sim/faults.rs",
+  "old": "if property_named(property).is_none() {",
+  "new": "if false && property_named(property).is_none() {",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_node_with_a_fault_of_c3_is_a_lab_radio -- --exact"
+ },
+ {
+  "name": "faults outlive their node",
+  "file": "crates/nocturne-netsim/src/sim/edit.rs",
+  "old": "            | Fault::ClockStep { node, .. } => *node != id,",
+  "new": "            => *node != id,\n            Fault::ClockStep { .. } => true,",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_node_with_a_fault_of_c3_is_a_lab_radio -- --exact"
+ },
+ {
+  "name": "flood not marked",
+  "file": "crates/nocturne-netsim/src/sim/mod.rs",
+  "old": "for (port, frame) in mark_copies(fx.tx) {",
+  "new": "for (port, frame) in fx.tx {",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_copy_lost_on_another_cable_does_not_fail_a_ping -- --exact"
+ },
+ {
+  "name": "a lost copy is never forgotten",
+  "file": "crates/nocturne-netsim/src/sim/mod.rs",
+  "old": "                    state.lost_copy.take_if(|copy| copy.pdu == pdu);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_trace_gives_its_final_answer_as_the_reason_and_not_a_loss_before_it -- --exact"
+ },
+ {
+  "name": "a loss before the verdict",
+  "file": "crates/nocturne-netsim/src/sim/mod.rs",
+  "old": "(Some(drop), _) if drop.why == Why::Fatal => failed_at(drop)",
+  "new": "(Some(drop), _) if drop.why >= Why::ArpPending => failed_at(drop)",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_trace_gives_its_final_answer_as_the_reason_and_not_a_loss_before_it -- --exact"
+ },
+ {
+  "name": "cut without a word",
+  "file": "crates/nocturne-netsim/src/lab.rs",
+  "old": "            text.push_str(EXEC_CUT);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --test radio_guard a_command_that_was_cut_says_so -- --exact"
+ }
+]
