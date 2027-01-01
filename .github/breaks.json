@@ -1,0 +1,44 @@
+[
+ {
+  "name": "a log line ends the echo",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "            if platform.is_unsolicited(line) {\n                drawn.truncate(so_far);",
+  "new": "            if false && platform.is_unsolicited(line) {\n                drawn.truncate(so_far);",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "a line scrolled with backspaces stays in the output",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "(index == 0 && shown.chars().count() <= tail + 1)",
+  "new": "false",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "a command that looks like a log line is taken for one",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "        let row = squeeze(line);\n",
+  "new": "        if platform.is_unsolicited(line) {\n            continue;\n        }\n        let row = squeeze(line);\n",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "the beginning of a command that repeats itself counts as its end",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "let cut = !wanted.starts_with(shown)\n            && (",
+  "new": "let cut = !shown.is_empty()\n            && (",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "every failure to connect is explained as a refused login",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "    matches!(err, TransportError::AuthFailed { tried, .. }\n        if !tried.first().is_some_and(|first| first.starts_with('[')))",
+  "new": "    !matches!(err, TransportError::AuthFailed { tried, .. }\n        if tried.first().is_some_and(|first| first.starts_with('[')))",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ },
+ {
+  "name": "an announced router is greeted with a line feed (SSH)",
+  "file": "crates/nocturne-drivers/src/detect.rs",
+  "old": "        enter_of(&announced),",
+  "new": "        enter_of(&announced).filter(|_| false),",
+  "test": "cargo test -p nocturne-drivers --lib"
+ }
+]
