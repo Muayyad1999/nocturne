@@ -274,6 +274,25 @@ async fn a_line_worked_out_from_an_intended_configuration_is_held_to_the_same() 
         "{}",
         refused.message
     );
+
+    // Of a banner only the line it is about is quoted.
+    let refused = lab
+        .app
+        .rpc(
+            "changes.preview",
+            json!({
+                "device_id": lab.id("SW1"),
+                "intent": {"type": "intended", "config": "banner motd ^C\nWelcome\n  caf\u{e9}\n^C\n"},
+            }),
+        )
+        .await
+        .expect_err("a refusal");
+    assert!(
+        refused.message.contains("(letter 6 of line 3)")
+            && refused.message.ends_with(": `caf\u{e9}`."),
+        "{}",
+        refused.message
+    );
 }
 
 /// `SW1` with a description on a port that came there another way than over
@@ -336,6 +355,12 @@ async fn a_way_back_that_cannot_be_typed_is_said_before_the_approval_and_never_l
         "{plan:#}"
     );
     assert_ne!(plan["risk"]["level"], "low");
+    assert!(
+        plan["risk"]["reasons"]
+            .to_string()
+            .contains("does not put everything back"),
+        "{plan:#}"
+    );
 }
 
 /// `SW1` with a console on which Ctrl+V makes the next key a letter.

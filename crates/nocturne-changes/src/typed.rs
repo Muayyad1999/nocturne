@@ -296,13 +296,15 @@ pub fn check_stored(app: &App, change: &Change) -> AppResult<()> {
 /// A line as it may be quoted, and whether the letter it is about can be told:
 /// one inside a secret value cannot.
 fn shown(line: &str, problem: &Untypable, hide: &Hider) -> (String, bool) {
+    // Of a banner, the line of it that this is about.
+    let line = match problem.row {
+        Some(row) => line.split('\n').nth(row.saturating_sub(1)),
+        None if problem.reason == Reason::Banner => line.split('\n').next(),
+        None => Some(line),
+    }
+    .unwrap_or(line);
     let hidden = hide.line(&typed::visible(line));
-    let before: usize = line
-        .split('\n')
-        .take(problem.row.unwrap_or(1).saturating_sub(1))
-        .map(|row| row.chars().count() + 1)
-        .sum();
-    let at = before + problem.letter.saturating_sub(1);
+    let at = problem.letter.saturating_sub(1);
     let up_to: String = line.chars().take(at + 1).collect();
     let from: String = line.chars().skip(at).collect();
     let told = matches!(problem.reason, Reason::Long)
@@ -338,7 +340,7 @@ fn refusal(
     let mut details = if told {
         serde_json::to_value(problem).unwrap_or_default()
     } else {
-        json!({"reason": problem.reason, "row": problem.row})
+        json!({"reason": problem.reason})
     };
     if let Value::Object(fields) = &mut details {
         if let Some(index) = index {

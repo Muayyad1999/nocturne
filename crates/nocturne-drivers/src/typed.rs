@@ -414,9 +414,14 @@ impl Typing {
             ));
         };
         let after = body[end + sign.len()..].trim_end();
-        // A device prints its own sign, Ctrl+C, as the two characters `^C`.
-        let after = if sign == "^" {
-            after.strip_prefix('C').unwrap_or(after)
+        // A device prints its own sign, Ctrl+C, as the two characters `^C`,
+        // and some read those two as one sign. A text that began with both
+        // ends with both, so that it ends in the same place for either.
+        let after = if sign == "^" && body.starts_with('C') {
+            let Some(after) = after.strip_prefix('C') else {
+                return Err(problem("may or may not end it at a `^` without its `C`"));
+            };
+            after
         } else {
             after
         };
@@ -929,6 +934,7 @@ mod tests {
                 "run the lines after it",
             ),
             ("banner motd #a#\nreload", "run the lines after it"),
+            ("banner motd ^C\na^", "may or may not end it"),
             ("banner motd #a", "for a part of the text"),
             ("banner motd #a\nb", "for a part of the text"),
         ] {

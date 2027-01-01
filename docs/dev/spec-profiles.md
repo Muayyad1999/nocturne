@@ -296,7 +296,9 @@ a refusal (`DriverError::Untypable {index, problem}`; `AppError` code
 break is taken only inside a `banner`, in configuration mode, on `syntax:
 ios`, and only when the banner's text ends where the command ends: earlier,
 and the rest of it would run as commands; never, and the commands after it
-would become its text.
+would become its text. One that begins with the two characters `^C`, as a
+device prints its own sign, has to end with both: some read them as one sign
+and some read the `^` alone.
 
 Not held to this: a password typed at the question for one (a line break
 inside it is refused, its letters are not looked at, and the error does not

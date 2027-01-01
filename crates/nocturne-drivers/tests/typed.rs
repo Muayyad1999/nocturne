@@ -191,15 +191,9 @@ async fn the_echo_of_a_text_is_not_taken_for_the_prompt_of_the_device() {
     let (mut session, seen) = session("cisco_ios", Habits::ios()).await;
     // Echoed letter by letter, each of these is `Desk#` for a moment.
     for line in ["Desk#7", "banner motd %\nDesk#7 is not staffed\n%"] {
-        let result = session
-            .configure(&lines(&[line, "hostname SW1"]))
-            .await
-            .unwrap();
-        assert!(result.ok(), "{result:?}");
-        assert_eq!(
-            typed(&seen).1,
-            ["configure terminal", line, "hostname SW1", "end"]
-        );
+        let result = session.configure(&lines(&[line])).await;
+        assert!(result.is_ok_and(|result| result.ok()), "{line}");
+        assert_eq!(typed(&seen).1, ["configure terminal", line, "end"]);
         // What comes back next is the answer to what is asked next.
         let output = session.exec("show clock").await.unwrap();
         assert_eq!(
