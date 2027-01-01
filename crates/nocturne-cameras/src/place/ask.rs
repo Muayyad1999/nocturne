@@ -279,7 +279,7 @@ fn found(row: &Value) -> Found {
 
 /// Who could say what hangs on it: whatever has a table of addresses, or a
 /// device type that reads one.
-fn switches(app: &App, world: &World) -> AppResult<Vec<Switch>> {
+pub fn switches(app: &App, world: &World) -> AppResult<Vec<Switch>> {
     let read: HashMap<String, i64> = collect::latest_all(app, Table::MacTable)?
         .into_iter()
         .map(|stored| (stored.device_id, stored.collected_at))

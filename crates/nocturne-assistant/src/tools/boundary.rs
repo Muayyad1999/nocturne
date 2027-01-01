@@ -586,6 +586,7 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "alerts.summary",
             "ansible.status",
             "app.info",
+            "cameras.switches",
             "checks.get",
             "checks.history",
             "checks.kinds",

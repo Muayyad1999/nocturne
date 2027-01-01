@@ -195,6 +195,7 @@ mod tests {
             // cameras
             "cameras.list",
             "cameras.get",
+            "cameras.switches",
             "cameras.save",
             "cameras.undo",
             "cameras.add",

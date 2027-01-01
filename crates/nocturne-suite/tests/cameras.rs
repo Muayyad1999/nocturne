@@ -197,7 +197,12 @@ async fn forty_pasted_cameras_have_the_place_the_real_tables_give_them() {
 
 /// What a method of the cameras does to what somebody keeps. One that is in
 /// neither list fails the test below.
-const READS: [&str; 3] = ["cameras.list", "cameras.get", "cameras.import.read"];
+const READS: [&str; 4] = [
+    "cameras.list",
+    "cameras.get",
+    "cameras.switches",
+    "cameras.import.read",
+];
 
 #[tokio::test]
 async fn every_method_that_changes_something_leaves_a_line() {

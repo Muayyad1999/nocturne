@@ -393,3 +393,57 @@ async fn the_counting_line_adds_up_and_every_number_is_a_filter() {
          is spare, not mounted or retired."
     );
 }
+
+#[tokio::test]
+async fn the_switches_are_listed_with_what_each_of_them_still_lacks() {
+    let net = net();
+    let b2 = net.switch("SW-B2", "Building B").await;
+    let nine = net.unread_switch("SW-9", "").await;
+    net.rpc(
+        "devices.create",
+        json!({"name": "web-1", "address": "198.51.100.7", "role": "server"}),
+    )
+    .await;
+    let camera = net
+        .camera(json!({"name": "Gate", "address": "192.0.2.14"}))
+        .await;
+    net.arp("192.0.2.14", &mac(14));
+    net.learn(&mac(14), vec![alone(&b2, "7")]);
+    net.add(json!({"boxes": [{"name": "ATTIC-B", "building": "Building B"}]}))
+        .await;
+
+    let rows = net.rpc("cameras.switches", json!({})).await;
+    let said: Vec<(&str, &str, &str, u64)> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["name"].as_str().unwrap(),
+                row["what"].as_str().unwrap(),
+                row["building"].as_str().unwrap(),
+                row["cameras"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    // No server and no camera; the box that cannot be asked is one of them.
+    assert_eq!(
+        said,
+        [
+            ("SW-9", "switch", "", 0),
+            ("SW-B2", "switch", "Building B", 1),
+            ("ATTIC-B", "box", "Building B", 0),
+        ]
+    );
+    assert_eq!(rows[0]["device_id"], nine);
+    assert!(rows[0].get("read_at").is_none(), "never read is not read");
+    assert!(rows[1]["read_at"].is_i64());
+
+    // And a building written here is the one of its cameras.
+    net.rpc("devices.update", json!({"id": b2, "site": "Building C"}))
+        .await;
+    assert_eq!(
+        net.row(&camera).await["where"]["building"]["name"],
+        "Building C"
+    );
+}

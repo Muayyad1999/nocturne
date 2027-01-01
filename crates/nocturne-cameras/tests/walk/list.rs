@@ -33,6 +33,10 @@ pub async fn walk(net: &Net, cameras: &[String]) -> Vec<Asked> {
     let mut all = Vec::new();
     let mut keep = |method, answer| all.push(Asked { method, answer });
     keep("cameras.list", net.rpc("cameras.list", json!({})).await);
+    keep(
+        "cameras.switches",
+        net.rpc("cameras.switches", json!({})).await,
+    );
     for id in cameras {
         keep(
             "cameras.get",

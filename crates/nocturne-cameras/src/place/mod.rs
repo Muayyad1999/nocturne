@@ -15,6 +15,7 @@ pub mod ask;
 pub mod line;
 pub mod places;
 pub mod rules;
+pub mod switches;
 
 use std::collections::HashMap;
 
@@ -216,4 +217,5 @@ pub async fn of_all(app: &App, world: &World) -> AppResult<Places> {
 
 pub fn init(builder: &mut AppBuilder) {
     builder.state(ask::Asked::default());
+    switches::init(builder);
 }
