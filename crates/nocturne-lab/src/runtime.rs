@@ -605,7 +605,7 @@ impl Drop for Place {
 pub async fn start(app: &App, id: &str) -> AppResult<Arc<RunningLab>> {
     let (lab, started) = bring_up(app, id).await?;
     if started {
-        ready::first_read(app, id);
+        ready::first_read(app, &lab);
     }
     Ok(lab)
 }
@@ -819,7 +819,12 @@ pub fn save_spec(app: &App, lab: &RunningLab) -> AppResult<()> {
     // next save, and must not be taken for saved.
     lab.dirty.store(false, Ordering::Relaxed);
     change_record(app, &lab.id, |record| {
-        take_spec(lab, record);
+        // Stopped while this waited for its turn: the stop has written the
+        // lab back, and what the record holds by now may be an edit made to
+        // the stopped lab.
+        if running(app, &lab.id).is_some_and(|now| std::ptr::eq(&*now, lab)) {
+            take_spec(lab, record);
+        }
         Ok(())
     })
     .inspect_err(|_| lab.dirty.store(true, Ordering::Relaxed))

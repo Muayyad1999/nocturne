@@ -25,7 +25,8 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use crate::model::{self, LabRecord};
-use crate::{devices, runtime, words};
+use crate::runtime::{self, RunningLab};
+use crate::{devices, words};
 
 /// What opens the console of a copy whose login does not work.
 pub const OPEN_CONSOLE: [&str; 3] = ["line con 0", "no login", "privilege level 15"];
@@ -75,6 +76,28 @@ pub struct Reading {
     pub problems: Vec<String>,
     /// Why nothing was read at all.
     pub error: Option<String>,
+}
+
+/// Do `work`, which signs in to the devices of a running lab, and end the job
+/// when the lab is stopped or deleted. Every login of a stopped lab starts it
+/// (that is how a console is opened on one), so a job that went on with the
+/// rest of its devices would start the lab again under whoever stopped it.
+pub async fn while_running<T>(
+    ctx: &JobCtx,
+    lab: &RunningLab,
+    work: impl Future<Output = AppResult<T>>,
+) -> AppResult<T> {
+    let mut work = std::pin::pin!(work);
+    tokio::select! {
+        biased;
+        _ = lab.cancel.cancelled() => {
+            // The way a person would end it: what is under way is dropped, and
+            // the backup it waits for is ended with it.
+            let _ = jobs::cancel(ctx.app(), ctx.id());
+            work.await
+        }
+        result = &mut work => result,
+    }
 }
 
 /// Do `work` for every item, a few at a time, calling `told` with how many are
@@ -317,8 +340,8 @@ fn name_of(app: &App, device_id: &str) -> String {
 
 /// Read and back up every device of a lab that has just been started, when
 /// that was never done ([`LabRecord::first_read`]).
-pub fn first_read(app: &App, lab_id: &str) {
-    let record = match model::load(app, lab_id) {
+pub fn first_read(app: &App, lab: &Arc<RunningLab>) {
+    let record = match model::load(app, &lab.id) {
         Ok(record) if record.first_read => record,
         Ok(_) => return,
         Err(err) => {
@@ -351,18 +374,17 @@ pub fn first_read(app: &App, lab_id: &str) {
     .devices(&ids)
     // Nobody asked for this one by itself: it comes with the lab's start.
     .origin("system");
-    let lab_id = record.id.clone();
+    let lab = Arc::clone(lab);
     jobs::start(app, spec, move |ctx| async move {
-        let outcome = read_and_back_up(&ctx, &lab_id, targets).await;
-        let app = ctx.app();
+        let work = read_and_back_up(&ctx, &lab.id, targets);
+        let outcome = while_running(&ctx, &lab, work).await;
         // Once. When the lab or the whole application was stopped under it, or
         // not one device could be read (the vault is locked, say), the next
         // start does it; a person who cancels it does not want it.
-        let stopped =
-            app.shutdown_token().is_cancelled() || runtime::running(app, &lab_id).is_none();
+        let stopped = ctx.app().shutdown_token().is_cancelled() || lab.cancel.is_cancelled();
         let in_vain = matches!(&outcome, Ok((_, 0)));
         if !stopped && !in_vain {
-            runtime::change_record(app, &lab_id, |record| {
+            runtime::change_record(ctx.app(), &lab.id, |record| {
                 record.first_read = false;
                 Ok(())
             })?;

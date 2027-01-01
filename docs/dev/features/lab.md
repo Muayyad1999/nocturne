@@ -252,9 +252,10 @@ it or has more, a route was learned from a router that is not in the lab or has
 lost the network there too) and `why` says so;
 or `different`, and that one is worth a look before a rehearsal is trusted. So a
 learned route whose router was copied, and has the network, is `different`: the
-two do not talk to each other as the real ones do. A table that one of the two was never read for has no rows and compares
-nothing. Rows that differ come first; beyond a thousand, rows that are the
-same are left out and counted (`left_out`).
+two do not talk to each other as the real ones do. A table that one of the two
+was never read for has no rows and compares nothing. Rows that differ come
+first; beyond a thousand, rows that are the same are left out and counted
+(`left_out`).
 
 ## A lab that is ready to work with
 
@@ -263,7 +264,9 @@ knows nothing about. Such a lab carries `first_read`: when it first runs, the
 job `labs.first_read` (origin `system`) logs in to every device, reads it
 whole and backs it up, once. Where the program ended or the lab was stopped in
 the middle, or not one device could be read, the next start does it again. A
-twin's job does the same itself and takes the mark away.
+twin's job does the same itself and takes the mark away. Both jobs end with the
+lab: a login starts a stopped lab, so one that went on with the devices left
+would start the lab again under the person who stopped it.
 
 A designed lab's configurations hold no placeholder for a password and none
 that is the same in every lab: `design.create_lab` makes one, keeps it in the
@@ -385,7 +388,8 @@ reads only what nobody has read; a copy whose login does not work has its
 console opened and says so; what is missing is named beside the lines; a
 device that cannot be copied says why; a lab that could not start has its
 copies read when it does, and only once; a first reading that the end of the
-program cut off, or that read nothing, is done at the next start; a learned
+program cut off, or that read nothing, is done at the next start; a lab that is
+stopped while its devices are first read, or its copies, stays stopped; a learned
 route is excused only when its router was not copied; the job's log says of its
 first steps what happened; what each copy will be and whom the job signs in to
 is known before it starts, by the type of the device and by what was read; a

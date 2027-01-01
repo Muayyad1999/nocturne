@@ -1022,8 +1022,9 @@ async fn twin(ctx: JobCtx, devices: Vec<Device>, wanted_name: Option<String>) ->
         .race(async { Ok(runtime::bring_up(&app, &lab_id).await) })
         .await?;
     let not_started = match started {
-        Ok(_) => {
-            try_copies(&ctx, &lab_id, &mut nodes).await?;
+        Ok((lab, _)) => {
+            let work = try_copies(&ctx, &lab_id, &mut nodes);
+            ready::while_running(&ctx, &lab, work).await?;
             None
         }
         Err(err) => {
