@@ -74,7 +74,7 @@ async function startScreen(options: HarnessOptions = { desktop: true }): Promise
       <QueryClientProvider client={queries}>
         <MemoryRouter>
           <Strip runtime={started.runtime} />
-          <AckDialog />
+          <AckDialog runtime={started.runtime} />
           <LiveRegions />
           <Address />
         </MemoryRouter>
@@ -217,6 +217,42 @@ describe('the strip', () => {
     await late();
     expect(dialog()?.textContent).toContain('Uplink errors');
     expect(button('Acknowledge', dialog()!).disabled).toBe(false);
+  });
+
+  it('an acknowledgement silences this screen as soon as the engine has answered, though the event stream says nothing', async () => {
+    const started = await startScreen();
+    /** Announces an alert, lets its siren begin and presses Acknowledge; the caller says what the engine answers. */
+    const press = async (answer: unknown) => {
+      engine.answers['alerts.ack'] = answer;
+      await announce(firing(), 2_500);
+      act(() => button('Acknowledge…', strip()!).click());
+      await act(async () => {
+        button('Acknowledge', dialog()!).click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    };
+    await press({});
+    expect([strip(), dialog()]).toEqual([null, null]);
+    await act(() => vi.advanceTimersByTimeAsync(3 * 60_000));
+    expect(started.sirens()).toBe(1);
+
+    // Also when the dialog was closed before the answer came.
+    let arrive = () => {};
+    await press(new Promise((resolve) => (arrive = () => resolve({}))));
+    act(() => button('Cancel', dialog()!).click());
+    expect(strip()).not.toBeNull();
+    await act(async () => {
+      arrive();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(strip()).toBeNull();
+
+    // And when it is over already: the engine refuses, and what is firing is read again.
+    engine.answers['alerts.get'] = { state: 'resolved' };
+    await press(new RpcError('conflict', 'that alert has already resolved; there is nothing to acknowledge', undefined));
+    expect(strip()).toBeNull();
+    expect(dialog()?.textContent).toContain('This alert has just resolved, so there is nothing to acknowledge.');
+    expect(dialog()?.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('a press in the half second after the line changed does nothing', async () => {
@@ -617,7 +653,10 @@ describe('the strip', () => {
   it('an answer that came second is told whose was first, when and with what note, and not that something failed', async () => {
     const refusedWith = async (details: unknown) => {
       engine.answers['alerts.ack'] = new RpcError('conflict', 'the alert is acknowledged already', details);
-      await announce(firing(), 1_000);
+      const alert = firing();
+      // The engine lists it as firing only where its refusal says nothing of an answer.
+      screen!.setList(details === undefined ? [alert] : []);
+      await announce(alert, 1_000);
       act(() => button('Acknowledge…', strip()!).click());
       await act(async () => {
         button('Acknowledge', dialog()!).click();

@@ -220,6 +220,24 @@ describe('browser notifications', () => {
     expect(fake.shown.at(-1)).toMatchObject({ title: 'High alert', silent: null });
   });
 
+  it('muted, switched off or closed in the middle of a storm, its count makes no sound, or does not come', async () => {
+    const countAfter = async (change: (screen: ReturnType<typeof screenHarness>) => void) => {
+      const fake = fakeNotifications();
+      const screen = screenHarness({ notifier: createBrowserNotifier(browser(fake)), prefs: ASKED });
+      screen.start();
+      await vi.advanceTimersByTimeAsync(0);
+      for (let index = 0; index < 5; index += 1) screen.announce(firing({ severity: 'high' }));
+      expect(fake.shown).toHaveLength(3);
+      change(screen);
+      await vi.advanceTimersByTimeAsync(GAP_MS);
+      return fake.shown.slice(3).map(({ body, silent }) => [body, silent]);
+    };
+    expect(await countAfter(() => {})).toEqual([['2 more alerts need attention', null]]);
+    expect(await countAfter((screen) => screen.setPrefs({ muted_until: 'manual' }))).toEqual([['2 more alerts need attention', true]]);
+    expect(await countAfter((screen) => screen.setPrefs({ browser_notifications: false }))).toEqual([]);
+    expect(await countAfter((screen) => screen.runtime.dispose())).toEqual([]);
+  });
+
   it('a test of the channel is shown once, as a test, with the window in front too', async () => {
     const fake = fakeNotifications();
     const notifier = createBrowserNotifier(browser(fake, { hidden: () => false, focused: () => true }));

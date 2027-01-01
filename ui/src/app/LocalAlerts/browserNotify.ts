@@ -44,6 +44,9 @@ export interface BrowserNotifier {
    */
   firing(alert: Alert, channel: ScreenChannel, prefs: Asked, silent: boolean): void;
   test(channel: ScreenChannel, prefs: Asked, silent: boolean): void;
+  /** Somebody changed this screen's settings: a count still to come is silent, or does not come, like anything else. */
+  settings(prefs: Asked, silent: boolean): void;
+  dispose(): void;
 }
 
 /**
@@ -79,10 +82,12 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
   /** What came on top since a gap last passed without one; `news` since the count was last shown. */
   let more = NO_MORE;
   let gap: ReturnType<typeof setTimeout> | undefined;
+  /** As this screen has it now, for the count that comes seconds after its alerts. */
+  let asked: Asked = { browser_notifications: false };
 
   const away = () => apis.hidden() || !apis.focused();
 
-  const startGap = (prefs: Asked) => {
+  const startGap = () => {
     gap ??= setTimeout(() => {
       gap = undefined;
       if (!more.news) {
@@ -93,8 +98,8 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
       more = { ...more, news: false };
       // The storm goes on: one count every ten seconds, in the place of the
       // one before — and none for somebody who is back at the window.
-      if (more.always || away()) show(prefs, null, { title: 'Nocturne', body: moreAlerts(more.count) }, !more.loud, { tag: 'more', requireInteraction: more.critical });
-      startGap(prefs);
+      if (more.always || away()) show(asked, null, { title: 'Nocturne', body: moreAlerts(more.count) }, !more.loud, { tag: 'more', requireInteraction: more.critical });
+      startGap();
     }, GAP_MS);
   };
 
@@ -121,7 +126,8 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
       const setting = screen.system_notification;
       if (setting === 'never' || (setting === 'away' && !away())) return;
       if (!prefs.browser_notifications) return;
-      startGap(prefs);
+      asked = prefs;
+      startGap();
       const critical = alert.severity === 'critical';
       const rank = severityRank(alert.severity);
       // One worse than all of them is told by itself: after three access
@@ -138,5 +144,10 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
       if (channel.screen.system_notification === 'never') return;
       show(prefs, null, testNotificationWords(channel.name), silent, { tag: `test:${channel.id}` });
     },
+    settings(prefs, silent) {
+      asked = prefs;
+      if (silent) more = { ...more, loud: false };
+    },
+    dispose: () => clearTimeout(gap),
   };
 }

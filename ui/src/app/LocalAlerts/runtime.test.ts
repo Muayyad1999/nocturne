@@ -61,6 +61,7 @@ describe('quiet hours, mute and silence here', () => {
     kept.announce(critical);
     await pass(2_000);
     expect(kept.sirens()).toBe(1);
+    await pass(2_500);
     expect(kept.speech.lines).toEqual(['Critical alert: Device down.']);
 
     // Half an hour on, the quiet period is over and the next slot sounds.
@@ -75,7 +76,7 @@ describe('quiet hours, mute and silence here', () => {
     const ended = async (severity: Severity, settings: Partial<ScreenSettings>) => {
       const screen = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, ...settings })] }));
       screen.change(firing({ severity, state: 'resolved', resolved_at: Date.now() }), 'resolved');
-      await pass(3_000);
+      await pass(4_000);
       expect(screen.lines()).toMatchObject([{ kind: 'resolved', status: 'Resolved' }]);
       return [screen.frequencies(), screen.speech.lines];
     };
@@ -130,15 +131,22 @@ describe('quiet hours, mute and silence here', () => {
     expect(screen.sirens()).toBe(1);
   });
 
-  it('muting cuts the siren and the line that are playing', async () => {
+  it('muting cuts the siren that is playing and the line that waits for its end, or is being said', async () => {
     const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
     screen.announce(firing());
     await pass(2_500);
     expect(screen.sirens()).toBe(1);
-    expect(screen.speech.lines).toHaveLength(1);
     expect(cut(screen)).toEqual([]);
     screen.setPrefs({ muted_until: 'manual' });
     expect(cut(screen).length).toBeGreaterThan(0);
+    await pass(5_000);
+    expect(screen.speech.lines).toEqual([]);
+
+    screen.setPrefs({ muted_until: null });
+    screen.announce(firing());
+    await pass(4_500);
+    expect([screen.speech.lines.length, screen.speech.cancelled]).toEqual([1, 0]);
+    screen.setPrefs({ muted_until: 'manual' });
     expect(screen.speech.cancelled).toBe(1);
   });
 
@@ -180,17 +188,26 @@ describe('quiet hours, mute and silence here', () => {
   it('speech turned off on this screen leaves the sound', async () => {
     const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
     screen.announce(firing());
-    await pass(2_500);
+    await pass(4_500);
+    expect(screen.speech.lines).toHaveLength(1);
     // The volume moved in the middle of the line leaves it alone.
     screen.setPrefs({ volume: 60 });
     expect(screen.speech.cancelled).toBe(0);
-    // Speech turned off cuts it, and the siren goes on.
     screen.setPrefs({ speech: false });
     expect(screen.speech.cancelled).toBe(1);
-    expect(cut(screen)).toEqual([]);
     screen.announce(firing());
-    await pass(3_000);
+    await pass(5_000);
     expect(screen.sirens()).toBe(2);
+    expect(screen.speech.lines).toHaveLength(1);
+
+    // Turned off while the line waits for the siren: the siren goes on to its end.
+    screen.setPrefs({ speech: true });
+    screen.announce(firing());
+    await pass(2_500);
+    expect(screen.sirens()).toBe(3);
+    screen.setPrefs({ speech: false });
+    await pass(5_000);
+    expect(cut(screen)).toEqual([]);
     expect(screen.speech.lines).toHaveLength(1);
   });
 
@@ -238,9 +255,19 @@ describe('quiet hours, mute and silence here', () => {
     await pass(2_500);
     expect(screen.sirens()).toBe(1);
     screen.runtime.silence(one.id);
-    expect([cut(screen).length, screen.speech.cancelled]).toEqual([0, 0]);
+    expect(cut(screen)).toEqual([]);
     screen.runtime.silence(two.id);
     expect(cut(screen).length).toBeGreaterThan(0);
+    await pass(5_000);
+    expect(screen.speech.lines).toEqual([]);
+
+    const [three, four] = [firing(), firing()];
+    for (const alert of [three, four]) screen.announce(alert);
+    await pass(4_500);
+    expect(screen.speech.lines).toHaveLength(1);
+    screen.runtime.silence(three.id);
+    expect(screen.speech.cancelled).toBe(0);
+    screen.runtime.silence(four.id);
     expect(screen.speech.cancelled).toBe(1);
   });
 
@@ -265,20 +292,49 @@ function localTime(at: number): string {
 }
 
 describe('an answer', () => {
-  it('stops the siren in the middle, unless another alert of the same burst still rings', async () => {
+  it('stops the siren and the line in the middle, unless another alert of the same burst still rings', async () => {
     const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
-    const one = firing();
-    const two = firing();
-    screen.announce(one);
-    screen.announce(two);
+    const answer = (alert: Alert) => screen.change({ ...alert, state: 'acknowledged', acked_at: Date.now() });
+    const [one, two] = [firing(), firing()];
+    for (const alert of [one, two]) screen.announce(alert);
     await pass(2_500);
     expect(screen.sirens()).toBe(1);
-    screen.change({ ...one, state: 'acknowledged', acked_at: Date.now() });
+    answer(one);
     expect(cut(screen)).toEqual([]);
-    expect(screen.speech.cancelled).toBe(0);
-    screen.change({ ...two, state: 'acknowledged', acked_at: Date.now() });
+    answer(two);
     expect(cut(screen).length).toBeGreaterThan(0);
+    expect(screen.lines()).toEqual([]);
+    // The line that waited for the siren's end is for nobody any more.
+    await pass(5_000);
+    expect(screen.speech.lines).toEqual([]);
+
+    const [three, four] = [firing(), firing()];
+    for (const alert of [three, four]) screen.announce(alert);
+    await pass(4_500);
+    expect(screen.speech.lines).toHaveLength(1);
+    answer(three);
+    expect(screen.speech.cancelled).toBe(0);
+    answer(four);
     expect(screen.speech.cancelled).toBe(1);
+  });
+
+  it('this screen has given stops it at once, though the event stream is down and says nothing of it', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    const [mine, other] = [firing(), firing({ severity: 'high' })];
+    for (const alert of [mine, other]) screen.announce(alert);
+    await pass(2_500);
+    expect(screen.sirens()).toBe(1);
+    screen.runtime.acknowledged(mine.id);
+    expect(screen.lines().map((line) => line.key)).toEqual([other.id]);
+    await pass(3 * MINUTE);
+    expect(screen.sirens()).toBe(1);
+    // A change stored before the answer and heard after it does not set it ringing again.
+    screen.change({ ...mine, count: 2 });
+    expect(screen.lines().map((line) => line.key)).toEqual([other.id]);
+    // Somebody else's, which the engine has told of by refusing ours: what it says is firing counts.
+    screen.setList([]);
+    screen.runtime.readAgain();
+    await pass(0);
     expect(screen.lines()).toEqual([]);
   });
 
@@ -290,9 +346,12 @@ describe('an answer', () => {
     screen.announce(alert);
     await pass(2_500);
     expect(screen.sirens()).toBe(1);
-    expect(screen.speech.lines).toEqual(['Resolved: High CPU. Critical alert: Device down.']);
+    expect(screen.speech.lines).toEqual([]);
     screen.change({ ...alert, state: 'acknowledged', acked_at: Date.now() });
     expect(cut(screen).length).toBeGreaterThan(0);
+    // The siren is over, so the line need not wait for what would have been its end.
+    await pass(0);
+    expect(screen.speech.lines).toEqual(['Resolved: High CPU. Critical alert: Device down.']);
     expect(screen.speech.cancelled).toBe(0);
   });
 
@@ -304,7 +363,7 @@ describe('an answer', () => {
     await pass(59_000);
     const newer = firing({ rule_name: 'High CPU' });
     screen.announce(newer);
-    await pass(2_500);
+    await pass(4_500);
     expect(screen.sirens()).toBe(2);
     expect(screen.speech.lines.at(-1)).toBe('Critical alert: High CPU.');
     const cancelled = screen.speech.cancelled;
@@ -402,7 +461,7 @@ describe('what is said aloud', () => {
       expect(screen.sirens()).toBe(3);
       expect(screen.frequencies().slice(-2)).toEqual([1318.51, 1046.5]);
       screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
-      await pass(3_000);
+      await pass(4_500);
       expect(screen.sirens()).toBe(4);
       return screen.speech.lines;
     };
@@ -448,6 +507,7 @@ describe('an alert that grows worse', () => {
     await pass(1_500);
     expect(screen.sirens()).toBe(1);
     expect(screen.frequencies()).not.toContain(880);
+    await pass(2_500);
     expect(screen.speech.lines).toEqual(['Critical alert: Device down.']);
   });
 
@@ -669,10 +729,10 @@ describe('a test of a channel', () => {
     screen.emit('notify.screen_tested', tested);
     await pass(500);
     screen.emit('notify.screen_tested', tested);
-    await pass(3_000);
+    await pass(4_500);
     expect([screen.sirens(), screen.speech.lines.length]).toEqual([1, 1]);
     screen.emit('notify.screen_tested', tested);
-    await pass(3_000);
+    await pass(4_500);
     expect([screen.sirens(), screen.speech.lines.length]).toEqual([2, 2]);
     // It is about no alert, and nothing remembers that one was heard.
     expect(screen.storage.getItem(HEARD_KEY)).toBeNull();
@@ -700,9 +760,10 @@ describe('sound that waited', () => {
     screen.click();
     await pass(0);
     expect(screen.frequencies()).toEqual([880, 880, 880]);
-    // It is the first this room hears of it.
-    expect(screen.speech.lines).toEqual(['High alert: Device down.']);
     expect(screen.status(alert.id)).toBe('Rang here · just now');
+    // It is the first this room hears of it.
+    await pass(1_000);
+    expect(screen.speech.lines).toEqual(['High alert: Device down.']);
     await pass(5 * MINUTE);
     expect(screen.frequencies()).toHaveLength(3);
   });
@@ -763,6 +824,21 @@ describe('sound that waited', () => {
     screen.click();
     await pass(0);
     expect(screen.sirens()).toBe(1);
+  });
+
+  it('and is a repeat is heard, and not said: the room has been told already', async () => {
+    const screen = await started(screenHarness({ channels: SPEAKS }));
+    screen.click();
+    await pass(0);
+    screen.announce(firing());
+    await pass(10_000);
+    expect([screen.sirens(), screen.speech.lines]).toEqual([1, ['Critical alert: Device down.']]);
+    (screen.audio.made[0] as unknown as { suspendByBrowser(): void }).suspendByBrowser();
+    await pass(1.5 * MINUTE);
+    expect(screen.sirens()).toBe(1);
+    screen.click();
+    await pass(10_000);
+    expect([screen.sirens(), screen.speech.lines]).toEqual([2, ['Critical alert: Device down.']]);
   });
 });
 
@@ -1138,7 +1214,7 @@ describe('what goes wrong around it', () => {
 
   it('a notice on a channel this screen has not read yet is decided once it has', async () => {
     const notified: string[] = [];
-    const notifier = { firing: (alert: { id: string }) => void notified.push(alert.id), test: () => {} };
+    const notifier = { firing: (alert: { id: string }) => void notified.push(alert.id), test: () => {}, settings: () => {}, dispose: () => {} };
     const screen = screenHarness({ desktop: true, notifier });
     screen.startWithoutChannels();
     const early = firing();
@@ -1362,7 +1438,7 @@ describe('what goes wrong around it', () => {
     const alert = firing();
     const other = firing();
     for (const screen of [playing, pressed]) for (const each of [alert, other]) screen.announce(each);
-    await pass(4_000);
+    await pass(5_500);
     expect(playing.audio.buffers).toMatchObject([{ until: null }]);
     const press = (id: string) => {
       pressed.runtime.silence(id);
@@ -1394,6 +1470,10 @@ describe('when it is closed', () => {
   it('nothing goes on: no sound, no line, no timer, and nothing it would still hear', async () => {
     const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
     screen.announce(firing());
+    await pass(4_500);
+    expect(screen.speech.lines).toHaveLength(1);
+    // Another siren, in the middle, whose line waits for its end behind that one; and a burst that gathers.
+    screen.announce(firing());
     await pass(2_500);
     screen.announce(firing());
     screen.runtime.dispose();
@@ -1404,7 +1484,7 @@ describe('when it is closed', () => {
     screen.announce(firing());
     screen.reconnect();
     await pass(MINUTE);
-    expect(screen.sirens()).toBe(1);
+    expect([screen.sirens(), screen.speech.lines.length]).toEqual([2, 1]);
     expect(screen.lines()).toEqual([]);
 
     const waiting = screenHarness({ desktop: true });
@@ -1443,7 +1523,7 @@ describe('when it is closed', () => {
   });
 
   it('while it asks whether another tab plays, the answer changes nothing any more', async () => {
-    const notifier = { firing: vi.fn(), test: vi.fn() };
+    const notifier = { firing: vi.fn(), test: vi.fn(), settings: vi.fn(), dispose: vi.fn() };
     const screen = await started(screenHarness({ notifier }));
     const answers: (() => void)[] = [];
     const later = (there: boolean) => () => new Promise<boolean>((resolve) => answers.push(() => resolve(there)));

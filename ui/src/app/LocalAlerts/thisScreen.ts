@@ -78,6 +78,16 @@ export function useGate(): GateSnapshot {
   return useSyncExternalStore(gate.subscribe, gate.snapshot, gate.snapshot);
 }
 
+/**
+ * Whether this browser refused sound when the page was loaded, although this
+ * screen asked to play without a click. Known to every part of the page, also
+ * to one opened long after the click that turned sound on.
+ */
+export function useSoundRefusedAtLoad(): boolean {
+  const gate = pageGate();
+  return useSyncExternalStore(gate.subscribe, gate.refusedAtLoad, gate.refusedAtLoad);
+}
+
 export interface SoundStateInput {
   prefs: Pick<ThisScreenPrefs, 'sound' | 'volume' | 'muted_until' | 'listen'>;
   desktop: boolean;

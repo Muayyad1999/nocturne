@@ -92,19 +92,18 @@ describe('the sound gate', () => {
     context?.run();
     expect(gate.snapshot().state).toBe('running');
 
-    // A refused utterance counts the same as a context that will not run, and
+    // Taken away (another program has the audio device), it waits again, and
     // a key that is no activation does not make it welcome.
-    gate.refused();
+    context?.suspendByBrowser();
     expect(gate.snapshot()).toEqual({ state: 'waiting', reason: 'click' });
     if (activation) activation.isActive = false;
     target.dispatchEvent(new Event('keydown'));
     await vi.advanceTimersByTimeAsync(0);
     expect(gate.snapshot().state).toBe('waiting');
-    click(target, activation);
-    await vi.advanceTimersByTimeAsync(0);
+    context?.run();
     expect(gate.snapshot().state).toBe('running');
 
-    // Taken away again (another program has the audio device), it waits again.
+    // And taken away once more.
     context?.suspendByBrowser();
     expect(gate.snapshot()).toEqual({ state: 'waiting', reason: 'click' });
     expect(gate.output(70)).toBeNull();
@@ -183,6 +182,31 @@ describe('the sound gate', () => {
     await vi.advanceTimersByTimeAsync(SETTLE_MS);
     expect(chromium.audio.made).toHaveLength(1);
     expect(chromium.gate.snapshot()).toEqual({ state: 'waiting', reason: 'policy' });
+  });
+
+  it('that the browser refused sound when the page was loaded is known until it is loaded again, and is no claim about a slow one', async () => {
+    const asked = async (options: Parameters<typeof setup>[0], withoutClick = true) => {
+      const page = setup(options);
+      page.gate.start({ desktop: false, withoutClick });
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      return page;
+    };
+    expect((await asked({ allowed: false }, false)).gate.refusedAtLoad()).toBe(false);
+    expect((await asked({ allowed: true })).gate.refusedAtLoad()).toBe(false);
+    expect((await asked({ allowed: false, policy: 'disallowed' })).gate.refusedAtLoad()).toBe(true);
+
+    // Refused until the click, which lets sound in and would be needed again after the next load.
+    const refused = await asked({ allowed: false });
+    expect(refused.gate.refusedAtLoad()).toBe(true);
+    click(refused.target, refused.activation);
+    (refused.audio.made[0] as unknown as { run(): void }).run();
+    expect([refused.gate.snapshot().state, refused.gate.refusedAtLoad()]).toEqual(['running', true]);
+
+    // Started by itself after all, only later than it was given.
+    const slow = await asked({ allowed: false });
+    expect(slow.gate.refusedAtLoad()).toBe(true);
+    (slow.audio.made[0] as unknown as { run(): void }).run();
+    expect([slow.gate.snapshot().state, slow.gate.refusedAtLoad()]).toEqual(['running', false]);
   });
 
   it('turn on sound here plays the held back sound once if still ringing', async () => {

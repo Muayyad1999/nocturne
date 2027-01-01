@@ -14,11 +14,12 @@
  * the shell does not import; this dialog is the strip's.
  */
 
+import { useQueryClient } from '@tanstack/react-query';
 import { CircleCheck } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import type { RpcError } from '@/api/client';
-import { useRpc, useRpcMutation } from '@/api/hooks';
+import { invalidateMethods, useRpc, useRpcMutation } from '@/api/hooks';
 import type { Alert, AlertNoteParams } from '@/api/types/monitor';
 import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
@@ -27,7 +28,7 @@ import { Icon } from '@/design/Icon';
 import { LabPill } from '@/design/StatusPill';
 import { Textarea } from '@/design/Textarea';
 import { formatDate, formatTime } from '@/lib/time';
-import { useStrip } from './runtime';
+import { useStrip, type Runtime } from './runtime';
 import { SeverityMark } from './SeverityMark';
 import styles from './Strip.module.css';
 
@@ -69,11 +70,11 @@ function firstAnswer(error: RpcError | null): string | null {
   return `${text(by) || 'Somebody'} acknowledged this alert ${atWords(at)}${said ? `: “${said}”` : ''}. Theirs stands, and yours was not recorded.`;
 }
 
-export function AckDialog() {
+export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' | 'readAgain'> }) {
+  const queryClient = useQueryClient();
   const alert = useAckTarget((state) => state.alert);
   const [note, setNote] = useState('');
   const ack = useRpcMutation<Alert, AlertNoteParams>('alerts.ack', {
-    invalidates: ['alerts.'],
     successToast: 'Acknowledged',
     // A refusal is shown in the dialog, beside what it is about.
     errorToast: false,
@@ -100,8 +101,22 @@ export function AckDialog() {
 
   const acknowledge = () => {
     if (!alert) return;
+    const { id } = alert;
     const text = note.trim();
-    ack.mutate(text ? { id: alert.id, note: text } : { id: alert.id }, { onSuccess: close });
+    // Not `mutate`'s own callbacks: they are not called once the dialog has
+    // been closed, and the screen has to be told all the same. Nor after the
+    // lists have been read again, which can take a while.
+    ack.mutateAsync(text ? { id, note: text } : { id }).then(
+      () => {
+        runtime.acknowledged(id);
+        if (useAckTarget.getState().alert?.id === id) close();
+        void invalidateMethods(queryClient, ['alerts.']);
+      },
+      (error: RpcError) => {
+        // It is not firing any more, and this screen has not heard of it.
+        if (error.code === 'conflict') runtime.readAgain();
+      },
+    );
   };
 
   return (
