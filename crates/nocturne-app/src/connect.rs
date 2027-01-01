@@ -1204,6 +1204,44 @@ mod tests {
         assert!(ok["outputs"][0]["output"].as_str().unwrap().contains("UTC"));
     }
 
+    /// Nothing may come between the question and the wire: a command that is
+    /// tidied up after it was judged is another command.
+    #[tokio::test]
+    async fn the_device_receives_exactly_what_was_judged() {
+        let (lab, id) = one_device().await;
+        let fake = lab.fake("R1");
+        let mut session = cli(&lab.app, &id, CliOptions::default()).await.unwrap();
+        fake.clear_seen();
+        for command in [
+            "show version | r flash:x",
+            "show version ; show clock",
+            "show version > flash:x",
+            "show version\u{15}reload",
+            "show version\u{2028}reload",
+        ] {
+            let err = session.read(command).await.unwrap_err();
+            assert_eq!(err.code, "forbidden", "{command:?}: {err:?}");
+        }
+        for (given, judged) in [
+            ("show clock", "show clock"),
+            (" \tshow clock \u{b}\u{a0}", "show clock"),
+            ("show  version | include  x", "show  version | include  x"),
+        ] {
+            assert_eq!(
+                session.classify(judged).class,
+                CommandClass::ReadOnly,
+                "{judged}"
+            );
+            let output = session.read(given).await.unwrap();
+            assert_eq!(output.command, judged);
+        }
+        session.close().await;
+        assert_eq!(
+            fake.seen()[..3],
+            ["show clock", "show clock", "show  version | include  x"]
+        );
+    }
+
     /// Add a device whose type nobody set, on the fake IOS device `R1`.
     async fn mystery_device(lab: &Lab) -> String {
         let device = lab

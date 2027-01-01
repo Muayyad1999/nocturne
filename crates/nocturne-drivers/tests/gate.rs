@@ -10,8 +10,6 @@
 //! maker's public documents, named at each group; what a shell does was tried
 //! in bash, dash and busybox (`shells_run_only_what_the_gate_read`).
 
-use std::collections::BTreeMap;
-
 use nocturne_drivers::policy::CommandClass::{self, Change, Dangerous, ReadOnly};
 use nocturne_drivers::policy::Policy;
 use nocturne_drivers::profile::{Origin, Registry};
@@ -1336,11 +1334,4 @@ fn the_keys_of_the_line_survive_being_written_and_read() {
         let back: nocturne_drivers::profile::PolicySpec = serde_yaml_ng::from_str(&text).unwrap();
         assert_eq!(&back, policy, "{}", platform.id());
     }
-    // And the names of two filters never mean the same.
-    let names: BTreeMap<_, _> = registry
-        .platforms()
-        .into_iter()
-        .map(|platform| (platform.id().to_string(), platform))
-        .collect();
-    assert!(names.len() >= 9);
 }

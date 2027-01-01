@@ -643,7 +643,7 @@ impl Cli {
                     }
             };
             for command in scan.cells.split(outer) {
-                parts.extend(self.from_the_root(&scan, command));
+                parts.extend(self.rooted(&scan, command));
                 if self.knows_filters {
                     let bar = command.iter().position(|cell| cell.is_live('|'));
                     parts.push(
@@ -710,7 +710,7 @@ impl Cli {
 
     /// What a word that begins with a slash begins: the path starts over at the
     /// root there. In a quotation it is only text.
-    fn from_the_root(&self, scan: &Scan, cells: &[Cell]) -> Vec<String> {
+    fn rooted(&self, scan: &Scan, cells: &[Cell]) -> Vec<String> {
         let Some(slash) = self.path else {
             return Vec::new();
         };
