@@ -107,7 +107,7 @@ country allows. "Not building, and why" at the end has the whole list.
 | trial, probation | A move made on incomplete evidence is a trial; the hours after any move are probation, in which the link's own record on the new channel is compared with its record on the old one. |
 | proof | The record that a step was seen to work on this device, on the software it runs now. |
 | ledger | The change engine's own list of every revert it armed and has not yet read back as gone. |
-| forward, home | A move **forward** goes to a channel the link was not on. A move **home** is a return to the channel the last forward move left, while no outside move of that radio has been seen since. |
+| forward, home | A move **forward** goes to a channel the link was not on. A move **home** is a return to the channel the last forward move left, while no outside move of that radio has been seen since. A link that is back there has no home until its next move forward. |
 | world | The devices that can share a radio link: the real network, or one lab. Nothing of one world is ever consulted for another. |
 
 ## Five facts the design hangs from
@@ -203,6 +203,11 @@ by the feature that proposes:
 There is no fourth rung in this build: nothing is applied without a person
 ("Automatic changes: not in the first build").
 
+Rung 2 is worked out from the proofs **and the way the master is reached
+now**: a test made when the master had a cable of its own does not count once
+it is reached through its link, and while the way is `unknown` no test counts
+("Proofs").
+
 A person may approve a retune to a channel of their own choosing without a
 survey (rung 3 needs rung 2, not rung 1): that is the change they make by
 hand today, made safer. The drill is what makes a change safe to try; a
@@ -235,7 +240,10 @@ parser it leans on has met no device.
 
 What that gate is, said plainly: `changes.allow_unverified_writes` is one
 switch for the whole installation and for every device type, and nothing in
-it limits it to a bench. It must be on for the bench recordings (R4 to R6),
+it limits it to a bench. An administrator sets it in Settings (Changes),
+where two sentences say what it means, and the page of a plan that needs it
+links there. (That switch on the screen is built by the piece that completes
+the settings, outside this plan.) It must be on for the bench recordings (R4 to R6),
 and while it is on the gate is open for a tower too. The gate is not
 changed and no second setting is added (that was decided). So the plan
 carries the warning. Every radio plan that needs the setting says, on a
@@ -2318,13 +2326,13 @@ and protected resources, approval of that exact plan, backup, dead-man, send,
 verify, roll back. What is new is that the pipeline has to understand what a
 radio change is, because the generic path cannot carry one safely:
 
-* a RouterOS change cannot be predicted by the planner today, so it comes out
-  `critical`, fails its configuration check and is rolled back (read in the
-  code; no test runs it);
+* the result of a RouterOS change cannot be predicted by the planner, so
+  nothing is worked out for it: lines a person typed are sent as typed, are
+  not checked against a prediction and are not taken back
+  (`config.computed: false`, `features/changes.md`);
 * a session that is lost and comes back is always rolled back;
 * verification is one look after a fixed sleep, on one device;
-* RouterOS has no dead-man in the profile, and the existing guard shape
-  cannot hold one.
+* RouterOS has no `config.guard`, and that shape cannot hold one.
 
 None of that is worked around. Each is changed inside `nocturne-changes`, for
 typed radio targets only. A `Lines` or `Intended` change behaves exactly as
@@ -2398,8 +2406,11 @@ Rules that make whole classes of mistake impossible:
 * **The ledger.** Before the engine sends the line that arms a revert it
   writes a ledger entry: the device, **the MAC of its radio**, the guard's
   name, the change, what the revert would restore (each property and value;
-  none for a drill's first stage, which restores nothing), when it was armed
-  and when it is due, all from the plan, never from device text.
+  none for a drill's first stage, which restores nothing), all from the plan,
+  never from device text, and when it was armed and when it is due. The due
+  time is the planned one until the entry has been read back, and then the
+  one that was read (four times the delay and a minute later at the most: a
+  device that restarts begins again, under "The dead-man switch").
   An entry belongs to the id it was written for and to the inventory device
   whose radio has its MAC: it is listed, closed and removed under either. One
   thing closes it: a read that shows no entry of that name, after a disarm or
@@ -2566,9 +2577,9 @@ witness is manageable, one read-only session to it, reading both **now**:
    target is the channel that **the last forward move** of this link left,
    by the engine's own record of that move, is a move home (`home: true`)
    while no outside move of this radio has been recorded since that forward
-   move (under "Where the engine records an outside move"); after one, the
-   link has no home until its next forward move, and such a retune is planned
-   as a forward move. A move home is the one exception to the last two
+   move (under "Where the engine records an outside move"). After an outside
+   move, and once the link is home, it has no home until its next forward
+   move, and a retune to that channel is planned as a forward move. A move home is the one exception to the last two
    points, and it is planned the same way whether or not the peer is
    registered, so a link that flaps between planning and sending changes
    nothing: it names no witness (`witness: None`) and reads nothing of the
@@ -2608,7 +2619,8 @@ witness is manageable, one read-only session to it, reading both **now**:
    numbers are dropped; if
    nothing is left the target plans to no commands and says so. The plan
    says that Nocturne adds and does not remove: once applied, these entries
-   are taken out by hand or not at all.
+   are taken out by hand or not at all, and each of them makes the slave walk
+   longer whenever it looks for its master, for good.
 6. `RadioGuardRemove`. The device holds an entry of that name, or the ledger
    has it open, under the id it was written for or under the device whose
    radio has its MAC (under "The ledger"), and the device can be read. The
@@ -2670,6 +2682,8 @@ struct RadioPlan {                       // Plan.radio
     setting_opened: bool,                // can be applied only because allow_unverified_writes is on
     link_effect: none | down | unknown,
     guard: Option<{ name, delay_s, arm: Vec<String>, check: String, disarm: Vec<String> }>,
+                                         // arm as it reads with delay_s as the interval; on a device that counts from its
+                                         // start the interval is chosen when it is armed, and the plan says so
     follow_deadline_s: u32,              // from the `set` to "the peer is registered"
     management_return_s: u32,            // from "registered" to "the far end answers"
     return_deadline_s: u32,              // on the way home, before "did not come back" may be said
@@ -2677,8 +2691,12 @@ struct RadioPlan {                       // Plan.radio
     measured: bool,                      // true only when a follow figure that is not flagged set the follow deadline;
                                          // false when the profile's estimate or a flagged figure set it
     follow_set_by: String,               // what set the follow deadline, in the approval's words ("Timers")
-    engine: Option<{ input_hash, claimed, recomputed, agrees: bool }>,   // the engine's own recomputation, shown beside the proposer's figures
-    unverified: Vec<String>,             // operations AND reads this plan stands on that have not met a real device
+    engine: Option<{ input_hash, claimed, recomputed, agrees: bool }>,   // the engine's own recomputation, shown beside the
+                                         // proposer's figures. Both are documents of the score in the same shape and
+                                         // with its names (q, a, harm, gain, channel ...); `claimed` may lack figures
+    unverified: Vec<String>,             // operations AND reads this plan stands on that have not met a real device, by
+                                         // the profile's names: set_channel, set_scan, a survey's id, guard, allowed,
+                                         // effective_scan_list, config_check, single_peer, and reads
 }
 ```
 
@@ -2767,9 +2785,16 @@ as far as `room` allows, and the deadline it sets counts as an estimate
 `measured` is true only when a figure that is not flagged set the follow
 deadline: its triple is over the estimate and not under what a capped
 flagged figure gives. `outage_worst_s` is a promise as well as a figure:
-"the link did not come back" is never said before it has passed, because
-the way home is counted from the last moment the old frequency was applied,
-and that may be the guard's own run (`rollback.rs`).
+"the link did not come back" is never said before it has passed, because the way home is counted from the last moment the old frequency was
+applied, and that may be the guard's own run (`rollback.rs`).
+
+`guard.delay_s` is the least a revert is armed for. On a device that counts
+from its start the entry is due up to half a minute later ("The dead-man
+switch"), and the executor works with the due time it read back. What no
+figure here holds is a master that restarts while the revert is armed: it
+puts the old frequency back within four times `guard.delay_s` and a minute of
+its start, and every plan with a guard on such a device says that beside
+`outage_worst_s`, in those words.
 
 The follow deadline and `outage_worst_s` are shown at approval, with the
 sentence "sessions and routing adjacencies across this link will be torn
@@ -2793,7 +2818,7 @@ Today a RouterOS radio line produces no protected hit at all. New kinds:
 |---|---|---|
 | `radio_management_path` | a radio change on a device reached through its own link (a far slave being prepared, or its revert being tested) | critical |
 | `radio_unverified_write` | the plan can be applied only because `changes.allow_unverified_writes` is on. The subject lists the operations and reads in it that have met no real device, and says that the setting is installation-wide | critical |
-| `radio_link_down_return` | every move home, whether or not the peer is registered when it is planned: "the link may be down when this is sent, and Nocturne cannot test the path, the signal or the slave's list first; the slave's list is shown as it was last read on <date>", and, where the plan goes ahead of an armed revert on the slave (`plan.rs`, step 2), "a revert armed on <slave> at <time> may still put back <list>, which looks on <target>", or, for one that restores nothing, "a revert armed on <slave> at <time> may still run; it changes nothing on the radio". Typing the device names confirms exactly that ("The order", a move home) | high |
+| `radio_link_down_return` | every move home, whether or not the peer is registered when it is planned: "the link may be down when this is sent, and Nocturne cannot test the path, the signal or the slave's list first; the slave's list is shown as it was last read on <date>", and, where the plan goes ahead of an armed revert on the slave (`plan.rs`, step 2), "a revert armed on <slave> at <time> may still put back <list>, which looks on <target>", or, for one that restores nothing, "a revert armed on <slave> at <time> may still run; it changes nothing on the radio". Typing the device names confirms exactly that, and every other protected hit of the plan, each of which stands beside the name ("The order", a move home) | high |
 | `radio_only_path` | other inventory devices are behind this link; they are **listed in the hit's subject**, with "and possibly others Nocturne cannot see" | high |
 | `radio_slave_unseen` | master only: Nocturne cannot read the slave's list, country, regulatory mode or power mode, and the subject names each. "If the slave does not look on <f>, the link is down until the revert at <time>, provided it still looks on <present>; Nocturne cannot read its list." Approving is the person's statement that it will. | high |
 | `radio_master_serves_many` | the master's mode can take more than one station and no cap of one was read. "Stations that are off right now are not prepared and may not find this master again." | high |
@@ -2801,7 +2826,7 @@ Today a RouterOS radio line produces no protected hit at all. New kinds:
 | `radio_survey_outage` | every survey: the outage, and "no revert protects a survey: it changes no configuration" | high |
 | `radio_drill_may_blink` | every drill: "setting a radio to the value it already has may restart it; whether it does on this device is what this test records" | medium |
 | `radio_guard_remove` | every removal of a leftover revert: what it would have restored, and "cannot be undone" | high |
-| `radio_config` | a `Lines` or `Intended` change touches a line the stack's `menu` pattern matches. The hit says to use a retune instead, and why: on a device whose changes the planner cannot predict (RouterOS, the lab radio) it adds "on this device a typed radio change has no revert and, because its result cannot be predicted, is put back as soon as it is sent". | high |
+| `radio_config` | a `Lines` or `Intended` change touches a line the stack's `menu` pattern matches. The hit says to use a retune instead, and why: on a device whose changes the planner cannot predict (RouterOS, the lab radio) it adds "on this device a typed radio change has no revert, is not checked, and is not put back by itself". | high |
 | `radio_regulatory` | a `Lines` or `Intended` change touches a property on the stack's `never` list | critical |
 
 `protect::is_management_or_access` learns `radio_management_path` by name, so
@@ -2852,7 +2877,7 @@ has no baseline signal, and that is recorded, not refused.
 | 1 | If the slave is not reached directly: arm its guard with "put the scan list back", delay `follow_deadline_s + management_return_s + margins`. Read back that it is armed (below). | The master is not touched by this change at all. |
 | 2 | Set the new list. | The master has not moved, so the slave finds it where it was. If changing the list restarts the radio (not known), the link drops and re-forms on the old frequency. |
 | 3 | Wait for the link, then for the slave to answer; read it back: associated with this master, and the list reads exactly as planned. A session lost in this step is expected and is judged by this read, not rolled back on sight. | Proves the list took effect. A list that does not read back as planned is put back (sent, or by the guard) and the change ends `rolled_back`. |
-| 4 | Disarm, and read back that **no** guard of Nocturne's is on the slave; that read closes the ledger entry. If the read cannot be made, the change waits past the guard's due time and reads again. It then has four endings, and the fourth has a bound. The entry is gone and the list is as planned: `applied`. The entry is gone and the list is as it was: `rolled_back`, the guard having done its work (with or without its mark: under "The dead-man switch"). An entry is still there: `failed`, "an armed revert was left behind", at once and not at the next planning. **The slave cannot be read by the guard's due time plus `return_deadline_s` plus `management_return_s`**: `failed`, "the slave is unreachable; a revert armed at <time> may still be on it, and if the device restarted it runs one interval after it next starts". The lock and the holds are released, the engine raises its alert, and the ledger entry stays open. | A retune is refused while the ledger names either device or either radio, so a slave's revert can never fire after a master has moved, also when the slave was dark when the retune was planned. (A move home goes ahead only of a revert that would put back a list that looks where the master goes: `plan.rs`, step 2.) The entry re-arms from every boot, which is what lets it survive one; without the bound a slave that lost power would hold the lock for as long as it was dark, and no other link could go home that night. The bound allows what the slave needs after its revert runs: a list put back may restart its search. |
+| 4 | Disarm, and read back that **no** guard of Nocturne's is on the slave; that read closes the ledger entry. If the read cannot be made, the change waits past the guard's due time and reads again. It then has four endings, and the fourth has a bound. The entry is gone and the list is as planned: `applied`. The entry is gone and the list is as it was: `rolled_back`, the guard having done its work (with or without its mark: under "The dead-man switch"). An entry is still there: `failed`, "an armed revert was left behind", at once and not at the next planning. **The slave cannot be read by the guard's due time plus `return_deadline_s` plus `management_return_s`**: `failed`, "the slave is unreachable; a revert armed at <time> may still be on it, and if the device restarted it runs within four times its delay and a minute of the device's next start". The lock and the holds are released, the engine raises its alert, and the ledger entry stays open. | A retune is refused while the ledger names either device or either radio, so a slave's revert can never fire after a master has moved, also when the slave was dark when the retune was planned. (A move home goes ahead only of a revert that would put back a list that looks where the master goes: `plan.rs`, step 2.) The entry re-arms from every boot, which is what lets it survive one; without the bound a slave that lost power would hold the lock for as long as it was dark, and no other link could go home that night. The bound allows what the slave needs after its revert runs: a list put back may restart its search. |
 
 **Moving a master** (`RadioRetune`; the master is reached directly):
 
@@ -2863,9 +2888,13 @@ has no baseline signal, and that is recorded, not refused.
 | 3 | master | **The reach test**, then the follow. Read the master's registration table back to back, each read sent as soon as the previous one has been answered, from the moment the `set` returned until the test has passed; after that every `follow_poll_s` (2), until `peer_mac` is registered, the master reports the target channel and is not in a radar-wait state; all of it within `follow_deadline_s`. The test **passes** when two reads in a row are answered showing the peer not registered. The time each read was sent and answered, and what it showed, are recorded. | The second of those reads was sent after the first answer had arrived, so after the master had dropped its peer. From that moment until the peer registers again, a request that has to cross the link cannot reach the master, and the answer it gets afterwards shows the peer. So two such answers in a row come only from a master Nocturne reaches without its link, whichever way the answers travel back. One answer is not enough, nor is the `set`'s own return: either can have crossed, or left, before the radio stopped. A test that did not pass means this change is never confirmed (`rollback.rs`). A slave that is back before the second answer arrives also leaves it not passed: a revert, never a stranded master, and neither the channel nor the master is blamed. |
 | 4 | slave | Where the slave is manageable: poll until it answers and reports itself associated **with this master's address** on the target channel; at most `management_return_s`. A slave that associated with somebody else has not followed. | |
 | 5 | both | Verify (below). | |
-| 6 | master | Confirm. Read the guard: present, its mark not in the log, at least `confirm_margin_s` left **by the device's own figure**. Read the device's uptime: **it has not restarted since the guard was armed**. Read its clock: **it has moved on by the link clock's time since the arming, within the guard's `tolerance_s`**. Read `leftover` on a manageable witness: nothing. Then remove the guard; read back that it is gone; **read the master's frequency once more.** | A revert that fired a moment before the removal is seen here, not recorded as success. With less than the margin left, the confirmation is not attempted: the device reverts and the change is recorded as reverted. A master that restarted in the middle is not confirmed either: its entry was re-timed from the boot, and "present, never run" no longer means what it meant. A clock stepped in the middle (a time server correcting it; summer time, where the device keeps local time) makes the device's own figure for the time left mean nothing: not confirmed. |
+| 6 | master | Confirm. Read the guard: present, its mark not in the log, at least `confirm_margin_s` left **by the device's own figure**. Read the device's uptime: **it has not restarted since the guard was armed**. Read its clock: **it has moved on by the link clock's time since the arming, within the guard's `tolerance_s`**. Read `leftover` on a manageable witness: nothing. Then remove the guard; read back that it is gone; **read the master's frequency once more.** | A revert that fired a moment before the removal is seen here, not recorded as success. With less than the margin left, the confirmation is not attempted: the device reverts and the change is recorded as reverted. A master that restarted in the middle is not confirmed either: its entry counts again from the boot, and "present, never run" no longer means what it meant. A clock stepped in the middle (a time server correcting it; summer time, where the device keeps local time) makes the device's own figure for the time left mean nothing: not confirmed. |
 | 7 | witness | **Before the change is marked**, on an ending in which the peer registered (confirmed on the target, or home after a revert): where the witness is manageable, wait up to `management_return_s` for it to answer, and read its uptime once. The blame column of `rollback.rs` and the follow figure are decided after that read, never before it. A witness that does not answer in that time counts as master only for both, and the record says so. On any other ending (the link did not come back; the session to the master was never regained) there is no blame to decide and no figure to take: nothing is waited for, the record says that the witness's uptime was not read, and the engine's alert is raised as soon as the ending is known. | The change ends the moment the peer registers, some 30 s before a slave reached through the link answers. A slave that lost power at the `set` and came home must not get the target quarantined, nor give its boot time to the link as a follow figure. |
 | 8 | both | Final backup; release; record the follow time (flagged "may include a restart" where the slave's uptime could not be read, and with the length of the slave's list it was taken with, under "Timers") and the management-return time actually seen, and the reach test's outcome as the master's latest. | They feed the next plan's timers, and the next plan's note. |
+
+Steps 7 and 8 come after the decision. One that fails takes nothing back: the
+change keeps the ending it has, and the failed step says what was not read or
+not stored.
 
 **Master only.** The same, without step 4, and step 7 has no witness to
 wait for: the follow figure is flagged "may include a restart". The slave is
@@ -2911,7 +2940,8 @@ the peer registering again inside `return_deadline_s` (fact 5); without one,
 as the second branch says. Because a move home names no witness, any alarm
 it raises quotes the slave's facts from the engine's last reads, **each with
 the date it was read**. **What the person confirms by typing the device
-names**: that the link is down now, or may be by the time this is sent;
+names**: every other protected hit of the plan, as on any plan; that the
+link is down now, or may be by the time this is sent;
 that Nocturne could not test the path, the signal or the slave's list
 before sending (the list shown is the one last read, with its date); where
 the plan goes ahead of an armed revert on the slave (`plan.rs`, step 2),
@@ -2933,11 +2963,14 @@ is removed and read back if that can be done at once, and is otherwise left to
 fire, which sets what the device already has. After step 2 the old frequency
 is sent to the master if its session answers, and the executor stops without
 waiting for the way home: the guard and the restart rule below finish it. The
-change stays `applying`.
+change stays `applying` until the next start. Its job ends `cancelled` after
+an ordinary close and `failed` after a crash; a page that finds a change
+`applying` whose job has ended calls it interrupted, and not at work.
 
 **A restart of Nocturne during a radio change.** At the next start the change
-is found `applying`. `db::recover_interrupted`, which today fails every such
-change at start-up, leaves radio changes to this rule. For a radio change the
+is found `applying`. `db::recover_interrupted`, which at start-up closes every
+such change with a last step `apply` that failed and marks the devices it had
+not begun on `skipped`, leaves radio changes to this rule. For a radio change the
 engine first takes the radio lock of its world again, then holds both
 devices again (`connect::hold`; the master alone on a move home, which
 names no witness), so that no monitor read or backup takes their sessions
@@ -3365,9 +3398,9 @@ frequency again: where the device's drill proof says a same-value set
 restarts the radio (`blinked: true`), or does not say (a stage 2 run with no
 peer, and every borrowed stage 2, leave it unknown), the guard's own run
 starts the wait afresh. So "did not come back" is never said before the
-guard's due time plus `return_deadline_s`, which is the `outage_worst_s`
-the plan promised, and a link two minutes from returning through a radar
-wait is not declared lost.
+guard's due time plus `return_deadline_s`, which is what the
+`outage_worst_s` of the plan promised, and a link two minutes from returning
+through a radar wait is not declared lost.
 
 The last column says whether the row is evidence about the target channel.
 Only such a row quarantines the target, after a forward move that ended home;
@@ -3386,10 +3419,10 @@ read.
 | Link up, signal below the floor, or it dropped again within `stable_s` | it followed, and the channel is bad | Revert. | Yes, unless the uptime of either device, where it can be read, shows it restarted inside the change (master only, the slave's cannot be read, and the record says so); and no where the floor that failed rests on an assumed term (master only: the slave's permitted power, under `verify.rs`), with the record saying "the floor rested on the slave's permitted power, which could not be read" |
 | **The reach test did not pass** (no two reads in a row answered showing the peer gone, between the `set` and the peer's return) | the master is reached through its link whatever was computed; or Nocturne's own path failed in those seconds; or the slave came back before a second read | **Never confirmed in this change, whatever is read afterwards.** The revert is sent as soon as the master answers; if it does not answer, the guard fires. The outcome, with every read's times, is kept as the master's latest reach test. | No |
 | The session to the master is lost and stays lost | something on the way to it depended on this channel, or Nocturne's own path failed | Not confirmed. Reconnect until the guard's due time plus `return_deadline_s` plus `management_return_s`: the guard brings the master home, the slave then needs up to `return_deadline_s` to find it and management its own allowance. When the master answers it is read, and the ending is one of the two "after a revert" rows. Only when it has not answered by then: `failed`, with the ledger entry left open, as in the slave's fourth ending. | No |
-| The master's uptime shows it restarted while the guard was armed | power, or a watchdog | Not confirmed. Revert; the entry, re-timed from the boot, is left to fire. | No |
+| The master's uptime shows it restarted while the guard was armed | power, or a watchdog | Not confirmed. Revert; the entry, which counts again from the boot, is left to fire, within four times its delay and a minute of that. | No |
 | The master's clock moved by more or less than the link's clock since the arming | a time server stepped it, or summer time where it keeps local time | Not confirmed. Revert. | No |
 | Cancel, or shutdown, after the `set` | a person, or Nocturne stopping | Not confirmed. Revert (at shutdown: the old frequency sent if the master answers, the rest left to the guard and the restart rule). | No |
-| After a revert: the peer registers on the old channel in time | home: the way home is verified by that registration inside `return_deadline_s` and by nothing more, because it restores what the link lived on (fact 5) | Remove the guard and read it back as gone; or, where the entry is already gone and the master is on the old values, `guard_fired` (with its mark, or "its mark could not be found"). `rolled_back` either way. The time the slave took to find the master on the old channel is recorded as a follow time. After a **forward** move whose row blames the channel, the candidate is quarantined. After a **return** nothing is quarantined: the link stays on the channel it tried to leave and a person is told what was tried and what was seen. The radio feature proposes no second move of that link the same night; that is its ranking, and the engine does not refuse a person's plan for it. | |
+| After a revert: the peer registers on the old channel in time | home: the way home is verified by that registration inside `return_deadline_s` and by nothing more, because it restores what the link lived on (fact 5) | Remove the guard and read it back as gone; or, where the entry is already gone and the master is on the old values, `put_back` (with its mark, or "its mark could not be found"). `rolled_back` either way. The time the slave took to find the master on the old channel is recorded as a follow time. After a **forward** move whose row blames the channel, the candidate is quarantined. After a **return** nothing is quarantined: the link stays on the channel it tried to leave and a person is told what was tried and what was seen. The radio feature proposes no second move of that link the same night; that is its ranking, and the engine does not refuse a person's plan for it. | |
 | After a revert: it does not | **the link did not come back** | `failed`. The engine raises the `critical` alert. It names both devices and the properties that were set (by name, never a line), when the guard was or is due, and the facts as last seen, each with the date it was read: when each end last answered, the channel and the master the slave last reported, the slave's scan list as last read, and the master's frequency now. A change with no witness (master only, a move home) has only the engine's earlier reads of the slave, which may be weeks old, and the dates say so. The guard is left to fire, the device is read again after its due time, and nothing further is attempted. | |
 | After confirmation: the master is on a frequency Nocturne did not put it on | the device, or a person, moved it | **Not fought.** Recorded as `moved_by_itself`, and by the engine as an outside move; the next evaluation starts from fresh reads. | |
 
@@ -3443,10 +3476,11 @@ later, together with the narrowed exemption, so no radio change ever carries
 
 **The undo of an older change leaves a radio as it is.** r9's undo of an
 ordinary change is an exact intended configuration, the stored `before`, and
-for RouterOS the lines that reach it are worked out with `hier::remediate`:
-`remediate_routeros` re-sends, word for word, every line of the stored
-version that the device no longer has, then removes every `add` line the
-stored version lacks (read in the code). A radio is one export line holding
+the lines that reach it are worked out with `hier::remediate`, which sends
+again every line of the stored version that the device no longer has. (For a
+device type that says `config.computed: false`, as RouterOS does today,
+nothing is worked out and there is no such undo; this rule holds for the lab
+radio now and for RouterOS on the day its profile drops that.) A radio is one export line holding
 every property, so the undo of a three-week-old change of the SNMP contact
 would put the radio back on that week's frequency and, on a slave, that
 week's scan list, which may no longer hold its master's channel; and it
@@ -3471,9 +3505,10 @@ its base is the backup that apply took just before sending, after its
 drift check, so the only radio line it can put back is one this change's
 own commands changed, and a radio line a person typed is undone with the
 rest of the change. On a device whose changes the planner cannot predict
-(RouterOS, the lab radio) every `Lines` change fails its check, so a typed
-frequency is sent and put back at once, with no revert armed for either;
-`radio_config` says so before approval. A `Lines` change that a person typed
+(RouterOS, the lab radio) a `Lines` change is not checked against a
+prediction, and on RouterOS nothing is sent to take it back, so a typed
+frequency stays as it is, with no revert armed for it; `radio_config` says so
+before approval. A `Lines` change that a person typed
 and that touches a radio's menu is sent as typed, with `radio_config` or
 `radio_regulatory` and their typed confirmation.
 
@@ -3514,8 +3549,11 @@ struct Proof {
 A proof is valid while the device's software, the account and the lines'
 hash are what they were. A proof is of a class, and it only justifies the
 same class: a guard proof made while the device was reached directly does not
-cover a device now reached through its link; a retune proof names the slave
-that followed. A guard proof is complete when both stages passed on the
+cover a device now reached through its link. `unknown` is no class: a guard
+proof made while the way was unknown covers nothing, and while the present way
+is unknown no guard proof counts, so a slave whose way cannot be worked out is
+neither drilled to any use nor prepared until it can. A retune proof names the
+slave that followed. A guard proof is complete when both stages passed on the
 device, or when its frame passed on the device and its real line is taken,
 for a master on a radar or unknown channel, from a stage 2 that passed on
 another radio of the same role, software, account and line
