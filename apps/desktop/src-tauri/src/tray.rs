@@ -504,7 +504,14 @@ impl Places for Toolkit<'_> {
 /// The number, from the engine to the main thread, where it is shown.
 pub fn show_count(handle: &AppHandle, signs: &Arc<Signs>, firing: u64) {
     let (main, signs) = (handle.clone(), signs.clone());
-    let _ = handle.run_on_main_thread(move || signs.said.count(&signs.toolkit(&main), firing));
+    let _ = handle.run_on_main_thread(move || {
+        signs.said.count(&signs.toolkit(&main), firing);
+        let window = main.get_webview_window(crate::MAIN_WINDOW);
+        let state = main.try_state::<Arc<crate::State>>();
+        if let (Some(window), Some(state)) = (window, state) {
+            state.attention.count(&window, firing);
+        }
+    });
 }
 
 /// The tray icon's picture.
@@ -1203,6 +1210,14 @@ mod tests {
                 .next()
                 .unwrap_or_else(|| panic!("nothing starts `{follower}`:\n{start}"));
             assert!(spawned.contains(drives), "{follower} {drives}:\n{spawned}");
+        }
+
+        // The number ends a request for attention too, not only the signs.
+        let tray = include_str!("tray.rs");
+        let shown = &tray[tray.find("\npub fn show_count(").expect("it is shown")..];
+        let shown = &shown[..shown.find("\n}").expect("a function ends")];
+        for needed in ["said.count(", "attention.count(&window, firing)"] {
+            assert!(shown.contains(needed), "`{needed}`:\n{shown}");
         }
     }
 }

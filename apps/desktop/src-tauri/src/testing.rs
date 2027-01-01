@@ -58,6 +58,11 @@ impl FakeWindow {
         self.attention.focus_changed(self, focused);
     }
 
+    /// The number of alerts that need attention was read.
+    pub fn count(&self, firing: u64) {
+        self.attention.count(self, firing);
+    }
+
     /// The notifications shown since the last call, as (title, body).
     pub fn shown(&self) -> Vec<(String, String)> {
         std::mem::take(&mut *self.shown.lock())

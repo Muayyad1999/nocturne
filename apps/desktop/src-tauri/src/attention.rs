@@ -7,7 +7,9 @@
 //! it its own way. Asked again for each alert announced, and taken back once
 //! the window has the focus — which Linux needs, where the hint stays until
 //! somebody clears it (on macOS taking it back does nothing: activating the
-//! application is what ends the bouncing).
+//! application is what ends the bouncing). Taken back as well once no alert
+//! needs attention any more: a button must not go on flashing for what
+//! somebody else has acknowledged, or what is over.
 //!
 //! On Windows that is too late, because tao passes nothing on for the window
 //! that is active, taking back included. The flashing for a critical alert
@@ -104,6 +106,13 @@ impl Attention {
         }
     }
 
+    /// How many alerts need attention now: with none, nobody has to come.
+    pub fn count(&self, taskbar: &impl Taskbar, firing: u64) {
+        if firing == 0 {
+            self.take_back(taskbar);
+        }
+    }
+
     /// The window came to the front, or left it.
     pub fn focus_changed(&self, taskbar: &impl Taskbar, focused: bool) {
         self.focused.store(focused, Ordering::SeqCst);
@@ -118,6 +127,7 @@ mod tests {
     use super::*;
     use crate::testing::Desktop;
     use serde_json::json;
+    use std::time::Duration;
 
     #[tokio::test(start_paused = true)]
     async fn the_window_asks_for_attention_while_away_and_takes_it_back_when_focused() {
@@ -154,6 +164,42 @@ mod tests {
         desktop.window.focus(false);
         desktop.raise("critical", json!({})).await;
         assert_eq!(desktop.window.asked(), [CRITICAL]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_window_stops_asking_once_somebody_has_every_alert_or_it_is_over() {
+        let desktop = Desktop::start().await;
+        let window = desktop.window.clone();
+        tokio::spawn(crate::tray::count_alerts(&desktop.app, move |firing| {
+            window.count(firing);
+        }));
+        // The number is read at most once a second.
+        let a_while = Duration::from_secs(2);
+
+        let core = desktop.raise("critical", json!({})).await;
+        let link = desktop.raise("high", json!({})).await;
+        tokio::time::sleep(a_while).await;
+        assert_eq!(desktop.window.asked(), [CRITICAL]);
+
+        // A colleague takes one at another screen. The other still needs
+        // somebody.
+        let taken = json!({"id": core["id"], "note": "on my way"});
+        desktop.rpc("alerts.ack", taken).await;
+        tokio::time::sleep(a_while).await;
+        assert_eq!(desktop.window.asked(), []);
+        desktop
+            .rpc("alerts.resolve", json!({"id": link["id"]}))
+            .await;
+        tokio::time::sleep(a_while).await;
+        assert_eq!(desktop.window.asked(), [None]);
+
+        // Over before anybody counted it.
+        let blink = desktop.raise("critical", json!({})).await;
+        desktop
+            .rpc("alerts.resolve", json!({"id": blink["id"]}))
+            .await;
+        tokio::time::sleep(a_while).await;
+        assert_eq!(desktop.window.asked(), [CRITICAL, None]);
     }
 
     /// Records what was asked of it, in order.

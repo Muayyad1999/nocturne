@@ -829,7 +829,9 @@ the same things: the alert's `screens` and the channels.
   window forward, which Windows needs: tao passes nothing on for the window
   that is active, and while a critical alert's flashing ends there by itself,
   the few flashes of any other would go on in front of the person who has
-  just clicked the notification. While a critical alert's request stands, a
+  just clicked the notification. It is taken back too when the count below
+  reads zero: what somebody else has acknowledged, or what is over, is
+  nothing to come for. While a critical alert's request stands, a
   lesser alert makes none: on Windows a request replaces the one before it,
   and its few flashes would end the flashing that was to go on until somebody
   comes. A window hidden in the tray has no taskbar button and is asked for
@@ -1189,6 +1191,7 @@ the window behind a small trait, as `src/events.rs` puts the windows:
 * `an_alert_on_a_channel_the_shell_has_not_read_yet_is_decided_after_reading_the_channels`
 * `the_window_asks_for_attention_while_away_and_takes_it_back_when_focused`
 * `a_request_is_taken_back_before_the_program_brings_the_window_forward`
+* `the_window_stops_asking_once_somebody_has_every_alert_or_it_is_over`
 * `a_window_hidden_in_the_tray_is_asked_for_nothing_and_comes_back_without_flashing`
 * `the_tray_and_badge_count_firing_alerts_on_enabled_screen_channels`
 * `the_marked_icons_differ_from_the_plain_ones_only_in_their_mark`

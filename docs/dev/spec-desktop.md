@@ -103,6 +103,9 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   says how many: "Nocturne — 2 alerts need attention" when it is pointed at,
   and the same words in the menu, "Show Nocturne — 2 alerts need attention",
   which is where Linux says them, since an indicator there has no tooltip.
+  It always appears with the product's name alone and takes the number once
+  it is there, because Windows keeps what an icon says as it appears for its
+  name, and a screen reader reads that out first for as long as it is there.
   The number is the engine's (`alerts.summary`, `on_screens.firing`), read at
   the start and after every `alerts.changed` and channel event, at most once
   a second; when it cannot be read the sign stays as it is, because unknown
@@ -233,12 +236,13 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   hint), and takes it back when it is — and before the shell itself brings
   the window forward, because on Windows tao passes nothing on for the
   window that is active, and the button would go on flashing in front of the
-  person. A window hidden in the tray has no taskbar button and is asked for
-  nothing. The events are read from the engine's
-  own stream (`App::subscribe`, `notify::watch`), not from the window
-  channel, which a script in the page could write to, and the channels and
-  the count through `App::rpc`; the page has no permission to notify, to ask
-  for attention or to touch the tray. Clicking a notification brings the
+  person — and once no alert needs attention any more, because somebody
+  else has them or they are over. A window hidden in the tray has no taskbar
+  button and is asked for nothing. The events are read from the engine's own
+  stream (`App::subscribe`, `notify::watch`), not from the window channel,
+  which a script in the page could write to, and the channels and the count
+  through `App::rpc`; the page has no permission to notify, to ask for
+  attention or to touch the tray. Clicking a notification brings the
   window forward — shown, restored, focused — on every platform: the shell
   registers the plugin's action handler (`on_action`, `tap`) before the
   first notification can be shown, since one shown while nothing listens
@@ -572,6 +576,19 @@ the free edition's identifier and name.
    * everything resolved: the plain icon, "Nocturne", and no dot. Ended and
      started again with alerts firing, icon and button are marked from the
      start; with the setting turned off the icon goes and the dot stays.
+   The tray was looked at once more there on 1 January 2027, with the code as
+   it is now:
+   * pointed at, the icon says "Nocturne — 2 alerts need attention", "1 alert
+     needs attention" as one is resolved, and "Nocturne" with no mark after
+     the last; and it is called "Nocturne" throughout, also after it was
+     hidden and came back with alerts firing. Before, it went on being called
+     "Nocturne — 3 alerts need attention" with none left;
+   * Windows' taskbar (`explorer.exe`) ended and started again with two
+     firing: the tray icon is back by itself with its mark and its words, and
+     the dot is on the button again as soon as the window has gained or lost
+     the focus. The toolkit puts that icon back with the words it has just
+     then, so it keeps them for its name until it is hidden or Nocturne is
+     started again.
    The parts that need no window are ordinary unit tests: the startup error
    and its log line (`src/startup.rs`), the late log file (`src/logging.rs`),
    which folder a second launch asked for and which arguments are refused
