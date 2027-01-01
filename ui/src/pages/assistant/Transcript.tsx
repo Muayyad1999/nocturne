@@ -38,10 +38,17 @@ function Notice({ children, tone = 'info' }: { children: ReactNode; tone?: 'info
 }
 
 function Blocks({ blocks }: { blocks: readonly LiveBlock[] }) {
+  // The second thought is the second thought, in the running answer and in
+  // the stored one. Its place among all the blocks is not the same in both:
+  // the engine leaves out a text of nothing but line breaks, and there is no
+  // mark in there for what this window missed.
+  const count = new Map<string, number>();
   return (
     <>
-      {blocks.map((block, index) => {
-        const key = `${index}-${block.type}`;
+      {blocks.map((block) => {
+        const nth = (count.get(block.type) ?? 0) + 1;
+        count.set(block.type, nth);
+        const key = `${block.type} ${nth}`;
         switch (block.type) {
           case 'text':
             return <AssistantText key={key} text={block.text} />;
@@ -51,6 +58,13 @@ function Blocks({ blocks }: { blocks: readonly LiveBlock[] }) {
             return <ToolStep key={block.call_id} block={block} />;
           case 'notice':
             return <Notice key={key}>{block.text}</Notice>;
+          case 'missed':
+            return (
+              <Notice key={key}>
+                Some of this answer did not reach this window. The engine has all of it, and it
+                appears here when the turn ends.
+              </Notice>
+            );
           case 'error':
             return (
               <Notice key={key} tone="crit">
@@ -96,9 +110,44 @@ function Turn({
   );
 }
 
+/**
+ * An answer, running or stored. One component for both: when the stored one
+ * takes the running one's place, React keeps what is in it only if it finds
+ * the same parts in the same places.
+ */
+function Answer({
+  blocks,
+  usage,
+  partial = false,
+  working = false,
+}: {
+  blocks: readonly LiveBlock[];
+  usage?: TokenUsage | null;
+  partial?: boolean;
+  working?: boolean;
+}) {
+  return (
+    <Turn role="assistant" usage={usage}>
+      {partial && (
+        <Notice>
+          This answer was already being written when this window attached. What came before is
+          with the engine and appears here when the turn ends.
+        </Notice>
+      )}
+      <Blocks blocks={blocks} />
+      {working && (
+        <p className={styles.working}>
+          <Spinner size={13} label={null} />
+          Working
+        </p>
+      )}
+    </Turn>
+  );
+}
+
 export interface TranscriptProps {
   messages: readonly UiMessage[];
-  pendingUser: { text: string } | null;
+  pendingUser: { turn_id: string; text: string } | null;
   live: LiveTurn | null;
   /** Shown under the live turn: the approval cards, the stop button. */
   footer?: ReactNode;
@@ -110,42 +159,52 @@ export interface TranscriptProps {
  *
  * The stored messages come from `ai.chats.get`; the live turn is built from
  * the event stream and is thrown away the moment the stored copy of it
- * arrives, so nothing is ever shown twice.
+ * arrives, so nothing is ever shown twice. To the reader the two are one
+ * answer: they have one key, and so do the blocks in them, or a step that
+ * somebody has just opened would close, and lose the focus, at the moment the
+ * answer is finished.
  */
 export function Transcript({ messages, pendingUser, live, footer }: TranscriptProps) {
+  const used = new Set<string>();
+  // One message a turn and role is what the engine writes, not what it
+  // promises: another one goes by its own id.
+  const keyOf = (role: string, turn: string, otherwise: string) => {
+    const key = used.has(`${role} ${turn}`) ? otherwise : `${role} ${turn}`;
+    used.add(key);
+    return key;
+  };
+  // One list, because React looks for a key only in the list it was in.
+  const turns = messages.map((message) => {
+    const key = keyOf(message.role, message.turn_id, message.id);
+    return message.role === 'user' ? (
+      <Turn key={key} role="user" usage={message.usage}>
+        <UserText blocks={message.blocks} />
+      </Turn>
+    ) : (
+      <Answer key={key} blocks={message.blocks} usage={message.usage} />
+    );
+  });
+  if (pendingUser) {
+    turns.push(
+      <Turn key={keyOf('user', pendingUser.turn_id, 'pending')} role="user">
+        <p className={styles.userText}>{pendingUser.text}</p>
+      </Turn>,
+    );
+  }
+  if (live) {
+    turns.push(
+      <Answer
+        key={keyOf('assistant', live.turn_id, 'live')}
+        blocks={live.blocks}
+        usage={live.usage}
+        partial={live.partial}
+        working={live.running && live.approvals.length === 0}
+      />,
+    );
+  }
   return (
     <div className={styles.transcript}>
-      {messages.map((message) => (
-        <Turn key={message.id} role={message.role} usage={message.usage}>
-          {message.role === 'user' ? (
-            <UserText blocks={message.blocks} />
-          ) : (
-            <Blocks blocks={message.blocks} />
-          )}
-        </Turn>
-      ))}
-      {pendingUser && (
-        <Turn role="user">
-          <p className={styles.userText}>{pendingUser.text}</p>
-        </Turn>
-      )}
-      {live && (
-        <Turn role="assistant" usage={live.usage}>
-          {live.partial && (
-            <Notice>
-              This answer was already being written when this window attached. What came before is
-              with the engine and appears here when the turn ends.
-            </Notice>
-          )}
-          <Blocks blocks={live.blocks} />
-          {live.running && live.approvals.length === 0 && (
-            <p className={styles.working}>
-              <Spinner size={13} label={null} />
-              Working
-            </p>
-          )}
-        </Turn>
-      )}
+      {turns}
       {footer}
     </div>
   );

@@ -40,7 +40,7 @@ struct SessionInfo {
 | `terminal.snapshot` | `{session_id, lines?: 200, redact?: true}` → `{text, lines, redacted}` — the last N lines (at most 10,000) as plain text (escape sequences removed with `nocturne_drivers::term`), for "explain this", copy and capture. Device secrets are hidden unless `redact: false`, and such a read is audited (see "What is read back") |
 | `terminal.close` | `{session_id}` → `{}` |
 | `terminal.list` | → `[SessionInfo]` |
-| `terminal.classify` | `{device_id, text}` → `[{line, class, reason}]` — what the device's policy thinks of each line, so the UI can warn before a paste that reloads a switch |
+| `terminal.classify` | `{device_id, text}` → `[{line, class, reason}]` — what the device's policy thinks of each line, so the UI can warn before a paste that reloads a switch. `class` is `read_only`, `change`, `disruptive` or `dangerous`, from harmless to worst (`docs/profiles.md`, `policy`) |
 | `terminal.serial_ports` | → `[SerialPortInfo]` (local access only) |
 | `terminal.snippets.list` | `{profile?, session_id?, query?}` → `[Snippet]`: `{id, name, text, profile, tags, created_at, updated_at, variables: [{name, default?}], problem?, chosen?, chosen_instead?}`, by name. `session_id` (or `profile`, not both) asks for one session's snippets and adds `chosen` (see "Snippets") |
 | `terminal.snippets.save` | `{id?, name, text, profile?, tags}` → the snippet as `list` gives it. With an `id` it **replaces the whole record**: a field that is left out is erased (`tags`) or reset (`profile` → any device), so a client sends back every field, including the ones it does not show |
@@ -393,12 +393,21 @@ other code calls `terminal.input` with pasted text.
 1. Normalises line endings: CRLF, a bare CR and LF each become one line
    break. (`terminal.classify` splits on LF only; text with bare carriage
    returns would otherwise be judged as a single line.)
-2. Asks `terminal.classify` with the session's device. If the policy cannot
-   be asked, the paste is not blocked; the question says so.
+2. Asks `terminal.classify` with the session's device and, while typing is
+   being broadcast, with every other device the text would reach: a line is
+   what the worst of them makes of it. If a policy cannot be asked, the paste
+   is not blocked; the question says so.
 3. Asks the person when the text has more than one line, when any line is
    not read-only, or when typing is being broadcast to several sessions.
-   One read-only line goes straight through. The Terminal screen shows the
+   One read-only line goes straight through; a line that hides a key press,
+   such as the Ctrl+U that takes back what stands before it, is none
+   (`docs/profiles.md`, `policy`). The Terminal screen shows the
    sheet with every line and its class; other screens a plain confirm dialog.
+   Both count the lines that are dangerous, disruptive (a radio survey) or
+   change the configuration, and give the worst line's reason in the policy's
+   own words, without the middle of a command that is a whole script. The
+   button that says yes is red when a line is disruptive or dangerous: either
+   takes something down, the radio or the device.
 4. Sends once, after the answer — never before it, and nothing at all on
    "Cancel". Pastes are handled strictly one after another.
 
@@ -480,7 +489,12 @@ count, bounded memory, bytes intact).
 Interface (`ui/src/pages/terminal/*.test.ts`, `ui/tests/terminal.spec.ts`
 against a real `nocturne-server` and a console that records what it ran and
 the bytes it was sent): a browser paste is held until answered and sent once;
-"Cancel" sends nothing; CRLF arrives as one CR per line; a program that asked
+"Cancel" sends nothing; a survey is told apart from a change and a reload by
+its class and in the policy's words, and is asked about when it is one line,
+also when it hides behind a read and a Ctrl+U;
+a paste while typing is broadcast is judged by every device it reaches; the
+question fits the window however long a command is;
+CRLF arrives as one CR per line; a program that asked
 for bracketed paste gets brackets and runs nothing; a hole in the numbering
 stops the screen and re-attaches; editing a snippet keeps its tags and device
 type; a snippet with variables is typed only as the text that was shown and
