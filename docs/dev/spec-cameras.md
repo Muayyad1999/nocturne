@@ -230,13 +230,13 @@ IF NOT EXISTS`, so that no two deliveries meet in the core's list of steps:
 difference a device and day) (S8b); `camera_proof`, `camera_watched` (S10);
 `camera_usual`, `camera_witness` (S13); `camera_view` (S16a), `camera_tour`
 (S16b); `camera_span` (S17); `camera_clip`, `camera_copy`, `camera_case`,
-`camera_mark` (S18); `camera_template` (S19); `camera_setup` (S20);
-`camera_night`, `camera_bridge` (S21); `camera_event`, `camera_rule`,
-`camera_arming`, `camera_inbox` (S22); `camera_firmware`, `camera_house`,
-`camera_reference` (S24); `camera_round` (S25). In changes: `change_consent`,
-`change_worked` (S14), `change_port_login` (S29), `change_standing` (S31). Only
-the core's `logins` and `certificates` (S6a) and `readings` (S8b) are steps of
-`SCHEMA`.
+`camera_mark` (S18); `camera_template` (S19); `camera_setup`,
+`camera_reference` (S20); `camera_night`, `camera_bridge` (S21);
+`camera_event`, `camera_rule`, `camera_arming`, `camera_inbox` (S22);
+`camera_firmware`, `camera_house` (S24); `camera_round` (S25). In changes:
+`change_consent`, `change_worked` (S14), `change_port_login` (S29),
+`change_standing` (S31). Only the core's `logins` and `certificates` (S6a) and
+`readings` (S8b) are steps of `SCHEMA`.
 
 Files under `cameras/` in the data folder: `last/<device_id>-<channel>.jpg`
 (the newest only), `reference/`, `clips/` (a `.json` beside each),
@@ -3117,8 +3117,8 @@ faults included.
 `accounts_a_person_does_not_know_are_shown`.
 
 **S25, on site**: `a_visitor_sees_one_camera_and_nothing_else`,
-`a_visit_keeps_nothing`,
-`the_best_sharpness_is_kept`, `looks_right_keeps_the_reference`,
+`a_visit_keeps_nothing`, `the_best_sharpness_is_kept`,
+`looks_right_keeps_the_reference`,
 `steps_without_a_network_are_kept_and_that_is_said`.
 **S26, plans**: `a_spot_names_the_cameras_that_see_it_and_says_estimate`,
 `a_plan_has_its_list`, `thin_mode_takes_a_tenth`,
@@ -3277,21 +3277,22 @@ open follows the table.
 |---|---|---|
 | **S6a** | F | 27 only logins you chose, tries counted, the last one never sent |
 | **S6b** | C | 28 looking never writes |
-| **S7** | F | 01 one search for every make; 02 networks this PC is not in, from switches and routers; 03 a wrong or factory address, found anywhere; 04 sixty at one address are sixty rows; 05 the state of each as a word, counted; 06 why it believes so, how sure, the family behind a label; 08 *Plug it in now*, newest on top, with a sound; 14 listens first, asks seldom, tries no password; 15 a range typed, pasted, by VLAN, by building, from a file; 16 everything ever seen, first and last time; 18 nothing answers: this PC is looked at first; 20 everything else sorted out by the same proof |
+| **S7** | F | 01 one search for every make; 02 networks this PC is not in, from switches and routers; 03 a wrong or factory address, found anywhere; 04 sixty at one address are sixty rows; 05 the state of each as a word, counted; 06 why it believes so, how sure, the family behind a label; 08 *Plug it in now*, newest on top, with a sound; 14 listens first, asks seldom, tries no password; 15 a range typed, pasted, by VLAN, by building, from a file; 16 everything ever seen, first and last time; 17 a second address for this PC, lent and taken back; 18 nothing answers: this PC is looked at first; 20 everything else sorted out by the same proof |
 | **S8a** | F | 10 found by anything, also by a part of it; 21 lists of other programs, and what they name that is not there |
-|  | N | 06 where it hangs, and what it looks at; 11 a short number for each; 18 old names, still found; 21 notes: key, height, lens, power, whom to call; 25 sees a street, a neighbour, a break room; 26 retired, spare, not mounted yet: not "missing"; 28 words of your own: folder, filter, view, rule |
+|  | N | 06 where it hangs, and what it looks at; 11 a short number for each; 18 old names, still found; 21 notes: key, height, lens, power; whom to call, from its place; 25 sees a street, a neighbour, a break room; 26 retired, spare, not mounted yet: not "missing"; 28 words of your own: folder, filter, view, rule |
 |  | W | 40 finds while you type, and forgives |
 |  | M | 25 a selection with a name |
 |  | R | 11 any list to a spreadsheet, with the columns you see |
-|  | C | 01 one box for everything: "cam 14"; 02 comes back where you were; 03 copies with one click, never a password; 05 a word explained where it stands, with two small pictures; 10 dark, light, large, read aloud; each map also a list; 11 right button and keys, the same everywhere; 13 opens with the last known, with its age; 14 no account, no cloud, no e-mail address; 16 date and units as this PC has them; all words in two files, so a language is a file; 19 nicknames; 21 last used on top; 22 twenty pasted addresses are selected; 30 several sites in one list, each with its state; 31 undo for what is done here; 32 first steps in minutes, each can be skipped |
+|  | C | 01 one box for everything: "cam 14"; 02 comes back where you were; 03 copies with one click, never a password; 05 a word explained where it stands, with two small pictures; 10 dark, light, large, read aloud; each map also a list; 11 right button and keys, the same everywhere; 13 opens with the last known, with its age; 14 no account, no cloud, no e-mail address; 16 date and units as this PC has them; all words in one place, so that a language can come whole; 19 nicknames; 21 last used on top; 22 twenty pasted addresses are selected; 30 several sites in one list, each with its state; 31 undo for what is done here; 32 first steps in minutes, each can be skipped |
 | **S8b** | F | 28 one login for a selection: who took it, who did not |
 |  | H | 01 four lamps, grey with a reason |
-|  | C | 04 the camera's own page, and whether it wants an old plug-in; 27 an error says what to do next; 29 who holds the camera's connections |
+|  | C | 04 the camera's own page, and that it wants an old plug-in, where its file knows; 27 an error says what to do next; 29 who holds the camera's connections |
 | **S9a** | N | 01 names from a pattern, shown before use; 03 where the names differ, and which is newest; 04 closet, floor and building from the switch, a plain one too; 05 says how it was worked out; a person's word wins; 07 folders by place, switch, port, recorder, make, VLAN, by themselves; 08 a move, and whether name and place shall follow; 17 a name that cannot be true; 19 two called the same; 22 the building of forty switches at once, their cameras follow; 23 how exact a place is, in words; 24 a Wi-Fi camera's place from its access point; 27 a silent one keeps its last place, with the time |
 |  | U | 04 on a box: switch and building, port not known, and why; 05 what is not known, counted, each number a click from mended; 06 on this box or that one, until something tells; 11 a written port has date and writer, and is doubted when it moves; 17 behind a radio: the place of the far side; 18 who else hangs there |
 |  | H | 33 a logbook for each camera |
 |  | R | 05 every answer says its coverage; 17 what is still open, a list that gets shorter |
-| **S9b** | F | 11 cameras on a recorder's own sockets; 12 one entry, however many recorders know it; 22 a recorder's list, read once; 25 recorded by nobody; channels whose camera is gone |
+| **S9b** | F | 11 cameras on a recorder's own sockets; 12 one entry, however many recorders know it; 22 a recorder's list, read once |
+| **S9c** | F | 25 recorded by nobody; channels whose camera is gone |
 | **S10** | W | 01 the picture where it is needed: port, alert, plan, device; 02 light on the wall, full when opened, and it says which; 04 how old each picture is; "stopped at 10:41"; 05 no H.265 here: another stream, or stills; 14 a still by one key: clipboard, file, ticket, case; 24 one stream for all viewers, and who is watching; 29 why does it stutter, with figures; 42 the last picture before it went dark; 44 nobody looks, nothing is decoded |
 |  | R | 04 who watched, looked back, took copies |
 |  | C | 12 gentle to the PC; 15 one program, no plug-in, no codec pack; 25 checks its PC |
@@ -3313,10 +3314,12 @@ open follows the table.
 |  | M | 14 two cameras compared, or one with last month; 15 found by a setting; 22 one raw setting, for experts; 23 what it costs, before approval |
 |  | R | 08 disk and network worked out from your own cameras' rates |
 |  | C | 07 reset, format, delete: apart, with the loss said, name typed |
-| **S16** | N | 14 in the order people walk; 15 neighbours: left, right, opposite |
+| **S16a** | N | 14 in the order people walk; 15 neighbours: left, right, opposite |
 |  | U | 16 what its cameras send against the uplink of a box |
-|  | W | 06 views that make themselves; 07 tours that stop under the mouse, and stay where something moves; 08 windows put back on their monitors; 09 straight into the wall after a power cut; 10 everything by keyboard; 13 zoom everywhere; cut-outs beside each other; 19 upright, upside down, true proportions; 21 four lenses, one camera; 23 what the wall draws over each uplink, said before; 25 a plain page for the guard; 26 dark, dimmed, no flashes; 33 name and place over the picture, or hidden; 37 the same wall in a browser on another screen; 41 favourites in your order, one camera twice; 45 one key covers all pictures; 46 the viewer's name over the picture, if wanted; 47 one large tile follows the small ones; 48 a new layout keeps the streams that stay |
-|  | C | 17 dragged onto wall, plan, case, ticket; 26 the PC stays awake while a wall runs, and says so |
+|  | W | 06 views that make themselves; 10 everything by keyboard; 13 zoom everywhere; cut-outs beside each other; 19 upright, upside down, true proportions; 21 four lenses, one camera; 23 what the wall draws over each uplink, said before; 26 dark, dimmed, no flashes; 33 name and place over the picture, or hidden; 37 the same wall in a browser on another screen; 41 favourites in your order, one camera twice; 45 one key covers all pictures; 46 the viewer's name over the picture, if wanted; 47 one large tile follows the small ones; 48 a new layout keeps the streams that stay |
+|  | C | 17 dragged onto wall, plan, case, ticket |
+| **S16b** | W | 07 tours that stop under the mouse, and stay where something moves; 08 windows put back on their monitors; 09 straight into the wall after a power cut; 25 a plain page for the guard |
+|  | C | 26 the PC stays awake while a wall runs, and says so |
 | **S17** | W | 15 "what was that?": the last 30 s in the same tile; 35 the same gestures live and back |
 |  | B | 01 recorder, card and clips in one search; says from which; 02 your clock and the camera's; the autumn hour twice; 03 recorded, not recorded, could not ask, still asking; 04 small pictures along the line; 05 a day as 24 pictures, then 60 minutes, then 60 seconds; 06 movement in a part of the picture; 07 the network's story on the same line; 08 sixteen on one clock, the neighbour at the same second; 09 the time as one says it: "yesterday 14:30"; 11 an eighth to 16 times, picture by picture, both ways; 20 a reason before looking back, if wanted; 23 from the card, when the recorder was out; 26 one camera at two times; 27 a building at one moment, as stills |
 | **S18** | W | 16 "keep this", ends by itself, within a limit |
@@ -3328,7 +3331,7 @@ open follows the table.
 |  | H | 25 address block nearly full |
 |  | M | 01 edited like a spreadsheet; 02 rehearsal: what would change, what each would refuse; 03 in waves; stops by itself; 05 different passwords do not matter; 06 a password everywhere it is used, in the right order; 07 a new network: port, camera, recorder in step; 08 to a new recorder with names, order, schedule; 11 picture text for all, shown on real pictures first; 13 approved by day, runs by night; 16 the last batch taken back, as a change of its own; 17 one order, each make in its own words; 18 never "some failed"; 20 the assistant drafts, a person approves; 21 kept out of batches, a camera or one setting |
 |  | C | 08 long jobs run behind; leaving the page stops nothing |
-| **S20** | F | 17 a second address for this PC, lent and taken back; 23 the code on a label ticks the box |
+| **S20** | F | 23 the code on a label ticks the box |
 |  | I | 01 sixty at once: everything as one plan; 02 one port at a time on the bench; 08 the recovery address as a step, and who has none; 10 a check of each at the end; 24 the port is looked at before the camera is blamed; 25 watts counted before they hang; 27 a new camera in an old one's place; 28 two hung in each other's place, exchanged from here; 31 works in a cellar without internet; 32 bench port 1 is camera 1; 33 "done, next one", by sound and colour; 36 needs PoE+, the port gives PoE: said before mounting; 38 what will stop it, said before the start |
 | **S21** | B | 18 "overwritten in 3 days 4 hours"; 22 last week's holes and their cause |
 |  | E | 24 disk trouble, said every day until it is mended; 25 wear of the cards in the cameras |
@@ -3341,7 +3344,7 @@ open follows the table.
 | **S24** | I | 18 the first evening's picture beside the day's; 20 the site's firmware before it goes up the wall |
 |  | W | 28 a slider between now and the reference |
 |  | E | 21 a setting or account changed behind our back; 26 dusk watch |
-|  | H | 06 watts by day and night, and what dusk does to a switch; 07 worst cables first; 09 weekly sheet: reference beside today, a person ticks; 10 regular restarts, one after another; 12 restart at the port by itself, if allowed; 13 firmware by model: in use, on the shelf, who differs; 14 passwords: age, who uses them, never by trying; 15 safety sheet; 16 Mbit/s against the setting, and the sum per uplink; 17 cameras that restart on their own; 18 heat, where given; 19 cleaning round; 20 patterns: same model, closet, box, hour, firmware; 21 loops and multicast on the camera network; 24 slow to come back: not an edge port; 27 two masters giving one camera different orders; 28 certificates about to end |
+|  | H | 06 watts by day and night, and what dusk does to a switch; 07 worst cables first; 09 weekly sheet: reference beside today, a person ticks; 10 regular restarts, one after another; 13 firmware by model: in use, on the shelf, who differs; 14 passwords: age, who uses them, never by trying; 15 safety sheet; 16 Mbit/s against the setting, and the sum per uplink; 17 cameras that restart on their own; 18 heat, where given; 19 cleaning round; 20 patterns: same model, closet, box, hour, firmware; 21 loops and multicast on the camera network; 24 slow to come back: not an edge port; 27 two masters giving one camera different orders; 28 certificates about to end |
 |  | M | 09 house rules, exceptions, who has drifted; 10 firmware for mixed models in one run, by night; 24 a closet restarted in steps |
 |  | O | 04 the installer goes: his accounts out, the owner's in |
 | **S25** | I | 16 the picture on the phone on the ladder; 17 a figure for sharpness, the best so far marked |
@@ -3358,6 +3361,7 @@ open follows the table.
 |  | O | 01 the as-built book writes itself; 02 passwords apart, sealed, logged; 03 acceptance list, by day, by night, on the recording; 07 everything to another PC; 09 one page for the porter's wall; 10 before and after a cabling job; 13 open files: CSV, JSON, PNG, PDF; 14 register for data protection; 16 support pack without secrets |
 |  | R | 01 the Monday page; 02 availability by building, switch, model; the worst ten; 03 age, model, firmware: what to replace next year; 06 by mail or as a file, on a schedule; 09 the story of a power cut; 10 from dark to bright: time to repair; 12 one sheet of proof for the auditor; 13 which plain switch to replace first; 14 visits this year by cause; 15 watts and cost by building; 16 a sheet for each closet door |
 | **S29** | H | 11 restart at the port: one press, approved, watched |
+| **S31** | H | 12 restart at the port by itself, if allowed |
 | **Places D3** | U | 01 a plain switch is an entry of its own, never "down" by itself; 02 proposed by its shadow, named by one click; 03 forty in one paste; 10 labels of all ports in one row, or from a photo; 14 its slide switches, used in advice |
 | **Places D4** | U | 07 learns from what falls silent together; 08 the pull test; 09 the plug test |
 | **Places D6** | O | 15 order, price, supplier, warranty |
@@ -3372,50 +3376,59 @@ open follows the table.
 | **Out** | M | 12 time source, zone and summer rule for all: repeats I11 |
 |  | C | 06 one word for one thing in both makes: repeats I30 |
 
-**Not on that list, and here all the same**: the bridge for a broken recorder
-(S21) · two witnesses, the recorder's word against ours (S13) · what the port
-said, caught at the first missed answer (S13) · free watts on a full switch, by
-name of who has been silent for a month (S13) · *worked here* (S14) · the
-sentence as text for a ticket (S8a) · "8 cameras hang behind this port" before
-anybody changes a switch, whatever the change (S14) · where our view ends, by
-the name of the switch (S9a) · the page of everything Nocturne would ask (S7) ·
-a set-up list that proves what another program has set (S20) · the clock
-difference of *that* day (S17) · another player with an address that works once
-(S10).
+**Not on that list, and here all the same**: who else signs in to a camera, and
+who holds its places (S6a, S8b) · *Record a device* (S6b) · the sentence as text
+for a ticket (S8a) · where our view ends, by the name of the switch (S9a) · the
+page of everything Nocturne would ask (S7) · two witnesses, the recorder's word
+against ours (S13) · what the port said, caught at the first missed answer (S13)
+· free watts on a full switch, by name of who has been silent for a month (S13)
+· *worked here* (S14) · "8 cameras hang behind this port" before anybody changes
+a switch, whatever the change (S14) · an account of its own for each recorder,
+offered before the first password is changed (S15) · the clock difference of
+*that* day (S17) · a film file from a stick, whoever made it (S18) · another
+player with an address that works once (S18) · a set-up list that proves what
+another program has set (S20) · the stand-in for a broken recorder (S21) ·
+speaking to up to eight at once (S23).
 
 ### What the chapters leave open
 
 | D | Item | What it does |
 |---|---|---|
 | **S8a** | W40, C1 | Every typed word is found at the beginning of a word of number, name, nickname, old name, place, address, serial number, MAC; else as its letters in this order inside one word (`nrth` is *north*). Order: number, name, nickname, place, the rest; among equals what was opened last (C21). |
+|  | N21 | Key and height are the note and the mount of its record; whom to call is the contact of its place, asked of Places, else of the switch. |
 |  | F21 | After reading a list: "62 rows: 57 are here, 3 answer nowhere, 2 stand there twice", each a filter. |
 |  | M25 | A selection is kept as the filter that gave it; one picked by hand becomes a tag. Tags (N28) are those of the inventory and work as folder, filter, view and rule. |
 |  | R11 | *Export* writes the list as it stands on the screen, with the words for what is not known, comma or semicolon as this computer's region has it. |
 |  | C5 | Two small drawings of our own for backlight, wide range, gamma, smart coding, whole pictures, bit rate; every property has its sentence (`says`), which a test counts. |
-|  | C16 | All words of the feature stand in `k/say.rs` and `u/words.ts`, as functions of named values: nothing a person reads is put together elsewhere. |
+|  | C16 | All words of the feature stand in two folders, `k/say/` and `u/words/`, a file a module, as functions of named values: nothing a person reads is put together elsewhere. |
+| **S8b** | C4 | `page` of its file: the address, and "needs" only where the maker's manual says it; where nothing is known the button opens the page and says nothing. |
 | **S9a** | N8 | After a move: "Its name says Building B, it hangs in Building C now": *Rename… · It is right · It goes back*. |
 |  | N3 | Which name is newest comes from our changes and from the days the readings differed. |
 |  | N19 | Two of one name are marked while typing and stand in *Open points*. |
-| **S10** | W14 | A still is the camera's own JPEG of this moment where it gives one within a second, else the painted picture: `14 Gate 3 2026-05-04 17-42-05.jpg`. Into a ticket or a case it goes with its facts. |
+| **S9c** | F25 | Recorded by nobody is a line, never an alarm by itself; a channel whose camera is gone since a day is an open point with the recorder's own words. |
+| **S10** | C9 | `/go/c/:id` begins here with the picture; the page for the ladder and the visit come with S25. |
+|  | W14 | A still is the camera's own JPEG of this moment where it gives one within a second, else the painted picture: `14 Gate 3 2026-05-04 17-42-05.jpg`. Into a ticket or a case it goes with its facts. |
 |  | W24 | The number of viewers is seen by all, their names by whoever may read the watch log. |
 |  | C25 | *Video on this computer* shows besides: this clock against the time source, free disk, sound and microphone, the firewall for the makers' searches. |
 | **S13** | F9 | *Which one is it?* on a port or a nameless find: after the approval its port gives no power for ten seconds (S29), and whoever falls silent stands there large, with its last picture. |
 |  | F26 | Two MACs for one address: both with port and place, and who was there first. |
 |  | E15 | Three devices of one closet that go and come back one after the other: "Somebody is working in Closet 2 since 10:12", one quiet line, their alarms wait ten minutes longer. All at once is power, not work. |
-|  | E20 | Who keeps trying: the address in the camera's own log, its event or its list of users, turned into device, port and place: "NVR-1 tries the old password every 30 s". |
+|  | E20 | Who keeps trying: the address in the camera's own log (read when somebody asks), its event or its list of users, turned into device, port and place: "NVR-1 tries the old password every 30 s". |
 |  | H4 | Off by a whole hour: its summer rule. Jumping between two offsets: two sources set it. A few seconds more each day: nobody does. |
 |  | H30 | Signal and rate of the link in front, now and as usual, from the radio feature by name. |
 |  | C18 | *Tell me when it is back*: once, to whoever asked, for a week at most. |
 | **S15** | N20 | Signs the make's text does not take (its pattern stands in the profile) are marked while typing, with a spelling that fits: "Süd" → "Sued". |
 |  | W31 | *Where are the masks?* draws the camera's own as outlines; Nocturne puts none on a picture. |
 |  | R8 | `cameras.cost {need}` as a page: so many cameras like these, so many days: disk, Mbit/s, watts, from measured rates where there are any. |
-| **S16** | N14 | The order is dragged in the list, or counted up on a walk. |
-|  | W7 | A page of a tour on which something moves stays up to twice as long. |
+| **S16a** | N14 | The order is dragged in the list, or counted up on a walk. |
 |  | W33 | Above the picture, over it, or away: for each view. |
+| **S16b** | W7 | A page of a tour on which something moves stays up to twice as long. |
+|  | W9 | The program that starts with the computer, and the vault that opens by itself, belong to the desktop; what is missing of the two is said when the wall is chosen, not after the power cut. |
+|  | W25 | `/watch`: views, alarm strip, state; no address, no setting, no switch. |
 | **S17** | B4, B5 | Small pictures are the whole pictures nearest to their time, asked one after the other and kept with the pieces. |
 |  | B6 | Where no recorder can search a part of the picture, `cameras.motion` fetches whole pictures and the window compares that part: "looked at one picture every 4 s". |
 | **S18** | B28 | One whole picture every so many minutes, from a recording or from now on until a date, written as MP4 without being encoded anew; how many are missing is said. |
-|  | B15 | Box, arrow, circle and a line of text are burnt into a copy; the picture itself stays. |
+|  | B15 | Box, arrow, circle and a line of text are drawn into a copy for good; the picture itself stays. |
 |  | C23 | The backup of everything takes these folders along if ticked, their size beside the tick. |
 | **S19** | I3, H25 | Before the plan: "60 needed, 48 free in 192.0.2.0/24"; a camera network with fewer than ten free addresses is an open point. |
 |  | I13 | Four templates come along as offers, each value with its reason: corridor (upright, 12/s), entrance (backlight on, shutter 1/100 s, 20/s), car park (lamps automatic, shutter not over 1/50 s, 12/s), till (25/s, shutter 1/100 s); all with a light picture in H.264, at most 704×576, 12/s, 512 kbit/s, a whole picture every second. |
@@ -3442,7 +3455,7 @@ difference of *that* day (S17) · another player with an address that works once
 |  | H14 | Age from our own changes, else *not known*; how many cameras and recorders use an entry. |
 |  | H15 | A row a camera, a question a column: cloud, UPnP, weak sign-in, page without TLS, no lock, SSH, a picture without a login, unknown accounts, and whether a router's configuration leads to it from outside. |
 |  | H16 | Measured beside set, the sum for each uplink. |
-|  | H17 | Its running time went back, its port kept its power, and no restart was ours. |
+|  | H17 | Its port's link went down and up, or its answers stopped and returned, while the port kept giving power, and no restart was ours. No make publishes a running time, so none is asked. |
 |  | H19 | Lenses a person ticked as dirty in the weekly sheet, by building. |
 |  | H20 | From five cases on, and only where one group has three times the share of the rest: "6 of 7 this month hang on ATTIC-B". |
 |  | H21 | Floods, an address that jumps between ports, multicast nobody asks for, as far as the switches tell. |
@@ -3487,12 +3500,12 @@ two repeat others (M12, C6) and these are out in part:
 | Part of | Out | Why |
 |---|---|---|
 | F23 | reading the printed text of a label by itself | no model sees a picture without a hand, and one wrong character in a serial number is worse than typing it. The code on the label is read |
-| I1, I8 | first password and recovery address by a request where the maker publishes none | not lawful to take out of the maker's program; its page is one click away, and the list notices when it is done |
-| E9 | a relay, or any setting, as the result of a rule | a spider before the lens would open a gate |
+| I1, I8 | first password and recovery address by a request of ours, where the maker publishes none | not known how, and not guessed: a wrong request leaves a new camera locked. Its page is one click away, and the list notices when it is done. The first password comes as S30 once somebody has recorded the set-up of a camera of his own; the recovery address as soon as the same is true of it |
+| E9 | a relay, or any setting, as the result of a rule | a spider before the lens would open a gate. Lamp, siren, a preset, a clip and a message a rule may do |
 | E13 | "covered", "turned", "blurred" as our own judgement | we would compare two pictures and call it knowledge. The camera's own report stands as its report, and a person ticks reference beside today |
 | B6, B24, W22 | searching by content, or one combined picture, where the recorder has neither | nothing here understands a picture; an answer would be a guess |
 | N16 | a picture to the assistant without a hand | whoever is on it never agreed to that |
-| C16 | a second language now | all words stand in two files, so that a language can come whole; one page in it inside an English application makes it worse |
+| C16 | a second language now | all words stand in two folders, so that a language can come whole; one page in it inside an English application makes it worse |
 
 And on no list at all, whoever asks:
 
@@ -3516,6 +3529,16 @@ And on no list at all, whoever asks:
 * **Adding every camera that is found; restarting ports as delivered.** The
   neighbour's camera would be in the list, and a wrong guess cuts off a good
   one. The first asks, the second needs a standing permission.
+* **Moving pictures over plain HTTP.** An older way of the browser (Media Source)
+  would show them without https, a second or more behind. It never says when a
+  picture was painted, so the word *Live* could not be earned; and everybody on
+  the way could look along, hour after hour. A still every 5 s is the most that
+  goes over an open way; beside it stand the two ways to https.
+* **Speaking to all cameras at once.** One wrong press would speak to a whole
+  site. Up to eight chosen ones, each named.
+* **An address for another player on the desktop.** It would need a port open on
+  that computer, for every program on it. There a kept clip is opened by the
+  computer's own player; in a browser one address works for one start.
 * **The makers' clouds.** Pictures of people would leave the house through a
   third party. Whether one is switched on is shown, and is a setting.
 
@@ -3523,81 +3546,107 @@ And on no list at all, whoever asks:
 
 `k/` is `crates/nocturne-cameras/src/`, `u/` is `ui/src/pages/cameras/`; the
 name of a crate stands for its `src/` (the desktop's is
-`apps/desktop/src-tauri/src/`), beside which `profiles/` and `tests/` lie. **S8a
-creates the crate with a folder and an empty `init` for every module below**,
-and the page finds its tabs, cards, rows of a camera and settings by
+`apps/desktop/src-tauri/src/`), beside which `profiles/` and `tests/` lie.
+
+**Folders, so that nobody meets.** S8a creates the crate with a folder and an
+empty `init` for every module below. A module's `init` makes its own tables
+(`CREATE TABLE IF NOT EXISTS`), names its own settings with their limits, its
+methods and its words (`k/say/<module>.rs`). The page finds its tabs, columns,
+cards, rows of a camera, lines of the phone's page and groups of settings by
 `import.meta.glob`. So a delivery fills folders nobody else touches; its types
-are `ui/src/api/types/cameras/<module>.ts`, its browser test
-`ui/tests/cameras-<delivery>.spec.ts`. A table is one string at the end of
-`SCHEMA`. What it needs in the workspace's manifest, the lock file and the suite
-it writes on its own branch, because nothing compiles without; lines beside each
-other are the merge's business. Rows for the assistant's lists and the access
-table are quoted in its report. `docs/STATUS.md`, `README.md` and `.github/` are
-not touched: the report says what they need. This file is the feature's
-specification: whoever changes a method corrects its line here.
+are `ui/src/api/types/cameras/<module>.ts`, its words `u/words/<module>.ts`, its
+browser test `ui/tests/cameras-<delivery>.spec.ts`. Only the core's tables
+`logins` and `certificates` (S6a) and `readings` (S8b) are steps at the end of
+`SCHEMA`; nobody else writes there.
+
+**Lines beside each other** (a `mod`, a call, a route, a component in a list)
+are the merge's business and not named in the table. What a delivery needs in
+the workspace's manifest, the lock file and the suite it writes on its own
+branch, because nothing compiles without. Rows for the assistant's lists and for
+the access table are quoted in its report. `docs/STATUS.md`, `README.md` and
+`.github/` are not touched: the report says what they need. This file is the
+feature's specification: whoever changes a method corrects its line here, and
+whoever finds that a maker's document says otherwise corrects the line in the
+file.
 
 Deliveries of `spec-completion.md` and of the tracks under way stand here as
 `name`, those of `spec-physical.md` as Places D and a number, of
-`spec-people.md` as P and a number. **After** means: start from that one's merge
-if it is on its way or done; nothing waits for one that has not begun, except
-where it stands under *Needs*. Until `pieces` is there, an entry in the menu of
-a device is a button on its page; until Places is there, "Where it is" says what
-stands in for it.
+`spec-people.md` as P and a number. **Needs**: not before these are merged.
+**After**, in the column *Outside*: start from that one's merge if it is on its
+way or done; nothing waits for one that has not begun. Until `pieces` is there,
+an entry in the menu of a device is a button on its page; until Places is there,
+"Where it is" says what stands in for it. *Contract* names the chapters that
+bind; the tests stand under the delivery's own number in "Tests" (S1, S2, S7,
+S12 in `spec-identify.md`).
 
-| S | A person has | Needs | Owns | Outside, and after whom | Size |
-|---|---|---|---|---|---|
-| **S1** Telling what a thing is | what a thing is, how sure, and why, from anything that was seen of it | – | `nocturne-identify` with the packs of `spec-identify.md` | – | M |
-| **S2** Finders, traces | sixty new cameras at one address are sixty answers | – | netprobe `finders/`, `traces/` | netprobe: `lib.rs`, the names of five ports (not beside `kinds`) | M |
-| **S3** ONVIF | any make that speaks the standard | – | `nocturne-onvif` | – | M |
-| **S4** Video | streams, clips and the test camera, by bytes | – | `nocturne-video` | – | L |
-| **S5** Makes as files | eleven device types, and a guide to write the twelfth | – | drivers `web/`, `camera.rs`, `profiles/{eleven}.yaml`, `tests/web/`; its part of `docs/profiles.md` | drivers: a field in `profile.rs`, `lib.rs` (`base`) | L |
-| **S6a** Streams, logins, certificates | a camera's account is never locked by us | – | core `stream/`, `logins/`, `certificates/`; transport `digest/`, `tunnel.rs` | core: `connect.rs`, `lib.rs`, `store.rs`, a tab beside the host keys (`vault`, `base`) | M |
-| **S6b** Questions in a make's words | reading that cannot write | S5, S6a | core `api/` | core: `lib.rs` | M |
-| **S7** Found and named | *Find devices*: everything on the network with kind, make, model, port and building, and a live search for new boxes | S1, S2; the Discovery screen (`discovery`); better with S5 | discovery `seen/`, `finders/`, `live/`, `identity/`; `ui/src/pages/discovery/{everything,live}/`; `ui/src/things/` | discovery: one arm in `scan.rs`, `add.rs`, `settings.rs`; the page's tabs | L |
-| **S8a** My cameras | every camera in one list with number, name, switch, port and building; added, pasted, found by half a word | – ; device types with S5, finds with S7 | the crate; `k/{model,db,list,one,save,add,import,search,place,say}`; `u/{frame,list,add,first,settings}`, `u/one/{frame,about}`, `u/words.ts`, `u/offers.ts` | core `store.rs`; `routes.tsx`, `destinations.ts`; assistant `tools/cameras.rs` with `look_up_cameras`; a line in the sections of Settings (`settings`) | L |
-| **S8b** Signed in and read | one login on forty cameras, who took it; four lamps; settings, clock, card, accounts as they are | S3, S5, S6b, S8a | `k/{signin,read,still,holding,words}`; `u/signin`, `u/one/lamps` | – | M |
-| **S9a** Where they are | what is not known, counted, each number a click from mended; who moved; names by a pattern | S8a; better with Places D1, D2, D3 | `k/{coverage,open,moves,names,history}`; `u/{open,names}`, `u/one/{where,history}` | Places takes over what was written here, once (D3) | M |
-| **S9b** Recorders | which recorder and channel, whose socket, whose name, recorded by nobody | S8b | `k/{recorders,attach}`; `u/recorders` | – | M |
-| **S10** Live picture | the picture beside the port, and it never lies about being live | S4, S5, S6a, S8a; stills with S8b; with S3 and S6b also the makes whose file does not hold the stream's address | core `media/`; server `media.rs`; desktop `media.rs`; `ui/src/media/`; `k/{watch,watched}`; `u/live` | server: a route, a word of the policy and its two tests; desktop: scheme, policy, `window.seen` (`vault`, `alerts-5`); Settings: *Video on this computer*; `ARCHITECTURE.md`, `spec-server.md`, `spec-desktop.md`: what the channel is, and is not | L |
-| **S11** Cameras in the lab | two buildings and twenty cameras to try it all on, without one camera | S3, S4, S5, S6a | netsim `device/camera.rs`, `device/recorder.rs`; lab `cameras.rs`; the ready lab | netsim: two kinds, the unmanaged switch (Places D2 or S11, who comes first); lab `devices.rs`; core `testing.rs` (radio C, H, `lab-*`, `twins`) | L |
-| **S12** Everything else named | "what are these fourteen", asked once; since Monday; the delivery note | S7 | discovery `wants/`, `teach/`, `delivered/`, `changes/`; `ui/src/pages/discovery/{wants,since,asks}/` | – | L |
-| **S13** Why it is dark | one sentence with the cause, one alarm for eight cameras, what to try, a sheet for whoever goes | S8b, S9a; better with S9b, S29 | `k/{why,witness,lamps,usual,clocks,visit_sheet}`; `u/look`, `u/one/now` | monitor: a knock at a port, without a process each (`parents`); assistant: `why_is_it_down` | L |
-| **S14** Settings through the pipeline | nothing yet but the door: approved, copied, sent, proven, put back | S5, S6b, `eng-defects` | changes `things/`; `ui/src/pages/changes/Properties/` | changes: one arm each in `model, plan, risk, protect, verify, rollback, apply` (`changes`, S29; shares its typed part with radio F1a, who comes first builds it); config: kind `settings` in `versions.rs` (`cfg-all`, `twins`) | L |
-| **S15** Set up one | every group of settings, a picture before and after, address, password, restart | S8b, S14 | `k/{settings,copies,remedies,cost}`; `u/one/settings` | assistant: `draft_camera_change` | L |
-| **S16** The wall | views that make themselves, tours, windows on their screens, the guard's page | S10 | `k/views`; `u/{wall,watch}`, `u/tiles.ts` | desktop: windows put back, awake, reload of a dead page (`wall`) | L |
-| **S17** Looking back | "ten minutes ago" on the same tile; a line that knows why there is a hole | S9b, S10 | `k/{back,recorded}`; `u/back`, `u/one/recordings` | `ui/src/media/`: speed and steps (S10) | L |
-| **S18** Keeping, handing out | keep this; a copy that opens anywhere and explains itself; cases | S10, `files`; film of recorders with S17 | `k/{clips,marks,cases,handout,disk}`; `u/{clips,cases,handout}` | – | L |
-| **S19** Set up many | two hundred as one plan, first of each model alone, never "some failed"; templates; joined to a recorder | S15, S9b | `k/{many,templates,joins}`; changes `things/batch/`; `u/{change,templates}` | changes: one typed line for one operation (`changes`, P6) | XL: the batch, and templates with joins, are two pieces of work |
-| **S20** The set-up list | new boxes tied to rows, nine lamps green by proof, on Tuesday and on Thursday | S19; proving alone without | `k/{setup,replace,lend}`; `u/setup` | desktop: a second address, given back (`backup`) | L |
-| **S21** Is it recorded | "38 of 40 recorded yesterday without a hole", and a stand-in for a broken recorder | S17, S18 | `k/{night,reach,bridge}`; `u/night` | – | M |
-| **S22** What happened | one inbox, rules tried on last week, armed by the clock | S10, S13, S18 | `k/{events,inbox,rules,arming,wrong,ask}`; `u/events`, `u/one/events` | desktop: the number on its symbol (`notices`) | L |
-| **S23** Steer, hear, speak | a dome that always stops, a microphone that is never open unnoticed | S6b, S8b, S10 | `k/{steer,talk,uses}`; `ui/src/media/{talk,steer}/` | core `media/`, server `media.rs`: sound upwards; desktop: the microphone asked for (S10) | M |
-| **S24** Care | firmware, house rules, accounts, the weekly look, what breaks in patterns | S19, `files` | `k/{firmware,house,accounts,reference,standing,patterns}`; `u/{house,firmware,reference}` | – | L |
-| **S25** On site | the picture on the ladder, *Looks right*, a technician's link | S10, Places D4, P9 | `k/{onsite,rounds}`; `ui/src/go/{camera,aim}/`; `ui/src/visit/camera/` | `ui/src/visit/kinds.ts` | M |
-| **S26** Plans, other ways to look | who sees this spot; fisheye; a slow line | S16, Places D7 | `k/cones`; `u/{plan,fisheye,thin,small}` | Places: angle and reach on a pin; desktop: a window that stays on top (`wall`) | M |
-| **S27** Papers | the Monday page, the as-built book, the acceptance list | S13, S21 | `k/papers`; `u/papers` | ops: kinds of report by name (`routines`) | M |
-| **S28** More makes | Axis, Hanwha, Reolink, TP-Link, Tiandy and others, each a file | S5 | one `profiles/<make>.yaml` and `tests/web/<make>/` each | no line of Rust | S each |
-| **S29** A port's power | a hanging camera restarted from the desk, without its password, on any switch that speaks SNMP | `snmp-l2`, `eng-defects` | changes `port/`; core `snmp/set.rs`; `ui/src/pages/changes/port/` | changes: one arm each, as S14 (`changes`; Places D15 puts blink and cable test beside it); drivers: `snmp.poe[].admin` in `profile.rs` (`base`) | M |
+| S | A person has | Needs | Owns | Outside, and after whom | Contract | Size |
+|---|---|---|---|---|---|---|
+| **S1** Telling what a thing is | what a thing is, how sure, and why, from anything that was seen of it | – | `nocturne-identify` with the packs; `docs/dev/features/identify.md` | – | `spec-identify.md`: the model, how sure, the packs, the appendix | L |
+| **S2** Finders, traces | sixty new cameras at one address are sixty answers | – ; begins with S1's questions as soon as they are there | netprobe `finders/`, `traces/` | netprobe: the names of five ports (not beside `kinds`) | `spec-identify.md`: where the evidence comes from, the makers' questions, manners | M |
+| **S3** ONVIF | any make that speaks the standard | – ; signs in with `digest/` of S4 | `nocturne-onvif`; `docs/dev/features/onvif.md` | – | Doors; Operations of the standard; limits in What must hold | L |
+| **S4** Video | streams, clips and the test camera, by bytes | – ; its first commit is transport `digest/` alone, merged at once, because S3 and S6a sign in with it | `nocturne-video` (feature `camera`: RTSP and JPEG, ships; feature `testing`: our own H.264 and H.265, does not); transport `digest/`; `docs/dev/features/video.md` | – | Doors; The picture; wire facts; The test camera | L |
+| **S5** Makes as files | eleven device types, and a guide to write the twelfth | – | drivers `web/`, `camera.rs`, `profiles/{the eleven files}`; `tests/web/<id>/`, one documented answer a request | drivers `profile.rs`: the merge learns the path it is at, ways of a child stand before its parent's, the new blocks (after `base`; not beside `changes`); `docs/profiles.md`, its chapter on cameras | A make is a file, whole; the eleven files; What a simulated device answers | L |
+| **S6a** Streams, logins, certificates | a camera's account is never locked by us | – ; signs in with `digest/` of S4 | core `stream/`, `logins/`, `certificates/`, `change_key.rs`; transport `tunnel.rs`; `ui/src/pages/settings/certificates/` | core: `connect.rs` (`SimConnector::stream` and `.ask`, each with a body that says "not in this build"), two steps in `store.rs` (after `vault`, `base`) | Doors; the login ledger; methods `logins.*`, `certificates.*` | L |
+| **S6b** Questions in a make's words | reading that cannot write; *Record a device* | S3, S5, S6a | core `api/`, `record.rs`; `ui/src/pages/settings/record/` | core `profiles.rs`: a file that is not ours is agreed to (after `settings`) | Doors, What may go out; Three levels of trust; `profiles.record` | M |
+| **S7** Found and named | *Find devices*: everything on the network with kind, make, model, port and building, and a live search for new boxes | S1, S2, S11; better with S5 | discovery `seen/`, `finders/`, `live/`, `identity/`, `lend/`; `ui/src/pages/discovery/{everything,live}/`; `ui/src/things/` | discovery `scan.rs`, `add.rs`, `settings.rs` (after `discovery`) | `spec-identify.md`: methods, screens, manners, a lent address | L |
+| **S8a** My cameras | every camera in one list with number, name, switch, port and building; added, pasted, found by half a word | – ; device types with S5, finds with S7 | the crate's frame; `k/{model,db,list,one,save,add,import,search,place}`; `u/{frame,list,add,first,settings}`, `u/one/{frame,about}`, `u/offers.ts`; assistant `tools/cameras/` with `look_up.rs`; `ui/src/pages/settings/sections/cameras/` | core `inventory.rs`: an empty address with `transport: none`, and an empty text finds nothing (Places D2 or D3 or this, whoever comes first); `routes.tsx`, `destinations.ts`; its section in Settings (after `settings`; before it a link on the page) | The model; Where it is; screens List, A camera, First steps; methods marked 8a | L |
+| **S8b** Signed in and read | one login on forty cameras, who took it; four lamps; settings, clock, card, accounts as they are | S3, S5, S6b, S8a, S11 | core `noted.rs`; `k/{signin,read,still,holding,words,lamps}`; `u/signin`, `u/list/lamps`, `u/one/lamps` | core `collect.rs`, one step in `store.rs` (after `snmp-l2`, `monitor-says`); config `versions.rs`: the kind `settings` (after `cfg-all`, `twins`) | Named readings; Pictures of rooms; The four lamps; methods marked 8b | L |
+| **S9a** Where they are | what is not known, counted, each number a click from mended; who moved; names by a pattern; *Test now* as far as the network knows | S8a, S11; better with Places D1, D2, D3 | `k/{coverage,open,moves,names,history,why}`; `u/{open,names}`, `u/one/{where,history,now}` | Places takes over what was written here, once (D3) | Where it is; rungs 0 to 6 of Why it is dark; methods marked 9a | L |
+| **S9b** A recorder's list | which recorder and channel, whose socket, and who uses a login | S8b | `k/{recorders,attach,guards}`; `u/recorders/list` | – | Recorders with ports of their own; One camera, once; methods marked 9b | M |
+| **S9c** Recorders | five names side by side, recorded by nobody, disks, load, the line where both disagree | S9b | `k/{differs,load}`; `u/recorders/{one,disks}`, `u/one/names` | changes S9b's `k/recorders`: disks, days, load in its answer | screen Recorders; Names; the lines S9c of What the chapters leave open | M |
+| **S10** Live picture | the picture beside the port, and it never lies about being live | S4, S5, S6a, S8a, S11; stills with S8b; with S6b also the makes that are asked for the stream's address | core `media/`; server `media/`; desktop `media/`; `ui/src/media/`; `k/{watch,watched}`; `u/live`; `ui/src/go/camera/`; `ui/src/pages/settings/video/`; the project of browser tests with one worker in `ui/playwright.config.ts` | server `headers.rs`, `tauri.conf.json`: the two content policies and their pinned tests; desktop `lib.rs`: `window.seen` (after `vault`, `alerts-5`); `ARCHITECTURE.md`, `spec-server.md`, `spec-desktop.md`: what the channel is, and is not | The picture, whole but sound and steering; `/go/c`; methods marked 10 | XL: first the engine side with server and shell, then the page |
+| **S11** Cameras in the lab | two buildings and twenty cameras to try it all on, without one camera | S3, S4, S5, S6a | netsim `device/camera/`, `device/recorder/`; lab `cameras/`; the ready lab | netsim: two kinds, the unmanaged switch (Places D2 or this, whoever comes first); lab `devices.rs`, `runtime.rs` (after radio C, H, `lab-*`, `twins`); monitor `poll.rs`: a knock goes through the lab (after `monitor-says`); core `testing.rs` | To try it; What a simulated device answers; the lab tests of whatever landed before it | L |
+| **S12** Everything else named | "what are these fourteen", asked once; since Monday; the delivery note | S7 | discovery `wants/`, `teach/`, `delivered/`, `changes/`; `ui/src/pages/discovery/{wants,since,asks}/` | – | `spec-identify.md`: what is not known yet, teaching, since when | L |
+| **S13** Why it is dark | one sentence with the cause, one alarm for eight cameras, what to try, a sheet for whoever goes | S8b, S9a; better with S9b, S29 | `k/{witness,usual,clocks,health,visit_sheet}`; `u/look`, `u/clocks`; assistant `tools/cameras/why.rs` | changes S9a's `k/why` and `u/one/now`; monitor: a knock at a port for hundreds without a process each, where `parents` has not brought it | Why it is dark, whole but the port; methods marked 13 | L |
+| **S14** Settings through the pipeline | nothing yet but the door: approved, copied, sent, proven, put back | S5, S6b, `eng-defects`, S29; better with S9b: until `cameras.guards` answers, every address and login counts as protected | changes `things/` (the common typed part: properties, steps, consent, journal); `ui/src/pages/changes/properties/` | changes, one arm each: `model, plan, risk, protect, apply, verify, rollback, redact, rpc, autonomy, settings, db` (after `changes`, S29, radio F1a, which keeps its own types) | A typed change; No row can half fail; `changes.consent.*` | XL: first plan and journal against the lab, then every kind with its way back |
+| **S15** Set up one | every group of settings, a picture before and after, address, password, restart | S8b, S14 | `k/{settings,copies,remedies,cost}`; `u/one/settings`; changes `things/{address,password}/`; assistant `tools/cameras/draft.rs` | changes: `Intent::Login` is that of `logins`; where that has not come, this delivery brings the type and `logins` takes it over | Setting up: each setting, an address, a password, the other hard ones; methods marked 15 | XL: settings first, then address and password |
+| **S16a** The wall | views that make themselves, own ones, everything by keys, what it costs the network | S10 | `k/views`; `u/wall`, `u/tiles.ts` | – | screen Wall; Which stream; In the window; Keys | L |
+| **S16b** Tours, windows, the guard's page | a wall that turns its pages, stands on its screens after a power cut, and a page where nothing can be broken | S16a; `wall` for windows put back, awake, a dead page loaded again | `k/tours`; `u/tours`; `ui/src/pages/watch/` | – ; windows and *awake* are called as `wall` built them | screen Wall, The watching page | M |
+| **S17** Looking back | "ten minutes ago" on the same tile; a line that knows why there is a hole | S9b, S10 | `k/{back,recorded}`; `u/back`, `u/one/recordings`; core `media/back.rs` | changes S10's `ui/src/media/`: speed, steps, backwards | Looking back, up to *Keeping*; methods marked 17 | XL: first one lens, then many on one clock |
+| **S18** Keeping, handing out | keep this; a copy that opens anywhere and explains itself; cases; a film file from elsewhere | S10, S17 | `k/{clips,marks,cases,handout,film,disk}`; `u/{clips,cases,handout}`; server `media/{file,play}.rs`; desktop `media/file.rs` | desktop: a folder a person picks (after `backup`) | Looking back, from *Keeping* on; Tables, files, ages; methods marked 18 | XL: clips and disk first, then the package, then files from elsewhere |
+| **S19** Set up many | two hundred as one plan, first of each model alone, never "some failed"; templates; joined to a recorder | S9b, S15 | `k/{many,templates,joins}`; `u/{change,templates}`; changes `things/batch/`, `things/recorder/` | changes: one typed line for one operation, `changes.go_on`, `.look_again` (after `changes`, P6) | Many at once; Recorder; Templates | XL: the batch, and templates with joins, are two pieces of work |
+| **S20** The set-up list | new boxes tied to rows, nine lamps green by proof, on Tuesday and on Thursday | S7, S12, S19 | `k/{setup,replace,reference}`; `u/setup` | – | The set-up list; A new box for an old camera; methods marked 20 | L |
+| **S21** Is it recorded | "38 of 40 recorded yesterday as planned", and a stand-in for a broken recorder | S9c, S17, S18 | `k/{night,reach,bridge}`; `u/night` | changes S16a's `u/tiles.ts`: *recorded last night* for a board | Watched all day; methods marked 21 | L |
+| **S22** What happened | one inbox, rules tried on what was kept, armed by the clock | S10, S13, S16a, S18, S23 | `k/{events,inbox,rules,arming,wrong,ask}`; `u/events`, `u/one/events`, `u/wall/alarm` | desktop: the number on its symbol (after `notices`) | What happened; methods marked 22 | XL: events and inbox first, then rules and arming |
+| **S23** Steer, hear, speak | a dome that always stops, a microphone that is never open unnoticed | S6b, S8b, S10 | `k/{steer,talk,uses}`; `ui/src/media/{talk,steer}/`; core `media/talk.rs`; server `media/talk.rs`; desktop `media/talk.rs` | desktop: the window may ask for the microphone | Sound, speaking, steering, lamp; methods marked 23 | L |
+| **S24** Care | firmware, house rules, accounts, the weekly look, what breaks in patterns | S13, S19; the weekly sheet better with S20 | `k/{firmware,house,accounts,sheet,patterns}`; `u/{house,firmware,sheet}`; core `shelf.rs`; changes `things/firmware/` | – | Firmware; House rules; the lines S24 of What the chapters leave open; methods marked 24 | XL: firmware is a piece of its own |
+| **S25** On site | the picture on the ladder, *Looks right*, a technician's link | S10, S20, Places D4, P9 | `k/{onsite,rounds}`; `ui/src/go/aim/`; `ui/src/visit/camera/` | `ui/src/visit/kinds.ts` | On the phone; Visits; methods marked 25 | M |
+| **S26** Plans, other ways to look | who sees this spot; fisheye; a slow line | S16a, S23, Places D7 | `k/cones`; `u/{plan,fisheye,thin,small}` | Places: angle and reach on a pin; desktop: a window that stays on top (after `wall`) | the lines S26 of What the chapters leave open; `cameras.cones` | L |
+| **S27** Papers | the Monday page, the as-built book, the acceptance list | S13, S21, S24 | `k/papers`; `u/papers` | ops: kinds of report by name (after `routines`) | the lines S27 of What the chapters leave open; `cameras.report` | L |
+| **S28** More makes | Axis, Hanwha, Reolink, TP-Link, Tiandy and others, each a file | S5 | one `profiles/<make>.yaml` and `tests/web/<make>/` each | no line of Rust | Every key; Three levels of trust | S each |
+| **S29** A port's power | a hanging camera restarted from the desk, without its password, on any switch that speaks SNMP | `snmp-l2`, `eng-defects`, S6a (the change key) | changes `port/`; core `snmp/set.rs`; `ui/src/pages/changes/port/` | changes: one arm each, as S14, the journal and its table in `db.rs` (after `changes`; Places D15 puts its kinds beside it); core `snmp/session.rs`: `set` with the key; snmp `agent.rs`: a test agent with a list of what may be written; drivers `profile.rs`: `snmp.poe[].admin` (after `base`, S5) | A port's power, on any switch; `changes.port_*` | L |
+| **S30** The first password by request | sixty new cameras without going to sixty pages | S15, and a recording the owner made of one of their own cameras | changes `things/first_password/` | `new.first_password.way` and one request in the file of that make (after S28 in the same file) | The first password | S once it is recorded |
+| **S31** A standing permission | "if it hangs, switch its port once", by night too | S13, S29 | changes `standing/`; `k/standing`; `ui/src/pages/changes/standing/` | a review of its own, because one approval is used more than once; here it is counted, conditional and ends | What helps, *A standing permission*; `changes.standing.*` | M |
 
-**Waves.** What stands in one line can be built at the same time.
+**Waves.** What stands in one line can be built at the same time: no two of a
+line own or change the same file.
 
 | | Deliveries | At its end a person can say |
 |---|---|---|
-| 1 | S1, S2, S3, S4, S5, S6a, S8a | "Here are my cameras, with switch, port and building", for those typed, pasted, or already among the devices |
-| 2 | S7, S9a, **S10**, S6b, S11, S29 | "It found all of them, says what is not known, shows me the picture beside the port, and restarts one that hangs" |
-| 3 | S8b, S12, S14, S16 | "This login works on 38 of 40. That grey box is a UPS. The gate is on the second screen" |
-| 4 | S9b, S13, S15, S23 | "Camera 14 is dark because ATTIC-B has no power. Now it has the right name, time and picture" |
-| 5 | S17, S18, S19 | "Ten minutes ago he came in there; here is the copy. All two hundred have the new time source" |
-| 6 | S20, S21, S22, S24 | "The sixty new ones are done but for two. Yesterday was recorded without a hole" |
-| 7 | S25, S26, S27; S28 from wave 2 on | "The electrician hung it himself, and the report is in the mail" |
+| 1 | S1 and then S2, S4 (its `digest/` first), S3, S5, S6a, S8a | "Here are my cameras, with switch, port and building", for those typed, pasted, or already among the devices |
+| 2 | S11, S6b; S28 from here on | "I can try all of it without a camera" |
+| 3 | S7, S9a, **S10**, S8b, S29 | "It found all of them, says what is not known, shows me the picture beside the port, and restarts one that hangs" |
+| 4 | S16a, S9b, S12, S14 | "The gate is on the second screen. That grey box is a UPS. Camera 14 is on channel 5 of NVR-1" |
+| 5 | S9c, S13, S15, S16b, S17, S23 | "Camera 14 is dark because ATTIC-B has no power. Now it has the right name, time and picture. Ten minutes ago he came in there" |
+| 6 | S18, S19, S30, S31 | "Here is the copy. All two hundred have the new time source" |
+| 7 | S20, S21, S22, S24 | "The sixty new ones are done but for two. Yesterday was recorded without a hole" |
+| 8 | S25, S26, S27 | "The electrician hung it himself, and the report is in the mail" |
 
 **With few hands**, in this order: S8a, S1, S2, S7, S9a: found, named and
-placed, which needs no login of any camera. Then S6a, S5, S4, S10: the picture.
-Then S29, S6b, S3, S8b, S13. In the crates several plans want, one at a time as
-`spec-completion.md` keeps it under "Who works where, and after whom": the core
-S6a → S10 → S6b, beside each other only in their own folders; changes: engine
-track → S29 → S14 → S19; netsim: radio, then S11; discovery: its screen → S7 →
-S12 → `last`; the desktop shell: `backup`, `wall`, then S16, S20, S22, S26.
+placed, which needs no login of any camera; the lab tests of S7 and S9a then
+come with S11. Then S4, S5, S6a, S3, S11, S10, S16a: the picture, and the wall.
+Then S6b, S8b, S9b, S29, S13. **As early as anybody can**: *Record a device*
+(S6b) on one camera and one recorder of each make. What it shows is worth more
+than the next three deliveries.
+
+**In the crates several plans want**, one at a time as `spec-completion.md`
+keeps it under "Who works where, and after whom": the core S6a, then S6b, S10,
+S8b, S29, each in its own folders; changes: engine track → `changes` → S29 →
+S14 → S15 → S19 → S30, S31, S24; drivers S5, then one line of S29; config S8b;
+netsim and lab: radio, `lab-*`, `twins`, then S11; monitor: S11 in one line of
+`poll.rs`, S13; discovery: its screen → S7 → S12 → `last`; server S10 → S23 →
+S18; the desktop shell: `vault`, `alerts-5`, `backup`, `wall`, and between them
+S10, S23, S16b, S18, S22, S26.
 
 **When a delivery is done**: its tests by the names above, and that they fail
 without it; `cargo fmt`, `clippy -D warnings`, the crate's tests; the
@@ -3608,6 +3657,7 @@ a report that says what was not checked. Nothing about a make counts as working
 because the test camera took it: a recording of a real device is named in the
 profile's `proven`, with the date in `docs/STATUS.md`.
 
+'''
 ## Asked of others
 
 One line each. Without it the delivery named still works, in the smaller way
@@ -3615,19 +3665,21 @@ that stands in its chapter.
 
 | Whose | Asked | For |
 |---|---|---|
-| SNMP track (`snmp-l2`) | the table of addresses of **one** switch on demand, within seconds; a switch's own addresses and its neighbours' chassis numbers; port power with *no watts left* told apart from *switched off* | S7, S9a, S13, S29 |
-| monitor (`base`, `parents`) | `first_failed_at` and `last_ok_at` in `device_down` and `device_up`; what hangs above what; watching a device by a port (554), hundreds at once and without a process each | S13; the knock is built there if nobody has |
-| topology (Places D2) | an empty name, address or number finds nothing; a device is found by its name even when its address changed; **only a network device makes an uplink**: a camera that announces itself by LLDP does not turn its port into one | S9a, S29 |
-| drivers (`base`) | neighbours that nobody knows are told apart by chassis number, not by their name | S9a |
+| SNMP track (`snmp-l2`) | the table of addresses of **one** switch on demand, within seconds; a switch's own addresses and its neighbours' chassis numbers; port power with *no watts left* told apart from *switched off*; **the row of the power table beside each port** (`PoePort.row {group, port}`), missing where it could not be tied | S7, S9a, S13, S29 |
+| inventory (Places D2 and D3, P8a) | a device with `transport: none` may have an empty address; an empty name, address or number finds nothing. Whoever comes first writes it, with the test `an_empty_text_finds_no_camera_without_an_address` | S8a |
+| monitor (`monitor-says`, `parents`) | `first_failed_at` and `last_ok_at` in `device_down` and `device_up`; what hangs above what; watching a device by a port (554), hundreds at once and without a process each; a lab device knocked at through its lab | S11, S13; both are built there if nobody has |
+| topology (Places D2) | a device is found by its name even when its address changed; **only a network device makes an uplink**: a camera that announces itself by LLDP does not turn its port into one | S9a, S29 |
+| drivers (`base`, `changes`) | neighbours that nobody knows are told apart by chassis number, not by their name; `operations:` of a profile as **one type**, `commands` or `ways`, owned by `nocturne-changes` | S9a, S5, S14 |
 | devices (`dev-import`) | lists with commas, semicolons or tabs | S8a uses the same reader |
 | logs, People (`access.trail_days`) | an age of its own for the audit trail, a year | S10 to S18 |
-| `pieces`, `files`, `wall`, `backup`, `notices`, `routines` | an entry *Live view* in the menu of a device by `deviceActions`; pictures and fetched files; a tile kind `camera` and one `recorded last night` by `u/tiles.ts`; the folders under `cameras/` ticked or not; next person after ten minutes, and a picture beside a message only for whoever may see it; reports by schedule | S10, S18, S16, S22, S27 |
-| changes (engine track, `changes`, `logins`) | applying at a time, within a window; the login as a typed change with the vault's entry; one approval for several uses until a day, for a standing permission; a sentence "8 cameras hang behind this port" at every change that touches a port, from `cameras.list {on}` | S14, S15, S19, S24 |
-| IPAM | `ipam.next_address {prefix, count}`: a run that is free in every table at once, held for a day. Until then one is asked for after the other | S19 |
-| simulator and lab (Places D2) | `switch-unmanaged`, whoever comes first | S11 |
-| server and desktop | the route `GET /api/media`; the scheme `nocturne-media`; `window.seen`; second windows put back; awake while a wall runs; a second address lent and given back; a page that died is loaded again. Their pinned tests change by exactly these lines | S10, S16, S20 |
-| Places | pictures beside the port test from `cameras.still {from: 'last'}`; angle and reach on a pin; `places.apply` taking over `on_box` once; a port above a box is a remedy only where it gives that box its power | S9a, S13, S26 |
-| People | the rows of its table; *keeping is not taking* ("Rights, visits and the assistant"); the visit kinds `camera` and `package`; a lease for each track | S10, S18, S25 |
+| `pieces`, `settings`, `files`, `wall`, `backup`, `notices`, `routines` | an entry *Live view* in the menu of a device by `deviceActions`; a section of Settings by a file; photos (it takes no film and no firmware: those have folders of their own here); a tile `camera` and one `recorded last night` by `u/tiles.ts`, windows put back, a screen kept awake, a dead page loaded again; the folders under `cameras/` ticked or not; the next person after ten minutes, and **a link, not a picture**, in a message; reports by schedule | S8a, S10, S16b, S18, S22, S27 |
+| changes (engine track, `changes`, `logins`) | applying at a time, within a window; `Intent::Login` that names the vault's entry and can be carried out by a profile's `ways`; *strike pictures in messages*, as above; a sentence "8 cameras hang behind this port" at every change that touches a port, from `cameras.list {on}`. One approval for several uses is **not** asked: S31 brings its own rule and has it reviewed | S14, S15, S19, S31 |
+| IPAM | `ipam.next_address {prefix_id, count}`: a run that is free in every table at once, held for a day. Until then *Reserve…* takes them one beside the other (`ipam-true`) | S19 |
+| simulator and lab (Places D2) | `switch-unmanaged`, whoever comes first; a lab device may have `transport: none` | S11 |
+| server and desktop | the routes `GET /api/media`, `/api/media/file`, `/api/media/play`; the scheme `nocturne-media`, and in `spec-desktop.md` that its ticket is the only gate; `window.seen`; the microphone asked for; *Start with this computer*, a switch that is off. Their pinned tests change by exactly these lines | S10, S16b, S18, S23 |
+| Places | **one word for *alone there, directly or through something nobody can read***, with D3, and its card says it as our line does; `port/` of the changes, begun by whoever comes first, pauses of 5 s for `bounce` and 10 s for `power_cycle` in both documents, with D15; whom to call, from a place; pictures beside the port test from `cameras.still {from: 'last'}`; the frame of `/go`; angle and reach on a pin; `places.apply` taking over `on_box` once; a port above a box is a remedy only where it gives that box its power | S8a, S9a, S10, S13, S26, S29 |
+| People | the rows of its table; *keeping is not taking* ("Rights, visits and the assistant"), **and a still that is taken out is written down, not questioned**; a right of its own for the relay; the three routes of `/api/media` in P3's list of what a session opens; the visit kinds `camera` and `package`; a lease for each track | S10, S18, S23, S25 |
+| page of licences | the sources of the packs with their texts (`spec-identify.md`); nothing for video: no codec comes along | S1, S4 |
 | documents | `docs/ARCHITECTURE.md`: one RPC surface, one event stream, and a media channel that carries only what an RPC opened; `docs/profiles.md`: the blocks of a camera; `docs/STATUS.md`: what was seen on which real camera, and when | S5, S10 |
 
 **What others may ask of us**, by name: `cameras.list {on}` and
@@ -3642,27 +3694,64 @@ MAC is) · `logins.state` · in the core `connect::stream`, the ledger and
   monitoring, alerts, changes, search and rights have it from the first day.
 * **The place is asked, never kept**: one building corrected on a switch
   corrects two hundred cameras.
-* **The list is the first page, not the wall.** Most mornings somebody wants to
-  know what is wrong; whoever watches chooses the wall as start page.
+* **A port is exact only with a proof.** One camera behind a small switch looks,
+  in every table, like one plugged in directly. The line says "directly, or
+  through something nobody can read" until the port's power, a test or a person
+  settles it.
+* **The first page is what needs a look, not the wall.** Most mornings somebody
+  wants to know what is wrong; whoever watches chooses the wall as start page.
 * **The network is asked before the camera**: it answers without a login, cannot
   be locked, and knows about the dead.
 * **Requests stand in files, by name, with their class said twice** (beside the
-  request and as a pattern): two of the makes write with `GET`.
+  request and as a pattern): two of the makes write with `GET`. What no file can
+  lift is a short list of the program's own.
 * **The maker's own interface first, the standard behind it**: it says more, and
-  on many cameras the standard is off or has its own list of accounts.
+  on many cameras the standard is off or has its own list of accounts. Where it
+  has, nothing of it is signed until somebody chose a login for it.
 * **Only tables that can be read backwards.** What cannot be read back is not
   offered as a setting.
 * **The first of each model goes alone.** Documents are wrong now and then; one
-  camera finds out, not two hundred.
+  camera finds out, not two hundred. The first of each new network too.
+* **Accounts first, then the password.** A recorder that has a login of its own
+  never notices that the administrator's password changed.
 * **One typed line for one operation** on many devices, because nobody reads two
   hundred names before typing them.
 * **No codec comes along.** The window's own decoder plays, the engine passes
-  bytes; what the computer cannot play is said and stepped around.
+  bytes; what the computer cannot play is said and stepped around. The camera of
+  the lab sends JPEG, which every window shows.
 * **The desktop's picture is pulled, not pushed**: the shell's own channel takes
   every message twice through two main threads, reaches no worker, and nothing
   holds it back when the page is slow. On a server it is one WebSocket.
+* **How many films a recorder gives is learned**, never assumed: one plays at
+  once, the next are added until one is refused, and the number is kept for this
+  recorder.
 * **A port is restarted by the same engine as every change**, although it takes
-  ten seconds: it is the one remedy that cuts somebody off.
+  ten seconds: it is the one remedy that cuts somebody off. *On* is written
+  before *off*, so that a login that may not write is found while the port still
+  gives power.
+* **The change engine knows no camera, this feature sends nothing.** The key to
+  the door for changes is given once, to the engine.
+* **Each module makes its own tables** in its `init`. Thirty deliveries beside
+  each other would otherwise number the same step of the core's list.
+* **The wall is two deliveries**: looking first, then tours, windows and the
+  guard's page, which wait for what the desktop learns from `wall`.
+
+**Asked for by a reader, and not done, or done otherwise**, each with its
+reason:
+
+* *Moving pictures over plain HTTP by Media Source*: the word *Live* could not
+  be earned, and film would cross an open way by the hour.
+* *Three stills by one press*: three presses make three, and the last 30 seconds
+  can be stepped through afterwards.
+* *Fields of our own for IPv6, the speed of the network port, and gain and codec
+  of the sound*: no two of the makes' documents mean the same by them; one raw
+  setting reaches them.
+* *Speaking to all*: one wrong press would speak to a whole site; eight at most.
+* *Another player on the desktop*: it would need an open port on that computer.
+* *A running time as the proof of a restart*: no make publishes one; the link,
+  the answers and the stream prove it.
+* *A picture in a message*: a chat group is not a control room; the link opens
+  it for whoever may see it.
 
 ## Not known
 
@@ -3672,22 +3761,31 @@ line has its safe answer until it is settled.
 | Open | Until then | Settled by |
 |---|---|---|
 | whether the requests in the eleven files do what the documents say | *not checked against a real camera* stands beside them; the first of each model goes alone | *Record a device*, once a model |
-| how Dahua's first password travels | a step on the camera's page, noticed by itself | a recording of one's own new camera, proven byte by byte |
+| how Dahua's and Uniview's first password travels | a step on the camera's page, noticed by itself | a recording of one's own new camera, proven byte by byte (S30) |
+| whether a channel's recordings stay on a Dahua recorder when it is taken out and added again | the plan counts it as *evidence*, one channel first, its film compared afterwards | the first such channel |
+| after how many wrong tries a device locks, for how long, and when it forgets | three are assumed, and the third is never sent | its own `login.lock`, read after the first sign-in |
 | which socket of a recorder a camera is on | "NVR-2 does not say which port", and a person writes it | the recorder's list while one plug is pulled |
 | H.265 in the desktop's window, and how many at once | the self-test decides, not a list | *Video on this computer*, on two or three machines |
 | how fast the pull channel is in WebView2 | measured first in S10, before anything is built on it: 16 light and 1 full stream, one core at most. If it is dear: larger answers at longer pauses, then fewer pictures. A listener on this computer stays refused until each objection to it is answered here | S10 |
 | whether cameras say that their pictures arrive in order | the engine writes it into the stream's description | the test vectors, then real streams |
-| whether a recorder sends film faster than life, and how much at once | one film a recorder; speed by leaving pictures out | each recorder, once |
+| whether a recorder sends film faster than life, and how many films at once | one plays, more are added until one is refused; speed from fetched pieces | each recorder by itself, the first time somebody looks back |
+| whether our own H.264 and H.265 test pictures need a licence when they are given out | nothing that ships can write them: the lab sends JPEG, and the writers stand behind the feature `testing` | a lawyer, if anybody ever wants them in the lab |
 | how many streams a model gives before it refuses | three, one of them left for its recorder | *all places taken*, remembered by model |
 | how long 200 addresses take | half an hour by arithmetic, said in the plan as an estimate | the first batch |
 | many canvases in WebKitGTK crash it | Linux comes later; `willReadFrequently` avoids it | then |
 
 **Questions to whoever runs the place**, each with the answer that holds until
-there is another: keep the newest picture of each camera here? *No.* · Accounts
-of their own for the recorder and for Nocturne? *Recommended, not done.* · How
-many days of film are promised? *Shown, not judged.* · Camera names into port
-descriptions? *Offered at each change.* · How long is the watch log kept? *A
-year.* · May a visit get a finished copy by a link? *No.*
+there is another: may one spare camera and one recorder of each make be recorded
+(*Record a device*, nothing is written on them)? *Not yet: everything stays "not
+checked against a real camera".* · May the first set-up of one new camera, on
+its own page, with a password thrown away afterwards, be recorded? *No: then it
+stays three presses a camera.* · May pictures leave the computer Nocturne runs
+on? *No.* · Keep the newest picture of each camera here? *No.* · Accounts of
+their own for the recorder and for Nocturne? *Recommended, not done.* · May a
+port be switched off and on by itself? *No.* · How many days of film are
+promised? *Shown, not judged.* · In which buildings may one listen? *In none.* ·
+Camera names into port descriptions? *Offered at each change.* · How long is the
+watch log kept? *A year.* · May a visit get a finished copy by a link? *No.*
 
 **Sources of the files**, read on 25 December 2026; `doc`, `std` and `seen` in
 the profiles mean these. Facts were taken, no text and no code.
