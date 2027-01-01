@@ -104,7 +104,8 @@ util::{now_ms(), new_id(), matches_query(haystack, query)}
 ```
 
 Engines (read their specs under `docs/dev/spec-*.md`): `nocturne-drivers`
-(profiles, CLI session, `hier` config diff/remediation, `policy`, `model`,
+(profiles, CLI session, `hier` config diff/remediation, `routeros` the same for
+its items, `policy`, `model`,
 collectors), `nocturne-transport`, `nocturne-snmp`, `nocturne-textfsm`,
 `nocturne-netprobe`, `nocturne-tools`, `nocturne-netsim`, `nocturne-ai`.
 
