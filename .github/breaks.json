@@ -1,0 +1,72 @@
+[
+ {
+  "name": "silence of version 3 is blamed on a community",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "Auth::V3 { .. } => \"\",",
+  "new": "Auth::V3 { .. } => \"it may expect another community, \",",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a description without an end is kept whole",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": ".take(LONGEST_TEXT)",
+  "new": ".take(usize::MAX)",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "the SNMP answer is not put beside the login",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "Ok(ConnectionTest { snmp, ..login })",
+  "new": "{ let _ = snmp; Ok(ConnectionTest { snmp: None, ..login }) }",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "taking the login off leaves SNMP without one",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "snmp_credential_id: snmpChoice(form, logins ?? []) ?? '',",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "who else uses a login is counted without the login of the command line",
+  "file": "ui/src/pages/devices/MonitoringFields.tsx",
+  "old": "(monitor.snmp_credential_id || credential_id) === login.id",
+  "new": "monitor.snmp_credential_id === login.id",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/"
+ },
+ {
+  "name": "simulated devices left out of a bulk edit are not mentioned",
+  "file": "ui/src/pages/devices/BulkEditDialog.tsx",
+  "old": "result.without_snmp > 0",
+  "new": "result.without_snmp > 1000",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/BulkEditDialog.test.tsx"
+ },
+ {
+  "name": "the question is only drawn under the form",
+  "file": "ui/src/design/Dialog/Dialog.module.css",
+  "old": "z-index: var(--z-front)",
+  "new": "z-index: var(--z-overlay)",
+  "test": "pnpm --dir ui exec playwright test tests/way-back-in.spec.ts --project=e2e"
+ },
+ {
+  "name": "the question does not stay in front",
+  "file": "ui/src/app/VaultGate/VaultGate.tsx",
+  "old": "      front\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/way-back-in.spec.ts --project=e2e"
+ },
+ {
+  "name": "a silent old switch is not said to know version 1 only",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "another community or know version 1 only, ",
+  "new": "another community, ",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "the client does not find out that privacy is what is wrong",
+  "file": "crates/nocturne-snmp/src/client/session.rs",
+  "old": "Err(SnmpError::Timeout) if privacy_untested && self.engine.is_some()",
+  "new": "Err(SnmpError::Timeout) if false && privacy_untested && self.engine.is_some()",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ }
+]
