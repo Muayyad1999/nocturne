@@ -490,7 +490,7 @@ fn delay(settings: &Element) -> Option<f64> {
     let first = times.next()??;
     times
         .all(|time| time == Some(first))
-        .then(|| first.as_secs_f64())
+        .then_some(first.as_secs_f64())
 }
 
 fn day_night(told: &Told) -> Found {

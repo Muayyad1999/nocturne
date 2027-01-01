@@ -242,7 +242,7 @@ impl Property for Allow {
             (Some(false), _) => Vec::new(),
             (_, Some(entries)) => entries,
             (_, None) if same_kind => {
-                let addresses = Value::from(before.values[&kind].clone());
+                let addresses = before.values[&kind].clone();
                 let mut fields = Fields::new();
                 fields.insert(kind.clone(), addresses);
                 list(&Want::new(want.way, &fields)?, &kind)?.unwrap_or_default()

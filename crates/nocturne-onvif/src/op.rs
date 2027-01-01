@@ -213,21 +213,21 @@ enum Flag {
 operations! {
     // ------------------------------------------------------------- device
     GetSystemDateAndTime "GetSystemDateAndTime" Device Read [open listed];
-    GetServices "GetServices" Device Read [open];
+    GetServices "GetServices" Device Read [open listed];
     /// What devices had before they listed their services.
     GetCapabilities "GetCapabilities" Device Read [open];
     GetServiceCapabilities "GetServiceCapabilities" Device Read [open];
     GetEndpointReference "GetEndpointReference" Device Read [open];
-    GetHostname "GetHostname" Device Read [open];
+    GetHostname "GetHostname" Device Read [open listed];
     GetDeviceInformation "GetDeviceInformation" Device Read [listed];
     GetScopes "GetScopes" Device Read [];
     GetNetworkInterfaces "GetNetworkInterfaces" Device Read [listed];
-    GetNetworkDefaultGateway "GetNetworkDefaultGateway" Device Read [];
-    GetDNS "GetDNS" Device Read [];
-    GetNetworkProtocols "GetNetworkProtocols" Device Read [];
-    GetIPAddressFilter "GetIPAddressFilter" Device Read [];
-    GetDiscoveryMode "GetDiscoveryMode" Device Read [];
-    GetNTP "GetNTP" Device Read [];
+    GetNetworkDefaultGateway "GetNetworkDefaultGateway" Device Read [listed];
+    GetDNS "GetDNS" Device Read [listed];
+    GetNetworkProtocols "GetNetworkProtocols" Device Read [listed];
+    GetIPAddressFilter "GetIPAddressFilter" Device Read [listed];
+    GetDiscoveryMode "GetDiscoveryMode" Device Read [listed];
+    GetNTP "GetNTP" Device Read [listed];
     GetUsers "GetUsers" Device Read [listed];
     GetRelayOutputs "GetRelayOutputs" Device Read [];
     SetHostname "SetHostname" Device Change [listed] => GetHostname;
@@ -251,22 +251,22 @@ operations! {
 
     // -------------------------------------------------------------- media
     GetVideoSources "GetVideoSources" Media Read [listed];
-    GetProfiles "GetProfiles" Media Read [];
-    GetVideoSourceConfigurations "GetVideoSourceConfigurations" Media Read [];
+    GetProfiles "GetProfiles" Media Read [listed];
+    GetVideoSourceConfigurations "GetVideoSourceConfigurations" Media Read [listed];
     GetVideoSourceConfigurationOptions "GetVideoSourceConfigurationOptions" Media Read [];
     SetVideoSourceConfiguration "SetVideoSourceConfiguration" Media Change [listed] => GetVideoSourceConfigurations;
-    GetVideoEncoderConfigurations "GetVideoEncoderConfigurations" Media Read [];
+    GetVideoEncoderConfigurations "GetVideoEncoderConfigurations" Media Read [listed];
     GetVideoEncoderConfigurationOptions "GetVideoEncoderConfigurationOptions" Media Read [listed];
     SetVideoEncoderConfiguration "SetVideoEncoderConfiguration" Media Change [listed] => GetVideoEncoderConfigurations;
     GetStreamUri "GetStreamUri" Media Read [listed];
     GetSnapshotUri "GetSnapshotUri" Media Read [listed];
-    GetOSDs "GetOSDs" Media Read [];
+    GetOSDs "GetOSDs" Media Read [listed];
     GetOSDOptions "GetOSDOptions" Media Read [];
     SetOSD "SetOSD" Media Change [listed] => GetOSDs;
     CreateOSD "CreateOSD" Media Change [] => GetOSDs;
     DeleteOSD "DeleteOSD" Media Change [] => GetOSDs;
     /// A whole picture now, on every stream of a profile.
-    SetSynchronizationPoint "SetSynchronizationPoint" Media Use [];
+    SetSynchronizationPoint "SetSynchronizationPoint" Media Use [listed];
 
     GetServiceCapabilities2 "GetServiceCapabilities" Media2 Read [open];
     GetProfiles2 "GetProfiles" Media2 Read [];
@@ -283,7 +283,7 @@ operations! {
     SetOSD2 "SetOSD" Media2 Change [] => GetOSDs2;
     CreateOSD2 "CreateOSD" Media2 Change [] => GetOSDs2;
     DeleteOSD2 "DeleteOSD" Media2 Change [] => GetOSDs2;
-    GetMasks "GetMasks" Media2 Read [];
+    GetMasks "GetMasks" Media2 Read [listed];
     GetMaskOptions "GetMaskOptions" Media2 Read [];
     SetMask "SetMask" Media2 Change [listed] => GetMasks;
     CreateMask "CreateMask" Media2 Change [] => GetMasks;
@@ -291,7 +291,7 @@ operations! {
     SetSynchronizationPoint2 "SetSynchronizationPoint" Media2 Use [];
 
     // ------------------------------------------------- picture and motors
-    GetImagingSettings "GetImagingSettings" Imaging Read [];
+    GetImagingSettings "GetImagingSettings" Imaging Read [listed];
     GetImagingOptions "GetOptions" Imaging Read [];
     SetImagingSettings "SetImagingSettings" Imaging Change [listed] => GetImagingSettings;
     GetMoveOptions "GetMoveOptions" Imaging Read [];

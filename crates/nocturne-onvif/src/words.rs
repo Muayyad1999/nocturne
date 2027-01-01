@@ -10,11 +10,15 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::address::Address;
+use crate::analytics;
 use crate::answer::{self, Answer};
 use crate::clock::{device_moment, truth};
 use crate::contact::{capability_list, service_list};
 use crate::device::{self, main_interface};
+use crate::events::{self, Names};
 use crate::fault::Fault;
+use crate::film;
+use crate::io;
 use crate::media;
 use crate::op::Op;
 use crate::ptz;
@@ -130,6 +134,15 @@ fn said(op: Op, answer: &Answer) -> Value {
         Op::GetPtzStatus => value(ptz::pointing(answer)),
         Op::SetPreset => json!({ "number": answer.said("PresetToken") }),
         Op::GetFocusStatus => value(ptz::focus_at(answer)),
+        // Where it is asked is for asking it and for nobody to read.
+        Op::PullPoint => json!({ "listening": answer.child("SubscriptionReference").is_some() }),
+        Op::PullMessages => value(events::events(answer, &Names::standard())),
+        Op::GetRecordingSummary => value(film::holdings(answer)),
+        Op::GetRecordingSearchResults => value(film::recordings(answer)),
+        Op::GetRelayOutputs => value(io::relays(answer)),
+        Op::GetDigitalInputs => value(io::inputs(answer)),
+        Op::GetRules => value(analytics::rules(answer, "Rule")),
+        Op::GetAnalyticsModules => value(analytics::rules(answer, "AnalyticsModule")),
         Op::GetImagingSettings => setup::picture(answer.child("ImagingSettings").unwrap_or(answer)),
         _ if answer.is_bare() => json!({}),
         _ => plain(answer),

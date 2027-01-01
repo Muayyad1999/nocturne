@@ -699,7 +699,7 @@ fn fill(op: Op, part: &Part, value: &Value) -> Result<Vec<Filled>, Unasked> {
             _ => refused("must be yes or no"),
         },
         Takes::Lasting => match value.as_f64() {
-            Some(seconds) if seconds >= 0.001 && seconds <= 86_400.0 => {
+            Some(seconds) if (0.001..=86_400.0).contains(&seconds) => {
                 one(lasting(Duration::from_secs_f64(seconds)))
             }
             _ => refused("must be a time between a millisecond and a day, in seconds"),

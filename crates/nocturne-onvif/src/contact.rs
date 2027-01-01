@@ -20,6 +20,11 @@ use crate::xml::Element;
 pub struct Contact {
     pub clock: Reading<Clock>,
     pub services: Reading<Vec<ServiceAt>>,
+    /// The door the device believes everybody comes through. Behind a
+    /// forwarded port it is not the one we came through, and then it means
+    /// that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub door: Option<Door>,
     /// What it answered although nobody had signed in. Its time, its name and
     /// its list of services are meant to be open; its facts, and above all its
     /// accounts, are not.
@@ -68,6 +73,15 @@ pub struct Door {
     pub port: u16,
 }
 
+impl Door {
+    pub(crate) fn of(address: &Address) -> Door {
+        Door {
+            tls: address.scheme() == "https",
+            port: address.port(),
+        }
+    }
+}
+
 impl Contact {
     /// The camera's time less ours.
     pub fn clock_off_ms(&self) -> Option<i64> {
@@ -89,6 +103,7 @@ impl Contact {
         Contact {
             clock: Reading::without(why.word(), why.to_string()),
             services: not_asked(),
+            door: None,
             open: Vec::new(),
             wants: None,
             endpoint: not_asked(),
@@ -124,13 +139,20 @@ pub async fn first_contact(call: &dyn Call) -> Contact {
     };
 
     let services = unsigned(call, Op::GetServices, &mut found).await;
-    let services = services.map(|answer| settle(service_list(&answer), &call.reached()));
+    let services = services.map(|answer| service_list(&answer));
     found.services = match services {
-        Ok(services) if !services.is_empty() => Reading::value(services),
+        Ok(services) if !services.is_empty() => {
+            found.door = own_door(&services);
+            Reading::value(settle(services, &call.reached()))
+        }
         // Firmware from before 2011 knows only the older question, and some
         // that knows the new one answers it with nothing in it.
         _ => match unsigned(call, Op::GetCapabilities, &mut found).await {
-            Ok(answer) => some(settle(capability_list(&answer), &call.reached())),
+            Ok(answer) => {
+                let services = capability_list(&answer);
+                found.door = own_door(&services);
+                some(settle(services, &call.reached()))
+            }
             Err(failure) => Err(failure).into(),
         },
     };
@@ -301,6 +323,14 @@ pub(crate) fn capability_list(answer: &Element) -> Vec<Entry> {
         .collect()
 }
 
+/// The door of the device service, as the device tells it.
+fn own_door(entries: &[Entry]) -> Option<Door> {
+    entries
+        .iter()
+        .find(|(service, ..)| *service == Service::Device)
+        .map(|(.., address)| Door::of(address))
+}
+
 /// Keeps of each address what is needed to ask there.
 ///
 /// Host and port are those the device was reached at, because behind a jump
@@ -308,21 +338,14 @@ pub(crate) fn capability_list(answer: &Element) -> Vec<Entry> {
 /// service is at another port *than the device service itself*, both as the
 /// device tells it, is it really somewhere else.
 pub(crate) fn settle(entries: Vec<Entry>, reached: &Reached) -> Vec<ServiceAt> {
-    let door = |address: &Address| Door {
-        tls: address.scheme() == "https",
-        port: address.port(),
-    };
-    let own = entries
-        .iter()
-        .find(|(service, ..)| *service == Service::Device)
-        .map(|(.., address)| door(address));
+    let own = own_door(&entries);
     let mut found: Vec<ServiceAt> = Vec::new();
     for (service, version, address) in entries {
         // The first of two entries for one service is taken.
         if found.iter().any(|known| known.service == service) {
             continue;
         }
-        let there = door(&address);
+        let there = Door::of(&address);
         found.push(ServiceAt {
             service,
             version,
