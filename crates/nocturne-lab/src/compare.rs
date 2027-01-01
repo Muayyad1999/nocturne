@@ -1150,3 +1150,50 @@ mod tests {
         assert_eq!((long.counts.different, long.counts.explained), (450, 750));
     }
 }
+
+#[cfg(test)]
+mod zz_measure {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[tokio::test]
+    async fn sixty() {
+        let mut builder = nocturne_app::testing::builder();
+        crate::init(&mut builder);
+        let app = builder.build().unwrap();
+        let nodes: Vec<Value> = (1..=60)
+            .map(|n| json!({"name": format!("R{n}"), "model": "router", "x": n * 10, "y": 0}))
+            .collect();
+        let spec: nocturne_netsim::LabSpec =
+            serde_json::from_value(json!({"name": "sixty", "nodes": nodes, "links": []})).unwrap();
+        let mut record = LabRecord {
+            spec,
+            ..LabRecord::default()
+        };
+        model::save(&app, &mut record).unwrap();
+        devices::create(&app, &record, &BTreeMap::new()).unwrap();
+        let ids = devices::device_ids(&app, &record.id).unwrap();
+        assert_eq!(ids.len(), 60);
+        let routes: Vec<Value> = (0..1_000)
+            .map(|n| json!({"prefix": format!("10.{}.{}.0/24", n / 250, n % 250),
+                "protocol": "ospf", "next_hop": "10.255.0.1", "interface": "GigabitEthernet0/0"}))
+            .collect();
+        for (name, id) in &ids {
+            let of = CopyOf { device_id: id.clone(), device: name.clone(), ..CopyOf::default() };
+            record.copies.insert(name.clone(), of);
+            collect::store_many(&app, id, vec![(Kind::Routes, routes.clone()), (Kind::Interfaces, vec![])], "cli").unwrap();
+        }
+        model::save(&app, &mut record).unwrap();
+        let at = std::time::Instant::now();
+        for name in ids.keys() {
+            compare(&app, &record.id, name).unwrap();
+        }
+        let before = at.elapsed();
+        let at = std::time::Instant::now();
+        let beside = Beside::read(&app, &record.id).unwrap();
+        for name in ids.keys() {
+            beside.compare(&app, name).unwrap();
+        }
+        println!("MEASURED before {before:?} now {:?}", at.elapsed());
+    }
+}
