@@ -606,6 +606,12 @@ impl Config {
                 item.put(name, value.clone());
             }
         }
+        if properties.iter().any(|(name, _)| name == "action")
+            && let Untold::Is(Value::Is(action)) = item.is(menu, "action")
+        {
+            item.properties
+                .retain(|(name, _)| !menu.beside(name, &action));
+        }
         let new = item.is(menu, "name");
         if let (Untold::Is(Value::Is(old)), Untold::Is(Value::Is(new))) = (old, new)
             && old != new

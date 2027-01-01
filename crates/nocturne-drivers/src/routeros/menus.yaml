@@ -30,6 +30,12 @@
 #               same rule in two versions
 #   ordered     the router goes by the first that matches
 #   clears      a property the item does not have to have: `!property` takes it off
+#   stays       but not these: the router refuses the `!`
+#   one_version a property with a default that only one of the versions has: looked
+#               for only on a router that is known to have it
+#   with_action what belongs to an action. With another one the router neither
+#               shows it nor goes by it, but keeps it, and shows the old value again
+#               when the action comes back without a new one
 #   unique      no two items may share all of these
 #   filled      what the router fills in by itself when nobody says it
 #   secrets     values RouterOS 7 leaves out of an export, and when an item is no
@@ -711,6 +717,12 @@ menus:
   within: [chain]
   ordered: true
   clears: true
+  stays: [jump-target, log, log-prefix, new-packet-mark, new-priority, passthrough]
+  with_action:
+    jump-target: [jump]
+    new-packet-mark: [mark-packet]
+    new-priority: [set-priority]
+    passthrough: [set-priority]
   defaults: {in-bridge: ~, in-bridge-list: ~, in-interface-list: ~, ingress-priority: ~, log: 'no',
     log-prefix: '', mac-protocol: ~, out-bridge: ~, out-bridge-list: ~, out-interface-list: ~,
     packet-mark: ~}
@@ -721,6 +733,16 @@ menus:
   within: [chain]
   ordered: true
   clears: true
+  stays: [jump-target, log, log-prefix, new-packet-mark, new-priority, passthrough,
+    to-arp-reply-mac-address, to-dst-mac-address, to-src-mac-address]
+  with_action:
+    jump-target: [jump]
+    new-packet-mark: [mark-packet]
+    new-priority: [set-priority]
+    passthrough: [set-priority]
+    to-arp-reply-mac-address: [arp-reply]
+    to-dst-mac-address: [dst-nat]
+    to-src-mac-address: [src-nat]
 - menu: /interface bridge port
   key: [interface]
   unfindable: [horizon]
@@ -948,24 +970,65 @@ menus:
   within: [chain]
   ordered: true
   clears: true
+  stays: [address-list, address-list-timeout, hw-offload, jump-target, log, log-prefix, reject-with]
+  with_action:
+    address-list: [add-dst-to-address-list, add-src-to-address-list]
+    address-list-timeout: [add-dst-to-address-list, add-src-to-address-list]
+    hw-offload: [fasttrack-connection]
+    jump-target: [jump]
+    reject-with: [reject]
   sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
-  defaults: {connection-state: ~, src-address: ~, disabled: 'no', log: 'no', log-prefix: '', action: accept}
+  defaults: {connection-state: ~, src-address: ~, disabled: 'no', log: 'no', log-prefix: '', action: accept,
+    reject-with: icmp-network-unreachable}
 - menu: /ip firewall mangle
   within: [chain]
   ordered: true
   clears: true
+  stays: [address-list, address-list-timeout, jump-target, log, log-prefix, new-connection-mark, new-dscp,
+    new-mss, new-packet-mark, new-priority, new-routing-mark, new-ttl, passthrough, route-dst, sniff-id,
+    sniff-target, sniff-target-port]
+  with_action:
+    address-list: [add-dst-to-address-list, add-src-to-address-list]
+    address-list-timeout: [add-dst-to-address-list, add-src-to-address-list]
+    jump-target: [jump]
+    new-connection-mark: [mark-connection]
+    new-dscp: [change-dscp]
+    new-mss: [change-mss]
+    new-packet-mark: [mark-packet]
+    new-priority: [set-priority]
+    new-routing-mark: [mark-routing]
+    new-ttl: [change-ttl]
+    passthrough: [change-dscp, change-mss, change-ttl, clear-df, mark-connection, mark-packet, mark-routing,
+      route, set-priority, strip-ipv4-options]
+    route-dst: [route]
+    sniff-id: [sniff-pc]
+    sniff-target: [sniff-pc, sniff-tzsp]
+    sniff-target-port: [sniff-pc, sniff-tzsp]
   sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
-  defaults: {disabled: 'no', log: 'no', log-prefix: '', action: accept}
+  defaults: {disabled: 'no', log: 'no', log-prefix: '', action: accept, passthrough: 'yes'}
 - menu: /ip firewall nat
   within: [chain]
   ordered: true
   clears: true
+  stays: [address-list, address-list-timeout, jump-target, log, log-prefix, randomise-ports,
+    same-not-by-dst]
+  with_action:
+    address-list: [add-dst-to-address-list, add-src-to-address-list]
+    address-list-timeout: [add-dst-to-address-list, add-src-to-address-list]
+    jump-target: [jump]
+    randomise-ports: [endpoint-independent-nat]
+    same-not-by-dst: [same]
   sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
   defaults: {to-addresses: ~, to-ports: ~, disabled: 'no', log: 'no', log-prefix: '', action: accept}
 - menu: /ip firewall raw
   within: [chain]
   ordered: true
   clears: true
+  stays: [address-list, address-list-timeout, jump-target, log, log-prefix]
+  with_action:
+    address-list: [add-dst-to-address-list, add-src-to-address-list]
+    address-list-timeout: [add-dst-to-address-list, add-src-to-address-list]
+    jump-target: [jump]
   sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
   defaults: {disabled: 'no', log: 'no', log-prefix: '', action: accept}
 - menu: /ip firewall service-port
@@ -1056,14 +1119,18 @@ menus:
 - menu: /ip proxy access
   within: [action]
   ordered: true
+  with_action:
+    action-data: [redirect, url-append]
   defaults: {disabled: 'no', dst-address: ~, dst-port: ~, local-port: ~, method: ~, path: ~, src-address: ~,
     redirect-to: ~}
 - menu: /ip route
   key: [dst-address, gateway, routing-table, routing-mark]
   clears: true
+  stays: [routing-table, suppress-hw-offload]
+  one_version: [routing-table]
   defaults: {bgp-as-path: ~, bgp-atomic-aggregate: ~, bgp-communities: ~, bgp-local-pref: ~, bgp-med: ~,
     bgp-origin: ~, bgp-prepend: ~, check-gateway: ~, disabled: 'no', route-tag: ~, routing-mark: ~,
-    scope: '30', target-scope: '10', dst-address: 0.0.0.0/0, distance: '1'}
+    scope: '30', target-scope: '10', dst-address: 0.0.0.0/0, distance: '1', routing-table: main}
 - menu: /ip route rule
   seen_on: '6'
   within: [action]
@@ -1078,7 +1145,8 @@ menus:
   seen_on: '7'
   key: [dst-address, gateway, routing-table]
   clears: true
-  defaults: {dst-address: '::/0'}
+  stays: [routing-table, suppress-hw-offload]
+  defaults: {dst-address: '::/0', routing-table: main}
 - menu: /ip service
   key: [name]
   fixed:
@@ -1199,6 +1267,12 @@ menus:
   within: [chain]
   ordered: true
   clears: true
+  stays: [address-list, address-list-timeout, jump-target, log, log-prefix, reject-with]
+  with_action:
+    address-list: [add-dst-to-address-list, add-src-to-address-list]
+    address-list-timeout: [add-dst-to-address-list, add-src-to-address-list]
+    jump-target: [jump]
+    reject-with: [reject]
   sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
   defaults: {disabled: 'no', log: 'no', log-prefix: '', action: accept}
 - menu: /ipv6 firewall mangle
@@ -1206,13 +1280,37 @@ menus:
   within: [chain]
   ordered: true
   clears: true
+  stays: [address-list, address-list-timeout, dst-prefix, jump-target, log, log-prefix, new-connection-mark,
+    new-dscp, new-hop-limit, new-mss, new-packet-mark, new-priority, new-routing-mark, passthrough,
+    sniff-id, sniff-target, sniff-target-port, src-prefix]
+  with_action:
+    address-list: [add-dst-to-address-list, add-src-to-address-list]
+    address-list-timeout: [add-dst-to-address-list, add-src-to-address-list]
+    jump-target: [jump]
+    new-connection-mark: [mark-connection]
+    new-dscp: [change-dscp]
+    new-hop-limit: [change-hop-limit]
+    new-mss: [change-mss]
+    new-packet-mark: [mark-packet]
+    new-priority: [set-priority]
+    new-routing-mark: [mark-routing]
+    passthrough: [change-dscp, change-hop-limit, change-mss, mark-connection, mark-packet, mark-routing,
+      set-priority]
+    sniff-id: [sniff-pc]
+    sniff-target: [sniff-pc, sniff-tzsp]
+    sniff-target-port: [sniff-pc, sniff-tzsp]
   sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
-  defaults: {disabled: 'no', log: 'no', log-prefix: '', action: accept}
+  defaults: {disabled: 'no', log: 'no', log-prefix: '', action: accept, passthrough: 'yes'}
 - menu: /ipv6 firewall nat
   seen_on: '7'
   within: [chain]
   ordered: true
   clears: true
+  stays: [address-list, address-list-timeout, jump-target, log, log-prefix]
+  with_action:
+    address-list: [add-dst-to-address-list, add-src-to-address-list]
+    address-list-timeout: [add-dst-to-address-list, add-src-to-address-list]
+    jump-target: [jump]
   sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
   defaults: {to-address: ~, to-ports: ~, disabled: 'no', log: 'no', log-prefix: '', action: accept}
 - menu: /ipv6 firewall raw
@@ -1220,6 +1318,11 @@ menus:
   within: [chain]
   ordered: true
   clears: true
+  stays: [address-list, address-list-timeout, jump-target, log, log-prefix]
+  with_action:
+    address-list: [add-dst-to-address-list, add-src-to-address-list]
+    address-list-timeout: [add-dst-to-address-list, add-src-to-address-list]
+    jump-target: [jump]
   sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
   defaults: {disabled: 'no', log: 'no', log-prefix: '', action: accept}
 - menu: /ipv6 nd
@@ -1354,6 +1457,7 @@ menus:
   seen_on: '7'
   key: [name]
   clears: true
+  stays: [connect, listen, local.role, local.ttl, remote.address, remote.ttl]
 - menu: /routing filter community-list
   seen_on: '7'
   within: [list]
@@ -1379,6 +1483,8 @@ menus:
   within: [area]
   ordered: true
   clears: true
+  stays: [area, cost, dead-interval, hello-interval, instance-id, priority, retransmit-interval,
+    transmit-delay, type]
   defaults: {cost: '1', dead-interval: 40s, hello-interval: 10s, instance-id: '0', priority: '128',
     retransmit-interval: 5s, transmit-delay: 1s, type: broadcast}
 - menu: /routing ospf static-neighbor
@@ -1393,6 +1499,9 @@ menus:
   within: [action]
   ordered: true
   clears: true
+  stays: [table]
+  with_action:
+    table: [lookup, lookup-only-in-table]
 - menu: /routing settings
   seen_on: '7'
   only: true

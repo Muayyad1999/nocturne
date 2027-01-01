@@ -1032,9 +1032,18 @@ impl Work<'_> {
     /// The properties to set on an item so that it is as it should be.
     fn changes(&mut self, menu: &Menu, have: &Item, want: &Item) -> Vec<(String, Value)> {
         let mut out = Vec::new();
+        let action = |item: &Item| match item.is(menu, "action") {
+            Untold::Is(action) => action.text().to_string(),
+            Untold::NotKnown => String::new(),
+        };
+        let (before, after) = (action(have), action(want));
         for name in either(have, want) {
             let said = want.get(&name).is_some();
             if !said && self.mode == Mode::Present {
+                continue;
+            }
+            if !said && menu.beside(&name, &after) {
+                // It goes with the action it belongs to.
                 continue;
             }
             let what = || {
@@ -1088,11 +1097,26 @@ impl Work<'_> {
             }
             // Nobody says it any more: back to what it is without a word.
             match want.is(menu, &name) {
-                Untold::Is(value) => out.push((name, value)),
-                Untold::NotKnown => self.leave(format!(
+                Untold::Is(value) if value != Value::Unset || !menu.stays.contains(&name) => {
+                    out.push((name, value));
+                }
+                _ => self.leave(format!(
                     "`{}` has `{name}`, which the wanted configuration does not mention, and what RouterOS makes of it then is not the same on every version or not known: it stays as it is. Write it into the wanted configuration.",
                     what()
                 )),
+            }
+        }
+        if before != after && (self.mode == Mode::Exact || want.get("action").is_some()) {
+            // What the router kept of an earlier time with this action would
+            // be back.
+            for name in menu.with_action.keys() {
+                if want.get(name).is_none()
+                    && menu.beside(name, &before)
+                    && !menu.beside(name, &after)
+                    && let Untold::Is(value @ Value::Is(_)) = want.is(menu, name)
+                {
+                    out.push((name.clone(), value));
+                }
             }
         }
         out
@@ -1356,7 +1380,9 @@ impl Work<'_> {
             let Untold::Is(value) = item.is(menu, name) else {
                 return None;
             };
-            if menu.unknown && secret(menu, name) {
+            if menu.unknown && secret(menu, name)
+                || menu.one_version.contains(name) && item.get(name).is_none()
+            {
                 return None;
             }
             value::condition(menu, name, &value)?;
@@ -1393,7 +1419,7 @@ impl Work<'_> {
         let mut answer = count(&conditions);
         // Rules that hold all this one does and more: say that it has not.
         if answer.len() > 1 {
-            let mut others: BTreeSet<String> = BTreeSet::new();
+            let mut others: BTreeMap<String, Condition> = BTreeMap::new();
             for other in answer
                 .iter()
                 .flatten()
@@ -1401,13 +1427,19 @@ impl Work<'_> {
             {
                 for (name, _) in &other.properties {
                     if item.form(menu, name) == Some(Value::Unset) && !secret(menu, name) {
-                        others.insert(name.clone());
+                        others.insert(name.clone(), Condition::Without(name.clone()));
+                    } else if menu.one_version.contains(name)
+                        && item.get(name).is_none()
+                        && let Untold::Is(value) = item.is(menu, name)
+                    {
+                        // This router has it, or the other one would not.
+                        others.insert(name.clone(), Condition::Is(name.clone(), value));
                     }
                 }
             }
-            for name in others {
+            for condition in others.into_values() {
                 let at = conditions.len() - 1;
-                conditions.insert(at, Condition::Without(name));
+                conditions.insert(at, condition);
             }
             answer = count(&conditions);
         }

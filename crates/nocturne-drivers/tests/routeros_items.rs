@@ -448,6 +448,65 @@ fn what_cannot_be_read_is_kept_and_named_and_its_menu_is_left_alone() {
 }
 
 #[test]
+fn what_belongs_to_an_action_goes_and_comes_with_it() {
+    // The router takes no `!new-mss`, and shows none beside another action.
+    let clamps = "/ip firewall mangle add action=change-mss chain=forward comment=rule new-mss=1360 passthrough=yes protocol=tcp tcp-flags=syn\n";
+    let marks = "/ip firewall mangle add action=mark-packet chain=forward comment=rule new-packet-mark=voice passthrough=no\n";
+    let commands = way(clamps, marks);
+    assert_eq!(commands.len(), 1, "{commands:#?}");
+    assert!(
+        commands[0].ends_with(
+            "] action=mark-packet new-packet-mark=voice passthrough=no !protocol !tcp-flags"
+        ),
+        "{commands:#?}"
+    );
+
+    // What was said for a former time with this action, the router still has,
+    // and nobody sees it. So the usual is said.
+    let accepts = "/ip firewall filter add action=accept chain=forward comment=rule protocol=tcp\n";
+    let rejects = accepts.replace("action=accept", "action=reject");
+    let commands = way(accepts, &rejects);
+    assert!(
+        commands[0].ends_with("] action=reject reject-with=icmp-network-unreachable"),
+        "{commands:#?}"
+    );
+
+    // With the same action, one that cannot be taken off stays and is named.
+    let lists = "/ip firewall filter add action=add-src-to-address-list address-list=seen address-list-timeout=1h chain=input\n";
+    let out = work_out(
+        lists,
+        &lists.replace(" address-list-timeout=1h", ""),
+        Mode::Exact,
+    );
+    assert_eq!(out.commands, Vec::<String>::new());
+    assert!(
+        out.left
+            .iter()
+            .any(|left| left.contains("address-list-timeout")),
+        "{:#?}",
+        out.left
+    );
+}
+
+#[test]
+fn a_route_is_in_the_main_table_whether_it_says_so_or_not() {
+    let plain = "/ip route add dst-address=10.50.0.0/16 gateway=10.20.9.2\n";
+    let said = plain.replace("\n", " routing-table=main\n");
+    assert_eq!(differ(plain, &said), "");
+    assert_eq!(
+        work_out(&said, plain, Mode::Exact).commands,
+        Vec::<String>::new()
+    );
+    // Version 6 knows no such property, and would find nothing by it.
+    let removed = way(plain, "").join("\n");
+    assert!(!removed.contains("routing-table"), "{removed}");
+    // Where another route names a table, the router is one that does.
+    let other = format!("{plain}{}", plain.replace("\n", " routing-table=isp2\n"));
+    let removed = way(&other, &other.replace(plain, "")).join("\n");
+    assert!(removed.contains("routing-table=\"main\""), "{removed}");
+}
+
+#[test]
 fn an_export_that_is_broken_off_or_damaged_anywhere_is_still_read_and_kept() {
     for text in [PLAIN_7, TERSE_6] {
         for (at, letter) in text.char_indices().step_by(397) {

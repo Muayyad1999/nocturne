@@ -43,6 +43,13 @@ pub struct Menu {
     /// front of the last of them (`/queue type`).
     pub numbered: Vec<String>,
     pub clears: bool,
+    /// Those that `!property` does not take off.
+    pub stays: BTreeSet<String>,
+    /// Properties with a default that only one of the versions has: looked for
+    /// only where the router is known to have them.
+    pub one_version: BTreeSet<String>,
+    /// Properties that belong to some values of `action` only.
+    pub with_action: BTreeMap<String, BTreeSet<String>>,
     pub unique: Vec<Vec<String>>,
     pub filled: BTreeSet<String>,
     pub unfindable: BTreeSet<String>,
@@ -216,9 +223,16 @@ impl Menu {
             // True of every menu that has them.
             "comment" => Untold::Is(Value::Is(String::new())),
             "disabled" if !self.unknown => Untold::Is(Value::Is("no".into())),
-            _ if self.clears => Untold::Is(Value::Unset),
+            _ if self.clears && !self.stays.contains(property) => Untold::Is(Value::Unset),
             _ => Untold::NotKnown,
         }
+    }
+
+    /// Whether a property says nothing beside this action.
+    pub fn beside(&self, property: &str, action: &str) -> bool {
+        self.with_action
+            .get(property)
+            .is_some_and(|actions| !actions.contains(action))
     }
 
     /// Whether this is what one version or another makes of `property` where
