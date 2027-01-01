@@ -2933,6 +2933,10 @@ fn goes_over_on_the_way(
     commands: &[String],
     by_total: bool,
 ) -> Option<String> {
+    // Most changes have nothing to do with any of it.
+    if !commands.iter().any(|raw| touches_a_share(raw.trim())) {
+        return None;
+    }
     let limit = reservable(start);
     let both_units = holds_both_units(start);
     // Where either end does not fit by the rates the configuration gives, they
@@ -2945,9 +2949,20 @@ fn goes_over_on_the_way(
     for raw in commands {
         let line = raw.trim();
         now.apply_line(&mut path, raw, &grammar, &mut report);
+        // It fitted before this line, so only a line about what is shared out
+        // can have changed that, and one on a port only for that port. To ask
+        // every port after every line took minutes for a change to all the
+        // ports of a stack.
         if rates_count
-            && (is_policy_class(&path) || is_port(&path))
-            && let Some(short) = now.qos_short()
+            && touches_a_share(line)
+            && let Some(short) = if is_port(&path) {
+                section(&now.roots, &path)
+                    .and_then(|port| short_on(&now.roots, port, &mut HashSet::new()))
+            } else if is_policy_class(&path) {
+                now.qos_short()
+            } else {
+                None
+            }
         {
             return Some(format!("after `{line}` {short}"));
         }
@@ -2991,6 +3006,17 @@ fn goes_over_on_the_way(
         }
     }
     None
+}
+
+/// Whether a line of a port or a class can change whether what is reserved
+/// there fits: it gives or takes a share, the rate one is carved from, or the
+/// policy.
+fn touches_a_share(line: &str) -> bool {
+    let bare = line.strip_prefix("no ").unwrap_or(line).trim_start();
+    matches!(
+        first_word(bare),
+        "bandwidth" | "speed" | "priority" | "shape" | "service-policy"
+    )
 }
 
 /// The section at `path` in a configuration.
@@ -3638,6 +3664,41 @@ fn short<'a>(
     None
 }
 
+/// The same of the policies attached to what leaves `port`, as a clause.
+fn short_on<'a>(
+    nodes: &'a [Node],
+    port: &'a Node,
+    seen: &mut HashSet<(&'a str, Option<u64>)>,
+) -> Option<String> {
+    let attached: Vec<&str> = port
+        .children
+        .iter()
+        .filter_map(|line| attachment(&line.text))
+        .filter(|(direction, _)| *direction == "output")
+        .map(|(_, policy)| policy)
+        .collect();
+    // Most ports have none, and there are hundreds of them.
+    if attached.is_empty() {
+        return None;
+    }
+    let given = port_rate(port).map(|kbps| {
+        let line = ["bandwidth", "speed"]
+            .iter()
+            .find_map(|verb| rate_line(port, verb))
+            .map_or_else(String::new, |(_, line)| line.to_string());
+        (kbps, format!("`{} / {line}`", port.text))
+    });
+    attached
+        .into_iter()
+        .find_map(|policy| short(nodes, policy, given.clone(), seen, 0))
+        .map(|short| {
+            format!(
+                "`{} / {} / {}` needs {} kbit/s where {} leaves {}",
+                short.policy, short.class, short.line, short.asked, short.of, short.left
+            )
+        })
+}
+
 /// Whether what `policy` (one of `nodes`) reserves fits in `kbps`.
 fn fits(nodes: &[Node], policy: &str, kbps: u64) -> bool {
     short(
@@ -3823,26 +3884,7 @@ impl ConfigTree {
         self.roots
             .iter()
             .filter(|node| node.text.starts_with("interface "))
-            .find_map(|port| {
-                let given = port_rate(port).map(|kbps| {
-                    let line = ["bandwidth", "speed"]
-                        .iter()
-                        .find_map(|verb| rate_line(port, verb))
-                        .map_or_else(String::new, |(_, line)| line.to_string());
-                    (kbps, format!("`{} / {line}`", port.text))
-                });
-                port.children
-                    .iter()
-                    .filter_map(|line| attachment(&line.text))
-                    .filter(|(direction, _)| *direction == "output")
-                    .find_map(|(_, policy)| short(&self.roots, policy, given.clone(), &mut seen, 0))
-            })
-            .map(|short| {
-                format!(
-                    "`{} / {} / {}` needs {} kbit/s where {} leaves {}",
-                    short.policy, short.class, short.line, short.asked, short.of, short.left
-                )
-            })
+            .find_map(|port| short_on(&self.roots, port, &mut seen))
     }
 
     /// Every `service-policy input|output NAME` of the configuration.
@@ -7183,5 +7225,59 @@ interface GigabitEthernet0/1
             Some(vec![("class-default".to_string(), Some("WAN".to_string()))])
         );
         assert_eq!(tree.qos_classes("NOPE"), None);
+    }
+
+    #[test]
+    fn a_change_to_every_port_of_a_stack_is_judged_in_a_moment_and_by_the_rate_of_the_right_port() {
+        // Eight switches of 48 ports; the last port has the policy, which
+        // reserves 9000 of its 10000 kbit/s.
+        let mut running = String::from(
+            "class-map match-any VOICE\n match dscp ef\npolicy-map WAN\n class VOICE\n  bandwidth 9000\n",
+        );
+        let mut typed = Vec::new();
+        for port in 0..384 {
+            let name = format!(
+                "interface GigabitEthernet{}/0/{}",
+                port / 48 + 1,
+                port % 48 + 1
+            );
+            running += &format!("{name}\n switchport mode access\n");
+            if port == 383 {
+                running += " bandwidth 10000\n service-policy output WAN\n";
+            }
+            typed.push(name);
+            typed.extend(
+                [
+                    "switchport access vlan 20",
+                    "speed 100",
+                    "spanning-tree portfast",
+                ]
+                .map(str::to_string),
+            );
+        }
+        // Every port was asked again after every line, which took minutes. The
+        // limit is far above what it takes, for a busy machine.
+        let started = std::time::Instant::now();
+        assert!(qos_room_first(&running, &typed).is_none());
+        assert_eq!(qos_over_on_the_way(&running, &typed), None);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+
+        // The rate of another port is nothing to the policy; its own is, also
+        // for the moment between two lines.
+        let for_a_moment = |port: &str| {
+            let lines = [port, "bandwidth 5000", "bandwidth 10000"].map(str::to_string);
+            qos_over_on_the_way(&running, &lines)
+        };
+        assert_eq!(for_a_moment("interface GigabitEthernet1/0/1"), None);
+        assert_eq!(
+            for_a_moment("interface GigabitEthernet8/0/48").as_deref(),
+            Some(
+                "after `bandwidth 5000` `policy-map WAN / class VOICE / bandwidth 9000` needs 9000 kbit/s where `interface GigabitEthernet8/0/48 / bandwidth 5000` leaves 4950"
+            )
+        );
     }
 }

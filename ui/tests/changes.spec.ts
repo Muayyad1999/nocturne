@@ -482,6 +482,8 @@ test.describe('applying', () => {
       'changed since this was planned',
       { timeout: 120_000 },
     );
+    await expect(page.getByText('None of it was sent to the device.')).toBeVisible();
+    await expect(page.getByText('What was sent', { exact: true })).toHaveCount(0);
     const banner = page.getByRole('region', { name: 'Stale plan' });
     await expect(banner).toContainText('The plan was out of date');
     await expect(banner.getByRole('button', { name: 'Plan again' })).toBeVisible();
