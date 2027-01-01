@@ -1512,7 +1512,7 @@ impl Work<'_> {
                 }
             };
             if let Some(cell) = filled(&one.hangs_on)
-                && let Some((Carrier::Device(above), port)) = hangs_on(&world, &[], &cell)
+                && let Some((Carrier::Device(above), port)) = hangs_on(world, &[], &cell)
             {
                 let port = port.or_else(|| filled(&one.port));
                 links.push((
