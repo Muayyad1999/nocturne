@@ -135,8 +135,8 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   its own, its *stacks*; the profile declares them in `radio.stacks`, each by
   the word its menu has. Every step of `radio` and `radio_peers` has a
   `stack`, which must be a declared one, and no step of another kind has it.
-  The collector writes it into each `radio` row the step lists (`map.stack` is
-  a load error); a `radio_peers` row has no such field. A step that adds to
+  The collector writes it into each row the step lists, of both kinds
+  (`map.stack` is a load error). A step that adds to
   rows adds to those listed by a step of its own stack, and to no others. Where
   that stack gave none it is not run, and is reported `ok` and `skipped`; that
   no step lists its stack is a load error.
@@ -184,7 +184,9 @@ Semantics (write them into the module docs and `docs/profiles.md`):
     device is sent must not be for the device to say. A `Partial` problem says
     how many there were.
   * The whole name must match `radio.stacks.<stack>.values.interface`; a name
-    with a control character in it, or a blank one, never does. The command
+    with a control character or a letter beyond ASCII in it, or a blank one,
+    never does: RouterOS 7 drops such letters as they are typed, and what is
+    left can be the name of another radio. The command
     with the name in it is then classified, and is sent only when it is
     read-only.
   * A radio that fails either test, or whose `for` cannot be evaluated, is not
@@ -193,6 +195,26 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   * At load the command is judged with a few common names in it, those the
     pattern admits, and refused when it is read-only with none of them. When
     the pattern admits none of them, only the check before sending is left.
+  * At load the pattern is also asked which characters it admits. One that lets
+    a name bring more than itself into the command (a space or a `;` outside
+    double quotes, a `"` between them, a `,` anywhere) is refused.
+* **What a stack's tables make of a radio** (`src/radio/rows.rs`), for every
+  stack that has the table; a field it fills must not be mapped as well.
+  * When a radio is listed: `role` from `mode` by `roles` (a mode in neither
+    list is `other`; a mode not read leaves no role, and the row is refused),
+    and for a master `single_peer` by its mode and by the cap among the parsed
+    properties. `false` needs both to be read; while the operation
+    `single_peer` is unverified the field is absent.
+  * When all steps have run: `scan_numbers` and `scan_opaque` from `scan_list`,
+    `radar_wait` from `state`.
+  * For a master, `width_mhz` and `offset_mhz` from `configured_width` by
+    `layout`. A mapped width or offset is the live one: it is compared and never
+    kept. Where it differs, or the width is not in the table and the radio does
+    not choose its channel, a `Partial` problem names the radio, and a mapped
+    `auto_channel: false` is taken out. Whether it keeps to a channel is not
+    known then, and a field that was not read is what stops a plan.
+  * For a slave, `auto_channel: false` always; a mapped width and offset are
+    kept unless the slave's reads are unverified; `layout` is not used.
 * Rows become model structs through serde (`model.rs` has lenient
   deserialisers). A row that does not deserialise is dropped and counted in
   one `Partial` problem per kind that quotes the first offending row's error,
@@ -305,6 +327,16 @@ the kinds. It is inherited like any list (a child that inherits the steps
 inherits the caveat), and a kind listed without `collect` steps, or twice, is
 a load error. The QoS specification (`spec-qos.md`, "A read that has not met a
 real device") says what the rest of Nocturne does with it.
+
+`radio` and `radio_peers` are refused in that list: what is read of a radio is
+checked per stack and per role, so it is labelled there
+(`radio.stacks.<stack>.unverified.reads`) and `Profile::radio_unverified(stack,
+role)` answers it. The rest of the `radio:` section is the types of
+`src/radio/schema.rs`; `src/radio/check.rs` is what it must satisfy to load,
+given the profile's compiled policy and its origin. `docs/profiles.md` describes
+it for the person who writes one, `spec-radio.md` for what is built on it.
+`radio.simulated` is accepted from a built-in profile only and, like
+`maturity`, is never inherited.
 
 Every non-abstract profile fills, as far as the platform allows:
 

@@ -102,6 +102,8 @@ export default function TerminalPage() {
     question: PasteQuestion;
     answer: (confirmed: boolean) => void;
   } | null>(null);
+  /** The session a paste was said yes to, until the keyboard is back in it. */
+  const pastedInto = useRef<string | null>(null);
 
   // -------------------------------------------------------------- the data
 
@@ -222,6 +224,18 @@ export default function TerminalPage() {
     };
   }, []);
 
+  // After a yes the keyboard is in the session, by whatever door the text
+  // came. Not at the yes itself: the page under the open sheet takes no
+  // focus, and the sheet then gives it back to where it came from (a button,
+  // the search field). An effect of the commit that closed the sheet runs
+  // after both.
+  useEffect(() => {
+    const sessionId = pastedInto.current;
+    if (pasteQuestion || sessionId === null) return;
+    pastedInto.current = null;
+    terminals.focus(sessionId);
+  }, [pasteQuestion]);
+
   // ----------------------------------------------------------- the actions
 
   const open = useRpcMutation<SessionInfo, TerminalOpenParams>('terminal.open', {
@@ -241,16 +255,26 @@ export default function TerminalPage() {
     useTerminalLayout.getState().open(info.id);
   };
 
+  /** The devices being dialled, until their session is there or refused. */
+  const dialling = useRef(new Set<string>());
+
   const openDevice = (device: InventoryDevice) => {
-    open.mutate(
-      { device_id: device.id },
-      {
-        onSuccess: (info) => {
-          landSession(info);
-          setRecents(rememberRecent({ kind: 'device', id: device.id, label: device.name }));
+    if (dialling.current.has(device.id)) return;
+    dialling.current.add(device.id);
+    open
+      .mutateAsync(
+        { device_id: device.id },
+        {
+          onSuccess: (info) => {
+            landSession(info);
+            setRecents(rememberRecent({ kind: 'device', id: device.id, label: device.name }));
+          },
         },
-      },
-    );
+      )
+      .catch(() => undefined) // A toast has said so.
+      // Not in `onSettled`, which is called for the newest of two calls only:
+      // the first of two devices could never be dialled again.
+      .finally(() => dialling.current.delete(device.id));
   };
 
   const openAdhoc = (adhoc: Adhoc, label: string) => {
@@ -421,6 +445,10 @@ export default function TerminalPage() {
       return;
     }
     terminals.paste(sessionId, text);
+    // The keyboard goes with the text, before any question is up. On the
+    // button, pressed with a key, the next Enter would paste once more; in
+    // the terminal it waits behind the paste until that is sent.
+    terminals.focus(sessionId);
   };
 
   const focusSearch = () => {
@@ -728,7 +756,24 @@ export default function TerminalPage() {
           />
 
           <div className={styles.main}>
-            <Toolbar className={styles.toolbar} aria-label="Terminal actions">
+            <Toolbar
+              className={styles.toolbar}
+              aria-label="Terminal actions"
+              onMouseDown={(event) => {
+                // A press here acts on the session in front and leaves the
+                // keyboard in it; Tab still reaches every button. Not in what
+                // the buttons open: the clips and the menu are drawn elsewhere
+                // on the page, but their events come through here.
+                if (event.currentTarget.contains(event.target as Node)) event.preventDefault();
+              }}
+              onPointerDown={(event) => {
+                // A button that is switched off gets no mouse event at all, and
+                // a press on it took the keyboard out of the terminal. This is
+                // the one event of the press it does let through.
+                const pressed = event.target as Element;
+                if (event.currentTarget.contains(pressed) && pressed.closest(':disabled')) event.preventDefault();
+              }}
+            >
               <div className={styles.group}>
                 <IconButton
                   icon={Search}
@@ -953,8 +998,8 @@ export default function TerminalPage() {
         onCancel={() => pasteQuestion?.answer(false)}
         onConfirm={(question) => {
           // The funnel sends it; this only says yes.
+          pastedInto.current = question.sessionId;
           pasteQuestion?.answer(true);
-          terminals.focus(question.sessionId);
         }}
       />
 
