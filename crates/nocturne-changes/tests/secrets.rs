@@ -1401,8 +1401,9 @@ async fn a_record_written_before_values_were_hidden_is_read_without_them() {
 /// the device type that ships for it (see `styled_profile`). Synthetic, like
 /// every configuration in this file.
 ///
-/// None of these grammars is modelled, so a change to them cannot be
-/// predicted: the configuration check fails by design, the engine derives a
+/// Two of these grammars are not modelled, so a change to them cannot be
+/// predicted and the configuration check fails by design; on a router somebody
+/// adds a line in between, and it fails for that. The engine derives a
 /// rollback from the device, and on the fake (which keeps a `remove` or a
 /// `delete` as a line of its own) that rollback cannot finish. So every one
 /// of them ends with a report of the lines that are still different — and a
@@ -1415,6 +1416,8 @@ struct Style {
     secrets_of: &'static str,
     config: &'static str,
     lines: &'static [&'static str],
+    /// What somebody else adds while the change is being applied.
+    meanwhile: Option<&'static str>,
     /// A line the rollback's report must still name, its value hidden.
     named: &'static str,
     /// Every value in the configuration and in the change, and each half of
@@ -1437,6 +1440,9 @@ const ROUTEROS_STYLE: Style = Style {
         r#"/interface wifi security add name=sec1 passphrase="qqhome / qqoffice""#,
         "/snmp community add addresses=10.1.0.0/16 name=R0sNewComm42",
     ],
+    meanwhile: Some(
+        r#"/ppp secret add comment="other / one" name=u9 password="wwvv / yykk" service=pppoe"#,
+    ),
     named: r#"/ppp secret add comment="vpn / roaming" name=u1 password="<hidden>" service=pppoe"#,
     secrets: &[
         "R0sBaseComm7",
@@ -1445,6 +1451,8 @@ const ROUTEROS_STYLE: Style = Style {
         "R0sBaseIpsec1",
         "qqvv",
         "zzkk",
+        "wwvv",
+        "yykk",
         "qqhome",
         "qqoffice",
         "R0sNewComm42",
@@ -1466,6 +1474,7 @@ set interfaces ge-0/0/0 unit 0 family inet address 10.0.0.2/24
         r#"set snmp community "jjqq / kkww" authorization read-only"#,
         r#"set protocols bgp group ext authentication-key "$9$J0sNewBgpKey3""#,
     ],
+    meanwhile: None,
     named: r#"set snmp community "<hidden>" authorization read-only"#,
     secrets: &[
         "JnBase01",
@@ -1497,6 +1506,7 @@ token=L1nBaseTok9
         "api_key = LnNewApiKey77",
         "secret: lnnewsecret",
     ],
+    meanwhile: None,
     // The Linux type's rule for `secret: …` reads the engine's own marker
     // as one, and takes the closing quote with it; nothing of the value is
     // left either way.
@@ -1572,6 +1582,12 @@ async fn nothing_secret_leaves_a_change_written_in(style: &Style) {
         )
         .await
         .expect("approve");
+    if let Some(line) = style.meanwhile {
+        let fake = lab.fake("SW1").clone();
+        when_step(app, "apply", move || {
+            fake.with(|state| state.apply(&[line]).expect("somebody else's line"));
+        });
+    }
     let job = outside.job(app, "changes.apply", json!({"id": id})).await;
     assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
     let after = outside

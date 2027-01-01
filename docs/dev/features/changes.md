@@ -535,7 +535,7 @@ everything they hold and in their order, and the plan says so.
 **The difference** is what is new, gone, other (property by property), in
 another place, or there twice. Two ways to write a value, and a default that is
 spelled out, are no difference. Where versions 6 and 7 have different defaults
-(27 properties), a configuration that does not mention one may mean either, and
+(`differs`, 17 properties), a configuration that does not mention one may mean either, and
 that is not counted as a difference.
 
 **The commands:**
@@ -551,6 +551,9 @@ that is not counted as a difference.
   items that are the same in everything, one is taken by its place among them;
 * a thing is made before what names it and goes after it; a value two items may
   not share is free before it is given away;
+* an item that is the same in all but its name, or holds what only one may hold
+  (the VLAN number on a port), is renamed and stays itself: whatever names it
+  goes on naming it, and nothing goes down;
 * text is written so that both versions keep it: `?` as `\3F`, `$` as `\$`,
   what is not ASCII byte by byte.
 
@@ -565,6 +568,10 @@ that is not known.
 what it exports. One that was left out is no difference, and is never written as
 an empty value: an item that is there keeps the one it has, and one that would
 have to be made anew is not made, with a warning that names it and the property.
+It is made without one, and the plan says so, only where that lets nobody in
+(a WireGuard peer without its second key does not work), where the router makes a key
+of its own, and where its other properties say that there is none (a VRRP
+without authentication). Which is which stands in `menus.yaml`.
 `password=""`, written out, is an empty password. A secret that is given for an
 item that is there is set again, since nobody can see whether it is another one,
 and the plan says so.

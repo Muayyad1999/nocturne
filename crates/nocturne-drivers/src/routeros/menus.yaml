@@ -449,7 +449,7 @@ menus:
     insert-queue-before: ~, interface-list: ~, local-address: ~, on-down: '', on-up: '', only-one: default,
     outgoing-filter: ~, parent-queue: ~, queue-type: ~, rate-limit: ~, remote-address: ~,
     session-timeout: ~, use-compression: default, use-encryption: default, use-ipv6: 'yes',
-    use-mpls: default, use-upnp: default, wins-server: ~}
+    use-mpls: default, use-upnp: default, wins-server: ~, dhcpv6-pd-pool: '', remote-ipv6-prefix-pool: ''}
   fixed:
     - item: '*0'
       is: {change-tcp-mss: 'yes', name: default}

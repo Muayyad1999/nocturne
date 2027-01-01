@@ -1088,12 +1088,6 @@ impl Work<'_> {
             }
             // Nobody says it any more: back to what it is without a word.
             match want.is(menu, &name) {
-                Untold::Is(Value::Is(text)) if text.is_empty() && name != "comment" => {
-                    // An empty value is a value in some menus (a rule for an
-                    // empty list of ports); the router's own word for nothing
-                    // is the exclamation mark, where it has one.
-                    out.push((name, Value::Is(text)));
-                }
                 Untold::Is(value) => out.push((name, value)),
                 Untold::NotKnown => self.leave(format!(
                     "`{}` has `{name}`, which the wanted configuration does not mention, and what RouterOS makes of it then is not the same on every version or not known: it stays as it is. Write it into the wanted configuration.",

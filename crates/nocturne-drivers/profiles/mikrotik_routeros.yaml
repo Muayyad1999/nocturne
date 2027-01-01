@@ -123,13 +123,14 @@ cli:
 
 config:
   # `/export terse` prints one self-contained command per line
-  # (`/ip address add address=10.0.0.1/24 interface=bridge`), which is the
-  # form the RouterOS diff and remediation understand. Plain `/export` groups
-  # commands under a menu line and cannot be remediated line by line.
+  # (`/ip address add address=10.0.0.1/24 interface=bridge`), which is easy to
+  # search and to compare. What a change needs is worked out by items, which
+  # are read from the other forms just as well.
   syntax: routeros
   # `terse` needs RouterOS 6.43 or newer. On anything older the command is
-  # refused, with the device's own message, instead of returning a grouped
-  # export that the RouterOS diff cannot read line by line.
+  # refused, with the device's own message. Version 7 leaves passwords and
+  # keys out of it (`show-sensitive` would print them); a change then never
+  # takes one that is missing for an empty one.
   running: /export terse
   # There is no startup configuration: RouterOS writes every change straight
   # into the configuration store, which is also why `save` is empty — nothing

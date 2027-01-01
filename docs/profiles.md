@@ -415,7 +415,7 @@ identifies it just as well. If nothing matches, the session stays on
 
 | Key | Meaning |
 |---|---|
-| `syntax` | `ios`, `vrp`, `set`, `routeros` or `flat`. Decides how the configuration is parsed into blocks and how a difference becomes commands. |
+| `syntax` | `ios`, `vrp`, `set`, `routeros` or `flat`. Decides how the configuration is parsed into blocks and how a difference becomes commands. For `routeros` what each menu is like (what makes an item itself, whether order counts, what is a secret) is data of its own: `crates/nocturne-drivers/src/routeros/menus.yaml`. |
 | `enter`, `exit` | Commands that enter and leave configuration mode. Empty means the platform has none, and lines are applied at the prompt. |
 | `commit`, `abort` | For platforms with a candidate configuration. |
 | `save` | Commands that persist the running configuration. Empty means nothing needs saving — say so in a comment, so the next reader knows it is not an oversight. |

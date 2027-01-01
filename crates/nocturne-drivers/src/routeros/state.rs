@@ -491,8 +491,8 @@ impl Config {
         Ok(answer.get(find.index.unwrap_or(0)).copied())
     }
 
-    /// Carry out one line, and say where the item it made stands. `Err` says
-    /// why what it does cannot be told.
+    /// Carry out one line, and say where the item it made or changed stands.
+    /// `Err` says why what it does cannot be told.
     pub fn apply(&mut self, line: &Line) -> Result<Option<usize>, String> {
         let menu = known().menu(&line.menu);
         match &line.said {
@@ -546,7 +546,7 @@ impl Config {
                     }
                 };
                 self.set(&menu, at, properties);
-                Ok(None)
+                Ok(Some(at))
             }
             Said::Remove { item } => {
                 let Some(at) = self.one(&menu, item)? else {
