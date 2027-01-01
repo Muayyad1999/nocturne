@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a known word is hidden in names of properties too",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "        if a_word && in_a_name(text, start, end) {",
+  "new": "        if false && a_word && in_a_name(text, start, end) {",
+  "test": "cargo test -p nocturne-ai --lib left_alone_in_the_name_of_a_property"
+ },
+ {
+  "name": "a known word glued to an option is shown",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "        && (begins == start || before.ends_with('-'))\n        && (after.starts_with('-') || after.starts_with('='))\n        && name.contains('-')\n        && !name.starts_with('-')\n        && (rest.starts_with('=') || name.ends_with(\"-key\"))\n",
+  "new": "        || begins < start\n",
+  "test": "cargo test -p nocturne-ai --lib left_alone_in_the_name_of_a_property"
+ },
+ {
+  "name": "columns of keys and pins are not known",
+  "file": "crates/nocturne-ai/src/redact/printed.rs",
+  "old": "    \"KEY\",\n    \"PIN\",\n",
+  "new": "",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus column_of_keys_or_pins"
+ }
+]
