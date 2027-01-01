@@ -92,6 +92,16 @@ something that is not so, it was corrected:
   connection attempt, so the same key from the same host is one hit per
   24 hours (remembered in memory: a restart can repeat it once). The audit
   trail has one entry for each key that was refused, not one an attempt.
+  The alert is the address's: its dedup key has `-` for the device and it
+  carries `<host>:<port>` as its `instance`, so a second device entered with
+  the same address is no second alert.
+* A host key alert ends with the decision: on `hostkeys.changed {host, port,
+  decided: true}` (a key was trusted for the host, or the old one forgotten)
+  the alerts of all its hits are ended with `alerts.clear`, and a key that is
+  refused after that is a new hit. Not when the host shows the right key
+  again (`decided: false`): somebody who steps in now and then looks like
+  that. The other detections say what was done, which nothing ends; their
+  alerts are for a person to close.
 * `credential.save` used to be written for a new credential and for a
   replaced one alike, with no detail, so the detection fired on both and
   every first device anybody added came with an alert. The entry now carries

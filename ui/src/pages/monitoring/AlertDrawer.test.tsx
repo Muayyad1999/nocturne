@@ -60,12 +60,15 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-it('leads from an alert about a device to its refused host key, whatever the alert is about', async () => {
+it.each([
+  ['a device', down],
+  ['an address two devices share', { ...down, device_id: null, device: null, instance: '192.0.2.7:22' }],
+])('leads from an alert about %s to its refused host key, whatever the alert is about', async (_, alert) => {
   act(() =>
     root.render(
       <MemoryRouter>
         <QueryClientProvider client={createQueryClient()}>
-          <AlertDrawer alert={down} onClose={() => undefined} />
+          <AlertDrawer alert={alert} onClose={() => undefined} />
         </QueryClientProvider>
       </MemoryRouter>,
     ),

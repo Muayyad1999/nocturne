@@ -6,7 +6,7 @@
 //! of its own. It is raised through `alerts.raise` and nowhere else: there is
 //! no second inbox.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::{Value, json};
 
@@ -34,14 +34,52 @@ pub fn source(detection: &str) -> String {
     format!("detect.{detection}")
 }
 
-/// `detect:<id>:<device or "-">:<key>`.
+/// `detect:<id>:<device or "-">:<key>`, with "-" as well for what is an
+/// address's: which devices are there is not the same from one day to the next.
 pub fn dedup_key(finding: &Finding) -> String {
-    format!(
-        "detect:{}:{}:{}",
-        finding.detection,
-        finding.device_id.as_deref().unwrap_or("-"),
-        finding.key
-    )
+    let device = match finding.place {
+        Some(_) => None,
+        None => finding.device_id.as_deref(),
+    };
+    key_of(finding.detection, device, &finding.key)
+}
+
+fn key_of(detection: &str, device_id: Option<&str>, key: &str) -> String {
+    format!("detect:{detection}:{}:{key}", device_id.unwrap_or("-"))
+}
+
+/// End the alerts of the hits for which `key` gives the last part of the key
+/// they were raised under: what they said is over.
+pub async fn clear(
+    app: &App,
+    detection: &'static str,
+    note: &str,
+    key: impl Fn(&Hit) -> Option<String>,
+) {
+    let mut raised = BTreeSet::new();
+    let read = scan(app, Some(detection), None, None, |hit| {
+        if let Some(key) = key(&hit) {
+            raised.insert(key_of(detection, None, &key));
+            // Before an address had one alert, it was filed under the device.
+            raised.insert(key_of(detection, hit.device_id.as_deref(), &key));
+        }
+        true
+    });
+    if let Err(err) = read {
+        tracing::error!(%err, detection, "the hits whose alerts are over could not be read");
+    }
+    for dedup_key in raised {
+        let params = json!({ "dedup_key": dedup_key, "note": note });
+        match sources::call(app, sources::ALERTS_CLEAR, params).await {
+            Ok(_) => {}
+            Err(Gap::Absent(_)) => return,
+            Err(gap) => tracing::warn!(
+                detection,
+                reason = gap.sentence(),
+                "an alert that is over could not be ended"
+            ),
+        }
+    }
 }
 
 /// Raise, record and announce a finding.
@@ -94,6 +132,7 @@ async fn raise(app: &App, finding: &Finding, device_known: bool) -> Option<Strin
     let params = json!({
         "rule": format!("Detection: {name}"),
         "device_id": finding.device_id.as_deref().filter(|_| device_known),
+        "instance": finding.place,
         "severity": finding.severity,
         "title": finding.title,
         "detail": finding.detail,

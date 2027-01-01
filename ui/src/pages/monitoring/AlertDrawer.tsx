@@ -157,7 +157,7 @@ export function AlertDrawer({ alert, onClose }: AlertDrawerProps) {
     >
       <div className={styles.facts}>
         <p className={styles.hint}>{alert.detail}</p>
-        <RefusedKeyNote deviceId={alert.device_id} />
+        <RefusedKeyNote deviceId={alert.device_id} where={alert.instance} />
 
         <KeyValue items={facts} />
 

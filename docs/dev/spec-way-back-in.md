@@ -294,7 +294,8 @@ Refused {
   Nocturne does not send it (`docs/profiles.md`).
 * Events: `connect.host_key_changed` and `connect.host_key_unknown` `{host, port,
   known?, presented, accepted?}` each time such a key is met, and `hostkeys.changed
-  {host, port}` when it was decided about or the refusal is over. `accepted: true`
+  {host, port, decided}` when it was decided about (`decided: true`: a key was trusted
+  or forgotten) or the refusal is over because the host shows its old key again. `accepted: true`
   means that the connection went ahead because checking is switched off; such a key is
   announced and not kept as refused.
 * The error of a refused connection (`host_key`) has the same mismatch in its
@@ -348,7 +349,12 @@ Enter changes nothing.
 * **Settings → Security → Refused host keys** lists what waits, each with [Look at
   it…]. *Test connection* offers [Look at the key…] where the refusal is shown; when
   that key has been decided about meanwhile, the button says so. An **alert** about a
-  device whose key is refused offers the same, whatever the alert is about.
+  device whose key is refused offers the same, whatever the alert is about; the one
+  about an address that several devices share offers it too.
+* The alert "SW-7 presented a different SSH host key" ends when somebody trusts a key
+  for the host or forgets the old one, and only then: a right key after a wrong one is
+  how somebody looks who steps in now and then. It is one alert for an address and a
+  key, whichever devices are there (`docs/dev/features/detect.md`).
   What a test came back with stays for as long as the form is open. A device is read
   again after every poll and every test, and the form used to be filled anew each
   time: what somebody had typed was gone, and the button with it.
