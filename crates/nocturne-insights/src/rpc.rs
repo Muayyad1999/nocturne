@@ -1,6 +1,7 @@
 //! The RPC surface: everything a person can do with a finding.
 
-use nocturne_app::{App, AppError, Router, inventory, util};
+use nocturne_app::model::Device;
+use nocturne_app::{App, AppError, AppResult, Router, inventory, util};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -65,11 +66,20 @@ struct Counts {
     by_category: std::collections::BTreeMap<String, u64>,
 }
 
+/// The device a caller names. Nothing is no name: a simulated device has an
+/// empty address, and would be found by it.
+fn device(app: &App, reference: &str) -> AppResult<Device> {
+    if reference.trim().is_empty() {
+        return Err(AppError::invalid("say which device"));
+    }
+    inventory::find(app, reference)
+}
+
 pub fn register(router: &mut Router) {
     router.add("insights.scan", |app: App, params: ScanParams| async move {
         let mut device_ids = Vec::new();
         for reference in params.device_ids.iter().chain(params.id.iter()) {
-            let device = inventory::find(&app, reference)?;
+            let device = device(&app, reference)?;
             if !device_ids.contains(&device.id) {
                 device_ids.push(device.id);
             }
@@ -101,7 +111,7 @@ pub fn register(router: &mut Router) {
             ),
         };
         let device_id = match params.device_id.as_deref() {
-            Some(reference) => Some(inventory::find(&app, reference)?.id),
+            Some(reference) => Some(device(&app, reference)?.id),
             None => None,
         };
         let filter = db::Filter {

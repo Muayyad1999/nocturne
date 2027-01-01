@@ -49,16 +49,19 @@ async fn a_ping_of_loopback_either_reports_or_says_it_could_not_run() {
                 result["method"]
             );
             assert_eq!(result["echoes"].as_array().unwrap().len(), 3);
-            // The echoes streamed as they came back, in sequence order.
+            // Each streamed once, as it came back. They are sent 20 ms apart,
+            // so on a busy machine a later one can be back first: the order
+            // is the report's to keep, not the stream's.
             let echoes = events.drain("probe.ping.echo");
-            assert!(!echoes.is_empty(), "no echo events");
-            let sequence: Vec<u64> = echoes
+            let mut streamed: Vec<&Value> = echoes.iter().map(|echo| &echo["echo"]).collect();
+            streamed.sort_unstable_by_key(|echo| echo["seq"].as_u64());
+            let reported: Vec<&Value> = result["echoes"].as_array().unwrap().iter().collect();
+            assert_eq!(streamed, reported);
+            let sequence: Vec<u64> = reported
                 .iter()
-                .map(|echo| echo["echo"]["seq"].as_u64().unwrap())
+                .map(|echo| echo["seq"].as_u64().unwrap())
                 .collect();
-            let mut sorted = sequence.clone();
-            sorted.sort_unstable();
-            assert_eq!(sequence, sorted, "echoes arrived out of order");
+            assert_eq!(sequence, [1, 2, 3], "a report is in the order of sending");
             assert_eq!(echoes[0]["run_id"], run["id"]);
 
             assert_eq!(run["ok"], true);
