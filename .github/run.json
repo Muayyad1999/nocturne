@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-radio --test zz_probe -- --nocapture --test-threads=1", "cargo test -p nocturne-radio --no-fail-fast"], "tests": [], "keep": []}
