@@ -187,6 +187,27 @@ test('a change is made once, although the browser sends it again when its connec
   expect((await devices()).map((device) => device.name)).toEqual(['once-only']);
 });
 
+test('a change whose answer never comes is not called undone, and nobody is told to try again', async ({ page }) => {
+  await openApp(page, '/devices', { backend: { ...backend, url: relay.url } });
+  await expect(online(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Add device' }).first().click();
+  const drawer = page.getByRole('dialog');
+  await drawer.getByRole('textbox', { name: 'Name', exact: true }).fill('done-unseen');
+  await drawer.getByRole('textbox', { name: 'Address', exact: true }).fill('192.0.2.12');
+
+  relay.holdAnswers();
+  await drawer.getByRole('button', { name: 'Add device', exact: true }).click();
+  const names = async () => (await rpc<{ name: string }[]>('devices.list')).map((device) => device.name);
+  await expect.poll(names).toContain('done-unseen');
+  // Now everything breaks, and nobody listens any more: the browser's second try fails, too.
+  await relay.stop();
+
+  await expect(page.getByText(/may have been done or not/).first()).toBeVisible();
+  await expect(page.getByText(/not reachable/)).toHaveCount(0);
+  await expect(offline(page)).toBeVisible();
+  expect((await names()).filter((name) => name === 'done-unseen')).toHaveLength(1);
+});
+
 test('a line that is slow and busy is not taken for a dead one', async ({ page }) => {
   // What a list of alerts weighs after a bad night.
   const words = (n: number) => Array.from({ length: 700 }, (_, i) => ((i * 7919 + n * 104_729) % 99_991).toString(36)).join(' ');
