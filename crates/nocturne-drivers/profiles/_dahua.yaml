@@ -132,7 +132,7 @@ reads:
     - {request: hardware, map: {hardware: version}, optional: true}
     - {request: config, with: {doc: Network}, map: {mac: {at: Network.eth0.PhysicalAddress, form: mac}}, optional: true}
   clock:     [{request: clock, map: {now: {at: result, form: device_local}}}]
-  network:   [{request: link, map: {mbps: "netInterface[0].Speed", up: {at: "netInterface[0].ConnStatus", as: {"true": Connected, "false": Disconnected}}}, optional: true}]
+  network:   [{request: link, map: {mbps: "netInterface[0].Speed", up: {at: "netInterface[0].ConnStatus", as: {"true": Connected, "false": [Disconn, Down]}}}, optional: true}]
   storage:   [{request: disks, rows: "list.info[*]", map: {name: Name, state: {at: State, as: {good: Success, bad: Error, starting: Initializing}}, total_mb: {at: "Detail[0].TotalBytes", scale: 1048576}, used_mb: {at: "Detail[0].UsedBytes", scale: 1048576}, failed: "Detail[0].IsError"}, optional: true}]
   accounts:  [{request: accounts, rows: ["user[*]", "users[*]"], map: {name: Name, group: Group}, optional: true}]
   sessions:  [{request: sessions, rows: "users[*]", map: {name: name, from: ip, with: clienttype, since: {at: logintime, form: device_local}}, clock: device_local, optional: true}]

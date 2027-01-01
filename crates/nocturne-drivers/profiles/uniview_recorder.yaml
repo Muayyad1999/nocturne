@@ -58,7 +58,7 @@ settings:
         week: {at: WeekPlan.Days, form: week_objects, day: ID, days: {mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7}, slots: TimeSectionInfos, count: Num, from: Begin, to: End, kinds: {at: ArmingType, always: 0, motion: 1, alarm: 2, motion_and_alarm: 3, motion_or_alarm: 4}}
 
 operations:
-  camera_firmware: {ways: [{open: camera_upgrade, task: UpgradeTaskID, request: camera_file}], watch: {request: camera_states, pick: {list: UpgradeStatuses, where: {ID: "{channel}"}}, state: Status, percent: Percent, good: [8], bad: [5, 10, 11, 12]}, takes_min: 10, way_back: none}     # for a camera only the recorder can reach
+  camera_firmware: {ways: [{open: camera_upgrade, task: UpgradeTaskID, request: camera_file}], watch: {request: camera_states, pick: {list: UpgradeStatuses, where: {ID: "{channel}"}}, state: Status, percent: Percent, good: [8], has_it: [6, 7], bad: [5, 10, 11, 12]}, takes_min: 10, way_back: none}     # for a camera only the recorder can reach
   channel_password:
     ways: []                       # the document has no request that adds, removes or edits a channel
     way_back: none

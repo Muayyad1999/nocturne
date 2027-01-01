@@ -4,6 +4,7 @@ mod behaviour;
 mod bench;
 mod files;
 mod refused;
+mod tables;
 
 use std::sync::Arc;
 
