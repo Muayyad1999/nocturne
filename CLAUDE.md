@@ -67,6 +67,7 @@ crates/
   feature crates       each exposes `pub fn init(&mut AppBuilder)`:
                        terminal config changes lab monitor assistant topology
                        insights ops discovery automation logs ipam toolbox places
+                       cameras
   engines (no app knowledge):
   nocturne-drivers     profiles, CLI session driver, collectors, detection,
                        hierarchical config diff and remediation, command policy

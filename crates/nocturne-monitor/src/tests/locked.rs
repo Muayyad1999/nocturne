@@ -107,6 +107,38 @@ async fn a_device_only_snmp_can_prove_is_not_down_because_the_vault_is_locked() 
     assert!(harness.all_alerts().is_empty());
 }
 
+/// Somebody presses "Poll now" and learns nothing: that is no success, and
+/// no device that is down.
+#[tokio::test(start_paused = true)]
+async fn a_poll_asked_for_behind_the_lock_has_failed_and_names_the_vault() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    harness.silence_rules().await;
+    let id = harness.snmp_device("SW1", "10.0.0.1", agent()).await;
+    harness.probe.down("10.0.0.1");
+    assert!(harness.poll_and_evaluate(&id).await.ok, "SNMP proves it");
+    lock(&harness).await;
+
+    let started = harness
+        .rpc("monitor.poll_now", json!({"device_id": id}))
+        .await;
+    let job = nocturne_app::jobs::wait(&harness.app, started["job_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(job.state, nocturne_app::jobs::JobState::Failed);
+    assert!(
+        job.error
+            .as_deref()
+            .is_some_and(|error| error.contains("vault is locked")),
+        "{:?}",
+        job.error
+    );
+    assert_eq!(
+        job.result,
+        Some(json!({"polled": 1, "up": 0, "down": 0, "unknown": 1, "failed": 0}))
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_device_that_stops_answering_echoes_is_down_although_the_vault_is_locked() {
     let harness = Harness::new().await;
