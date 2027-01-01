@@ -1,0 +1,100 @@
+[
+ {
+  "name": "a refusal is announced as the address was typed",
+  "file": "crates/nocturne-app/src/connect/hostkeys.rs",
+  "old": "            host: host.to_string(),\n            port,\n            known: known.map(",
+  "new": "            host: host.to_uppercase(),\n            port,\n            known: known.map(",
+  "test": "cargo test -p nocturne-app --lib -- connect::hostkeys"
+ },
+ {
+  "name": "a forgotten key is announced as it was typed",
+  "file": "crates/nocturne-app/src/connect/hostkeys.rs",
+  "old": "changed(app, &canonical_host(&params.host), params.port);",
+  "new": "changed(app, params.host.trim(), params.port);",
+  "test": "cargo test -p nocturne-app --lib -- connect::hostkeys"
+ },
+ {
+  "name": "the record does not say why nobody could reconnect",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "format!(\"attempt {attempt} of {attempts}: {}\", error.message),",
+  "new": "{ let _ = &error; format!(\"attempt {attempt} of {attempts}\") },",
+  "test": "cargo test -p nocturne-changes --test locked"
+ },
+ {
+  "name": "a guard is taken for gone when nobody can log in",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "            run.fail(TargetState::GuardFired, message);",
+  "new": "            run.fail(TargetState::RolledBack, message);",
+  "test": "cargo test -p nocturne-changes --test locked"
+ },
+ {
+  "name": "a notice is sent to a channel that was switched off meanwhile",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "    if !channel.enabled || alert.severity < channel.min_severity {",
+  "new": "    if alert.severity < channel.min_severity {",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "a notice kept for an alert somebody has is counted as waiting",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "Fate::Unsaid | Fate::Moot)",
+  "new": "Fate::Moot)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "an agent behind the lock is taken for one that never answers",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "                || (snmp_locked && record.answered.is_some_and(|before| before.snmp)),",
+  "new": "                || (snmp_locked && record.answered.is_none()),",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "coverage counts every observation as one",
+  "file": "crates/nocturne-ops/src/reach.rs",
+  "old": "coverage: (observed / expected as f64).min(1.0),",
+  "new": "coverage: (observations as f64 / expected as f64).min(1.0),",
+  "test": "cargo test -p nocturne-ops"
+ },
+ {
+  "name": "forwarders that are switched off stand still",
+  "file": "ui/src/app/VaultGate/standstill.ts",
+  "old": "forwarder.enabled && forwarder.has_secret",
+  "new": "forwarder.has_secret",
+  "test": "pnpm --dir ui exec vitest run src/app/VaultGate"
+ },
+ {
+  "name": "an assistant nobody has is claimed",
+  "file": "ui/src/app/VaultGate/standstill.ts",
+  "old": "assistant ? assistant.configured : null",
+  "new": "assistant ? true : null",
+  "test": "pnpm --dir ui exec vitest run src/app/VaultGate"
+ },
+ {
+  "name": "the band does not ask for the forwarders",
+  "file": "ui/src/app/VaultGate/gate.ts",
+  "old": "forwarders: forwarders.data,",
+  "new": "forwarders: [],",
+  "test": "pnpm --dir ui exec vitest run src/app/VaultGate/VaultGate.test.tsx"
+ },
+ {
+  "name": "an unknown assistant is none",
+  "file": "ui/src/app/VaultGate/standstill.ts",
+  "old": "[logins, snmp, channels, forwarders, assistant]",
+  "new": "[logins, snmp, channels, forwarders]",
+  "test": "pnpm --dir ui exec vitest run src/app/VaultGate"
+ },
+ {
+  "name": "a refused key without its port leads to port 22",
+  "file": "ui/src/app/wayBackIn.ts",
+  "old": "typeof port === 'number' ? { host, port } : null",
+  "new": "typeof host === 'string' ? { host, port: 22 } : null",
+  "test": "pnpm --dir ui exec vitest run src/app/wayBackIn.test.ts src/pages/devices/TestResult.test.tsx"
+ },
+ {
+  "name": "a login that waits for the vault fails as if the device were away",
+  "file": "crates/nocturne-app/src/credentials.rs",
+  "old": "app.vault().is_locked() && resolve(app, credential_id)",
+  "new": "!app.vault().is_locked() && resolve(app, credential_id)",
+  "test": "cargo test -p nocturne-config --test backups"
+ }
+]
