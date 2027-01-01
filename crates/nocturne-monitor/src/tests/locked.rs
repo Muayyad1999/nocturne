@@ -259,6 +259,52 @@ async fn what_died_behind_the_lock_is_not_up_until_it_is_called_down() {
     }
 }
 
+/// Echoes prove it while the vault is locked, and its agent is not asked. That
+/// is not the agent having nothing to say, which is what a device is known by
+/// that only a login can prove: silence between two logins says nothing of
+/// that one. Of this one it is an outage.
+#[tokio::test(start_paused = true)]
+async fn an_agent_nobody_could_ask_has_not_fallen_silent() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    harness.snmp.set("10.0.0.1:161", agent());
+    let id = harness
+        .device(
+            "SW1",
+            "10.0.0.1",
+            json!({"transport": "ssh", "credential_id": harness.credential_id,
+                   "monitor": {"snmp": true}}),
+        )
+        .await;
+    harness.poll(&id).await;
+    lock(&harness).await;
+    tokio::time::sleep(MINUTES).await;
+    let poll = harness.poll(&id).await;
+    assert!(poll.ok && poll.sources.snmp.ok == Some(false), "{poll:?}");
+
+    // Somebody has the echoes switched off, and the agent dies.
+    harness
+        .rpc(
+            "devices.update",
+            json!({"id": id, "monitor": {"enabled": true, "icmp": false, "snmp": true,
+                                         "interval_s": 60}}),
+        )
+        .await;
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        agent.fail = Some("timed out".into());
+    });
+    open(&harness).await;
+    // No login is due for minutes.
+    let state = harness.app.state::<MonitorState>();
+    let just_now = state.monotonic();
+    state.device(&id, |runtime| runtime.last_cli_mono = Some(just_now));
+    for down in [false, true] {
+        tokio::time::sleep(MINUTES).await;
+        let poll = harness.poll(&id).await;
+        assert!(!poll.unknown && poll.down == down, "{poll:?}");
+    }
+}
+
 /// At once for a person, and not all in the same second for the network.
 #[tokio::test(start_paused = true)]
 async fn a_hundred_devices_are_not_all_asked_in_the_second_the_vault_is_opened() {
@@ -524,6 +570,36 @@ async fn a_channel_that_never_heard_of_an_outage_does_not_hear_of_its_end() {
         1,
         "what is over is not kept"
     );
+}
+
+/// Somebody switches the channel off before the vault is opened. Nothing is
+/// sent to it, and nothing promised; on again, it hears what is still true.
+#[tokio::test]
+async fn a_channel_switched_off_behind_the_lock_is_sent_nothing_until_it_is_on_again() {
+    let (harness, _clock, listener) = harness_with_a_channel().await;
+    lock(&harness).await;
+    raise(&harness, "outage").await;
+    let id = the_channel(&harness).await["id"].clone();
+    let switch = async |on: bool| {
+        harness
+            .rpc(
+                "notify.channels.save",
+                json!({"id": id, "name": "hook", "kind": "webhook", "own_network": true,
+                       "enabled": on}),
+            )
+            .await;
+    };
+    assert_eq!(the_channel(&harness).await["held"], json!(1));
+    switch(false).await;
+    assert_eq!(the_channel(&harness).await["held"], json!(0));
+
+    open(&harness).await;
+    held::release(&harness.app).expect("what waits is read");
+    assert!(listener.events_after_a_pause().await.is_empty());
+
+    switch(true).await;
+    held::release(&harness.app).expect("what waits is read");
+    assert_eq!(sent(&listener, 1).await, [told("firing", "outage")]);
 }
 
 /// A request a receiver has, and has not answered yet.

@@ -471,6 +471,23 @@ mod tests {
     }
 
     #[test]
+    fn three_looks_in_three_minutes_are_not_a_quarter_of_an_hour_observed() {
+        // Every 5 minutes. Somebody asked at 0, 1 and 2 min, and then nobody.
+        let series = Series {
+            points: [0, 1, 2]
+                .map(|minute| sample(minute * MINUTE, true))
+                .to_vec(),
+            bucket_ms: 200,
+            resolution: Resolution::Raw,
+        };
+        let analysis = analyse(&series, 0, 20 * MINUTE, 5 * MINUTE);
+        assert!(
+            (analysis.coverage - 7.0 / 20.0).abs() < 1e-9,
+            "{analysis:?}"
+        );
+    }
+
+    #[test]
     fn a_device_asked_again_at_once_after_a_failure_is_not_down_for_longer_than_it_was() {
         // Logged in to every 5 minutes. The login at 10 min failed, and so
         // did the one tried a minute later; the next, at 16 min, worked.
