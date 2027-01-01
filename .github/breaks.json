@@ -1,0 +1,30 @@
+[
+ {
+  "name": "B5 a new real device lands on top of a lab",
+  "file": "crates/nocturne-topology/src/layout.rs",
+  "old": "let free = nearest_free(position, everything, &new);",
+  "new": "let free = nearest_free(position, &placed, &new);",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "B6 the wiring of a lab is asked for a real drawing",
+  "file": "crates/nocturne-topology/src/graph.rs",
+  "old": "if physical && config.use_lab_links && !simulated.is_empty() {",
+  "new": "if physical && config.use_lab_links {",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "B12 the undo of a filter by lab: simulated device of no lab",
+  "file": "crates/nocturne-topology/src/model.rs",
+  "old": "&& device.network().as_deref() != Some(lab_id.as_str())",
+  "new": "&& device.lab.as_ref().map(|lab| lab.lab_id.as_str()) != Some(lab_id.as_str())",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "B13 a MAC in an ARP table alone is not knowing it",
+  "file": "crates/nocturne-topology/src/locate.rs",
+  "old": "        && (learnt.any(|entry| bare_mac(&entry.mac) == wanted)\n            || arp.any(|entry| bare_mac(&entry.mac) == wanted))",
+  "new": "        && (learnt.any(|entry| bare_mac(&entry.mac) == wanted)\n            || arp.any(|entry| bare_mac(&entry.mac).is_none() && wanted.is_none()))",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ }
+]
