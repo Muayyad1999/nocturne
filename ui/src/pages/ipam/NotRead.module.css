@@ -11,6 +11,7 @@
 }
 
 .waiting {
+  margin-bottom: var(--sp-8);
   padding: var(--sp-8);
   border-left: 2px solid var(--warn);
   background: var(--warn-soft);
