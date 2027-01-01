@@ -243,9 +243,10 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   and before the shell itself brings the window forward, because on
   Windows tao passes nothing on for the window that is active, and the button
   would go on flashing in front of the person — and once no alert needs
-  attention any more, because somebody else has them or they are over. A window hidden in the tray has no taskbar
-  button and is asked for nothing. The events are read from the engine's own
-  stream (`App::subscribe`, `notify::watch`), not from the window channel,
+  attention any more, because somebody else has them or they are over. A window
+  hidden in the tray has no taskbar button and is asked for nothing. The
+  events are read from the engine's own stream
+  (`App::subscribe`, `notify::watch`), not from the window channel,
   which a script in the page could write to, and the channels and the count
   through `App::rpc`; the page has no permission to notify, to ask for
   attention or to touch the tray. Clicking a notification brings the
