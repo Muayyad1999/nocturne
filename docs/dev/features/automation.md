@@ -391,8 +391,11 @@ created at the end — the playbook's result links to it; nothing is applied),
 
 A command that no device type of the build reads with is a problem when the
 playbook is validated, and the message says to use a `template` step instead.
-Where one of the device types lists the command under `policy.disruptive` it
-gives that reason and suggests no other step: a survey configures nothing. A
+Where one of the device types lists the command under `policy.disruptive` or
+`policy.dangerous` it gives that reason and suggests no other step: a survey
+configures nothing, and the change engine refuses a restart as well (the runner
+leaves its advice out for the same two). A step whose command gets no answer
+ends its session, and the next step is run in a new one. A
 command that reads on some device type passes, and is judged again by the
 policy of each device it runs on.
 

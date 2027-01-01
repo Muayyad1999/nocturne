@@ -261,6 +261,24 @@ Every non-abstract profile fills, as far as the platform allows:
   and the reads of an ordinary day; `tests/shells.rs` runs what the gate calls
   a read in real shells (`NOCTURNE_GATE_LINES`, `NOCTURNE_GATE_SEED` and
   `NOCTURNE_GATE_BUSYBOX` say how many lines, which, and where a busybox is).
+  `tests/ways_through.rs` holds one test for each cause that people who attacked
+  the gate found, with the lines that share it and the reads beside them.
+* What a type sends by itself, and its own read-only patterns, are judged by the
+  loader (`own_lines.rs`) against `profile_lines.yaml`, which no type can
+  change: `places` lists what each place is for, `harmful` what no pattern may
+  call a read, `compared` what a person's older copy is compared by
+  (`own_lines::reads_apart`, shown by `profiles.list` as `outdated`). A stored
+  type keeps the number of the rules it was saved under (`gate`); raise `GATE` in
+  `nocturne-app/src/profiles.rs` when a repair changes what a policy calls a
+  read for types that stay as they are.
+* A ping is written in one place, `ping::ping_line`, for the toolbox, the
+  assistant and the checks after a change alike: with a number of packets
+  wherever the plain form does not end.
+* A session in which a command timed out, ran over `cli.longest_s` or
+  `cli.most_mb`, or broke is over (`DriverError::ends_session`): Ctrl+C, and
+  then every call returns `DriverError::Ended` with the reason. Callers open a new one (a
+  playbook's next step, the change engine after a check) or stop and say why (a
+  collection; the change engine before it has sent anything).
 * `collect`: as many kinds as the platform exposes — `facts`, `interfaces`
   (state, description, MAC, MTU, speed/duplex, IPs, VLAN/mode where
   applicable, counters), `neighbors` (LLDP and the vendor protocol — CDP,

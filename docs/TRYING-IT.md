@@ -61,6 +61,12 @@ below), and the older one's refusal says how to start it on that copy.
 The copy needs about as much free space as the data takes; without it
 Nocturne upgrades nothing and says how much room to make. Only the copy
 made by the latest upgrade is kept: the next upgrade replaces it.
+If you wrote or copied a **device type** of your own, a newer version can read
+its commands more strictly: without `policy.line` in it, a line with brackets, a
+`;` or an unknown filter after a `|` is no longer a read. **Settings → Device
+types** names the types this concerns and the commands that differ, and
+[profiles.md](profiles.md#policy) says how `policy.line` describes the way your
+device reads a line.
 **Settings → About** says which version
 you have, and in the ISP edition it lists `isp` under "What this build
 contains". On Linux `nocturne --version` (`nocturne-isp --version`) says the
