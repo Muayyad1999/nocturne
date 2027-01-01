@@ -5,13 +5,15 @@
  */
 
 import { act } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError } from '@/api/errors';
 import type { Alert } from '@/api/types/monitor';
-import { firing } from '@/app/LocalAlerts/harness.fixture';
+import { LocalAlerts } from '@/app/LocalAlerts';
+import { fakeActivation, fakeAudio } from '@/app/LocalAlerts/fakes.fixture';
+import { firing, screenChannel } from '@/app/LocalAlerts/harness.fixture';
 import { AlertsTab } from './Alerts';
 import { engine } from './engine.fixture';
-import { button, dialog, emit, key, page, press, words } from './pageKit.fixture';
+import { button, dialog, emit, key, named, page, press, words } from './pageKit.fixture';
 
 vi.mock('@/api/client', async (original) => {
   const { engine } = await import('./engine.fixture');
@@ -137,4 +139,83 @@ it('a name in Arabic keeps its own direction, so that a narrow column cuts its e
   await open();
   const cut = [...document.querySelectorAll('tbody [dir="auto"]')].map(words);
   expect(cut).toEqual(['مفتاح المبنى الشمالي', 'انقطع الاتصال — SW1']);
+});
+
+describe('on a screen that rings, with the event stream cut, what is done here silences it at once:', () => {
+  const strip = () => words(document.querySelector('section[aria-label="Alerts that need attention"]'));
+
+  // One for all of them: a page makes its audio once, when it is loaded.
+  const audio = fakeAudio({ allowed: true });
+
+  /** Only the one alert, open and ringing; nothing the engine publishes arrives. */
+  async function ringing() {
+    const silent = audio.notes.length;
+    const activation = fakeActivation();
+    activation.use();
+    vi.stubGlobal('AudioContext', audio.Context);
+    Object.defineProperty(navigator, 'userActivation', { value: activation, configurable: true });
+    alerts = [firing({ id: 'a1', title: 'The cooling has stopped' })];
+    engine.answers['app.methods'] = ['app.methods', 'notify.channels.list', 'alerts.list', 'alerts.ack'];
+    engine.answers['notify.channels.list'] = [screenChannel('builtin.screens')];
+    engine.answers['alerts.list'] = ({ state }: { state: string }) =>
+      alerts.filter((alert) => (state === 'open' ? alert.state !== 'resolved' : alert.state === state));
+    const stored = (patch: Partial<Alert>) => () => (alerts = [{ ...alerts[0]!, ...patch }])[0];
+    engine.answers['alerts.ack'] = stored({ state: 'acknowledged', acked_at: Date.now() });
+    engine.answers['alerts.resolve'] = stored({ state: 'resolved', resolved_at: Date.now() });
+    await page.open(
+      <>
+        <LocalAlerts />
+        <AlertsTab />
+      </>,
+      '/monitoring/alerts?alert=a1',
+    );
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    const first = audio.notes.length;
+    expect(first, 'it rings').toBeGreaterThan(silent);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(audio.notes.length, 'and rings again').toBeGreaterThan(first);
+  }
+  const silentFromNow = async () => {
+    expect(strip()).not.toContain('The cooling has stopped');
+    const before = audio.notes.length;
+    await act(() => vi.advanceTimersByTimeAsync(3 * 60_000));
+    expect(audio.notes).toHaveLength(before);
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('an acknowledgement, before the lists have been read again', async () => {
+    await ringing();
+    engine.answers['alerts.list'] = () => new Promise(() => {});
+    await press(button('Acknowledge'));
+    await silentFromNow();
+  });
+
+  it('a resolve', async () => {
+    await ringing();
+    await press(button('Resolve…'));
+    await press(button('Resolve'));
+    await silentFromNow();
+  });
+
+  it('a snooze', async () => {
+    await ringing();
+    engine.answers['alerts.snooze'] = () => (alerts = [{ ...alerts[0]!, snoozed_until: Date.now() + 3_600_000 }])[0];
+    await press(button('Snooze'));
+    await press(named('[role="menuitem"]', 'Snooze for 1 hour'));
+    const before = audio.notes.length;
+    await act(() => vi.advanceTimersByTimeAsync(3 * 60_000));
+    expect(engine.asked('alerts.snooze')).toEqual([{ id: 'a1', minutes: 60 }]);
+    expect(audio.notes).toHaveLength(before);
+  });
+
+  it('an acknowledgement that came after somebody else’s, which the page then shows', async () => {
+    await ringing();
+    engine.answers['alerts.ack'] = () => {
+      alerts = [{ ...alerts[0]!, state: 'acknowledged', acked_at: Date.now(), ack_note: 'on my way' }];
+      return new RpcError('conflict', 'the alert is acknowledged already');
+    };
+    await press(button('Acknowledge'));
+    expect(words(dialog('The cooling has stopped'))).toContain('on my way');
+    await silentFromNow();
+  });
 });

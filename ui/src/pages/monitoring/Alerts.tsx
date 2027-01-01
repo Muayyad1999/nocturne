@@ -8,11 +8,14 @@
  * cannot drift apart.
  */
 
+import { useQueryClient } from '@tanstack/react-query';
 import { BellOff, Check, ChevronDown, CircleCheck, Clock, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { useRpc, useRpcMutation } from '@/api/hooks';
+import type { RpcError } from '@/api/client';
+import { invalidateMethods, useRpc, useRpcMutation } from '@/api/hooks';
 import type { Alert, AlertListParams, AlertNoteParams, AlertSnoozeParams, Severity } from '@/api/types/monitor';
+import { alertAcknowledged, readFiringAgain } from '@/app/LocalAlerts';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { confirm } from '@/design/Dialog';
@@ -48,22 +51,39 @@ const SNOOZE_CHOICES: readonly { label: string; minutes: number }[] = [
   { label: 'Snooze for a day', minutes: 1_440 },
 ];
 
-/** Acknowledge, resolve and snooze, with the toast each one deserves. */
+/**
+ * Acknowledge, resolve and snooze, with the toast each one deserves. This
+ * screen may be ringing for the alert, and the event that would stop it does
+ * not come while the event stream is down: it is told as soon as the engine
+ * has answered, before the lists are read again, which can take a while.
+ */
 export function useAlertActions() {
-  const ack = useRpcMutation<Alert, AlertNoteParams>('alerts.ack', {
-    invalidates: ['alerts.'],
-    successToast: 'Acknowledged',
-  });
-  const resolve = useRpcMutation<Alert, AlertNoteParams>('alerts.resolve', {
-    invalidates: ['alerts.'],
-    successToast: 'Resolved',
-  });
-  const snooze = useRpcMutation<Alert, AlertSnoozeParams>('alerts.snooze', { invalidates: ['alerts.'] });
+  const queryClient = useQueryClient();
+  const ack = useRpcMutation<Alert, AlertNoteParams>('alerts.ack', { successToast: 'Acknowledged' });
+  const resolve = useRpcMutation<Alert, AlertNoteParams>('alerts.resolve', { successToast: 'Resolved' });
+  const snooze = useRpcMutation<Alert, AlertSnoozeParams>('alerts.snooze');
+  const [reading, setReading] = useState(false);
+
+  const carry = async (answer: Promise<Alert>, tell: (alert: Alert) => void) => {
+    try {
+      tell(await answer);
+    } catch (error) {
+      // The mutation has said why. After a conflict the alert is not as this page shows it.
+      if ((error as RpcError).code !== 'conflict') return;
+      readFiringAgain();
+    }
+    // Pending until the lists show the change, so nothing is pressed twice.
+    setReading(true);
+    await invalidateMethods(queryClient, ['alerts.']);
+    setReading(false);
+  };
 
   return {
-    pending: ack.isPending || resolve.isPending || snooze.isPending,
-    acknowledge: (alert: Alert, note?: string) => ack.mutate({ id: alert.id, note }),
-    snooze: (alert: Alert, minutes: number) => snooze.mutate({ id: alert.id, minutes }),
+    pending: reading || ack.isPending || resolve.isPending || snooze.isPending,
+    acknowledge: (alert: Alert, note?: string) =>
+      void carry(ack.mutateAsync({ id: alert.id, note }), ({ id }) => alertAcknowledged(id)),
+    snooze: (alert: Alert, minutes: number) =>
+      void carry(snooze.mutateAsync({ id: alert.id, minutes }), readFiringAgain),
     resolve: async (alert: Alert, note?: string) => {
       const ok = await confirm({
         title: `Resolve “${alert.title}”?`,
@@ -71,7 +91,7 @@ export function useAlertActions() {
           'The alert closes now, and any notification channel the rule uses is told it is over. If the condition is still there the next poll raises it again as a new alert.',
         confirmLabel: 'Resolve',
       });
-      if (ok) resolve.mutate({ id: alert.id, note });
+      if (ok) await carry(resolve.mutateAsync({ id: alert.id, note }), readFiringAgain);
     },
   };
 }
