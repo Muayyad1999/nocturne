@@ -381,11 +381,16 @@ pub fn init(builder: &mut AppBuilder) {
                     })
                 })
                 .transpose()?;
-            let mut positions = layout::run(&graph, algorithm, &pinned, root.as_deref());
-            if !positions.values().any(|position| position.pinned) {
-                positions = layout::clear_of(positions, &unseen.standing);
-            }
-            if params.save.unwrap_or(true) {
+            let positions = layout::run(
+                &graph,
+                algorithm,
+                &pinned,
+                &unseen.standing,
+                root.as_deref(),
+            );
+            // A filter that finds nothing arranges nothing, and what has a
+            // place in the view keeps it.
+            if params.save.unwrap_or(true) && !positions.is_empty() {
                 let mut places = unseen.places;
                 places.extend(positions.clone());
                 views::replace_positions(&app, &view, &places)?;

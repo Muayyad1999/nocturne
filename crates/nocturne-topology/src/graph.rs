@@ -373,7 +373,7 @@ fn part<'a>(collected: &'a Collected, scope: &BTreeSet<String>, sources: &Source
     }
 }
 
-/// The devices of one network by site, and the lab they are all in.
+/// The devices of one network by site.
 fn site_groups(part: &Part) -> Vec<Group> {
     let mut by_site: BTreeMap<&String, Vec<String>> = BTreeMap::new();
     for node in &part.nodes {
@@ -392,6 +392,7 @@ fn site_groups(part: &Part) -> Vec<Group> {
         .collect()
 }
 
+/// The devices of a lab; the real network has no frame around it.
 fn lab_group(part: &Part) -> Option<Group> {
     let lab = part.collected.network.as_ref()?;
     Some(Group {

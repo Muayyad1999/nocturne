@@ -1820,6 +1820,60 @@ async fn a_lab_moved_in_a_view_of_it_alone_does_not_end_on_the_real_network() {
 }
 
 #[tokio::test]
+async fn a_lab_with_something_pinned_in_it_is_not_arranged_on_the_real_network() {
+    for algorithm in ["layered", "force", "radial"] {
+        let app = with_labs(CAMPUS).build();
+        small_campus(&app, REAL);
+        call(&app, "topology.autolayout", json!({})).await;
+        let twin = small_campus(&app, TWIN);
+        let (before, _) = whole_map(&app).await;
+        // Somebody looks at the lab alone and drags one switch, which the
+        // screen pins, and then has the rest arranged around it.
+        let filter = json!({"lab_id": "campus"});
+        let only_the_lab = json!({"filter": filter});
+        let mut shown = places(&call(&app, "topology.get", only_the_lab).await, true);
+        let dragged = shown.get_mut(&twin.sw1).expect("the switch is drawn");
+        *dragged = Position {
+            x: dragged.x + 30.0,
+            y: dragged.y + 10.0,
+            pinned: true,
+        };
+        let dragged = *dragged;
+        call(&app, "topology.layout.save", json!({"positions": shown})).await;
+        let arrange = json!({"filter": filter, "algorithm": algorithm});
+        call(&app, "topology.autolayout", arrange).await;
+
+        let (after, lab) = whole_map(&app).await;
+        assert_eq!(after, before, "{algorithm}");
+        assert_eq!(lab[&twin.sw1], dragged, "{algorithm} moved a pin");
+        assert!(
+            beside(extent(&after), extent(&lab)),
+            "{algorithm}: {lab:#?} is on {after:#?}"
+        );
+        let everything: BTreeMap<String, Position> = after.into_iter().chain(lab).collect();
+        assert_eq!(layout::overlapping(&everything), None, "{algorithm}");
+    }
+}
+
+#[tokio::test]
+async fn arranging_a_view_that_finds_nothing_takes_no_place_away() {
+    let app = with_labs(CAMPUS).build();
+    let real = small_campus(&app, REAL);
+    let chosen = json!({"positions": {
+        real.core1.as_str(): {"x": 900.0, "y": 700.0, "pinned": true},
+    }});
+    call(&app, "topology.layout.save", chosen).await;
+    let before = call(&app, "topology.get", Value::Null).await;
+    // The lab the view was narrowed to has been deleted since.
+    let nothing = json!({"filter": {"lab_id": "campus"}});
+    let answer = call(&app, "topology.autolayout", nothing).await;
+    assert_eq!(answer["positions"], json!({}));
+    let after = call(&app, "topology.get", Value::Null).await;
+    assert_eq!(after["nodes"], before["nodes"]);
+    assert_eq!(places(&after, false)[&real.core1].x, 900.0);
+}
+
+#[tokio::test]
 async fn placing_something_in_a_lab_moves_nothing_in_the_real_network() {
     let app = with_labs(CAMPUS).build();
     small_campus(&app, REAL);

@@ -35,29 +35,35 @@ type Positions = BTreeMap<String, Position>;
 /// Each network is laid out by itself: ranks, sites and distances of a lab say
 /// nothing about those of the real network. The real one comes first and is
 /// drawn exactly as it is without any lab; each lab gets a block of its own
-/// beside it.
+/// beside it, clear of `others`: what has a place in this view and is not on
+/// the drawing.
 pub fn run(
     graph: &Graph,
     algorithm: Algorithm,
     fixed: &Positions,
+    others: &Positions,
     root: Option<&str>,
 ) -> Positions {
     let networks = networks_of(graph);
-    if networks.len() < 2 {
+    if networks.len() < 2 && others.is_empty() {
         return arrange(graph, algorithm, fixed, root);
     }
-    let mut placed = Positions::new();
+    let mut placed = others.clone();
     for (index, part) in networks.iter().enumerate() {
         let own: Positions = part
             .nodes
             .iter()
             .filter_map(|node| Some((node.id.clone(), *fixed.get(&node.id)?)))
             .collect();
-        let mut block = if index == 0 {
+        let mut block = if index == 0 && others.is_empty() {
             arrange(part, algorithm, &own, root)
         } else if own.is_empty() {
             let block = arrange(part, algorithm, &own, root);
-            beside(block, &placed)
+            if index == 0 {
+                clear_of(block, &placed)
+            } else {
+                beside(block, &placed)
+            }
         } else {
             around_the_pinned(part, algorithm, root, &own)
         };
@@ -72,6 +78,7 @@ pub fn run(
         make_room(&mut block, &own, &taken);
         placed.extend(block);
     }
+    placed.retain(|id, _| !others.contains_key(id));
     placed
 }
 
@@ -80,7 +87,7 @@ pub fn run(
 ///
 /// New nodes go next to their neighbours. A network with no place at all yet
 /// (somebody built a lab) is laid out as a whole, beside the drawing and clear
-/// of `others`: what has a place in this view and is not on the drawing.
+/// of `others`, as in [`run`].
 pub fn complete(
     graph: &Graph,
     stored: &Positions,
@@ -93,8 +100,7 @@ pub fn complete(
         .filter_map(|node| Some((node.id.clone(), *stored.get(&node.id)?)))
         .collect();
     if placed.is_empty() {
-        let drawing = run(graph, algorithm, &Positions::new(), None);
-        return clear_of(drawing, others);
+        return run(graph, algorithm, &Positions::new(), others, None);
     }
     placed.extend(others.iter().map(|(id, at)| (id.clone(), *at)));
     for (index, part) in networks_of(graph).iter().enumerate() {
@@ -174,7 +180,7 @@ fn arrange(
 }
 
 /// A drawing where it is, or beside what is placed there already.
-pub fn clear_of(drawing: Positions, placed: &Positions) -> Positions {
+fn clear_of(drawing: Positions, placed: &Positions) -> Positions {
     if Extent::overlap(&drawing, placed) {
         beside(drawing, placed)
     } else {

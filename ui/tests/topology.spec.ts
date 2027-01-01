@@ -1323,7 +1323,14 @@ test.describe('a lab beside the real network', () => {
       const [address, port] = served.address.split(':');
       await rpc(
         'devices.create',
-        { name, address, port: Number(port), transport: 'telnet', profile: 'cisco_ios' },
+        {
+          name,
+          address,
+          port: Number(port),
+          transport: 'telnet',
+          profile: 'cisco_ios',
+          site: 'Head office',
+        },
         beside,
       );
     }
@@ -1458,6 +1465,57 @@ test.describe('a lab beside the real network', () => {
 
     await panel.getByRole('button', { name: 'Look there, in the real network' }).click();
     await expect(port('AS3 FastEthernet0/2')).toBeVisible();
+
+    expect(console_.messages).toEqual([]);
+  });
+
+  test('a lab moved and arranged by itself leaves the real network where it was', async ({
+    page,
+  }) => {
+    const console_ = watchConsole(page);
+    interface Placed {
+      nodes: { id: string; x: number; y: number; pinned: boolean; lab: boolean }[];
+    }
+    const placed = async (lab: boolean) =>
+      (await rpc<Placed>('topology.get', {}, beside)).nodes
+        .filter((entry) => entry.lab === lab)
+        .map(({ id, x, y, pinned }) => ({ id, x, y, pinned }));
+    const arrange = async () => {
+      await page.getByRole('button', { name: 'Arrange the nodes' }).click();
+      const answered = page.waitForResponse((response) =>
+        Boolean(response.request().postData()?.includes('"topology.autolayout"')),
+      );
+      await page.getByRole('menuitem', { name: 'Layered' }).click();
+      await answered;
+    };
+    await openTopology(page, beside);
+    await arrange();
+    const before = await placed(false);
+
+    // The lab alone. One of its switches is dragged, which pins it, and the
+    // rest is arranged around it.
+    await page.getByLabel('Site', { exact: true }).selectOption('Lab: Campus');
+    await expect(node(page, 'DS1')).toHaveCount(0);
+    const target = node(page, 'Campus/AS3');
+    const at = await target.boundingBox();
+    if (!at) throw new Error('the switch is not on the page');
+    const middle = { x: at.x + at.width / 2, y: at.y + at.height / 2 };
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down();
+    await page.mouse.move(middle.x + 30, middle.y + 25, { steps: 8 });
+    await page.mouse.up();
+    await expect
+      .poll(async () => (await placed(true)).filter((entry) => entry.pinned).length)
+      .toBe(1);
+    await arrange();
+
+    expect(await placed(false)).toEqual(before);
+    const lab = await placed(true);
+    expect(lab.filter((entry) => entry.pinned)).toHaveLength(1);
+    const onTop = lab.filter((one) =>
+      before.some((other) => Math.abs(one.x - other.x) < 184 && Math.abs(one.y - other.y) < 52),
+    );
+    expect(onTop).toEqual([]);
 
     expect(console_.messages).toEqual([]);
   });
