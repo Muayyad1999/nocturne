@@ -347,8 +347,8 @@ function SnmpResult({
       )}
       {silent && (
         <p className={styles.hint}>
-          Look at the SNMP page of the device itself: is SNMP switched on, and which community may
-          read?
+          Look at the SNMP page of the device itself: is SNMP switched on, and which community or
+          user may read?
         </p>
       )}
 

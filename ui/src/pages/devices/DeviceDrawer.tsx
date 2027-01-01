@@ -39,6 +39,7 @@ import { defaultPort, TRANSPORT_LABEL, TRANSPORT_OPTIONS } from './device';
 import {
   BLANK,
   fromDevice,
+  keptLogin,
   merge,
   problemsOf,
   sameForm,
@@ -54,6 +55,7 @@ import {
   loginProblem,
   monitoredOf,
   ownName,
+  snmpChoice,
   type Check,
 } from './monitoring';
 import { MonitoringFields } from './MonitoringFields';
@@ -210,6 +212,7 @@ function OpenDrawer({
   const problems = problemsOf(form, stored, logins);
   const broken = logins !== null && unreadable(stored, logins);
   const check = checkOf(form, simulated);
+  const kept = keptLogin(form, stored, logins ?? []);
 
   const edit = (patch: Partial<DeviceForm>) => {
     setForm((current) => ({ ...current, ...patch }));
@@ -454,6 +457,25 @@ function OpenDrawer({
               }}
             />
           </Field>
+
+          {kept && (
+            <p className={styles.kept}>
+              <span>The login “{kept.name}” is kept with it.</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  // SNMP may be asked with it, and then goes on being asked so.
+                  edit({
+                    credential_id: '',
+                    snmp_credential_id: snmpChoice(form, logins ?? []) ?? '',
+                  })
+                }
+              >
+                Take it off
+              </Button>
+            </p>
+          )}
 
           <Field
             label="Device type"

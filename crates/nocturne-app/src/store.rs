@@ -190,6 +190,10 @@ pub struct Point {
     pub max: f64,
 }
 
+const PUT_DOCUMENT: &str =
+    "INSERT INTO docs (collection, id, body, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
+     ON CONFLICT (collection, id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at";
+
 impl Store {
     pub fn open(path: &Path) -> AppResult<Store> {
         if let Some(parent) = path.parent() {
@@ -287,14 +291,29 @@ impl Store {
     pub fn put<T: Serialize>(&self, collection: &str, id: &str, value: &T) -> AppResult<()> {
         let body = serde_json::to_string(value)?;
         let now = now_ms();
-        self.with(|conn| {
-            conn.execute(
-                "INSERT INTO docs (collection, id, body, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
-                 ON CONFLICT (collection, id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
-                params![collection, id, body, now],
-            )
-        })?;
+        self.with(|conn| conn.execute(PUT_DOCUMENT, params![collection, id, body, now]))?;
         Ok(())
+    }
+
+    /// Insert or replace several documents of one collection: all of them, or
+    /// none when one cannot be written.
+    pub fn put_all<'a, T: Serialize + 'a>(
+        &self,
+        collection: &str,
+        documents: impl IntoIterator<Item = (&'a str, &'a T)>,
+    ) -> AppResult<()> {
+        let bodies = documents
+            .into_iter()
+            .map(|(id, value)| Ok((id, serde_json::to_string(value)?)))
+            .collect::<AppResult<Vec<_>>>()?;
+        let now = now_ms();
+        self.transaction(|tx| {
+            let mut put = tx.prepare(PUT_DOCUMENT)?;
+            for (id, body) in &bodies {
+                put.execute(params![collection, id, body, now])?;
+            }
+            Ok(())
+        })
     }
 
     pub fn get<T: DeserializeOwned>(&self, collection: &str, id: &str) -> AppResult<Option<T>> {

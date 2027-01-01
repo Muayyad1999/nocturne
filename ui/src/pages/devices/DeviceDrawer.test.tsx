@@ -362,6 +362,29 @@ describe('an open form', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('keeps the login of a device that is only monitored, says so, and takes it off when asked', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    const device = deviceRow({
+      transport: 'none',
+      credential_id: 'campus',
+      monitor: { enabled: true, icmp: true, snmp: true, interval_s: 60 },
+    });
+    await show({ device, devices: [device] });
+    expect(document.body.textContent).toContain('The login “Campus” is kept with it.');
+    await type('Site', 'Annex');
+    await press('Save changes');
+    expect(sent('devices.update')[0]).toMatchObject({ site: 'Annex', credential_id: 'campus' });
+
+    await press('Take it off');
+    expect(document.body.textContent).not.toContain('is kept with it');
+    await press('Save changes');
+    // SNMP was asked with it, and still is.
+    expect(sent('devices.update')[1]).toMatchObject({
+      credential_id: '',
+      monitor: { snmp: true, snmp_credential_id: 'campus' },
+    });
+  });
+
   it('says a refusal at the end when the field it is about is not there', async () => {
     // Whoever may not read the logins cannot take one off this way either.
     answers['credentials.list'] = () => {

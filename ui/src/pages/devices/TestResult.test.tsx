@@ -173,7 +173,7 @@ describe('what SNMP answers', () => {
       { login: false },
     );
     expect(text).toContain('SNMP does not answer');
-    expect(text).toContain('which community may read?');
+    expect(text).toContain('which community or user may read?');
     expect(text).not.toContain('Could not connect');
     // The name the engine quoted is drawn as one, without its punctuation.
     expect(host?.querySelector('code')?.textContent).toBe('AS1');

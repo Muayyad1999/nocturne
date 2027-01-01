@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COMMUNITY, deviceRow, login } from './fixtures';
-import { BLANK, fromDevice, merge, problemsOf, sameForm, toInput, unreadable } from './form';
+import { BLANK, fromDevice, keptLogin, merge, problemsOf, sameForm, toInput, unreadable } from './form';
 
 const CAMPUS = login('Campus', COMMUNITY);
 const PLAIN = login('Plain');
@@ -38,6 +38,25 @@ describe('what is sent for a device', () => {
     const sent = toInput(monitorOnly, stored, [CAMPUS]);
     expect(sent).toMatchObject({ transport: 'none', credential_id: '', jump_device_id: '', port: 0 });
     expect(sent.monitor?.snmp_credential_id).toBe('campus');
+  });
+
+  it('leaves a device that had no command line before what it was given: a camera keeps its login', () => {
+    const stored = deviceRow({
+      transport: 'none',
+      credential_id: 'plain',
+      jump_device_id: 'jump',
+      port: 554,
+    });
+    const form = { ...fromDevice(stored), site: 'Annex' };
+    expect(toInput(form, stored, [PLAIN])).toMatchObject({
+      site: 'Annex',
+      credential_id: 'plain',
+      jump_device_id: 'jump',
+      port: 554,
+    });
+    expect(keptLogin(form, stored, [PLAIN])).toBe(PLAIN);
+    // A login that is gone is refused by the engine, and there is no field to say it at.
+    expect(toInput(form, stored, [CAMPUS]).credential_id).toBe('');
   });
 
   it('sends back what it was given while the logins are not known', () => {

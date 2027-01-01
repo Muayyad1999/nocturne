@@ -85,7 +85,7 @@ that is taken is `conflict`.
 | `add_tags`, `remove_tags` | lists |
 
 * **All of them or none.** The whole edit is worked out and checked for every
-  device before the first is stored. One audit entry and one `devices.changed`
+  device before the first is stored, and they are stored together. One audit entry and one `devices.changed`
   name all of them.
 * **Simulated devices keep their SNMP settings.** What the patch says of SNMP
   (`monitor_snmp`, `snmp_credential_id`, `snmp_port`) is for the others;
@@ -134,7 +134,7 @@ never come.
 
 | `error.code` | What happened |
 |---|---|
-| `timeout` | Silence. An agent never says that a community is wrong, so this is never called a wrong community: SNMP may be off there, it may expect another one, or something on the way drops the question. Of a device behind a jump host it adds that SNMP does not go through one |
+| `timeout` | Silence. An agent never says that a community is wrong, so this is never called a wrong community: SNMP may be off there, it may expect another one, or something on the way drops the question. Of a version 3 login with privacy it says that the privacy method or passphrase may be another: net-snmp's agent cannot read such a question and drops it. Of a device behind a jump host it adds that SNMP does not go through one |
 | `unauthorized`, `details.field` is `monitor.snmp_credential_id` | It answered and refuses the login. Only version 3 does that |
 | `unauthorized`, `details.reason` is `vault_locked` | The vault is locked, and what to ask with is in it. Nothing was asked, and nobody may call it a refusal by the device |
 | `unavailable` | The question could not be sent, or the answer was something else than an answer to it |
@@ -194,10 +194,12 @@ One form for adding and editing, for every kind of device. Under the switch
 * **A way SNMP does not take** is said beside the login: it is not sent to a host
   name, and not through the jump host the login goes through.
 * **A device that is only monitored** has no field for a port, a login of a
-  command line or a jump host, and its test is the test of SNMP. What it had of
-  them is taken off when it is saved: nobody could see it there, and a login in
-  use cannot be deleted. If SNMP was asked with that login, it is kept as the SNMP
-  login.
+  command line or a jump host, and its test is the test of SNMP. A device that
+  loses its command line here loses them with it; if SNMP was asked with that
+  login, it is kept as the SNMP login. A device that was only monitored already
+  keeps the ones it has, because somebody gave them to it on purpose (a camera's
+  login and port are kept there): the form says "The login “Cameras” is kept with
+  it", and *Take it off* does that.
 * **A simulated device** can have SNMP switched off and not on.
 * **A name of any length stays inside.** The names of devices and logins, and
   what a device calls itself, need not have a place to break at. They wrap where
@@ -250,6 +252,7 @@ Engine, through `App::rpc`: `connect/try_snmp/tests.rs` (every row of the tables
 above against an agent in process, and net-snmp's `snmpd` in versions 1, 2c and 3
 where it is installed) and `inventory.rs`
 (`bulk_update_sets_how_devices_are_monitored`,
+`a_bulk_edit_that_cannot_be_written_to_the_end_is_not_half_done`,
 `a_bulk_edit_one_device_cannot_take_changes_none_of_them`,
 `editing_a_device_keeps_its_snmp_login`,
 `what_cannot_be_monitored_with_is_refused_by_the_name_of_its_field`).
