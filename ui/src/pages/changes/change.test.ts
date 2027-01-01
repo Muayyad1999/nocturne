@@ -11,6 +11,8 @@ import {
   openUndo,
   predictedLines,
   rollbackCandidates,
+  sendingWords,
+  STATE_SENTENCE,
   stateSentence,
   stateTone,
   stepper,
@@ -59,6 +61,15 @@ describe('stepper', () => {
     expect(rows).toHaveLength(3);
   });
 
+  it('goes on to the change when the snapshot before it could not read everything', () => {
+    const rows = stepper(
+      result('applying', ['connect', true], ['snapshot', false], ['backup', true]),
+      { guard: true },
+    );
+    expect(rows.some((row) => row.name === 'rollback')).toBe(false);
+    expect(rows.find((row) => row.status === 'running')?.name).not.toBe('rollback');
+  });
+
   it('shows only what happened once the device has stopped', () => {
     const rows = stepper(result('applied', ['connect', true], ['apply', true], ['verify', true]), {});
     expect(rows.map((row) => row.name)).toEqual(['connect', 'apply', 'verify']);
@@ -100,6 +111,91 @@ describe('the states of a change', () => {
   });
 });
 
+describe('stateSentence', () => {
+  const ended = (state: Change['state'], ...results: TargetResult[]) =>
+    stateSentence({
+      state,
+      targets: results.map((result, index) => ({
+        device_id: `d${index}`,
+        intent: { type: 'lines', lines: ['x'] },
+        result,
+      })),
+    });
+
+  it('says that nothing was left changed only where that is known', () => {
+    const drifted = result('failed', ['drift check', false]);
+    expect(ended('failed', drifted)).toBe(STATE_SENTENCE.failed);
+    for (const left of [
+      result('guard_fired', ['apply', false]),
+      result('rollback_failed', ['apply', true], ['rollback', false]),
+      result('failed', ['apply', false]),
+    ]) {
+      expect(ended('failed', drifted, left)).toContain('may still be on a device');
+    }
+  });
+
+  it('says of a change that could not be saved that something is left to do', () => {
+    const saved = {
+      ...result('applied', ['save', true]),
+      verification: [{ name: 'configuration', ok: true, detail: '', not_run: false }],
+    };
+    expect(ended('applied', saved)).toBe(STATE_SENTENCE.applied);
+    expect(ended('applied', saved, { ...saved, error: 'it could not be saved' })).toContain(
+      'something is left for you to do',
+    );
+  });
+});
+
+describe('sendingWords', () => {
+  it('says that commands were sent only where the device answered them', () => {
+    const sent = [{ command: 'x', output: '', elapsed_ms: 1 }];
+    expect(sendingWords(undefined).title).toBe('What will be sent');
+    expect(sendingWords(result('applying', ['connect', true])).title).toBe('What will be sent');
+    expect(sendingWords({ ...result('applied', ['apply', true]), sent }).title).toBe(
+      'What was sent',
+    );
+    expect(sendingWords(result('failed', ['drift check', false]))).toEqual({
+      title: 'What was to be sent',
+      caption: 'None of it was sent to the device.',
+    });
+    expect(sendingWords(result('guard_fired', ['apply', false])).caption).toContain(
+      'how much of this it took is not known',
+    );
+  });
+});
+
+describe('describeOutcome', () => {
+  const applied = (error?: string): Change => ({
+    id: 'c',
+    title: 't',
+    description: '',
+    origin: 'user',
+    state: 'applied',
+    targets: [
+      {
+        device_id: 'd0',
+        intent: { type: 'lines', lines: ['x'] },
+        result: { ...result('applied', ['save', error === undefined]), error },
+      },
+    ],
+    options: {},
+    created_at: 0,
+    updated_at: 0,
+    created_by: 'user',
+  });
+
+  it('does not call a change that could not be saved plainly done', () => {
+    expect(describeOutcome(applied())).toEqual({
+      title: 'Applied and verified on 1 device',
+      tone: 'ok',
+    });
+    expect(describeOutcome(applied('it could not be saved'))).toMatchObject({
+      tone: 'warn',
+      detail: 'it could not be saved',
+    });
+  });
+});
+
 describe('rollbackCandidates', () => {
   const change = (...results: (TargetResult | undefined)[]): Change => ({
     id: 'c',
@@ -130,6 +226,12 @@ describe('rollbackCandidates', () => {
     const fired = { ...result('guard_fired', ['guard', true]), before_version_id: 8 };
     const skipped = { ...result('skipped'), before_version_id: 9 };
     expect(rollbackCandidates(change(failed, fired, skipped))).toEqual(['d0', 'd1']);
+  });
+
+  it('offers a device that failed once sending had begun, and not one that failed before', () => {
+    const cutOff = { ...result('failed', ['apply', false]), before_version_id: 7 };
+    const drifted = { ...result('failed', ['drift check', false]), before_version_id: 8 };
+    expect(rollbackCandidates(change(cutOff, drifted))).toEqual(['d0']);
   });
 
   it('offers nothing on an undo, which the engine does not undo in turn', () => {
@@ -322,7 +424,7 @@ describe('what the page says a change did', () => {
       change('failed', result('guard_fired')),
     ]) {
       expect(stateSentence(open)).not.toContain('nothing of it was left');
-      expect(stateSentence(open)).toMatch(/still on/);
+      expect(stateSentence(open)).toMatch(/still (be )?on/);
     }
     expect(stateSentence(change('partially_applied', kept))).toContain('nothing was sent to undo it');
     expect(describeOutcome(change('partially_applied', kept))).toMatchObject({

@@ -19,6 +19,7 @@ use crate::DetectState;
 pub const CHANGES_LIST: &str = "changes.list";
 pub const MAINTENANCE_LIST: &str = "maintenance.list";
 pub const ALERTS_RAISE: &str = "alerts.raise";
+pub const ALERTS_CLEAR: &str = "alerts.clear";
 /// An event has no registration to look for, so the feature that publishes
 /// it is recognised by a method it always registers: the log rules are what
 /// produce `logs.signal` and `logs.config_changed`.

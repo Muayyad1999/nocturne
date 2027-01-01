@@ -28,6 +28,7 @@ import {
   noWayBack,
   RISK_LABEL,
   riskTone,
+  sendingWords,
   TARGET_STATE_LABEL,
   targetStateTone,
   touchedHits,
@@ -65,6 +66,7 @@ export function DeviceCard({
   const result = target.result ?? undefined;
   const hits = touchedHits(plan);
   const byHand = noWayBack(plan);
+  const sending = sendingWords(result, byHand !== undefined);
 
   /** The plan this card has reported as read. */
   const seen = useRef<string | null>(null);
@@ -180,8 +182,9 @@ export function DeviceCard({
                   )}
                   {result?.state === 'guard_fired' && (
                     <p className={styles.callout} data-tone="crit">
-                      <TriangleAlert size={14} aria-hidden /> {name} went silent during the change.
-                      Its dead-man switch is armed and will undo everything that was not saved.
+                      <TriangleAlert size={14} aria-hidden /> {name} was left to its dead-man
+                      switch: when it fires, it undoes everything that was not saved. When that is,
+                      and what to do until then, is said above.
                     </p>
                   )}
                   {result?.state === 'left_as_is' && (
@@ -218,17 +221,20 @@ export function DeviceCard({
                 </p>
               )}
 
+              {plan.warnings.length > 0 && (
+                <div className={styles.block}>
+                  <h4 className={styles.blockTitle}>Read before you approve</h4>
+                  <ul className={styles.reasons} data-testid="plan-warnings">
+                    {plan.warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               <div className={styles.block}>
-                <h4 className={styles.blockTitle}>
-                  {result ? 'What was sent' : 'What will be sent'}
-                </h4>
-                <p className={styles.caption}>
-                  {result
-                    ? 'Sent in configuration mode, in this order, one line at a time, with what the device answered.'
-                    : byHand
-                      ? 'In this order, one line at a time. A line the device rejects stops it there; the lines before it stay on the device.'
-                      : 'In configuration mode, in this order, one line at a time. A line the device rejects stops it there and the change is rolled back.'}
-                </p>
+                <h4 className={styles.blockTitle}>{sending.title}</h4>
+                <p className={styles.caption}>{sending.caption}</p>
                 <CommandList
                   commands={plan.commands}
                   sent={result?.sent}
@@ -296,17 +302,6 @@ export function DeviceCard({
                 </div>
               )}
 
-              {plan.warnings.length > 0 && (
-                <div className={styles.block}>
-                  <h4 className={styles.blockTitle}>Read before you approve</h4>
-                  <ul className={styles.reasons} data-testid="plan-warnings">
-                    {plan.warnings.map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
               <div className={styles.block}>
                 <h4 className={styles.blockTitle}>Dead-man switch</h4>
                 {plan.guard ? (
@@ -337,7 +332,7 @@ export function DeviceCard({
                     it another way.{' '}
                     {withoutSwitch(plan)
                       ? 'This device type has none.'
-                      : 'Nocturne arms one when the risk is high or when the change asks for it — and when a device type has none at all, the plan says so above.'}
+                      : 'Nocturne arms one when the risk is high or when the change asks for it — and when a device type has none at all, or the device has nothing saved to come back with, the plan says so above.'}
                   </p>
                 )}
               </div>

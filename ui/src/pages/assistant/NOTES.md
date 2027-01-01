@@ -152,10 +152,8 @@ interface, the way `NOCTURNE_SERVER_BIN` skips cargo.
   transcript genuinely auditable. Related: there is no timing on a tool call,
   so the spec's "Ran `show ip route` on CORE-SW1 · 0.8 s" cannot be drawn —
   the step shows no duration rather than inventing one.
-* **`ai.status` does not carry the "no model" sentence** (see above), and the
-  sentence it is in says "Settings → AI" while this build puts the models on
-  the Assistant screen's Models tab. It is shown verbatim all the same, with
-  the three doors directly under it.
+* **`ai.status` does not carry the "no model" sentence** (see above). It is
+  shown verbatim, with the three doors directly under it.
 * `ProviderEntry.effort`, `.context_window`, `.max_output_tokens`,
   `Chat.pending_turn` and `ModelInfo.context_window` / `.max_output` are
   serialised as `null`, not omitted; `ui/src/api/types/ai.ts` said `?:`. The

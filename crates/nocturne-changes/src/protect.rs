@@ -800,26 +800,12 @@ fn global_rules(survey: &Survey, item: &Located, hits: &mut Vec<ProtectedHit>) {
             ),
         );
     }
-    if negated && let Some(vlan) = rest(bare, "vlan ").and_then(|id| id.parse::<u16>().ok()) {
-        if let Some(why) = survey.used_vlans.get(&vlan) {
-            push(
-                hits,
-                "vlan_removal",
-                &format!("VLAN {vlan}"),
-                item,
-                format!("{why}; removing it takes them off the network."),
-            );
-        }
-        if survey.management_vlan == Some(vlan) {
-            push(
-                hits,
-                "management_vlan",
-                &format!("VLAN {vlan}"),
-                item,
-                format!("VLAN {vlan} carries the address Nocturne reaches this device on."),
-            );
-        }
-    }
+    // One line can remove many: `no vlan 10,30-32`.
+    let removed = negated
+        .then(|| rest(bare, "vlan ").and_then(parse_vlan_ranges))
+        .flatten()
+        .unwrap_or_default();
+    vlans_go(survey, removed, "removing", item, hits);
     if bare.starts_with("spanning-tree mode") || bare.starts_with("spanning-tree vlan") {
         push(
             hits,
@@ -855,6 +841,36 @@ fn global_rules(survey: &Survey, item: &Located, hits: &mut Vec<ProtectedHit>) {
     if let Some(name) = defaulted.or(removed) {
         let interface = key(name);
         interface_hits(survey, &interface, item, hits, true);
+    }
+}
+
+/// VLANs that stop carrying traffic, removed or (`doing`) put out of service.
+fn vlans_go(
+    survey: &Survey,
+    vlans: impl IntoIterator<Item = u16>,
+    doing: &str,
+    item: &Located,
+    hits: &mut Vec<ProtectedHit>,
+) {
+    for vlan in vlans {
+        if let Some(why) = survey.used_vlans.get(&vlan) {
+            push(
+                hits,
+                "vlan_removal",
+                &format!("VLAN {vlan}"),
+                item,
+                format!("{why}; {doing} it takes them off the network."),
+            );
+        }
+        if survey.management_vlan == Some(vlan) {
+            push(
+                hits,
+                "management_vlan",
+                &format!("VLAN {vlan}"),
+                item,
+                format!("VLAN {vlan} carries the address Nocturne reaches this device on."),
+            );
+        }
     }
 }
 
@@ -896,6 +912,16 @@ fn section_rules(survey: &Survey, section: &str, item: &Located, hits: &mut Vec<
                 "The access list `{name}` guards the management session; this line changes what it lets through."
             ),
         );
+        return;
+    }
+    // A VLAN that is there and carries nothing is gone to everybody in it.
+    if let Some(vlans) = rest(section, "vlan ").and_then(parse_vlan_ranges) {
+        let doing = match item.line.as_str() {
+            "state suspend" => "suspending",
+            "shutdown" => "shutting down",
+            _ => return,
+        };
+        vlans_go(survey, vlans, doing, item, hits);
         return;
     }
     if section.starts_with("router ") && item.line != *section {
@@ -1897,6 +1923,13 @@ line vty 0 4
                 "routing_removal",
             ),
             (vec!["no vlan 10"], "vlan_removal"),
+            // Several on one line used to pass for none.
+            (vec!["no vlan 8-12,40"], "vlan_removal"),
+            (vec!["no vlan 1-3,40"], "management_vlan"),
+            // A VLAN that is still there, and carries nothing.
+            (vec!["vlan 10", "state suspend"], "vlan_removal"),
+            (vec!["vlan 8-12,40", "shutdown"], "vlan_removal"),
+            (vec!["vlan 1", "shutdown"], "management_vlan"),
             (vec!["spanning-tree vlan 10 priority 4096"], "spanning_tree"),
             (vec!["hostname OTHER"], "hostname"),
         ] {

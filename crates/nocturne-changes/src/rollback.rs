@@ -14,30 +14,37 @@
 //! what its plan says about the device having moved on since, and marking
 //! the original rolled back once its undo has put the devices back.
 
+use std::collections::HashSet;
+
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::{new_id, now_ms};
 use nocturne_app::{App, inventory, profiles};
 use nocturne_drivers::hier::ConfigTree;
 use serde_json::json;
 
+use crate::apart;
 use crate::compare;
 use crate::db;
 use crate::model::{
     Change, ChangeState, Intent, Origin, Plan, Step, Target, TargetResult, TargetState,
 };
 use crate::redact::Hider;
+use crate::verify;
 
 /// A device the change left changed, or may have: one whose own rollback did
-/// not finish, one that nothing was sent back to, or one whose dead-man switch
-/// was left to fire.
+/// not finish, one that nothing was sent back to, one whose dead-man switch
+/// was left to fire, or one that failed once sending had begun (the session
+/// was lost and no switch was armed, or Nocturne was closed). Before that a
+/// failure leaves a device as it was.
 fn changed_by(result: &TargetResult) -> bool {
-    matches!(
-        result.state,
+    match result.state {
         TargetState::Applied
-            | TargetState::RollbackFailed
-            | TargetState::GuardFired
-            | TargetState::LeftAsIs
-    )
+        | TargetState::RollbackFailed
+        | TargetState::GuardFired
+        | TargetState::LeftAsIs => true,
+        TargetState::Failed => result.steps.iter().any(|step| step.name == "apply"),
+        _ => false,
+    }
 }
 
 /// The undo of `original` that has not finished, if there is one. Two would
@@ -93,9 +100,9 @@ pub fn may_plan_again(app: &App, change: &Change) -> AppResult<Option<Change>> {
 /// A new change (neither stored nor planned) that takes `device_ids` back to
 /// the configuration they had before `original` — every device that can be,
 /// when `device_ids` is empty: one `original` left changed (applied, its own
-/// rollback failed, or its dead-man switch left to fire) and whose
-/// configuration from before can still be read. `original` is not an undo
-/// (`changes.rollback` refuses that first).
+/// rollback failed, its dead-man switch left to fire, or given up after sending
+/// had begun) and whose configuration from before can still be read.
+/// `original` is not an undo (`changes.rollback` refuses that first).
 ///
 /// A device asked for by name that cannot be undone is refused with the
 /// reason; one nobody named is left out, and the undo's description says why.
@@ -186,6 +193,10 @@ pub fn undo_of(app: &App, original: &Change, device_ids: &[String]) -> AppResult
             intent: Intent::Intended {
                 config: before,
                 exact: true,
+                // The version is what the device printed; what it kept apart
+                // from that is in the plan, which was only sent while the
+                // device still had it so.
+                apart: target.plan.as_ref().and_then(|plan| plan.apart.clone()),
             },
             plan: None,
             result: None,
@@ -247,7 +258,7 @@ pub fn undo_of(app: &App, original: &Change, device_ids: &[String]) -> AppResult
 }
 
 /// Up to four lines, named without their values.
-fn named(lines: &[String], hide: &Hider) -> String {
+pub(crate) fn named(lines: &[String], hide: &Hider) -> String {
     let shown: Vec<String> = lines
         .iter()
         .take(4)
@@ -259,13 +270,37 @@ fn named(lines: &[String], hide: &Hider) -> String {
     }
 }
 
+/// The same where each is somebody's work that will be gone: of more than a
+/// few lines the sections are named without what is in them, so that three
+/// VLANs with their names are three VLANs, and not two and two more lines.
+fn outline(lines: &[String], hide: &Hider) -> String {
+    const MOST: usize = 12;
+    if lines.len() <= 4 {
+        return named(lines, hide);
+    }
+    let all: HashSet<&str> = lines.iter().map(String::as_str).collect();
+    let sections: Vec<String> = lines
+        .iter()
+        .filter(|line| {
+            !line
+                .match_indices(" / ")
+                .any(|(at, _)| all.contains(&line[..at]))
+        })
+        .map(|line| format!("`{}`", hide.path(line)))
+        .collect();
+    match sections.len().saturating_sub(MOST) {
+        0 => sections.join(", "),
+        more => format!("{} and {more} more", sections[..MOST].join(", ")),
+    }
+}
+
 /// What the plan of an undo says beyond what any plan says: that the device
 /// has been changed since the change being undone left it (the way back
 /// takes that too), and whether the commands really reach the configuration
 /// from before. Both are about the configuration, so the lines they name are
 /// named without their values.
 pub fn review(app: &App, original_id: &str, device_id: &str, intent: &Intent, plan: &mut Plan) {
-    let Intent::Intended { config: before, .. } = intent else {
+    let Some(before) = &verify::exact_configuration(intent) else {
         return;
     };
     let Ok(original) = db::get(app, original_id) else {
@@ -281,30 +316,53 @@ pub fn review(app: &App, original_id: &str, device_id: &str, intent: &Intent, pl
     let device = inventory::get(app, device_id)
         .map(|device| device.name)
         .unwrap_or_else(|_| device_id.to_string());
+    let now = apart::whole(&now, plan.apart.as_deref());
+    // What the planner went for, where the configuration from before does not
+    // say all of it. The plan says which part.
+    let untold = match intent {
+        Intent::Intended { config, apart, .. } => {
+            apart::with_untold(&platform, config, apart.as_deref(), &now)
+        }
+        Intent::Lines { .. } => None,
+    };
+    let before = untold.as_ref().unwrap_or(before);
     let hide = Hider::for_platform(&platform);
     hide.learn(&now);
     hide.learn(before);
 
-    let left_by = original
+    let undone = original
         .targets
         .iter()
-        .find(|target| target.device_id == device_id)
+        .find(|target| target.device_id == device_id);
+    let undone_plan = undone.and_then(|target| target.plan.as_ref());
+    let left_by = undone
         .and_then(|target| target.result.as_ref())
         .and_then(|result| result.after_version_id)
         .and_then(|id| app.store().config_get(id).ok());
     match left_by {
         Some((_, after)) => {
+            let after = match undone_plan {
+                Some(plan) => apart::left_by(&platform, after, plan),
+                None => after,
+            };
             hide.learn(&after);
-            let since = compare::differences_of(&after, &now, syntax);
+            // Printed now and not then, they say nothing of what has changed.
+            let shown = match untold {
+                Some(_) => apart::without(&platform, &now),
+                None => now.clone(),
+            };
+            let since = compare::differences_of(&after, &shown, syntax);
             if !since.is_empty() {
                 let mut moved: Vec<String> = Vec::new();
                 if !since.unexpected.is_empty() {
-                    moved.push(format!("added since: {}", named(&since.unexpected, &hide)));
+                    moved.push(format!("added since: {}", outline(&since.unexpected, &hide)));
                 }
                 if !since.missing.is_empty() {
-                    moved.push(format!("removed since: {}", named(&since.missing, &hide)));
+                    moved.push(format!("removed since: {}", outline(&since.missing, &hide)));
                 }
-                plan.warnings.push(format!(
+                // Before all else there is to read: it is somebody else's work
+                // that goes, and the lines that take it away look like the rest.
+                plan.warnings.insert(0, format!(
                     "`{device}` has changed since `{}` left it ({}). Undoing the change takes that back as well: what this puts back is the configuration from before that change.",
                     original.title,
                     moved.join("; ")
@@ -315,6 +373,19 @@ pub fn review(app: &App, original_id: &str, device_id: &str, intent: &Intent, pl
             "Nocturne kept no copy of `{device}` as `{}` left it, so it cannot tell what has changed on it since. These commands are the way from what it holds now back to before that change.",
             original.title
         )),
+    }
+
+    // A change from before plans had what a device keeps apart: what that was
+    // is known to nobody.
+    if let Some(spec) = &platform.profile.config.apart
+        && !platform.prints_apart(before)
+        && undone_plan.is_some_and(|plan| plan.apart.is_none() && apart::planned(&platform, plan))
+    {
+        plan.warnings.push(format!(
+            "`{}` was about the {what} of `{device}`, which its running configuration does not show, and what they were before it was not kept. This undo leaves the {what} as they are: check them by hand.",
+            original.title,
+            what = spec.what
+        ));
     }
 
     // Only where the planner could predict the result: elsewhere the apply
@@ -392,6 +463,9 @@ pub fn undone(app: &App, undo: &Change) {
         };
         kept.state = TargetState::RolledBack;
         kept.finished_at = Some(now_ms());
+        // What a person was told to do about the device (save it, wait for its
+        // switch, go and look) is over. The steps still say what happened.
+        kept.error = None;
         kept.steps.push(Step {
             name: "undone".into(),
             ok: true,

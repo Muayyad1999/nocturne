@@ -210,13 +210,14 @@ describe('what a forwarder has done', () => {
     expect(rowsOf(FORWARDERS, undefined).every((row) => row.status === undefined)).toBe(true);
   });
 
-  it('names the four states the engine has, and tells idle from sending', () => {
+  it('names the five states the engine has, and tells idle from sending and waiting from failing', () => {
     const state = (value: ForwarderStatus['state']) =>
       stateView({ id: 'x', name: 'x', state: value, sent: 0, dropped: 0 });
     expect(state('disabled')).toMatchObject({ tone: 'idle', label: 'Switched off' });
     expect(state('idle')).toMatchObject({ tone: 'info', label: 'Nothing sent yet' });
     expect(state('ok')).toMatchObject({ tone: 'ok', label: 'Sending' });
     expect(state('failing')).toMatchObject({ tone: 'crit', label: 'Failing' });
+    expect(state('waiting')).toMatchObject({ tone: 'warn', label: 'Waits for the vault' });
   });
 
   it('does not let "sent" be read as "arrived" for a syslog transport', () => {

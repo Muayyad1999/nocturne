@@ -18,15 +18,20 @@ use nocturne_drivers::hier::{self, ApplyReport, ConfigTree, Syntax};
 use nocturne_drivers::model::{Interface, Kind, Neighbor};
 use nocturne_drivers::policy::CommandClass;
 use nocturne_drivers::profile::Platform;
+use nocturne_drivers::session::DriverError;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::abbrev::{self, Verdict};
+use crate::apart::{self, Running};
+use crate::apply;
 use crate::compare;
-use crate::model::{GuardPlan, Intent, Options, Plan, ProtectedHit};
+use crate::db;
+use crate::model::{GuardPlan, Intent, Options, Plan, ProtectedHit, RiskLevel};
 use crate::protect;
 use crate::redact::{self, Hider};
 use crate::risk;
+use crate::rollback::named;
 use crate::settings::Settings;
 
 /// Sub-commands that only mean something inside a section. Typing one at the
@@ -188,21 +193,56 @@ fn validate_lines(
 /// Drop the commands that remove configuration, keeping the sections that
 /// still have something to do. This is what makes an `Intended` change
 /// additive: the configuration must be *present*, not exclusive.
-fn strip_removals(commands: &[String], syntax: Syntax) -> Vec<String> {
-    let kept: Vec<&String> = commands
-        .iter()
-        .filter(|line| {
-            let lower = line.trim().to_ascii_lowercase();
-            !(lower.starts_with("no ")
-                || lower.starts_with("undo ")
-                || lower.starts_with("default interface ")
-                || lower.starts_with("delete ")
-                || lower.contains("switchport trunk allowed vlan remove "))
-        })
-        .collect();
-
-    // A section that has nothing left to do in it is not worth entering.
+///
+/// `running` is what the device has, `config` what has to be present.
+fn strip_removals(
+    commands: &[String],
+    running: &ConfigTree,
+    config: &ConfigTree,
+    syntax: Syntax,
+) -> Vec<String> {
     let leaves = |line: &str| matches!(line.trim(), "exit" | "quit" | "end" | "return");
+    let has = |tree: &ConfigTree, path: &[&str], line: &str| {
+        let path: Vec<&str> = path.iter().copied().chain([line]).collect();
+        tree.find(&path).is_some()
+    };
+    let mut open: Vec<&str> = Vec::new();
+    let mut kept: Vec<&String> = Vec::new();
+    for command in commands {
+        let line = command.trim();
+        let lower = line.to_ascii_lowercase();
+        if leaves(line) {
+            open.pop();
+            kept.push(command);
+            continue;
+        }
+        let removes = lower.starts_with("no ")
+            || lower.starts_with("undo ")
+            || lower.starts_with("default interface ")
+            || lower.starts_with("delete ")
+            || lower.contains("switchport trunk allowed vlan remove ")
+            // How a suspended VLAN is no longer one: nobody asked for that by
+            // not saying that it is suspended (`asked_anyway`).
+            || lower == "state active"
+            // `aaa new-model` takes back the `no aaa new-model` a device
+            // prints. That `config` does not repeat the one does not ask for
+            // the other, and where it does ask, once is enough.
+            || (has(running, &open, &format!("no {line}"))
+                && (!has(config, &open, line) || (open.is_empty() && kept.contains(&command))));
+        if removes {
+            continue;
+        }
+        if hier::opens_section(line, syntax) {
+            if !hier::opens_nested(line, syntax) {
+                open.clear();
+            }
+            open.push(line);
+        }
+        kept.push(command);
+    }
+
+    // A section that has nothing left to do in it is not worth entering,
+    // unless entering it is what makes it: `vlan 40` has no other line.
     let mut out: Vec<String> = Vec::new();
     let mut index = 0;
     while index < kept.len() {
@@ -224,7 +264,8 @@ fn strip_removals(commands: &[String], syntax: Syntax) -> Vec<String> {
             body += 1;
             end += 1;
         }
-        if body > 0 {
+        let made = !hier::opens_nested(line, syntax) && !has(running, &[], line.trim());
+        if body > 0 || made {
             out.push(line.clone());
             index += 1;
             continue;
@@ -235,6 +276,50 @@ fn strip_removals(commands: &[String], syntax: Syntax) -> Vec<String> {
         }
     }
     out
+}
+
+/// What an additive configuration asks for that remediation leaves out, because
+/// a device that has it prints nothing: `state active` in a VLAN is the same
+/// as no such line, and still makes a suspended one active again. Asked for
+/// and not so yet, it is sent as it was written.
+fn asked_anyway(running: &str, config: &str, commands: &[String], syntax: Syntax) -> Vec<String> {
+    let (mut tree, _) = predict(running, commands, syntax);
+    let mut section: Option<&str> = None;
+    let mut out = Vec::new();
+    for raw in config.lines() {
+        let line = raw.trim();
+        if !raw.starts_with(char::is_whitespace) {
+            section = hier::opens_section(line, syntax).then_some(line);
+        }
+        let within = section.filter(|open| *open != line);
+        if !hier::is_said_anyway(within, line) {
+            continue;
+        }
+        let sent: Vec<String> = match within {
+            Some(open) => vec![open.to_string(), line.to_string(), "exit".to_string()],
+            None => vec![line.to_string()],
+        };
+        let before = tree.render();
+        tree.apply(&sent, syntax);
+        if tree.render() != before {
+            out.extend(sent);
+        }
+    }
+    out
+}
+
+/// The first `limit` of a list of lines, each quoted, and how many more
+/// there are.
+fn first_few(lines: &[String], limit: usize) -> String {
+    let shown: Vec<String> = lines
+        .iter()
+        .take(limit)
+        .map(|line| format!("`{line}`"))
+        .collect();
+    match lines.len() - shown.len() {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
 }
 
 /// The commands a change means on this device, and why they are or are not
@@ -259,11 +344,13 @@ pub async fn plan_on(
     // Everything this plan says about its lines — a refusal, a warning, a
     // reason — goes through this, taught the configuration it is about.
     let hide = Hider::for_platform(&platform);
-    let running = cli
-        .session()
-        .fetch_config(false)
+    let read = apart::read(app, cli, apart::intended(&platform, intent))
         .await
         .map_err(|err| hide.error(err))?;
+    // What the change is about, which the device may not print all of.
+    let running = read.whole();
+    let Running { printed, apart } = read;
+    let keeps_apart = platform.profile.config.apart.as_ref();
     hide.learn(&running);
     match intent {
         Intent::Lines { lines } => hide.learn_lines(lines),
@@ -272,16 +359,43 @@ pub async fn plan_on(
     let (version, _) = app.store().config_insert(
         &device.id,
         "running",
-        &running,
+        &printed,
         "pre-change",
         "read while planning a change",
     )?;
 
     let mut warnings: Vec<String> = Vec::new();
-    let (commands, unknown) = match intent {
-        Intent::Lines { lines } => validate_lines(lines, syntax, &hide)?,
-        Intent::Intended { config, exact } => {
-            let remediation = platform.profile.config.remediate(&running, config);
+    // Named only where it is needed below: what this device does not print.
+    let kept_apart = keeps_apart.filter(|_| apart.is_some());
+    if let Some(spec) = kept_apart {
+        warnings.push(format!(
+            "`{}` shows no {what} in its running configuration, so Nocturne reads them on their own, before the change and after it. Only what that shows of them is checked, and can be put back.",
+            device.name,
+            what = spec.what
+        ));
+    }
+    let (mut commands, unknown) = match intent {
+        Intent::Lines { lines } => {
+            validate_lines(&apart::as_read(&platform, lines.clone()), syntax, &hide)?
+        }
+        Intent::Intended {
+            config,
+            exact,
+            apart,
+        } => {
+            let config = apart::config_as_read(&platform, config);
+            let untold = exact
+                .then(|| apart::with_untold(&platform, &config, apart.as_deref(), &running))
+                .flatten();
+            if let (Some(_), Some(spec)) = (&untold, keeps_apart) {
+                warnings.push(format!(
+                    "`{}` shows its {what} in its running configuration now, and the configuration this goes back to was written without them: which there were is not known. They stay as they are.",
+                    device.name,
+                    what = spec.what
+                ));
+            }
+            let config = untold.unwrap_or_else(|| apart::whole(&config, apart.as_deref()));
+            let remediation = platform.profile.config.remediate(&running, &config);
             if !remediation.supported {
                 return Err(AppError::invalid(hide.text(&format!(
                     "Nocturne cannot work out the difference between two configurations on `{}` ({}). {} Give the exact commands to send instead.",
@@ -294,7 +408,15 @@ pub async fn plan_on(
             let commands = if *exact {
                 remediation.commands
             } else {
-                strip_removals(&remediation.commands, syntax)
+                let mut commands = strip_removals(
+                    &remediation.commands,
+                    &ConfigTree::parse(&running, syntax),
+                    &ConfigTree::parse(&config, syntax),
+                    syntax,
+                );
+                let asked = asked_anyway(&running, &config, &commands, syntax);
+                commands.extend(asked);
+                commands
             };
             (commands, Vec::new())
         }
@@ -329,15 +451,71 @@ pub async fn plan_on(
         )));
     }
 
-    // The device refuses to remove a class map or policy map in use, to name
-    // one that is not there yet and to attach a second policy in one
-    // direction, and not every one of those refusals is worded so that the
-    // driver sees it: sent, such a change would be half taken and caught
-    // only by its verification. So it is refused here, before anything is
-    // sent, with the reason.
-    if syntax == Syntax::Ios
-        && let Some(refusal) = hier::qos_refusal(&running, &commands)
+    // It is there whatever the change does, and seen in no configuration: made,
+    // it would be missing afterwards, and given another name, nobody would see
+    // that it kept it when the change was undone.
+    if let Some(spec) = keeps_apart
+        && let Some(line) = apart::fixed(&platform, &commands)
     {
+        return Err(AppError::invalid(format!(
+            "`{}` is about one of the {} that every device of this type has and that no configuration of it shows, so what this change did to it could be neither checked nor undone. Leave it out of this change.",
+            hide.line(&line),
+            spec.what
+        )));
+    }
+
+    // Sent, the line would be missing after the change whatever the device made
+    // of it; and undoing it would take it away where it had been there before.
+    if let Some(spec) = kept_apart
+        && let Some((line, section)) = apart::unseen(&platform, &commands)
+    {
+        return Err(AppError::invalid(format!(
+            "`{}` in `{section}` could be neither checked nor undone on `{}`: its running configuration shows no {}, and what is read of them on its own says nothing about such a line. Leave it out of this change, and configure it by hand. If it is not meant for `{section}`, put an `exit` in front of it.",
+            hide.line(line),
+            device.name,
+            spec.what
+        )));
+    }
+
+    // The rules for the lines of a QoS change are about what is in force after
+    // each of them. Where lines are only a candidate until a commit takes them
+    // together, nothing on the way is, and the device judges the whole.
+    let line_by_line = syntax == Syntax::Ios && platform.profile.config.commit.is_empty();
+
+    // Somebody who types the shares of a policy class by class, or runs a
+    // template again, does not know what the device has: a share that goes up
+    // comes before the one that makes room for it, and the device refuses it
+    // although the policy as a whole fits. The lines are the same, each sent
+    // once, but for those that come to nothing; the plan shows their order, and
+    // says that it is not the one given.
+    if line_by_line
+        && matches!(intent, Intent::Lines { .. })
+        && let Some(order) = hier::qos_room_first(&running, &commands)
+    {
+        let mut said = format!(
+            "These lines are sent in another order than they were given. As given, {}. So what makes room goes first ({}), and the others follow as they were given.",
+            order.why,
+            first_few(&order.moved, 6)
+        );
+        if !order.left_out.is_empty() {
+            said.push_str(&format!(
+                " What is typed in a class that these lines take out again is left out ({}): sent after the class is gone, it would make it anew.",
+                first_few(&order.left_out, 6)
+            ));
+        }
+        warnings.push(said);
+        commands = order.commands;
+    }
+
+    // The device refuses to remove a class map or policy map in use, to name
+    // one that is not there yet, to attach a second policy in one direction,
+    // to let a policy reserve more than 99 percent and to give its classes
+    // bandwidth in two units, and not all of those refusals are worded so that
+    // the driver sees them: sent, such a change would be half taken — the lines
+    // before the refused one stay — and caught only by its verification. So it
+    // is refused here, before anything is sent, with the reason and the way
+    // past it.
+    if line_by_line && let Some(refusal) = hier::qos_refusal(&running, &commands) {
         let line = hide.line(&commands[refusal.index]);
         let message = match intent {
             Intent::Lines { .. } => format!(
@@ -345,7 +523,7 @@ pub async fn plan_on(
                 device.name, refusal.message
             ),
             Intent::Intended { .. } => format!(
-                "the commands worked out from the intended configuration would be refused by `{}` at `{line}`: {}. Check that the intended configuration defines every class map and policy map it uses.",
+                "the commands worked out from the intended configuration would be refused by `{}` at `{line}`: {}. Check that the intended configuration defines every class map and policy map it uses, and that no policy in it reserves more than 99 percent or gives its classes bandwidth both in percent and in kbit/s.",
                 device.name, refusal.message
             ),
         };
@@ -384,6 +562,30 @@ pub async fn plan_on(
     for line in &report.unmodelled {
         warnings.push(format!(
             "Nocturne cannot predict what `{line}` changes, so the configuration after this change cannot be fully checked."
+        ));
+    }
+    // What a share in kbit/s has to fit in is the rate of the place it applies
+    // in. A configuration does not always give it, and what counts where it
+    // does is the device's own (how much of it may be reserved, whether a
+    // port's `bandwidth` is what it shares out), so this is said and not
+    // refused: a wrong refusal could not be got past, and the device's own is
+    // one the driver knows, at the first line that does not fit. A device whose
+    // configuration does not fit by these figures already goes by others.
+    if syntax == Syntax::Ios
+        && base.qos_short().is_none()
+        && let Some(short) = predicted_tree.qos_short()
+    {
+        warnings.push(format!(
+            "By the rates the configuration gives, {short}: `{}` may refuse that line, and the change is then rolled back. Raise the rate, or ask for less.",
+            device.name
+        ));
+    }
+    // The same of a share that fits at the end and not on the way there, where
+    // no order of the lines was found that avoids it.
+    if line_by_line && let Some(why) = hier::qos_over_on_the_way(&running, &commands) {
+        warnings.push(format!(
+            "On the way, {why}, and no order of these lines avoids that: `{}` may refuse that line, and the change is then rolled back. Give each class its share once, or make this two changes, the one that lowers a share first.",
+            device.name
         ));
     }
     let prediction_supported = report.supported && report.unmodelled.is_empty();
@@ -427,6 +629,18 @@ pub async fn plan_on(
                     differences.describe(4, &hide)
                 ));
             }
+            // A rollback is sent the way the change is, and a line of it the
+            // device refuses leaves the device half way back: a person
+            // approving the change is told now, not when it fails.
+            if line_by_line && let Some(refusal) = hier::qos_refusal(&predicted, &rollback) {
+                rollback_ok = false;
+                warnings.push(format!(
+                    "Undoing this change would be refused by `{}` at `{}`: {}; after a failure the device may need attention by hand.",
+                    device.name,
+                    hide.line(&rollback[refusal.index]),
+                    refusal.message
+                ));
+            }
         }
         for warning in back.warnings {
             warnings.push(format!("Undoing this change: {warning}"));
@@ -460,7 +674,8 @@ pub async fn plan_on(
     warnings.extend(survey.notes.clone());
     let mut protected_hits = protect::detect(&device, &survey, &commands, syntax);
 
-    let risk = risk::assess(&risk::Inputs {
+    let guard_spec = platform.profile.config.guard.clone();
+    let mut risk = risk::assess(&risk::Inputs {
         commands: &commands,
         syntax,
         protected_hits: &protected_hits,
@@ -471,13 +686,108 @@ pub async fn plan_on(
         prediction_supported,
     });
 
-    let guard = guard_plan(&guard_spec, options, &settings, risk.level);
+    // A switch an earlier change left armed here goes off whatever this one
+    // does. Where the device still holds something of that change, the switch
+    // is its way back: to take that away and save keeps what the other left,
+    // and a person decides that, whatever the lines of this change are.
+    let left = db::guard_left(app, &device.id, &printed, syntax)?;
+    if let Some(left) = left.as_ref().filter(|left| left.needed) {
+        risk.level = risk.level.max(RiskLevel::High);
+        risk.reasons.insert(
+            0,
+            format!(
+                "`{}` left the {} of this device armed, to undo what it left on it",
+                left.armed.title, left.armed.guard.name
+            ),
+        );
+    }
+    let mut wanted = guard_plan(&guard_spec, options, &settings, risk.level, left.is_some());
+    // What a device keeps apart from its configuration it keeps over a reload
+    // too: "every change that was not saved" is not all of this one.
+    if let (Some(guard), Some(spec)) = (&mut wanted, kept_apart) {
+        guard.effect = format!(
+            "{}. Its {} are kept apart from that and may stay as they are at that moment: check them afterwards.",
+            guard.effect.trim().trim_end_matches('.'),
+            spec.what
+        );
+    }
+    let saved = match &wanted {
+        Some(_) => read_saved(cli, &platform).await,
+        None => None,
+    };
+    // A switch that reloads the device is a way back only to what is saved.
+    // With nothing saved it takes everything away, which is worse than a
+    // change that went wrong, so none is armed there: not by the risk, and
+    // not because somebody asked for one.
+    let nothing_saved = matches!(saved, Some(Saved::Nothing));
+    let guard = wanted.clone().filter(|_| !nothing_saved);
+    if nothing_saved {
+        risk::without_a_switch(
+            &mut risk,
+            "nothing is saved on this device for a dead-man switch to go back to",
+        );
+    }
+    if let Some(left) = &left {
+        let (earlier, switch) = (&left.armed.title, &left.armed.guard);
+        let state = if left.needed {
+            String::new()
+        } else {
+            format!(
+                " The running configuration is as it was before `{earlier}`, so nothing is left for it to undo."
+            )
+        };
+        let what_now = match &guard {
+            None => format!(
+                "This change arms none of its own ({}), so nothing in it cancels that one: cancel it by hand first ({}), or it goes off during this change or after it.",
+                if nothing_saved {
+                    "nothing is saved on the device"
+                } else {
+                    "`guard_minutes` is 0"
+                },
+                apply::cancelling(switch)
+            ),
+            Some(_) => {
+                let saves = if options.save { ", and saves" } else { "" };
+                let after = if left.needed {
+                    format!(
+                        " From then on nothing takes away what `{earlier}` left on the device: make sure that this change puts it right."
+                    )
+                } else {
+                    String::new()
+                };
+                format!(
+                    "This change arms its own before it sends anything, which takes the place of that one, and cancels it once it has passed its checks{saves}.{after}"
+                )
+            }
+        };
+        warnings.push(format!(
+            "`{earlier}` left the {} of `{}` armed: unless somebody has cancelled it since, it fires at about {} by Nocturne's clock ({}).{state} {what_now}",
+            switch.name,
+            device.name,
+            apply::utc(left.armed.fires_at()),
+            apply::clause(&switch.effect),
+        ));
+    }
+    if let (Some(saved), Some(switch)) = (&saved, &wanted) {
+        warnings.extend(comes_back_with(
+            saved,
+            &device.name,
+            switch,
+            &printed,
+            syntax,
+            &hide,
+        ));
+    }
     if guard.is_none()
         && protected_hits
             .iter()
             .any(|hit| protect::is_management_or_access(&hit.kind))
     {
         warnings.push(match guard_spec {
+            Some(_) if nothing_saved => format!(
+                "This change touches the way Nocturne reaches `{}`: if it cuts the session, the device will not undo it by itself.",
+                device.name
+            ),
             Some(_) => "This change touches the management path and no dead-man switch will be armed; set `guard_minutes` so the device undoes the change by itself if it cuts the session.".into(),
             None => format!(
                 "This change touches the way Nocturne reaches `{}`: if it cuts the session, the device will not undo it by itself.",
@@ -505,7 +815,14 @@ pub async fn plan_on(
     hide.learn_lines(&commands);
     hide.learn_lines(&rollback);
     let mut plan = Plan {
-        plan_hash: plan_hash(&device, &commands, &rollback, &version.sha256, options),
+        plan_hash: plan_hash(
+            &device,
+            &commands,
+            &rollback,
+            &version.sha256,
+            apart.as_deref(),
+            options,
+        ),
         commands,
         rollback,
         diff,
@@ -514,6 +831,7 @@ pub async fn plan_on(
         warnings,
         base_version_id: version.id,
         base_sha256: version.sha256,
+        apart,
         predicted_sha256: if prediction_supported {
             hex::encode(Sha256::digest(predicted.as_bytes()))
         } else {
@@ -532,18 +850,119 @@ pub async fn plan_on(
     Ok(plan)
 }
 
-/// The dead-man switch that will be armed for this plan, if any.
+/// What is saved on a device whose dead-man switch would go back to it.
+enum Saved {
+    /// The saved configuration, as it was read.
+    Text(String),
+    /// Nothing was ever saved, or it was erased.
+    Nothing,
+    /// It could not be read, so whether there is any is not known.
+    Unread(DriverError),
+}
+
+/// Read what a device would come back with. `None` for a platform that has no
+/// saved configuration beside the running one: its switch goes back to
+/// something else.
+async fn read_saved(cli: &mut Cli, platform: &Platform) -> Option<Saved> {
+    let config = &platform.profile.config;
+    config.startup.as_ref()?;
+    Some(match cli.session().fetch_config(true).await {
+        Ok(text)
+            if platform.nothing_saved(&text)
+                || ConfigTree::parse(&text, config.syntax).roots.is_empty() =>
+        {
+            Saved::Nothing
+        }
+        Ok(text) => Saved::Text(text),
+        Err(DriverError::Rejected { error, .. }) if platform.nothing_saved(&error) => {
+            Saved::Nothing
+        }
+        Err(err) => Saved::Unread(err),
+    })
+}
+
+/// What the dead-man switch would take away besides the change, or bring back:
+/// the device comes back with its *saved* configuration, and somebody may have
+/// changed the running one since it was saved. A person is told while there is
+/// still time to save it.
+fn comes_back_with(
+    saved: &Saved,
+    device: &str,
+    switch: &GuardPlan,
+    running: &str,
+    syntax: Syntax,
+    hide: &Hider,
+) -> Option<String> {
+    let saved = match saved {
+        Saved::Text(text) => text,
+        Saved::Nothing => {
+            return Some(format!(
+                "Nothing is saved on `{device}`: its {} would bring it back empty, so this change arms none. Save the running configuration and plan again to have a dead-man switch.",
+                switch.name
+            ));
+        }
+        Saved::Unread(err) => {
+            return Some(format!(
+                "Nocturne could not read what `{device}` has saved ({err}). If the dead-man switch fires, the device comes back with that, and empty if nothing was ever saved: make sure that its configuration is saved before this change."
+            ));
+        }
+    };
+    hide.learn(saved);
+    // A device starts every configuration it writes with the same statement
+    // (its software's version, on the IOS family). One that somebody typed or
+    // copied there, or that another release wrote, also differs from the
+    // running one in lines that nobody changed.
+    let written_by = |text: &str| {
+        ConfigTree::parse(text, syntax)
+            .roots
+            .first()
+            .map(|node| node.text.trim().to_string())
+    };
+    let mut differ = compare::differences_of(saved, running, syntax);
+    // The IOS family prints a certificate by its bytes in the running
+    // configuration and by the name of its file in the saved one.
+    for lines in [&mut differ.missing, &mut differ.unexpected] {
+        lines.retain(|line| !line.starts_with("crypto pki certificate chain "));
+    }
+    if differ.is_empty() {
+        return None;
+    }
+    if written_by(saved) != written_by(running) {
+        return Some(format!(
+            "Nocturne cannot tell whether everything `{device}` runs is saved: the software it runs now did not write its saved configuration. If the dead-man switch fires, the device comes back with the saved one. Save the running one before this change to be sure that nothing is lost."
+        ));
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if !differ.unexpected.is_empty() {
+        parts.push(format!("without {}", named(&differ.unexpected, hide)));
+    }
+    if !differ.missing.is_empty() {
+        parts.push(format!("with {}", named(&differ.missing, hide)));
+    }
+    Some(format!(
+        "What `{device}` runs is not what it has saved. If the dead-man switch fires, it comes back with its saved configuration: {}. Save the running one before this change if it is to stay.",
+        parts.join(", and ")
+    ))
+}
+
+/// The dead-man switch that will be armed for this plan, if any. Where an
+/// earlier change left one running (`left_armed`) the plan has one whatever
+/// its risk, unless it was asked not to: armed again it takes the place of the
+/// one that is running, and is cancelled with it once this change is good. One
+/// that is not cancelled first, because the device would be without any if it
+/// then refused to arm the other.
 fn guard_plan(
     spec: &Option<nocturne_drivers::profile::Guard>,
     options: &Options,
     settings: &Settings,
-    level: crate::model::RiskLevel,
+    level: RiskLevel,
+    left_armed: bool,
 ) -> Option<GuardPlan> {
     let spec = spec.as_ref()?;
     let wanted = match options.guard_minutes {
         Some(0) => return None,
         Some(minutes) => minutes,
-        None if level >= crate::model::RiskLevel::High => settings.guard_minutes,
+        None if level >= RiskLevel::High || left_armed => settings.guard_minutes,
         None => return None,
     };
     let minutes = wanted.clamp(1, 240);
@@ -570,6 +989,7 @@ pub(crate) fn plan_hash(
     commands: &[String],
     rollback: &[String],
     base_sha256: &str,
+    apart: Option<&str>,
     options: &Options,
 ) -> String {
     let mut hasher = Sha256::new();
@@ -587,6 +1007,12 @@ pub(crate) fn plan_hash(
         field(command);
     }
     field(base_sha256);
+    // Only where there is some, so that a plan approved before plans had it
+    // keeps its hash.
+    if let Some(apart) = apart {
+        field("--apart--");
+        field(apart);
+    }
     field(&serde_json::to_string(options).unwrap_or_default());
     hex::encode(hasher.finalize())
 }
@@ -600,6 +1026,15 @@ pub fn platform_of(app: &App, device: &Device) -> Option<std::sync::Arc<Platform
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is worked out for a device of the IOS grammar.
+    fn remediate_ios(running: &str, intended: &str) -> Vec<String> {
+        let ios = nocturne_drivers::profile::ConfigSpec {
+            syntax: Syntax::Ios,
+            ..Default::default()
+        };
+        ios.remediate(running, intended).commands
+    }
 
     fn lines(lines: &[&str]) -> Vec<String> {
         lines.iter().map(|line| line.to_string()).collect()
@@ -696,6 +1131,7 @@ mod tests {
                 &lines(commands),
                 &lines(rollback),
                 "the-base",
+                None,
                 &options,
             )
         };
@@ -719,6 +1155,26 @@ mod tests {
                 &["no snmp-server community N0ctComm-R0 RO"]
             )
         );
+    }
+
+    #[test]
+    fn what_a_device_keeps_apart_is_part_of_what_is_approved() {
+        let device = Device::default();
+        let hash = |apart: Option<&str>| {
+            plan_hash(
+                &device,
+                &lines(&["vlan 40"]),
+                &lines(&["no vlan 40"]),
+                "the-base",
+                apart,
+                &Options::default(),
+            )
+        };
+        // None known, none there and another one there are three plans.
+        let (unread, none, one) = (hash(None), hash(Some("")), hash(Some("vlan 20\n")));
+        assert_ne!(unread, none);
+        assert_ne!(none, one);
+        assert_ne!(one, hash(Some("vlan 20\nvlan 30\n")));
     }
 
     #[test]
@@ -808,7 +1264,15 @@ mod tests {
             "no vlan 20",
         ]);
         assert_eq!(
-            strip_removals(&commands, Syntax::Ios),
+            strip_removals(
+                &commands,
+                &ConfigTree::parse(
+                    "interface GigabitEthernet0/1\ninterface GigabitEthernet0/2\n description x\nvlan 20\n",
+                    Syntax::Ios
+                ),
+                &ConfigTree::parse("vlan 30\n name Voice\n", Syntax::Ios),
+                Syntax::Ios
+            ),
             vec![
                 "vlan 30",
                 "name Voice",
@@ -817,6 +1281,31 @@ mod tests {
                 "switchport trunk allowed vlan add 30",
                 "exit",
             ]
+        );
+    }
+
+    /// A device prints some things it does not do: `no aaa new-model`, `no ip
+    /// address`. A configuration that only had to be present, and did not
+    /// repeat them, switched AAA on.
+    #[test]
+    fn additive_intent_takes_back_no_negation_and_makes_a_section_without_lines() {
+        let running = "no aaa new-model\nno ip http server\ninterface Vlan1\n no ip address\n shutdown\nvlan 20\n";
+        let additive = |config: &str| {
+            strip_removals(
+                &remediate_ios(running, config),
+                &ConfigTree::parse(running, Syntax::Ios),
+                &ConfigTree::parse(config, Syntax::Ios),
+                Syntax::Ios,
+            )
+        };
+        assert_eq!(
+            additive("interface Vlan1\n description x\n"),
+            ["interface Vlan1", "description x", "exit"]
+        );
+        assert_eq!(additive("ip http server\n"), ["ip http server"]);
+        assert_eq!(
+            additive("vlan 20\nvlan 40,41\n"),
+            ["vlan 40", "exit", "vlan 41", "exit"]
         );
     }
 }

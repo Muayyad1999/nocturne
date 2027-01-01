@@ -49,6 +49,13 @@ pub(crate) fn vlan_table() -> Table {
                     return cx.fail("%Command is only allowed on a single VLAN.");
                 }
                 let name = a.text("name").map(str::to_string);
+                if ids == [1]
+                    && name
+                        .as_ref()
+                        .is_some_and(|name| *name != Vlan::default_name(1))
+                {
+                    return cx.fail("%Default VLAN 1 may not have its name changed.");
+                }
                 if let Some(name) = &name
                     && cx
                         .n

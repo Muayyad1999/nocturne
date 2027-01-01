@@ -339,7 +339,7 @@ fn devices_section(
     let mut went_down: Vec<WentDown> = Vec::new();
     let mut not_measured = 0usize;
     for row in devices.rows().iter().take(max_measured) {
-        match reach::of_device(app.store(), &row.device, period.since, period.until)? {
+        match reach::of_device(app, &row.device, period.since, period.until)? {
             Some((series, analysis)) => {
                 for outage in &analysis.outages {
                     if period.contains(outage.start) {

@@ -414,6 +414,109 @@ async fn a_lost_session_is_followed_by_a_look_and_not_by_commands() {
 }
 
 #[tokio::test]
+async fn a_dead_man_switch_is_left_armed_over_lines_that_nothing_takes_back() {
+    // A device type nothing is worked out for that has a switch all the same:
+    // it is then the only way back there is.
+    let guarded = routeros_profile().replacen(
+        "policy:\n",
+        "  guard:\n    name: reload timer\n    arm: ['reload in {minutes}']\n    disarm: ['reload cancel']\n    effect: The device goes back to what it held before.\npolicy:\n",
+        1,
+    );
+    let lab = lab_with(&["R1"], &[guarded]).await;
+    let app = &lab.app;
+    let id = lab.id("R1");
+    app.rpc(
+        "devices.update",
+        json!({"id": id, "profile": "test_routeros"}),
+    )
+    .await
+    .unwrap();
+    load(&lab, "R1", CONFIG);
+    let armed = |lab: &Lab| lab.fake("R1").with(|state| state.reload_in.is_some());
+    let options = json!({"guard_minutes": 10, "verify": {"neighbors": false, "interfaces": false}});
+
+    lab.fake("R1").with(|state| state.reject.push("ntp".into()));
+    let change = planned(app, &id, lines(&[DNS, NTP]), options.clone()).await;
+    let applied = apply(app, &change).await;
+    assert_eq!(
+        target_state(&applied),
+        "left_as_is",
+        "{}",
+        common::story(&applied)
+    );
+    assert!(armed(&lab), "it was cancelled over a line that is still in");
+    says(
+        error(&applied),
+        &[
+            "It refused line 2.",
+            "Nothing was sent to undo the change.",
+            "Its reload timer is left armed and fires at about",
+            "`reload cancel`",
+        ],
+    );
+    assert!(
+        step(&applied, "guard")["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("left armed")
+    );
+
+    // With no line taken and the device the same, there is nothing for it to
+    // take back, and it would only go off over a device that is right.
+    load(&lab, "R1", CONFIG);
+    lab.fake("R1").with(|state| state.reload_in = None);
+    let change = planned(app, &id, lines(&[NTP]), options).await;
+    let applied = apply(app, &change).await;
+    assert!(!armed(&lab), "{}", common::story(&applied));
+    assert!(
+        ["failed", "rolled_back"].contains(&target_state(&applied).as_str()),
+        "{}",
+        common::story(&applied)
+    );
+    says(
+        error(&applied),
+        &[
+            "None of the lines was accepted",
+            "reads the same as before the change",
+        ],
+    );
+}
+
+#[tokio::test]
+async fn an_apply_nocturne_did_not_live_to_finish_promises_no_way_back_here() {
+    let lab = routers(&["R1"], CONFIG).await;
+    let app = &lab.app;
+    let change = planned(app, &lab.id("R1"), lines(&[DNS, NTP]), plain()).await;
+    let id = change["id"].as_str().unwrap();
+    let (version, _) = app
+        .store()
+        .config_insert(&lab.id("R1"), "running", CONFIG, "pre-change", "before")
+        .unwrap();
+    let mut stored: Value = app.store().get("changes", id).unwrap().unwrap();
+    stored["state"] = json!("applying");
+    stored["targets"][0]["result"] =
+        json!({"state": "applying", "started_at": 5_000, "before_version_id": version.id});
+    app.store().put("changes", id, &stored).unwrap();
+    assert_eq!(nocturne_changes::db::recover_interrupted(app).unwrap(), 1);
+
+    let after = app.rpc("changes.get", json!({"id": id})).await.unwrap();
+    assert_eq!(target_state(&after), "left_as_is", "{after:#}");
+    assert_eq!(after["state"], "partially_applied");
+    says(
+        error(&after),
+        &[
+            "Nocturne was closed",
+            "may be half-changed",
+            "Nothing was sent to undo it",
+            &format!("version {}", version.id),
+        ],
+    );
+    for promise in ["Roll back", "works out", "saved"] {
+        assert!(!error(&after).contains(promise), "{}", error(&after));
+    }
+}
+
+#[tokio::test]
 async fn a_device_still_busy_with_a_read_is_sent_no_line() {
     // Seen on RouterOS 7.16.2: a listing stood at its pager when the change
     // went on, and the router took the start of the line for keys and the rest

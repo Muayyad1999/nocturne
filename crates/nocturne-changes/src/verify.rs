@@ -24,6 +24,7 @@ use nocturne_drivers::profile::ConfigSpec;
 use regex::Regex;
 use std::sync::LazyLock;
 
+use crate::apart;
 use crate::compare;
 use crate::model::{Check, Intent, Plan, Verify};
 use crate::redact::Hider;
@@ -100,6 +101,20 @@ fn shut_down_by(plan: &Plan, syntax: Syntax) -> BTreeSet<String> {
         .filter_map(|section| section.strip_prefix("interface ").map(str::to_string))
         .map(|name| ifname::long(&name).to_ascii_lowercase())
         .collect()
+}
+
+/// The configuration a device must equal after the change, when the change
+/// says so in as many words: an exact intended configuration (a restore, an
+/// undo). Anything else only says what to send.
+pub fn exact_configuration(intent: &Intent) -> Option<String> {
+    match intent {
+        Intent::Intended {
+            config,
+            exact: true,
+            apart,
+        } => Some(apart::whole(config, apart.as_deref())),
+        _ => None,
+    }
 }
 
 /// Run every check the options ask for. `before` is the configuration the
@@ -197,13 +212,9 @@ fn config_check(
         // configuration the device must end up with (a restore, an undo) is
         // checked against that instead: an undo there used to be held to the
         // configuration from before, and it still is.
-        if let Intent::Intended {
-            config: wanted,
-            exact: true,
-        } = intent
-        {
-            let differences = compare::differences_of(wanted, after, syntax);
-            let order = config.order_differs(wanted, after);
+        if let Some(wanted) = exact_configuration(intent) {
+            let differences = compare::differences_of(&wanted, after, syntax);
+            let order = config.order_differs(&wanted, after);
             return if !differences.is_empty() {
                 check(
                     false,
@@ -882,6 +893,7 @@ mod tests {
         let intended = |config: &str, exact: bool| Intent::Intended {
             config: config.into(),
             exact,
+            apart: None,
         };
         let wanted = "/interface bridge add name=bridge\n/ip dns static add name=printer.lab address=10.0.0.40\n";
         let plan = unpredicted();
@@ -1027,6 +1039,42 @@ mod tests {
                 .contains("`policy-map WAN / classes in the order VOICE, VIDEO`"),
             "{}",
             check.detail
+        );
+    }
+
+    #[test]
+    fn only_an_exact_intended_configuration_names_what_the_device_must_be() {
+        let config = "hostname SW1\n".to_string();
+        assert_eq!(
+            exact_configuration(&Intent::Intended {
+                config: config.clone(),
+                exact: true,
+                apart: None
+            }),
+            Some(config.clone())
+        );
+        assert_eq!(
+            exact_configuration(&Intent::Intended {
+                config: config.clone(),
+                exact: true,
+                apart: Some("vlan 30\n".into())
+            }),
+            Some("hostname SW1\nvlan 30\n".into())
+        );
+        assert_eq!(
+            exact_configuration(&Intent::Intended {
+                config,
+                exact: false,
+                apart: None
+            }),
+            None,
+            "an additive configuration says what must be present, not all there is"
+        );
+        assert_eq!(
+            exact_configuration(&Intent::Lines {
+                lines: vec!["hostname SW1".into()]
+            }),
+            None
         );
     }
 }

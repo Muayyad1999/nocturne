@@ -410,7 +410,7 @@ fn availability(app: &App, devices: &Devices, period: Period, zone: &Zone) -> Ap
     let mut never: Vec<String> = Vec::new();
     for row in devices.rows().iter().take(limit) {
         let Some((series, analysis)) =
-            reach::of_device(app.store(), &row.device, period.since, period.until)?
+            reach::of_device(app, &row.device, period.since, period.until)?
         else {
             never.push(row.device.name.clone());
             continue;

@@ -106,17 +106,21 @@ export function describeOutcome(change: Change): { title: string; detail?: strin
   );
 
   if (change.state === 'applied') {
+    // Applied, with something left for a person to do: it could not be saved.
+    const left = results.find((result) => result?.error)?.error;
     const unchecked = results.some((result) =>
       result?.verification.some((check) => check.name === 'configuration' && check.not_run),
     );
-    return unchecked
-      ? {
-          title: `Applied on ${plural(applied, 'device')}`,
-          detail:
-            'Every line was accepted. Not every configuration could be checked against a prediction: read what is different.',
-          tone: 'ok',
-        }
-      : { title: `Applied and verified on ${plural(applied, 'device')}`, tone: 'ok' };
+    const detail =
+      left ??
+      (unchecked
+        ? 'Every line was accepted. Not every configuration could be checked against a prediction: read what is different.'
+        : undefined);
+    return {
+      title: `${unchecked ? 'Applied' : 'Applied and verified'} on ${plural(applied, 'device')}`,
+      ...(detail ? { detail } : {}),
+      tone: left ? 'warn' : 'ok',
+    };
   }
   if (change.state === 'rolled_back') {
     return {
