@@ -1,0 +1,156 @@
+[
+ {
+  "name": "live after a film waits until the clock has caught up",
+  "file": "crates/nocturne-video/src/rtsp/reader.rs",
+  "old": "self.began = Some((now, here.max(self.highest)));",
+  "new": "self.began = Some((now, here));",
+  "test": "cargo test -p nocturne-video --lib -- rtsp::session"
+ },
+ {
+  "name": "another coding begins before the one before it ended",
+  "file": "crates/nocturne-video/src/rtsp/reader.rs",
+  "old": "reached.map_or(at.max(self.given_us),",
+  "new": "reached.map_or(at,",
+  "test": "cargo test -p nocturne-video --lib -- rtsp::session"
+ },
+ {
+  "name": "a refused jump is forgotten and the old film goes into the next",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "(self.played, self.still) = (before, flows);",
+  "new": "self.played = before;",
+  "test": "cargo test -p nocturne-video --lib -- rtsp::session"
+ },
+ {
+  "name": "units of one byte cost nothing while an answer is awaited",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "const UNIT: usize = 256;",
+  "new": "const UNIT: usize = 0;",
+  "test": "cargo test -p nocturne-video --lib -- rtsp::session"
+ },
+ {
+  "name": "a changed password is offered the other way as well",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "401 if to_this => {",
+  "new": "401 if to_this && !std::mem::replace(&mut self.still, true) => {",
+  "test": "cargo test -p nocturne-video --lib -- rtsp::session"
+ },
+ {
+  "name": "B pictures behind an entry are shown without what they lean on",
+  "file": "crates/nocturne-video/src/pictures.rs",
+  "old": "let leading = open.leading || self.entered;",
+  "new": "let leading = open.leading;",
+  "test": "cargo test -p nocturne-video --lib -- pictures::"
+ },
+ {
+  "name": "B pictures later in the group are lost too",
+  "file": "crates/nocturne-video/src/pictures.rs",
+  "old": "self.entered &= open.between;",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- pictures::"
+ },
+ {
+  "name": "a JPEG that cannot be put together is not said",
+  "file": "crates/nocturne-video/src/jpeg.rs",
+  "old": "self.missing.get_or_insert(0);",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- jpeg::"
+ },
+ {
+  "name": "each run of a piece may claim ten million",
+  "file": "crates/nocturne-video/src/mp4/index.rs",
+  "old": "let room = room.saturating_sub(track.samples.len() - before);",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- mp4::"
+ },
+ {
+  "name": "silence in AAC becomes one unit",
+  "file": "crates/nocturne-video/src/mp4/film.rs",
+  "old": "Entry::Whole(sound) if sound.codec == Codec::Aac => 1,",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- mp4::"
+ },
+ {
+  "name": "tracks change their numbers after a jump",
+  "file": "crates/nocturne-video/src/mp4/film.rs",
+  "old": "        parts.sort_by_key(|part| !part.track.pictures);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- mp4::"
+ },
+ {
+  "name": "a film that names its bytes over and over is read for hours",
+  "file": "crates/nocturne-video/src/mp4/film.rs",
+  "old": "if self.passed > self.size {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-video --lib -- mp4::"
+ },
+ {
+  "name": "two descriptions of one file have one number",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "        Self {\n            epoch: self.epoch,\n            ..Self::default()\n        }",
+  "new": "        Self::default()",
+  "test": "cargo test -p nocturne-video --lib -- dav::"
+ },
+ {
+  "name": "a claimed depth overflows",
+  "file": "crates/nocturne-video/src/h265.rs",
+  "old": "(more <= 8).then(|| 8 + more as u8)",
+  "new": "(more <= 8).then_some(8 + more as u8)",
+  "test": "cargo test -p nocturne-video --lib -- pictures::"
+ },
+ {
+  "name": "bytes of linear sound are always read high first",
+  "file": "crates/nocturne-video/src/sound.rs",
+  "old": "let low_first = self.steps.0 > SMOOTHER * self.steps.1;",
+  "new": "let low_first = false;",
+  "test": "cargo test -p nocturne-video --lib -- --skip judges"
+ },
+ {
+  "name": "units of AAC in one packet all have the time of the first",
+  "file": "crates/nocturne-video/src/sound.rs",
+  "old": ".wrapping_add((u64::from(number) * step) as u32);",
+  "new": ".wrapping_add((u64::from(number) * step * 0) as u32);",
+  "test": "cargo test -p nocturne-video --lib -- --skip judges"
+ },
+ {
+  "name": "a document of what a camera sees grows without end",
+  "file": "crates/nocturne-video/src/metadata.rs",
+  "old": "if self.open.len() + packet.payload.len() > MAX_DOCUMENT {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-video --lib -- metadata::"
+ },
+ {
+  "name": "a session number may end the line it is written into",
+  "file": "crates/nocturne-video/src/rtsp/message.rs",
+  "old": "let fits = |byte: u8| byte.is_ascii_graphic();",
+  "new": "let fits = |_: u8| true;",
+  "test": "cargo test -p nocturne-video --lib -- --skip judges"
+ },
+ {
+  "name": "the head of an answer has no end",
+  "file": "crates/nocturne-video/src/rtsp/message.rs",
+  "old": "if at > MAX_HEAD || lines.len() > MAX_LINES {",
+  "new": "if at > MAX_HEAD {",
+  "test": "cargo test -p nocturne-video --lib -- --skip judges"
+ },
+ {
+  "name": "a 16-bit track of QuickTime is read the wrong way round",
+  "file": "crates/nocturne-video/src/mp4/entry.rs",
+  "old": "kind == *b\"twos\",",
+  "new": "kind == *b\"sowt\",",
+  "test": "cargo test -p nocturne-video --lib -- --skip judges"
+ },
+ {
+  "name": "what is due waits while packets keep coming",
+  "file": "crates/nocturne-video/src/rtsp/link.rs",
+  "old": "if due.is_some_and(|due| due <= Instant::now()) {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-video --lib -- --skip judges"
+ },
+ {
+  "name": "the lag of a viewer is measured against the last unit",
+  "file": "crates/nocturne-video/src/clock.rs",
+  "old": "self.least = Some((ahead, arrived_us));",
+  "new": "self.least = self.least.or(Some((ahead, arrived_us)));",
+  "test": "cargo test -p nocturne-video --lib -- --skip judges"
+ }
+]
