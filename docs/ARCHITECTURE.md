@@ -97,10 +97,11 @@ decided by policy inside the change engine, never by the model.
 and "empty" are different values everywhere, and reports state their
 coverage.
 
-**Secrets stay in the vault.** Credentials are encrypted at rest; they are
-not in documents, events, logs, job output or anything sent to a model.
-Device configuration is redacted (stable placeholders) before a model sees
-it, and by default before a human does.
+**Secrets stay in the vault.** Credentials are encrypted at rest; Nocturne
+puts none of them into documents, events, logs, job output or anything sent
+to a model. Device configuration is redacted (stable placeholders) before a
+model sees it, and by default before a human does. What a person types to the
+assistant is theirs and goes to the model as it was typed.
 
 **Lab devices are devices.** A simulated router is an inventory device with
 `transport: sim`. Monitoring, backup, the change pipeline and the assistant
