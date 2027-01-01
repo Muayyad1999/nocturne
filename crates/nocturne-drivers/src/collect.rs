@@ -424,6 +424,9 @@ pub struct Collector {
 #[derive(Default)]
 struct Mapped {
     rows: Vec<Row>,
+    /// Per row, whether the radio is capped at the one station that makes it a
+    /// single-peer master: read off what was parsed, which goes no further.
+    capped: Vec<Option<bool>>,
     /// How many field expressions failed, and the first failure.
     field_errors: usize,
     first_field_error: Option<String>,
@@ -600,6 +603,7 @@ impl Collector {
             ..Mapped::default()
         };
         for (number, parsed_row) in parsed.into_iter().enumerate() {
+            let capped = radio::capped(platform, step, &parsed_row);
             let variables = variables(parsed_row, lower_case_aliases, facts);
             let context = Context::new(&variables);
             if let Some(when) = &when
@@ -637,6 +641,7 @@ impl Collector {
             // found: the model refuses such a row, and it is counted.
             if !row.is_empty() || step.lists_stack().is_some() {
                 mapped.rows.push(row);
+                mapped.capped.push(capped);
             }
         }
         Ok(mapped)
@@ -800,12 +805,13 @@ impl Collector {
             report.elapsed_ms = started.elapsed().as_millis() as u64;
             match outcome {
                 Ok(mut mapped) => {
-                    for row in &mut mapped.rows {
+                    for (row, capped) in mapped.rows.iter_mut().zip(&mapped.capped) {
                         names.canonicalise(row);
-                        if let Some(stack) = step.lists_stack()
-                            && model.contains_key("stack")
-                        {
+                        if let Some(stack) = step.lists_stack() {
                             row.insert("stack".into(), stack.into());
+                            if kind == Kind::Radio {
+                                radio::listed(platform, stack, row, *capped);
+                            }
                         }
                     }
                     report.ok = true;
@@ -934,6 +940,20 @@ impl Collector {
                     .into(),
             });
             return None;
+        }
+        if kind == Kind::Radio {
+            let disagree = radio::complete(platform, &mut rows, &stacks);
+            if !disagree.is_empty() {
+                snapshot.problems.push(Problem {
+                    kind,
+                    code: ProblemCode::Partial,
+                    message: format!(
+                        "the channel of {} is in doubt: {}",
+                        plural(disagree.len(), "radio"),
+                        disagree.join("; ")
+                    ),
+                });
+            }
         }
         // A step that enriches rows and matched none of them, or read nothing
         // of the radio it was run for, added nothing at all. The collection is

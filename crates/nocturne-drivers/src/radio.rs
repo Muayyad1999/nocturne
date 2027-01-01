@@ -21,18 +21,30 @@
 //!   only when the whole of it matches the pattern the stack declares, and the
 //!   command is sent only when the line with the name in it is read-only
 //!   ([`row_command`]).
+//!
+//! The section itself is in [`RadioSpec`]: what it may say in `schema`, what
+//! it must satisfy to load in `check`, what its tables make of a radio that was
+//! read in `rows`, and the rows its operations give in `operation`.
+
+mod check;
+mod operation;
+mod rows;
+mod schema;
 
 use std::ops::Range;
 
-use indexmap::IndexMap;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
 
 use crate::expr::Expressions;
 use crate::model::Kind;
 use crate::parse::is_log_echo;
 use crate::policy::{Classification, CommandClass, Policy};
 use crate::profile::{CollectStep, Per, Platform, Profile, field_list, first_line};
+
+pub(crate) use check::check_section;
+pub use operation::{AllowedRow, DeviceInstant, GuardEntry, Heard, ScanEntry};
+pub(crate) use rows::{capped, complete, listed};
+pub use schema::*;
 
 /// The one value a `per: row` command takes, written `{interface}` in it.
 const INTERFACE: &str = "interface";
@@ -41,30 +53,6 @@ const INTERFACE: &str = "interface";
 /// device is at hand, so a `per: row` command is judged with these in it. What
 /// is sent is judged again, with the name the radio really has.
 const SAMPLES: [&str; 6] = ["wlan1", "radio0", "Dot11Radio0", "ath0", "1", "0/0"];
-
-/// The `radio:` section.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct RadioSpec {
-    /// By name. A stack is called by the word its menu has on the device: that
-    /// word is what tells "no such menu" from any other refusal.
-    pub stacks: IndexMap<String, RadioStack>,
-}
-
-impl RadioSpec {
-    pub fn is_empty(&self) -> bool {
-        self.stacks.is_empty()
-    }
-}
-
-/// One radio stack.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct RadioStack {
-    /// What may be put into a command: the name it has there (`interface`)
-    /// and the pattern the whole of the value must match.
-    pub values: IndexMap<String, String>,
-}
 
 impl CollectStep {
     /// The stack this step lists: whose radios, or whose peers, its rows are.
@@ -221,30 +209,6 @@ fn literal(pattern: &str) -> String {
     text
 }
 
-/// Everything about the `radio:` section that can be wrong without a device.
-pub(crate) fn check_section(problems: &mut Vec<String>, spec: &RadioSpec) {
-    for (name, stack) in &spec.stacks {
-        let at = format!("radio.stacks.{name}");
-        if name.is_empty()
-            || !name
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
-        {
-            problems.push(format!(
-                "{at}: call a stack by the one word its menu has on the device (letters, digits, `-` and `_`)"
-            ));
-        }
-        for (value, pattern) in &stack.values {
-            if let Err(err) = whole(pattern) {
-                problems.push(format!(
-                    "{at}.values.{value}: invalid regular expression `{pattern}` ({})",
-                    first_line(&err.to_string())
-                ));
-            }
-        }
-    }
-}
-
 /// What can be wrong with the keys of a step that have to do with radio
 /// stacks: `stack`, `absent`, `per` and `for`. `steps` are all the steps of
 /// its kind.
@@ -310,6 +274,21 @@ pub(crate) fn check_step(
             "map.stack",
             "leave it out: the step's own `stack` says it for every row".into(),
         );
+    }
+    if let Some(spec) = profile
+        .radio
+        .stacks
+        .get(stack)
+        .filter(|_| kind == Kind::Radio)
+    {
+        for field in step.map.keys() {
+            if let Some(key) = rows::filled_by_the_stack(spec, field) {
+                problem(
+                    &format!("map.{field}"),
+                    format!("leave it out: `radio.stacks.{stack}.{key}` says it for every radio"),
+                );
+            }
+        }
     }
 
     if !step.absent.is_empty() && step.lists_stack().is_none() {
