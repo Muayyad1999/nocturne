@@ -88,7 +88,7 @@ output and the simulator. Nobody has pointed this at a production switch yet.
 | `nocturne-terminal` | **done** | 79 | Sessions live in the backend with scrollback and re-attach; SFTP tested against a real sshd it starts itself. |
 | `nocturne-config` | **done** | 80 | Backups, diff, network-wide search, two built-in hardening policies, intended-state drift. |
 | `nocturne-changes` | **done** | 58 | Plan, approve against a plan hash, apply, verify, roll back; risk and protected resources. |
-| `nocturne-lab` | **done** | 40 | Virtual labs on the simulator, consoles, exposure as ordinary devices, the digital twin, and the `design.*` surface including `design.export`. |
+| `nocturne-lab` | **done** | 124 | Virtual labs on the simulator, consoles, exposure as ordinary devices, and the `design.*` surface including `design.export`. A copy of real devices is read, built, started, signed in to and backed up in one job, and says what it lacks; the simulator speaks Cisco IOS only, so the copy of a MikroTik is an empty device of its name. Tried against a real RouterOS 7.16.2, never against a real Cisco. |
 | `nocturne-monitor` | **done** | 195 | Polling, time series, alert rules with hysteresis and damping, maintenance windows, five notification channels. Rates are computed from device time, never the poller's clock. Per-host service checks (ICMP, TCP, DNS, HTTP, HTTPS, TLS, NTP, SNMP) on the same scheduler, each with its own state, history and alert; a check that *could not run* is a fifth state, never an outage, and tested against servers the tests start on loopback — including certificates generated to expire in nine days and three days ago. |
 | `nocturne-assistant` | **done** | 75 | 43 tools behind a 45-method allow-list the model cannot name, redaction at the gate, approvals, four provider kinds including local models. |
 | `nocturne-insights` | **done** | 109 | 34 checks with measured precision and recall on a planted campus, and no false positive on a clean 500-device fleet. |
@@ -104,9 +104,9 @@ output and the simulator. Nobody has pointed this at a production switch yet.
 | `nocturne-cameras` | **planned** | — | IP cameras of any make (`docs/dev/spec-cameras.md`, `docs/dev/spec-identify.md`). In the program so far: signing in by digest (`nocturne-transport`), and the engines of the open standard (`nocturne-onvif`, above), of telling what a device is (`nocturne-identify`, above) and of video (`nocturne-video`, above), and what Dahua, Uniview, Hikvision, the open standard and plain RTSP streams are asked, as eleven device types written from the makers' documents (`nocturne-drivers`, `web`). Nothing uses them yet. Nothing has met a real camera. |
 | `nocturne-app`, `access/` | **planned** | — | People, rights and visits of limited time, kept in the core so that every call passes one door (`docs/dev/spec-people.md`). |
 
-`nocturne-suite` assembles the core and all fifteen features: **463 RPC
+`nocturne-suite` assembles the core and all fifteen features: **465 RPC
 methods across 51 namespaces, with no duplicate name** (445 counted on the built
-program on 1 January 2027, and the 18 of places), and its tests assert
+program on 1 January 2027, the 18 of places and two of the lab), and its tests assert
 every feature's methods are registered. One of them joins the two halves
 nothing else can: a prompt reaches the real assistant, which calls the real
 change engine, which configures a simulated switch — and the switch is read
@@ -155,7 +155,7 @@ What has been checked about it, specifically:
   late suspension. Usage is read through two method names, both reads.
 
 The edition line itself is checked from both sides: the free build registers
-**463** methods and none beginning `isp.` and declares no `isp` settings
+**465** methods and none beginning `isp.` and declares no `isp` settings
 section; the same source with `--features isp` registers 38 more, all of
 them `isp.` (counted on two built programs on 1 January 2027). Reading the two binaries agrees: the free one contains
 no `isp.` method string and no currency table. A tag builds both and the
