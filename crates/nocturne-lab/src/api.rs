@@ -122,11 +122,23 @@ fn node_view(sim: &Lab, node: NodeId) -> AppResult<NodeView> {
         .ok_or_else(|| AppError::internal("the node disappeared while it was being added"))
 }
 
-/// One node as the lab shows it, by the name it has there.
-pub(crate) fn node_as_shown(app: &App, lab_id: &str, node: &str) -> AppResult<NodeView> {
+/// One node as the lab shows it, by the name it has there, and all the others.
+pub(crate) fn node_among_others(
+    app: &App,
+    lab_id: &str,
+    node: &str,
+) -> AppResult<(NodeView, Vec<NodeView>)> {
     read(app, lab_id, |sim| {
         let id = node_of(sim, node)?;
-        node_view(sim, id)
+        let (mut one, others): (Vec<_>, Vec<_>) = sim
+            .snapshot()
+            .nodes
+            .into_iter()
+            .partition(|view| view.id == id);
+        let one = one
+            .pop()
+            .ok_or_else(|| AppError::internal("the simulator lost a device"))?;
+        Ok((one, others))
     })
 }
 

@@ -78,6 +78,10 @@ describe('how true a copy is', () => {
     expect(isTrueCopy({ ...node, copy: { ...copy, opened: 'Login invalid' } })).toBe(false);
     const different = copy.tables.map((table) => ({ ...table, different: 1 }));
     expect(isTrueCopy({ ...node, copy: { ...copy, tables: different } })).toBe(false);
+    // What nobody could read or compare is not known to be the same.
+    expect(isTrueCopy({ ...node, copy: { ...copy, problems: ['routes: timed out'] } })).toBe(false);
+    const unread = copy.tables.map((table) => ({ ...table, known: false }));
+    expect(isTrueCopy({ ...node, copy: { ...copy, tables: unread } })).toBe(false);
   });
 
   it('is told table by table, without calling an unknown one equal', () => {

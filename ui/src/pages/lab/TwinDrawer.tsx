@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { rpc } from '@/api/client';
 import type { RpcError } from '@/api/errors';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type { DeviceRow, Job, ProfileList } from '@/api/types/core';
@@ -84,16 +85,24 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
     { enabled: jobId !== null, invalidateOn: ['jobs.changed', 'jobs.log'] },
   );
   // A twin under way belongs to the engine, not to this window: whoever opens
-  // the drawer while one is being built sees that one.
-  const underWay = useRpc<Job[]>(
-    'jobs.list',
-    { kind: 'labs.twin', state: 'running', limit: 1 },
-    { enabled: open && jobId === null },
-  );
-  const found = underWay.data?.[0]?.id;
+  // the drawer while one is being built sees that one. It is asked each time
+  // the drawer opens and never taken from the cache, where a job that ended
+  // long ago goes on running.
   useEffect(() => {
-    if (open && found !== undefined) setJobId((current) => current ?? found);
-  }, [open, found]);
+    if (!open) return;
+    let here = true;
+    rpc<Job[]>('jobs.list', { kind: 'labs.twin', state: 'running', limit: 1 }).then(
+      (jobs) => {
+        const found = jobs[0]?.id;
+        if (here && found !== undefined) setJobId((current) => current ?? found);
+      },
+      // Then the devices are there to choose from, as without one under way.
+      () => undefined,
+    );
+    return () => {
+      here = false;
+    };
+  }, [open]);
 
   // `cisco_ios` is what a file is called; people call it Cisco IOS.
   const profiles = useRpc<ProfileList>('profiles.list', undefined, { enabled: open });

@@ -106,6 +106,16 @@ struct Copy<'a> {
     ports: &'a [String],
     /// The VLANs that were read from the copy and are active in it.
     vlans: BTreeSet<u64>,
+    /// The other nodes of the lab, for the routes learned from one of them.
+    others: Vec<Other>,
+}
+
+/// Another node of the lab, as a neighbour that routes are learned from.
+struct Other {
+    name: String,
+    addresses: Vec<String>,
+    /// Where its own routes lead; `None` when nobody has read them.
+    networks: Option<BTreeSet<(u32, u8)>>,
 }
 
 impl Copy<'_> {
@@ -413,6 +423,7 @@ fn route_rows(
     copy: &[Route],
     interfaces: &[Row],
     addresses: &[Interface],
+    lab: &Copy,
 ) -> Vec<Row> {
     let (device, copy) = (by_prefix(device), by_prefix(copy));
     let keys: BTreeSet<_> = device.keys().chain(copy.keys()).collect();
@@ -424,7 +435,13 @@ fn route_rows(
                 ours.map(|routes| route_cells(routes)),
             );
             let why = match theirs {
-                Some(theirs) if cells.0 != cells.1 => why_route(theirs, interfaces, addresses),
+                Some(theirs) if cells.0 != cells.1 => why_route(
+                    theirs,
+                    ours.map(Vec::as_slice).unwrap_or_default(),
+                    interfaces,
+                    addresses,
+                    lab,
+                ),
                 _ => None,
             };
             let (vrf, _, prefix) = key;
@@ -439,7 +456,13 @@ fn route_rows(
 }
 
 /// What in the lab makes the copy go without a route its device has.
-fn why_route(theirs: &[&Route], interfaces: &[Row], addresses: &[Interface]) -> Option<String> {
+fn why_route(
+    theirs: &[&Route],
+    ours: &[&Route],
+    interfaces: &[Row],
+    addresses: &[Interface],
+    lab: &Copy,
+) -> Option<String> {
     let route = theirs.first()?;
     if !route.vrf.is_empty() {
         return Some("the simulated device has one routing table and no VRF".into());
@@ -466,10 +489,48 @@ fn why_route(theirs: &[&Route], interfaces: &[Row], addresses: &[Interface]) -> 
                 .unwrap_or(&route.interface);
             down(name).map(|name| format!("it leads through {name}, which is down in the lab"))
         }
-        _ => Some(
-            "the device learned it from another router; the lab has only what was copied".into(),
-        ),
+        // Learned from other routers: every way the copy goes without needs a
+        // reason of its own.
+        _ => {
+            let mut reasons = theirs
+                .iter()
+                .filter(|route| !ours.iter().any(|own| own.next_hop == route.next_hop))
+                .map(|route| {
+                    down(&route.interface)
+                        .map(|name| format!("{name} is down in the lab"))
+                        .or_else(|| why_not_learned(route, lab))
+                });
+            let first = reasons.next()??;
+            reasons.all(|reason| reason.is_some()).then_some(first)
+        }
     }
+}
+
+/// Why the lab keeps the copy from learning a route: the router it comes from
+/// was not copied, or has it no more than the copy. A router that is in the
+/// lab and has the route ought to have passed it on, and that is no excuse:
+/// the two do not speak to each other there as they do in the network.
+fn why_not_learned(route: &Route, lab: &Copy) -> Option<String> {
+    if route.next_hop.is_empty() {
+        return None;
+    }
+    let from = &route.next_hop;
+    let Some(other) = lab
+        .others
+        .iter()
+        .find(|other| other.addresses.contains(from))
+    else {
+        return Some(format!(
+            "it was learned from {from}, and no device in the lab has that address"
+        ));
+    };
+    let known = other.networks.as_ref()?;
+    (!known.contains(&network(&route.prefix)?)).then(|| {
+        format!(
+            "it was learned from {}, which does not have it in the lab either",
+            other.name
+        )
+    })
 }
 
 fn row(
@@ -561,7 +622,7 @@ fn tables(device: &Read, copy: &Read, lab: &Copy) -> Vec<Table> {
                 }
                 (Kind::Interfaces, Some(_)) => interfaces.clone(),
                 (_, Some((theirs, ours))) => {
-                    route_rows(&theirs.typed(), &ours.typed(), &interfaces, &addresses)
+                    route_rows(&theirs.typed(), &ours.typed(), &interfaces, &addresses, lab)
                 }
             };
             let at = |side: &Read| side.get(&kind).map(|stored| stored.collected_at);
@@ -600,17 +661,53 @@ fn active_vlans(copy: &Read) -> BTreeSet<u64> {
         .collect()
 }
 
+/// The nodes of a lab but one, each with its addresses and where it has
+/// routes to.
+fn others(
+    app: &App,
+    nodes: Vec<NodeView>,
+    device_ids: &BTreeMap<String, String>,
+) -> AppResult<Vec<Other>> {
+    nodes
+        .into_iter()
+        .map(|node| {
+            let read = match device_ids.get(&node.name) {
+                Some(id) => collect::latest(app, id, Kind::Routes)?,
+                None => None,
+            };
+            Ok(Other {
+                addresses: node
+                    .interfaces
+                    .iter()
+                    .filter_map(|interface| {
+                        Some(interface.ip.as_deref()?.split('/').next()?.into())
+                    })
+                    .collect(),
+                networks: read.map(|stored| {
+                    stored
+                        .typed::<Route>()
+                        .iter()
+                        .filter_map(|route| network(&route.prefix))
+                        .collect()
+                }),
+                name: node.name,
+            })
+        })
+        .collect()
+}
+
 /// A copy beside its device.
 pub fn compare(app: &App, lab_id: &str, node: &str) -> AppResult<Comparison> {
     let record = model::load(app, lab_id)?;
-    let view = api::node_as_shown(app, lab_id, node)?;
+    let (view, nodes) = api::node_among_others(app, lab_id, node)?;
     let Some(of) = record.copies.get(&view.name).cloned() else {
         return Err(AppError::invalid(format!(
             "`{}` is not a copy of a real device, so there is nothing to compare it with",
             view.name
         )));
     };
-    let copy_id = devices::device_ids(app, lab_id)?.remove(&view.name);
+    let mut device_ids = devices::device_ids(app, lab_id)?;
+    let copy_id = device_ids.remove(&view.name);
     // It may have been renamed since, or taken out of the inventory.
     let device = nocturne_app::inventory::get(app, &of.device_id).ok();
     let sides = (
@@ -631,6 +728,7 @@ pub fn compare(app: &App, lab_id: &str, node: &str) -> AppResult<Comparison> {
         node: &view,
         ports: crate::ports::of_model(&view.model),
         vlans: active_vlans(&copy_read),
+        others: others(app, nodes, &device_ids)?,
     };
     let mut tables = tables(&device_read, &copy_read, &lab);
     // A router has no VLANs to hold side by side, unless its device had some.
@@ -746,6 +844,7 @@ mod tests {
             node,
             ports: crate::ports::of_model("switch-l3"),
             vlans: BTreeSet::from([1, 10]),
+            others: Vec::new(),
         }
     }
 
@@ -821,7 +920,7 @@ mod tests {
             route("0.0.0.0/0", "static", "10.10.10.254", ""),
             route("10.60.0.0/16", "static", "10.255.0.2", ""),
         ];
-        let routes = route_rows(&device_routes, &[], &rows, &device);
+        let routes = route_rows(&device_routes, &[], &rows, &device, &lab);
         assert_eq!(
             rows_by(&routes, State::Explained),
             [
@@ -832,9 +931,7 @@ mod tests {
                 ("10.10.10.0/24", Some("Vlan10 is down in the lab")),
                 (
                     "10.50.0.0/16",
-                    Some(
-                        "the device learned it from another router; the lab has only what was copied"
-                    )
+                    Some("it was learned from 10.0.0.2, and no device in the lab has that address")
                 ),
             ]
         );
@@ -842,6 +939,51 @@ mod tests {
             rows_by(&routes, State::Different),
             [("10.10.20.0/24", None), ("10.60.0.0/16", None)],
             "a route is not excused by an interface the copy should have"
+        );
+    }
+
+    #[test]
+    fn a_route_that_a_neighbour_in_the_lab_has_is_not_excused() {
+        let node = copy_node();
+        let mut lab = lab(&node);
+        let learned =
+            |prefix: &str, next_hop: &str| route(prefix, "ospf", next_hop, "GigabitEthernet1/0/1");
+        let device = [
+            learned("10.50.0.0/16", "10.0.0.2"),
+            learned("10.60.0.0/16", "10.0.0.2"),
+            // Two ways, of which the lab has only one.
+            learned("10.70.0.0/16", "10.0.0.2"),
+            learned("10.70.0.0/16", "10.0.0.6"),
+            learned("10.80.0.0/16", "10.0.0.10"),
+        ];
+        let copy = [learned("10.70.0.0/16", "10.0.0.2")];
+        let other = |name: &str, address: &str, networks: Option<&[&str]>| Other {
+            name: name.into(),
+            addresses: vec![address.into()],
+            networks: networks.map(|known| known.iter().filter_map(|net| network(net)).collect()),
+        };
+        lab.others = vec![
+            other("DIST", "10.0.0.2", Some(&["10.50.0.0/16", "10.70.0.0/16"])),
+            other("NEW", "10.0.0.10", None),
+        ];
+        let rows = route_rows(&device, &copy, &[], &[], &lab);
+        assert_eq!(
+            rows_by(&rows, State::Different),
+            [("10.50.0.0/16", None), ("10.80.0.0/16", None)],
+            "DIST has it and the copy does not; what NEW has nobody knows"
+        );
+        assert_eq!(
+            rows_by(&rows, State::Explained),
+            [
+                (
+                    "10.60.0.0/16",
+                    Some("it was learned from DIST, which does not have it in the lab either")
+                ),
+                (
+                    "10.70.0.0/16",
+                    Some("it was learned from 10.0.0.6, and no device in the lab has that address")
+                ),
+            ]
         );
     }
 

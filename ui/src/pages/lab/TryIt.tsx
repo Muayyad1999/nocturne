@@ -23,7 +23,15 @@ import { Card } from '@/design/Card';
 import { Icon, type LucideIcon } from '@/design/Icon';
 import { readStored, storageKey, writeStored } from '@/lib/storage';
 import styles from './TryIt.module.css';
-import { cableLink, consoleLink, hostLink, whatToTry, type Host } from './suggestions';
+import {
+  cableLink,
+  consoleLink,
+  firstSeen,
+  hostLink,
+  readingOf,
+  whatToTry,
+  type Host,
+} from './suggestions';
 
 /** The id `labs.examples` lists the demo campus with. */
 const DEMO = 'demo';
@@ -78,40 +86,47 @@ function Running({ id, onAway }: { id: string; onAway: () => void }) {
             {cable.other}.
           </Line>
         )}
-        <WhereIs labId={id} hosts={hosts} />
+        <WhereIs labId={id} devices={lab.data.devices} hosts={hosts} />
       </ol>
     </Card>
   );
 }
 
 /** The third line, which has to wait for what it is about. */
-function WhereIs({ labId, hosts }: { labId: string; hosts: Host[] }) {
+function WhereIs({
+  labId,
+  devices,
+  hosts,
+}: {
+  labId: string;
+  devices: LabView['devices'];
+  hosts: Host[];
+}) {
   const has = useHasMethod('locate.host');
   const reading = useRpc<Job[]>(
     'jobs.list',
-    { kind: 'labs.first_read', state: 'running', limit: 1 },
+    { kind: 'labs.first_read', limit: 20 },
     { invalidateOn: ['jobs.changed'] },
   );
-  const job = reading.data?.[0];
-  const ready = has === true && reading.data !== undefined && !job;
+  const job = readingOf(reading.data ?? [], devices);
+  const waiting = job?.state === 'running';
+  const ready = has === true && reading.data !== undefined && !waiting;
   // The first of them that a switch has seen. Which ones have spoken lately
   // is for the network to say; the order is the lab's, so the line holds still.
   const found = useQuery({
-    queryKey: ['lab.tryit.host', labId, hosts.map((host) => host.address)],
+    // What was asked before the devices had been read is no answer after it.
+    queryKey: ['lab.tryit.host', labId, job?.id, job?.state, hosts.map((host) => host.address)],
     enabled: ready && hosts.length > 0,
-    queryFn: async (): Promise<Host | null> => {
-      for (const host of hosts) {
+    queryFn: () =>
+      firstSeen(hosts, (address) => {
         // In this lab, whatever else has the same address.
-        const params: LocateParams = { query: host.address, lab_id: labId };
-        const answer = await rpc<Located>('locate.host', params).catch(() => null);
-        if (answer?.best != null) return host;
-      }
-      return null;
-    },
+        const params: LocateParams = { query: address, lab_id: labId };
+        return rpc<Located>('locate.host', params);
+      }),
   });
 
   if (has !== true || hosts.length === 0) return null;
-  const host = found.data;
+  const host = ready ? found.data : undefined;
   if (host) {
     return (
       <Line icon={MapPin} to={hostLink(labId, host.address)} title={`Ask where ${host.name} is plugged in`}>
@@ -127,10 +142,18 @@ function WhereIs({ labId, hosts }: { labId: string; hosts: Host[] }) {
       </Line>
     );
   }
+  const failed = reading.error ?? (ready ? found.error : null);
+  if (failed) {
+    return (
+      <Line icon={MapPin} to="/topology" title="Ask where a PC is plugged in">
+        The map could not be asked just now: {failed.message}
+      </Line>
+    );
+  }
   return (
     <Line icon={MapPin} title="Ask where a PC is plugged in">
-      {job && job.total > 0
-        ? `As soon as the devices have been read for the first time: ${job.message || 'under way'}.`
+      {waiting && job?.message
+        ? `As soon as the devices have been read for the first time. ${job.message}.`
         : 'As soon as the devices have been read for the first time.'}
     </Line>
   );

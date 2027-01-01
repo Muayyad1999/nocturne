@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { IfView, LabSnapshot, LinkView, NodeKind, NodeView } from '@/api/types/lab';
-import { cableLink, consoleLink, hostLink, whatToTry } from './suggestions';
+import { RpcError } from '@/api/errors';
+import type { Job } from '@/api/types/core';
+import type { Located } from '@/api/types/topology';
+import { cableLink, consoleLink, firstSeen, hostLink, readingOf, whatToTry } from './suggestions';
 
 function node(id: number, name: string, kind: NodeKind, ip: string | null = null): NodeView {
   const port: IfView = {
@@ -63,6 +66,32 @@ describe('what to try in a running lab', () => {
 
   it('offers no switch that is powered off', () => {
     expect(whatToTry(lab([{ ...AS1, powered: false }], [])).login).toBeNull();
+  });
+
+  it('waits for the reading of this lab and not for that of another', () => {
+    const job = (id: string, device_ids: string[]) => ({ id, device_ids }) as Job;
+    const jobs = [job('other', ['x1']), job('mine', ['d3', 'd1']), job('older', ['d3'])];
+    expect(readingOf(jobs, { AS1: 'd3' })?.id).toBe('mine');
+    expect(readingOf(jobs, { AS1: 'd9' })).toBeUndefined();
+  });
+
+  it('asks for the first PC that was seen, and takes no failure for "nobody saw one"', async () => {
+    const hosts = [
+      { name: 'PC1', address: '10.0.0.1' },
+      { name: 'PC2', address: '10.0.0.2' },
+    ];
+    const located = (best: number | null) => ({ best }) as Located;
+    const unknown = () => Promise.reject(new RpcError('not_found', 'no ARP table has it'));
+    expect(
+      await firstSeen(hosts, (address) =>
+        address === '10.0.0.2' ? Promise.resolve(located(0)) : unknown(),
+      ),
+    ).toBe(hosts[1]);
+    expect(await firstSeen(hosts, unknown)).toBeNull();
+    expect(await firstSeen(hosts, () => Promise.resolve(located(null)))).toBeNull();
+    await expect(
+      firstSeen(hosts, () => Promise.reject(new RpcError('unavailable', 'the store is busy'))),
+    ).rejects.toThrow('the store is busy');
   });
 
   it('leads to the place itself', () => {

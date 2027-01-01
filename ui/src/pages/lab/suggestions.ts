@@ -8,7 +8,10 @@
  * fall back on, and a host without an address cannot be asked for.
  */
 
+import { isRpcError } from '@/api/errors';
+import type { Job } from '@/api/types/core';
 import type { LabView, NodeView } from '@/api/types/lab';
+import type { Located } from '@/api/types/topology';
 import { nodeAddress, nodeIndex } from './model';
 
 export interface Host {
@@ -57,6 +60,31 @@ export function whatToTry(lab: Pick<LabView, 'snapshot' | 'devices'>): TryIt {
       return address ? [{ name: node.name, address }] : [];
     }),
   };
+}
+
+/** The newest of these jobs that read this lab's devices; another lab's says nothing about this one. */
+export function readingOf(jobs: readonly Job[], devices: LabView['devices']): Job | undefined {
+  const mine = new Set(Object.values(devices));
+  return jobs.find((job) => job.device_ids.some((id) => mine.has(id)));
+}
+
+/**
+ * The first of them that a switch has seen; `null` when none of them was. That
+ * the map does not know an address is an answer. Anything else that goes wrong
+ * is none, and is not to be told as one.
+ */
+export async function firstSeen(
+  hosts: readonly Host[],
+  locate: (address: string) => Promise<Located>,
+): Promise<Host | null> {
+  for (const host of hosts) {
+    try {
+      if ((await locate(host.address)).best != null) return host;
+    } catch (error) {
+      if (!isRpcError(error) || error.code !== 'not_found') throw error;
+    }
+  }
+  return null;
 }
 
 /** Where each of the three leads. */

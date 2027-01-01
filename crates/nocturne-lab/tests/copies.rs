@@ -79,6 +79,16 @@ const PASSWORD: &str = "Winter-2027";
 /// The running network the real devices are in; the ids of SOUTH-CORE and
 /// NORTH-SW, which nobody has read or backed up.
 async fn real_switches(app: &App, password: &str) -> (String, String) {
+    real_switches_with(app, password, SOUTH, NORTH).await
+}
+
+/// The same two with other configurations.
+async fn real_switches_with(
+    app: &App,
+    password: &str,
+    south: &str,
+    north: &str,
+) -> (String, String) {
     let site = app
         .rpc(
             "labs.import",
@@ -86,9 +96,9 @@ async fn real_switches(app: &App, password: &str) -> (String, String) {
                 "name": "Site",
                 "nodes": [
                     {"name": "SOUTH-CORE", "model": "switch-l3", "x": 0.0, "y": 0.0,
-                     "powered": true, "startup_config": SOUTH, "vlan_dat": VLANS},
+                     "powered": true, "startup_config": south, "vlan_dat": VLANS},
                     {"name": "NORTH-SW", "model": "switch-l3", "x": 300.0, "y": 0.0,
-                     "powered": true, "startup_config": NORTH, "vlan_dat": VLANS},
+                     "powered": true, "startup_config": north, "vlan_dat": VLANS},
                 ],
                 "links": [{"a": {"node": "SOUTH-CORE", "interface": "GigabitEthernet1/0/1"},
                            "b": {"node": "NORTH-SW", "interface": "GigabitEthernet1/0/1"}}],
@@ -665,4 +675,249 @@ async fn a_lab_that_could_not_start_has_its_copies_read_when_it_does_and_only_on
     app.rpc("labs.stop", json!({"id": id})).await.unwrap();
     app.rpc("labs.start", json!({"id": id})).await.unwrap();
     assert_eq!(first_reads().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_learned_route_is_excused_only_when_its_router_was_not_copied() {
+    let app = builder_with_backups().build();
+    fast_ticks(&app).await;
+    // NORTH-SW tells SOUTH-CORE of its own VLAN 50.
+    let ospf = "router ospf 1\n network 10.10.0.0 0.0.255.255 area 0\n!\nline con 0";
+    let south = SOUTH
+        .replace(
+            "interface Vlan50\n ip address 10.10.50.1 255.255.255.0\n!\n",
+            "",
+        )
+        .replace("line con 0", ospf);
+    let north = NORTH
+        .replace(
+            "line con 0",
+            "ip routing\n!\ninterface Vlan50\n ip address 10.10.50.1 255.255.255.0\n!\nline con 0",
+        )
+        .replace("line con 0", ospf);
+    let (south, north) = real_switches_with(&app, PASSWORD, &south, &north).await;
+    let learned = "10.10.50.0/24";
+
+    // Alone in the lab it has nobody to learn from, and that is why.
+    let alone = twin(&app, &[&south], "Alone").await;
+    let routes = compared(&app, &alone["lab_id"], "SOUTH-CORE", "show ip route").await;
+    let route = row(&routes, learned);
+    assert_eq!(route["device"][0], "ospf", "{route}");
+    assert_eq!(route["state"], "explained", "{route}");
+    assert_eq!(
+        route["why"], "it was learned from 10.10.99.2, and no device in the lab has that address",
+        "{route}"
+    );
+    app.rpc("labs.stop", json!({"id": alone["lab_id"]}))
+        .await
+        .unwrap();
+
+    // With its neighbour beside it the copy learns the route as well.
+    let both = twin(&app, &[&south, &north], "Both").await;
+    let lab_id = &both["lab_id"];
+    let routes = compared(&app, lab_id, "SOUTH-CORE", "show ip route").await;
+    assert_eq!(row(&routes, learned)["state"], "same", "{routes:#?}");
+
+    // And when the two stop talking there, a lab is no excuse for it.
+    let config = app
+        .rpc(
+            "labs.node.config",
+            json!({"lab_id": lab_id, "node": "SOUTH-CORE", "kind": "startup", "redact": false}),
+        )
+        .await
+        .unwrap();
+    let mute = config["text"]
+        .as_str()
+        .unwrap()
+        .replace(" network 10.10.0.0 0.0.255.255 area 0\n", "");
+    app.rpc(
+        "labs.node.config_set",
+        json!({"lab_id": lab_id, "node": "SOUTH-CORE", "startup": mute}),
+    )
+    .await
+    .unwrap();
+    let copy = node(&both, "SOUTH-CORE")["copy"]["device_id"]
+        .as_str()
+        .unwrap();
+    collect::run(&app, copy, &[Kind::Routes]).await.unwrap();
+    let routes = compared(&app, lab_id, "SOUTH-CORE", "show ip route").await;
+    let route = row(&routes, learned);
+    assert_eq!(route["copy"], Value::Null, "{route}");
+    assert_eq!(route["state"], "different", "{route}");
+}
+
+#[tokio::test]
+async fn what_the_job_says_of_its_first_steps_is_what_happened() {
+    let app = builder_with_backups().build();
+    fast_ticks(&app).await;
+    let known = unreachable(
+        &app,
+        "KNOWN",
+        "hostname KNOWN\nend\n",
+        vec![
+            (
+                Kind::Interfaces,
+                vec![json!({"name": "GigabitEthernet0/0", "admin_up": true, "oper_up": true})],
+            ),
+            (Kind::Neighbors, vec![]),
+        ],
+    )
+    .await;
+    // Read once, without a single interface: that was no reading.
+    let hollow = unreachable(
+        &app,
+        "HOLLOW",
+        "hostname HOLLOW\nend\n",
+        vec![(Kind::Interfaces, vec![]), (Kind::Neighbors, vec![])],
+    )
+    .await;
+    let log = async |ids: &[&str], name: &str| {
+        let started = app
+            .rpc("labs.twin", json!({"device_ids": ids, "name": name}))
+            .await
+            .unwrap();
+        let job = finished(&app, &started).await;
+        let log: Vec<String> = job.log.iter().map(|line| line.message.clone()).collect();
+        (job, log)
+    };
+
+    let (job, said) = log(&[&hollow], "Nothing").await;
+    assert_eq!(job.state, JobState::Failed);
+    assert!(
+        said[0].starts_with("HOLLOW could not be read: "),
+        "it was asked again: {said:?}"
+    );
+    assert!(
+        !said
+            .iter()
+            .any(|line| line.starts_with("Read ") || line.contains("backup")),
+        "nothing was read or backed up, and nothing says so: {said:?}"
+    );
+
+    let (job, said) = log(&[&known], "Known").await;
+    assert_eq!(job.state, JobState::Succeeded);
+    assert_eq!(
+        said[..2],
+        [
+            "The devices had been read before",
+            "The devices had a backup already"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_first_reading_that_read_nothing_is_done_again_at_the_next_start() {
+    let app = builder_with_backups().build();
+    app.rpc(
+        "settings.set",
+        json!({"section": "labs", "value": {"tick_ms": 10, "max_running": 1}}),
+    )
+    .await
+    .unwrap();
+    let busy = start_example(&app, "basic_switching", "In the way").await;
+    let south = unreachable(
+        &app,
+        "SOUTH-CORE",
+        SOUTH,
+        vec![
+            (
+                Kind::Interfaces,
+                vec![json!({"name": "GigabitEthernet1/0/5", "mode": "access"})],
+            ),
+            (Kind::Neighbors, vec![]),
+            (Kind::Vlans, vec![]),
+        ],
+    )
+    .await;
+    let result = twin(&app, &[&south], "Waiting").await;
+    app.rpc("labs.stop", json!({"id": busy["id"]}))
+        .await
+        .unwrap();
+    let id = &result["lab_id"];
+    let power = async |on: bool| {
+        app.rpc(
+            "labs.node.update",
+            json!({"lab_id": id, "node": "SOUTH-CORE", "powered": on}),
+        )
+        .await
+        .unwrap();
+    };
+    let reads = async |wanted: usize| {
+        until_rpc(
+            &app,
+            Duration::from_secs(60),
+            "the reading to end",
+            "jobs.list",
+            json!({"kind": "labs.first_read"}),
+            |jobs| {
+                jobs.as_array().is_some_and(|jobs| {
+                    jobs.len() == wanted && jobs.iter().all(|job| job["state"] == "succeeded")
+                })
+            },
+        )
+        .await;
+    };
+
+    // Switched off, it answers nobody.
+    power(false).await;
+    app.rpc("labs.start", json!({"id": id})).await.unwrap();
+    reads(1).await;
+    app.rpc("labs.stop", json!({"id": id})).await.unwrap();
+
+    power(true).await;
+    let started = app.rpc("labs.start", json!({"id": id})).await.unwrap();
+    reads(2).await;
+    let copy = started["devices"]["SOUTH-CORE"].as_str().unwrap();
+    assert!(
+        collect::latest(&app, copy, Kind::Interfaces)
+            .unwrap()
+            .is_some()
+    );
+    app.rpc("labs.stop", json!({"id": id})).await.unwrap();
+    app.rpc("labs.start", json!({"id": id})).await.unwrap();
+    reads(2).await;
+}
+
+#[tokio::test]
+async fn a_first_reading_that_the_end_of_the_program_cut_off_is_done_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = {
+        let app = builder_at(dir.path()).build();
+        let lab = app
+            .rpc(
+                "labs.create",
+                json!({"example": "demo", "first_read": true}),
+            )
+            .await
+            .unwrap();
+        app.rpc("labs.start", json!({"id": lab["id"]}))
+            .await
+            .unwrap();
+        // The reading began with the start; the program is closed at once.
+        app.shutdown();
+        until_rpc(
+            &app,
+            Duration::from_secs(30),
+            "the reading to be cut off",
+            "jobs.list",
+            json!({"kind": "labs.first_read"}),
+            |jobs| jobs[0]["state"] == "cancelled",
+        )
+        .await;
+        // The background tasks get their turn, so that the data directory is
+        // released.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        lab["id"].clone()
+    };
+    let app = builder_at(dir.path()).build();
+    app.rpc("labs.start", json!({"id": id})).await.unwrap();
+    until_rpc(
+        &app,
+        Duration::from_secs(90),
+        "the first reading",
+        "jobs.list",
+        json!({"kind": "labs.first_read"}),
+        |jobs| jobs[0]["state"] == "succeeded",
+    )
+    .await;
 }

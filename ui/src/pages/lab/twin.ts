@@ -76,7 +76,11 @@ export function tableTone(table: TwinTable): 'ok' | 'warn' | 'idle' {
   return table.different > 0 ? 'warn' : 'ok';
 }
 
-/** A copy that took every line, has nothing missing, can be worked with and shows what its device shows. */
+/**
+ * A copy that took every line, has nothing missing, can be worked with and
+ * shows what its device shows. A table nobody could compare is not one that
+ * is the same.
+ */
 export function isTrueCopy(node: TwinNode): boolean {
   const { copy } = node;
   return (
@@ -84,7 +88,8 @@ export function isTrueCopy(node: TwinNode): boolean {
     copy != null &&
     !copy.opened &&
     !copy.error &&
+    copy.problems.length === 0 &&
     !copy.not_backed_up &&
-    copy.tables.every((table) => table.different === 0)
+    copy.tables.every((table) => table.known && table.different === 0)
   );
 }

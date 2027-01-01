@@ -199,7 +199,10 @@ fn switches(interfaces: &[Interface]) -> bool {
 fn unread(app: &App, device_id: &str) -> AppResult<Vec<Kind>> {
     let mut missing = Vec::new();
     for kind in KINDS {
-        if collect::latest(app, device_id, kind)?.is_none() {
+        // A device without a single interface was not read right.
+        let known = collect::latest(app, device_id, kind)?
+            .is_some_and(|stored| kind != Kind::Interfaces || !stored.rows.is_empty());
+        if !known {
             missing.push(kind);
         }
     }
@@ -697,8 +700,10 @@ async fn prepare(ctx: &JobCtx, devices: &[Device]) -> AppResult<Vec<Attempt>> {
         (at, read_source(&app, &device, &kinds).await)
     })
     .await?;
+    let mut answered = 0;
     for (at, outcome) in read {
         let device = &devices[at];
+        answered += usize::from(outcome.is_ok());
         match outcome {
             Ok(problems) => attempts[at].problems = problems,
             Err(why) => {
@@ -711,10 +716,14 @@ async fn prepare(ctx: &JobCtx, devices: &[Device]) -> AppResult<Vec<Attempt>> {
             }
         }
     }
-    ctx.info(match asked {
-        0 => "All the devices had been read before".to_string(),
-        asked => format!("Read {}", words::count(asked, "device", "devices")),
-    });
+    if asked == 0 && devices.iter().any(real) {
+        ctx.info("The devices had been read before");
+    } else if answered > 0 {
+        ctx.info(format!(
+            "Read {}",
+            words::count(answered, "device", "devices")
+        ));
+    }
 
     let without: Vec<usize> = devices
         .iter()
@@ -743,10 +752,18 @@ async fn prepare(ctx: &JobCtx, devices: &[Device]) -> AppResult<Vec<Attempt>> {
             attempt.not_backed_up = attempt.unreachable.clone();
         }
     }
-    ctx.info(match without.len() {
-        0 => "All the devices had a backup already".to_string(),
-        asked => format!("Backed up {}", words::count(asked, "device", "devices")),
-    });
+    let backed_up = without
+        .iter()
+        .filter(|at| attempts[**at].not_backed_up.is_none())
+        .count();
+    if backed_up > 0 {
+        ctx.info(format!(
+            "Backed up {}",
+            words::count(backed_up, "device", "devices")
+        ));
+    } else if without.is_empty() && devices.iter().zip(&attempts).any(any) {
+        ctx.info("The devices had a backup already");
+    }
     Ok(attempts)
 }
 

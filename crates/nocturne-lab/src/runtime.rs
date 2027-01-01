@@ -776,15 +776,17 @@ pub fn delete_record(app: &App, id: &str) -> AppResult<()> {
 /// Write the running lab's specification back to the store, keeping the name
 /// and description the record holds (the simulator has no setter for the name).
 pub fn save_spec(app: &App, lab: &RunningLab) -> AppResult<()> {
+    // Before it is read: an edit made while this is being written is for the
+    // next save, and must not be taken for saved.
+    lab.dirty.store(false, Ordering::Relaxed);
     change_record(app, &lab.id, |record| {
         let mut spec = lab.spec();
         spec.name = record.spec.name.clone();
         spec.description = record.spec.description.clone();
         record.spec = spec;
         Ok(())
-    })?;
-    lab.dirty.store(false, Ordering::Relaxed);
-    Ok(())
+    })
+    .inspect_err(|_| lab.dirty.store(true, Ordering::Relaxed))
 }
 
 /// Bring the stored specification and the inventory in line with a lab that

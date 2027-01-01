@@ -333,6 +333,9 @@ pub fn first_read(app: &App, lab_id: &str) {
             return;
         }
     };
+    if targets.is_empty() {
+        return;
+    }
     let ids: Vec<String> = targets
         .iter()
         .map(|target| target.device_id.clone())
@@ -352,19 +355,28 @@ pub fn first_read(app: &App, lab_id: &str) {
     jobs::start(app, spec, move |ctx| async move {
         let outcome = read_and_back_up(&ctx, &lab_id, targets).await;
         let app = ctx.app();
-        // Once. When the lab was stopped under it, the next start does it; a
-        // person who cancels it does not want it.
-        if runtime::running(app, &lab_id).is_some() {
+        // Once. When the lab or the whole application was stopped under it, or
+        // not one device could be read (the vault is locked, say), the next
+        // start does it; a person who cancels it does not want it.
+        let stopped =
+            app.shutdown_token().is_cancelled() || runtime::running(app, &lab_id).is_none();
+        let in_vain = matches!(&outcome, Ok((_, 0)));
+        if !stopped && !in_vain {
             runtime::change_record(app, &lab_id, |record| {
                 record.first_read = false;
                 Ok(())
             })?;
         }
-        outcome
+        outcome.map(|(result, _)| result)
     });
 }
 
-async fn read_and_back_up(ctx: &JobCtx, lab_id: &str, targets: Vec<Target>) -> AppResult<Value> {
+/// The job's result, and how many of the devices could be read.
+async fn read_and_back_up(
+    ctx: &JobCtx,
+    lab_id: &str,
+    targets: Vec<Target>,
+) -> AppResult<(Value, usize)> {
     let configured: Vec<String> = targets
         .iter()
         .filter(|target| target.network)
@@ -387,11 +399,16 @@ async fn read_and_back_up(ctx: &JobCtx, lab_id: &str, targets: Vec<Target>) -> A
             format!("{} was not backed up: {why}", name_of(ctx.app(), id)),
         );
     }
-    Ok(json!({
+    let read = readings
+        .iter()
+        .filter(|reading| reading.error.is_none())
+        .count();
+    let result = json!({
         "lab_id": lab_id,
         "read": readings,
         "backed_up": failed.as_ref().map(|failed| configured.len() - failed.len()),
-    }))
+    });
+    Ok((result, read))
 }
 
 /// What came of reading a device, as lines of the job's log.
@@ -436,5 +453,7 @@ pub fn remember_opened(app: &App, lab_id: &str, readings: &[Reading]) -> AppResu
             }
         }
         Ok(())
-    })
+    })?;
+    runtime::publish_changed(app, lab_id, "updated");
+    Ok(())
 }
