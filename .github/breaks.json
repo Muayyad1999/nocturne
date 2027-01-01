@@ -1,0 +1,142 @@
+[
+ {
+  "name": "v gap ends an alert a held reading kept",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": ".filter(|last| judge(last.value) != Verdict::Clear)",
+  "new": ".filter(|last| judge(last.value) == Verdict::Active)",
+  "test": "cargo test -p nocturne-monitor --lib -- port_errors"
+ },
+ {
+  "name": "v a stored reading of a port that is gone counts",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "                    .filter(|last| !gone(last))\n",
+  "new": "                    .filter(|last| !gone(last) || true)\n",
+  "test": "cargo test -p nocturne-monitor --lib -- port_errors"
+ },
+ {
+  "name": "v the detail names the pattern",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "                            measure.metric,\n",
+  "new": "                            metric,\n",
+  "test": "cargo test -p nocturne-monitor --lib -- port_errors"
+ },
+ {
+  "name": "v no interface table means no port",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "                        && !ports.is_empty()\n",
+  "new": "",
+  "test": "cargo test -p nocturne-monitor --lib"
+ },
+ {
+  "name": "v a wait on a port that is gone goes on",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "    watched.extend(\n        (state.runtime.lock().pending.keys())\n            .filter_map(|key| key.strip_prefix(&ours))\n            .map(str::to_string),\n    );\n",
+  "new": "    let _ = &state;\n",
+  "test": "cargo test -p nocturne-monitor --lib -- port_errors"
+ },
+ {
+  "name": "v interrupted devices are failures",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "ctx.device(id, \"warn\", \"cancelled while it was being read\");",
+  "new": "ctx.device(id, \"error\", \"cancelled while it was being read\");",
+  "test": "cargo test -p nocturne-app --lib -- collect"
+ },
+ {
+  "name": "v a run says each failure twice",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "result.state == DeviceState::Failed && worked.contains(&result.device_id)",
+  "new": "result.state == DeviceState::Failed && (worked.contains(&result.device_id) || true)",
+  "test": "cargo test -p nocturne-automation"
+ },
+ {
+  "name": "v the vault's own words drift",
+  "file": "crates/nocturne-app/src/vault.rs",
+  "old": "the credential vault is locked; enter the master password to continue",
+  "new": "the vault is locked; enter the master password",
+  "test": "cargo test -p nocturne-config --test backups"
+ },
+ {
+  "name": "v what was saved still counts as unsaved",
+  "file": "ui/src/pages/automation/Templates.tsx",
+  "old": "          setKept(written);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/automation.spec.ts --project=e2e --trace off --retries=0 -g \"New template starts|saving twice\""
+ },
+ {
+  "name": "v the empty list asks with the typed word",
+  "file": "ui/src/pages/monitoring/Interfaces.tsx",
+  "old": "{ ...(deviceId ? { device_id: deviceId } : {}), problem_only: true, sort, limit: PAGE }",
+  "new": "{ ...(deviceId ? { device_id: deviceId } : {}), filter: typed, problem_only: true, sort, limit: PAGE }",
+  "test": "pnpm --dir ui exec playwright test tests/monitoring.spec.ts --project=e2e --trace off --retries=0 -g \"the filter of the interfaces\""
+ },
+ {
+  "name": "v Look among all does nothing",
+  "file": "ui/src/pages/monitoring/Interfaces.tsx",
+  "old": "<Button onClick={() => onProblemsOnlyChange(false)}>",
+  "new": "<Button onClick={() => onProblemsOnlyChange(true)}>",
+  "test": "pnpm --dir ui exec playwright test tests/monitoring.spec.ts --project=e2e --trace off --retries=0 -g \"the filter of the interfaces\""
+ },
+ {
+  "name": "v Show them stays with the open ones",
+  "file": "ui/src/pages/changes/ChangeList.tsx",
+  "old": "onClick={() => setState('')}",
+  "new": "onClick={() => setState('open')}",
+  "test": "pnpm --dir ui exec playwright test tests/changes.spec.ts --project=e2e --trace off --retries=0 -g \"the list\""
+ },
+ {
+  "name": "v a double click on a recent or local row opens two",
+  "file": "ui/src/pages/terminal/SessionList.tsx",
+  "old": "                onClick={onePress(() => {\n                  if (recent.kind",
+  "new": "                onClick={(() => {\n                  if (recent.kind",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --trace off --retries=0 -g \"a double click opens one\""
+ },
+ {
+  "name": "v Up does not leave the list",
+  "file": "ui/src/pages/terminal/SessionList.tsx",
+  "old": "    else searchRef.current?.focus();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --trace off --retries=0 -g \"a name and Enter\""
+ },
+ {
+  "name": "v the test of a rule says nothing of labs",
+  "file": "ui/src/pages/monitoring/RuleDrawer.tsx",
+  "old": "=== false ? ', devices in labs left out' : ''",
+  "new": "=== false ? '' : ''",
+  "test": "pnpm --dir ui exec playwright test tests/monitoring.spec.ts --project=e2e --trace off --retries=0 -g \"rule\""
+ },
+ {
+  "name": "n a schedule says nothing of the failed",
+  "file": "crates/nocturne-automation/src/schedules.rs",
+  "old": "(true, (!job.failed.is_empty()).then_some(job.message))",
+  "new": "(true, None)",
+  "test": "cargo test -p nocturne-automation --test schedules"
+ },
+ {
+  "name": "n a job with failures is drawn green",
+  "file": "ui/src/pages/ops/ops.ts",
+  "old": "job.failed?.length ? 'warn' : 'ok'",
+  "new": "job.failed?.length ? 'ok' : 'ok'",
+  "test": "pnpm --dir ui exec playwright test tests/ops.spec.ts --project=e2e --trace off --retries=0 -g \"not drawn as one that went well\""
+ },
+ {
+  "name": "n the list says how far instead of how many failed",
+  "file": "ui/src/pages/ops/Jobs.tsx",
+  "old": "if (job.state === 'succeeded' && job.failed?.length) {",
+  "new": "if (job.state === 'running' && job.failed?.length) {",
+  "test": "pnpm --dir ui exec playwright test tests/ops.spec.ts --project=e2e --trace off --retries=0 -g \"not drawn as one that went well\""
+ },
+ {
+  "name": "n a schedule with failures is drawn green",
+  "file": "ui/src/pages/automation/vocab.ts",
+  "old": "title: 'Ran in part', tone: 'warn'",
+  "new": "title: 'Ran in part', tone: 'ok'",
+  "test": "pnpm --dir ui exec vitest run src/pages/automation/vocab.test.ts"
+ },
+ {
+  "name": "n a button that is switched off takes the keyboard",
+  "file": "ui/src/pages/terminal/index.tsx",
+  "old": "pressed.closest(':disabled')) event",
+  "new": "pressed.closest(':disabled') === undefined) event",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --trace off --retries=0 -g \"leaves the keyboard in the terminal\""
+ }
+]
