@@ -56,12 +56,14 @@ pub struct FilterSpec {
     /// Everything up to the end of the line is its search pattern, so a `|`
     /// in it can mean "or".
     pub to_end: bool,
+    /// It is a program and not a word of the CLI, so it has no short form.
+    pub exact: bool,
     /// What it does besides filtering, for one that never stands in a read:
     /// `writes a file`.
     pub does: Option<String>,
 }
 
-const FILTER_KEYS: &str = "`takes`, `to_end` and `does`";
+const FILTER_KEYS: &str = "`takes`, `to_end`, `exact` and `does`";
 
 impl<'de> Deserialize<'de> for FilterSpec {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -95,6 +97,7 @@ impl<'de> Deserialize<'de> for FilterSpec {
                     match key.as_str() {
                         "takes" => filter.takes = Some(map.next_value()?),
                         "to_end" => filter.to_end = map.next_value()?,
+                        "exact" => filter.exact = map.next_value()?,
                         "does" => filter.does = Some(map.next_value()?),
                         other => {
                             return Err(A::Error::custom(format!(
@@ -113,7 +116,9 @@ impl<'de> Deserialize<'de> for FilterSpec {
 impl Serialize for FilterSpec {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        if let (Some(takes), false, None) = (&self.takes, self.to_end, &self.does) {
+        if let (Some(takes), false, false, None) =
+            (&self.takes, self.to_end, self.exact, &self.does)
+        {
             return serializer.serialize_str(takes);
         }
         let mut map = serializer.serialize_map(None)?;
@@ -122,6 +127,9 @@ impl Serialize for FilterSpec {
         }
         if self.to_end {
             map.serialize_entry("to_end", &true)?;
+        }
+        if self.exact {
+            map.serialize_entry("exact", &true)?;
         }
         if let Some(does) = &self.does {
             map.serialize_entry("does", does)?;

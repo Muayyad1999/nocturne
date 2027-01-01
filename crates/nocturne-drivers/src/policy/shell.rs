@@ -55,7 +55,7 @@ impl Shell {
         let mut filters = BTreeMap::new();
         for (name, filter) in spec.filters.iter().flatten() {
             let at = format!("line.filters.{name}");
-            if filter.to_end || filter.does.is_some() {
+            if filter.to_end || filter.exact || filter.does.is_some() {
                 problems.push(format!(
                     "{at}: after a `|` of a shell stands a program, so all that can be said is \
                      what it may be given"
@@ -90,26 +90,29 @@ impl Shell {
             if let Some(listed) = rules.listed(command.written, &forms(view)) {
                 return Err(listed);
             }
-            if rules.is_read(view) {
-                continue;
+            let reading = [view.to_string()];
+            if let Some(remark) = rules.remark(command.written, &reading) {
+                return Err(remark);
             }
+            let Err(refused) = rules.read(command.written, &reading) else {
+                continue;
+            };
             let (name, given) = view.split_once(' ').unwrap_or((view, ""));
-            match self.filters.get(name) {
-                Some(takes) if command.piped && takes.is_match(given.trim()) => {}
-                Some(_) if command.piped => {
-                    return Err(change(format!(
-                        "`{}` gives `{name}` something it may not have in a read",
-                        shown(command.written)
-                    )));
-                }
-                Some(_) => {
-                    return Err(change(format!(
-                        "`{}`: `{name}` stands after a `|` in a read; at the start of a line it \
-                         waits for the keyboard",
-                        shown(command.written)
-                    )));
-                }
-                None => return Err(super::not_listed(command.written)),
+            let Some(takes) = self.filters.get(name) else {
+                return Err(refused);
+            };
+            if !command.piped {
+                return Err(change(format!(
+                    "`{}`: `{name}` stands after a `|` in a read; at the start of a line it waits \
+                     for the keyboard",
+                    shown(command.written)
+                )));
+            }
+            if !takes.is_match(given.trim()) {
+                return Err(change(format!(
+                    "`{}` gives `{name}` something it may not have in a read",
+                    shown(command.written)
+                )));
             }
         }
         Ok(())
@@ -392,6 +395,11 @@ fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
                      between two `'`",
                 );
             }
+            '\t' => {
+                return refuse(
+                    "a tab completes the word before it, to whatever the shell finds; write a blank",
+                );
+            }
             _ => view.push(ch),
         }
         let Some((length, pipes)) = operator else {
@@ -449,6 +457,11 @@ fn quotation(
                 );
             }
             (_, _) if ch == quote => return Ok(index),
+            (_, '\t') => {
+                return Err(
+                    "a tab completes the word before it, to whatever the shell finds; write a blank",
+                );
+            }
             (_, '!') => {
                 return Err(
                     "`!` recalls an earlier command on some shells, in quotes too; to search for \

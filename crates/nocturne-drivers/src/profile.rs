@@ -29,7 +29,7 @@ use crate::expr::Expressions;
 use crate::hier::Syntax;
 use crate::model::Kind;
 use crate::parse;
-use crate::policy::Policy;
+use crate::policy::{LineSpec, Policy, Remark};
 
 static BUILTIN: include_dir::Dir<'static> =
     include_dir::include_dir!("$CARGO_MANIFEST_DIR/profiles");
@@ -310,13 +310,22 @@ pub struct PolicySpec {
     pub read_only: Vec<String>,
     /// Commands that change no configuration but interrupt service while they
     /// run (a radio survey). Tested before `read_only`: a command on both is
-    /// disruptive. See [`Policy::disruptive`].
+    /// disruptive, and must never be taken for the read it can look like.
     pub disruptive: Vec<String>,
     pub dangerous: Vec<String>,
-    /// The CLI is a POSIX shell: `|`, `&&`, `||` and `&` chain commands that
-    /// are each classified, and a redirection or substitution is never
-    /// read-only. See [`Policy::shell`].
+    /// Commands a broad `read_only` pattern would take for a read, each with
+    /// what a person is told about it. Tested before `read_only`.
+    pub change: Vec<Remark>,
+    /// What stands before another command and runs it (`sudo `, `do `), so
+    /// that `sudo reboot` is found on the lists as the `reboot` it is.
+    pub runs: Vec<String>,
+    /// The CLI is a POSIX shell, and a line is read by the shell's own rules:
+    /// every command of it is judged, and a redirection, a substitution or a
+    /// file name pattern is never part of a read.
     pub shell: bool,
+    /// How this CLI takes a line apart. What is not said has its strictest
+    /// meaning.
+    pub line: LineSpec,
 }
 
 /// One command to run and how to turn its output into model rows.
@@ -1173,19 +1182,13 @@ impl Platform {
             compile_one(&mut problems, &format!("config.secrets[{index}]"), pattern);
         }
 
-        let (policy, policy_usable) =
-            match Policy::new(&profile.policy.read_only, &profile.policy.dangerous)
-                .and_then(|policy| policy.disruptive(&profile.policy.disruptive))
-            {
-                Ok(policy) => (policy.shell(profile.policy.shell), true),
-                Err(err) => {
-                    problems.push(format!(
-                        "policy: invalid regular expression ({})",
-                        first_line(&err.to_string())
-                    ));
-                    (Policy::generic(), false)
-                }
-            };
+        let (policy, policy_usable) = match Policy::new(&profile.policy) {
+            Ok(policy) => (policy, true),
+            Err(wrong) => {
+                problems.extend(wrong.into_iter().map(|problem| format!("policy.{problem}")));
+                (Policy::default(), false)
+            }
+        };
 
         if profile.id.is_empty() {
             problems.push("id: a profile needs an id".into());

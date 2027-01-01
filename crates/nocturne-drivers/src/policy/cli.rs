@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use regex::Regex;
 
 use super::spec::LineSpec;
-use super::{Refusal, Rules, compile_one, shown, spaced_once};
+use super::{Classification, Part, Rules, change, compile, shown, spaced_once};
 
 /// What some CLI somewhere acts on: these start another command, filter or
 /// redirect what a command prints, work out a part of the line, or recall an
@@ -31,6 +31,10 @@ const FILTERS: &[&str] = &[
     "no-more", "section",
 ];
 
+/// What `grep` may be given where nothing says what it is: one pattern, and no
+/// file.
+const GREP: &str = r"(?:-[cinvw]+\s+)*[^\s\-]\S*";
+
 /// And the ones that write on some CLI, for a reason that says so.
 const WRITING_FILTERS: &[&str] = &["append", "copy", "email", "file", "redirect", "save", "tee"];
 
@@ -44,6 +48,8 @@ pub(super) struct Cli {
     path: Option<char>,
     inside: Vec<Regex>,
     filters: BTreeMap<String, Filter>,
+    /// The profile says what follows a `|`, so nothing there is a command.
+    knows_filters: bool,
     short_filters: bool,
 }
 
@@ -51,6 +57,7 @@ pub(super) struct Cli {
 struct Filter {
     takes: Option<Regex>,
     to_end: bool,
+    exact: bool,
     does: Option<String>,
 }
 
@@ -71,6 +78,8 @@ struct Cell {
     at: usize,
     ch: char,
     kind: Kind,
+    /// It stands in a quotation, whether that protects it or not.
+    quoted: bool,
 }
 
 impl Cell {
@@ -111,7 +120,7 @@ impl Cli {
     /// What the profile says, or everything that is wrong with it, by key.
     pub(super) fn new(spec: &LineSpec) -> Result<Cli, Vec<String>> {
         let mut problems = Vec::new();
-        let mut one = |key: &str, text: &str| {
+        let one = |key: &str, text: &str, problems: &mut Vec<String>| {
             let mut chars = text.chars();
             match (chars.next(), chars.next()) {
                 (only, None) => only,
@@ -121,11 +130,11 @@ impl Cli {
                 }
             }
         };
-        let escape = one("escape", &spec.escape);
-        let path = one("path", &spec.path);
+        let escape = one("escape", &spec.escape, &mut problems);
+        let path = one("path", &spec.path, &mut problems);
         let mut quotes = BTreeMap::new();
         for (quote, active) in &spec.quotes {
-            match one("quotes", quote) {
+            match one("quotes", quote, &mut problems) {
                 Some(quote) => {
                     quotes.insert(quote, active.clone());
                 }
@@ -137,7 +146,7 @@ impl Cli {
         }
         let mut inside = Vec::new();
         for (index, pattern) in spec.inside.iter().enumerate() {
-            match compile_one(&format!("^(?:{pattern})$"), false) {
+            match compile(&format!("^(?:{pattern})$"), false) {
                 Ok(pattern) => inside.push(pattern),
                 Err(err) => problems.push(format!("line.inside[{index}]: {err}")),
             }
@@ -156,8 +165,14 @@ impl Cli {
                         })
                         .collect::<Vec<_>>()
                 };
+                let grep = Filter {
+                    takes: compile(&format!("^(?:{GREP})$"), false).ok(),
+                    exact: true,
+                    ..Filter::default()
+                };
                 named(FILTERS, None)
                     .into_iter()
+                    .chain([("grep".to_string(), grep)])
                     .chain(named(
                         WRITING_FILTERS,
                         Some("writes what the device prints somewhere"),
@@ -188,13 +203,14 @@ impl Cli {
             path,
             inside,
             filters,
+            knows_filters: spec.filters.is_some(),
             short_filters: spec.short_filters,
         })
     }
 
     /// Whether this CLI can read all of the line, with every part of it on a
     /// list; otherwise the first thing that stands against it.
-    pub(super) fn read(&self, rules: &Rules, line: &str) -> Result<(), Refusal> {
+    pub(super) fn read(&self, rules: &Rules, line: &str) -> Result<(), Classification> {
         self.read_as_written(rules, line)?;
         // A question mark asks for help as it is typed and leaves the line as
         // it was, so what runs is the line without it.
@@ -204,10 +220,18 @@ impl Cli {
                 self.read_as_written(rules, kept.trim())?;
             }
         }
+        // A tab completes the word before it, and where nothing completes it
+        // the next one is typed on to it: `sh<Tab>ell` may arrive as `shell`.
+        if line.contains('\t') {
+            let joined = line.replace('\t', "");
+            if let Some(listed) = rules.listed(line, &self.forms(&joined)) {
+                return Err(listed);
+            }
+        }
         Ok(())
     }
 
-    fn read_as_written(&self, rules: &Rules, line: &str) -> Result<(), Refusal> {
+    fn read_as_written(&self, rules: &Rules, line: &str) -> Result<(), Classification> {
         let scan = self.scan(line);
         let mut commands = 0;
         for cells in scan.cells.split(|cell| self.separates(cell)) {
@@ -218,7 +242,7 @@ impl Cli {
             let bar = cells.iter().position(|cell| cell.is_live('|'));
             let head = &cells[..bar.unwrap_or(cells.len())];
             if scan.text(head).is_empty() {
-                return Err(Refusal::Change(format!(
+                return Err(change(format!(
                     "`{}` has no command before its `|`",
                     shown(scan.text(cells))
                 )));
@@ -229,20 +253,20 @@ impl Cli {
             }
         }
         if commands == 0 {
-            return Err(Refusal::Change(format!(
+            return Err(change(format!(
                 "`{}` holds no command",
                 shown(line)
             )));
         }
         if let Some(open) = scan.open {
-            return Err(Refusal::Change(format!(
+            return Err(change(format!(
                 "`{}` opens a `{open}` that is never closed, so the device would take the next \
                  command for a part of this one",
                 shown(line)
             )));
         }
         if line.ends_with('\\') {
-            return Err(Refusal::Change(format!(
+            return Err(change(format!(
                 "`{}` ends in a `\\`, which makes the next command a part of this one",
                 shown(line)
             )));
@@ -251,12 +275,12 @@ impl Cli {
     }
 
     /// One command, up to its first filter.
-    fn read_command(&self, rules: &Rules, scan: &Scan, cells: &[Cell]) -> Result<(), Refusal> {
+    fn read_command(&self, rules: &Rules, scan: &Scan, cells: &[Cell]) -> Result<(), Classification> {
         let text = scan.text(cells);
         if let Some(listed) = rules.listed(text, &self.forms(text)) {
-            return Err(Refusal::Listed(listed));
+            return Err(listed);
         }
-        let view = self.view(scan, cells)?;
+        let view = self.view(scan, cells, false)?;
         let view = view.trim();
         let mut readings = vec![view.to_string()];
         readings.extend(self.one_path(view));
@@ -266,7 +290,7 @@ impl Cli {
     /// The command as the patterns see it: a blank between two quotes is not
     /// the space between two words, and `[…]` stands for a command in square
     /// brackets that may be there.
-    fn view(&self, scan: &Scan, cells: &[Cell]) -> Result<String, Refusal> {
+    fn view(&self, scan: &Scan, cells: &[Cell], search: bool) -> Result<String, Classification> {
         let mut view = String::new();
         let mut index = 0;
         while let Some(cell) = cells.get(index) {
@@ -277,14 +301,14 @@ impl Cli {
                 Kind::Live if cell.ch == '[' && !self.inside.is_empty() => {
                     let rest = &cells[index..];
                     let Some(end) = rest.iter().position(|cell| cell.kind == Kind::Live) else {
-                        return Err(self.acts_on(cell.ch, scan.text(cells)));
+                        return Err(self.acts_on(cell.ch, scan.text(cells), search));
                     };
                     let inner = scan.text(&rest[..end]);
-                    let quoted = self.view(scan, &rest[..end])?;
+                    let quoted = self.view(scan, &rest[..end], search)?;
                     if !rest[end].is_live(']')
                         || !self.inside.iter().any(|allowed| allowed.is_match(quoted.trim()))
                     {
-                        return Err(Refusal::Change(format!(
+                        return Err(change(format!(
                             "`[{}]` is a command the device runs before the rest of the line, and \
                              it is none that a read may hold",
                             shown(inner)
@@ -293,16 +317,18 @@ impl Cli {
                     view.push_str("[]");
                     index += end + 1;
                 }
-                Kind::Live => return Err(self.acts_on(cell.ch, scan.text(cells))),
+                Kind::Live => return Err(self.acts_on(cell.ch, scan.text(cells), search)),
             }
         }
         Ok(view)
     }
 
     /// Everything after the first `|`.
-    fn read_filters(&self, scan: &Scan, cells: &[Cell]) -> Result<(), Refusal> {
+    fn read_filters(&self, scan: &Scan, cells: &[Cell]) -> Result<(), Classification> {
         let mut rest = cells;
-        let mut searching = false;
+        // What to write instead, if the text after the `|` was meant as
+        // another text to search for.
+        let mut hint = None;
         loop {
             let start = rest
                 .iter()
@@ -320,15 +346,15 @@ impl Cli {
             let written = scan.text(piece);
             if end == 0 {
                 return Err(match named.first() {
-                    Some(cell) if cell.ch != '|' => self.acts_on(cell.ch, &format!("| {written}")),
-                    _ => Refusal::Change(format!(
+                    Some(cell) if cell.ch != '|' => self.acts_on(cell.ch, &format!("| {written}"), true),
+                    _ => change(format!(
                         "nothing follows a `|` in `{}`",
                         shown(scan.line)
                     )),
                 });
             }
             let name = scan.text(&named[..end]);
-            let filter = self.reading_filter(name, written, searching)?;
+            let filter = self.reading_filter(name, written, hint.as_deref())?;
             let after = &named[end..];
             let (own, next) = if filter.to_end {
                 self.search(scan, after)?
@@ -349,11 +375,11 @@ impl Cli {
                     false => *cell,
                 })
                 .collect();
-            let view = self.view(scan, &taken)?;
+            let view = self.view(scan, &taken, true)?;
             if let Some(takes) = &filter.takes
                 && !takes.is_match(view.trim())
             {
-                return Err(Refusal::Change(format!(
+                return Err(change(format!(
                     "`| {}` gives `{name}` something it may not have in a read",
                     shown(written)
                 )));
@@ -362,7 +388,11 @@ impl Cli {
                 Some(next) => rest = next,
                 None => return Ok(()),
             }
-            searching = filter.to_end;
+            hint = match (filter.to_end, self.protecting('|')) {
+                (true, _) => Some("leave out the blank before the `|`".to_string()),
+                (false, Some(quote)) => Some(format!("put them between two `{quote}`")),
+                (false, None) => None,
+            };
         }
     }
 
@@ -374,7 +404,7 @@ impl Cli {
         &self,
         scan: &Scan,
         cells: &'c [Cell],
-    ) -> Result<(&'c [Cell], Option<&'c [Cell]>), Refusal> {
+    ) -> Result<(&'c [Cell], Option<&'c [Cell]>), Classification> {
         for (bar, _) in cells
             .iter()
             .enumerate()
@@ -382,7 +412,7 @@ impl Cli {
         {
             let after = &cells[bar + 1..];
             if after.iter().all(Cell::is_blank) {
-                return Err(Refusal::Change(format!(
+                return Err(change(format!(
                     "nothing follows a `|` in `{}`",
                     shown(scan.line)
                 )));
@@ -397,7 +427,7 @@ impl Cli {
                 && let Some((full, does)) = self.does(name)
             {
                 let piece = scan.text(after);
-                return Err(Refusal::Change(format!(
+                return Err(change(format!(
                     "a device could take `|{}` for the filter `{full}`, which {does}; write `.` \
                      for the blank in it if it is text to search for",
                     shown(piece)
@@ -413,11 +443,11 @@ impl Cli {
         &self,
         name: &str,
         written: &str,
-        searching: bool,
-    ) -> Result<&Filter, Refusal> {
+        hint: Option<&str>,
+    ) -> Result<&Filter, Classification> {
         let word = name.to_ascii_lowercase();
         let known = self.known(&word);
-        let refuse = |why: String| Err(Refusal::Change(why));
+        let refuse = |why: String| Err(change(why));
         match known.as_slice() {
             [(full, filter)] => match (&filter.does, **full == word) {
                 (None, true) => Ok(filter),
@@ -452,10 +482,8 @@ impl Cli {
                         reading.join(", ")
                     ),
                 };
-                if searching {
-                    why.push_str(
-                        "; to search for either of two texts, leave out the blank before the `|`",
-                    );
+                if let Some(hint) = hint {
+                    why.push_str(&format!("; to search for either of two texts, {hint}"));
                 }
                 refuse(why)
             }
@@ -478,19 +506,23 @@ impl Cli {
         }
         self.filters
             .iter()
-            .filter(|(full, _)| full.starts_with(word))
+            .filter(|(full, filter)| !filter.exact && full.starts_with(word))
             .collect()
     }
 
-    /// The one filter a name means, when that one does more than filter.
+    /// The filter a name can mean that does more than filter.
     fn does(&self, name: &str) -> Option<(&str, &str)> {
-        match self.known(&name.to_ascii_lowercase()).as_slice() {
-            [(full, filter)] => filter
-                .does
-                .as_deref()
-                .map(|does| (full.as_str(), does)),
-            _ => None,
-        }
+        self.known(&name.to_ascii_lowercase())
+            .into_iter()
+            .find_map(|(full, filter)| Some((full.as_str(), filter.does.as_deref()?)))
+    }
+
+    /// The quote between two of which this character is only text.
+    fn protecting(&self, ch: char) -> Option<char> {
+        self.quotes
+            .iter()
+            .find(|(_, active)| !active.contains(ch))
+            .map(|(quote, _)| *quote)
     }
 
     fn separates(&self, cell: &Cell) -> bool {
@@ -498,7 +530,7 @@ impl Cli {
     }
 
     /// Why a line with this character in it is not a read, and what would be.
-    fn acts_on(&self, ch: char, text: &str) -> Refusal {
+    fn acts_on(&self, ch: char, text: &str, search: bool) -> Classification {
         let what = match ch {
             '>' => "`>` writes what the device prints to a file",
             '<' => "`<` reads what follows it as a file",
@@ -512,13 +544,14 @@ impl Cli {
             '{' | '}' => "what stands in `{ }` is run as a script on some devices",
             _ => "the device acts on a character of it",
         };
-        let instead = match self.quotes.iter().find(|(_, active)| !active.contains(ch)) {
-            Some((quote, _)) => {
+        let instead = match self.protecting(ch) {
+            // Between quotes some CLIs search for the quotes as well.
+            Some(quote) if !search => {
                 format!("put the text between two `{quote}` if the character is a part of it")
             }
-            None => "to search for the character itself, write `.` in its place".to_string(),
+            _ => "to search for the character itself, write `.` in its place".to_string(),
         };
-        Refusal::Change(format!("`{}`: {what}; {instead}", shown(text)))
+        change(format!("`{}`: {what}; {instead}", shown(text)))
     }
 
     /// The other ways to write the same command: with one blank where there
@@ -569,8 +602,10 @@ impl Cli {
 
     /// Every piece of the line the device could run by itself, for the lists
     /// of what takes it down. This is asked only about a line that is no read,
-    /// so where the two readings of a character differ, both are taken.
-    pub(super) fn parts(&self, line: &str) -> Vec<String> {
+    /// so where the two readings of a character differ, both are taken. A
+    /// line of configuration is asked about here as well, and a description
+    /// may hold any character: only what really starts a command counts.
+    pub(super) fn parts(&self, line: &str) -> Vec<Part> {
         let mut parts = Vec::new();
         let mut readings = vec![line.to_string()];
         // Help and completion take these keys out of the line as it is typed.
@@ -581,17 +616,23 @@ impl Cli {
         }
         for reading in &readings {
             let scan = self.scan(reading);
-            let outer = |cell: &Cell| {
-                self.separates(cell) || cell.is_live(';') || cell.is_live('&')
+            let outer = |cell: &Cell| match self.separators.is_empty() {
+                true => !cell.quoted && (cell.is_live(';') || cell.is_live('&')),
+                false => !cell.quoted && self.separates(cell),
             };
             for command in scan.cells.split(outer) {
-                for piece in self.between_filters(&scan, command) {
-                    parts.push(scan.text(piece).to_string());
-                    // And what stands in brackets or between backquotes.
-                    let nested = piece.split(|cell| {
-                        cell.kind == Kind::Live && "()[]{}`".contains(cell.ch)
-                    });
-                    parts.extend(nested.map(|inner| scan.text(inner).to_string()));
+                if self.knows_filters {
+                    let bar = command.iter().position(|cell| cell.is_live('|'));
+                    parts.push(
+                        scan.text(&command[..bar.unwrap_or(command.len())])
+                            .to_string(),
+                    );
+                    parts.extend(nested(&scan, command));
+                } else {
+                    for piece in self.between_filters(&scan, command) {
+                        parts.push(scan.text(piece).to_string());
+                        parts.extend(nested(&scan, piece));
+                    }
                 }
             }
         }
@@ -601,7 +642,10 @@ impl Cli {
                 .flat_map(|part| {
                     part.match_indices(slash)
                         .filter(|(at, _)| {
-                            part[..*at].chars().next_back().is_some_and(char::is_whitespace)
+                            part[..*at]
+                                .chars()
+                                .next_back()
+                                .is_some_and(char::is_whitespace)
                         })
                         .map(|(at, _)| part[at..].to_string())
                 })
@@ -614,8 +658,14 @@ impl Cli {
                 .collect();
             parts.extend(climbed);
         }
-        parts.retain(|part| !part.is_empty());
         parts
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .map(|part| Part {
+                forms: self.written_forms(&part),
+                written: part,
+            })
+            .collect()
     }
 
     /// The command and its filters apart, with the `|` that mean "or" in a
@@ -665,12 +715,12 @@ impl Cli {
     }
 
     /// The forms a piece is tried in on the lists of what takes a device down.
-    pub(super) fn written_forms(&self, piece: &str) -> Vec<String> {
+    fn written_forms(&self, piece: &str) -> Vec<String> {
         let mut forms = self.forms(piece);
-        // A quotation may be all that is left of a line cut at a key press.
-        let bare = piece.trim_matches(['"', '\'']).trim();
-        if bare != piece {
-            forms.extend(self.forms(bare));
+        // `"reload"` is the command too, and a quotation may be all that is
+        // left of a line cut at a key press.
+        if piece.contains(['"', '\'']) {
+            forms.extend(self.forms(piece.replace(['"', '\''], "").trim()));
         }
         forms
     }
@@ -699,14 +749,25 @@ impl Cli {
             index += 1;
             let mut kind = Kind::Text;
             let mut works_out: Option<char> = None;
+            let quoted = matches!(within.last(), Some(Within::Quotes(_)));
             match within.last() {
                 Some(Within::Quotes(open)) => {
                     let open = *open;
                     kind = Kind::Quoted;
                     if Some(ch) == self.escape && next.is_some() {
-                        cells.push(Cell { at, ch, kind });
+                        cells.push(Cell {
+                            at,
+                            ch,
+                            kind,
+                            quoted,
+                        });
                         let (at, ch) = chars[index];
-                        cells.push(Cell { at, ch, kind });
+                        cells.push(Cell {
+                            at,
+                            ch,
+                            kind,
+                            quoted,
+                        });
                         index += 1;
                         continue;
                     }
@@ -752,7 +813,12 @@ impl Cli {
                     }
                 }
             }
-            cells.push(Cell { at, ch, kind });
+            cells.push(Cell {
+                at,
+                ch,
+                kind,
+                quoted,
+            });
             if let Some(close) = works_out {
                 if ch == '$' {
                     // The bracket after it belongs to it, whatever the
@@ -762,6 +828,7 @@ impl Cli {
                         at,
                         ch,
                         kind: Kind::Live,
+                        quoted,
                     });
                     index += 1;
                 }
@@ -791,14 +858,37 @@ impl Filter {
         let takes = spec
             .takes
             .as_deref()
-            .map(|pattern| compile_one(&format!("^(?:{pattern})$"), false))
+            .map(|pattern| compile(&format!("^(?:{pattern})$"), false))
             .transpose()?;
         Ok(Filter {
             takes,
             to_end: spec.to_end,
+            exact: spec.exact,
             does: does.map(str::to_string),
         })
     }
+}
+
+/// What stands in brackets or between backquotes, and around them. A `(`
+/// counts only after a `$`: by itself it holds a value, and the description
+/// `uplink (test circuit)` holds no `test`.
+fn nested(scan: &Scan, cells: &[Cell]) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    for (index, cell) in cells.iter().enumerate() {
+        let cuts = cell.kind == Kind::Live
+            && match cell.ch {
+                '[' | ']' | '{' | '}' | '`' | ')' => true,
+                '(' => index > 0 && cells[index - 1].is_live('$'),
+                _ => false,
+            };
+        if cuts {
+            pieces.push(scan.text(&cells[start..index]).to_string());
+            start = index + 1;
+        }
+    }
+    pieces.push(scan.text(&cells[start..]).to_string());
+    pieces
 }
 
 /// A `$` that ends a word ends a search pattern; anywhere else it puts
