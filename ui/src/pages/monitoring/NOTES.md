@@ -63,6 +63,14 @@ every chart draws more than one series, so `metrics.query_many` serves both.
   measured* is the whole point. `series.test.ts` has the cases; the
   end-to-end spec proves it against a device that really stopped answering,
   through the chart's table view (a row with a dash).
+* **The filter of Interfaces is the address** (`?problems=1`). The tile of the
+  status strip links to it from this very page, so the tab reads the address
+  and writes it, and keeps no copy. Inside a device's page, whose address is
+  about something else, the table keeps the switch itself. An empty list says
+  which of the two filters emptied it.
+* **A rule says that it leaves labs out** (`scopeText`): "Every device but
+  those in labs". A maintenance window covers them whatever its scope says
+  (`scope::matches`, `lab_gate`), so it says "Every device".
 * **How far apart samples normally are is taken from the data**, as the lower
   median distance between consecutive samples, floored at the bucket width the
   backend answered with; more than 1.5× that is a hole. Not from the device's

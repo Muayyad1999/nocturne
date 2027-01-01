@@ -21,6 +21,7 @@ mod notifications;
 mod only_cli;
 mod owed;
 mod polling;
+mod port_errors;
 mod profile_blocks;
 mod qos;
 mod routing;

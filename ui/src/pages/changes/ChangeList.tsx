@@ -9,7 +9,7 @@
 
 import { GitPullRequestArrow, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useRpc } from '@/api/hooks';
 import type { ChangeSummary } from '@/api/types/changes';
 import { registerCommand } from '@/app/CommandPalette/commands';
@@ -47,7 +47,22 @@ const STATE_OPTIONS = [
   { value: 'cancelled', label: 'Cancelled' },
 ];
 
+/** What `changes.list` gives at most. */
+const MOST = 500;
+
+/** The changes a search finds. */
+function matching(changes: readonly ChangeSummary[], search: string): ChangeSummary[] {
+  const needle = search.trim().toLowerCase();
+  if (needle === '') return [...changes];
+  return changes.filter((change) =>
+    [change.title, change.description, change.ticket ?? '', ...change.devices.map((device) => device.name)].some(
+      (field) => field.toLowerCase().includes(needle),
+    ),
+  );
+}
+
 export default function ChangeList() {
+  const navigate = useNavigate();
   const [state, setState] = useState('open');
   const [search, setSearch] = useState('');
   const [drafting, setDrafting] = useState(false);
@@ -55,7 +70,7 @@ export default function ChangeList() {
 
   const changes = useRpc<ChangeSummary[]>(
     'changes.list',
-    { state: state === '' ? undefined : state, limit: 200 },
+    { state: state === '' ? undefined : state, limit: MOST },
     { invalidateOn: ['changes.changed'] },
   );
   // The badge counts everything waiting, not only what this filter shows.
@@ -97,16 +112,32 @@ export default function ChangeList() {
     [],
   );
 
-  const rows = useMemo(() => {
-    const all = changes.data ?? [];
-    const needle = search.trim().toLowerCase();
-    if (needle === '') return all;
-    return all.filter((change) =>
-      [change.title, change.description, change.ticket ?? '', ...change.devices.map((device) => device.name)].some(
-        (field) => field.toLowerCase().includes(needle),
-      ),
-    );
-  }, [changes.data, search]);
+  const rows = useMemo(() => matching(changes.data ?? [], search), [changes.data, search]);
+
+  // The list opens on what is open, so a search for last week's change finds
+  // nothing in it. Asked once, as the list of all states would be, so that
+  // showing them has them at hand.
+  const nothingOpen =
+    state === 'open' && search.trim() !== '' && changes.data !== undefined && rows.length === 0;
+  const all = useRpc<ChangeSummary[]>('changes.list', { state: undefined, limit: MOST }, {
+    enabled: nothingOpen,
+    invalidateOn: ['changes.changed'],
+  });
+  const elsewhere = nothingOpen ? matching(all.data ?? [], search).length : 0;
+  const nothingFound = {
+    title: nothingOpen ? 'Nothing open matches' : 'No change matches',
+    description: !nothingOpen
+      ? 'Nothing in this list matches that search.'
+      : all.error
+        ? 'The finished changes could not be read, so whether one of them does is not known.'
+        : all.data === undefined
+          ? 'Looking among the finished changes…'
+          : elsewhere > 0
+            ? `${plural(elsewhere, 'finished change')} ${elsewhere === 1 ? 'does' : 'do'}.`
+            : all.data.length < MOST
+              ? 'No finished change does either.'
+              : `None of the newest ${MOST} changes does either.`,
+  };
 
   const columns: TableColumn<ChangeSummary>[] = useMemo(
     () => [
@@ -236,6 +267,7 @@ export default function ChangeList() {
           columns={columns}
           rows={rows}
           rowKey={(row) => row.id}
+          onRowActivate={(row) => void navigate(`/changes/${row.id}`)}
           loading={changes.isPending}
           density="compact"
           defaultSort={{ columnId: 'created', direction: 'desc' }}
@@ -244,16 +276,20 @@ export default function ChangeList() {
           empty={
             <EmptyState
               icon={GitPullRequestArrow}
-              title={search !== '' ? 'No change matches' : state === 'open' ? 'Nothing is in flight' : 'No changes yet'}
+              title={search !== '' ? nothingFound.title : state === 'open' ? 'Nothing is in flight' : 'No changes yet'}
               description={
                 search !== ''
-                  ? 'Nothing in this list matches that search.'
+                  ? nothingFound.description
                   : 'A change takes what should happen on a set of devices, works out the exact commands, has them approved, and applies them with a backup, a verification and a way back.'
               }
               action={
                 search === '' ? (
                   <Button variant="primary" icon={Plus} onClick={() => setDrafting(true)}>
                     New change
+                  </Button>
+                ) : elsewhere > 0 ? (
+                  <Button variant="primary" onClick={() => setState('')}>
+                    {elsewhere === 1 ? 'Show it' : 'Show them'}
                   </Button>
                 ) : (
                   <Button onClick={() => setSearch('')}>Clear the search</Button>
