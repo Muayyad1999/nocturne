@@ -44,7 +44,7 @@ export function CountingLine({ coverage, reading, active, onGroup }: CountingLin
   );
   return (
     <section className={styles.counting} aria-live="polite" aria-atomic="false">
-      <p className={styles.countingText}>
+      <p className={styles.countingText} dir="auto">
         <strong>{coverage.groups.length > 1 ? coverage.head : coverage.text}</strong> <ReadingLine reading={reading} />
       </p>
       {coverage.groups.length > 1 &&
@@ -73,7 +73,7 @@ function Group({ group, active, busy, onPick, onFix }: GroupProps) {
   const [first, ...more] = group.fix ?? [];
   return (
     <li className={styles.group} data-active={active || undefined}>
-      <button type="button" className={styles.groupText} aria-pressed={active} onClick={onPick}>
+      <button type="button" className={styles.groupText} dir="auto" aria-pressed={active} onClick={onPick}>
         {group.text}
       </button>
       {first && (

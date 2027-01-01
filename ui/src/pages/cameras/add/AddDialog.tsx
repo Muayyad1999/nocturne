@@ -34,7 +34,7 @@ import { Textarea } from '@/design/Textarea';
 import { useSaving, useSwitches } from '../frame/data';
 import { showOnly } from '../list/chosen';
 import { errorKey, Sheet } from '../sheet/Sheet';
-import type { SheetValues } from '../sheet/sheet';
+import type { SheetValues } from '../sheet/cells';
 import { ADD, BOXES, FIELD, joinedBy, differs, RESULT, ROW_STATE } from '../words/add';
 import { LIST } from '../words/list';
 import { EDIT } from '../words/one';

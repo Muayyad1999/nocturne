@@ -58,7 +58,9 @@ export function Cards({ rows, groups, loading, selected, onSelect, empty }: Card
                 <div className={styles.cardBody}>
                   <Link to={`/cameras/c/${row.device_id}`} className={styles.cardName}>
                     {row.number !== undefined && <span className={styles.cardNumber}>{row.number}</span>}
-                    <span className={styles.cut}>{row.name}</span>
+                    <span className={styles.cut} dir="auto">
+                      {row.name}
+                    </span>
                   </Link>
                   <StateText row={row} />
                   <PlaceLine whole where={row.where} />

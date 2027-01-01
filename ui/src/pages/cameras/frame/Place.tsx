@@ -36,7 +36,9 @@ export function BuildingText({ where }: { where: Where }) {
           ~
         </span>
       )}
-      <span className={styles.cut}>{text}</span>
+      <span className={styles.cut} dir="auto">
+        {text}
+      </span>
       {building.from === 'written' && (
         <span className={styles.mark} role="img" aria-label={MARK.written} title={MARK.written}>
           <Icon icon={Pencil} size={12} />
@@ -60,7 +62,9 @@ export function PlaceLine({ where, whole }: { where: Where; whole?: boolean }) {
   const text = (
     <>
       <PlaceMark where={where} />
-      <span className={styles.cut}>{where.line}</span>
+      <span className={styles.cut} dir="auto">
+        {where.line}
+      </span>
     </>
   );
   if (!where.offers?.length && !where.doubt && !where.written) {
@@ -94,7 +98,7 @@ export function PlaceLine({ where, whole }: { where: Where; whole?: boolean }) {
 function PlaceDoor({ where, onDone }: { where: Where; onDone: () => void }) {
   return (
     <div className={styles.doorBody}>
-      <p className={styles.doorLine}>{where.line}</p>
+      <p className={styles.doorLine} dir="auto">{where.line}</p>
       {where.written && <p className={styles.quiet}>{PLACE.written(where.written)}</p>}
       {where.at !== undefined && (
         <p className={styles.quiet}>

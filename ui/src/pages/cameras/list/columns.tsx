@@ -39,7 +39,7 @@ export function StateText({ row }: { row: CameraRow }) {
   return (
     <span className={styles.state}>
       <StatusDot tone={TONE[row.tone]} size={9} />
-      <span className={styles.cut} title={row.says}>
+      <span className={styles.cut} dir="auto" title={row.says}>
         {row.says}
       </span>
       {row.state !== 'in_use' && <Badge variant="outline">{STATE[row.state]}</Badge>}
@@ -70,6 +70,8 @@ export const columns: CameraColumn[] = [
         <Link
           to={`/cameras/c/${row.device_id}`}
           className={styles.link}
+          // Cut at its own end, also where the page runs the other way.
+          dir="auto"
           // Wherever this link is read on its own, it says where the camera is.
           title={`${row.name} · ${row.where.line}`}
         >
@@ -77,7 +79,7 @@ export const columns: CameraColumn[] = [
         </Link>
         {row.kind !== 'camera' && <Badge variant="outline">{KIND[row.kind]}</Badge>}
         {row.looks_at && (
-          <span className={styles.looksAt} title={row.looks_at}>
+          <span className={styles.looksAt} dir="auto" title={row.looks_at}>
             {row.looks_at}
           </span>
         )}

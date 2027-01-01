@@ -157,8 +157,10 @@ export default function CameraListPage() {
           <span className={styles.heading}>
             <span className={styles.headingTitle}>{group?.title}</span>
             {group?.sub && <span>{group.sub}</span>}
-            <span className={styles.muted}>{countLine(members.length, undefined)}</span>
-            {line && <span className={styles.headingLine}>{line}</span>}
+            <span className={styles.muted} dir="auto">
+              {countLine(members.length, undefined)}
+            </span>
+            {line && <span className={styles.headingLine} dir="auto">{line}</span>}
           </span>
         );
       },
@@ -344,7 +346,7 @@ export default function CameraListPage() {
             change(withPart(search, BY, value === 'place' ? null : value));
           }}
         />
-        <span className={styles.count} role="status">
+        <span className={styles.count} dir="auto" role="status">
           {list.data ? countLine(list.data.total, everything) : ''}
         </span>
         <ToolbarSpacer />

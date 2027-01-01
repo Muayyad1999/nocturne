@@ -16,7 +16,7 @@ import { Input } from '@/design/Input';
 import { Skeleton } from '@/design/Skeleton';
 import { useCameras, useSaving, useSwitches } from '../frame/data';
 import { errorKey, Sheet } from '../sheet/Sheet';
-import { cellOf, type SheetValues } from '../sheet/sheet';
+import { cellOf, type SheetValues } from '../sheet/cells';
 import { ADD, BOX, RESULT } from '../words/add';
 import { LIST, portName } from '../words/list';
 import { writeDownBox } from './list';

@@ -18,7 +18,7 @@ import type { FirstStep } from '../../frame/registry';
 import { useNarrow } from '../../frame/useNarrow';
 import { useOffers } from '../../offers';
 import { errorKey, Sheet } from '../../sheet/Sheet';
-import { cellOf, type SheetValues } from '../../sheet/sheet';
+import { cellOf, type SheetValues } from '../../sheet/cells';
 import { SWITCHES } from '../../words/first';
 import { SAVED } from '../../words/list';
 import styles from '../First.module.css';

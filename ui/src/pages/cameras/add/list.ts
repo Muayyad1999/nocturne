@@ -12,7 +12,7 @@ import type {
 import type { SwitchRow } from '@/api/types/cameras/place';
 import type { Job, JobStarted } from '@/api/types/core';
 import { finished } from '../frame/data';
-import { cellOf, type SheetValues } from '../sheet/sheet';
+import { cellOf, type SheetValues } from '../sheet/cells';
 
 /** One piece of a file; the engine takes a megabyte at most. */
 const PIECE = 768 * 1024;

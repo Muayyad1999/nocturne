@@ -12,7 +12,7 @@ import { Select } from '@/design/Select';
 import { useSaving, useSwitches } from '../frame/data';
 import type { BarDialogProps } from '../frame/registry';
 import { errorKey, Sheet } from '../sheet/Sheet';
-import { cellOf, type SheetValues } from '../sheet/sheet';
+import { cellOf, type SheetValues } from '../sheet/cells';
 import { ADD, BOX, BOXES, PLACE_DIALOG } from '../words/add';
 import { LIST, SELECTION } from '../words/list';
 import { writeDownBox } from './list';

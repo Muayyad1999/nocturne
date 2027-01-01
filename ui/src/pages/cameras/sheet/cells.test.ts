@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cellOf, paste, pastedCells } from './sheet';
+import { cellOf, paste, pastedCells } from './cells';
 
 describe('a grid to paste into', () => {
   it('leaves one plain text to the cell itself', () => {

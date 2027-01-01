@@ -13,7 +13,7 @@ import { PlaceDialog } from '../add/PlaceDialog';
 import { useSaving } from '../frame/data';
 import type { BarButton, BarDialogProps } from '../frame/registry';
 import { errorKey, Sheet } from '../sheet/Sheet';
-import { cellOf, type SheetValues } from '../sheet/sheet';
+import { cellOf, type SheetValues } from '../sheet/cells';
 import { ADD } from '../words/add';
 import { COLUMN, NAMES, SELECTION, TAG } from '../words/list';
 import { EDIT, FACT } from '../words/one';

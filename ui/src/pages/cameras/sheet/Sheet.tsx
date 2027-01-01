@@ -6,7 +6,7 @@
 import { useId, type ClipboardEvent, type KeyboardEvent, type ReactNode, useRef } from 'react';
 import { toast } from '@/design/Toast';
 import { SHEET } from '../words/sheet';
-import { cellOf, paste, pastedCells, withCell, type SheetValues } from './sheet';
+import { cellOf, paste, pastedCells, withCell, type SheetValues } from './cells';
 import styles from './Sheet.module.css';
 
 export interface SheetColumn {
