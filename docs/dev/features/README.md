@@ -106,7 +106,8 @@ util::{now_ms(), new_id(), matches_query(haystack, query)}
 Engines (read their specs under `docs/dev/spec-*.md`): `nocturne-drivers`
 (profiles, CLI session, `hier` config diff/remediation, `policy`, `model`,
 collectors), `nocturne-transport`, `nocturne-snmp`, `nocturne-textfsm`,
-`nocturne-netprobe`, `nocturne-tools`, `nocturne-netsim`, `nocturne-ai`.
+`nocturne-netprobe`, `nocturne-tools`, `nocturne-netsim`, `nocturne-ai`,
+`nocturne-identify` (what a thing on the network is: [identify.md](identify.md)).
 
 ## Rules every feature follows
 

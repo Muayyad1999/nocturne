@@ -1,0 +1,518 @@
+//! How sure, and why: the sentences of the specification's chapter "How sure".
+
+mod common;
+
+use common::{Chance, NOW, PLAIN, devices, seen};
+use nocturne_identify::{
+    Asked, Do, Family, Identity, Observation, Packs, Question, Said, State, Strength, Word,
+};
+
+const DAY: i64 = 24 * 60 * 60 * 1000;
+const DAHUA: &str = "Zhejiang Dahua Technology";
+
+fn identify(seen: &[Observation]) -> Identity {
+    Packs::built_in().identify(seen, NOW)
+}
+
+fn answer(said: &Said) -> (Option<&str>, Word) {
+    (said.value.as_deref(), said.word)
+}
+
+#[test]
+fn ten_answers_of_one_web_server_are_one_voice() {
+    // Two traces of one firmware, both on its page.
+    let page = [
+        seen("http.server", "Hikvision-Webs"),
+        seen("http.icon.mmh3", 999_357_577),
+    ];
+    let one = identify(&page[..1]);
+    let several = identify(&page);
+    assert_eq!(answer(&one.builder), (Some("hikvision"), Word::Likely));
+    assert_eq!(answer(&several.builder), (Some("hikvision"), Word::Likely));
+    assert_eq!(several.builder.why.len(), 2, "both are shown, each once");
+
+    // The same word from another family is another voice.
+    let two = identify(&[
+        page[0].clone(),
+        seen(
+            "tls.subject",
+            "CN=www.hikvision.com,OU=DVRNVR,O=HIKVISION,L=HangZhou,ST=ZheJiang,C=CN",
+        ),
+    ]);
+    let families: Vec<Family> = two.builder.why.iter().map(|why| why.family).collect();
+    assert_eq!(families, [Family::Http, Family::Tls]);
+    assert_eq!(answer(&two.builder), (Some("hikvision"), Word::Sure));
+}
+
+/// Not for one maker of all there are, and the closest ones are those who make
+/// nothing but cameras.
+#[test]
+fn a_registered_maker_alone_never_says_camera() {
+    let packs = Packs::built_in();
+    let mut names = 0;
+    for maker in packs.makers() {
+        for name in &maker.mac {
+            let identity = packs.identify(&[seen("mac.registry", name.as_str())], NOW);
+            assert_eq!(identity.kind.word, Word::Unknown, "{name}");
+            assert!(identity.kind.value.is_none() && identity.kind.or.is_none());
+            names += 1;
+        }
+    }
+    assert!(names > 300, "{names}");
+}
+
+#[test]
+fn a_second_habit_makes_it_possible_and_no_more() {
+    let habits = [
+        seen("mac.registry", DAHUA),
+        seen("port.poe_state", "delivering"),
+        seen("port.traffic_shape", "steady-in"),
+        seen("ports.tcp", serde_json::json!([80, 554])),
+        seen("rtsp.status", 401),
+    ];
+    let words: Vec<Word> = (1..=habits.len())
+        .map(|count| identify(&habits[..count]).kind.word)
+        .collect();
+    assert_eq!(words[0], Word::Unknown);
+    assert!(
+        words[1..].iter().all(|word| *word == Word::Possible),
+        "{words:?}"
+    );
+}
+
+#[test]
+fn five_open_ports_stay_possible() {
+    let ports = serde_json::json!([80, 443, 554, 8000, 37777]);
+    let alone = identify(&[seen("ports.tcp", ports.clone())]);
+    assert_eq!(alone.kind.word, Word::Unknown, "one family, one habit");
+    assert_eq!(alone.builder.word, Word::Unknown);
+    let with_maker = identify(&[seen("ports.tcp", ports), seen("mac.registry", DAHUA)]);
+    assert_eq!(with_maker.kind.word, Word::Possible);
+}
+
+#[test]
+fn a_brand_is_not_a_builder() {
+    let identity = identify(&[
+        seen("onvif.manufacturer", "Amcrest").signed_in("cred_1"),
+        seen("rtsp.sdp", "s=Media Server\r\na=packetization-supported:DH"),
+    ]);
+    assert_eq!(answer(&identity.brand), (Some("amcrest"), Word::Confirmed));
+    assert_eq!(answer(&identity.builder), (Some("dahua"), Word::Likely));
+    assert!(identity.brand.against.is_empty(), "{:?}", identity.brand);
+    assert!(identity.builder.against.is_empty());
+
+    // One that sells only its own is both.
+    let own = identify(&[seen("onvif.manufacturer", "AXIS").signed_in("cred_1")]);
+    assert_eq!(answer(&own.builder), (Some("axis"), Word::Confirmed));
+}
+
+#[test]
+fn what_does_not_fit_lowers_the_word_and_is_named() {
+    let printer = seen("ipp.make_and_model", "HP LaserJet M404dn");
+    let alone = identify(std::slice::from_ref(&printer));
+    assert_eq!(answer(&alone.kind), (Some("printer"), Word::Sure));
+
+    // A trace speaks against it, and is weaker than what it says itself.
+    let other = seen("http.title", "NETSurveillance WEB");
+    let split = identify(&[printer.clone(), other]);
+    assert_eq!(answer(&split.kind), (Some("printer"), Word::Likely));
+    let against = &split.kind.against;
+    assert_eq!(against.len(), 1, "{against:?}");
+    assert_eq!(against[0].field, "http.title");
+    assert!(
+        against[0].says.contains("NETSurveillance WEB"),
+        "{against:?}"
+    );
+
+    // A habit is listed and lowers nothing.
+    let habit = identify(&[printer, seen("ports.tcp", serde_json::json!([554]))]);
+    assert_eq!(answer(&habit.kind), (Some("printer"), Word::Sure));
+    assert!(
+        habit
+            .kind
+            .against
+            .iter()
+            .any(|why| why.strength == Some(Strength::E))
+    );
+}
+
+#[test]
+fn what_was_seen_this_week_stands_before_what_is_older() {
+    // Over two ways: over one the newer takes the place of the older.
+    let model =
+        |model: &str, age: i64| Observation::value("onvif.scope.hardware", model, NOW - age, model);
+    let swapped = [
+        model("DH-IPC-HFW2431S", 30 * DAY),
+        model("DS-2CD2143G0-I", DAY),
+    ];
+    let identity = identify(&swapped);
+    assert_eq!(identity.model.value.as_deref(), Some("DS-2CD2143G0-I"));
+    assert_eq!(
+        identity.model.word,
+        Word::Sure,
+        "the old one does not lower it"
+    );
+    let old = &identity.model.against;
+    assert_eq!(old.len(), 1, "and is shown");
+    assert_eq!(old[0].at, NOW - 30 * DAY, "with its date");
+
+    // Of one age they speak against each other.
+    let both = identify(&[model("DH-IPC-HFW2431S", DAY), model("DS-2CD2143G0-I", DAY)]);
+    assert!(both.model.word < Word::Sure && both.model.value.is_none());
+
+    // One with nothing newer beside it stays what it was.
+    let alone = identify(&swapped[..1]);
+    assert_eq!(alone.model.word, Word::Sure);
+
+    // A week is a week, and the last moment of it counts.
+    let edge = |age| {
+        identify(&[
+            model("DS-2CD2143G0-I", 7 * DAY),
+            model("DH-IPC-HFW2431S", age),
+        ])
+    };
+    assert!(edge(7 * DAY).model.value.is_none());
+    assert!(edge(7 * DAY + 1).model.value.is_some());
+}
+
+#[test]
+fn something_old_and_stronger_is_not_outweighed_by_something_new_and_weaker() {
+    let identity = identify(&[
+        Observation::value("onvif.model", "IPC-HFW2431S", NOW - 30 * DAY, "192.0.2.31")
+            .signed_in("cred_1"),
+        seen("onvif.scope.hardware", "DS-2CD2143G0-I"),
+    ]);
+    assert_eq!(identity.model.value.as_deref(), Some("IPC-HFW2431S"));
+    assert_eq!(identity.model.word, Word::Sure, "one less than confirmed");
+}
+
+#[test]
+fn a_persons_word_stays_and_the_devices_new_one_is_shown() {
+    let said = Observation::value("person.model", "IPC-HFW2431S", NOW - 400 * DAY, "Petr");
+    let before = identify(std::slice::from_ref(&said));
+    assert_eq!(
+        answer(&before.model),
+        (Some("IPC-HFW2431S"), Word::Confirmed)
+    );
+    let by = before.model.by.as_ref().unwrap();
+    assert_eq!((by.who.as_str(), by.at), ("Petr", NOW - 400 * DAY));
+
+    let after = identify(&[
+        said,
+        seen("onvif.model", "IPC-HDW5442T").signed_in("cred_1"),
+    ]);
+    assert_eq!(answer(&after.model), (Some("IPC-HFW2431S"), Word::Sure));
+    assert!(after.model.by.is_some());
+    assert_eq!(after.model.against[0].value, "IPC-HDW5442T");
+}
+
+#[test]
+fn the_last_word_of_a_person_is_the_one_that_counts() {
+    let said = |kind: &str, days: i64, who: &str| {
+        Observation::value("person.kind", kind, NOW - days * DAY, who)
+    };
+    let identity = identify(&[said("recorder", 1, "Petr"), said("camera", 9, "Marta")]);
+    assert_eq!(identity.kind.value.as_deref(), Some("recorder"));
+    assert_eq!(identity.kind.by.unwrap().who, "Petr");
+}
+
+#[test]
+fn unknown_not_told_and_not_asked_are_three_answers() {
+    let model = |state: State, note: &str| {
+        let seen = Observation::nothing("onvif.model", state, NOW, "192.0.2.31");
+        identify(&[if note.is_empty() {
+            seen
+        } else {
+            seen.because(note)
+        }])
+    };
+    let empty = model(State::Empty, "");
+    let refused = model(State::Refused, "");
+    let login = model(State::NeedsLogin, "");
+    let closed = model(State::Closed, "");
+    let broken = model(State::Broken, "");
+    let missing = model(State::NotSupported, "");
+    let mut sentences = Vec::new();
+    for identity in [&empty, &refused, &login, &closed, &broken, &missing] {
+        assert_eq!(identity.model.word, Word::Unknown);
+        assert!(identity.not_asked.is_empty());
+        sentences.push(identity.model.why[0].says.clone());
+    }
+    sentences.sort();
+    let count = sentences.len();
+    sentences.dedup();
+    assert_eq!(sentences.len(), count, "no two read alike: {sentences:#?}");
+
+    let why = "no ONVIF login chosen for this network";
+    let not_asked = model(State::NotAsked, why);
+    assert!(not_asked.model.why.is_empty(), "it did not say anything");
+    assert_eq!(not_asked.not_asked[0].why, why);
+    let nothing = identify(&[]);
+    assert!(nothing.model.why.is_empty() && nothing.not_asked.is_empty());
+
+    // And each leads to another step.
+    assert_eq!(not_asked.next.unwrap().what, Do::Ask);
+    assert_eq!(login.next.unwrap().what, Do::SignIn);
+    assert_eq!(nothing.next.unwrap().what, Do::SayWhatItIs);
+}
+
+#[test]
+fn a_value_that_says_nothing_supports_nothing() {
+    for (field, value) in [
+        ("onvif.manufacturer", "General"),
+        ("maker.model", "IPC"),
+        ("onvif.scope.hardware", "Network Camera"),
+        ("dhcp.host_name", "localhost"),
+    ] {
+        let identity = identify(&[seen(field, value)]);
+        for question in PLAIN {
+            if *question == Question::Kind {
+                continue;
+            }
+            let said = identity.said(*question).unwrap();
+            assert_eq!(said.word, Word::Unknown, "{field} {value}: {said:?}");
+        }
+        assert!(identity.label.is_none(), "{field} {value}");
+    }
+}
+
+#[test]
+fn model_serial_and_firmware_are_never_worked_out() {
+    for (name, seen) in devices() {
+        let identity = identify(&seen);
+        for question in [Question::Model, Question::Serial, Question::Firmware] {
+            let said = identity.said(question).unwrap();
+            let told = said
+                .why
+                .iter()
+                .any(|why| why.strength.is_some_and(|strength| strength <= Strength::B));
+            assert!(said.word == Word::Unknown || told, "{name}: {said:?}");
+        }
+    }
+}
+
+/// Signed in it gives the short name and to everybody the long one; the same
+/// voice says both, so neither has more behind it.
+#[test]
+fn a_name_and_its_longer_form_are_one_model_and_no_choice() {
+    let identity = identify(&[
+        seen("onvif.model", "IPC-HFW2431S-S-S2").signed_in("cred_1"),
+        seen("onvif.scope.hardware", "DH-IPC-HFW2431S-S-S2"),
+    ]);
+    let model = &identity.model;
+    assert_eq!(
+        answer(model),
+        (Some("DH-IPC-HFW2431S-S-S2"), Word::Confirmed)
+    );
+    assert!(model.against.is_empty() && model.or.is_none());
+}
+
+#[test]
+fn a_private_address_names_no_maker() {
+    let identity = identify(&[
+        seen("mac.local", true),
+        seen("port.poe_state", "delivering"),
+        seen("ports.tcp", serde_json::json!([80])),
+    ]);
+    assert_eq!(identity.brand.word, Word::Unknown);
+    assert_eq!(identity.builder.word, Word::Unknown);
+}
+
+/// The registry holds many names that begin like a maker's.
+#[test]
+fn a_scale_factory_is_no_camera_maker() {
+    for name in [
+        "Shanghai Dahua Scale Factory",
+        "Dahua",
+        "Hikvision Somebody",
+    ] {
+        let identity = identify(&[
+            seen("mac.registry", name),
+            seen("port.poe_state", "delivering"),
+        ]);
+        assert_eq!(identity.builder.word, Word::Unknown, "{name}");
+        assert_eq!(identity.kind.word, Word::Unknown, "{name}");
+    }
+}
+
+#[test]
+fn a_server_with_virtual_machines_is_no_switch() {
+    let server = [
+        seen("mac.registry", "Dell"),
+        seen("snmp.forwards", "bridge"),
+        seen("snmp.bridge_ports", 1),
+        seen("port.behind", "virtual"),
+    ];
+    let kind = identify(&server).kind;
+    let kinds = ["switch", "router"];
+    assert!(
+        !kind
+            .values()
+            .iter()
+            .any(|kind| kinds.contains(&kind.as_str())),
+        "{kind:?}"
+    );
+    // The count of ports is what tells them apart.
+    let switch = [
+        seen("snmp.forwards", "bridge"),
+        seen("snmp.bridge_ports", 24),
+    ];
+    assert_eq!(
+        answer(&identify(&switch).kind),
+        (Some("switch"), Word::Sure)
+    );
+}
+
+#[test]
+fn a_storage_box_that_streams_is_no_camera() {
+    let kind = identify(&[
+        seen("mac.registry", "Synology"),
+        seen("ports.tcp", serde_json::json!([80, 445, 554, 5000])),
+        seen("rtsp.status", 401),
+    ])
+    .kind;
+    assert_eq!(answer(&kind), (Some("storage"), Word::Possible), "{kind:?}");
+}
+
+#[test]
+fn a_list_from_before_the_last_swap_says_nothing_about_the_new_camera() {
+    let list = |connected: bool| {
+        [
+            seen("told.connected", connected),
+            seen("told.brand", "Hikvision"),
+            seen("told.model", "DS-2CD2143G0-I"),
+            seen("told.serial", "DS-2CD2143G0-I20190101AAWRD12345678"),
+        ]
+        .map(|seen| Observation {
+            via: "NVR-1".to_owned(),
+            ..seen.told()
+        })
+    };
+    let camera = [
+        seen("maker.model", "IPC-HFW2431S"),
+        seen("maker.serial", "5A0ABCDPAG12345"),
+    ];
+    let old = [&camera[..], &list(false)[..]].concat();
+    let identity = identify(&old);
+    assert_eq!(answer(&identity.model), (Some("IPC-HFW2431S"), Word::Sure));
+    assert_eq!(
+        answer(&identity.serial),
+        (Some("5A0ABCDPAG12345"), Word::Sure)
+    );
+    assert!(
+        identity
+            .model
+            .against
+            .iter()
+            .all(|why| why.family == Family::Told)
+    );
+    assert!(
+        identity.model.against[0].says.contains("not checked"),
+        "{:?}",
+        identity.model.against
+    );
+    // One that calls it connected is heard.
+    let now = identify(&list(true));
+    assert_eq!(answer(&now.model), (Some("DS-2CD2143G0-I"), Word::Sure));
+    // And its word holds for what that list says, not for what another does.
+    let mut two = list(false).to_vec();
+    two.push(Observation {
+        via: "NVR-2".to_owned(),
+        ..seen("told.connected", true).told()
+    });
+    assert_eq!(identify(&two).model.word, Word::Unknown);
+}
+
+#[test]
+fn the_order_of_evidence_changes_nothing() {
+    let packs = Packs::built_in();
+    let mut chance = Chance(1);
+    let all = devices();
+    for (name, seen) in &all {
+        // Two devices thrown together say the most that does not fit.
+        let mut seen = seen.clone();
+        seen.extend(chance.of(&all).1.iter().cloned().map(|one| Observation {
+            at: NOW - 9 * DAY,
+            ..one
+        }));
+        let first = packs.identify(&seen, NOW);
+        for _ in 0..6 {
+            for at in (1..seen.len()).rev() {
+                seen.swap(at, chance.below(at + 1));
+            }
+            assert_eq!(packs.identify(&seen, NOW), first, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_controller_is_left_alone_and_the_next_step_says_so() {
+    let identity = identify(&[seen("snmp.sys_descr", "Rockwell Automation 1756-EN2T/A")]);
+    assert!(identity.careful);
+    let port = identify(&[seen("ports.any", serde_json::json!([502]))]);
+    assert!(
+        port.careful,
+        "a port of controllers is enough to be careful"
+    );
+    let step = port.next.unwrap();
+    assert_eq!(step.what, Do::SayWhatItIs);
+    assert!(step.text.starts_with("Left alone"), "{step:?}");
+    assert!(!identify(&[seen("ports.any", serde_json::json!([80]))]).careful);
+}
+
+/// Every sentence a person reads is one: it names who says it, and it carries
+/// neither a field's name nor a name of Rust.
+#[test]
+fn every_reason_is_in_plain_words() {
+    let packs = Packs::built_in();
+    for (name, seen) in devices() {
+        let identity = packs.identify(&seen, NOW);
+        for question in PLAIN {
+            let said = identity.said(*question).unwrap();
+            for why in said.why.iter().chain(&said.against) {
+                let text = &why.says;
+                assert!(text.contains(' ') && !text.contains("${"), "{name}: {text}");
+                assert!(!text.contains(&why.field), "{name}: {text}");
+                assert!(!text.contains('\n'), "{name}: {text}");
+                assert!(
+                    why.rule
+                        .as_ref()
+                        .is_none_or(|rule| !text.contains(rule.as_str()))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn what_it_announced_and_what_it_was_asked_weigh_the_same() {
+    let asked = seen("mdns.type", "_ipp._tcp");
+    let announced = asked.clone().announced();
+    assert_eq!(announced.asked, Asked::ItAnnounced);
+    assert_eq!(
+        identify(&[asked]).kind.word,
+        identify(&[announced]).kind.word
+    );
+}
+
+#[test]
+fn a_name_is_proposed_and_never_invented() {
+    let packs = Packs::built_in();
+    let name = |seen: &[Observation], mac| identify(seen).proposed_name(&packs, mac);
+    let camera = [
+        seen("maker.class", "IPC"),
+        seen("maker.serial", "5A0ABCDPAG12e45"),
+    ];
+    let mac = Some("3c:ef:8c:00:0a:01");
+    assert_eq!(name(&camera, mac).as_deref(), Some("Camera …2E45"));
+    assert_eq!(name(&camera[..1], mac).as_deref(), Some("Camera …0A01"));
+    assert_eq!(name(&camera[..1], None), None);
+    let named = [&camera[..], &[seen("maker.label", "Gate north")]].concat();
+    assert_eq!(name(&named, mac).as_deref(), Some("Gate north"));
+    let open = [seen(
+        "rtsp.sdp",
+        "s=Media Server\na=packetization-supported:DH",
+    )];
+    assert_eq!(name(&open, mac).as_deref(), Some("Dahua device …0A01"));
+    assert_eq!(name(&[], mac).as_deref(), Some("Device …0A01"));
+}

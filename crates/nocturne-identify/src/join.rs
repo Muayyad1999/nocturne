@@ -10,6 +10,7 @@
 //! stands on more than one MAC address, or beside two serial numbers, joins
 //! nothing; it is given back as a trace of who built them.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -241,15 +242,19 @@ pub fn things(
     for (at, sighting) in sightings.iter().enumerate() {
         let identity = packs.identify(sighting.seen, now);
         for key in keys(sighting, &identity, now) {
-            // One spelling of what is shown is enough.
-            match who.range_mut(&bare(&key)..).next() {
-                Some((known, places)) if known.kind == key.kind && known.text == key.text => {
-                    places.insert(at);
-                }
-                _ => {
-                    who.insert(key, BTreeSet::from([at]));
-                }
-            }
+            // The same key may be written in two ways. One is shown, and which
+            // one must not hang on who came first.
+            let same = who
+                .range(bare(&key)..)
+                .next()
+                .map(|(known, _)| known.clone())
+                .filter(|known| known.kind == key.kind && known.text == key.text);
+            let mut places = same
+                .as_ref()
+                .and_then(|known| who.remove(known))
+                .unwrap_or_default();
+            places.insert(at);
+            who.insert(same.map_or(key.clone(), |known| known.min(key)), places);
         }
     }
 
@@ -355,12 +360,14 @@ fn macs_of(sighting: &Sighting<'_>) -> BTreeSet<String> {
         .iter()
         .filter(|seen| seen.state == State::Value && OWN_MACS.contains(&seen.field.as_str()))
         .filter(|seen| seen.source() != "told" || is_connected(&seen.via))
-        .filter_map(|seen| seen.value.as_str());
+        // A device with several lists them all in one answer.
+        .flat_map(Observation::texts);
     sighting
         .mac
+        .map(Cow::Borrowed)
         .into_iter()
         .chain(own)
-        .filter_map(mac)
+        .filter_map(|text| mac(&text))
         .filter(|mac| !SHARED_MACS.iter().any(|shared| mac.starts_with(shared)))
         .collect()
 }

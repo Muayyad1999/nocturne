@@ -591,6 +591,7 @@ fn rule(parts: &Parts, node: &Node<'_>, first_only: bool) -> Option<Rule> {
         },
     };
     let test = test(node, any_case);
+    let before = node.told();
     let (gives, careful) = match (node.get("gives"), &test) {
         (Some(at), Some(test)) => gives(parts, &at, test, strength),
         (Some(_), None) => (Vec::new(), false),
@@ -604,6 +605,8 @@ fn rule(parts: &Parts, node: &Node<'_>, first_only: bool) -> Option<Rule> {
         && !careful
         && !first_only
         && clean
+        // An answer that was refused has been told.
+        && node.told() == before
         && test.is_some()
         && node.get("gives").is_some()
     {

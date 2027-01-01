@@ -23,6 +23,8 @@ quick-xml = "0.42"
 # Reads the MAC registry of `nocturne-tools`, to see whether the registered
 # names in the packs are names it really has.
 flate2.workspace = true
+# A copy of the packs with one thing spoilt in it.
+tempfile.workspace = true
 
 [lints]
 workspace = true

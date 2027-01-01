@@ -228,6 +228,18 @@ impl<'c, 'a> Conclusion<'c, 'a> {
             return (Vec::new(), Word::Unknown);
         }
         candidates.retain(|candidate| rank(candidate) == first);
+        // A name and a longer form of it are one answer and no choice: of
+        // `IPC-HFW2431S` and `DH-IPC-HFW2431S-S-S2` the longer stays.
+        let is_part: Vec<bool> = candidates
+            .iter()
+            .map(|one| {
+                candidates
+                    .iter()
+                    .any(|whole| whole.key.about(one.key) == Fit::More)
+            })
+            .collect();
+        let mut is_part = is_part.into_iter();
+        candidates.retain(|_| is_part.next() == Some(false));
         // "A camera or a recorder" may be sure when every sign says just that.
         // Where a sign speaks for one of them and against another, nothing is
         // more than possible, and somebody should have a look.
@@ -311,9 +323,7 @@ impl<'c, 'a> Conclusion<'c, 'a> {
             } else {
                 &mut said.against
             };
-            if !list.contains(&reason) {
-                list.push(reason);
-            }
+            add(list, reason);
         }
         let mut names: Vec<String> = answers
             .iter()
@@ -331,11 +341,10 @@ impl<'c, 'a> Conclusion<'c, 'a> {
     /// Under an answer nobody has: the signs that are too weak, what was said
     /// and says nothing, and what was asked and did not say.
     fn nothing_known(&self, packs: &Packs, all: &Claims<'_>) -> Vec<Reason> {
-        let mut why: Vec<Reason> = self
-            .voices
-            .iter()
-            .map(|voice| say::reason(packs, voice.claim, voice.outweighed))
-            .collect();
+        let mut why: Vec<Reason> = Vec::new();
+        for voice in &self.voices {
+            add(&mut why, say::reason(packs, voice.claim, voice.outweighed));
+        }
         for (question, seen) in &all.idle {
             if *question == self.question {
                 why.push(say::idle(packs, seen));
@@ -348,6 +357,18 @@ impl<'c, 'a> Conclusion<'c, 'a> {
             }
         }
         why
+    }
+}
+
+/// Two rules often know the same trace, one of ours and one of the imported
+/// collection. A person reads its sentence once, from the stronger.
+fn add(list: &mut Vec<Reason>, reason: Reason) {
+    let same = |known: &Reason| {
+        (&known.says, &known.field, &known.via, known.at)
+            == (&reason.says, &reason.field, &reason.via, reason.at)
+    };
+    if !list.iter().any(same) {
+        list.push(reason);
     }
 }
 

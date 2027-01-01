@@ -204,6 +204,11 @@ impl<'p> Node<'p> {
         self.sheet.wrong(self.place(), says);
     }
 
+    /// How many mistakes its sheet has so far.
+    pub fn told(&self) -> usize {
+        self.sheet.found.borrow().len()
+    }
+
     /// Something is wrong with the key of this entry and not with what
     /// stands under it.
     fn wrong_key(&self, says: String) {

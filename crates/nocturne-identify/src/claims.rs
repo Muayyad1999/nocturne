@@ -614,8 +614,8 @@ fn model_names<'a>(packs: &'a Packs, all: &mut Claims<'a>) {
         }
     }
     let with_kind = |maker: &'a Maker| maker.models.iter().filter(|names| !names.kind.is_empty());
-    let nobody_says = known.iter().all(|maker| with_kind(maker).next().is_none());
     for model in &models {
+        let mut read = false;
         for maker in &known {
             if let Some(names) = matches(with_kind(maker), &model.answers) {
                 let kinds = names
@@ -630,13 +630,15 @@ fn model_names<'a>(packs: &'a Packs, all: &mut Claims<'a>) {
                     model.strength,
                     kinds,
                 ));
+                read = true;
             }
         }
-        if !nobody_says {
+        if read {
             continue;
         }
         // Whose model it is, nobody knows, or the label sells what others
-        // build and keeps their model names. Then it is a trace at most, and
+        // build and keeps their model names, or something names the wrong
+        // maker. Then it is a trace at most, and
         // only what all agree on who name models so; and under a label, only
         // what that label sells anyway: "SD-10" is a projector of Epson's.
         let mut agreed: Option<Vec<Kind>> = None;
