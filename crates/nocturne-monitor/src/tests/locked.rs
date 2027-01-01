@@ -807,16 +807,32 @@ async fn a_screen_rings_behind_the_lock_whatever_the_vault_has_under_its_id() {
 async fn a_secret_that_cannot_be_read_is_said_of_its_channel_and_not_of_the_list() {
     let (harness, _clock, _listener) = harness_with_a_channel().await;
     harness
+        .rpc(
+            "notify.channels.save",
+            json!({"name": "mail", "kind": "email", "password": "a mail password",
+                   "email": {"host": "mail.example.net", "port": 587, "starttls": "required",
+                             "username": "nocturne", "from": "nocturne@example.net",
+                             "to": ["noc@example.net"]}}),
+        )
+        .await;
+    harness
         .app
         .store()
         .with(|conn| conn.execute("UPDATE secrets SET ciphertext = x'00'", []))
         .unwrap();
     let listed = harness.rpc("notify.channels.list", json!({})).await;
-    assert_eq!(listed.as_array().map(Vec::len), Some(2), "{listed}");
-    assert_eq!(listed[0]["locked"], false);
-    let why = listed[0]["refused"].as_str().expect("it says why");
-    assert!(why.contains("cannot be decrypted"), "{why}");
-    assert_eq!(listed[1]["refused"], Value::Null);
+    let of = |name: &str| {
+        listed
+            .as_array()
+            .and_then(|all| all.iter().find(|channel| channel["name"] == name))
+            .unwrap_or_else(|| panic!("{name} is listed: {listed}"))
+    };
+    for name in ["hook", "mail"] {
+        assert_eq!(of(name)["locked"], false);
+        let why = of(name)["refused"].as_str().expect("it says why");
+        assert!(why.contains("cannot be decrypted"), "{why}");
+    }
+    assert_eq!(of("Nocturne screens")["refused"], Value::Null);
 }
 
 // ------------------------------------------------------------ the one alert
