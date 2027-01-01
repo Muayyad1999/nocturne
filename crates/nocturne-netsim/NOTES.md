@@ -142,8 +142,7 @@ Spec: `docs/dev/spec-netsim.md` (*The lab radio*) and `docs/dev/spec-radio.md` (
   longer hold drop, due finds are made, the next find of each searching radio is scheduled at its
   exact instant, and links, carriers and the peers table follow. Idempotent; never a tick.
 * The air in C1 is noise-free: thermal floor by width, rates from the engine's default table.
-  C2 adds `scan`, the RF environment, the 10 s drop and radar; C3 the schedules, marks, the two
-  time forms, the other node options (`NodeOptions`) and the faults.
+  C2 added `scan`, the RF environment, the 10 s drop and radar; C3 is below.
 * Tests: `tests/radio.rs` (the six named in the spec, the fuzz test, and what they rest on).
 * Review (3 Dec): a scan list may hold `default` among frequencies (`ScanEntry`; preparing a
   station whose list is `default` writes `default,5745,5795`); booting loads a stored radio line
@@ -151,3 +150,14 @@ Spec: `docs/dev/spec-netsim.md` (*The lab radio*) and `docs/dev/spec-radio.md` (
   `BVI1` can be made again after `no interface BVI1`. Tests added for each, and for the instants
   the walk counts from (root, search, air), a root restarting on its own channel, which station
   a lowered `max-stations` sends away, the clock across a restart, and the key in every read.
+* C3, the schedule: the entry and its quoting in `device/schedule.rs` (`DeviceConfig.schedules`),
+  the commands in `device/ios/schedule.rs`, the runs in `sim/schedule.rs`. An entry's wake-up
+  carries a token, so one of an entry that was removed or timed anew finds nothing to do. The
+  text runs line by line through an `IosShell` whose `scheduled` names the entry; whatever that
+  shell would wait for, ask or close ends the run. `store` rewrites radio and schedule lines of
+  the startup configuration together.
+* C3, options and faults: `Node.options` and `Node.faulty` (`NodeFaults`, rebuilt from the standing
+  faults on every `inject` and `clear_fault`) are read where the behaviour is, and nowhere else. Tests:
+  `tests/radio_guard.rs`; the fuzz test in `tests/radio.rs` sets and injects all of them.
+* C3, lost copies: `Meta.copy` marks a frame that left by several ports. Its loss is `Why::CopyLost`,
+  kept apart in `TraceState.lost_copy` until a copy of the same PDU arrives.

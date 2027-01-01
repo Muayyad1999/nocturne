@@ -180,9 +180,9 @@ pub(crate) struct TraceState {
     /// `seq` of the event that delivered the request to its destination.
     pub(crate) delivered: Option<u32>,
     /// The most telling drop so far, lost copies aside.
-    worst: Option<Drop>,
+    worst: Option<Halted>,
     /// The latest copy that was lost of a PDU no copy of which has arrived.
-    lost_copy: Option<Drop>,
+    lost_copy: Option<Halted>,
     /// The PDUs of the trace that got where they were meant to go.
     arrived: BTreeSet<u64>,
     /// A negative answer the origin received (refused, unreachable).
@@ -192,7 +192,7 @@ pub(crate) struct TraceState {
 
 /// A frame of a trace that went no further, and why.
 #[derive(Clone, Debug)]
-pub(crate) struct Drop {
+pub(crate) struct Halted {
     pub(crate) why: Why,
     pdu: u64,
     pub(crate) seq: u32,
@@ -202,7 +202,7 @@ pub(crate) struct Drop {
 
 impl TraceState {
     /// The drop that says most about why the PDU failed.
-    pub(crate) fn telling(&self) -> Option<&Drop> {
+    pub(crate) fn telling(&self) -> Option<&Halted> {
         self.worst
             .iter()
             .chain(&self.lost_copy)
@@ -397,7 +397,7 @@ impl World {
                 (PacketEventKind::Dropped, Some(Why::CopyLost))
                     if state.arrived.contains(&note.event.pdu) => {}
                 (PacketEventKind::Dropped, Some(why)) => {
-                    let drop = Drop {
+                    let drop = Halted {
                         why,
                         pdu: note.event.pdu,
                         seq: note.event.seq,
@@ -853,7 +853,7 @@ pub(crate) fn trace_summary(state: &TraceState, nodes: &BTreeMap<NodeId, Node>) 
             micros % 1000
         );
     }
-    let failed_at = |drop: &Drop| {
+    let failed_at = |drop: &Halted| {
         let name = nodes.get(&drop.at).map_or("?", |n| n.name.as_str());
         format!("{} failed at {name}: {}", state.what, drop.text)
     };

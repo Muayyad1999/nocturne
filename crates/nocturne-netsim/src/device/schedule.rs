@@ -1,7 +1,7 @@
 //! The lab radio's schedule: an entry runs exec lines some time after it was
 //! added, or after the node started with it, and again every time that long has
 //! passed. This is the platform's own way back from a change that cut it off
-//! (`docs/dev/spec-netsim.md`, *The schedule and the marks*).
+//! (`docs/dev/spec-netsim.md`, *The lab radio*).
 //!
 //! Here is what an entry is and how its text is written. Typing one is
 //! `device/ios/schedule.rs`; running it is `sim/schedule.rs`.
