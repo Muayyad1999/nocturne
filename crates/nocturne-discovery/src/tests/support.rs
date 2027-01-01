@@ -434,6 +434,12 @@ impl SessionHandler for Console {
 /// crawl over the real network is tested from one of these. Keep the handle:
 /// dropping it stops the server.
 pub async fn on_the_network(lab: &Lab, fake: &FakeDevice, site: &str) -> (String, ServerHandle) {
+    // Every fake comes with 10.0.0.2 on its management interface, which in
+    // these tests is SW2's. A crawl reads the addresses of a device it goes
+    // through, so each has that one only where a test says so.
+    if fake.with(|state| state.interface_brief().contains(" 10.0.0.2 ")) {
+        readdress(fake, "172.31.255.1");
+    }
     let server = serve_ssh(
         SshServerConfig {
             bind: "127.0.0.1:0".parse().expect("a loopback address"),

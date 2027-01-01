@@ -377,6 +377,9 @@ async fn a_crawl_goes_through_the_devices_it_reaches_and_never_round_a_loop() {
     let mut chain = chain().await;
     let lab = &chain.lab;
     let (sw1, community) = (chain.sw1.clone(), chain.community.clone());
+    // SW1 holds the address SW2 knows it by, which the crawl learns when it
+    // reads SW1.
+    support::readdress(&chain.fakes[0], "10.0.0.1");
     // SW2 is managed too, by another address than the one its neighbours
     // report — which Nocturne knows because it collected the interface. The
     // crawl can read it in turn, and that is the only way to reach SW3.
@@ -417,12 +420,13 @@ async fn a_crawl_goes_through_the_devices_it_reaches_and_never_round_a_loop() {
     assert_eq!(
         addresses,
         ["10.0.0.1", "10.0.0.2", "10.0.0.3"],
-        "SW2 (already managed), SW3 beyond it, and — honestly — SW1 itself, which Nocturne manages at another address and has never been asked what its other addresses are"
+        "SW1 and SW2, already managed, and SW3 beyond them"
     );
     assert_eq!(support::host_at(&hosts, "10.0.0.2")["device_id"], sw2);
     assert_eq!(
         support::host_at(&hosts, "10.0.0.1")["device_id"],
-        json!(null)
+        sw1,
+        "the same device, reached by another of its addresses"
     );
 
     let sw3 = support::host_at(&hosts, "10.0.0.3");
@@ -450,31 +454,6 @@ async fn a_crawl_goes_through_the_devices_it_reaches_and_never_round_a_loop() {
         lab.app.store().list::<Device>(DEVICES).unwrap().len(),
         2,
         "nothing was added: `add` was not asked for"
-    );
-
-    // Once SW1's interfaces have been collected, the address its neighbour
-    // reports is recognised as SW1 and stops being offered as a find.
-    nocturne_app::collect::store(
-        &lab.app,
-        &sw1,
-        nocturne_drivers::model::Kind::Interfaces,
-        vec![json!({"name": "Vlan1", "ipv4": ["10.0.0.1/24"]})],
-        "cli",
-    )
-    .unwrap();
-    let (scan_id, _) = crawl(
-        lab,
-        json!({
-            "seed_device_ids": [sw1], "depth": 3,
-            "credential_ids": [community], "use_arp": false,
-        }),
-    )
-    .await;
-    let hosts = support::hosts(&lab.app, &scan_id).await;
-    assert_eq!(
-        support::host_at(&hosts, "10.0.0.1")["device_id"],
-        sw1,
-        "the same device, reached by another of its addresses"
     );
     let new = lab
         .app
@@ -914,6 +893,69 @@ async fn an_empty_list_of_seeds_is_refused_and_does_not_become_every_device() {
     let mut seeds: Vec<&str> = record["targets"].as_str().unwrap().split(", ").collect();
     seeds.sort_unstable();
     assert_eq!(seeds, ["SW1", "SW2"]);
+}
+
+#[tokio::test]
+async fn a_device_a_crawl_reads_is_not_found_again_at_its_other_addresses() {
+    let (lab, probes) = support::lab(&[]).await;
+    let community = support::snmp_credential(&lab.app, "campus-ro", "public").await;
+    // SW1 is managed at an address of its own. Its ARP table holds 10.0.4.1,
+    // which is its own Vlan1 (IOS lists those beside the hosts), and 10.0.4.2,
+    // a switch nobody manages yet.
+    let fake = FakeDevice::new("SW1");
+    arp_table(&fake, 2);
+    support::readdress(&fake, "10.0.4.1");
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+    for (address, name) in [("10.0.4.1", "SW1"), ("10.0.4.2", "SW2")] {
+        probes.host(
+            address,
+            FakeHost::alive().snmp("public", support::ios_sysinfo(name)),
+        );
+    }
+
+    let request = json!({
+        "seed_device_ids": [sw1], "depth": 1, "credential_ids": [community], "add": true,
+    });
+    let (scan_id, job) = crawl(&lab, request).await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let devices: Vec<Device> = lab.app.store().list(DEVICES).unwrap();
+    let mut names: Vec<&str> = devices.iter().map(|device| device.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["SW1", "SW2"], "SW1 is there once: {:?}", job.log);
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    assert_eq!(support::host_at(&hosts, "10.0.4.1")["device_id"], sw1);
+    assert!(
+        probes.sent().iter().all(|sent| sent.address == "10.0.4.2"),
+        "what is managed is not probed: {:?}",
+        probes.sent()
+    );
+}
+
+#[tokio::test]
+async fn a_device_that_does_not_show_its_addresses_is_named_as_one_that_may_be_listed_twice() {
+    let (lab, _probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
+    arp_table(&fake, 1);
+    fake.with(|state| {
+        state
+            .outputs
+            .insert("show ip interface brief".to_string(), REFUSED.to_string())
+    });
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+
+    let (scan_id, job) = crawl(&lab, json!({"seed_device_ids": [sw1], "depth": 1})).await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let record = scan_record(&lab, &scan_id).await;
+    assert_eq!(record["found"], 1, "its tables were read all the same");
+    assert_eq!(record["devices_read"], 1, "{record:#}");
+    assert!(
+        job.log.iter().any(|line| line.level == "warn"
+            && line
+                .message
+                .starts_with("`SW1`: the addresses of its own interfaces could not be read")),
+        "{:?}",
+        job.log
+    );
 }
 
 #[tokio::test]

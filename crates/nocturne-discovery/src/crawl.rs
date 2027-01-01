@@ -16,6 +16,8 @@
 //!   read-only command gate with the device's own credential. A candidate
 //!   that is not in the inventory is probed exactly like a scan host —
 //!   never logged into.
+//! * **A device it reads is not new at another of its addresses.** What its
+//!   interfaces hold is read with its tables when nothing has read it yet.
 //! * **It never crawls into something it could not identify.** A candidate
 //!   becomes a seed for the next level only when it is in the inventory, or
 //!   when `add` was asked for *and* the profile registry recognised it. What
@@ -830,7 +832,8 @@ async fn read_lab_addresses(ctx: &JobCtx, lab: &str, tried: &mut HashSet<String>
     Ok(())
 }
 
-/// Read one device's neighbour, ARP and route tables through the core.
+/// Read one device's neighbour, ARP and route tables through the core, and the
+/// addresses of its own interfaces when they are not known yet.
 ///
 /// `lab` is the lab the device lives in, if it does: then so do the addresses
 /// it reports.
@@ -849,6 +852,16 @@ async fn read_tables(
     if use_routes {
         kinds.push(Kind::Routes);
     }
+    // Its own addresses too, when nothing has read them yet: an ARP table
+    // lists the device's own interfaces beside the hosts, and a neighbour
+    // names the one that faces it. Each would be a new find of a device that
+    // is managed already, and a crawl that adds would add it again under each.
+    // (A lab's devices are read all at once, in `read_lab_addresses`.)
+    let own_unknown = identify::lab_of(device).is_none()
+        && collect::latest(&app, &device.id, Kind::Interfaces)?.is_none();
+    if own_unknown {
+        kinds.push(Kind::Interfaces);
+    }
     let snapshot = ctx.race(collect::run(&app, &device.id, &kinds)).await?;
     for problem in &snapshot.problems {
         ctx.device(
@@ -864,6 +877,16 @@ async fn read_tables(
         return Err(AppError::unavailable(
             "it gave none of the tables this crawl asked for",
         ));
+    }
+    if own_unknown && snapshot.interfaces.is_none() {
+        ctx.device(
+            &device.id,
+            "warn",
+            format!(
+                "`{}`: the addresses of its own interfaces could not be read, so it may be listed as new at another of them",
+                device.name
+            ),
+        );
     }
 
     let mut candidates = Vec::new();
