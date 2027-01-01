@@ -90,8 +90,10 @@ cli:
   # The pager of an interactive terminal, one page at a time. Never `d`: on
   # 7.16.2 "dump" does not print the rest, it writes what was shown to the
   # file `console-dump.txt` on the router, and the listing never ends.
+  # A listing wider than the terminal can be moved sideways too, and says so:
+  # `-- [Q quit|D dump|right|down]`.
   pager:
-    pattern: '-- \[Q quit\|D dump\|(?:down|up)\]'
+    pattern: '-- \[Q quit\|D dump\|(?:(?:left|right|up|down)\|?)+\]'
     key: ' '
   # RouterOS sends a bare carriage return; a line feed leaves the line unsent.
   newline: "\r"

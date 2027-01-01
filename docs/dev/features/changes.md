@@ -341,7 +341,7 @@ Per device (in `options.parallel` lanes, in target order):
 2. Snapshot what verification needs (`collect::run_on` for neighbors /
    interfaces / routes as requested) — best effort: a kind the platform
    cannot collect disables that check with a note, it does not fail the change.
-   After a read that failed the device has to come back to its prompt before
+   After these reads the device has to come back to its prompt before
    anything else is typed; where it does not, the target ends `failed` and
    nothing was sent (a line typed at a pager is half taken for keys).
 3. Store the pre-change running-config (`before_version_id`), pin it.

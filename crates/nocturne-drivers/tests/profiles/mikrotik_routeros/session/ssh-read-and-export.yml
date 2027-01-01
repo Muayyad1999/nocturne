@@ -18,7 +18,7 @@ dialogue:
   # The pager as 7.16.2 draws it: the line is taken back with a carriage
   # return, and a page may be followed by another.
   - key: " "
-    send: "\r 2 D address=10.9.9.9/32 network=10.9.9.9 interface=pppoe-out1 actual-interface=pppoe-out1 \r\n\r\n-- [Q quit|D dump|down]\r"
+    send: "\r 2 D address=10.9.9.9/32 network=10.9.9.9 interface=pppoe-out1 actual-interface=pppoe-out1 \r\n\r\n-- [Q quit|D dump|right|down]\r"
   - key: " "
     send: " 3   address=10.9.9.10/32 network=10.9.9.10 interface=lo actual-interface=lo \r\n\r\n\r\r\r\r[nocturne-ro@core-rtr] >                                  \r[nocturne-ro@core-rtr] > "
   - recv: /ip adress print

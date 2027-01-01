@@ -517,11 +517,11 @@ async fn apply_device(
     // A read that was given up on may still be waiting for something: a key at
     // a pager, an answer. The next line would be taken for that, and what is
     // left of it for a command. So nothing is sent before the prompt is back.
-    if !baseline.notes.is_empty()
-        && let Err(err) = cli.session().sync().await
-    {
+    // Asked after every snapshot, because a read the device type calls
+    // optional fails without a note.
+    if wanted && let Err(err) = cli.session().sync().await {
         let message = format!(
-            "nothing was sent: after a read that failed, `{}` did not come back to its prompt ({err}), and a line sent now could be taken for something else",
+            "nothing was sent: after what was read from it, `{}` did not come back to its prompt ({err}), and a line sent now could be taken for something else",
             device.name
         );
         run.fail(TargetState::Failed, message);
