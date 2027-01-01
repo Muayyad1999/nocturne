@@ -342,9 +342,13 @@ fn natural(text: &str) -> Vec<(String, u64)> {
     parts
 }
 
-fn compare(key: &str, a: &Seen<'_>, b: &Seen<'_>) -> AppResult<Ordering> {
+const SORTS: [&str; 7] = [
+    "place", "number", "name", "address", "switch", "maker", "state",
+];
+
+fn compare(key: &str, a: &Seen<'_>, b: &Seen<'_>) -> Ordering {
     let last = |text: Option<&str>| (text.is_none(), text.unwrap_or_default().to_lowercase());
-    Ok(match key {
+    match key {
         "place" => walking(a, b),
         "number" => {
             let number = |seen: &Seen<'_>| (seen.camera.number.is_none(), seen.camera.number);
@@ -376,17 +380,20 @@ fn compare(key: &str, a: &Seen<'_>, b: &Seen<'_>) -> AppResult<Ordering> {
             };
             rank(a).cmp(&rank(b)).then_with(|| walking(a, b))
         }
-        other => {
-            return Err(AppError::invalid(format!(
-                "the list is sorted by place, number, name, address, switch, maker or state, not by `{other}`"
-            )));
-        }
-    })
+        // `list` refuses every other word.
+        _ => Ordering::Equal,
+    }
+}
+
+/// As [`facets`] counts them: `SÜD` and `Süd` are one building there, and the
+/// filter behind that number has to show both.
+fn same(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
 }
 
 /// Whether this is what somebody pasted: exactly, in any spelling.
-fn is_called(seen: &Seen<'_>, text: &str) -> bool {
-    let same = |known: &str| !known.is_empty() && known.eq_ignore_ascii_case(text);
+fn is_called(seen: &Seen<'_>, text: &str, as_mac: Option<&String>) -> bool {
+    let same = |known: &str| !known.is_empty() && same(known, text);
     let device = &seen.row.device;
     same(&device.name)
         || same(&device.address)
@@ -403,7 +410,7 @@ fn is_called(seen: &Seen<'_>, text: &str) -> bool {
             .is_some_and(|facts| same(&facts.serial))
         || seen.camera.label.as_ref().is_some_and(|label| {
             label.serial.as_deref().is_some_and(same)
-                || (label.mac.is_some() && label.mac == mac(text))
+                || (as_mac.is_some() && label.mac.as_ref() == as_mac)
         })
 }
 
@@ -457,7 +464,11 @@ pub async fn list(app: &App, params: Params) -> AppResult<Listed> {
                     continue;
                 }
                 let mut found = false;
-                for seen in all.iter().filter(|seen| is_called(seen, text)) {
+                let as_mac = mac(text);
+                for seen in all
+                    .iter()
+                    .filter(|seen| is_called(seen, text, as_mac.as_ref()))
+                {
                     wanted.insert(seen.row.device.id.clone());
                     found = true;
                 }
@@ -482,7 +493,7 @@ pub async fn list(app: &App, params: Params) -> AppResult<Listed> {
                 && params
                     .place
                     .as_ref()
-                    .is_none_or(|place| seen.building().eq_ignore_ascii_case(place.trim()))
+                    .is_none_or(|place| same(seen.building(), place.trim()))
                 && params.on.as_ref().is_none_or(|on| seen.on(on))
                 && params.kind.is_none_or(|kind| seen.kind == kind)
                 && params.state.is_none_or(|state| seen.camera.state == state)
@@ -495,10 +506,10 @@ pub async fn list(app: &App, params: Params) -> AppResult<Listed> {
                     .group
                     .is_none_or(|group| seen.group == group && seen.kind == Kind::Camera)
                 && params.maker.as_ref().is_none_or(|maker| {
-                    seen.maker().unwrap_or_default().eq_ignore_ascii_case(maker)
+                    same(seen.maker().unwrap_or_default(), maker)
                 })
                 && params.tag.as_ref().is_none_or(|tag| {
-                    device.tags.iter().any(|known| known.eq_ignore_ascii_case(tag))
+                    device.tags.iter().any(|known| same(known, tag))
                 })
         })
         .collect();
@@ -510,16 +521,19 @@ pub async fn list(app: &App, params: Params) -> AppResult<Listed> {
         ),
         None => ("place".into(), false),
     };
+    // Before the sorting, so that a wrong one is refused for an empty list too.
+    if !SORTS.contains(&key.as_str()) {
+        return Err(AppError::invalid(format!(
+            "the list is sorted by {}, not by `{key}`",
+            SORTS.join(", ")
+        )));
+    }
     if query.is_empty() || params.sort.is_some() {
         if !query.is_empty() {
             found.retain(|seen| fit(seen, query).is_some());
         }
-        // Asked once, so that a wrong key is refused for an empty list too.
-        if let Some(seen) = found.first() {
-            compare(&key, seen, seen)?;
-        }
         found.sort_by(|a, b| {
-            let order = compare(&key, a, b).unwrap_or(Ordering::Equal);
+            let order = compare(&key, a, b);
             if backwards { order.reverse() } else { order }
         });
     } else {

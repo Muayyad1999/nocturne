@@ -133,7 +133,15 @@ export function useSaving(): Saving {
       toast.success(SAVED.undone);
       tellConflicts(saved);
     } catch (error) {
-      toast.error(SAVED.undoFailed, { description: toRpcError(error).message });
+      const { code, message } = toRpcError(error);
+      // Nothing of it was taken back. Gone, or taken back already, stays so;
+      // anything else can be put right, and the step is still there.
+      const again = code !== 'not_found' && code !== 'conflict';
+      toast.error(SAVED.undoFailed, {
+        description: message,
+        duration: null,
+        action: again ? { label: SAVED.again, onSelect: () => void undo(step) } : undefined,
+      });
     } finally {
       // Refused or done: a second press must reach the one before it.
       forget(step);

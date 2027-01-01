@@ -111,6 +111,12 @@ const PREVIEW: TableColumn<PreviewRow>[] = [
   },
 ];
 
+/** `SW-9 Gi1/0/7` and `SW-9` are on `SW-9`; `SW-9-EAST` is not. */
+function begins(cell: string | undefined, name: string): boolean {
+  const text = cell?.trim().toLowerCase() ?? '';
+  return text.startsWith(name.toLowerCase()) && !/^[\p{L}\p{N}_.-]/u.test(text.slice(name.length));
+}
+
 interface BoxDraft {
   take: boolean;
   building: string;
@@ -226,14 +232,13 @@ export function AddDialog({ onClose }: AddDialogProps) {
       },
     ];
   });
-  const coming = new Set(wanted.map((box) => box.name));
   const settled: CameraAdded | null = dry && {
     ...dry,
     // No remark that a switch is missing that is being written down here.
     remarks: dry.remarks.filter(
       (one) =>
         one.field !== 'hangs_on' ||
-        !coming.has(rows.find((row) => row.row === one.row)?.hangs_on?.trim() ?? ''),
+        !wanted.some((box) => begins(rows.find((row) => row.row === one.row)?.hangs_on, box.name)),
     ),
   };
   const preview = previewOf(rows, settled, mode === 'paste' ? read : null);

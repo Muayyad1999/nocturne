@@ -14,12 +14,19 @@ use parking_lot::Mutex;
 use serde_json::json;
 use tokio::sync::Notify;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
+use tokio::time::Instant;
 
 use crate::model::Kind;
 use crate::{db, place};
 
 /// How long changes are gathered before they are told.
 pub const GATHER: Duration = Duration::from_millis(500);
+/// Monitoring reads the ports of every switch again all day. Two hundred
+/// switches are one reading every second and a half, each of them may concern
+/// any camera, and a page that asked for the whole list each time would do
+/// nothing else. Such a reading seldom moves a camera, so it may wait this
+/// long; a table of addresses, which a person asks for, does not.
+pub const PORTS_WAIT: Duration = Duration::from_secs(15);
 /// More than these in one event, and it says `more` instead of who.
 pub const MOST_IDS: usize = 500;
 
@@ -52,6 +59,53 @@ struct Gathered {
 pub struct Gather {
     gathered: Mutex<Gathered>,
     wake: Notify,
+    ports: Mutex<Ports>,
+}
+
+/// What became of the last ports that were read.
+#[derive(Default)]
+struct Ports {
+    told: Option<Instant>,
+    /// Somebody waits already, and tells for all that come meanwhile.
+    waiting: bool,
+}
+
+/// Ports were read again: told at once after a quiet time, else with all that
+/// come until the wait is over.
+fn ports_were_read(app: &App) {
+    let wait = {
+        let gather = app.state::<Gather>();
+        let mut ports = gather.ports.lock();
+        if ports.waiting {
+            return;
+        }
+        let wait = ports
+            .told
+            .and_then(|told| PORTS_WAIT.checked_sub(told.elapsed()))
+            .filter(|wait| !wait.is_zero());
+        match wait {
+            None => ports.told = Some(Instant::now()),
+            Some(_) => ports.waiting = true,
+        }
+        wait
+    };
+    let Some(wait) = wait else {
+        tell(app, &[], What::Where);
+        return;
+    };
+    app.spawn("cameras.ports", {
+        let app = app.clone();
+        async move {
+            tokio::time::sleep(wait).await;
+            {
+                let gather = app.state::<Gather>();
+                let mut ports = gather.ports.lock();
+                ports.told = Some(Instant::now());
+                ports.waiting = false;
+            }
+            tell(&app, &[], What::Where);
+        }
+    });
 }
 
 /// Say that something about these cameras is not as it was. No ids: some of
@@ -153,16 +207,17 @@ fn heard(app: &App, event: &Event, answering: &mut HashMap<String, Option<bool>>
             }
         }
         "collect.updated" => {
-            let concerns = event.payload["kinds"].as_array().is_some_and(|kinds| {
-                kinds.iter().any(|kind| {
-                    ["mac_table", "arp", "neighbors", "interfaces"]
-                        .iter()
-                        .any(|known| kind == known)
-                })
-            });
-            if concerns {
+            let has = |wanted: &[&str]| {
+                event.payload["kinds"]
+                    .as_array()
+                    .is_some_and(|kinds| wanted.iter().any(|one| kinds.iter().any(|k| k == one)))
+            };
+            if has(&["mac_table", "arp", "neighbors"]) {
                 place::throw_away(app);
                 tell(app, &[], What::Where);
+            } else if has(&["interfaces"]) {
+                place::throw_away(app);
+                ports_were_read(app);
             }
         }
         // Somebody moved a box on a drawing; nothing hangs elsewhere for it.

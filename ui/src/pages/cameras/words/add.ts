@@ -76,7 +76,8 @@ export function joinedBy(by: string): string {
 }
 
 export function differs(field: string, here: string, list: string): string {
-  return `${field}: here ${here}, on the list ${list}`;
+  const name = (FIELD as Record<string, string>)[field] ?? field;
+  return `${name}: here ${here}, on the list ${list}`;
 }
 
 export const BOXES = {

@@ -65,6 +65,20 @@ it('an edit that can no longer be taken back does not block the one before it', 
   expect(undone()).toEqual([`s${first + 1}`, `s${first}`]);
 });
 
+it('a step that was refused can be taken back once its reason is gone', async () => {
+  await save();
+  engine.undo = () => {
+    throw new RpcError('invalid', 'the vault is locked');
+  };
+  await act(() => saving.undo());
+  expect(text()).toContain('the vault is locked');
+  engine.undo = () => NOTHING;
+  await press('Try again');
+  await settled();
+  expect(undone()).toEqual([`s${step}`, `s${step}`]);
+  expect(text()).toContain('Taken back');
+});
+
 it('a field somebody else wrote meanwhile is named with who wrote it', async () => {
   engine.save = () => ({
     rows: [],

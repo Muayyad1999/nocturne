@@ -184,10 +184,13 @@ fn read(app: &App, params: Params) -> AppResult<Value> {
         }
         (None, Some(path), None) => {
             app.require_local_access("reading a file of this computer")?;
-            let size = std::fs::metadata(&path)
-                .map_err(|err| AppError::invalid(format!("the file cannot be read: {err}")))?
-                .len();
-            if size > MOST_BYTES as u64 {
+            let file = std::fs::metadata(&path)
+                .map_err(|err| AppError::invalid(format!("the file cannot be read: {err}")))?;
+            // A device file says it is empty and never ends.
+            if !file.is_file() {
+                return Err(AppError::invalid("this is not a file"));
+            }
+            if file.len() > MOST_BYTES as u64 {
                 return Err(AppError::invalid("the file is larger than 16 MB"));
             }
             let bytes = Zeroizing::new(

@@ -2,6 +2,12 @@
 
 use nocturne_app::error::{AppError, AppResult};
 
+/// More columns and lines than any list of cameras has. Every line is made as
+/// wide as the widest, so one line of a million commas in a long file would
+/// take all the memory there is.
+const MOST_COLUMNS: usize = 200;
+const MOST_LINES: usize = 20_000;
+
 /// The lines that hold anything, each with its number in the list.
 #[derive(Debug, Default, PartialEq)]
 pub struct Table {
@@ -83,16 +89,23 @@ pub fn table(text: &str) -> AppResult<Table> {
                     .position()
                     .map_or(0, |at| usize::try_from(at.line()).unwrap_or(0))
                     + skip;
+                if record.len() > MOST_COLUMNS {
+                    return Err(AppError::invalid(format!(
+                        "line {line} of the list has {} cells; a list has {MOST_COLUMNS} columns \
+                         at most",
+                        record.len()
+                    )));
+                }
                 push(
                     &mut table,
                     line,
                     record.iter().map(str::to_string).collect(),
-                );
+                )?;
             }
         }
         None => {
             for (at, line) in text.lines().enumerate() {
-                push(&mut table, at + 1, loose(line));
+                push(&mut table, at + 1, loose(line))?;
             }
         }
     }
@@ -105,12 +118,18 @@ pub fn table(text: &str) -> AppResult<Table> {
     Ok(table)
 }
 
-fn push(table: &mut Table, line: usize, cells: Vec<String>) {
+fn push(table: &mut Table, line: usize, cells: Vec<String>) -> AppResult<()> {
     if cells.iter().all(|cell| cell.trim().is_empty()) {
-        return;
+        return Ok(());
+    }
+    if table.lines.len() == MOST_LINES {
+        return Err(AppError::invalid(format!(
+            "the list has more than {MOST_LINES} lines"
+        )));
     }
     table.width = table.width.max(cells.len());
     table.lines.push((line, cells));
+    Ok(())
 }
 
 /// The sign between two cells: the one that is in most lines, and among
@@ -200,6 +219,16 @@ mod tests {
                 ["Yard", "", "3c:ef:8c:00:4f:21"]
             ]
         );
+    }
+
+    #[test]
+    fn a_list_wider_or_longer_than_any_list_is_refused_and_not_laid_out() {
+        let wide = format!("a,b\n{}\n", ",".repeat(1_000_000));
+        let why = table(&wide).unwrap_err().message;
+        assert!(why.starts_with("line 2 of the list has 1000001"), "{why}");
+        let long = "a,b\n".repeat(MOST_LINES + 1);
+        assert!(table(&long).unwrap_err().message.contains("20000 lines"));
+        assert_eq!(table(&long[4..]).unwrap().lines.len(), MOST_LINES);
     }
 
     #[test]
