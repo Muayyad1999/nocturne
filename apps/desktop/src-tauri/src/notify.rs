@@ -1195,8 +1195,9 @@ mod tests {
         builder.router.add(
             "notify.channels.list",
             |_: App, _: nocturne_app::NoParams| async {
-                let broken: Option<Value> = None;
-                Ok(broken.expect("a fault in the engine"))
+                panic!("a fault in the engine");
+                #[allow(unreachable_code)]
+                Ok(Value::Null)
             },
         );
         let app = builder.build();

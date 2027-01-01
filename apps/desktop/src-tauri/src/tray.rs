@@ -921,7 +921,7 @@ mod tests {
         let counts = counted(&app);
         tokio::time::sleep(READ_EVERY * 2).await;
         assert_eq!(asked.load(Ordering::SeqCst), 1);
-        assert_eq!(*counts.lock(), [], "not read is not zero");
+        assert!(counts.lock().is_empty(), "not read is not zero");
         tokio::time::sleep(ASK_AGAIN).await;
         assert_eq!(*counts.lock(), [2]);
     }
