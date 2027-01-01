@@ -1,0 +1,1 @@
+[{"name": "an unknown kind over several lines is refused without saying why", "file": "crates/nocturne-drivers/src/typed.rs", "old": "!text.contains('\\n') && ends", "new": "(ends || text.contains('\\n'))", "test": "cargo test -p nocturne-drivers --lib typed"}]
