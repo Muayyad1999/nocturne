@@ -21,10 +21,10 @@ import { Skeleton } from '@/design/Skeleton';
 import { Spinner } from '@/design/Spinner';
 import { StatusDot } from '@/design/StatusDot';
 import { Tooltip } from '@/design/Tooltip';
-import { fuzzyFilter } from '@/lib/fuzzy';
 import { deviceStateLabel, deviceTone, type InventoryDevice } from './inventory';
 import { adhocFor, parseQuickConnect, targetLabel } from './quickconnect';
 import type { Recent } from './recents';
+import { findDevices } from './search';
 import styles from './SessionList.module.css';
 
 export interface LocalAccess {
@@ -112,14 +112,7 @@ export function SessionList({
   const parsed = parseQuickConnect(target, transport);
   const problem = touched && target.trim() !== '' && !parsed.ok ? parsed.problem : null;
 
-  const matches = useMemo(() => {
-    const all = devices ?? [];
-    if (query.trim() === '') return all;
-    return fuzzyFilter(all, query, {
-      text: (device) => device.name,
-      keywords: (device) => [device.address, device.site, device.role, device.profile, ...device.tags],
-    }).map((result) => result.item);
-  }, [devices, query]);
+  const { devices: matches, entered } = useMemo(() => findDevices(devices ?? [], query), [devices, query]);
 
   const liveByDevice = new Map<string, SessionInfo>();
   for (const session of sessions) {
@@ -137,14 +130,14 @@ export function SessionList({
   const rowButtons = () => [...(deviceRows.current?.querySelectorAll('button') ?? [])];
 
   // A name and Enter, which is all somebody does who has a caller waiting.
-  // Not without a name: an Enter in the empty field asks for no device.
+  // Not one that is only like the name (see search.ts): the list says so, and
+  // Down and Enter choose from it.
   const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
-    const first = matches[0];
-    if (event.key === 'Enter' && query.trim() !== '' && first) {
+    if (event.key === 'Enter' && entered) {
       event.preventDefault();
-      go(first);
-    } else if (event.key === 'ArrowDown' && first) {
+      go(entered);
+    } else if (event.key === 'ArrowDown' && matches.length > 0) {
       event.preventDefault();
       rowButtons()[0]?.focus();
     }
@@ -254,6 +247,11 @@ export function SessionList({
             />
           ) : (
             <div ref={deviceRows} className={styles.rows} onKeyDown={onRowKeyDown}>
+              {query.trim() !== '' && !entered && (
+                <p className={styles.note} role="status">
+                  No name holds “{query.trim()}”. These are like it: choose one with ↓ and Enter.
+                </p>
+              )}
               {matches.map((device) => {
                 const live = liveByDevice.get(device.id);
                 return (

@@ -749,12 +749,25 @@ test.describe('Terminal', () => {
     await expectOnScreen(page, '[SAME-ONE]');
     expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(1);
 
+    // A name that is only like what was typed is listed and not opened.
+    await search.fill('slab');
+    await expect(row).toBeVisible();
+    await expect(page.getByText('No name holds “slab”.')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(search).toBeFocused();
+
     // Down goes into the list, and up out of it again.
-    await search.focus();
     await page.keyboard.press('ArrowDown');
     await expect(row).toBeFocused();
     await page.keyboard.press('ArrowUp');
     await expect(search).toBeFocused();
+
+    // And Enter on the row chooses it after all.
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('say CHOSEN\r', { delay: 15 });
+    await expectOnScreen(page, '[CHOSEN]');
+    expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(1);
 
     expect(console.messages, engine.backend.log()).toEqual([]);
   });
