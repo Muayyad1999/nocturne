@@ -111,7 +111,7 @@ function WhereIs({
   const job = readingOf(reading.data ?? [], devices);
   const waiting = job?.state === 'running';
   const ready = has === true && reading.data !== undefined && !waiting;
-  // The first of them that a switch has seen. Which ones have spoken lately
+  // The first of them that a switch has at a port of its own. Which ones have spoken lately
   // is for the network to say; the order is the lab's, so the line holds still.
   const found = useQuery({
     // What was asked before the devices had been read is no answer after it.
@@ -137,7 +137,7 @@ function WhereIs({
   if (host === null) {
     return (
       <Line icon={MapPin} to="/topology" title="Ask where a PC is plugged in">
-        No switch had seen one when it was last read. Collect again on the map, then type the address of{' '}
+        No switch had one at a port of its own when it was last read. Collect again on the map, then type the address of{' '}
         {hosts[0]?.name}, {hosts[0]?.address}.
       </Line>
     );

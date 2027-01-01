@@ -80,7 +80,8 @@ describe('what to try in a running lab', () => {
       { name: 'PC1', address: '10.0.0.1' },
       { name: 'PC2', address: '10.0.0.2' },
     ];
-    const located = (best: number | null) => ({ best }) as Located;
+    const located = (best: number | null, kind = 'access') =>
+      ({ best, locations: [{ kind }] }) as Located;
     const unknown = () => Promise.reject(new RpcError('not_found', 'no ARP table has it'));
     expect(
       await firstSeen(hosts, (address) =>
@@ -89,6 +90,13 @@ describe('what to try in a running lab', () => {
     ).toBe(hosts[1]);
     expect(await firstSeen(hosts, unknown)).toBeNull();
     expect(await firstSeen(hosts, () => Promise.resolve(located(null)))).toBeNull();
+    // A guess at a port on the way is no place it is plugged in.
+    expect(await firstSeen(hosts, () => Promise.resolve(located(0, 'trunk')))).toBeNull();
+    expect(
+      await firstSeen(hosts, (address) =>
+        Promise.resolve(located(0, address === '10.0.0.1' ? 'uplink' : 'access')),
+      ),
+    ).toBe(hosts[1]);
     await expect(
       firstSeen(hosts, () => Promise.reject(new RpcError('unavailable', 'the store is busy'))),
     ).rejects.toThrow('the store is busy');

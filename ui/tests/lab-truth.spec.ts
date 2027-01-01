@@ -71,15 +71,10 @@ test.describe('the demo network', () => {
     // It is done once: what is in the address bar would do it again.
     await expect(page).toHaveURL(/#\/lab\/[a-z0-9]+$/);
 
-    // 2. The cable it names, selected, and the button the line speaks of.
-    await page.goBack();
-    await tips.getByRole('link', { name: 'Cut the cable between AS1 and DS1' }).click();
-    await expect(page.getByRole('heading', { level: 2, name: /AS1 ↔ DS1|DS1 ↔ AS1/ })).toBeVisible();
-    await page.getByRole('button', { name: 'Remove cable' }).click();
-    await expect(page.getByRole('heading', { name: 'Nothing selected' })).toBeVisible();
-
     // 3. The PC, where a switch has seen it. The devices are read for the
-    // first time meanwhile, and until then the line leads nowhere.
+    // first time meanwhile, and until then the line leads nowhere. Before the
+    // cable is cut: a switch read while the network finds its second way may
+    // have seen nobody, and then another PC is offered, or none.
     await openApp(page, '/', { backend });
     const ask = tips.getByRole('link', { name: /Ask where Staff-PC1 is plugged in/ });
     await expect(ask).toBeVisible({ timeout: 120_000 });
@@ -87,6 +82,13 @@ test.describe('the demo network', () => {
     const found = page.getByRole('region', { name: 'Find a host' });
     await expect(found.getByText('The port it decided on')).toBeVisible({ timeout: 30_000 });
     await expect(found.getByRole('button', { name: /AS1/ })).toContainText('0/1');
+
+    // 2. The cable it names, selected, and the button the line speaks of.
+    await openApp(page, '/', { backend });
+    await tips.getByRole('link', { name: 'Cut the cable between AS1 and DS1' }).click();
+    await expect(page.getByRole('heading', { level: 2, name: /AS1 ↔ DS1|DS1 ↔ AS1/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Remove cable' }).click();
+    await expect(page.getByRole('heading', { name: 'Nothing selected' })).toBeVisible();
 
     expect(consoleWatch.messages, backend.log()).toEqual([]);
   });

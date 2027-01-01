@@ -63,7 +63,8 @@ simulator is the thing being tested, so there is nothing worth mocking.
   console, `?cable=4` selects that cable, once, and the address is cleaned.
 * **The three things to try are true or are not said.** The switch and the
   cable are picked from the running lab (the cable only where the switch keeps
-  another way), and a PC is offered once `locate.host` has found it.
+  another way), and a PC is offered once `locate.host` has found it at
+  an `access` port; its best guess on a trunk or an uplink is not one.
 * **Tabs are derived, never remembered.** `tabsForLab` turns `terminal.list`
   into the tab bar; opening a console reuses the session a node already has.
   A session opened here is held in a ref until the refetch lands, or the

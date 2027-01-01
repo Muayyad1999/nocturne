@@ -69,9 +69,11 @@ export function readingOf(jobs: readonly Job[], devices: LabView['devices']): Jo
 }
 
 /**
- * The first of them that a switch has seen; `null` when none of them was. That
- * the map does not know an address is an answer. Anything else that goes wrong
- * is none, and is not to be told as one.
+ * The first of them that a switch has seen at a port of its own; `null` when
+ * none of them was. A cable cut while the switches were being read leaves a
+ * best guess on the way to the host, and a guess is not where it is plugged
+ * in. That the map does not know an address is an answer. Anything else that
+ * goes wrong is none, and is not to be told as one.
  */
 export async function firstSeen(
   hosts: readonly Host[],
@@ -79,7 +81,8 @@ export async function firstSeen(
 ): Promise<Host | null> {
   for (const host of hosts) {
     try {
-      if ((await locate(host.address)).best != null) return host;
+      const { best, locations } = await locate(host.address);
+      if (best != null && locations[best]?.kind === 'access') return host;
     } catch (error) {
       if (!isRpcError(error) || error.code !== 'not_found') throw error;
     }
