@@ -811,17 +811,17 @@ line only for a mistake of YAML itself, because a merged file has no lines):
 10. `limits` that is not read; a maker or a finder the packs do not have.
 11. `proven` without the recording it names, or in a file a person wrote.
 12. A policy that is not anchored at both ends; a `read` sent with `PUT` or
-    `DELETE`, a `use` sent with `DELETE`; a `read` or a `use` whose line or whose
-    `action` is, or begins with, one of `set, reboot, reset, delete, add,
+    `DELETE`, a `use` sent with `DELETE`; a `read` or a `use` whose line or
+    whose `action` is, or begins with, one of `set, reboot, reset, delete, add,
     modify, restore, format, upload, shutdown, remove, erase, clear` (followed
     by a capital letter or its end), or is `getCameraAll`, which answers every
-    camera's password in clear and is
-    refused in every class: this list is the program's own and no file lifts it.
-    The word is looked for in the path, behind `action, code, method, cmd,
-    command, op, operation, function`, in a JSON body and among the names of the elements of
-    an XML one. `empty` or `broken` meant for anything but a read; a line with
-    two slashes at its beginning, one name twice, a blank, a control sign, `@`,
-    `#` or a backslash; `;` in `dialect.plain`.
+    camera's password in clear and is refused in every class: this list is the
+    program's own and no file lifts it. The word is looked for in the path,
+    behind `action, code, method, cmd, command, op, operation, function`, in a
+    JSON body and among the names of the elements of an XML one. `empty` or
+    `broken` meant for anything but a read; a line with two slashes at its
+    beginning, one name twice, a blank, a control sign, `@`, `#` or a backslash;
+    `;` in `dialect.plain`.
 
 **A file that is not ours** (a person's own, in the data folder) shows every
 line it can send, by class, before it is used, and is agreed to once: the
