@@ -207,6 +207,15 @@ export function unreadLine(scan: Scan): string | null {
 }
 
 /**
+ * Why hosts that answer only to ping are missing, or null when none are for
+ * that reason. A scan that failed for it says so itself.
+ */
+export function noEchoLine(scan: Scan): string | null {
+  if (!scan.no_echo || scan.state === 'failed') return null;
+  return `Echo requests could not be sent, so a host that answers only to ping is missing here: ${scan.no_echo}.`;
+}
+
+/**
  * What a crawl that ended was told of and did not look at, or null when there
  * is no such address: a crawl probes as many as a scan may cover and no more,
  * and those past that are not among its finds.

@@ -59,8 +59,8 @@ use crate::add::Names;
 use crate::db;
 use crate::identify::{self, Consoles, Context, Known};
 use crate::model::{Found, Scan, ToldBy};
-use crate::probe::Rate;
-use crate::scan::{FLUSH_EVERY, FOUND_EVENTS, SNMP_PORT, finish_find};
+use crate::probe::{NoEcho, Rate};
+use crate::scan::{FLUSH_EVERY, FOUND_EVENTS, SNMP_PORT, finish_find, tell_no_echo};
 use crate::settings::{self, DiscoverySettings};
 use crate::targets;
 
@@ -232,6 +232,7 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
         timeout: Duration::from_millis(settings.timeout_ms),
         ports,
         icmp: true,
+        no_echo: NoEcho::default(),
         identify_ssh: true,
         resolve_names: true,
         snmp: credentials,
@@ -421,6 +422,7 @@ impl Crawl {
         record.planned = self.met.len() as u32;
         record.probed = self.probed as u32;
         record.probes_sent = context.rate.sent();
+        record.no_echo = context.no_echo.reasons();
         record.allow_public = self.public;
         record.devices_read = Some(self.read);
         record.devices_failed = Some(self.failed);
@@ -681,7 +683,10 @@ async fn walk(
             ctx.status(format!(
                 "level {level}: {done} of {total} address(es) probed"
             ));
-            crawl.probed += 1;
+            tell_no_echo(ctx, context);
+            if context.asks(candidate.address) {
+                crawl.probed += 1;
+            }
             finish_find(
                 &app,
                 &mut found,
@@ -1003,8 +1008,13 @@ async fn probe_candidate(context: &Context, candidate: &Candidate) -> Found {
             "alive",
             "neighbor",
             format!(
-                "did not answer any probe; `{}` has it in its {} table",
-                candidate.told_by.device_name, candidate.told_by.protocol
+                "{}; `{}` has it in its {} table",
+                match context.no_echo.to(candidate.address) {
+                    false => "did not answer any probe",
+                    true => context.silence(candidate.address),
+                },
+                candidate.told_by.device_name,
+                candidate.told_by.protocol
             ),
         );
     }

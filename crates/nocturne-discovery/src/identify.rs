@@ -43,7 +43,7 @@ use serde_json::json;
 
 use crate::db;
 use crate::model::{Evidence, Found, OpenPort, ProfileFind, SnmpFind, Suggested};
-use crate::probe::{PortAnswer, Probes, Rate};
+use crate::probe::{NoEcho, PortAnswer, Probes, Rate};
 use crate::snmp::Credential;
 use crate::targets;
 
@@ -54,6 +54,8 @@ pub struct Context {
     pub timeout: Duration,
     pub ports: Vec<u16>,
     pub icmp: bool,
+    /// Filled in by the first echo request this machine could not send.
+    pub no_echo: NoEcho,
     pub identify_ssh: bool,
     pub resolve_names: bool,
     pub snmp: Arc<Vec<Credential>>,
@@ -61,10 +63,38 @@ pub struct Context {
 }
 
 impl Context {
+    /// Whether this machine turned out to be unable to send the echo request
+    /// that was asked for.
+    fn echo_failed(&self, address: IpAddr) -> bool {
+        self.icmp && self.no_echo.to(address)
+    }
+
+    /// Whether anything at all can be sent to an address. With echo requests
+    /// alone, and a machine that can send none, nothing was.
+    pub fn asks(&self, address: IpAddr) -> bool {
+        self.icmp && !self.no_echo.to(address) || !self.ports.is_empty() || !self.snmp.is_empty()
+    }
+
+    /// What an address that is known without an answer to any probe did, as
+    /// the first half of the evidence line that says so.
+    pub fn silence(&self, address: IpAddr) -> &'static str {
+        match (self.asks(address), self.echo_failed(address)) {
+            (false, _) => "nothing could be sent to it",
+            (true, true) => "no echo request could be sent to it, and it ignored every other probe",
+            (true, false) => "it ignored every probe",
+        }
+    }
+
     /// What else this context sent to an address that answered only SNMP, as
     /// the second half of the evidence line that says so.
-    fn unanswered(&self) -> String {
+    fn unanswered(&self, address: IpAddr) -> String {
         match (self.icmp, self.ports.len()) {
+            (true, 0) if self.echo_failed(address) => {
+                "no echo request could be sent, and no TCP port was tried".into()
+            }
+            (true, tried) if self.echo_failed(address) => format!(
+                "no echo request could be sent, and none of the {tried} TCP port(s) tried accepted a connection"
+            ),
             (true, 0) => "it did not answer an echo request, and no TCP port was tried".into(),
             (true, tried) => format!(
                 "it answered neither an echo request nor a connection to any of the {tried} TCP port(s) tried"
@@ -104,13 +134,7 @@ pub async fn probe_address(context: &Context, address: IpAddr) -> Found {
         ..Found::default()
     };
 
-    let echo = if context.icmp {
-        context.rate.permit().await;
-        context.probes.echo(address, context.timeout).await
-    } else {
-        None
-    };
-    if let Some(rtt) = echo {
+    if let Some(rtt) = try_echo(context, address).await {
         found.alive = true;
         found.via = "icmp".into();
         found.rtt_ms = Some(rtt);
@@ -160,6 +184,23 @@ pub async fn probe_address(context: &Context, address: IpAddr) -> Found {
 
     ask_snmp(context, address, &mut found).await;
     found
+}
+
+/// One echo request, unless none was asked for or this machine can send none.
+async fn try_echo(context: &Context, address: IpAddr) -> Option<f64> {
+    if !context.icmp || context.no_echo.to(address) {
+        return None;
+    }
+    context.rate.permit().await;
+    // Another one may have found out while this one waited for its turn.
+    if !context.no_echo.to(address) {
+        match context.probes.echo(address, context.timeout).await {
+            Ok(answer) => return answer,
+            Err(reason) => context.no_echo.close(address, reason),
+        }
+    }
+    context.rate.unsent();
+    None
 }
 
 /// The ports of the list that are open, in its order. Each group waits for its
@@ -228,7 +269,7 @@ async fn ask_snmp(context: &Context, address: IpAddr, found: &mut Found) {
                     found.say(
                         "alive",
                         "snmp",
-                        format!("answered SNMP; {}", context.unanswered()),
+                        format!("answered SNMP; {}", context.unanswered(address)),
                     );
                 }
                 break;

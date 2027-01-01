@@ -217,6 +217,12 @@ export interface Scan {
   new: number;
   /** Packets actually sent: echo requests, TCP connections, SNMP GETs. */
   probes_sent: number;
+  /**
+   * Why the engine's machine could not send the echo requests that were asked
+   * for, to some or all of the addresses: what answers nothing else is missing
+   * from the finds. Absent on a scan recorded before this was.
+   */
+  no_echo?: string | null;
   /** Whether public address space was among what it probed (the job log says so too). */
   allow_public: boolean;
   /** Crawls only: devices that showed a table the crawl asked for. `null` on a sweep. */
