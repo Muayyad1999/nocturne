@@ -1,0 +1,9 @@
+[
+ {
+  "name": "a loss before the verdict",
+  "file": "crates/nocturne-netsim/src/sim/mod.rs",
+  "old": "(Some(drop), _) if drop.why == Why::Fatal => failed_at(drop)",
+  "new": "(Some(drop), _) if drop.why >= Why::ArpPending => failed_at(drop)",
+  "test": "cargo test -p nocturne-netsim --lib an_answer_says_more_than_a_loss"
+ }
+]
