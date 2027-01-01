@@ -284,6 +284,10 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
     A change whose connection broke under it, or in the middle of its answer, is
     reported the same way and at once: "may have been done or not", never "not
     reachable, try again", unless the page knew already that the server was away.
+    Such an error has `details.outcome` `"unknown"` (`isOutcomeUnknown`); the
+    headline a screen puts over a failure ("was not saved") goes through
+    `failedTitle` or `failedLine`, which do not say it then, and
+    `useRpcMutation` reads again what the change may have changed.
     Nothing that may change something is ever sent again by the page, and where
     a browser does it behind the page's back, the server knows it by the name
     the call carries and carries it out once (`docs/dev/spec-server.md`, "Once,

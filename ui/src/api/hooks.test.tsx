@@ -4,7 +4,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useToasts } from '@/design/Toast';
-import { RpcError } from './errors';
+import { RpcError, unknownOutcomeError } from './errors';
 import { topicMatches, type AppEvent } from './events';
 import { useConnection } from './connection';
 import { INVALIDATION_WINDOW_MS, useEvent, useEventsMissed, useHasMethod, useRpc, useRpcMutation } from './hooks';
@@ -213,6 +213,20 @@ describe('useRpcMutation', () => {
     await vi.waitFor(() =>
       expect(toastTitles()).toEqual([['error', 'The device was not added', 'That name is taken.']]),
     );
+  });
+
+  it('does not say that a change was not made when nobody knows, and reads again what it may have changed', async () => {
+    backend.rpc.mockResolvedValue([]);
+    const mutate = await start({ errorToast: 'The device was not added', invalidates: ['devices.'] });
+    backend.rpc.mockImplementation((method: string) =>
+      method === 'devices.create' ? Promise.reject(unknownOutcomeError()) : Promise.resolve([]),
+    );
+    mutate({ name: 'core-sw-01' });
+    await vi.waitFor(() =>
+      expect(toastTitles()).toEqual([['error', 'No answer came back', expect.stringContaining('may have been done or not')]]),
+    );
+    await vi.waitFor(() => expect(calls('devices.list')).toBe(2));
+    expect(calls('devices.create')).toBe(1);
   });
 
   it('stays quiet when the screen shows the error itself', async () => {

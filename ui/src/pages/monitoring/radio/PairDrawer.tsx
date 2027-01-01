@@ -5,6 +5,7 @@
 
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { failedLine } from '@/api/errors';
 import { useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
 import type { RadioStatus, RadioStatusPage } from '@/api/types/monitor';
 import type { LinkSaveParams, RadioLink } from '@/api/types/radio';
@@ -105,7 +106,7 @@ export function PairDrawer({ from = null, onClose }: { from?: PairFrom | null; o
         )}
         {save.error && (
           <p className={shared.error} role="alert">
-            Not paired: {save.error.message}
+            {failedLine('Not paired', save.error)}
           </p>
         )}
       </div>

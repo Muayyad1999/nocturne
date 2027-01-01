@@ -1764,9 +1764,9 @@ test.describe('the customer ledger switch', () => {
       await expect(noLonger).toHaveCount(0, { timeout: 15_000 });
       expect(console.messages).toEqual([]);
 
-      // The call to switch it off never reaches the engine: the screen says
-      // the change was not made, in the words it has for an engine it cannot
-      // reach, no toast says otherwise, and the switch stays as the engine
+      // The connection breaks under the call to switch it off. A browser does
+      // not say whether the engine got it, so the screen says neither that it
+      // was changed nor that it was not, and the switch stays as the engine
       // last said.
       await page.route(settingsCall, async (route) => {
         if (isSet(route.request().postDataJSON())) await route.abort('connectionrefused');
@@ -1774,9 +1774,9 @@ test.describe('the customer ledger switch', () => {
       });
       await expect.poll(() => focused(page)).toEqual({ name: LEDGER_LABEL, ring: true });
       await page.keyboard.press('Space');
-      await expect(page.getByRole('alert').filter({ hasText: 'It was not changed' })).toContainText(
-        'Nocturne is not reachable',
-      );
+      const alert = page.getByRole('alert').filter({ hasText: 'This may have been done or not' });
+      await expect(alert).toBeVisible();
+      await expect(alert).not.toContainText('It was not changed');
       await expect(toggle).toBeChecked();
       await expect(noLonger).toHaveCount(0);
       expect(await stored()).toBe(true);

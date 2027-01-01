@@ -5,6 +5,7 @@
  */
 
 import { useState } from 'react';
+import { failedLine } from '@/api/errors';
 import { useRpcMutation } from '@/api/hooks';
 import type { LinkSaveParams, RadioLink } from '@/api/types/radio';
 import { Button } from '@/design/Button';
@@ -113,7 +114,7 @@ export function LinkSettings({ link, names, onClose }: { link: RadioLink; names:
         </Switch>
         {save.error && (
           <p className={shared.error} role="alert">
-            Not saved: {save.error.message}
+            {failedLine('Not saved', save.error)}
           </p>
         )}
       </div>

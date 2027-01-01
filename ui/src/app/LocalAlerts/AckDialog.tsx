@@ -19,6 +19,7 @@ import { CircleCheck } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import type { RpcError } from '@/api/client';
+import { failedTitle } from '@/api/errors';
 import { invalidateMethods, useRpc, useRpcMutation } from '@/api/hooks';
 import type { Alert, AlertNoteParams } from '@/api/types/monitor';
 import { Button } from '@/design/Button';
@@ -121,7 +122,7 @@ export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' |
         }
         // Closed meanwhile, the dialog has nowhere to say it, and whoever pressed
         // Acknowledge would go on believing that everybody knows they have it.
-        if (useAckTarget.getState().alert?.id !== id) toast.error(`Not acknowledged: ${title}`, { description: error.message });
+        if (useAckTarget.getState().alert?.id !== id) toast.error(failedTitle(`Not acknowledged: ${title}`, error), { description: error.message });
       },
     );
   };

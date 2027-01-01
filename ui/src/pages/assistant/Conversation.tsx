@@ -1,7 +1,7 @@
 import { Sparkles, X, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { rpc } from '@/api/client';
-import { RpcError } from '@/api/errors';
+import { failedTitle, RpcError } from '@/api/errors';
 import { useRpc } from '@/api/hooks';
 import type { AiCancelled, AiPreset, AiTurnStarted, ProviderEntry } from '@/api/types/ai';
 import { DockComposer, DockTranscript } from '@/app/AssistantDock';
@@ -104,7 +104,7 @@ export function Conversation({ bootstrap, onAddProvider, variant }: Conversation
         (failure: unknown) => {
           if (failure instanceof RpcError) {
             if (failure.code === 'unavailable') setRefused(failure.message);
-            else toast.error('That message was not sent', { description: failure.message });
+            else toast.error(failedTitle('That message was not sent', failure), { description: failure.message });
           }
           return false;
         },

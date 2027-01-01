@@ -17,7 +17,7 @@ import { useEffect, useEffectEvent } from 'react';
 import { toast } from '@/design/Toast';
 import { rpc, subscribe, type AppEvent } from './client';
 import { useConnection } from './connection';
-import type { RpcError } from './errors';
+import { failedTitle, isOutcomeUnknown, type RpcError } from './errors';
 
 /** The cache key of an RPC query: `[method, params]`. */
 export function rpcQueryKey(method: string, params?: unknown): QueryKey {
@@ -133,9 +133,11 @@ export function useRpcMutation<T, P = unknown>(
       if (invalidates?.length) await invalidateMethods(queryClient, invalidates);
     },
     onError: (error) => {
+      // It may have been done: then the screen shows it, whatever the error says.
+      if (isOutcomeUnknown(error) && invalidates?.length) void invalidateMethods(queryClient, invalidates);
       if (errorToast === false) return;
       if (typeof errorToast === 'function') errorToast(error);
-      else if (errorToast) toast.error(errorToast, { description: error.message });
+      else if (errorToast) toast.error(failedTitle(errorToast, error), { description: error.message });
       else toast.error(error.message);
     },
   });

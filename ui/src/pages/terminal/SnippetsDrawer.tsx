@@ -32,6 +32,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { rpc } from '@/api/client';
+import { failedTitle } from '@/api/errors';
 import { useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   SessionInfo,
@@ -255,7 +256,7 @@ export function SnippetsDrawer({
           .join(' '),
       });
     } catch (error) {
-      toast.error(`“${snippet.name}” was not sent`, {
+      toast.error(failedTitle(`“${snippet.name}” was not sent`, error), {
         description: error instanceof Error ? error.message : undefined,
       });
     } finally {

@@ -1,6 +1,7 @@
 import { ArrowDown, Check, CircleCheck, Hand, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { rpc } from '@/api/client';
+import { failedTitle } from '@/api/errors';
 import type { AiApproved, AiToolInfo } from '@/api/types/ai';
 import { useRpc } from '@/api/hooks';
 import { Button } from '@/design/Button';
@@ -124,7 +125,7 @@ export function ApprovalCard({ chatId, approval }: ApprovalCardProps) {
     void rpc<AiApproved>('ai.approve', { chat_id: chatId, call_id: approval.call_id, allow }).catch(
       (error: Error) => {
         // `not_found` means the request timed out while the card was open.
-        toast.error('That request could not be answered', { description: error.message });
+        toast.error(failedTitle('That request could not be answered', error), { description: error.message });
         setAnswering(null);
       },
     );

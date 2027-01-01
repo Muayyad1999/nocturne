@@ -16,7 +16,7 @@
  * shown; the dialog says so before it is sent.
  */
 
-import { RpcError } from '@/api/errors';
+import { failedTitle, isOutcomeUnknown, RpcError } from '@/api/errors';
 import type {
   EvidenceAddTextParams,
   EvidenceCaptureChartParams,
@@ -268,8 +268,8 @@ export interface Refusal {
   headline: string;
   /** The engine's own sentence: only the feature that refused knows why. */
   message: string;
-  /** Nothing was stored. True for every refusal of a capture. */
-  nothingStored: true;
+  /** Nothing was stored: true of every capture that failed, unless its answer was lost on the way. */
+  nothingStored: boolean;
 }
 
 function isLimit(details: unknown): details is EvidenceLimitDetails {
@@ -297,12 +297,12 @@ const LIMIT_WORD: Record<EvidenceLimitDetails['limit'], string> = {
 export function refusal(error: unknown): Refusal {
   const failure = error instanceof RpcError ? error : null;
   const message = failure?.message ?? (error instanceof Error ? error.message : 'It could not be kept.');
-  let headline = 'It could not be kept';
+  let headline = failedTitle('It could not be kept', error);
   if (failure?.code === 'unavailable') headline = 'The engine could not read it';
   else if (failure?.code === 'unknown_method') headline = 'Evidence is not in this build';
   else if (failure?.code === 'not_found') headline = 'What it was to be read from is gone';
   else if (failure?.code === 'invalid') {
     headline = isLimit(failure.details) ? (LIMIT_WORD[failure.details.limit] ?? 'It was refused') : 'It was refused';
   }
-  return { headline, message, nothingStored: true };
+  return { headline, message, nothingStored: !isOutcomeUnknown(error) };
 }

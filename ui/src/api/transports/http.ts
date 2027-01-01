@@ -9,9 +9,9 @@
  * that out, `requestLimits.ts` says what becomes of the calls under way.
  */
 
-import { errorFromStatus, isEnvelope, unreachableError, unwrapEnvelope } from '../errors';
+import { errorFromStatus, isEnvelope, unknownOutcomeError, unreachableError, unwrapEnvelope } from '../errors';
 import { parseEvent } from '../events';
-import { ASK_AGAIN, createRequestLimits, requestKind, unknownOutcomeError } from '../requestLimits';
+import { ASK_AGAIN, createRequestLimits, requestKind } from '../requestLimits';
 import { parseHeartbeat, watchStream, type StreamWatch } from '../streamWatch';
 import type { Transport } from '../transport';
 

@@ -17,7 +17,7 @@
  * runs to its end there.
  */
 
-import { RpcError, unreachableError } from './errors';
+import { RpcError, unknownOutcomeError, unreachableError } from './errors';
 
 /** For a read of what the engine has stored, until its answer begins. */
 export const READ_MS = 60_000;
@@ -259,14 +259,6 @@ export function requestKind(method: string): RequestKind {
 
 function slowError(): RpcError {
   return new RpcError('timeout', 'Nocturne did not answer within a minute. It may be busy; try again.');
-}
-
-/** For a change whose answer was lost: nobody knows whether it was done. */
-export function unknownOutcomeError(): RpcError {
-  return new RpcError(
-    'timeout',
-    'The connection to Nocturne was lost before it answered. This may have been done or not: look before you do it again.',
-  );
 }
 
 /**

@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   RpcError,
   errorFromStatus,
+  failedLine,
+  failedTitle,
   isEnvelope,
   isRpcError,
   toRpcError,
+  unknownOutcomeError,
   unreachableError,
   unwrapEnvelope,
 } from './errors';
@@ -111,5 +114,19 @@ describe('toRpcError', () => {
 
   it('describes an unreachable backend as unavailable', () => {
     expect(unreachableError()).toMatchObject({ code: 'unavailable' });
+  });
+});
+
+describe('what is said over a change that failed', () => {
+  it('is that it was not done only when that is known', () => {
+    const refused = new RpcError('invalid', 'the name is taken');
+    expect(failedTitle('The note was not saved', refused)).toBe('The note was not saved');
+    expect(failedLine('Not saved', refused)).toBe('Not saved: the name is taken');
+
+    const lost = unknownOutcomeError();
+    expect(failedTitle('The note was not saved', lost)).toBe('No answer came back');
+    expect(failedLine('Not saved', lost)).toBe(lost.message);
+    // A device that did not answer in time is the engine's own word, and it knows.
+    expect(failedLine('Not saved', new RpcError('timeout', 'core-sw-01 did not answer'))).toBe('Not saved: core-sw-01 did not answer');
   });
 });

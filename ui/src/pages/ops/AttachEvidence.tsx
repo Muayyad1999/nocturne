@@ -23,6 +23,7 @@
 
 import { FileCheck2, Link2, SquareTerminal, Type } from 'lucide-react';
 import { useState } from 'react';
+import { isOutcomeUnknown } from '@/api/errors';
 import { useHasMethod } from '@/api/hooks';
 import type { Evidence, Incident } from '@/api/types/ops';
 import { Badge } from '@/design/Badge';
@@ -109,7 +110,7 @@ export function AttachEvidenceDialog({ incident, author, onClose }: AttachEviden
     } catch (error) {
       const why = failure(error);
       // The engine says so itself for a limit; for the rest it is said here.
-      const stored = why.message.includes('Nothing was stored') ? '' : ' Nothing was stored.';
+      const stored = why.message.includes('Nothing was stored') || isOutcomeUnknown(error) ? '' : ' Nothing was stored.';
       setRefused({ headline: why.headline, message: `${why.message}${stored}` });
       return;
     }

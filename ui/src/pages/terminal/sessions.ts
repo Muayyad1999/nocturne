@@ -32,7 +32,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { rpc, subscribe, useConnection } from '@/api/client';
-import { RpcError } from '@/api/errors';
+import { isOutcomeUnknown, RpcError } from '@/api/errors';
 import { openExternal } from '@/api/transports/shell';
 import type {
   SessionInfo,
@@ -557,7 +557,7 @@ class Terminals {
       await rpc('terminal.input', { session_id: id, data });
     } catch (error) {
       const message = error instanceof RpcError ? error.message : 'the session did not take that';
-      if (error instanceof RpcError && error.code === 'timeout') {
+      if (isOutcomeUnknown(error)) {
         // No answer says nothing about the session, which is as open as it
         // was. It is said where somebody is typing, and what was typed behind
         // it is not sent: it was meant for what the first keys would do.

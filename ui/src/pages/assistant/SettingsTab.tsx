@@ -13,6 +13,7 @@
  */
 
 import { useId } from 'react';
+import { failedLine } from '@/api/errors';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type { AiToolInfo, AssistantSettings } from '@/api/types/ai';
 import type { SettingsSetParams } from '@/api/types/core';
@@ -136,7 +137,7 @@ export function SettingsTab() {
           </p>
           {save.error && (
             <p className={styles.settingError} role="alert">
-              It was not changed: {save.error.message}
+              {failedLine('It was not changed', save.error)}
             </p>
           )}
         </div>

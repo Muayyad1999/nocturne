@@ -9,6 +9,7 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { failedLine } from '@/api/errors';
 import type {
   Channel,
   DrillProposeParams,
@@ -108,7 +109,7 @@ function AskDialog({
         </p>
         {error && (
           <p className={shared.error} role="alert">
-            The change could not be made: {error.message}
+            {failedLine('The change could not be made', error)}
           </p>
         )}
       </div>

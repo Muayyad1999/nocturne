@@ -33,7 +33,7 @@
 import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { rpc, subscribe } from '@/api/client';
-import type { RpcError } from '@/api/errors';
+import { failedTitle, type RpcError } from '@/api/errors';
 import { invalidateMethods, useRpc, useRpcMutation } from '@/api/hooks';
 import type { DeviceRow } from '@/api/types/core';
 import type { Overview, OverviewParams } from '@/api/types/ops';
@@ -158,7 +158,7 @@ export function useAcknowledge(): UseMutationResult<unknown, RpcError, { id: str
       await readAgain();
     },
     onError: async (error) => {
-      toast.error('That alert could not be acknowledged', { description: error.message });
+      toast.error(failedTitle('That alert could not be acknowledged', error), { description: error.message });
       if (error.code !== 'conflict') return;
       // It is not waiting for an answer any more, whatever this page shows.
       readFiringAgain();

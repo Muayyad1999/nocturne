@@ -30,7 +30,7 @@
  * items exist, because the engine gives a cursor, not a total.
  */
 
-import { RpcError } from '@/api/errors';
+import { failedTitle, RpcError } from '@/api/errors';
 import type {
   Evidence,
   EvidenceBody,
@@ -488,7 +488,7 @@ export function failure(error: unknown): { headline: string; message: string } {
     case 'unknown_method':
       return { headline: 'Not in this build', message };
     default:
-      return { headline: 'It did not work', message };
+      return { headline: failedTitle('It did not work', error), message };
   }
 }
 

@@ -23,6 +23,7 @@
 import { ArrowLeft, Send } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { rpc } from '@/api/client';
+import { failedTitle } from '@/api/errors';
 import type { Snippet, SnippetRendered } from '@/api/types/terminal';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
@@ -85,7 +86,7 @@ export function SnippetUse({ snippet, all, targets, initial, onBack, onSent }: S
   const [sending, setSending] = useState(false);
   const [report, setReport] = useState<SendReport | null>(null);
   /** Why the last send was refused: the engine's sentence, and the sessions it named. */
-  const [refused, setRefused] = useState<{ message: string; sessions: Record<string, string> } | null>(null);
+  const [refused, setRefused] = useState<{ title: string; message: string; sessions: Record<string, string> } | null>(null);
   /** Counts up to have the engine asked again for the same values. */
   const [again, setAgain] = useState(0);
   /**
@@ -185,8 +186,10 @@ export function SnippetUse({ snippet, all, targets, initial, onBack, onSent }: S
       // A snippet that was edited under the question gets a new form — it
       // may be on screen already, or a moment after this — and the line
       // below would go with the old one. A refusal has to outlast that.
-      if (changed || !onScreen.current) toast.error(`“${snippet.name}” was not sent`, { description: message });
-      setRefused({ message, sessions });
+      if (changed || !onScreen.current) {
+        toast.error(failedTitle(`“${snippet.name}” was not sent`, error), { description: message });
+      }
+      setRefused({ title: failedTitle('Nothing was sent', error), message, sessions });
       // The snippet or a value no longer gives the text on screen: show what it gives now.
       if (changed) setAgain((count) => count + 1);
     } finally {
@@ -320,7 +323,7 @@ export function SnippetUse({ snippet, all, targets, initial, onBack, onSent }: S
 
       {refused && (
         <p className={styles.refused} role="alert" data-testid="snippet-refused">
-          <b>Nothing was sent.</b> {refused.message}
+          <b>{refused.title}.</b> {refused.message}
         </p>
       )}
       {report && (

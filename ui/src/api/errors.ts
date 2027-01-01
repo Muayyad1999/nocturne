@@ -39,6 +39,32 @@ export function isRpcError(value: unknown): value is RpcError {
   return value instanceof RpcError;
 }
 
+/**
+ * For a change whose connection was lost before the answer came. The server
+ * may have carried it out, so no screen may say that it did not.
+ */
+export function unknownOutcomeError(): RpcError {
+  return new RpcError(
+    'timeout',
+    'The connection to Nocturne was lost before it answered. This may have been done or not: look before you do it again.',
+    { outcome: 'unknown' },
+  );
+}
+
+export function isOutcomeUnknown(error: unknown): boolean {
+  return isRpcError(error) && isRecord(error.details) && error.details.outcome === 'unknown';
+}
+
+/** The headline over a change that failed: `what` says that it was not done, which is not always known. */
+export function failedTitle(what: string, error: unknown): string {
+  return isOutcomeUnknown(error) ? 'No answer came back' : what;
+}
+
+/** The same in one line: "Not saved: the name is taken." */
+export function failedLine(what: string, error: Error): string {
+  return isOutcomeUnknown(error) ? error.message : `${what}: ${error.message}`;
+}
+
 /** Turns anything thrown into an `RpcError`, keeping existing ones as they are. */
 export function toRpcError(value: unknown): RpcError {
   if (isRpcError(value)) return value;
