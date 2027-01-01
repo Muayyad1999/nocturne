@@ -23,9 +23,10 @@ use ipnet::IpNet;
 use nocturne_identify::{Identity, Kind, Observation, Packs, State};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
-use super::{Dial, Duplex, End, Knocked, Limits, Told, Trace, ask};
+use super::{Dial, Duplex, End, Knocked, Knocking, Limits, Told, Trace, ask, knock};
 use crate::manners::{self, Pace};
 use crate::util;
 
@@ -124,6 +125,7 @@ pub async fn first_look(dial: &dyn Dial, look: &Look<'_>) -> Looked {
         paces: &look.paces,
         bytes: Arc::new(AtomicUsize::new(0)),
         bytes_max: look.limits.bytes,
+        places: Semaphore::new(manners::CONNECTIONS as usize),
         opened: AtomicU32::new(0),
         knocks: AtomicU32::new(0),
         quickest: Mutex::new(None),
@@ -203,12 +205,18 @@ impl Round<'_> {
         if self.is_careful() {
             return Some(Left::Careful);
         }
-        // One port after the other until one opens: then the rest is not even knocked at.
-        for pair in CAREFUL_PORTS.chunks(manners::AT_ONCE) {
-            self.run(vec![Trace::Ports(pair.to_vec())]).await;
-            if self.is_careful() {
-                return Some(Left::Careful);
-            }
+        if !self.is_off(&Trace::Ports(Vec::new())) {
+            // Until one opens: then the rest is not even knocked at.
+            let how = Knocking {
+                silent: CAREFUL_PORTS.len(),
+                first_open: !self.look.allowed,
+            };
+            let limits = &self.look.limits;
+            let told = knock(self.dial, limits, &CAREFUL_PORTS, how, util::now_ms()).await;
+            self.keep(told);
+        }
+        if self.is_careful() {
+            return Some(Left::Careful);
         }
         let ports: Vec<u16> = self
             .look
@@ -365,30 +373,28 @@ impl Round<'_> {
             let Some((family, told)) = under_way.next().await else {
                 return;
             };
-            let Told {
-                seen,
-                then,
-                end,
-                knocked,
-            } = told;
-            if matches!(end, Some(End::Closed | End::Silent | End::Reset)) {
+            if matches!(told.end, Some(End::Closed | End::Silent | End::Reset)) {
                 let mut gave_up = self.gave_up.lock().unwrap_or_else(PoisonError::into_inner);
                 *gave_up.entry(family).or_default() += 1;
             }
-            let mut known = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-            if knocked == Knocked::default() {
-                known.extend(seen);
-            } else {
-                // Knocked at in several goes, and one observation.
-                known.retain(|seen| !seen.field.starts_with("ports."));
-                let via = self.dial.address().to_string();
-                let mut ports = self.ports.lock().unwrap_or_else(PoisonError::into_inner);
-                ports.join(knocked);
-                known.extend(ports.seen(util::now_ms(), &via));
-            }
-            drop(known);
-            waiting.extend(then);
+            waiting.extend(self.keep(told));
         }
+    }
+
+    /// Takes in what an answer said, and gives back what to ask next.
+    fn keep(&self, told: Told) -> Vec<Trace> {
+        let mut known = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if told.knocked == Knocked::default() {
+            known.extend(told.seen);
+        } else {
+            // Knocked at in two goes, and one observation.
+            known.retain(|seen| !seen.field.starts_with("ports."));
+            let via = self.dial.address().to_string();
+            let mut ports = self.ports.lock().unwrap_or_else(PoisonError::into_inner);
+            ports.join(told.knocked);
+            known.extend(ports.seen(util::now_ms(), &via));
+        }
+        told.then
     }
 
     fn is_off(&self, trace: &Trace) -> bool {
@@ -446,6 +452,9 @@ struct Watched<'a> {
     paces: &'a [Arc<Pace>],
     bytes: Arc<AtomicUsize>,
     bytes_max: usize,
+    /// One for each connection that may still be opened. Whoever tries holds one, so that two at once
+    /// are not both the fifteenth, and gives it back when nobody opened.
+    places: Semaphore,
     opened: AtomicU32,
     knocks: AtomicU32,
     /// The time the first connection took.
@@ -478,22 +487,18 @@ impl Dial for Watched<'_> {
         if self.why_left().is_some() {
             return Err(not_any_more());
         }
-        // Counted before it is opened: two at once must not both be the fifteenth.
-        let opened = self.opened.fetch_add(1, Ordering::Relaxed);
         let knocks = self.knocks.fetch_add(1, Ordering::Relaxed);
-        if opened >= manners::CONNECTIONS || knocks >= manners::KNOCKS + manners::CONNECTIONS {
-            self.opened.fetch_sub(1, Ordering::Relaxed);
+        let place = self.places.acquire().await.ok();
+        let Some(place) = place.filter(|_| knocks < manners::KNOCKS + manners::CONNECTIONS) else {
             leave(&self.left, Left::Enough);
             return Err(not_any_more());
-        }
-        // Not opened after all, or given up waiting for: then it does not count.
-        let mut place = Place {
-            opened: &self.opened,
-            kept: false,
         };
         let started = Instant::now();
         let stream = self.inner.tcp(port).await?;
-        place.kept = true;
+        place.forget();
+        if self.opened.fetch_add(1, Ordering::Relaxed) + 1 == manners::CONNECTIONS {
+            self.places.close();
+        }
         let took = started.elapsed();
         let first = *self
             .quickest
@@ -536,19 +541,6 @@ impl Dial for Watched<'_> {
 
     fn may_be_asked(&self) -> Result<(), String> {
         self.inner.may_be_asked()
-    }
-}
-
-struct Place<'a> {
-    opened: &'a AtomicU32,
-    kept: bool,
-}
-
-impl Drop for Place<'_> {
-    fn drop(&mut self) {
-        if !self.kept {
-            self.opened.fetch_sub(1, Ordering::Relaxed);
-        }
     }
 }
 

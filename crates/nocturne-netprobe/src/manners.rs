@@ -46,8 +46,9 @@ pub const SLOWER: u32 = 4;
 /// And only above this: 3 ms after 0.5 ms is no sign of anything.
 pub const SLOW_MS: u64 = 1_000;
 
-/// Milliseconds to connect.
-pub const CONNECT_MS: u64 = 2_000;
+/// Milliseconds to connect. Windows takes two seconds to say that a port is closed, and with less
+/// than that nobody there could tell a closed one from a silent one.
+pub const CONNECT_MS: u64 = 3_000;
 /// Milliseconds for one answer, from the question to its last byte.
 pub const ANSWER_MS: u64 = 5_000;
 /// Bytes read from one device, a whole first look together.

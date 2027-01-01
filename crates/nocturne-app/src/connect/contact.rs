@@ -29,8 +29,9 @@ use super::ConnectState;
 /// How long what was seen is used again. Whatever asks a device by itself does
 /// it every few minutes, and the device need not be looked at each time.
 const KEPT: Duration = Duration::from_secs(3_600);
-/// Somebody waits for the sign-in that comes after it.
-const WITHIN_MS: u64 = 8_000;
+/// Somebody waits for the sign-in that comes after it. Windows needs five seconds of it for the ports
+/// that are closed.
+const WITHIN_MS: u64 = 12_000;
 /// Questions whose answer would not change whether somebody signs in.
 const NOT_NEEDED: [&str; 5] = [
     "netbios",

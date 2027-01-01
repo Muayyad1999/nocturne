@@ -313,9 +313,11 @@ their search may be switched off") · really nothing.
   `always: true`: these devices say it by themselves, so it is worth hearing
   even where its question is switched off.
 * **A first look** at one thing: at most 2 connections at once, 15 in all, 30 s,
-  2 s to connect, 5 s an answer, 256 KiB. It knocks at no more than 32 ports; a
+  3 s to connect, 5 s an answer, 256 KiB. It knocks at no more than 32 ports; a
   knock nobody answers to is no connection, and after six silent ports with no
-  answer at all it stops knocking. After two refusals or silences of one
+  answer at all it stops knocking. Windows repeats its question to a closed port
+  for two seconds before it says so; the next port does not wait for that, so a
+  few knocks may be on their way at once, of which none is a connection. After two refusals or silences of one
   family that family is left; after a reset or a growing answer time everything
   is. Behind one switch port at most 16 connections a second.
 * **Never**: a login nobody chose, a factory password, a second attempt; a call
@@ -333,7 +335,7 @@ their search may be switched off") · really nothing.
   camera, a recorder or a door. The core finds out the type of a device nobody
   chose one for by signing in with its login; to a camera that is one of the
   few wrong tries after which it locks the account. So
-  `connect::contact::before_signing_in` takes a first look (8 s at most, kept
+  `connect::contact::before_signing_in` takes a first look (12 s at most, kept
   for an hour, anew for *Test connection*), and what is *likely* or better such
   a thing gets no login and the answer says so. Choosing its type is enough to
   be believed. It cannot look through a jump host: there the sign-in comes

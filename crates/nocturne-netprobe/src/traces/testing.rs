@@ -45,6 +45,8 @@ pub(crate) struct Fake {
     pub most: Arc<AtomicUsize>,
     /// How long it takes to take the n-th connection, in milliseconds.
     pub takes_ms: fn(usize) -> u64,
+    /// How long it takes to hear that a port is closed.
+    pub refuses_ms: u64,
 }
 
 impl Fake {
@@ -58,6 +60,7 @@ impl Fake {
             open: Arc::default(),
             most: Arc::default(),
             takes_ms: |_| 0,
+            refuses_ms: 0,
         }
     }
 
@@ -191,7 +194,10 @@ impl Dial for Fake {
         tokio::time::sleep(Duration::from_millis((self.takes_ms)(nth))).await;
         let (ours, theirs) = tokio::io::duplex(64 * 1024);
         match self.ports.get(&port).cloned() {
-            None => return Err(io::ErrorKind::ConnectionRefused.into()),
+            None => {
+                tokio::time::sleep(Duration::from_millis(self.refuses_ms)).await;
+                return Err(io::ErrorKind::ConnectionRefused.into());
+            }
             Some(Port::Silent) => std::future::pending().await,
             Some(Port::Mute) => {
                 let sent = self.sent.clone();

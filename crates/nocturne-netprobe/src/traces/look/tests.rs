@@ -405,3 +405,41 @@ async fn a_router_is_known_by_its_greetings_and_no_question_for_cameras_is_sent_
         );
     }
 }
+
+/// Windows asks a closed port four times more before it says so, which takes two seconds (seen on
+/// its build machines, 1 January 2027).
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_is_slow_to_call_a_port_closed_sees_the_same() {
+    let packs = packs();
+    let mut slow = camera("x");
+    slow.refuses_ms = 2_010;
+    let began = Instant::now();
+    let looked = first_look(&slow, &Look::new(&packs)).await;
+    let slowly = began.elapsed();
+    assert_eq!(looked.left, None);
+    let began = Instant::now();
+    let quick = first_look(&camera("x"), &Look::new(&packs)).await;
+    let more = slowly - began.elapsed();
+    assert!(more < Duration::from_secs(5), "{more:?} longer");
+    let (slowly, quickly) = (
+        packs.identify(&looked.seen, 0),
+        packs.identify(&quick.seen, 0),
+    );
+    assert_eq!(slowly.kind.values(), quickly.kind.values());
+    assert_eq!(slowly.kind.word, quickly.kind.word);
+    assert_eq!(slowly.builder.value, quickly.builder.value);
+
+    // The first ports of all are closed, and the one that is open comes late.
+    let mut late = Fake::new().greeting(21, b"220 ready\r\n");
+    late.refuses_ms = 2_010;
+    let looked = first_look(&late, &Look::new(&packs)).await;
+    assert_eq!(field(&looked.seen, "ftp.banner"), "ready");
+
+    // None is open, and somebody is there all the same.
+    let mut closed = Fake::new();
+    closed.refuses_ms = 2_010;
+    let looked = first_look(&closed, &Look::new(&packs)).await;
+    let ports = looked.seen.iter().find(|seen| seen.field == "ports.tcp");
+    assert_eq!(ports.unwrap().state, State::Empty);
+    assert_eq!(looked.left, None, "in time");
+}

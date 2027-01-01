@@ -268,7 +268,13 @@ pub async fn ask(dial: &dyn Dial, what: &Trace, limits: &Limits) -> Told {
         Trace::Greeting { port } => greeting::hear(dial, limits, *port, at, &via).await,
         Trace::Video { port } => video::ask(dial, limits, *port, at, &via).await,
         Trace::OnvifClock { port } => video::clock(dial, limits, *port, at, &via).await,
-        Trace::Ports(ports) => Ok(knock(dial, limits, ports, at).await),
+        Trace::Ports(ports) => {
+            let how = Knocking {
+                silent: SILENT_PORTS,
+                first_open: false,
+            };
+            Ok(knock(dial, limits, ports, how, at).await)
+        }
         Trace::Printer => paper::ask(dial, limits, at, &via).await,
         Trace::Telephone => telephone::ask(dial, limits, at, &via).await,
         Trace::Smb => windows::ask(dial, limits, at, &via).await,
@@ -376,12 +382,7 @@ impl Trace {
     }
 }
 
-/// Opens a connection, unless the port is one that prints what arrives.
-pub(crate) async fn open(
-    dial: &dyn Dial,
-    limits: &Limits,
-    port: u16,
-) -> Result<Box<dyn Duplex>, Fail> {
+fn may_be_opened(port: u16) -> Result<(), Fail> {
     if manners::PRINTS_WHAT_ARRIVES.contains(&port) {
         return Err(Fail {
             state: State::NotAsked,
@@ -389,6 +390,16 @@ pub(crate) async fn open(
             why: "printers print whatever arrives at this port".to_owned(),
         });
     }
+    Ok(())
+}
+
+/// Opens a connection, unless the port is one that prints what arrives.
+pub(crate) async fn open(
+    dial: &dyn Dial,
+    limits: &Limits,
+    port: u16,
+) -> Result<Box<dyn Duplex>, Fail> {
+    may_be_opened(port)?;
     dial.ready().await;
     match tokio::time::timeout(limits.connect(), dial.tcp(port)).await {
         Ok(Ok(stream)) => Ok(stream),
@@ -426,50 +437,117 @@ async fn datagram(
 /// enough for the others, and never less than [`KNOCK_MS`].
 const KNOCK_SLACK: u32 = 4;
 const KNOCK_MS: u64 = 400;
+/// The next port need not wait longer than this for one that says nothing, once it is known how fast
+/// the device answers.
+const NEXT_KNOCK_MS: u64 = 100;
 /// So many silent ports with no answer at all: a firewall, or nobody.
-const SILENT_PORTS: u32 = 6;
+pub(crate) const SILENT_PORTS: usize = 6;
+
+/// How a number of ports is knocked at.
+pub(crate) struct Knocking {
+    /// So many ports that say nothing, before any has answered, and the rest is left.
+    pub silent: usize,
+    /// Whether one that opens is enough.
+    pub first_open: bool,
+}
 
 /// Knocks at these ports, two at a time.
-async fn knock(dial: &dyn Dial, limits: &Limits, ports: &[u16], at: i64) -> Told {
+///
+/// A port that says nothing makes the next one wait for a moment only, though it is listened to for
+/// longer. This is for Windows, which repeats the question to a closed port four times, half a second
+/// apart, before it says that the port is closed: port after port would take a minute there, and
+/// with less patience every closed port would pass for a silent one.
+pub(crate) async fn knock(
+    dial: &dyn Dial,
+    limits: &Limits,
+    ports: &[u16],
+    how: Knocking,
+    at: i64,
+) -> Told {
     use futures::StreamExt;
+    use std::sync::PoisonError;
+    use tokio::sync::Semaphore;
 
+    #[derive(Default)]
+    struct Known {
+        /// How long the quickest answer took.
+        quick: Option<Duration>,
+        silent: usize,
+        open: bool,
+    }
     let via = dial.address().to_string();
-    // How long the quickest answer took, and how many ports were silent before there was one.
-    let known = &std::sync::Mutex::new((None::<Duration>, 0u32));
-    let known = || {
-        known
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    };
+    let known = std::sync::Mutex::new(Known::default());
+    let known = || known.lock().unwrap_or_else(PoisonError::into_inner);
     let known = &known;
-    let found: Vec<(u16, Result<(), Fail>)> = futures::stream::iter(ports.iter().copied())
-        .map(|port| async move {
-            let (quick, silent) = *known();
-            if quick.is_none() && silent >= SILENT_PORTS {
-                let why = "the ports before it gave no answer at all".to_owned();
-                let (state, end) = (State::NotAsked, End::Silent);
-                return (port, Err(Fail { state, end, why }));
+    let places = &Semaphore::new(manners::AT_ONCE);
+    // A place for each port that may be without an answer before there is the first one.
+    let unanswered = &Semaphore::new(how.silent);
+    let left = |why: &str| Fail {
+        state: State::NotAsked,
+        end: End::Silent,
+        why: why.to_owned(),
+    };
+    let left = &left;
+    let attempt = |port: u16| async move {
+        let mut place = places.acquire().await.ok();
+        let Ok(waits) = unanswered.acquire().await else {
+            return Err(left("the ports before it gave no answer at all"));
+        };
+        may_be_opened(port)?;
+        dial.ready().await;
+        if how.first_open && known().open {
+            return Err(left("a port before it is open, and that is enough"));
+        }
+        let started = tokio::time::Instant::now();
+        let mut opening = std::pin::pin!(dial.tcp(port));
+        let result = loop {
+            let whole = limits.connect();
+            let (enough, pause) = match known().quick {
+                Some(quick) => (
+                    (quick * KNOCK_SLACK).max(Duration::from_millis(KNOCK_MS)),
+                    (quick * KNOCK_SLACK).clamp(
+                        Duration::from_millis(NEXT_KNOCK_MS),
+                        Duration::from_millis(KNOCK_MS),
+                    ),
+                ),
+                None => (whole, Duration::from_millis(KNOCK_MS)),
+            };
+            let until = started + enough.min(whole);
+            let next = until.min(tokio::time::Instant::now() + pause);
+            match tokio::time::timeout_at(next, &mut opening).await {
+                Ok(Ok(stream)) => {
+                    drop(stream);
+                    break Ok(());
+                }
+                Ok(Err(error)) => break Err(Fail::of(&error)),
+                Err(_) if next == until => break Err(Fail::silent("no connection in time")),
+                Err(_) => drop(place.take()),
             }
-            let mut limits = *limits;
-            if let Some(quick) = quick {
-                let enough = (quick * KNOCK_SLACK).as_millis() as u64;
-                limits.connect_ms = enough.max(KNOCK_MS).min(limits.connect_ms);
-            }
-            let started = tokio::time::Instant::now();
-            let result = open(dial, &limits, port).await.map(drop);
-            let mut known = known();
-            match &result {
-                Err(fail) if fail.end == End::Silent => known.1 += 1,
-                Err(fail) if fail.state == State::NotAsked => {}
-                _ => {
-                    let took = started.elapsed();
-                    known.0 = Some(known.0.map_or(took, |quick| quick.min(took)));
+        };
+        let mut known = known();
+        match &result {
+            Err(fail) if fail.end == End::Silent => {
+                known.silent += 1;
+                waits.forget();
+                if known.quick.is_none() && known.silent >= how.silent {
+                    unanswered.close();
                 }
             }
-            drop(known);
-            (port, result)
-        })
-        .buffered(manners::AT_ONCE)
+            Err(fail) if fail.state == State::NotAsked => {}
+            _ => {
+                let took = started.elapsed();
+                if known.quick.is_none() {
+                    unanswered.add_permits(ports.len());
+                }
+                known.quick = Some(known.quick.map_or(took, |quick| quick.min(took)));
+                known.open |= result.is_ok();
+            }
+        }
+        result
+    };
+    let found: Vec<(u16, Result<(), Fail>)> = futures::stream::iter(ports.iter().copied())
+        .map(|port| async move { (port, attempt(port).await) })
+        .buffered(ports.len().max(1))
         .collect()
         .await;
     let mut knocked = Knocked::default();
