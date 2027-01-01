@@ -163,7 +163,8 @@ function Card({
       {others.length > 0 && (
         <ul className={styles.involved}>
           {others.map((side, position) => (
-            <li key={`${side.kind}-${side.device_id ?? side.prefix_id ?? position}`}>
+            // One device may be in it with several of its interfaces.
+            <li key={`${position}-${side.device_id ?? side.prefix_id ?? side.kind}`}>
               <Side side={side} />
             </li>
           ))}
