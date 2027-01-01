@@ -705,6 +705,21 @@ line vty 5 15
         assert_eq!(one.header(&[], "line vty"), own(&["line vty"]));
         let why = one.header(&[], "line vty 0 4").expect_err("no numbers");
         assert!(why.contains("without numbers"), "{why}");
+
+        // Lines between two groups, which the device does not show, are typed
+        // like all the others: left out, they would keep their old password.
+        let apart = Sections::of(
+            &ConfigTree::parse(
+                "line vty 0 4\n login local\nline vty 10 15\n login local\n",
+                Syntax::Ios,
+            ),
+            Syntax::Ios,
+            "R1",
+        );
+        assert_eq!(
+            apart.header(&[], "line vty 0 15"),
+            own(&["line vty 0 4", "line vty 5 9", "line vty 10 15"])
+        );
     }
 
     #[test]
