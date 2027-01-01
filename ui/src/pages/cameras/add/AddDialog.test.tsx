@@ -115,10 +115,10 @@ it('words behind an address are held back until somebody says of that line that 
   await until('2 words stand behind the address');
   expect(text()).toContain('Behind the address');
   expect(document.querySelector('table')?.textContent).not.toContain('north door');
-  await press('Not a login: take it as a note');
+  await press('Take as note: Gate');
   await until('Note: north door');
   expect(engine.asked.at(-1)).toMatchObject({ take: [1] });
-  expect(text()).not.toContain('take it as a note');
+  expect(text()).not.toContain('Take as note');
   // Another list is another question.
   await type('The list', 'Yard 192.0.2.15 admin word');
   await until('2 words stand behind the address');

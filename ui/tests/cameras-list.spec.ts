@@ -123,7 +123,7 @@ test('forty rows of a spreadsheet are cameras a minute later, and its passwords 
   const table = dialog.getByRole('table', { name: 'What would happen' });
   await expect(table.getByText(/may be a login/)).toHaveCount(2);
   await expect(table).not.toContainText(MARKED.password);
-  await table.getByRole('row', { name: /Yard/ }).getByRole('button', { name: /take it as a note/ }).click();
+  await table.getByRole('button', { name: 'Take as note: Yard' }).click();
   await expect(table.getByText('Note: north door')).toBeVisible();
   await expect(table.getByText(/may be a login/)).toHaveCount(1);
   await dialog.getByRole('textbox', { name: 'The list' }).fill(SHEET);

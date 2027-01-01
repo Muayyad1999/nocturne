@@ -74,6 +74,12 @@ test('a list that was just pasted', async ({ page }) => {
     await expect(page.getByRole('button', { name: 'Add 40 cameras' })).toBeVisible();
     await shoot(page, theme, 'paste');
     await shoot(page, theme, 'paste', 'phone');
+    // Lines out of a head: what stands behind the address may be a login.
+    await page.getByRole('textbox', { name: 'The list' }).fill(
+      'Gate 3 192.0.2.14 admin word\nYard 192.0.2.15 north door\nRoof 192.0.2.16',
+    );
+    await expect(page.getByRole('button', { name: 'Add 3 cameras' })).toBeVisible();
+    await shoot(page, theme, 'paste-held');
   });
 });
 
@@ -97,6 +103,12 @@ test('the list, a camera and what can be done', async ({ page }) => {
     await shoot(page, theme, 'list');
     await shoot(page, theme, 'list', 'low');
     await shoot(page, theme, 'list', 'phone');
+  });
+  // Cameras on a switch that can be asked, where a small one may stand between.
+  await both(page, `/cameras?on=${switches['SW-B2']}`, async (theme) => {
+    await expect(page.getByRole('button', { name: /^A small switch stands between/ }).first()).toBeVisible();
+    await shoot(page, theme, 'small-switch');
+    await shoot(page, theme, 'small-switch', 'phone');
   });
   await both(page, '/cameras?place=Building+B&by=state', async (theme) => {
     await page.getByRole('checkbox').nth(2).click();

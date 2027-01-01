@@ -91,7 +91,7 @@ const previewColumns = (onTake: (row: number) => void): TableColumn<PreviewRow>[
   {
     id: 'what',
     header: ADD.becomes,
-    width: 100,
+    width: 88,
     sortValue: (row) => row.what,
     cell: (row) => (
       <Badge tone={TONE[row.what]} variant="outline">
@@ -99,9 +99,9 @@ const previewColumns = (onTake: (row: number) => void): TableColumn<PreviewRow>[
       </Badge>
     ),
   },
-  { id: 'number', header: ADD.number, width: 76, align: 'right', sortValue: (row) => row.camera.number, cell: (row) => row.camera.number },
+  { id: 'number', header: ADD.number, width: 64, align: 'right', sortValue: (row) => row.camera.number, cell: (row) => row.camera.number },
   { id: 'name', header: FIELD.name, sortValue: (row) => row.camera.name, cell: (row) => <span title={row.camera.name}>{row.camera.name}</span> },
-  { id: 'address', header: FIELD.address, width: 136, mono: true, sortValue: (row) => row.camera.address, cell: (row) => row.camera.address ?? row.camera.mac },
+  { id: 'address', header: FIELD.address, width: 128, mono: true, sortValue: (row) => row.camera.address, cell: (row) => row.camera.address ?? row.camera.mac },
   {
     id: 'place',
     header: ADD.hangsOn,
@@ -111,11 +111,15 @@ const previewColumns = (onTake: (row: number) => void): TableColumn<PreviewRow>[
   {
     id: 'notes',
     header: ADD.remarks,
-    width: 250,
     cell: (row) => (
       <span className={styles.notes}>
         {row.held && (
-          <Button size="sm" onClick={() => onTake(row.row)}>
+          <Button
+            size="sm"
+            aria-label={ADD.takeNoteOf(row.camera.name)}
+            title={ADD.takeNoteHelp}
+            onClick={() => onTake(row.row)}
+          >
             {ADD.takeNote}
           </Button>
         )}
@@ -235,9 +239,15 @@ export function AddDialog({ onClose }: AddDialogProps) {
     };
   }, [rows, how, mode]);
 
+  // A column nobody has anything in takes the room of the remarks.
+  const numbered = rows.some((row) => row.number !== undefined);
+  const placed = rows.some((row) => row.building || row.hangs_on || row.port);
   const previewed = useMemo(
-    () => previewColumns((row) => setTake((now) => [...now, row])),
-    [],
+    () =>
+      previewColumns((row) => setTake((now) => [...now, row])).filter(
+        (column) => (column.id !== 'number' || numbered) && (column.id !== 'place' || placed),
+      ),
+    [numbered, placed],
   );
   const unknown = dry?.boxes.filter((box) => !box.known) ?? [];
   const draftOf = (name: string, building: string | undefined): BoxDraft =>
