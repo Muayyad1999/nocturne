@@ -235,6 +235,60 @@ async fn a_device_with_only_a_command_line_is_not_down_between_two_logins() {
     assert!(harness.all_alerts().is_empty());
 }
 
+/// It died in the night. The first poll after the opening finds it silent,
+/// which is not yet a verdict, and nothing anybody could call "up".
+#[tokio::test(start_paused = true)]
+async fn what_died_behind_the_lock_is_not_up_until_it_is_called_down() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    let id = harness.snmp_device("SW1", "10.0.0.1", agent()).await;
+    harness.probe.down("10.0.0.1");
+    harness.poll(&id).await;
+    lock(&harness).await;
+    tokio::time::sleep(MINUTES).await;
+    harness.poll(&id).await;
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        agent.fail = Some("timed out".into());
+    });
+
+    open(&harness).await;
+    for expected in [None, Some(false)] {
+        tokio::time::sleep(MINUTES).await;
+        harness.poll(&id).await;
+        assert_eq!(reachable(&harness, &id), expected);
+    }
+}
+
+/// At once for a person, and not all in the same second for the network.
+#[tokio::test(start_paused = true)]
+async fn a_hundred_devices_are_not_all_asked_in_the_second_the_vault_is_opened() {
+    let harness = Harness::new().await;
+    harness.silence_rules().await;
+    harness.with_snmp_credential("public").await;
+    for host in 1..=100 {
+        let address = format!("10.0.0.{host}");
+        let id = harness
+            .snmp_device(&format!("SW{host}"), &address, agent())
+            .await;
+        harness.due_now(&id, 60);
+    }
+    lock(&harness).await;
+    scheduler::spawn(&harness.app);
+    run_for(5).await;
+    assert!(harness.snmp.opened.lock().is_empty());
+
+    open(&harness).await;
+    run_for(2).await;
+    let first = harness.snmp.opened.lock().len();
+    assert!(
+        (1..75).contains(&first),
+        "{first} of them in two seconds, where five are allowed"
+    );
+    run_for(6).await;
+    assert_eq!(harness.snmp.opened.lock().len(), 100, "each of them once");
+    harness.app.shutdown();
+}
+
 /// Every device and check with an interval of an hour, so that only the
 /// opening can be what brings them back in seconds.
 #[tokio::test(start_paused = true)]

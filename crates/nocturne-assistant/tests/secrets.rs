@@ -437,6 +437,48 @@ async fn a_vault_locked_right_after_the_message_ends_the_turn_before_the_model_h
     assert!(!harness.sent_to_model().contains(VAULT_SECRETS[0]));
 }
 
+/// Locked while the model was answering. The chat says `<secret:1>` by now,
+/// so what that stands for has to be known when the chat goes on.
+#[tokio::test]
+async fn what_the_stand_ins_of_a_chat_mean_survives_a_vault_locked_during_the_turn() {
+    let harness = harness_with_secrets().await;
+    harness
+        .app()
+        .rpc(
+            "vault.set_password",
+            json!({"new": "correct horse battery"}),
+        )
+        .await
+        .expect("vault.set_password");
+    let app = harness.app().clone();
+    harness.script(vec![
+        Step::tool("get_config", json!({"device": "SW1"})),
+        Step::Dynamic(Box::new(move |_| {
+            app.vault().lock();
+            Step::text("read")
+        })),
+    ]);
+    harness.send("read the config of SW1").await;
+
+    harness
+        .app()
+        .rpc("vault.unlock", json!({"password": "correct horse battery"}))
+        .await
+        .expect("vault.unlock");
+    let id = format!("ai:chat:{}:redaction", harness.chat_id);
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let stored = harness.app().vault().get(&id).expect("the vault is open");
+            if stored.is_some_and(|table| table.contains(SECRETS[0])) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the table is kept once the vault is open");
+}
+
 #[tokio::test]
 async fn the_placeholder_table_lives_in_the_vault_and_nowhere_else() {
     let harness = harness_with_secrets().await;

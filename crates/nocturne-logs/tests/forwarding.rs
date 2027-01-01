@@ -1828,11 +1828,10 @@ async fn a_forwarder_that_was_sending_stops_when_the_vault_is_locked_and_goes_on
 
     app.rpc("vault.lock", Value::Null).await.expect("locked");
     send_udp("127.0.0.1", port, &[CONFIGURED]).await;
-    let row = until(app, &id, 5, "the forwarder to hold the line", |row| {
-        row["queued"] == json!(1)
+    until(app, &id, 5, "the forwarder to hold the line", |row| {
+        row["queued_bytes"].as_u64() > Some(0) && row["state"] == json!("waiting")
     })
     .await;
-    assert_eq!(row["state"], json!("waiting"), "{row}");
     let sent = within(&mut posted, Duration::from_millis(500)).await;
     assert!(sent.is_empty(), "the vault is locked: {sent:?}");
 
