@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-drivers --lib hier", "cargo test --release -p nocturne-changes --test zz_probe -- --nocapture", "cargo test -p nocturne-changes --test qos_order"], "tests": [], "keep": []}
