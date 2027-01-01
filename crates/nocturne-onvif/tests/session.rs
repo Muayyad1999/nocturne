@@ -221,6 +221,24 @@ async fn a_clock_that_is_told_too_late_leaves_the_password_in_doubt() {
     read(&device, Op::GetUsers).await.unwrap();
 }
 
+/// "Not you" is not "who are you": a bare 403 ends this one question, and no
+/// second try is spent on finding out whether the password is still good.
+#[tokio::test]
+async fn a_bare_no_is_no_wrong_password() {
+    let camera = Camera::new(Login::Digest);
+    camera.says(Op::GetUsers, users());
+    camera.script(|asked| (asked.op == Op::GetDNS).then(|| Ok((403, Vec::new()))));
+    let device = Device::meet(camera.clone()).await;
+    read(&device, Op::GetUsers).await.unwrap();
+    camera.forget();
+    let why = read(&device, Op::GetDNS).await.unwrap_err();
+    assert_eq!(why.word(), Word::Refused);
+    assert!(why.to_string().contains("HTTP 403"), "{why}");
+    assert_eq!(camera.ops(), [Op::GetDNS]);
+    assert!(device.stopped().is_none());
+    read(&device, Op::GetUsers).await.unwrap();
+}
+
 /// Our own clock is set while the program runs. The login stays good, because
 /// the time in it goes by the stopwatch.
 #[tokio::test]
