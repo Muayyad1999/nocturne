@@ -36,7 +36,8 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
   running-config that change left — and publishes `config.saved {device_id,
   name, version_id, change_id}` instead of `config.changed`: no audit entry, no
   "configuration changed" an hour later for lines that were planned, approved
-  and recorded with the change. The backup's own outcome is `unchanged`. A
+  and recorded with the change. The backup's own outcome is `unchanged`, and
+  its log says that a new startup version was stored. A
   startup-config that holds what an *older* change had left, after something
   else was saved in between, is somebody going back, and that is news.
 * A backup that stores nothing new publishes none of these, and still it moves
@@ -45,11 +46,15 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
   to that.
 * `config.unsaved {device_ids?, filter?}` → `{devices: [{device_id, name, lab,
   running_version_id, startup_version_id, added, removed, fetched_at}], saved,
-  not_comparable: [{device_id, name, lab, reason}]}`: devices whose running and
+  saves_itself, not_comparable: [{device_id, name, lab, reason}]}`: devices whose running and
   startup configuration differ in what they mean (comments and what the profile
   ignores aside), as the last backup read the two in one session. A device of
   which only one could be read is in `not_comparable` with the reason, never
-  counted as saved. The lines themselves: `config.diff {device_id, unsaved: true}`.
+  counted as saved. A device whose type defines a command for its configuration,
+  none for a startup-config and nothing to save with (RouterOS, and platforms
+  that commit) keeps what is entered by itself: for those the question does not
+  arise, `saves_itself` counts them, `config.devices` marks them, and no screen
+  speaks of unsaved lines or of a startup-config there. The lines themselves: `config.diff {device_id, unsaved: true}`.
 * Setting `config`: `{keep_versions: 200, backup_startup: true,
   backup_on_change_event: true, concurrency: 6}`. Retention prunes the oldest
   versions per device and kind beyond `keep_versions` but never the newest, and never
@@ -81,6 +86,11 @@ count: a change that saves is one new version in each.
   *still kept*: when the ones in between have been deleted, the counts are made
   again against the one that is left, and whoever shows them says which versions
   are missing in between. The oldest version kept has no counts; it is not +0.
+  Counts are kept once made. A history nobody has looked at since before there
+  were counts may be hundreds long, so the list does not wait for it: twenty are
+  counted with the answer, the rest after it, and `config.counted {device_ids}`
+  says when they are there. A version with a `previous_id` and without counts
+  has not been counted, or one of the two texts cannot be read.
 * **Whose doing.** `changes: [{id, role, title?, state?, gone?}]` are the changes
   of ours the version belongs to. `before`: what the change was sent to and
   needs for its way back. `after`: what it left. `saved`: the startup-config it
@@ -109,11 +119,11 @@ count: a change that saves is one new version in each.
 
 | Method | Params → Result |
 |---|---|
-| `config.devices` | `{device_ids?, filter?}` → `[{device_id, name, profile, lab, running: {version_id, number, versions, fetched_at, lines, sha256}?, startup: {..}?, versions, absent?: {running?: {deleted, last_number?, note?}, startup?: {..}}, last_change_at?, last_error?, last_attempt_at?, skipped?}]` — the backup coverage table. `running.versions` and `startup.versions` count one history each; the outer `versions` is their sum. `absent` says what is known about a kind of which nothing is stored: that its versions have been deleted (`last_number` is the last one's number), or why the last backup that worked did not bring one (`note`). A kind that is neither stored nor in `absent` has never been looked for: "deleted", "could not be read" and "never captured" are three answers. |
+| `config.devices` | `{device_ids?, filter?}` → `[{device_id, name, profile, lab, running: {version_id, number, versions, fetched_at, lines, sha256}?, startup: {..}?, versions, saves_itself, absent?: {running?: {deleted, last_number?, note?}, startup?: {..}}, last_change_at?, last_error?, last_attempt_at?, skipped?}]` — the backup coverage table. `running.versions` and `startup.versions` count one history each; the outer `versions` is their sum. `absent` says what is known about a kind of which nothing is stored: that its versions have been deleted (`last_number` is the last one's number), or why the last backup that worked did not bring one (`note`). A kind that is neither stored nor in `absent` has never been looked for: "deleted", "could not be read" and "never captured" are three answers. |
 | `config.versions` | `{device_id, kind?: "running", limit?: 50, before_id?}` → `[ConfigVersion{id, number, device_id, kind, sha256, lines, bytes, first_seen, last_seen, replaced_at?, origin, pinned, pin_reasons?, note?, previous_id?, previous_number?, added?, removed?, changes?}]`, newest first, at most 500. Or `{version_ids: [..]}` (at most 500): those versions, in the order asked, without the ones that are no longer kept — for whoever holds ids and shows numbers, as a change does. |
 | `config.get` | `{version_id, redact?: true}` → `{version, text, redacted: bool}` |
 | `config.latest` | `{device_id, kind?, redact?}` → same, or `not_found` with "no backup yet" |
-| `config.diff` | `{a: version_id, b: version_id, context?: 3, redact?: true}` or `{device_id, kind?}` (latest vs previous) or `{device_id, unsaved: true}` (`a` is what is saved, `b` what runs, from the last backup; `invalid` with the reason when that cannot be known) → `{a, b, diff: TextDiff, sections: [{path: [..], added, removed}], redacted}` — `sections` groups the change by the configuration section it is in (interface, router, line…) using the profile's syntax |
+| `config.diff` | `{a: version_id, b: version_id, context?: 3, redact?: true}` or `{device_id, kind?}` (latest vs previous) or `{device_id, unsaved: true}` (`a` is what is saved, `b` what runs, from the last backup; `invalid` with the reason when that cannot be known, or when the device saves by itself) → `{a, b, diff: TextDiff, sections: [{path: [..], added, removed}], redacted}` — `sections` groups the change by the configuration section it is in (interface, router, line…) using the profile's syntax |
 | `config.compare` | `{a: {device_id}|{version_id}, b: …, kind?, hide_own?: false, context?: 3, redact?: true}` → diff between two devices (for "why does SW2 behave differently from SW1"). With `hide_own` also `own: {lines: [{old_line, new_line, old, new}], a: {names, addresses}, b: {..}}`, see below. |
 | `config.search` | `{query, regex?: false, case?: false, filter?, kind?: "running", context?: 1, limit?: 500}` → `{matches: [{device_id, name, version_id, version_number, line_no, section: [..], line, before: [..], after: [..]}], devices_searched, devices_matched, truncated}` — over the latest version of every device. Invalid regex → `invalid` with the regex error. Always redacted. |
 | `config.missing` | `{query, regex?, filter?}` → devices whose latest config does **not** contain the line/pattern |
@@ -133,7 +143,9 @@ with the names and addresses that were taken for each device's own.
 
 Redaction: `Redactor` with the profile's `config.secrets` patterns added.
 `redact: false` returns the stored text and audits "viewed unredacted
-configuration of X".
+configuration of X". The interface therefore asks for secrets only when a
+person does, and not again because a backup ended or a window came back to the
+front; and what is searched for while they are in view stays out of the address.
 
 ## Addresses other screens link to
 
@@ -216,7 +228,7 @@ Backups against fake devices (first backup, unchanged second, changed third →
 event + audit + diff; startup vs running → `config.unsaved`; a device that
 fails; a monitor-only device skipped; a device type whose own read is not a
 read, a radio survey among them; cancellation mid-job; concurrency bound); the history (numbers, dates, lines added and removed, the copy a change
-saved, unsaved lines, pins and their reasons, deletion, what stays and what is
+saved, unsaved lines and the devices that have none, pins and their reasons, deletion, what stays and what is
 said of what is gone);
 retention incl. pinned versions; search (plain, regex, section path, context
 lines, redaction of secrets in results, invalid regex); diff sections; compare,

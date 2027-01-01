@@ -49,7 +49,7 @@ Methods used: `config.devices`, `config.unsaved`, `config.backup`,
 `compliance.remediate`, `compliance.test`; `jobs.get`, `jobs.cancel`;
 `devices.list`; `app.methods`.
 Events: `config.changed`, `config.first_backup`, `config.saved`,
-`config.deleted`, `config.pinned`, `config.intended_changed`,
+`config.counted`, `config.deleted`, `config.pinned`, `config.intended_changed`,
 `compliance.finished`, `compliance.policies_changed`, `changes.changed` (a
 version carries the name and the state of its change), `jobs.changed` (the end
 of a backup refreshes the page: one that found nothing new, or failed,
@@ -96,6 +96,12 @@ below.
   `config.delete` with `dry_run` answers, and then deletes exactly those ids:
   a version that came or was pinned while the dialog stood open is not taken
   along. It is reached from a menu, away from *Restore*.
+* **Secrets in view are not read again by themselves.** Each reading of them is
+  recorded as a person looking, and the detection rules count those records. A
+  text on screen does not change by a backup somewhere, so what was revealed is
+  refreshed only when the device it is from has another configuration
+  (`revealed` in `data.ts`). And what is typed into the search meanwhile may be
+  a secret: it does not go into the address.
 * **A pin says why, in the words of whoever set it.** *Pin…* asks for one line;
   *Unpin* takes off only the reasons people gave and can put them back. The pin
   of a change is another one: shown as the change's name, and taken off from

@@ -11,6 +11,7 @@ publish.workspace = true
 nocturne-app.workspace = true
 nocturne-drivers.workspace = true
 nocturne-ai.workspace = true
+parking_lot.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -27,7 +28,6 @@ chrono.workspace = true
 nocturne-app = { workspace = true, features = ["testing"] }
 nocturne-transport.workspace = true
 async-trait.workspace = true
-parking_lot.workspace = true
 pretty_assertions.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

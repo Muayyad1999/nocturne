@@ -49,10 +49,13 @@ in `nocturne-drivers` (two `collapsible_if` lints), so it has to be run with
   when somebody asks and before anything is removed (`db::number`); counts when
   a list is made (`versions::with_deltas`), and again when the version they were
   counted against is gone.
-- Counting compares the stored texts and not the redacted ones: redacting is by
-  far the most work in a comparison, one value becomes one placeholder on its
-  own line, so the same lines differ. Only where a secret may run over several
-  lines (a private key) are both redacted first (`redact::may_span_lines`).
+- Counting compares the texts with their secrets hidden, as a comparison shows
+  them: what one secret hides may run over several lines (a private key), and
+  only what hides them knows. Hiding is most of the work, so a history nobody
+  has looked at yet is counted after the list has been given
+  (`versions::count_later`), each count written down by itself.
+- `db::delete` decides inside its transaction what may not go: a version pinned
+  meanwhile, and the newest beside anything that stays.
 - `own.rs` sets the lines aside in which two devices *have to* differ. It works
   on the stretches that differ, never on the texts before they are compared, so
   hiding names cannot make a difference where there was none.
