@@ -1570,6 +1570,8 @@ describe('monitoring switched off for the whole installation', () => {
     await pass(5 * MINUTE);
     expect(screen.sirens(), 'no repeat').toBe(1);
     expect(screen.status(down.id), 'still on the strip, and not said to have rung more often').toBe('Rang here 1 of 10 times · 5 min ago');
+    await pass(15 * MINUTE);
+    expect(screen.status(down.id), 'nor to have stopped after rings that nobody heard').toBe('Rang here 1 of 10 times · 20 min ago');
 
     // Its notice was true when it went out — one the engine still owed, say — and sounds once.
     const owed = firing();
@@ -1670,6 +1672,11 @@ describe('a burst of alerts stays cheap', () => {
     expect(screen.lines().some((line) => line.key === siren.id)).toBe(false);
     await pass(MINUTE);
     expect(screen.sirens(), 'and does not come back').toBe(1);
+    // This computer's clock is put back an hour: nothing waits until it has caught up.
+    vi.setSystemTime(Date.now() - 60 * MINUTE);
+    const after = firing();
+    screen.announce(after);
+    expect(screen.lines()[0]?.key).toBe(after.id);
   });
 });
 

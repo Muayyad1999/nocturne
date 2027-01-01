@@ -228,6 +228,16 @@ describe('browser notifications', () => {
     expect(fake.shown.map(({ tag }) => tag)).toEqual(alerts.slice(0, 3).map(({ id }) => id));
   });
 
+  it('what was to be counted and is answered before the count comes is not shown as a count of none', async () => {
+    const fake = fakeNotifications();
+    const notifier = createBrowserNotifier(browser(fake));
+    const alerts = Array.from({ length: 5 }, () => firing({ severity: 'high' }));
+    for (const alert of alerts) notifier.firing(alert, channel(), ASKED, false);
+    for (const { id } of alerts.slice(3)) notifier.over(id);
+    await vi.advanceTimersByTimeAsync(3 * GAP_MS);
+    expect(fake.shown.map(({ tag }) => tag)).toEqual(alerts.slice(0, 3).map(({ id }) => id));
+  });
+
   it('on a screen: an acknowledgement, an end, and one this screen only finds in the list all close it; a snooze does not', async () => {
     const fake = fakeNotifications();
     const screen = screenHarness({ notifier: createBrowserNotifier(browser(fake)), prefs: ASKED });
@@ -250,12 +260,16 @@ describe('browser notifications', () => {
     screen.reconnect();
     expect(await shown()).toEqual([]);
 
-    // Answered while this tab was asking whether another one shows it.
+    // Answered while this tab was asking whether another one shows it. The
+    // gap has passed, so each is shown by itself and not counted.
+    await vi.advanceTimersByTimeAsync(2 * GAP_MS);
     vi.spyOn(screen.election, 'isSpeaker').mockReturnValue(false);
-    const quick = firing();
+    vi.spyOn(screen.election, 'speakerExists').mockResolvedValue(false);
+    const [quick, waits] = [firing(), firing()];
     screen.announce(quick);
     screen.runtime.acknowledged(quick.id);
-    expect(await shown()).toEqual([]);
+    screen.announce(waits);
+    expect(await shown()).toEqual([waits.id]);
     screen.runtime.dispose();
   });
 

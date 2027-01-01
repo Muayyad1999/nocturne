@@ -11,6 +11,7 @@ import type { Alert } from '@/api/types/monitor';
 import { LocalAlerts } from '@/app/LocalAlerts';
 import { fakeActivation, fakeAudio } from '@/app/LocalAlerts/fakes.fixture';
 import { firing, screenChannel } from '@/app/LocalAlerts/harness.fixture';
+import { useToasts } from '@/design/Toast/toasts';
 import { AlertsTab } from './Alerts';
 import { engine } from './engine.fixture';
 import { button, dialog, emit, key, named, page, press, settle, words } from './pageKit.fixture';
@@ -215,6 +216,7 @@ it('two people take one alert: the second is told about the first before anythin
   await press(button('Acknowledge'));
   const question = () => words(dialog('Already acknowledged'));
   expect(question()).toContain('Sara acknowledged this 3 seconds ago: “on my way”.');
+  expect(useToasts.getState().toasts.filter(({ tone }) => tone === 'error'), 'nothing has failed').toEqual([]);
   await change('a1', sara);
   // The second press of a double click comes down beside the question, and does not answer it.
   await act(async () => {

@@ -779,6 +779,39 @@ describe('the strip', () => {
     expect(dialog()?.querySelector('textarea')?.value).toBe('');
   });
 
+  it('a third person who takes it while the second is reading is named in place of the first, and not answered over unread', async () => {
+    await startScreen();
+    const alert = firing();
+    await announce(alert, 3_000);
+    act(() => button('Acknowledge…', strip()!).click());
+    const press = (name: string) =>
+      act(async () => {
+        button(name, dialog()!).click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    const says = () => dialog()?.querySelector('[role="status"]')?.textContent;
+    const at = Date.now() - 2_000;
+    engine.answers['alerts.get'] = { ...alert, state: 'acknowledged', acked_at: at, acked_by: 'Sara', ack_note: null };
+    engine.answers['alerts.ack'] = new RpcError('conflict', 'taken', { by: 'Sara', at, note: null });
+    await press('Acknowledge');
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(says()).toBe('Sara acknowledged this 4 seconds ago.');
+
+    const lina = Date.now();
+    engine.answers['alerts.get'] = { ...alert, state: 'acknowledged', acked_at: lina, acked_by: 'Lina', ack_note: 'at the rack' };
+    await act(async () => {
+      void queries.invalidateQueries({ queryKey: rpcQueryKey('alerts.get', { id: alert.id }) });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(says()).toBe('Lina acknowledged this just now: “at the rack”.');
+    const sent = () => engine.calls.filter(({ method }) => method === 'alerts.ack').map(({ params }) => params);
+    await press('Put mine on top');
+    expect(sent()).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    await press('Put mine on top');
+    expect(sent()[1]).toMatchObject({ seen: { at: lina } });
+  });
+
   it('what failed while it was put on top is said beside whose stands', async () => {
     await startScreen();
     await announce(firing(), 1_000);
@@ -804,10 +837,14 @@ describe('the strip', () => {
     await announce(raised, 3_000);
     expect(strip()?.textContent).not.toContain(off);
     expect(strip()?.textContent).toContain('Rang here 1 of 10 times');
+    await announce(firing({ severity: 'high', title: 'Too many wrong passwords', rule_id: null, rule_name: 'detections' }), 3_000);
+    act(() => button('1 more needs attention', strip()!).click());
+    expect(list()?.textContent, 'neither of them waits for monitoring').not.toContain(off);
+    act(() => button('1 more needs attention', strip()!).click());
     await announce(firing({ severity: 'critical', title: 'Core switch is not answering' }), 3_000);
     expect(strip()?.textContent).toContain(`Core switch is not answering`);
     expect(strip()?.textContent).toContain(off);
-    act(() => button('1 more needs attention', strip()!).click());
+    act(() => button('2 more need attention', strip()!).click());
     expect(list()?.textContent?.split(off), 'once, not on each line').toHaveLength(2);
   });
 
