@@ -430,7 +430,8 @@ pub struct ForwarderStatus {
     pub id: String,
     pub name: String,
     /// `disabled`, `idle` (on, nothing sent or tried yet), `ok` (the last
-    /// send worked) or `failing` (it did not; `last_error` says how).
+    /// send worked), `failing` (it did not; `last_error` says how) or
+    /// `waiting` (its destination is in the vault, and that is locked).
     pub state: String,
     /// Entries handed to the network. No syslog transport acknowledges
     /// anything, so for those this is not "arrived"; for `https_json` it is

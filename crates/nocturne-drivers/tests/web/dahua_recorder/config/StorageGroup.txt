@@ -1,0 +1,12 @@
+source: HTTP API 3.35, 6.3.2
+mark: doc
+status: 200
+type: text/plain
+
+table.StorageGroup[0].FileHoldTime=30
+table.StorageGroup[0].Memo=For Reading & Writing Files
+table.StorageGroup[0].Name=ReadWrite
+table.StorageGroup[0].OverWrite=true
+table.StorageGroup[1].FileHoldTime=0
+table.StorageGroup[1].Name=Remote
+table.StorageGroup[1].OverWrite=true

@@ -1,0 +1,16 @@
+source: HTTP API 3.35, 4.6.1
+mark: doc
+status: 200
+type: text/plain
+
+table.General.LocalNo=8
+table.General.MachineID=20832748927
+table.General.MachineName=Gate 3
+table.General.MachineAddress=Building B, door 2
+table.General.MachineGroup=outside
+table.General.LockLoginEnable=true
+table.General.CheckDuration=30
+table.General.LockLoginTimes=5
+table.General.LoginFailLockTime=300
+table.General.MaxOnlineTime=1800
+table.General.ActivationTime=2000-01-01 00:00:00

@@ -1,0 +1,67 @@
+source: LAPI for cameras and recorders, VideoCapabilityInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/Media/Video/Capabilities",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "IsSupportCfg": 1,
+   "IsSupportSmoothLevel": 1,
+   "IsSupportImageFormat": 1,
+   "EncodeFormatNum": 3,
+   "EncodeFormatList": [
+    0,
+    1,
+    2
+   ],
+   "MinIFrameInterval": 1,
+   "MaxIFrameInterval": 250,
+   "StreamCapabilityNum": 2,
+   "StreamCapabilityList": [
+    {
+     "ID": 0,
+     "MaxFrameRate": 25,
+     "ResolutionCapabilityNum": 2,
+     "ResolutionCapabilityList": [
+      {
+       "Width": 2688,
+       "Height": 1520,
+       "MinBitRate": 128,
+       "MaxBitRate": 16384,
+       "DefaultBitRate": 4096
+      },
+      {
+       "Width": 1920,
+       "Height": 1080,
+       "MinBitRate": 128,
+       "MaxBitRate": 8192,
+       "DefaultBitRate": 2048
+      }
+     ]
+    },
+    {
+     "ID": 1,
+     "MaxFrameRate": 25,
+     "ResolutionCapabilityNum": 1,
+     "ResolutionCapabilityList": [
+      {
+       "Width": 720,
+       "Height": 576,
+       "MinBitRate": 128,
+       "MaxBitRate": 2048,
+       "DefaultBitRate": 512
+      }
+     ]
+    }
+   ],
+   "VideoModeNum": 0
+  }
+ }
+}

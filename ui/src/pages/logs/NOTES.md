@@ -186,11 +186,13 @@ type lacks fails the build.
 * Shots (`tests/logs.shots.ts`): every pane in both themes, at 1440 and at
   1280 with the dock open, under `tests/shots/logs/{night,day}`.
 
+## Left to do
+
+* A detection hit links to the list of alerts. `/monitoring/alerts?alert=<id>`
+  opens one alert now, and `hitLinks` has its id.
+
 ## Needed from outside my paths
 
-* Monitoring's Alerts tab: an address that opens one alert
-  (`?alert=<id>`), so a detection hit can link to its alert and not only to
-  the list.
 * `docs/dev/features/logs.md` says `logs.follow` takes `{filter, follow_id?}`
   and answers `{id}`. The engine takes the filter's fields at the top level
   and answers `{follow_id, expires_at, event}`; `types/logs.ts` follows the

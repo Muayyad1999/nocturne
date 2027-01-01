@@ -8,6 +8,26 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The core, the row types of the two radio kinds and the engine's types. Every
+# other feature is reached by method name, and every method through
+# `src/calls.rs`, which holds the closed list of them.
+nocturne-app.workspace = true
+nocturne-drivers.workspace = true
+nocturne-rf.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# A device that never answers the door is written for the refresh's test.
+async-trait.workspace = true
+nocturne-app = { workspace = true, features = ["testing"] }
+nocturne-transport.workspace = true
+pretty_assertions.workspace = true
+# What has to outlive the process is tested on a data directory.
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

@@ -26,7 +26,7 @@ This document is the map. Each box below has its own specification under
 ├─────────────────────────────────────────────────────────────────────────────────┤
 │ Feature crates (each: pub fn init(&mut AppBuilder); talk only via RPC + events)  │
 │  terminal  discovery  monitor  logs  insights  topology  ipam  toolbox           │
-│  config    changes    automation    lab    assistant    ops                      │
+│  config    changes    automation    lab    assistant    ops    radio             │
 │  isp — ISP edition only, compiled in behind an optional feature, absent from     │
 │        the free build; see docs/dev/spec-editions.md                             │
 ├─────────────────────────────────────────────────────────────────────────────────┤
@@ -45,7 +45,10 @@ This document is the map. Each box below has its own specification under
 │            TFTP/syslog/flow servers                                              │
 │  tools     subnet/VLSM maths, MAC/OUI, secret decoders, converters, references   │
 │  netsim    deterministic network simulator with an IOS-style CLI                 │
+│  video     camera streams (RTSP, RTP), clips as MP4, recorders' files, and a     │
+│            camera for the lab; decodes no picture (nothing uses it yet)          │
 │  design    requirements → complete network design, proven in the simulator       │
+│  rf        radio links: channels, surveys, a channel's score, a change's timers  │
 │  onvif     the open standard of cameras: writes its questions, reads its answers,│
 │            over any pipe handed in; opens no socket and keeps no login           │
 │  ai        model providers (Anthropic, OpenAI-compatible, Ollama), agent loop,   │
@@ -104,6 +107,11 @@ puts none of them into documents, events, logs, job output or anything sent
 to a model. Device configuration is redacted (stable placeholders) before a
 model sees it, and by default before a human does. What a person types to the
 assistant is theirs and goes to the model as it was typed.
+
+A vault with a master password is locked after every start. That is a state to
+work in, not a failure: what needs a secret waits, says so, and goes on by itself
+when somebody has entered the password, on whatever page they are
+(`docs/dev/spec-way-back-in.md`).
 
 **Lab devices are devices.** A simulated router is an inventory device with
 `transport: sim`. Monitoring, backup, the change pipeline and the assistant

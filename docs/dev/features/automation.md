@@ -256,9 +256,14 @@ for a change to an attached policy that would go over, "the policy map is
 not modified", command reference, `service-policy`), and the template sets
 voice, video and critical data in that order without knowing the shares
 the device has. Run again to move share from a later class to an earlier
-one (critical data down, voice up), it is refused at the first line that
-would go over and the change is rolled back; the description says to lower
-the one share in a run of its own and raise the other in the next. The
+one (critical data down, voice up), it would go over on the way: the change
+pipeline sends the line that lowers critical data first and every other line
+as it was rendered, and the plan says so (`docs/dev/features/changes.md`,
+"Quality of service"). Shares that do not fit at the end either, beside a
+class somebody added to the policy by hand, are refused when the run is
+planned, before anything is sent, naming the class that keeps its share. A
+device held to less than 99 percent refuses the line itself, and the change is
+rolled back. The template's description says the same. The
 access-port template cannot know which input policy a port
 has: a port holds one ("Only one policy map per ingress port is
 supported"), and a policy on a port is applied before its trust state
@@ -420,7 +425,7 @@ makes the schedule invalid at save time with a clear message.
 
 | Method | Params → Result |
 |---|---|
-| `schedules.list` / `.save` / `.delete` | CRUD (`save` validates `when` and `action`, computes `next_run_at`) |
+| `schedules.list` / `.save` / `.delete` | CRUD (`save` validates `when` and `action`, computes `next_run_at`). `list` adds `waits_for_vault: true` to one that is due and held back by a locked vault (below) |
 | `schedules.run_now` | `{id}` → the action's result |
 | `schedules.preview` | `{when}` → next 5 run times |
 
@@ -446,8 +451,20 @@ between them. At start, a schedule whose run was started and never got an
 outcome (the process ended) gets `last_ok: false` and `last_error` "Nocturne
 was closed while this was running".
 
-Event: `schedules.changed` (when a run starts and when it ends, too),
-`schedules.fired {id, job_id?}`.
+**A locked vault holds a run back** (`locked.rs`). After a start with a
+master password nothing that logs in to a device works until somebody has
+typed it; a nightly backup due in those hours would fail at every device,
+count as run, and come again a day later. So a schedule whose action needs a
+secret from the vault stays due and starts with the first tick after the vault
+was opened, once, for as long as a missed run is caught up on
+(`catch_up_within_s`); after that it moves on to its next slot like any other.
+What decides is what the action is for: the devices it would log in to, or the
+SNMP credentials a scan names. A backup of a lab, a report, a compliance run
+over stored configurations need nothing and run. `schedules.run_now` does not
+wait: a person is there to read why it did not work.
+
+Event: `schedules.changed` (when a run starts and when it ends, and when it
+starts to wait for the vault), `schedules.fired {id, job_id?}`.
 
 ## Triggers (contract)
 
@@ -463,7 +480,7 @@ struct Trigger { id, name, enabled,
 
 | Method | Params → Result |
 |---|---|
-| `triggers.list` / `.get` / `.save` / `.delete` | CRUD (`save` validates the topic, the filter and the action) |
+| `triggers.list` / `.get` / `.save` / `.delete` | CRUD (`save` validates the topic, the filter and the action). `list` and `get` add `waits_for_vault: true` to one whose burst is held back by a locked vault (below) |
 | `triggers.fire_now` | `{id}` → the action's result, with no device from an event |
 
 A trigger may not watch what its own run publishes: the topics of this crate
@@ -496,10 +513,13 @@ firing counted (`fired_count`, `last_fired_at`) on the stored trigger before
 the action is called, so a process that dies in the action does not fire the
 same burst again; `last_job_id` is written onto the trigger as stored when the
 action returns — deleted meanwhile, it stays deleted; edited, it keeps the
-edit.
+edit. A burst whose action would log in to a device behind a locked vault is
+kept like a schedule that is due (above), goes on collecting, and fires when
+the vault is opened, unless the last it heard is longer ago than
+`catch_up_within_s`.
 
-Events: `triggers.changed`, `triggers.fired {id, topic, events, job_id?,
-device_ids}`.
+Events: `triggers.changed` (also when a burst starts to wait for the vault),
+`triggers.fired {id, topic, events, job_id?, device_ids}`.
 
 ## Tasks (contract)
 
@@ -552,8 +572,8 @@ classes, a port re-marked and then moved to `trust` — every marking ends in
 exactly one class and the port holds the one policy or none
 (`nocturne-changes`' `tests/qos_template_reruns.rs` rehearses the same runs
 through the change pipeline, dead-man switch included, and a WAN run that
-moves share to voice before critical data gives it up, which the device
-refuses half way and the pipeline rolls back to exactly what it was); **the configuration the
+moves share to voice before critical data gives it up, which the pipeline
+puts in order and applies); **the configuration the
 simulated router ends up with is exactly what `nocturne_drivers::hier`
 predicts from the lines**, compared as the change pipeline compares them
 (every line with the section it is in), for defaults and for values typed as

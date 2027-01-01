@@ -99,6 +99,12 @@ struct ServeArgs {
     #[arg(long)]
     allow_insecure_http: bool,
 
+    /// Unlock the vault at start with the master password in this file: one line of text that
+    /// nobody but the file's owner can read, or the server does not start. Without it the vault
+    /// waits, after every start, for somebody to enter the password in the web UI
+    #[arg(long, value_name = "FILE")]
+    vault_password_file: Option<PathBuf>,
+
     /// Serve the web UI from this directory instead of the built-in one (for UI development)
     #[arg(long, value_name = "DIR")]
     ui_dir: Option<PathBuf>,
@@ -371,6 +377,23 @@ mod tests {
         let both = serve_args(&["--tls-cert", "c.pem", "--tls-key", "k.pem"]);
         assert_eq!(both.tls_cert.unwrap(), PathBuf::from("c.pem"));
         assert_eq!(both.tls_key.unwrap(), PathBuf::from("k.pem"));
+    }
+
+    #[test]
+    fn the_master_password_is_named_by_a_file_and_never_by_itself() {
+        assert_eq!(serve_args(&[]).vault_password_file, None);
+        for args in [
+            &["--vault-password-file", "vault password.txt"][..],
+            &["serve", "--vault-password-file", "vault password.txt"][..],
+        ] {
+            assert_eq!(
+                serve_args(args).vault_password_file,
+                Some(PathBuf::from("vault password.txt"))
+            );
+        }
+        // Every user of a machine can read the command lines on it.
+        assert!(parse(&["--vault-password", "correct horse"]).is_err());
+        assert!(parse(&["--vault-password-file"]).is_err());
     }
 
     #[test]

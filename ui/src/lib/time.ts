@@ -100,6 +100,14 @@ export function formatDateTime(at: Numeric, options: DateTimeOptions = {}): stri
   return `${formatDate(at, options)} ${formatTime(at, options)}`;
 }
 
+/**
+ * A time of day, with its date when that is not today: `02:47:05`. For "as it
+ * was at …", where yesterday's 02:47 would be taken for this morning's.
+ */
+export function formatTimeOrDate(at: Numeric, now: number = Date.now()): string {
+  return !isMissing(at) && formatDate(at) !== formatDate(now) ? formatDateTime(at) : formatTime(at);
+}
+
 /** The local offset from UTC at a given instant: `UTC+02:00`, `UTC-05:30`, `UTC`. */
 export function formatUtcOffset(at: number): string {
   const minutesEast = -new Date(at).getTimezoneOffset();

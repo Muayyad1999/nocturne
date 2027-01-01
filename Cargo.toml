@@ -21,6 +21,7 @@ nocturne-snmp = { path = "crates/nocturne-snmp" }
 nocturne-transport = { path = "crates/nocturne-transport" }
 nocturne-netsim = { path = "crates/nocturne-netsim" }
 nocturne-tools = { path = "crates/nocturne-tools" }
+nocturne-video = { path = "crates/nocturne-video" }
 nocturne-netprobe = { path = "crates/nocturne-netprobe" }
 nocturne-drivers = { path = "crates/nocturne-drivers" }
 nocturne-ai = { path = "crates/nocturne-ai" }
@@ -42,6 +43,7 @@ nocturne-toolbox = { path = "crates/nocturne-toolbox" }
 nocturne-lab = { path = "crates/nocturne-lab" }
 nocturne-assistant = { path = "crates/nocturne-assistant" }
 nocturne-design = { path = "crates/nocturne-design" }
+nocturne-identify = { path = "crates/nocturne-identify" }
 nocturne-rf = { path = "crates/nocturne-rf" }
 nocturne-radio = { path = "crates/nocturne-radio" }
 nocturne-onvif = { path = "crates/nocturne-onvif" }

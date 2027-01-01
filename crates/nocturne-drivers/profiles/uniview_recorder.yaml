@@ -1,0 +1,79 @@
+id: uniview_recorder
+name: Uniview recorder
+kind: recorder
+extends: uniview_camera
+maturity: community
+
+detect: {identity: {builder: uniview, kind: [recorder]}}
+
+new: {address: 192.168.1.30}
+
+values:
+  epoch: {is: '^\d{9,10}$', like: "1477104949"}
+
+policy:
+  read_only: ['^POST /LAPI/V1\.0/System/Logs$']                   # a question whose conditions stand in its body
+
+api:
+  channel: {asks_from: 1, tells_from: 1}
+  requests:
+    channel_list:  {get: "/LAPI/V1.0/Channels/System/ChannelDetailInfos", class: read, from: doc}
+    channel_boxes: {get: "/LAPI/V1.0/Channels/System/DeviceInfos",        class: read, from: doc}
+    disks:         {get: "/LAPI/V1.0/Storage/Containers/DetailInfos",     class: read, from: doc}
+    find:          {get: "/LAPI/V1.0/Channels/{channel}/Media/Video/Streams/0/Records?Begin={epoch:from}&End={epoch:to}&Limit=100&Offset={num:offset}", class: read, from: doc}
+    days:          {get: "/LAPI/V1.0/Channels/{channel}/Media/Video/Streams/Records/DailyDistribution?Year={num:year}&Month={num:month}", class: read, from: doc}
+    days_stream:   {get: "/LAPI/V1.0/Channels/{channel}/Media/Video/Streams/0/Records/DailyDistribution?Year={num:year}&Month={num:month}", class: read, from: seen}
+    logs:          {post: "/LAPI/V1.0/System/Logs", json: {Num: 0, Limit: 200, Offset: "{num:offset}"}, class: read, from: doc}
+    camera_upgrade: {put: "/LAPI/V1.0/Channels/System/Upgrade", json: {Channels: ["{channel}"], UpgradeType: 3}, class: dangerous, from: doc}
+    camera_file:   {post: "/LAPI/V1.0/Channels/System/UploadFirmware?UpgradeTaskID={task}", file: UpgradeFile, class: dangerous, from: doc}
+    camera_states: {get: "/LAPI/V1.0/Channels/System/UpgradeStatuses", class: read, from: doc}
+
+channels:
+  steps:
+    - {request: channel_list, rows: "DetailInfos[*]", map: {index: ID, name: Name, state: Status, why: OffReason, address: AddressInfo.Address, mac: {at: AddressInfo.MAC, form: mac, from: seen}, maker: Manufacturer, model: DeviceModel, by: AccessProtocol, own_port: {at: IsPoEPort, form: bit}, power: PoEStatus}}
+    - {request: channel_boxes, rows: "DeviceInfos[*]", map: {index: ID, serial: SerialNumber, firmware: FirmwareVersion}, merge_on: index, optional: true}
+  states:  {here: [1], gone: [0], nothing: [2]}
+  reasons: {trying: [0], fine: [1], wrong_login: [2], unreachable: [3, 7], no_stream: [4, 5, 6], no_power: [10], too_much: [11], weak_password: [12]}
+  power:   {good: [1], too_little: [2], overloaded: [4], needs_none: [8]}
+  own_network: {addresses: 172.16.0.0/16, says_port: false}
+
+reads:
+  storage: [{request: disks, rows: "LocalHDDList[*]", map: {name: ID, state: {at: Status, as: {good: 3, unformatted: 1, asleep: 4, bad: 5}}, total_mb: TotalCapacity, free_mb: RemainCapacity, maker: Manufacturer}, optional: true}]
+  log:     [{request: logs, rows: "Logs[*]", map: {at: {at: Time, form: epoch}, what: SubType, who: LoginName, text: DetailInfo}, clock: utc, optional: true}]
+
+settings:
+  network.behind:                  # the address of a camera on the recorder's own PoE network
+    - {doc: "/Channels/{channel}/Network/Interfaces", base: "NetworkInterfaceList[0].IPv4", keys: {dhcp: {at: IPGetType, as: {"false": 0, "true": 2}}, address: "AddressList[0].Address", prefix: {at: "AddressList[0].Netmask", form: mask}, gateway: "AddressList[0].Gateway"}, then: {breaks_streams: true}}
+  time.source:                     # a recorder takes a name as well as an address, and a port
+    - steps:
+        - {doc: /System/Time/SyncMode, keys: {kind: {at: Mode, as: {manual: 0, ntp: 3}}}}
+        - {doc: /System/Time/NTP, base: "NTPServerInfos[0]", with: {Enabled: 1}, keys: {server: {at: {address: IPAddress, name: DomainName}, which: {at: AddressType, as: {address: 0, name: 2}}}, port: Port, every_min: {at: SynchronizeInterval, scale: 60, min: 5, max: 10080}}}
+      only: true                   # the camera's way does not stand behind it: it takes no name
+  record.week:
+    - doc: "/Channels/{channel}/Storage/Schedule/Record"
+      keys:
+        enabled: {at: Enabled, form: bit}
+        before_s: RecordRule.PreRecordTime
+        after_s: RecordRule.PostRecordTime
+        week: {at: WeekPlan.Days, form: week_objects, day: ID, days: {mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7}, slots: TimeSectionInfos, count: Num, from: Begin, to: End, kinds: {at: ArmingType, always: 0, motion: 1, alarm: 2, motion_and_alarm: 3, motion_or_alarm: 4}}
+
+operations:
+  camera_firmware: {ways: [{open: camera_upgrade, task: UpgradeTaskID, request: camera_file}], watch: {request: camera_states, pick: {list: UpgradeStatuses, where: {ID: "{channel}"}}, state: Status, percent: Percent, good: [8], has_it: [6, 7], bad: [5, 10, 11, 12]}, takes_min: 10, way_back: none}     # for a camera only the recorder can reach
+  channel_password:
+    ways: []                       # the document has no request that adds, removes or edits a channel
+    way_back: none
+    by_hand: "Open the recorder's page, Camera, edit channel {channel}, type the new password."
+
+streams:
+  main:     [{ask: live_url, with: {stream: 0}, at: URL}, {rtsp: "/unicast/c{channel}/s0/live"}]
+  light:    [{ask: live_url, with: {stream: 1}, at: URL}, {rtsp: "/unicast/c{channel}/s1/live"}]
+  playback: [{rtsp: "/c{channel}/b{from}/e{to}/replay/", clock: utc, format: epoch, speed: reopen}]
+
+recordings:
+  # the two pages of the search are "for cameras only" in the document: a recorder may answer the first page for ever
+  - {find: find, rows: "RecordInfos[*]", clock: utc, read_until: first_row_again, map: {from: Begin, to: End, kinds: RecordType},
+     days: [{request: days, at: DailyStatuses, as: {none: 0, event: 1, some: 2}}, {request: days_stream, at: DailyStatus, as: {none: 0, event: 1, some: 2}}]}
+  # no `fetch`: the document has no request for a file. One independent project describes a download of an older kind, with a
+  # session and a port of its own; nothing is written here until a recorder has been recorded. Film comes at life speed.
+
+limits: {streams: 16, films: 1, assumed: true}
