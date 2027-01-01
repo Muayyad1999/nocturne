@@ -197,7 +197,7 @@ fn killed_after(n: u32, from: &Approved) -> Option<()> {
         }
     }
     fake.with(|state| {
-        state.load(before);
+        state.load(BASE_CONFIG);
         state.reload_in = None;
         state.seen.clear();
     });
