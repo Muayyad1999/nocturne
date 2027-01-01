@@ -70,16 +70,27 @@ fn open(dir: &std::path::Path) -> nocturne_app::AppBuilder {
     builder
 }
 
-/// What is left behind when Nocturne dies right after the first switch of a
-/// change over two was typed its `n`th line, and the change as the next start
-/// shows it. `None` once the change is over before that.
-fn killed_after(n: usize, options: &Value) -> Option<()> {
-    let dir = tempfile::tempdir().expect("a folder");
-    let runtime = tokio::runtime::Builder::new_current_thread()
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .expect("a runtime");
-    let (fake, before, id, device_id) = runtime.block_on(async {
+        .expect("a runtime")
+}
+
+/// A data folder with an approved change over two switches in it, as it is
+/// before the change is applied.
+struct Approved {
+    dir: tempfile::TempDir,
+    /// The first of the two, and what it holds.
+    fake: FakeDevice,
+    before: String,
+    device_id: String,
+    id: String,
+}
+
+fn approved(options: Value) -> Approved {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (fake, device_id, id) = runtime().block_on(async {
         let lab = testing::lab(open(dir.path()), &["SW1", "SW2"]).await;
         let app = &lab.app;
         for name in ["SW1", "SW2"] {
@@ -90,44 +101,141 @@ fn killed_after(n: usize, options: &Value) -> Option<()> {
             .await
             .expect("the device type");
         }
-        let change = over(app, &lab.ids(), options.clone()).await;
+        let change = over(app, &lab.ids(), options).await;
         approve(app, &change).await.expect("approve");
-        let fake = lab.fake("SW1").clone();
-        let before = fake.running_config();
-        fake.clear_seen();
-        let id = change["id"].as_str().expect("id").to_string();
+        (
+            lab.fake("SW1").clone(),
+            lab.id("SW1"),
+            change["id"].as_str().expect("id").to_string(),
+        )
+    });
+    Approved {
+        dir,
+        before: fake.running_config(),
+        fake,
+        device_id,
+        id,
+    }
+}
+
+/// Passes on what is typed, and goes deaf with the `left`th line: the switch
+/// gets it and does what it says, and Nocturne has not heard of it yet.
+struct Deaf {
+    fake: FakeDevice,
+    left: Arc<AtomicU32>,
+}
+
+#[async_trait::async_trait]
+impl nocturne_app::connect::SimConnector for Deaf {
+    async fn open(
+        &self,
+        _app: &App,
+        lab: &nocturne_app::model::LabRef,
+        _cols: u16,
+        _rows: u16,
+    ) -> AppResult<Connection> {
+        use nocturne_transport::{Backend, Input};
+        if lab.node != self.fake.hostname() {
+            // The second switch is never got to.
+            return std::future::pending().await;
+        }
+        let device = self.fake.connection();
+        let (engine, Backend { mut input, output }) = Connection::pair(device.info().clone(), 256);
+        let (writer, mut reader) = device.split();
+        let left = self.left.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    item = input.recv() => match item {
+                        Some(Input::Data(bytes)) => {
+                            let ends = bytes.iter().filter(|byte| matches!(byte, b'\n' | b'\r')).count();
+                            let _ = left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                                Some(left.saturating_sub(ends as u32))
+                            });
+                            if writer.send(bytes).await.is_err() {
+                                break;
+                            }
+                        }
+                        Some(Input::Close) | None => {
+                            writer.close().await;
+                            break;
+                        }
+                        Some(_) => {}
+                    },
+                    item = reader.recv() => match item {
+                        Some(_) if left.load(Ordering::SeqCst) == 0 => {}
+                        Some(item) => {
+                            if output.send(item).await.is_err() {
+                                break;
+                            }
+                        }
+                        None => break,
+                    },
+                }
+            }
+        });
+        Ok(engine)
+    }
+}
+
+/// What is left behind when Nocturne dies after the `n`th line it types to the
+/// first switch, which has taken that line, and the change as the next start
+/// shows it. `None` once the change is over before that.
+fn killed_after(n: u32, from: &Approved) -> Option<()> {
+    let Approved {
+        fake,
+        before,
+        device_id,
+        id,
+        ..
+    } = from;
+    let dir = tempfile::tempdir().expect("a folder");
+    for entry in std::fs::read_dir(from.dir.path()).expect("the folder") {
+        let entry = entry.expect("a file");
+        if entry.file_type().expect("its type").is_file() && entry.file_name() != "nocturne.lock" {
+            std::fs::copy(entry.path(), dir.path().join(entry.file_name())).expect("a copy");
+        }
+    }
+    fake.with(|state| {
+        state.load(BASE_CONFIG);
+        state.reload_in = None;
+        state.seen.clear();
+    });
+    let first = runtime();
+    first.block_on(async {
+        let app = open(dir.path()).build();
+        let left = Arc::new(AtomicU32::new(n));
+        app.state::<ConnectState>()
+            .set_sim_connector(Arc::new(Deaf {
+                fake: fake.clone(),
+                left: left.clone(),
+            }));
         app.rpc("changes.apply", json!({"id": id}))
             .await
             .expect("started");
-        while fake.with(|state| state.seen.len()) < n {
-            // Cheap, and it gives every task its turn between two looks: what
-            // dies with the runtime is as far as it was at that line.
-            tokio::task::yield_now().await;
-            if state_of(&get(app, &id).await, 0) == "applied" {
-                break;
-            }
+        while left.load(Ordering::SeqCst) > 0 && state_of(&get(&app, id).await, 0) != "applied" {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
-        (fake, before, id, lab.id("SW1"))
+        // For the switch to do what the line says.
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
     });
     // The power goes.
-    drop(runtime);
+    drop(first);
 
     let seen = fake.seen();
     let said = |line: &str| seen.iter().any(|typed| typed == line);
-    let changed = fake.running_config() != before;
+    let changed = fake.running_config() != *before;
     let reloads = fake.with(|state| state.reload_in.is_some());
 
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("a runtime");
-    runtime.block_on(async {
+    runtime().block_on(async {
         let app = open(dir.path()).build();
         app.state::<ConnectState>()
             .set_sim_connector(Arc::new(FakeSim {
                 devices: vec![fake.clone()],
             }));
-        let change = get(&app, &id).await;
+        let change = get(&app, id).await;
         let here = format!("killed after {seen:?}\n{}", story(&change));
         assert_ne!(change["state"], "applying", "{here}");
         assert_eq!(state_of(&change, 1), "skipped", "{here}");
@@ -143,9 +251,9 @@ fn killed_after(n: usize, options: &Value) -> Option<()> {
                 "{here}"
             );
             says(&error, &["Nocturne was closed", "check it", "Roll back…"]);
-            let undo = undo_of(&app, &id, json!([])).await;
+            let undo = undo_of(&app, id, json!([])).await;
             assert_eq!(
-                undo["targets"][0]["device_id"], device_id,
+                undo["targets"][0]["device_id"], *device_id,
                 "the way back is there: {here}"
             );
             assert!(
@@ -183,11 +291,11 @@ fn killed_after(n: usize, options: &Value) -> Option<()> {
 fn a_nocturne_killed_at_any_line_of_an_apply_says_what_it_left_on_the_device() {
     for guard in [10, 0] {
         // No line is typed while the device is left to settle.
-        let options = json!({"guard_minutes": guard, "verify": {"settle_s": 0}});
+        let from = approved(json!({"guard_minutes": guard, "verify": {"settle_s": 0}}));
         let mut lines = 0;
         for n in 1.. {
             assert!(n < 60, "the apply never ends");
-            if killed_after(n, &options).is_none() {
+            if killed_after(n, &from).is_none() {
                 break;
             }
             lines = n;
