@@ -1,0 +1,142 @@
+[
+ {
+  "name": "a slept server drops its client",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "Err(_) if listening_since.elapsed() >= idle_timeout + LATE => {}",
+  "new": "Err(_) if listening_since.elapsed() >= idle_timeout * 100_000 => {}",
+  "test": "cargo test -p nocturne-server --lib -- events"
+ },
+ {
+  "name": "a full store of answers is tidied at every call",
+  "file": "crates/nocturne-server/src/calls.rs",
+  "old": "            MAX_KEPT_BYTES / 10 * 9\n",
+  "new": "            MAX_KEPT_BYTES\n",
+  "test": "cargo test -p nocturne-server --lib -- calls"
+ },
+ {
+  "name": "a heartbeat is filtered away by topics",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "    let pulse = heartbeat.then(|| state.pulse.clone());",
+  "new": "    let pulse = (heartbeat && filter.patterns.is_none()).then(|| state.pulse.clone());",
+  "test": "cargo test -p nocturne-server --test it -- events"
+ },
+ {
+  "name": "a large event is not announced",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "const ANNOUNCED_BYTES: usize = 4 * 1024;",
+  "new": "const ANNOUNCED_BYTES: usize = 4 * 1024 * 1024 * 1024;",
+  "test": "cargo test -p nocturne-server --lib -- events"
+ },
+ {
+  "name": "the client's word is not heard",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "                asked.notify_one();\n",
+  "new": "                let _ = asked;\n",
+  "test": "cargo test -p nocturne-server --lib -- events"
+ },
+ {
+  "name": "an answer is forgotten as soon as it is given",
+  "file": "crates/nocturne-server/src/calls.rs",
+  "old": "const KEEP: Duration = Duration::from_secs(15 * 60);",
+  "new": "const KEEP: Duration = Duration::from_secs(0);",
+  "test": "cargo test -p nocturne-server --lib -- calls"
+ },
+ {
+  "name": "a broken store error is taken for silence",
+  "file": "crates/nocturne-server/src/pulse.rs",
+  "old": "        self.answered.borrow().elapsed() < self.patience",
+  "new": "        self.answered.borrow().elapsed() < self.patience * 3",
+  "test": "cargo test -p nocturne-server --lib -- pulse"
+ },
+ {
+  "name": "a change that broke off is called unreachable",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "throw isChange && wasConnected ? unknownOutcomeError() : unreachableError();",
+  "new": "throw isChange && wasConnected && method === '' ? unknownOutcomeError() : unreachableError();",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "a change into a server known to be away is called unknown",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "        isOpen = false;\n        isConnected = false;\n",
+  "new": "        isOpen = false;\n",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "an answer cut short is called unreadable",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "        throw isChange ? unknownOutcomeError() : unreachableError();\n",
+  "new": "        text = '';\n",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "the toast says it was not done though nobody knows",
+  "file": "ui/src/api/hooks.ts",
+  "old": "toast.error(failedTitle(errorToast, error), {",
+  "new": "toast.error(failedTitle(errorToast, null), {",
+  "test": "pnpm --dir ui exec vitest run src/api/hooks.test.tsx"
+ },
+ {
+  "name": "nothing is read again after an unknown outcome",
+  "file": "ui/src/api/hooks.ts",
+  "old": "      if (isOutcomeUnknown(error) && invalidates?.length)",
+  "new": "      if (isOutcomeUnknown(null) && isOutcomeUnknown(error) && invalidates?.length)",
+  "test": "pnpm --dir ui exec vitest run src/api/hooks.test.tsx"
+ },
+ {
+  "name": "a hidden page's late timer is always a sleep",
+  "file": "ui/src/api/streamWatch.ts",
+  "old": "const HIDDEN_LATE_MS = 65_000;",
+  "new": "const HIDDEN_LATE_MS = 6_500;",
+  "test": "pnpm --dir ui exec vitest run src/api/streamWatch.test.ts"
+ },
+ {
+  "name": "the offline tooltip forgets since when",
+  "file": "ui/src/app/builtins.ts",
+  "old": "        since === null\n          ? 'The",
+  "new": "        since !== undefined\n          ? 'The",
+  "test": "pnpm --dir ui exec vitest run src/app/builtins.test.ts"
+ },
+ {
+  "name": "connections are not proven after a break",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "          if (hasBeenOpen) proveConnections();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "a call under way when the vault is locked leaves its answer behind",
+  "file": "crates/nocturne-server/src/calls.rs",
+  "old": "let keep = self.keep && known.purges == self.purges;",
+  "new": "let keep = self.keep;",
+  "test": "cargo test -p nocturne-server --lib -- calls"
+ },
+ {
+  "name": "a secret answer is kept",
+  "file": "crates/nocturne-server/src/calls.rs",
+  "old": "keep: !SECRET_ANSWERS.contains(&method),",
+  "new": "keep: !SECRET_ANSWERS.contains(&id),",
+  "test": "cargo test -p nocturne-server --lib -- calls"
+ },
+ {
+  "name": "a panicked call stays for ever",
+  "file": "crates/nocturne-server/src/calls.rs",
+  "old": "        if !self.is_over {\n            self.end(None);",
+  "new": "        if !self.is_over && self.id.is_empty() {\n            self.end(None);",
+  "test": "cargo test -p nocturne-server --lib -- calls"
+ },
+ {
+  "name": "keys push out everything else",
+  "file": "crates/nocturne-server/src/calls.rs",
+  "old": "let (book, other) = if KEYS.contains(&method) {",
+  "new": "let (book, other) = if KEYS.contains(&id) {",
+  "test": "cargo test -p nocturne-server --lib -- calls"
+ },
+ {
+  "name": "nobody tells the kept answers that the vault is locked",
+  "file": "crates/nocturne-server/src/server.rs",
+  "old": "event.payload[\"state\"] == \"locked\" =>",
+  "new": "event.payload[\"state\"] == \"closed\" =>",
+  "test": "cargo test -p nocturne-server --test it -- rpc"
+ }
+]
