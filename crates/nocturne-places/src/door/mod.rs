@@ -31,6 +31,7 @@ use serde_json::json;
 pub use history::{HistoryPage, HistoryParams, HistoryRow};
 pub use set::{SetParams, SetResult};
 pub use sites::site_text;
+pub(crate) use step::undone_by;
 pub use step::{NAMED, Named};
 pub use types::{
     Applied, AppliedOp, ApplyParams, Counts, Item, MovedRow, Request, SiteFill, Status, day,

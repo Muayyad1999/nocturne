@@ -387,7 +387,7 @@ separator?, header?, columns?, kinds?, answers?, take?, cells?, leave?, order?,
 show?, offset?, limit?}` → `{id, until, as, columns, questions, counts,
 differing, will_make, rows: [{n, status, say, cells, asks?, problems?,
 pairs?}], total, menu, choices, hash?, sites?, touches?, vault_locked?,
-step?}`; every field stands in `ui/src/api/types/places/read.ts`. It writes
+step?, undone_by?}`; every field stands in `ui/src/api/types/places/read.ts`. It writes
 nothing. A file is sent along as it is (8 MB at most) and not uploaded first:
 it may have passwords in it, and lies on no disk.
 

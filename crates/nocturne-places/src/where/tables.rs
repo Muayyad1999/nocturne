@@ -5,11 +5,11 @@
 //! something new was collected from it, so a list of cameras costs each table
 //! once.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use nocturne_app::{App, AppBuilder, AppResult, Event, collect};
-use nocturne_cabling::ident::{self, port_key};
+use nocturne_cabling::ident::{self, is_bundle, port_key};
 use nocturne_cabling::rules::{Heard, Medium, medium};
 use nocturne_drivers::model::{Interface, Kind, MacEntry, Neighbor};
 use parking_lot::Mutex;
@@ -42,6 +42,10 @@ pub struct Said {
     media: HashMap<String, Medium>,
     /// The link group a port is a member of.
     group: HashMap<String, String>,
+    /// Link groups that do not say which ports they are made of.
+    closed: HashSet<String>,
+    /// Ports with an IP address of their own: none of these is in a group.
+    routed: HashSet<String>,
     /// What the table before had: read only when somebody is in none now.
     before: OnceLock<Option<Learnt>>,
 }
@@ -73,6 +77,30 @@ impl Said {
 
     pub fn heard_on(&self, port: &str) -> &[Neighbour] {
         self.heard.get(port).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Who may be at the other end of a link group that does not say what it is
+    /// made of. Its members learn nothing under their own names, the group does
+    /// that for them, and still hear who is there.
+    pub fn may_be_behind(&self, port: &str) -> impl Iterator<Item = &Neighbour> {
+        self.heard
+            .iter()
+            .filter(|_| self.closed.contains(port))
+            .filter(|(key, _)| {
+                !self.closed.contains(*key)
+                    && !self.routed.contains(*key)
+                    && self.on(key).next().is_none()
+            })
+            .flat_map(|(_, heard)| heard)
+    }
+
+    /// The ports somebody with one of these addresses is on.
+    pub fn ports_of<'a>(&'a self, macs: &'a [String]) -> impl Iterator<Item = &'a str> {
+        self.learnt
+            .iter()
+            .flat_map(|learnt| &learnt.on)
+            .filter(|(_, on)| macs.iter().any(|mac| on.contains(mac)))
+            .map(|(port, _)| port.as_str())
     }
 
     pub fn medium(&self, port: &str) -> Medium {
@@ -132,8 +160,15 @@ impl Raw {
     fn said(self, long: bool) -> Said {
         let mut group = HashMap::new();
         let mut media = HashMap::new();
+        let (mut closed, mut routed) = (HashSet::new(), HashSet::new());
         for port in &self.ports {
             let key = port_key(&port.name, long);
+            if port.members.is_none() && is_bundle(&port.name) {
+                closed.insert(key.clone());
+            }
+            if !port.ipv4.is_empty() || !port.ipv6.is_empty() {
+                routed.insert(key.clone());
+            }
             for member in port.members.iter().flatten() {
                 group.insert(port_key(member, long), key.clone());
             }
@@ -154,6 +189,8 @@ impl Raw {
             heard,
             media,
             group,
+            closed,
+            routed,
             before: OnceLock::new(),
         }
     }

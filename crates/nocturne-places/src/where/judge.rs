@@ -13,7 +13,7 @@ use super::answer::{
     Reading, ServedBy, Thing, WhenSeen, Where, Word,
 };
 use super::look::{Located, Look};
-use super::ports::{Basis, Held, On, one_line};
+use super::ports::{Basis, Held, Maybe, On, one_line};
 use super::wires;
 use crate::door::day;
 use crate::ops::counted;
@@ -481,6 +481,9 @@ impl Judge<'_> {
             let leads = match (held.to.first(), held.strangers.first()) {
                 (Some(to), _) => format!(", which leads to {}", self.basis.view.name(to)),
                 (None, Some(name)) => format!(", which leads to “{name}”"),
+                (None, None) if !held.maybe.is_empty() => {
+                    format!(", which may lead to {}", names_of(&held.maybe))
+                }
                 (None, None) => String::new(),
             };
             let text = format!(
@@ -505,6 +508,30 @@ impl Judge<'_> {
                     self.on(&held)
                 ));
                 draft.row.near = Some(self.near(&held));
+            }
+            On::Bundle(held) => {
+                draft.row.word = Word::Behind;
+                draft.says.push(format!(
+                    "Behind {}: several ports used as one, which {} does not name. They may lead \
+                     to {}",
+                    self.on(&held),
+                    self.basis.view.name(&held.switch),
+                    names_of(&held.maybe)
+                ));
+                draft.row.near = Some(self.near(&held));
+                for (name, of) in held
+                    .maybe
+                    .iter()
+                    .filter_map(|one| Some((&one.name, one.of.as_ref()?)))
+                    .filter(|(_, of)| {
+                        self.basis
+                            .said_by(of)
+                            .is_none_or(|said| said.learnt.is_none())
+                    })
+                    .take(3)
+                {
+                    Self::offer(&mut draft, Do::Read, format!("Read {name}"), of);
+                }
             }
             On::None => draft.says.push("In no table".into()),
         }
@@ -1208,6 +1235,11 @@ fn number(n: usize) -> String {
         4 => "Four".into(),
         n => n.to_string(),
     }
+}
+
+fn names_of(maybe: &[Maybe]) -> String {
+    let names: Vec<String> = maybe.iter().map(|one| one.name.clone()).collect();
+    either(&names)
 }
 
 /// "A", "A or B", "A, B or 3 more".

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nocturne_cabling::ident::{Names, Ref, RefKind, Side, fold, in_order, port_key};
+use nocturne_cabling::ident::{self, By, Names, Ref, RefKind, Side, fold, in_order, port_key};
 use nocturne_cabling::model::{GearKind, GearState};
 use nocturne_cabling::rules::{Heard, leads_on};
 use nocturne_drivers::ifname;
@@ -20,8 +20,23 @@ use super::tables::Said;
 use super::wires::{self, Wired};
 use crate::picture::{Seen, View};
 
-/// The things that lead on behind a port, by that port.
-pub type Behind = RefCell<HashMap<Ref, Rc<[Ref]>>>;
+/// What leads on behind a port, by that port.
+pub type Behind = RefCell<HashMap<Ref, Rc<Leading>>>;
+
+#[derive(Debug, Default)]
+pub struct Leading {
+    /// Those with an address on it.
+    known: Vec<Ref>,
+    maybe: Vec<Maybe>,
+}
+
+/// A switch that may be at the other end of several ports used as one, where
+/// nobody says which ports these are.
+#[derive(Clone, Debug)]
+pub struct Maybe {
+    pub name: String,
+    pub of: Option<Ref>,
+}
 
 /// Everything a question is answered from, at one moment.
 pub struct Basis<'a> {
@@ -47,6 +62,8 @@ pub struct Held {
     pub to: Vec<Ref>,
     /// The same, and the inventory does not have them.
     pub strangers: Vec<String>,
+    /// One of these, and nobody can say which.
+    pub maybe: Vec<Maybe>,
     pub wired: Wired,
 }
 
@@ -63,6 +80,9 @@ pub enum On {
     Beyond(Held, Ref),
     /// Behind something that names itself and is not in the inventory.
     Stranger(Held, String),
+    /// Behind several ports used as one, which lead to a switch nobody can
+    /// name for sure.
+    Bundle(Held),
     None,
 }
 
@@ -78,16 +98,7 @@ impl<'a> Basis<'a> {
     /// The one thing in use that goes by this, if there is one: by an address
     /// of its own, or a name.
     pub fn owner(&self, text: &str, lab: Option<&str>) -> Option<Ref> {
-        let mut owners: Vec<Ref> = fold(text)
-            .keys()
-            .flat_map(|key| self.view.called(key))
-            .filter(|known| known.of.is(RefKind::Gear) && known.state != GearState::Retired)
-            .map(|known| known.of)
-            .filter(|of| self.view.lab(of).as_deref() == lab)
-            .collect();
-        owners.sort();
-        owners.dedup();
-        (owners.len() == 1).then(|| owners.remove(0))
+        owner(self.view, text, lab)
     }
 
     fn named(&self, name: &str, address: &str, lab: Option<&str>) -> Option<Ref> {
@@ -160,6 +171,7 @@ impl<'a> Basis<'a> {
         let mut held = Held {
             to: wired.switches.clone(),
             strangers: Vec::new(),
+            maybe: Vec::new(),
             device,
             switch,
             port,
@@ -221,8 +233,11 @@ impl<'a> Basis<'a> {
             }
         }
         to.append(&mut held.to);
+        let leading = self.leading_on(held, said);
+        held.maybe.clone_from(&leading.maybe);
         to.extend(
-            self.leading_on(held, said)
+            leading
+                .known
                 .iter()
                 .filter(|of| Some(*of) != thing)
                 .cloned(),
@@ -234,22 +249,58 @@ impl<'a> Basis<'a> {
 
     /// Everything with an address on the port that hands on the traffic of
     /// others.
-    fn leading_on(&self, held: &Held, said: &Said) -> Rc<[Ref]> {
+    fn leading_on(&self, held: &Held, said: &Said) -> Rc<Leading> {
         if let Some(known) = self.behind.borrow().get(&held.port) {
             return known.clone();
         }
         let lab = held.device.lab.as_deref();
-        let found: Rc<[Ref]> = said
+        let known = said
             .on(&held.key)
             .filter_map(|mac| self.owner(mac, lab))
             .filter(|of| {
                 *of != held.switch && leads_on(self.kind(of)) && !wires::is_box(self.view, of)
             })
             .collect();
+        let found = Rc::new(Leading {
+            known,
+            maybe: self.maybe(held, said),
+        });
         self.behind
             .borrow_mut()
             .insert(held.port.clone(), found.clone());
         found
+    }
+
+    fn maybe(&self, held: &Held, said: &Said) -> Vec<Maybe> {
+        let lab = held.device.lab.as_deref();
+        let mut all: Vec<Maybe> = Vec::new();
+        for neighbour in said.may_be_behind(&held.key) {
+            let of = self.named(&neighbour.name, &neighbour.address, lab);
+            let leads = match of.as_ref().map(|of| self.kind(of)) {
+                None | Some(GearKind::Unknown) => neighbour.heard.leads == Some(true),
+                Some(kind) => leads_on(kind),
+            };
+            // Whoever has an address on another port is behind that one.
+            let elsewhere = of.as_ref().is_some_and(|of| {
+                let cards: Vec<String> = self
+                    .view
+                    .device(of)
+                    .into_iter()
+                    .flat_map(|device| device.names())
+                    .filter(|name| name.by == By::Mac)
+                    .filter_map(|name| ident::mac(&name.text))
+                    .collect();
+                said.ports_of(&cards).any(|port| port != held.key)
+            });
+            let name = of
+                .as_ref()
+                .map_or_else(|| one_line(&neighbour.name), |of| self.view.name(of));
+            if leads && !elsewhere && all.iter().all(|other| other.name != name) {
+                all.push(Maybe { name, of });
+            }
+        }
+        all.sort_by_cached_key(|one| in_order(&one.name));
+        all
     }
 
     /// The ports of an answer of the map, once each.
@@ -278,7 +329,7 @@ impl<'a> Basis<'a> {
     /// Whether the address may be on this very port, and not only on the way.
     fn may_be_on(&self, held: &Held, all: &[Held]) -> bool {
         if held.wired.boxes.is_empty() && held.wired.radios.is_empty() {
-            return held.to.is_empty() && held.strangers.is_empty();
+            return held.to.is_empty() && held.strangers.is_empty() && held.maybe.is_empty();
         }
         // There is a box, and behind it perhaps another switch: then it is on
         // the box unless it is known to be further on.
@@ -322,6 +373,12 @@ impl<'a> Basis<'a> {
         if ends.is_empty() {
             return On::Between(all);
         }
+        if let [held] = ends.as_slice()
+            && held.to.is_empty()
+            && !held.maybe.is_empty()
+        {
+            return On::Bundle((*held).clone());
+        }
         // Who names itself there stands first, and whatever else is behind it
         // is behind that one.
         let beyond: Vec<(&Held, &Ref)> = ends
@@ -343,15 +400,34 @@ impl<'a> Basis<'a> {
     }
 }
 
+/// The one thing in use on this side of the network that goes by a name or an
+/// address, if there is one.
+pub fn owner(view: &View<'_>, text: &str, lab: Option<&str>) -> Option<Ref> {
+    let mut owners: Vec<Ref> = fold(text)
+        .keys()
+        .flat_map(|key| view.called(key))
+        .filter(|known| known.of.is(RefKind::Gear) && known.state != GearState::Retired)
+        .map(|known| known.of)
+        .filter(|of| view.lab(of).as_deref() == lab)
+        .collect();
+    owners.sort();
+    owners.dedup();
+    (owners.len() == 1).then(|| owners.remove(0))
+}
+
 /// What it is: as somebody wrote it, as the map has it, else the role it has in
 /// the inventory where that is a kind.
 pub fn kind(view: &View<'_>, of: &Ref) -> GearKind {
     match view.kind(of) {
         GearKind::Unknown => view
             .device(of)
-            .and_then(|device| {
-                GearKind::from_word(&device.role.to_lowercase().replace([' ', '-'], "_"))
-            })
+            .and_then(
+                |device| match &*device.role.to_lowercase().replace([' ', '-'], "_") {
+                    // A switch that routes, in the words of the lab and the map.
+                    "l3_switch" | "layer_3_switch" => Some(GearKind::Switch),
+                    role => GearKind::from_word(role),
+                },
+            )
             .unwrap_or(GearKind::Unknown),
         kind => kind,
     }

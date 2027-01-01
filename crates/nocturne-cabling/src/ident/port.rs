@@ -87,6 +87,27 @@ pub fn is_virtual(name: &str) -> bool {
     piece || name == "lo" || name == "lo0" || PREFIXES.contains(&stem)
 }
 
+/// Whether a name says that several ports are used as one: `Port-channel1`,
+/// `Po1`, `bond1`, `ae0`, `Eth-Trunk2`, `Trk3`.
+pub fn is_bundle(name: &str) -> bool {
+    const STEMS: [&str; 11] = [
+        "port-channel",
+        "portchannel",
+        "po",
+        "bundle-ether",
+        "bond",
+        "bonding",
+        "lag",
+        "ae",
+        "eth-trunk",
+        "trk",
+        "bridge-aggregation",
+    ];
+    let name = name.trim().to_ascii_lowercase();
+    let stem = name.trim_end_matches(|ch: char| ch.is_ascii_digit() || matches!(ch, '/' | ' '));
+    stem.len() < name.len() && STEMS.contains(&stem.trim_end_matches('-'))
+}
+
 /// Look a typed port up. For a thing whose ports nobody knows the answer is
 /// what was typed.
 pub fn find_port(ports: &Ports, typed: &str) -> Result<PortName, PortMiss> {
@@ -207,6 +228,28 @@ mod tests {
                 let keys: Vec<_> = ports.into_iter().map(|port| port.key).collect();
                 format!("one of {}", keys.join(" "))
             }
+        }
+    }
+
+    #[test]
+    fn several_ports_used_as_one_say_so_in_their_name() {
+        for name in [
+            "Port-channel1",
+            "Po12",
+            "bond1",
+            "ae0",
+            "Eth-Trunk2",
+            "Trk3",
+            "lag 4",
+            "Bridge-Aggregation10",
+        ] {
+            assert!(is_bundle(name), "{name}");
+        }
+        // A bridge holds ports, and each of them stays itself.
+        for name in [
+            "Gi1/0/1", "bridge1", "Port 7", "po", "ether1", "Vlan10", "Po1.100",
+        ] {
+            assert!(!is_bundle(name), "{name}");
         }
     }
 

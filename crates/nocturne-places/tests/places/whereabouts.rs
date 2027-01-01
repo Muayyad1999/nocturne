@@ -439,6 +439,109 @@ async fn an_ip_address_is_looked_for_by_its_card_and_without_one_that_is_said() 
 }
 
 #[tokio::test]
+async fn an_ip_address_says_whose_it_is_once_its_card_is_known() {
+    const OWN: &str = "00:1b:21:00:77:01";
+    let world = World::mapped();
+    two_buildings(&world).await;
+    world
+        .write(json!([{"op": "gear.save", "name": "CAM-GATE", "kind": "camera", "macs": [CAM]}]))
+        .await;
+    Switch::with(&world, json!({"name": "SW-DIST", "role": "l3_switch"}))
+        .await
+        .is(OWN)
+        .read();
+    router(&world, "R1", &[("10.20.4.14", CAM), ("10.20.4.1", OWN)]).await;
+    let row = world.whereis("10.20.4.14").await;
+    assert_eq!(row["thing"]["name"]["text"], "CAM-GATE", "{row:#}");
+    assert_eq!(row["thing"]["kind"], "camera");
+    // A switch has its own address in no table, and is not missing.
+    let row = world.whereis("10.20.4.1").await;
+    assert_eq!(row["word"], "itself", "{row:#}");
+    assert_eq!(row["text"], "SW-DIST: nobody has said where it stands.");
+}
+
+/// Seen in the demo campus: the neighbours are heard on the members, the
+/// addresses are learnt on the group, and nothing says which is which.
+#[tokio::test]
+async fn several_ports_used_as_one_are_the_way_to_a_switch_and_no_socket() {
+    let world = World::mapped();
+    two_buildings(&world).await;
+    let core = || async {
+        Switch::with(&world, json!({"name": "SW-MID", "role": "l3_switch"}))
+            .await
+            .bundle(1, &[CAM])
+            .hears(11, "SW-B2", "Switch IGMP")
+            .hears(12, "SW-B2", "Switch IGMP")
+    };
+    let middle = core().await.read();
+    let row = world.whereis(CAM).await;
+    assert_eq!(row["word"], "port", "{row:#}");
+    assert_eq!(row["near"]["device"], "SW-B2");
+    assert_eq!(place(&row), Some(("Building B".into(), true)));
+    assert!(
+        row["how"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|step| text(step).starts_with("SW-MID Po1 has it, which may lead to SW-B2;")),
+        "{row:#}"
+    );
+    drop(middle);
+}
+
+#[tokio::test]
+async fn behind_a_group_of_ports_no_building_is_claimed_while_a_switch_may_be_there() {
+    const FAR: &str = "00:1b:21:00:88:01";
+    let world = World::mapped();
+    two_buildings(&world).await;
+    world.device("SW-FAR").await;
+    Switch::with(&world, json!({"name": "SW-MID"}))
+        .await
+        .bundle(1, &[FAR])
+        .hears(11, "SW-FAR", "Switch IGMP")
+        .hears(1, "R-EDGE", "Router")
+        .routes(1)
+        .read();
+    world
+        .write(json!([{"op": "gear.put", "ref": "SW-MID", "place": "Building C"}]))
+        .await;
+    let row = world.whereis(FAR).await;
+    assert_eq!(row["word"], "behind", "{row:#}");
+    assert_eq!(
+        row["text"],
+        "Behind SW-MID Po1: several ports used as one, which SW-MID does not name. They may \
+         lead to SW-FAR."
+    );
+    assert_eq!(
+        place(&row),
+        None,
+        "the building of SW-MID is not that of SW-FAR"
+    );
+    assert_eq!(offers(&row)["read"], "Read SW-FAR");
+}
+
+#[tokio::test]
+async fn a_server_on_two_cables_is_probably_where_its_switch_is() {
+    const SERVER: &str = "00:1b:21:00:88:02";
+    let world = World::mapped();
+    two_buildings(&world).await;
+    Switch::with(&world, json!({"name": "SW-MID"}))
+        .await
+        .bundle(5, &[SERVER])
+        .hears(1, "R-EDGE", "Router")
+        .routes(1)
+        .read();
+    world
+        .write(json!([{"op": "gear.put", "ref": "SW-MID", "place": "Building C"}]))
+        .await;
+    // Whoever is heard on a port with an IP address is not in the group.
+    let row = world.whereis(SERVER).await;
+    assert_eq!(row["word"], "port", "{row:#}");
+    assert_eq!(row["near"]["port"], "Port-channel5");
+    assert_eq!(place(&row), Some(("Building C".into(), false)));
+}
+
+#[tokio::test]
 async fn what_has_no_address_is_where_it_was_put_and_a_switch_is_itself() {
     let world = World::mapped();
     two_buildings(&world).await;

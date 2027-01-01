@@ -118,7 +118,9 @@ impl<'a> Switch<'a> {
     pub async fn with(world: &'a World, mut input: Value) -> Switch<'a> {
         input["transport"] = json!("ssh");
         input["profile"] = json!("cisco_ios");
-        input["role"] = json!("switch");
+        if input.get("role").is_none() {
+            input["role"] = json!("switch");
+        }
         let id = world.device_with(input).await;
         Switch {
             world,
@@ -143,6 +145,28 @@ impl<'a> Switch<'a> {
         );
         self.interfaces.push(json!({
             "name": format!("GigabitEthernet1/0/{port}"), "kind": medium, "mac": "",
+        }));
+        self
+    }
+
+    /// Several ports used as one have these, and it does not say which ports:
+    /// as the command line of a Cisco switch has it.
+    pub fn bundle(mut self, number: u32, macs: &[&str]) -> Self {
+        let name = format!("Port-channel{number}");
+        self.macs.extend(
+            macs.iter()
+                .map(|mac| json!({"vlan": 10, "mac": mac, "interface": name, "kind": "dynamic"})),
+        );
+        self.interfaces
+            .push(json!({"name": name, "kind": "EtherChannel", "mac": "", "members": null}));
+        self
+    }
+
+    /// A port with an IP address and no table of addresses.
+    pub fn routes(mut self, port: u32) -> Self {
+        self.interfaces.push(json!({
+            "name": format!("GigabitEthernet1/0/{port}"), "kind": "10/100/1000BaseTX", "mac": "",
+            "ipv4": ["10.0.0.1/30"],
         }));
         self
     }

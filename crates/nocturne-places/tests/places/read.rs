@@ -463,6 +463,18 @@ async fn what_the_door_stops_is_said_and_the_rest_is_written_without_it() {
     let waiting = rows(&world.ask("places.readings", json!({})).await);
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0]["step"], done["step"]);
+    assert_eq!(waiting[0]["undone_by"], Value::Null);
+
+    // Taken back, and whoever still has the list open hears that from it.
+    let back = world
+        .ask("places.undo", json!({"step": done["step"]}))
+        .await;
+    let waiting = rows(&world.ask("places.readings", json!({})).await);
+    let again = world.ask("places.read", json!({"id": reading["id"]})).await;
+    for said in [&waiting[0], &again] {
+        assert_eq!(said["step"], done["step"]);
+        assert_eq!(said["undone_by"], back["step"], "{said}");
+    }
 }
 
 #[tokio::test]

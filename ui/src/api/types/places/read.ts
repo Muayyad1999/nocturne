@@ -289,6 +289,8 @@ export interface PlacesReading {
   vault_locked?: boolean;
   /** The step that wrote it, or the part of it that could be. */
   step?: number;
+  /** The step that took that one back. */
+  undone_by?: number;
 }
 
 /**
@@ -310,6 +312,7 @@ export interface WaitingReading {
   lines: number;
   counts: Record<RowStatus, number>;
   step?: number;
+  undone_by?: number;
 }
 
 /**

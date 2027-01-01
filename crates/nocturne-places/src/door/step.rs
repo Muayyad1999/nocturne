@@ -204,6 +204,11 @@ pub fn line(store: &Store, step: i64) -> AppResult<Option<Line>> {
     })
 }
 
+/// The step that took this one back, if one did.
+pub fn undone_by(store: &Store, step: i64) -> AppResult<Option<i64>> {
+    Ok(line(store, step)?.and_then(|line| line.undone_by))
+}
+
 pub fn detail(store: &Store, step: i64) -> AppResult<Option<Detail>> {
     let packed: Option<Vec<u8>> = store
         .with(|conn| {

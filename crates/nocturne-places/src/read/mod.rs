@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::door::shelf::{Sheet, Waiting};
-use crate::door::{Door, SiteFill};
+use crate::door::{self, Door, SiteFill};
 use crate::out::{self, Assistant, Caller, Mark, Reach, Takes};
 use crate::picture;
 use crate::tree::Rows;
@@ -123,6 +123,9 @@ struct Answer {
     /// The step it was written with, in whole or in part.
     #[serde(skip_serializing_if = "Option::is_none")]
     step: Option<i64>,
+    /// The step that took it back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    undone_by: Option<i64>,
 }
 
 /// How the bytes of a file were understood.
@@ -269,6 +272,7 @@ async fn read(app: &App, caller: &Caller, mut params: Map<String, Value>) -> App
     let (hash, sites, touches) = applied.map_or((None, Vec::new(), Vec::new()), |applied| {
         (Some(applied.hash), applied.sites, applied.touches)
     });
+    let step = before.filter(|_| !has_list).and_then(|one| one.step);
     Ok(Answer {
         id,
         until,
@@ -290,7 +294,8 @@ async fn read(app: &App, caller: &Caller, mut params: Map<String, Value>) -> App
         sites,
         touches,
         vault_locked,
-        step: before.filter(|_| !has_list).and_then(|one| one.step),
+        step,
+        undone_by: taken_back(app, step)?,
     })
 }
 
@@ -410,6 +415,9 @@ struct WaitingRow {
     /// The step that wrote the rest of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     step: Option<i64>,
+    /// The step that took that one back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    undone_by: Option<i64>,
 }
 
 /// Those that are not written yet, and those of which something is open.
@@ -420,7 +428,10 @@ fn readings(app: &App, caller: &Caller, params: ReadingsParams) -> AppResult<Row
     }
     let row = |one: Waiting| {
         let line = one.sheet.line.as_ref()?;
-        (one.step.is_none() || !line.open.is_empty()).then(|| WaitingRow {
+        if one.step.is_some() && line.open.is_empty() {
+            return None;
+        }
+        Some(taken_back(app, one.step).map(|undone_by| WaitingRow {
             id: one.id,
             at: one.at,
             until: one.until,
@@ -429,10 +440,16 @@ fn readings(app: &App, caller: &Caller, params: ReadingsParams) -> AppResult<Row
             lines: line.lines,
             counts: line.counts.clone(),
             step: one.step,
-        })
+            undone_by,
+        }))
     };
     let rows = shelf.waiting(&caller.who).into_iter();
-    Ok(Rows::all(rows.filter_map(row).collect()))
+    Ok(Rows::all(rows.filter_map(row).collect::<AppResult<_>>()?))
+}
+
+/// Which step took back the one a list was written with.
+fn taken_back(app: &App, step: Option<i64>) -> AppResult<Option<i64>> {
+    step.map_or(Ok(None), |step| door::undone_by(app.store(), step))
 }
 
 /// It is a step now. What was said of its columns holds for the next list

@@ -415,7 +415,19 @@ pub(crate) async fn answer(
                     Way::Look(_) if started.elapsed() > patience => (Asked::One(target), None),
                     Way::Look(what) => {
                         let look = look_for(app, &mut target, &what).await;
-                        (Asked::One(target), Some(look))
+                        // An IP address says whose it is once the card behind
+                        // it is known; and a switch is not looked for.
+                        if target.thing.is_none()
+                            && let Look::Found(located) = &look
+                            && let Some(mac) = &located.mac
+                        {
+                            target.thing = ports::owner(&view, mac, target.lab.as_deref());
+                            target.mac = target.mac.take().or_else(|| Some(mac.clone()));
+                        }
+                        let itself = target.thing.as_ref().is_some_and(|of| {
+                            matches!(way(&view, ports::kind(&view, of), &target), Way::Itself)
+                        });
+                        (Asked::One(target), (!itself).then_some(look))
                     }
                     Way::Itself | Way::Placed => (Asked::One(target), None),
                 }
