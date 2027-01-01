@@ -1,0 +1,44 @@
+[
+ {
+  "name": "a credit for one plan marks the other plan credited",
+  "file": "ui/src/pages/isp/Settle.tsx",
+  "old": "`${closing.subscription_id} ${beyond.invoice.id} ${beyond.first_day}`",
+  "new": "`${closing.subscription_id.slice(0, 0)}${beyond.invoice.id}`",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/choices.test.tsx"
+ },
+ {
+  "name": "the button for a year bills the next one",
+  "file": "ui/src/pages/isp/drafting.ts",
+  "old": "      next?.first_day === start.firstDay &&\n      next.last_day === start.lastDay,",
+  "new": "      next !== null,",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/choices.test.tsx src/pages/isp/drafting.test.ts"
+ },
+ {
+  "name": "the old preview stays beside new ticks",
+  "file": "ui/src/pages/isp/RunDialog.tsx",
+  "old": "{ onSuccess: setResult, onError: () => setResult(null) }",
+  "new": "{ onSuccess: setResult }",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/choices.test.tsx"
+ },
+ {
+  "name": "a plan sold after the month was billed needs nothing",
+  "file": "ui/src/pages/isp/billing-rows.ts",
+  "old": "      skip.unbilled.length === 0 &&\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/choices.test.tsx src/pages/isp/billing-rows.test.ts"
+ },
+ {
+  "name": "a rate of nothing is taken",
+  "file": "ui/src/pages/isp/money.ts",
+  "old": "  if (rate <= 0) {",
+  "new": "  if (rate < 0) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/money.test.ts"
+ },
+ {
+  "name": "the day before is the day after",
+  "file": "ui/src/pages/isp/calendar.ts",
+  "old": "dayText(start - DAY_MS, 0)",
+  "new": "dayText(start + DAY_MS, 0)",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/calendar.test.ts src/pages/isp/closing.test.ts"
+ }
+]
