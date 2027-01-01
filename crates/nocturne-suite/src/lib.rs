@@ -28,7 +28,7 @@ pub fn init(builder: &mut AppBuilder) {
     // After the change engine and monitoring: the one says how a radio is
     // reached and who moved it, the other why it was not read lately. It asks
     // both by name and says what it does not know where one has no answer.
-    nocturne_radio::init(builder);
+    // nocturne_radio::init(builder);
     // After everything it watches: the log collector's signals, new
     // configuration versions, the change engine's records, the core's audit
     // trail, and monitoring, through which every hit is raised as an alert.
