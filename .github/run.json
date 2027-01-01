@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo build --release -p nocturne-server", "cp \"${CARGO_TARGET_DIR:-target}/release/nocturne-server\" nocturne-server-release", "cargo test --release -p nocturne-places --test places speed -- --nocapture --test-threads 1", "cargo test -p nocturne-ipam"], "tests": [], "keep": ["nocturne-server-release"]}
