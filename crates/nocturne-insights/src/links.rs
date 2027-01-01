@@ -35,6 +35,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nocturne_drivers::ifname;
+use nocturne_drivers::model::Neighbor;
 use serde_json::Value;
 
 use crate::world::{DeviceData, by_network, canonical};
@@ -184,6 +185,19 @@ fn resolve<'a>(
         }
     }
     None
+}
+
+/// Whether a neighbour row names this very device, whoever else may answer to
+/// the same name.
+pub(crate) fn names(neighbor: &Neighbor, data: &DeviceData) -> bool {
+    let only = [data];
+    resolve(
+        &identity_index(&only),
+        &only,
+        &neighbor.device,
+        &neighbor.address,
+    )
+    .is_some()
 }
 
 /// Derive links from collected neighbours. See the module documentation for

@@ -46,6 +46,25 @@ fn for_each_config(
     skip_rest(world, report, UNREADABLE);
 }
 
+/// The configuration has nothing of what the check is about — if it is the
+/// whole of it. IOS prints its VTY lines last, so a listing that was cut short
+/// has lost them first, and a finding about them is not over because of that.
+/// A listing that is whole closes with `end`; where the platform prints none
+/// nobody can tell, and the finding is held like any other that could not be
+/// judged.
+fn nothing_in(
+    data: &DeviceData,
+    config: &Config,
+    report: &mut CheckReport,
+    reason: &'static str,
+) {
+    if config.closed {
+        report.nothing(data.id(), reason);
+    } else {
+        report.skip(data.id(), reason);
+    }
+}
+
 // ------------------------------------------------------------------- telnet
 
 /// A VTY line that accepts telnet.
@@ -58,7 +77,7 @@ pub fn telnet_enabled(world: &World, _settings: &Settings, report: &mut CheckRep
     for_each_config(world, report, |data, config, report| {
         let lines = norm::vty_lines(config);
         if lines.is_empty() {
-            report.nothing(data.id(), "the configuration has no `line vty` block");
+            nothing_in(data, config, report, "the configuration has no `line vty` block");
             return;
         }
         let mut offending: Vec<(String, String)> = Vec::new();
@@ -134,8 +153,10 @@ pub fn http_server_enabled(world: &World, _settings: &Settings, report: &mut Che
         let on = config.section("ip http server").is_some();
         let off = config.section("no ip http server").is_some();
         if !on && !off {
-            report.nothing(
-                data.id(),
+            nothing_in(
+                data,
+                config,
+                report,
                 "the configuration does not mention the HTTP server either way",
             );
             return;
@@ -247,8 +268,10 @@ pub fn weak_enable_password(world: &World, _settings: &Settings, report: &mut Ch
         let password = config.lines_starting("enable password ").next();
         let secret = config.lines_starting("enable secret ").next();
         if password.is_none() && secret.is_none() {
-            report.nothing(
-                data.id(),
+            nothing_in(
+                data,
+                config,
+                report,
                 "no enable password or secret in the configuration (the device may authenticate \
                  through AAA instead)",
             );
@@ -338,7 +361,7 @@ pub fn no_vty_acl(world: &World, _settings: &Settings, report: &mut CheckReport)
     for_each_config(world, report, |data, config, report| {
         let lines = norm::vty_lines(config);
         if lines.is_empty() {
-            report.nothing(data.id(), "the configuration has no `line vty` block");
+            nothing_in(data, config, report, "the configuration has no `line vty` block");
             return;
         }
         report.ok(data.id());
