@@ -325,7 +325,6 @@ impl Ask for ViaSession<'_> {
 }
 
 /// Every distinct probe command, in the order they would be tried.
-/// The commands a device is asked, in the order they are tried.
 pub fn probe_commands(registry: &Registry) -> Vec<String> {
     let mut commands: Vec<String> = Vec::new();
     for (platform, probe) in registry.probes() {

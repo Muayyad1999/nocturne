@@ -525,6 +525,8 @@ impl FakeState {
 /// A fake device. Clones share the same state.
 #[derive(Clone)]
 pub struct FakeDevice {
+    /// The lab node it is, whatever it calls itself meanwhile.
+    node: String,
     state: Arc<Mutex<FakeState>>,
 }
 
@@ -555,6 +557,7 @@ impl FakeDevice {
             platform: "cisco WS-C3850-24T".into(),
         });
         FakeDevice {
+            node: hostname.to_string(),
             state: Arc::new(Mutex::new(state)),
         }
     }
@@ -826,7 +829,7 @@ impl SimConnector for FakeSim {
     ) -> AppResult<Connection> {
         self.devices
             .iter()
-            .find(|device| device.hostname().eq_ignore_ascii_case(&lab.node))
+            .find(|device| device.node.eq_ignore_ascii_case(&lab.node))
             .map(FakeDevice::connection)
             .ok_or_else(|| AppError::not_found(format!("lab node `{}`", lab.node)))
     }

@@ -552,16 +552,13 @@ mod tests {
     /// A copy does not get the repair of what it was copied from.
     #[tokio::test]
     async fn an_old_copy_of_a_builtin_type_says_what_it_reads_differently_until_it_is_saved() {
-        let copy = |id: &str, read_only: &str| {
+        let copy = |id: &str, ping: &str| {
             testing::LAB_IOS
                 .replace("id: test_ios", &format!("id: {id}"))
-                .replace("'^show '", read_only)
+                .replace("'^ping '", ping)
         };
-        let replaced = copy("cisco_ios", "'^show ', '^more '");
-        let beside = copy(
-            "my_switch",
-            "'^show version$', '^show running-config', '^show startup-config$'",
-        );
+        let replaced = copy("cisco_ios", "'^ping ', '^more '");
+        let beside = copy("my_switch", "'^who$'");
         let child = "id: my_child\nextends: linux\nname: Mine\n";
         let mut builder = AppBuilder::new(AppConfig::in_memory()).unwrap();
         for (id, yaml) in [
@@ -605,7 +602,7 @@ mod tests {
             has(&outdated[0], "reads_more", "more ftp://192.0.2.1/x"),
             "{list}"
         );
-        assert!(has(&outdated[1], "reads_less", "show logging"), "{list}");
+        assert!(has(&outdated[1], "reads_less", "ping 192.0.2.1"), "{list}");
 
         // Somebody has looked at one of them and leaves it as it is.
         app.rpc("profiles.save", json!({"yaml": replaced}))

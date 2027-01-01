@@ -1482,6 +1482,31 @@ mod tests {
         session.close().await;
     }
 
+    /// A probe without an answer ends its session, and the device is still
+    /// reached: nothing is typed on after it, and it is not asked that again.
+    #[tokio::test(start_paused = true)]
+    async fn a_probe_that_gets_no_answer_is_left_out_of_the_next_session() {
+        let lab = lab(builder(), &["R1"]).await;
+        let app = &lab.app;
+        lab.fake("R1")
+            .with(|device| device.silent.push("show version".into()));
+        let id = mystery_device(&lab).await;
+        let mut session = cli(app, &id, CliOptions::default()).await.unwrap();
+        assert_eq!(session.platform.id(), GENERIC_PROFILE);
+        let detection = session.detection.clone().unwrap();
+        assert!(
+            detection.evidence.contains("gives no answer")
+                && detection.evidence.contains("`show version`"),
+            "{detection:?}"
+        );
+        assert!(session.read("show clock").await.is_ok());
+        session.close().await;
+        let typed = lab.fake("R1").seen();
+        let asked = typed.iter().filter(|line| *line == "show version").count();
+        assert_eq!(asked, 1, "{typed:?}");
+        assert_eq!(lab.fake("R1").with(|device| device.sessions), 2);
+    }
+
     /// A banner is a text that somebody typed.
     #[tokio::test]
     async fn a_type_that_only_the_login_screen_speaks_for_is_not_kept() {
