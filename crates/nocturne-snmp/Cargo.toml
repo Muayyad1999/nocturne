@@ -25,6 +25,9 @@ getrandom.workspace = true
 
 [dev-dependencies]
 pretty_assertions.workspace = true
+# A clock that a test can stop: what a client does about a late reply must not
+# depend on how busy the machine is.
+tokio = { workspace = true, features = ["test-util"] }
 # Only used to check the serde representations promised by the public API.
 serde_json.workspace = true
 

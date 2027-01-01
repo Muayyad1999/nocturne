@@ -1,5 +1,7 @@
 //! What a sweep may and may not be pointed at.
 
+use std::net::IpAddr;
+
 use serde_json::json;
 
 use super::support;
@@ -101,7 +103,7 @@ async fn a_range_larger_than_the_cap_is_refused_as_a_block_is_not_looked_up_as_a
 }
 
 #[tokio::test]
-async fn public_address_space_needs_asking_for_and_is_announced() {
+async fn public_address_space_needs_asking_for() {
     let error = plan("198.51.100.0/30", 4096, false, NO_REFUSALS)
         .await
         .unwrap_err();
@@ -122,15 +124,7 @@ async fn public_address_space_needs_asking_for_and_is_announced() {
     let planned = plan("198.51.100.0/30", 4096, true, NO_REFUSALS)
         .await
         .unwrap();
-    assert!(planned.public);
-    assert!(
-        planned
-            .notes
-            .iter()
-            .any(|note| note.contains("public address space")),
-        "the job log must say it swept public space: {:?}",
-        planned.notes
-    );
+    assert!(planned.public, "the scan's record and its job log say so");
 }
 
 #[tokio::test]
@@ -204,6 +198,26 @@ async fn the_never_scan_list_wins_over_the_request() {
         "{}",
         error.message
     );
+}
+
+#[tokio::test]
+async fn an_ipv4_address_in_ipv6_spelling_is_the_ipv4_host_it_reaches() {
+    let never = ["10.9.0.0/16".to_string()];
+    // It gets past no rule that is about that host…
+    let error = plan("::ffff:10.9.0.5", 16, true, &never).await.unwrap_err();
+    assert!(error.message.contains("never-scan"), "{}", error.message);
+    let error = plan("::ffff:224.0.0.5", 16, true, &[]).await.unwrap_err();
+    assert!(error.message.contains("multicast"), "{}", error.message);
+    // …a private one is no public address, and it is not two hosts.
+    let kept = plan("::ffff:10.0.0.5, 10.0.0.5", 16, false, &[])
+        .await
+        .unwrap();
+    assert_eq!(kept.addresses, ["10.0.0.5".parse::<IpAddr>().unwrap()]);
+    assert!(!kept.public);
+    // The list itself may spell its blocks that way.
+    let never = ["::ffff:10.9.0.0/112".to_string()];
+    let error = plan("10.9.0.5", 16, true, &never).await.unwrap_err();
+    assert!(error.message.contains("never-scan"), "{}", error.message);
 }
 
 #[tokio::test]
@@ -295,11 +309,16 @@ async fn the_scan_method_refuses_the_same_things_the_planner_does() {
         .await
         .unwrap();
     assert_eq!(scan["scan"]["allow_public"], true);
-    assert!(
-        job.log
-            .iter()
-            .any(|line| line.message.contains("public address space")),
-        "the job log must record it: {:?}",
+    let said: Vec<&str> = job
+        .log
+        .iter()
+        .filter(|line| line.message.contains("public address space"))
+        .map(|line| line.level.as_str())
+        .collect();
+    assert_eq!(
+        said,
+        ["warn"],
+        "the job log warns of it, once: {:?}",
         job.log
     );
 }

@@ -7,10 +7,13 @@ import { AssistantDock } from './AssistantDock/AssistantDock';
 import { useBuiltinCommands, useShellStatusItems } from './builtins';
 import { CommandPalette } from './CommandPalette';
 import { Header } from './Header';
+import { HostKeyDialog } from './HostKeyDialog';
 import { useLayout } from './layout';
+import { LocalAlerts } from './LocalAlerts/LocalAlerts';
 import { Nav } from './Nav';
 import { useGlobalShortcuts } from './shortcuts';
 import { StatusBar } from './StatusBar';
+import { VaultBand, VaultGate } from './VaultGate';
 
 /**
  * The frame every screen lives in: nav rail, header, the page, the assistant
@@ -30,15 +33,19 @@ export function AppShell() {
       <button type="button" className={styles.skip} onClick={() => mainRef.current?.focus()}>
         Skip to content
       </button>
+      <LocalAlerts />
       <Nav />
       <Header />
       <main ref={mainRef} className={styles.main} tabIndex={-1}>
+        <VaultBand />
         <Outlet />
       </main>
       {dockOpen && <AssistantDock />}
       <StatusBar />
       <CommandPalette />
       <ConfirmHost />
+      <HostKeyDialog />
+      <VaultGate />
       <Toaster />
     </div>
   );

@@ -442,8 +442,9 @@ async fn a_locked_vault_is_not_told_as_a_refusal_by_the_device() {
     assert_eq!(answer["ok"], false, "{answer}");
     let error = &answer["snmp"]["error"];
     assert!(message(error).contains("vault is locked"), "{answer}");
-    // A refusal by the device names the login; this is about no setting.
-    assert_eq!(error["details"]["field"], Value::Null, "{answer}");
+    // A refusal by the device names the login; this names the lock, which the
+    // interface offers to open.
+    assert_eq!(error["details"], json!({"reason": "vault_locked"}), "{answer}");
     assert!(!switch.heard(), "nothing can be asked without the login");
 }
 

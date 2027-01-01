@@ -13,7 +13,8 @@
  *   await backend.stop();
  *
  * Each call gets a fresh data directory, so tests never share state. Set
- * `NOCTURNE_SERVER_BIN` to a built binary to skip cargo.
+ * `NOCTURNE_SERVER_BIN` to a built binary to skip cargo, and
+ * `NOCTURNE_ISP_SERVER_BIN` to one of the ISP edition.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -35,7 +36,7 @@ export interface Backend {
   readonly url: string;
   /** The access token from the printed link. */
   readonly token: string;
-  /** The server's data directory: a fresh temporary one, removed by `stop()`. */
+  /** The server's data directory: a fresh temporary one, removed by `stop()`, unless the caller gave one. */
   readonly dataDir: string;
   /** Everything the server wrote to stdout and stderr, for a failing test's report. */
   readonly log: () => string;
@@ -52,8 +53,16 @@ export interface BackendOptions {
   /** Extra command-line arguments for the server. */
   args?: readonly string[];
   /**
+   * Run on this data directory instead of a fresh one, and leave it there:
+   * for a test that stops the engine and starts it again on the same data,
+   * as a restart does. Whoever made the directory removes it.
+   */
+  dataDir?: string;
+  /** Listen on this port instead of a free one: a page that was open before a restart looks for the engine there. */
+  port?: number;
+  /**
    * Cargo features the server is built with (`['isp']` for the ISP edition).
-   * Only used when the binary is compiled here: a `NOCTURNE_SERVER_BIN`
+   * Only used when the binary is compiled here: a binary that is named
    * already has whatever it was built with, so a spec that needs a feature
    * also has to check the methods are there.
    */
@@ -61,11 +70,12 @@ export interface BackendOptions {
 }
 
 function command(options: BackendOptions, dataDir: string): { bin: string; args: string[] } {
-  const args = ['--data-dir', dataDir, '--port', '0'];
+  const args = ['--data-dir', dataDir, '--port', String(options.port ?? 0)];
   if (options.uiDir) args.push('--ui-dir', resolve(UI_DIR, options.uiDir));
   args.push(...(options.args ?? []));
 
-  const bin = process.env.NOCTURNE_SERVER_BIN;
+  const isp = options.features?.includes('isp') ? process.env.NOCTURNE_ISP_SERVER_BIN : undefined;
+  const bin = isp ?? process.env.NOCTURNE_SERVER_BIN;
   if (bin) return { bin, args };
   const features = options.features?.length ? ['--features', options.features.join(',')] : [];
   return {
@@ -86,17 +96,18 @@ async function stopProcess(child: ChildProcess): Promise<void> {
 
 /** Starts an engine and waits for it to be ready. */
 export async function startBackend(options: BackendOptions = {}): Promise<Backend> {
-  const dataDir = await mkdtemp(join(tmpdir(), 'nocturne-e2e-'));
+  const dataDir = options.dataDir ?? (await mkdtemp(join(tmpdir(), 'nocturne-e2e-')));
+  const cleanUp = async () => {
+    if (options.dataDir === undefined) await rm(dataDir, { recursive: true, force: true });
+  };
   const { bin, args } = command(options, dataDir);
 
   const child = spawn(bin, args, {
     cwd: REPO_DIR,
-    env: {
-      ...process.env,
-      // Share the repository's build cache so a test run does not recompile.
-      CARGO_TARGET_DIR:
-        process.env.CARGO_TARGET_DIR ?? join(process.env.HOME ?? tmpdir(), '.cache/nocturne-target/main'),
-    },
+    // As it is: cargo then finds what `cargo build -p nocturne-server` made.
+    // A target directory of the tests' own meant that all of it was compiled
+    // a second time, five minutes of it while the first test's clock ran.
+    env: process.env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -142,12 +153,12 @@ export async function startBackend(options: BackendOptions = {}): Promise<Backen
       log,
       async stop() {
         await stopProcess(child);
-        await rm(dataDir, { recursive: true, force: true });
+        await cleanUp();
       },
     };
   } catch (error) {
     await stopProcess(child);
-    await rm(dataDir, { recursive: true, force: true });
+    await cleanUp();
     throw error;
   }
 }

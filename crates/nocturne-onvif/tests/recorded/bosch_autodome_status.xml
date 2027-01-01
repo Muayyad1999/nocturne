@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?><Envelope xmlns="http://www.w3.org/2003/05/soap-envelope" xmlns:_xmlns="xmlns" _xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" _xmlns:SOAP-ENC="http://www.w3.org/2003/05/soap-encoding" _xmlns:tt="http://www.onvif.org/ver10/schema" _xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl">
+  <Body xmlns="http://www.w3.org/2003/05/soap-envelope">
+    <GetStatusResponse xmlns="http://www.onvif.org/ver20/ptz/wsdl">
+      <PTZStatus xmlns="http://www.onvif.org/ver20/ptz/wsdl">
+        <Position xmlns="http://www.onvif.org/ver10/schema">
+          <PanTilt xmlns="http://www.onvif.org/ver10/schema" x="1.000" y="-0.844" space="http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace"></PanTilt>
+          <Zoom xmlns="http://www.onvif.org/ver10/schema" x="0.006" space="http://www.onvif.org/ver10/tptz/ZoomSpaces/PositionGenericSpace"></Zoom>
+        </Position>
+        <MoveStatus xmlns="http://www.onvif.org/ver10/schema">
+          <PanTilt xmlns="http://www.onvif.org/ver10/schema">IDLE</PanTilt>
+          <Zoom xmlns="http://www.onvif.org/ver10/schema">IDLE</Zoom>
+        </MoveStatus>
+        <UtcTime xmlns="http://www.onvif.org/ver10/schema">2026-01-13T18:40:23.972Z</UtcTime>
+      </PTZStatus>
+    </GetStatusResponse>
+  </Body>
+</Envelope>

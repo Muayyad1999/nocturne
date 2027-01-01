@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?><Envelope xmlns="http://www.w3.org/2003/05/soap-envelope" xmlns:_xmlns="xmlns" _xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" _xmlns:SOAP-ENC="http://www.w3.org/2003/05/soap-encoding" _xmlns:tt="http://www.onvif.org/ver10/schema" _xmlns:tds="http://www.onvif.org/ver10/device/wsdl">
+  <Body xmlns="http://www.w3.org/2003/05/soap-envelope">
+    <GetDeviceInformationResponse xmlns="http://www.onvif.org/ver10/device/wsdl">
+      <Manufacturer xmlns="http://www.onvif.org/ver10/device/wsdl">Bosch</Manufacturer>
+      <Model xmlns="http://www.onvif.org/ver10/device/wsdl">AUTODOME IP starlight 5000i</Model>
+      <FirmwareVersion xmlns="http://www.onvif.org/ver10/device/wsdl">7.80.0128</FirmwareVersion>
+      <SerialNumber xmlns="http://www.onvif.org/ver10/device/wsdl">000000000000000000</SerialNumber>
+      <HardwareId xmlns="http://www.onvif.org/ver10/device/wsdl">F0009A43</HardwareId>
+    </GetDeviceInformationResponse>
+  </Body>
+</Envelope>

@@ -365,8 +365,8 @@ export interface SnmpAnswer {
    * Silence is `timeout`: a device never says that a community is wrong. The
    * `details` are `{field}`, the setting that has to change, for `invalid`
    * (`monitor.snmp_credential_id` or `address`) and for a login the device
-   * refuses, which is `unauthorized`. An `unauthorized` that names no field is
-   * the vault being locked: the device was not asked.
+   * refuses, which is `unauthorized`. An `unauthorized` whose `details` are
+   * `{reason: 'vault_locked'}` is the vault: the device was not asked.
    */
   error?: AppErrorBody | null;
   /** How long the answer took, or how long it was waited for. */
@@ -466,6 +466,17 @@ export interface HostKeyTrustParams extends HostKeyRef {
 
 /** `hostkeys.trust` {@link HostKeyTrustParams} → {@link KnownHost} */
 
+/** The key a host showed, in every form a device may print its own. */
+export interface PresentedHostKey {
+  algorithm: string;
+  /** `SHA256:…` */
+  fingerprint: string;
+  /** The older fingerprint, `aa:bb:…`: some switches print no other. */
+  md5?: string;
+  /** `<algorithm> <base64>`: the key itself, which is all IOS prints. */
+  openssh: string;
+}
+
 /** Payload of the `connect.host_key_changed` and `connect.host_key_unknown` events. */
 export interface HostKeyEvent {
   host: string;
@@ -476,11 +487,40 @@ export interface HostKeyEvent {
     fingerprint: string;
     first_seen: number;
   };
-  presented: {
-    algorithm: string;
-    fingerprint: string;
-    openssh: string;
-  };
+  presented: PresentedHostKey;
+  /**
+   * `true` when the connection went ahead all the same, because host key
+   * checking is switched off: there is nothing left to decide.
+   */
+  accepted?: boolean;
+}
+
+/** An inventory device reached at the address a key was refused at. */
+export interface HostKeyOwner {
+  id: string;
+  name: string;
+  /** The command that prints the key on the device itself, where its type names one. Text to copy; Nocturne does not send it. */
+  command?: string;
+}
+
+/** A host key that was refused, until somebody has decided about it. */
+export interface RefusedHostKey extends Omit<HostKeyEvent, 'accepted'> {
+  /** When this key was first refused here. */
+  since: number;
+  /** When it was refused last: a poll meets it again every minute. */
+  at: number;
+  /** More than one where devices share an address, none where no device has it. */
+  devices: HostKeyOwner[];
+}
+
+/** `hostkeys.refused` (no params) → {@link RefusedHostKey}[], the newest first. Not kept across a restart. */
+
+/** Payload of `hostkeys.changed`: what is trusted or refused for this host is not what it was. */
+export interface HostKeysChangedEvent {
+  host: string;
+  port: number;
+  /** Somebody trusted or forgot a key. Otherwise the host shows the right one again. */
+  decided: boolean;
 }
 
 // -------------------------------------------------------- collected data
@@ -605,6 +645,98 @@ export interface Health {
   memory_total?: number | null;
   temperature_c?: number | null;
   uptime_s?: number | null;
+}
+
+/**
+ * A row of `radio`: one radio interface. Only `interface`, `stack` and `role`
+ * are always there; anything else absent was not given by the read, and is
+ * never "no" (`virtual_of: 'none'` is a "no") and never zero.
+ */
+export interface Radio {
+  interface: string;
+  /** The factory name the configuration export addresses the radio by. */
+  default_name?: string | null;
+  /** Which of the platform's radio stacks produced the row: `wireless`, `wifi`, `w60g`. */
+  stack: string;
+  /** `other`: a mode that is neither, such as a sniffer or an alignment mode. */
+  role: 'master' | 'slave' | 'other';
+  /** The platform's own word for the mode. */
+  mode?: string | null;
+  /** The master can serve one station only. Absent is read as "many". */
+  single_peer?: boolean | null;
+  /** The physical radio a virtual interface sits on; `none` for a physical one. */
+  virtual_of?: string | null;
+  enabled?: boolean | null;
+  mac?: string | null;
+  /** A slave: the master it says it is connected to. */
+  bssid?: string | null;
+  ssid?: string | null;
+  /** What the peer sees this radio as. */
+  name?: string | null;
+  /** `802.11`, `nv2`, `nstreme`. */
+  protocol?: string | null;
+  band?: string | null;
+  /** The platform's live status word. */
+  state?: string | null;
+  /** `state` is one of the profile's radar-wait words. */
+  radar_wait?: boolean | null;
+  /** The control frequency in use now. */
+  frequency_mhz?: number | null;
+  /** The width of the whole channel. A slave has none of its own. */
+  width_mhz?: number | null;
+  /** The centre of the channel minus the control frequency. */
+  offset_mhz?: number | null;
+  /** As written: a number, `auto`, a channel name. */
+  configured_frequency?: string | null;
+  configured_width?: string | null;
+  /** A slave's list of places to look, as written (`default,5560`). */
+  scan_list?: string | null;
+  /** The plain frequencies in it, MHz, comma separated. */
+  scan_numbers?: string | null;
+  /** The entries that are not plain frequencies: what they cover is not known. */
+  scan_opaque?: string | null;
+  /** The list the device says it will walk, where it prints one. */
+  scan_effective?: string | null;
+  country?: string | null;
+  regulatory_mode?: string | null;
+  installation?: string | null;
+  tx_power_dbm?: number | null;
+  /** On the working channel. */
+  noise_floor_dbm?: number | null;
+  peers?: number | null;
+  /** A master is choosing its own channel. Always false for a slave. */
+  auto_channel?: boolean | null;
+  /** What else owns this radio's settings (`capsman`, `nv2-sync`); `none` when nothing does. */
+  managed_by?: string | null;
+}
+
+/** A row of `radio_peers`: one peer registered on a radio interface. */
+export interface RadioPeer {
+  interface: string;
+  peer_mac: string;
+  peer_name?: string | null;
+  /** What this end receives from the peer. */
+  signal_dbm?: number | null;
+  /** Per chain, `-61,-63`. */
+  signal_chains?: string | null;
+  /** What the peer says it receives from this end. */
+  remote_signal_dbm?: number | null;
+  noise_floor_dbm?: number | null;
+  snr_db?: number | null;
+  tx_rate_bps?: number | null;
+  rx_rate_bps?: number | null;
+  tx_mcs?: number | null;
+  rx_mcs?: number | null;
+  /** The platform's own link-quality figure; `quality_kind` says which. */
+  tx_quality_pct?: number | null;
+  rx_quality_pct?: number | null;
+  /** `ccq`, where 100 is good, or `per`, an error rate, where 0 is good. */
+  quality_kind?: string | null;
+  tx_frames?: number | null;
+  tx_retries?: number | null;
+  /** Starts again when the link drops. */
+  uptime_s?: number | null;
+  distance_m?: number | null;
 }
 
 /** A row of `inventory`: one physical part. */
@@ -1020,6 +1152,11 @@ export interface Profile {
   /** Kind → the steps that collect it. A kind that is absent cannot be collected. */
   collect: Partial<Record<Kind, CollectStep[]>>;
   snmp: SnmpSpec;
+  /** Commands shown to a person to type on the device; Nocturne sends none of them. */
+  operations?: {
+    /** Prints the device's own SSH host key. */
+    host_key?: string;
+  };
 }
 
 export interface ProfileDetail {
@@ -1152,6 +1289,25 @@ export interface AppInfo {
 
 export interface VaultStatus {
   state: VaultState;
+  /**
+   * Why no master password opens it as things are: the `vault.key` found at
+   * start is another vault's. Absent otherwise, and once it has been opened.
+   */
+  problem?: 'foreign_key';
+  /** When it came to be in this state. A vault locked anew has a new one. */
+  since: number;
+}
+
+/**
+ * The `details` of a refusal over the vault, whichever method met it.
+ * `vault_locked`: nothing can be read before somebody enters the master
+ * password. `foreign_key` (code `conflict`): the key file is another vault's.
+ * The other two answer a password that was tried.
+ */
+export interface VaultRefusal {
+  reason: 'vault_locked' | 'wrong_password' | 'busy' | 'foreign_key';
+  /** After several wrong passwords: how long the next one waits before it is looked at. */
+  retry_in_ms?: number;
 }
 
 /** `vault.state` (no params) → {@link VaultStatus} */
@@ -1164,12 +1320,21 @@ export interface VaultUnlockParams {
 
 /** `vault.lock` (no params) → {@link VaultStatus}; refused while no master password is set */
 
-export interface VaultSetPasswordParams {
-  /** Required when a master password is already set. */
+/** Sets the master password, or changes it. */
+export interface VaultNewPassword {
+  /** Required when a master password is already set. The right one works on a locked vault, too. */
   current?: string;
-  /** At least 8 characters. Absent or empty removes the master password. */
-  new?: string;
+  /** At least 8 characters. */
+  new: string;
 }
+
+/** Takes the master password away: only said out loud, never by leaving `new` out. */
+export interface VaultRemovePassword {
+  current: string;
+  remove: true;
+}
+
+export type VaultSetPasswordParams = VaultNewPassword | VaultRemovePassword;
 
 /** `vault.set_password` {@link VaultSetPasswordParams} → {@link VaultStatus} */
 
@@ -1316,5 +1481,6 @@ export interface SettingsChangedEvent {
  * | `jobs.changed` | {@link Job} (a summary, without the log) |
  * | `connect.host_key_changed` | {@link HostKeyEvent} |
  * | `connect.host_key_unknown` | {@link HostKeyEvent} |
+ * | `hostkeys.changed` | {@link HostKeysChangedEvent} |
  * | `audit.appended` | {@link LogEntry} |
  */

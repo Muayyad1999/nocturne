@@ -47,6 +47,8 @@
   flex: 1;
   min-width: 0;
   padding-top: var(--sp-4);
+  /* Titles and descriptions quote names and commands, some without a space to break at. */
+  overflow-wrap: anywhere;
 }
 
 .title {
@@ -66,9 +68,11 @@
   overflow-y: auto;
 }
 
+/* Answers that do not fit beside each other go below each other: a button never shrinks. */
 .footer {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--sp-8);
   padding: var(--sp-20);

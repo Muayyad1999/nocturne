@@ -8,6 +8,28 @@
   min-height: 0;
 }
 
+/* The tabs answer to the width they are given, not the window's: the
+   assistant's dock takes some of it away. */
+.bar {
+  container: monitoringbar / inline-size;
+}
+
+/* Eight tabs are wider than this, and the row scrolls so that the last of
+   them can be reached. What scrolling would cut off stays inside: the pixel
+   is for the open tab's underline, which sits on the hairline. */
+@container monitoringbar (max-width: 720px) {
+  .tabs {
+    max-width: 100%;
+    padding-bottom: 1px;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+
+  .tabs :focus-visible {
+    outline-offset: -2px;
+  }
+}
+
 .tabCount {
   display: inline-flex;
   align-items: center;
@@ -67,6 +89,7 @@ a.tile:hover {
 .off,
 .problem {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-8);
   font-size: var(--fs-12);
@@ -83,9 +106,10 @@ a.tile:hover {
   color: var(--warn);
 }
 
+/* What is beside it goes below before the sentence becomes a column of single words. */
 .problemText {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 min(200px, calc(100% - 24px));
 }
 
 .problemLink {
@@ -258,6 +282,22 @@ a.tile:hover {
   font-size: var(--fs-12);
 }
 
+/* Held up by the locked vault: said, with the way out beside it. */
+.waits {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+  border-radius: var(--radius-control);
+  background: var(--warn-soft);
+}
+
+.waits .hint {
+  color: var(--text-1);
+}
+
 .testResult {
   display: flex;
   flex-direction: column;
@@ -305,6 +345,8 @@ a.tile:hover {
   display: flex;
   flex-direction: column;
   gap: var(--sp-12);
+  /* An alert's detail can be a line of a log, with a key or a path in it as long as the drawer is wide. */
+  overflow-wrap: anywhere;
 }
 
 .drawerActions {

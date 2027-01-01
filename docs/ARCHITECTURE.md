@@ -46,6 +46,8 @@ This document is the map. Each box below has its own specification under
 │  tools     subnet/VLSM maths, MAC/OUI, secret decoders, converters, references   │
 │  netsim    deterministic network simulator with an IOS-style CLI                 │
 │  design    requirements → complete network design, proven in the simulator       │
+│  onvif     the open standard of cameras: writes its questions, reads its answers,│
+│            over any pipe handed in; opens no socket and keeps no login           │
 │  ai        model providers (Anthropic, OpenAI-compatible, Ollama), agent loop,   │
 │            secret redaction                                                      │
 └─────────────────────────────────────────────────────────────────────────────────┘
@@ -97,15 +99,29 @@ decided by policy inside the change engine, never by the model.
 and "empty" are different values everywhere, and reports state their
 coverage.
 
-**Secrets stay in the vault.** Credentials are encrypted at rest; they are
-not in documents, events, logs, job output or anything sent to a model.
-Device configuration is redacted (stable placeholders) before a model sees
-it, and by default before a human does.
+**Secrets stay in the vault.** Credentials are encrypted at rest; Nocturne
+puts none of them into documents, events, logs, job output or anything sent
+to a model. Device configuration is redacted (stable placeholders) before a
+model sees it, and by default before a human does. What a person types to the
+assistant is theirs and goes to the model as it was typed.
+
+A vault with a master password is locked after every start. That is a state to
+work in, not a failure: what needs a secret waits, says so, and goes on by itself
+when somebody has entered the password, on whatever page they are
+(`docs/dev/spec-way-back-in.md`).
 
 **Lab devices are devices.** A simulated router is an inventory device with
 `transport: sim`. Monitoring, backup, the change pipeline and the assistant
 work on it exactly as on hardware — which is how Nocturne can be tried,
 demonstrated and tested end to end without a single real switch.
+
+**A lab is a network of its own.** A twin has the names, addresses and VLANs
+of the real devices on purpose, so what a device reports is only ever matched
+with devices of the same network: the real one, or its own lab
+(`Device::network()` in the core). The map, a path, finding a host and the
+findings keep to that and say which network they speak of; whatever compares
+one device's data with another's has to. `docs/dev/features/topology.md` has
+the whole of it.
 
 ## Why not Ansible as the engine?
 

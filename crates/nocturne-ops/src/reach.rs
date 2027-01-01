@@ -5,10 +5,10 @@
 //! how much of the period was observed at all, in what share of the
 //! observations the device answered, and when it did not.
 
-use nocturne_app::model::Device;
+use nocturne_app::model::{Device, Transport};
 use nocturne_app::store::{Point, Store};
 use nocturne_app::util::now_ms;
-use nocturne_app::{AppError, AppResult};
+use nocturne_app::{App, AppError, AppResult, settings};
 use serde::Serialize;
 
 /// The series the monitor writes per poll: 1 = the device answered, 0 = it
@@ -153,12 +153,16 @@ fn resolution_of(
         })
 }
 
-/// Coverage, availability and outages of `[since, until)` for a device polled
+/// Coverage, availability and outages of `[since, until)` for a device asked
 /// every `interval_ms`.
 ///
-/// One observation is expected per slot, a slot being the longer of the poll
-/// interval and the bucket width. A point counts as one observation; the
-/// share of its polls that failed is downtime of that share of a slot.
+/// One observation is expected per slot, a slot being the longer of that
+/// interval and the bucket width. A point speaks for its slot, or for the time
+/// until the next observation when that came well before its turn (a device
+/// that is only logged in to is tried again at once after a failure); the
+/// share of its polls that failed is downtime of that share of it. Coverage,
+/// availability and downtime are all measured so: three tries in three minutes
+/// are not fifteen minutes of an outage in one figure and three in the next.
 /// Consecutive observations with failed polls form one outage; a hole in the
 /// observations of more than two and a half slots ends it, because nothing is
 /// known about the device while nobody was looking.
@@ -166,17 +170,32 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
     let slot = series.bucket_ms.max(interval_ms).max(1);
     let expected = ((until - since).max(0) / slot).max(1) as u64;
     let observations = series.points.len() as u64;
+    // How much of its slot each observation speaks for: all of it, unless the
+    // next one came well before its turn. Half a slot, because no two polls
+    // are exactly one apart.
+    let shares: Vec<f64> = (0..series.points.len())
+        .map(|index| {
+            series
+                .points
+                .get(index + 1)
+                .map(|next| next.ts - series.points[index].ts)
+                .filter(|gap| (0..slot / 2).contains(gap))
+                .map_or(1.0, |gap| gap as f64 / slot as f64)
+        })
+        .collect();
+    let observed: f64 = shares.iter().sum();
     let answered: f64 = series
         .points
         .iter()
-        .map(|point| point.avg.clamp(0.0, 1.0))
+        .zip(&shares)
+        .map(|(point, share)| point.avg.clamp(0.0, 1.0) * share)
         .sum();
     let hole = slot * 5 / 2;
 
     let mut outages: Vec<Outage> = Vec::new();
     // The outage in progress and the time of its latest observation.
     let mut open: Option<(Outage, i64)> = None;
-    for point in &series.points {
+    for (point, share) in series.points.iter().zip(&shares) {
         if let Some((_, last)) = &open
             && point.ts - last > hole
         {
@@ -187,7 +206,7 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
             outages.extend(open.take().map(|(outage, _)| outage));
             continue;
         }
-        let down_ms = (slot as f64 * (1.0 - point.avg.clamp(0.0, 1.0))).round() as i64;
+        let down_ms = (slot as f64 * share * (1.0 - point.avg.clamp(0.0, 1.0))).round() as i64;
         match &mut open {
             Some((outage, last)) => {
                 outage.down_ms += down_ms;
@@ -213,28 +232,91 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
     Analysis {
         observations,
         expected,
-        coverage: (observations as f64 / expected as f64).min(1.0),
-        availability: (observations > 0).then(|| answered / observations as f64),
+        coverage: (observed / expected as f64).min(1.0),
+        availability: (observed > 0.0).then(|| answered / observed),
         outages,
     }
+}
+
+/// How often a device was asked whether it answers, going by what it is set to
+/// and by `points`, what was written down of it.
+///
+/// Echoes and SNMP go out at every poll, and a simulated device is asked of
+/// the simulator at every poll. A device with neither is only ever logged in
+/// to, which is done far less often (`monitoring.cli_interval_s`,
+/// `docs/dev/features/monitor.md`). Between two logins nothing is recorded
+/// and nothing was missed: measured against its poll interval, a switch that
+/// was up all day would be "observed for 20 % of the period" and given no
+/// figure.
+///
+/// So is a device whose SNMP is switched on and silent, which nobody has
+/// written down anywhere: the distance between its observations tells.
+fn asked_every_ms(app: &App, device: &Device, points: &[Point]) -> i64 {
+    let poll_ms = (i64::from(device.monitor.interval_s) * 1000).max(1);
+    if device.monitor.icmp || device.lab.is_some() || device.transport == Transport::None {
+        return poll_ms;
+    }
+    // The section is the monitor's. Without one there is no monitor in this
+    // build, and nobody logs in to anything. Brought into the range the
+    // monitor brings it into, whatever is stored.
+    let Some(login_ms) = settings::get_value(app, "monitoring")
+        .ok()
+        .and_then(|monitoring| monitoring["cli_interval_s"].as_i64())
+        .map(|seconds| seconds.clamp(30, 86_400) * 1000)
+    else {
+        return poll_ms;
+    };
+    // A login is made by a poll, so it comes with the first one that is not
+    // too early: polled every 290 s and due every 300, every 580.
+    let login_ms = poll_ms * ((login_ms + poll_ms - 1) / poll_ms).max(1);
+    if device.monitor.snmp && !came_with_the_logins(points, poll_ms, login_ms) {
+        return poll_ms;
+    }
+    login_ms
+}
+
+/// Whether these observations are mostly those of logins every `login_ms`, and
+/// not of polls every `poll_ms`: whether more of the time between them lies in
+/// steps nearer to the one than to the other. By time and not by number,
+/// because an hour of polls is as many observations as five hours of logins.
+fn came_with_the_logins(points: &[Point], poll_ms: i64, login_ms: i64) -> bool {
+    let (mut polls, mut logins) = (0, 0);
+    for pair in points.windows(2) {
+        let step = pair[1].ts - pair[0].ts;
+        if step > login_ms * 5 / 2 {
+            // Nobody was looking, which says nothing of how they look.
+            continue;
+        }
+        if step > (poll_ms + login_ms) / 2 {
+            logins += step;
+        } else {
+            polls += step;
+        }
+    }
+    logins > polls
 }
 
 /// A device's reachability in `[since, until)`; `None` when the device has no
 /// reachability series at all. The period starts when the device was added if
 /// that is later, so a new device is not blamed for the time before it existed.
 pub fn of_device(
-    store: &Store,
+    app: &App,
     device: &Device,
     since: i64,
     until: i64,
 ) -> AppResult<Option<(Series, Analysis)>> {
+    let store = app.store();
     let Some(series) = series_id(store, &device.id)? else {
         return Ok(None);
     };
     let since = since.max(device.created_at).min(until);
     let samples = read(store, series, since, until)?;
-    let interval_ms = i64::from(device.monitor.interval_s) * 1000;
-    let analysis = analyse(&samples, since, until, interval_ms);
+    let analysis = analyse(
+        &samples,
+        since,
+        until,
+        asked_every_ms(app, device, &samples.points),
+    );
     Ok(Some((samples, analysis)))
 }
 
@@ -408,6 +490,65 @@ mod tests {
         let analysis = analyse(&series, 0, 60 * MINUTE, 10 * MINUTE);
         assert_eq!((analysis.observations, analysis.expected), (6, 6));
         assert_eq!(analysis.outages[0].down_ms, 10 * MINUTE);
+    }
+
+    #[test]
+    fn a_poll_somebody_asked_for_in_between_does_not_make_a_device_better() {
+        // Every 5 minutes, and once more by hand at 1 min.
+        let series = Series {
+            points: [(0, true), (1, true), (5, false), (10, true), (15, true)]
+                .map(|(minute, up)| sample(minute * MINUTE, up))
+                .to_vec(),
+            bucket_ms: 200,
+            resolution: Resolution::Raw,
+        };
+        let analysis = analyse(&series, 0, 20 * MINUTE, 5 * MINUTE);
+        let availability = analysis.availability.expect("it was observed");
+        assert!((availability - 16.0 / 21.0).abs() < 1e-9, "{availability}");
+    }
+
+    #[test]
+    fn three_looks_in_three_minutes_are_not_a_quarter_of_an_hour_observed() {
+        // Every 5 minutes. Somebody asked at 0, 1 and 2 min, and then nobody.
+        let series = Series {
+            points: [0, 1, 2]
+                .map(|minute| sample(minute * MINUTE, true))
+                .to_vec(),
+            bucket_ms: 200,
+            resolution: Resolution::Raw,
+        };
+        let analysis = analyse(&series, 0, 20 * MINUTE, 5 * MINUTE);
+        assert!(
+            (analysis.coverage - 7.0 / 20.0).abs() < 1e-9,
+            "{analysis:?}"
+        );
+    }
+
+    #[test]
+    fn a_device_asked_again_at_once_after_a_failure_is_not_down_for_longer_than_it_was() {
+        // Logged in to every 5 minutes. The login at 10 min failed, and so
+        // did the one tried a minute later; the next, at 16 min, worked.
+        let series = Series {
+            points: [(0, true), (5, true), (10, false), (11, false), (16, true)]
+                .map(|(minute, up)| sample(minute * MINUTE, up))
+                .to_vec(),
+            bucket_ms: 200,
+            resolution: Resolution::Raw,
+        };
+        let analysis = analyse(&series, 0, 20 * MINUTE, 5 * MINUTE);
+        assert_eq!(
+            analysis.outages,
+            [Outage {
+                start: 10 * MINUTE,
+                down_ms: 6 * MINUTE,
+                ongoing: false
+            }]
+        );
+        assert_eq!(analysis.coverage, 1.0);
+        // Three logins found it well, for five minutes each, and it was down
+        // for six: the two that failed were one outage, not ten minutes.
+        let availability = analysis.availability.expect("it was observed");
+        assert!((availability - 15.0 / 21.0).abs() < 1e-9, "{availability}");
     }
 
     #[test]
