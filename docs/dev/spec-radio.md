@@ -319,6 +319,7 @@ struct Radio {
 struct RadioPeer {
     interface: String,
     peer_mac: String,                      // a row without it (or without `interface`) is dropped and counted as a `partial` problem
+    stack: Option<String>,                 // the stack the row was read from; the collector writes it
     peer_name: Option<String>,
     signal_dbm: Option<i32>,               // what THIS end receives from the peer
     signal_chains: Option<String>,         // per chain, "-61,-63"
@@ -384,15 +385,25 @@ accept, not the layout it is associated on, so for a slave both fields are
 absent until a recording (R1 on a slave) shows a live figure the profile can
 map; `auto_channel` is false for a slave whatever its width says, and no
 rule about a radio choosing its channel applies to one. If a master's
-live string is present and does not parse to the same width, both stay as
-configured and the row carries a `partial` problem that says so; planning
-refuses such a radio (a wrong side moves the link onto a span that was never
-scored). `5180` with width 40 and offset +10 is the span 5170 to 5210, centre
-5190.
+live string is present and does not parse to the same width or offset, both
+stay as configured, the kind carries a `partial` problem that names the radio
+("the channel of <n> radio(s) is in doubt"), and a mapped `auto_channel:
+false` is taken out of the row: whether this radio keeps to its channel is
+then not known, and planning refuses it with "could not read auto_channel" (a
+wrong side moves the link onto a span that was never scored). The same happens
+to a master whose configured width the table does not hold. `5180` with width
+40 and offset +10 is the span 5170 to 5210, centre 5190.
 
-*The scan list reaches everything else already taken apart.* The profile's
-expression splits the configured list into plain frequencies (`scan_numbers`)
-and everything else (`scan_opaque`). An opaque entry covers nothing as far as
+*What a stack's tables fill, no step maps.* `role`, `single_peer`,
+`radar_wait`, `scan_numbers`, `scan_opaque` and a master's width and offset
+come from the stack's tables in the `radio:` section, and a profile that maps
+one of them as well does not load. The live width and offset are the
+exception: a step may map them, and they are then compared and never kept.
+Where a step has no `map`, a field of that name in the parsed row is dropped.
+
+*The scan list reaches everything else already taken apart.* The drivers
+split the configured list, by the stack's `scan_list`, into plain frequencies
+(`scan_numbers`) and everything else (`scan_opaque`). An opaque entry covers nothing as far as
 Nocturne can tell: what `default` or a named list expands to is only known
 where the device prints its effective list (`scan_effective`) and that read
 has been checked.
@@ -403,7 +414,10 @@ came back and none of which fits the model is unknown too, for every kind:
 the kind carries a `failed` problem ("no row fits the model (<n> rows read),
 so nothing was stored"), and the document stored before it stays, so a radio
 whose every row lacked its role does not vanish from pairing and the reach
-walk as if the device had none. **Empty**: the read
+walk as if the device had none. For the two radio kinds the same holds for
+each stack by itself, also when another stack's rows fit ("no row of the radio
+stack `w60g` fits the model (<n> rows read), so nothing was stored"), and
+every item of a listing is a row, also one in which `map` finds nothing. **Empty**: the read
 succeeded and the device has no radio, or a radio with no peer; zero rows are
 stored. **Not available**: the stack or the protocol has no such figure. The
 profile says which figures each stack and protocol provide (`provides`), and
@@ -467,49 +481,82 @@ A profile reads them with ordinary `collect` steps, in YAML:
 | `wifi` | `/interface wifi print detail without-paging proplist=...`; `/interface wifi monitor {interface} once` per radio; `/interface wifi registration-table print detail without-paging` | `kv`, `colon`, `kv` |
 | `w60g` | `/interface w60g print detail without-paging proplist=...`; `/interface w60g monitor {interface} once` per radio; `/interface w60g station print detail without-paging` | `kv`, `colon`, `kv` |
 
-Four things the collector cannot do today and must learn:
+How the collector reads them (built; every rule in full is in
+`spec-profiles.md`, under "`collect.rs`"):
 
-* **A stack that is not there is empty, not failed, and nothing else is.**
-  Today a kind whose every step failed is `Failed`, optional or not, so every
-  RouterOS router without a wireless package would show two failed kinds for
-  ever. A step may declare the answers that mean the feature is absent
-  (`absent: ['bad command name']`; that text is remembered, and R1 records
-  it); such an answer is a successful read of zero rows from that step.
-  `absent` is accepted on a kind's listing step only, never on a `per: row`
-  step, and each pattern must hold the stack's own menu word (`bad command
-  name wireless`): RouterOS gives that answer to any wrong word, and a
-  mistyped sub-command must read as a failure, not as "no radio". Any other error (a timeout, "not enough
-  permissions") is a failure, also on an optional step: a 60 GHz read that
-  timed out is never stored as "no 60 GHz radio".
-* **A command per row, for the rows it belongs to.** A step gains `per: row`
-  with a selector (`for: "stack == 'wireless'"`): it runs once for each
-  matching row the kind already has, with `{interface}` substituted, and the
-  row it produces is given that `interface` so `merge_on` has something to
-  match. A step also carries `stack:`, which is what the per-stack label
-  below hangs on. A capture of such a step is named by the command's slug
-  with the interface after it (`<slug>@<interface>.txt`).
+* **Every step of the two kinds says which stack it reads**, `stack:`, one of
+  `radio.stacks`. The collector writes it into the rows (`map.stack` is
+  refused), and the per-stack label below hangs on it. A step that adds to
+  rows adds to those of its own stack only, and is not run where that stack
+  gave none. All stacks are listed before any other step is run.
+* **A stack that is not there is empty, not failed, and nothing else is.** A
+  kind's listing step may declare the answers that mean the feature is absent
+  (`absent: ['bad command name wireless']`): zero rows, read, no problem. The
+  pattern and the command must both hold the stack's own menu word, because
+  RouterOS gives that answer to any wrong word, and a mistyped sub-command must
+  read as a failure. The answer is the line the device refused the command
+  with, when nothing comes after it, or an output of one line in which the
+  parser and `map` find nothing; echoed log lines do not count. An output that
+  goes on after such a line has it in a comment, and is a failed read.
+
+  Which menus there are differs by version and by package: a virtual router on
+  7.16.2 answers `bad command name` to `/interface wireless` and to
+  `/interface w60g` and lists `/interface wifi` empty; one on 6.49.17 lists
+  `/interface wireless` and `/interface w60g` empty. Both are "no radio".
+* **Any other error fails the whole kind**, also on an optional step: a
+  timeout, "not enough permissions". Nothing is stored, whatever the other
+  stacks gave, the problem names every stack that could not be listed, and no
+  step but the other stacks' listings is run. So a 60 GHz read that timed out
+  is never stored as "no 60 GHz radio". A `kv` listing that gives no rows and
+  prints anything but its legend and echoed log lines has failed too; with
+  another parser `cli.errors` must know the refusals.
+* **A command per radio.** A step of `radio` (and of no other kind) may say
+  `per: row`. It is run once for each radio of its own stack, with an optional
+  selector over the row (`for: enabled`; what stands there is still the text
+  the device printed, so a number needs `| num` before it is compared), with
+  the radio's name in place of `{interface}`; what it reads is added to
+  exactly that row, which `merge_on: interface`, required, says. A required
+  command that gives nothing the step reads is a `partial` problem that names
+  the command. A kind with such a step is collected after the kinds without
+  one, so that a radio that does not answer costs no table. It is run for the
+  first 1,000 radios of a device, and a `partial` problem says when there are
+  more. Its capture is named by the slug of the command as the profile writes
+  it, `@` and the radio's name, with every byte a file name cannot hold as
+  `%XX`; a slug over 80 characters is its first 71, `~` and a checksum in
+  eight hexadecimal digits.
 * **A substituted value is checked, and the command is classified after the
   substitution.** Device names are free text on RouterOS. The profile declares
   the pattern each substituted value must match (`values:` in the `radio:`
-  section); a value that does not match is not sent. A radio whose name is
+  section); a value that does not match is not sent, and one with a letter
+  beyond ASCII never does: RouterOS 7 drops such letters as they are typed, and
+  what is left can be another radio's name. A radio whose name is
   not a plain word is still listed (from `print`), its per-row fields are
   absent, and the kind carries a `partial` problem naming it. The rendered
-  command, not the template with a sample, is what must classify read-only.
-  There is no escaping rule in the first build, because none has been seen
-  to work; R5 records one. A value whose pattern admits no character that
-  means anything inside double quotes (a country name) may be placed between
-  them.
+  command, not the template with a sample, is what must classify read-only; at
+  load the command is judged with a few common names the pattern admits, and
+  refused when it is read-only with none of them.
+  There is no rule that escapes a value in the first build. A value whose
+  pattern admits no character that means anything inside double quotes (a
+  country name; the name of a radio with a blank in it) may be placed between
+  them, and a radio's name there has not been tried on a device.
 * **Reads that print secrets.** MikroTik's own examples of `print detail` show
   a Wi-Fi passphrase and a 60 GHz password in clear. The steps ask for the
   properties they map and nothing else (`proplist=`), so the secret is not
   sent at all. A read that uses `proplist=` and is refused **fails**; it never
   falls back to the unrestricted listing. Raw output kept anywhere goes
-  through the profile's `config.secrets` patterns first, and so does device
-  text quoted in a step's error or a problem's message (a parser's error can
-  quote the line it failed on), and the harness runs
-  the same patterns over every capture and refuses one in which they find a
-  value not marked as a documentation sample. The patterns gain the WEP names
-  (`static-key-0` to `static-key-3`), which they miss today.
+  through the profile's `config.secrets` patterns first. What they find in the
+  output is also hidden in every step error and every problem, of every kind
+  (a parser's error can quote the line it failed on). They are asked about the
+  output, line by line, and not about the message, whose own `key=value` they
+  would hide; where two patterns find more and less of one secret, each is
+  hidden; and a value under four characters, a number under six digits or a
+  word of the profile's own commands is hidden only behind its key. The
+  harness runs the same patterns over every capture and refuses one in which
+  they find a value not marked as a documentation sample (B3). The patterns
+  for RouterOS must know the WEP names (`static-key-0` to `static-key-3`) and
+  read an escaped quote inside a quoted value (`(?:[^"\\]|\\.)*`) before a
+  radio is read: that comes with the full test of every maker's secrets,
+  outside this plan, and E1 checks that it is there.
 
 ### Reads that have not met a real device: labelled per stack and per role
 
@@ -537,12 +584,13 @@ radio:
   list when it has a recording; a stack's reads are verified when both roles
   have.
 * The two kinds are not listed in the profile's top-level `unverified`: the
-  loader refuses either of them there (B2a; until then it accepts them). The
-  harness's rule that a verified profile needs a recorded capture per kind is
+  loader refuses either of them there. The harness's rule that a verified profile needs a recorded capture per kind is
   met, for these two kinds, by the per-stack list (B3).
 * Every row view carries its own flag: `collect.get` and `collect.status`
   carry `unverified: true` on a document any of whose rows comes from a listed
-  stack and role; `monitor.radio`, `radio.links` and every evaluation carry it
+  stack and role (D2; until then they know only the label per kind, which no
+  radio kind may have, so this must be in place before a shipped profile reads
+  a radio); `monitor.radio`, `radio.links` and every evaluation carry it
   per radio; every screen that shows the data says "this read has not been
   checked against a real RouterOS device" above it. In Rust:
   `Profile::radio_unverified(stack, role)`.
@@ -557,8 +605,8 @@ the terminal.
 
 ## What is vendor-specific lives in the profile: the `radio:` section (`nocturne-drivers`)
 
-`Profile` refuses unknown keys, so this is a schema change in `profile.rs`
-with its documentation in `docs/profiles.md`. It holds everything the engine,
+The section and its loader rules are built (`src/radio/`, B2a), and
+`docs/profiles.md` explains them to whoever writes a profile. It holds everything the engine,
 the pipeline and the feature need to know about a platform's radios, per
 stack. Nothing vendor-specific is written in Rust: no scan-list grammar, no
 layout words, no export-line shape, no escaping rule.
@@ -592,8 +640,8 @@ radio:
         # ... one row per fixed form; the XX forms are absent: the device chooses
       scan_list: { split: ',', number: '^[0-9]{4,5}$' }     # anything else in the list is opaque
       values:                      # every value that may be put into a command, and the pattern it must match
-        interface:    '^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$'
-        default_name: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$'
+        interface:    '^\d*[A-Za-z_][A-Za-z0-9_.-]{0,31}$'   # one character that is no digit, no comma, no blank (below)
+        default_name: '^\d*[A-Za-z_][A-Za-z0-9_.-]{0,31}$'
         control_mhz:  '^[0-9]{4,5}$'
         scan_list:    '^[A-Za-z0-9_.,:-]{1,200}$'
         country:      '^[A-Za-z0-9 ._-]{1,40}$'     # may hold a space: only ever placed between double quotes
@@ -671,25 +719,72 @@ device's quirk written as data: the `kv` parser, which opens an item only at
 a line that starts with an index or with flag letters, reads neither
 RouterOS's export line nor the lab's, and is not changed for it.
 
-Rules the loader enforces: every `allowed`, `effective_scan_list` and
-`collect` command, and the guard's four reads (`clock`, `check`,
-`mark_read`, `leftover`), classifies read-only, and all of them are sent
-through `Cli::read`; every `survey` command classifies `disruptive` (next
-section) and nothing else may; every `change` line classifies as a change
-and matches none of the stack's own `never` patterns; a stack with `owner:
-both` has no `change`; every `{name}` in a template is declared under
-`values` or is one the engine fills from its own numbers; every `refuse`
-rule tests a field listed under `requires`; `unverified.operations` names
-operations the stack has, with roles the stack has; every operation read maps
-to the fields of its row type and nothing else; a survey's `measures` is one
-the drivers have rows for (`networks`, in the first build); a
-`line_parser` is a `regex` that names both `key` and `value` (any other
-parser, or a pattern that lacks either group, is refused); and `simulated:
-true` is accepted on a built-in profile only, never on a user's.
+**The pattern of a radio's name is tight, and why.** RouterOS may take a
+number for a place in the last `print` (remembered; R1 can settle it), and
+`monitor 1` would then put another radio's figures into this row, so a name
+needs one character that is no digit. `a,b` names two radios, so no name holds
+a comma. And a name with a blank needs double quotes round it, which nobody has
+tried on a device, so the pattern admits none: such a radio is listed, its
+per-radio fields are absent, and it is never changed. A name the pattern does
+not take can be given on the radio by a person, or the pattern widened once R1
+or R5 has shown what the router does with it.
+
+Rules the loader enforces:
+
+* *Classes.* Every `allowed`, `effective_scan_list` and `collect` command,
+  and the guard's four reads (`clock`, `check`, `mark_read`, `leftover`),
+  classifies read-only, and all of them are sent through `Cli::read`; every
+  `survey` command classifies `disruptive` (next section) and nothing else
+  may; every `change` line classifies as a change and matches none of the
+  stack's own `never` patterns; a line of the guard's body is no worse than a
+  change.
+* *Values.* Every `{name}` in a template is declared under `values` or is one
+  the engine fills from its own numbers; a pattern admits no character that
+  means something where the value stands; a command about a radio names it.
+* *Fields.* Every field a `refuse` rule tests, **or names in its sentence**,
+  is listed under `requires`: one nobody read would read as a "no". Every
+  operation read maps to the fields of its row type and nothing else, and
+  gives the one that makes it a row; a survey's `measures` is one the drivers
+  have rows for (`networks`, in the first build). No step maps a field a
+  table of the stack fills ("The reads").
+* *Tables.* A layout's offset is 0 or puts the control frequency in the
+  middle of a 20 MHz piece of the channel; `single_peer.cap` has both its
+  keys, and `equals` is not 0; a `line_parser` is a `regex` that names both
+  `key` and `value` (any other parser, or a pattern that lacks either group,
+  is refused).
+* *What a change rests on.* A stack with `owner: both` has no `change`. One
+  with a `change` also has `menu`, `line`, `line_parser`, `never`, `timing`,
+  `follow`, the `roles`, `layout` and `allowed` (for a channel), `scan_list`
+  (where the slave scans) and the profile's `radio.guard`, and it `requires`
+  the nine fields the planner refuses by.
+* *The guard.* Its body removes its own entry, with a line of `disarm`, before
+  `{rollback}`, and leaves its mark after it; `leftover.name` and `line` hold
+  `nocturne-guard-`, and the first group of `leftover.name` takes the whole
+  name, the `-1` or `-2` of a drill's stages included; the character that
+  escapes has a rule of its own, and no `escape` rule is made again on what an
+  earlier one wrote; `clock.fields` is not empty; a format may leave out the
+  year or the whole date under `armed` only; `counts_from: device_start` has a
+  `probe_s` longer than a year.
+* *Labels.* `unverified.operations` names operations the stack has, with roles
+  the stack has. `simulated: true` is accepted on a built-in profile only,
+  never on a user's, and is not inherited through `extends`.
+
+A profile that is **likely wrong loads with a warning**, which the page of
+device types shows by name (`Platform::warnings`, and `warnings` in the list
+of profiles; B2b): one that reads radios and has no `policy.disruptive`, or
+whose `policy.read_only` takes one of the commands that take a radio off the
+air (`scan`, `snooper`, `sniffer`, `spectral`, `freq-usage`,
+`frequency-monitor`, `align`, `bandwidth-test`, `flood-ping`) for a read; and a
+pattern under `values` that admits none of the values commands are tried with
+at load, because a command with such a value in it is judged only when it is
+sent.
 
 A stack's `refuse` rules are evaluated over a row by one function of the
-drivers (`radio::refused(profile, stack, row)`, which returns the sentence
-of every rule that holds). The planner calls it, and the profile harness
+drivers (`radio::refused(profile, stack, row)`, which returns a sentence for
+every field the stack requires and the row lacks, asked first, and then the
+sentence of every rule that holds). A rule over a field that was not read is
+not asked, and the word `none` in a field counts as a "no": that is how a
+device says that nothing manages it, and `when: "managed_by"` is then enough. The planner calls it, and the profile harness
 checks a capture's expected refusals through it (`refused:` in
 `expect.yml`), so a rule is never read in two places.
 
@@ -697,13 +792,15 @@ Rules enforced on every rendered line, because the template is not what is
 sent: each substituted value matched its pattern; the rendered line
 classifies as the template did; the rendered line matches none of the
 `never` patterns. A radio whose name contains a space and `country=...` is
-refused, not sent.
+refused, not sent. And the line is one the console of the device type takes as
+it stands (`cli.typing`).
 
 **One renderer, and it is in the drivers.** Turning a template and values
 into the line that is sent (`{name}`, `{delay}`, the joined and escaped body
 of a revert), and those three checks on the result, are functions of
-`nocturne-drivers` (`radio::render`). The change engine calls them and has
-no rendering of its own. The profile harness calls the same functions
+`nocturne-drivers` (`radio::render` for the lines of an operation,
+`nocturne_drivers::guard` for those of the revert). The change engine calls
+them and has no rendering of its own. The profile harness calls the same functions
 through four session actions (`radio_change`, `guard_arm`, `guard_check`,
 `guard_disarm`): a scripted session holds the values and the line it
 expects, and the harness renders the line, so "Nocturne sends what the
@@ -728,11 +825,12 @@ commands make one set of rows, `merge_on`. The guard's four reads (`clock`,
 `check`, `mark_read` and `leftover`) are the guard block's own patterns as
 written there (`fields`, `armed`, `present`, `name`), not collect-shaped
 steps. None of them produces a collected kind. Each produces rows of a type
-the drivers define in `radio.rs`, through one function the change engine
-calls (`radio::read_operation(profile, stack, operation, role, texts)`,
+the drivers define in `radio/operation.rs`, through one function the change
+engine calls (`radio::read_operation(platform, stack, operation, role, texts)`,
 which takes the texts of the operation's commands in order: `allowed` is two
-commands merged on `control_mhz`), so the engine parses no vendor text of
-its own:
+commands merged on `control_mhz`; it also says whether the operation has been
+checked on that role), so the engine parses no vendor text of its own. What a
+guard prints is read by `nocturne_drivers::guard`. The rows:
 
 ```rust
 struct AllowedRow { control_mhz: u32, widths: Vec<u32>, radar: Option<bool>,   // None: the device printed no mark
@@ -754,7 +852,9 @@ power and restrictions), `effective_scan_list`, each survey by its id,
 the export), `single_peer` (the rule by which a master is said to take one
 station only) and, in the guard block, `guard`. Each is listed with the
 roles it has not been checked on, and a plan counts an operation for the
-role of the device it uses it on. While `single_peer` is listed,
+role of the device it uses it on. An operation the stack does not have has
+been checked on nobody, and so has every operation on a radio whose role is
+`other`. While `single_peer` is listed,
 `Radio.single_peer` is "cannot be told". While `allowed` is listed, a
 successful read of the list is treated exactly as a failed one: a parser
 written against invented text may have matched a subset or a superset, and
@@ -785,11 +885,11 @@ of a collect command.
 ## A command that interrupts service: the `disruptive` class (`nocturne-drivers`, `nocturne-app`)
 
 A survey is not a read: it takes a radio off the air. It is not configuration
-either: it changes nothing a diff could show. Today the policy has no place
-for it, so it would be either wrongly listed read-only, which hands it to
-collectors, schedules, playbooks, the runner and the assistant, all
-unattended; or sendable only as a configuration line somebody typed into a
-change, where it would never end.
+either: it changes nothing a diff could show. Listed read-only it would be
+handed to collectors, schedules, playbooks, the runner and the assistant, all
+unattended; called a change it would be a configuration line somebody typed
+into one, where it would never end. So it has a class of its own (built: B1a,
+K0 and L1):
 
 * `CommandClass` gains `Disruptive`: "changes no configuration; interrupts
   service while it runs". The enum's order becomes `ReadOnly < Change <
@@ -808,9 +908,12 @@ change, where it would never end.
   profile with `policy.disruptive` patterns must show at least one.
 * Everything that may only read refuses it as it is, because each tests "is
   not read-only"; what changes is what it says. The classification's reason
-  is "`<command>` takes the radio off the air; it can only be run as a
-  survey, from Monitoring → Radio links": the command, then the words of
-  `nocturne_drivers::policy::DISRUPTIVE_REFUSAL`. Every refusal of a
+  is "`<command>` takes the radio off the air while it runs, and everything
+  behind it; Nocturne does not do that in this version": the command, then the
+  words of `nocturne_drivers::policy::DISRUPTIVE_REFUSAL` (W1a). It names no
+  survey as long as there is none; F7, which builds the survey, changes that
+  one text to say where it is asked for (Monitoring → Radio links), with the
+  tests and documents that quote it. Every refusal of a
   disruptive command prints that reason and none of the usual advice ("go
   through a change", "use a `template` step", "go through `propose_change`",
   "add the command to `policy.read_only`"), which is wrong for a command no
@@ -839,9 +942,8 @@ change, where it would never end.
 * The planner refuses a `disruptive` line in any change it plans, as it
   refuses a `dangerous` one: typed into a `Lines` change, worked out from an
   intended configuration, or sent by a playbook's `template` step or by the
-  assistant's `propose_change`, all of which reach `plan.rs`. Today it tests
-  `== Dangerous`, which a disruptive line passes, so such a line is planned
-  and sent; the test becomes "anything above `Change`" (F1a), and a
+  assistant's `propose_change`, all of which reach `plan.rs`. Its test is
+  "anything above `Change`" (F1a), and a
   disruptive line is refused with its reason alone, without the dangerous
   refusal's "use the terminal".
 * The only caller that may send one is the change engine, for a typed survey
