@@ -11,11 +11,17 @@
 //! 1. **Run** `command`. A command that several steps (of the same kind or of
 //!    different kinds) use is run once per call.
 //! 2. **Parse** the output with the step's `parser` into rows.
-//! 3. **Filter**: keep a row only when `when` is truthy.
+//!    A line a listing of items cannot place is quoted in a
+//!    [`ProblemCode::Partial`] problem; the items around it are kept.
+//! 3. **Filter**: keep a row only when `when` is truthy. With `each`, a list
+//!    taken from the row, this and the next are done once for each `item` of
+//!    it (`at` is its place): one line can be several VLANs, or a route with
+//!    several next hops.
 //! 4. **Map**: build a model row from `map` (model field → expression). The
 //!    parsed row's fields are the variables, plus `row` (the whole parsed
 //!    row) and `facts` (when facts were collected earlier in the same call —
-//!    facts are always collected first). TextFSM value names are available
+//!    facts are always collected first) and the listings of `with`, by the
+//!    value of one of their columns: `servers[server].interface`. TextFSM value names are available
 //!    as written (`HARDWARE`) and lower-cased (`hardware`). A dotted field
 //!    name fills a nested field (`counters.in_errors`, `extra.image`). A
 //!    field whose expression gives nothing — undefined, none, an empty
@@ -31,8 +37,9 @@
 //! * A step **without** `merge_on` creates rows: its rows are appended.
 //! * A step **with** `merge_on: <field>` enriches rows: each of its rows is
 //!   merged into the existing rows that have the same value in that field
-//!   (interface names are compared the way [`ifname::same`] does). It never
-//!   creates rows, so a row that matches nothing is dropped.
+//!   (interface names are compared the way [`ifname::same`] does), or in each
+//!   of several (`id, parent`). It never creates rows, so a row that matches
+//!   nothing is dropped, unless the step says `or_add`.
 //! * Merging keeps what is already there: a field that is present and not
 //!   empty is kept, a missing one is filled. Fields that are lists in the
 //!   model (`ipv4`, `ipv6`, a VLAN's `interfaces`) collect the items of every
@@ -72,7 +79,8 @@
 //!
 //! Nothing is invented and nothing fails silently:
 //!
-//! * A kind the profile has no steps for is [`ProblemCode::Unsupported`].
+//! * A kind the profile has no steps for is [`ProblemCode::Unsupported`]. So
+//!   is one none of whose listings this device has (`none_if`).
 //! * A failing step with `optional: true` is recorded in
 //!   [`Snapshot::steps`] and collection goes on.
 //! * If a required step fails but the rows could still be created, the kind

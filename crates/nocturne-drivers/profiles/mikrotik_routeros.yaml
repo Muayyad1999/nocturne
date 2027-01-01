@@ -361,13 +361,16 @@ collect:
       with: *bridges
       when: *port_of_a_filtering_bridge
       each: vlan_ids | numbers
+      # `current-untagged` names what is in it by its `pvid` as well. In the
+      # entry the router makes by itself for the VLAN of a bridge, RouterOS 6
+      # says it there alone.
       map:
         id: item
         parent: bridge
         status: "'active'"
-        interfaces: (tagged ~ ',' ~ untagged) | parts
+        interfaces: (tagged ~ ',' ~ untagged ~ ',' ~ current_untagged) | parts | unique
         tagged: tagged | parts
-        untagged: untagged | parts
+        untagged: (untagged ~ ',' ~ current_untagged) | parts | unique
       merge_on: id, parent
       or_add: true
     # A port is in the VLAN of its `pvid` without being listed above.

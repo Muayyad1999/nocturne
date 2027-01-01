@@ -414,6 +414,7 @@ that names nothing gets the line feed of `generic`.
 | `errors` | Output patterns that mean the command was refused. |
 | `answers` | `prompt`/`answer` pairs for questions the device asks on its own (`[confirm]`, a licence question). |
 | `unsolicited` | Lines the device prints by itself — console log messages. A prompt followed only by these still counts as the prompt. |
+| `wraps_lines` | `true` for a console that breaks a long line itself, also inside a word. What the collectors read then keeps the blanks at the ends of lines, which tell a break between two words from one inside a word. RouterOS does. |
 | `timeout_s` | Seconds of silence before a command is called hung. |
 
 #### Options behind the user name
@@ -512,8 +513,8 @@ arguments the read action really takes.
 
 A map from kind to a list of steps. The kinds are `facts`, `interfaces`,
 `neighbors`, `vlans`, `mac_table`, `arp`, `routes`, `health`, `inventory`,
-`qos`, `radio` and `radio_peers`; `facts` and `health` are one row, the rest
-are tables.
+`qos`, `radio`, `radio_peers`, `leases` and `address_pools`; `facts` and
+`health` are one row, the rest are tables.
 
 | Key of a step | Meaning |
 |---|---|
@@ -521,7 +522,11 @@ are tables.
 | `parser` | How to turn the output into rows — see below. |
 | `map` | Model field → expression. An empty map passes the parsed row through; fields the model does not know are dropped. |
 | `when` | Keep a row only when this expression is true. |
-| `merge_on` | Merge this step's rows into earlier rows matched on this model field, instead of adding rows. |
+| `merge_on` | Merge this step's rows into earlier rows matched on this model field, instead of adding rows. Several fields, when it takes more than one to know a row again: `id, parent`. |
+| `or_add` | With `merge_on`: a row that matches none is added instead of left out. |
+| `each` | An expression that gives a list. The row is read once for each item, which is `item` in `map` and `when`, and `at` its place from 0. Where the list is empty the row is read once, without an `item`. For a line that says several things at once: `vlan-ids=100-103,110`, a route with two next hops. |
+| `with` | Other listings to look something up in, by a name of your own: `servers: {command: …, parser: kv, by: name}` makes `servers[x]` the row whose `name` is `x`. If such a listing fails, so does the step. |
+| `none_if` | Patterns for the answer that means the device has no such list: the package is not installed, the model has no such part. See below. |
 | `optional` | A failure is recorded and skipped instead of failing the kind. |
 | `stack`, `absent`, `per`, `for` | For steps of `radio` and `radio_peers` only: see [`radio`](#radio-the-radio-stacks). |
 
@@ -530,6 +535,12 @@ A dotted key fills a nested field: `counters.in_errors`, `extra.image`.
 What happens when things go wrong is fixed, and worth knowing:
 
 * a kind with no steps is reported as **unsupported**, not as empty;
+* so is a kind whose every listing is missing on this very device, which is
+  what `none_if` tells: "this router has no such list" is neither a failure
+  nor an empty table. Where another step of the kind has given rows, the list
+  that is not there is no problem at all. A pattern counts only for an answer
+  of one line, and only where what it matches names a word of the command: a
+  device answers any mistyped command the same way, and that is a failure;
 * a step that ran and found nothing gives an **empty table**, which is an
   answer: no neighbours, no policy attached. It is stored as such;
 * if every step failed, the kind is **failed**, the errors are kept, and
@@ -537,6 +548,8 @@ What happens when things go wrong is fixed, and worth knowing:
   an empty table;
 * if one step failed but another produced rows, the kind is kept and a
   **partial** problem says what is missing;
+* a line of a listing that could not be read as part of any item is quoted in
+  a **partial** problem, and the items around it are kept (`kv`);
 * a row that does not fit the model is dropped and counted, not patched up,
   and the problem quotes the row's fields of the model, nothing else it
   carried; a table none of whose rows fits is **failed**, not empty, and
@@ -550,6 +563,45 @@ What happens when things go wrong is fixed, and worth knowing:
 * the message of a problem quotes what the device printed, up to 2 000
   characters of it, with `********` for every value `config.secrets` finds in
   what the device printed.
+
+### Routes, VLANs, neighbours and addresses: what the words mean
+
+What Nocturne says about a network rests on these, so leave out what the device
+does not say, and never let a field look like an answer.
+
+| Field | Meaning |
+|---|---|
+| `routes.disabled` | Somebody switched the route off. |
+| `routes.active` | Whether the device uses it now. A route that stands by while a better one works says `false`. Left out, the listing does not say, and the route counts as used. |
+| `routes.action` | `blackhole`, `unreachable` or `prohibit` for a route that leads nowhere. Left out, it is `forward`. |
+| `routes.next_hop`, `routes.interface` | The address of the next router, and the interface alone. A route with several next hops is several rows. Never write one into the other's field: a path is followed by them. |
+| `interfaces.ipv4`, `interfaces.ipv6` | The addresses the device answers on now. |
+| `interfaces.addresses_off` | Those configured and not in use: switched off, or on an interface that is. |
+| `vlans.interfaces` | Every interface the VLAN is on. `tagged` and `untagged` say how, where the listing tells. |
+| `vlans.parent` | The bridge or interface whose tags these are, on a platform that keeps several sets apart. |
+| `neighbors.protocol` | What found the neighbour (`lldp`, `cdp`, `mndp`, several with a comma between them), and nothing where the listing does not say. |
+| `neighbors.version`, `neighbors.uptime_s` | What the neighbour told about itself. |
+
+### The `leases` and `address_pools` kinds
+
+`leases` is one row per client of a DHCP server on the device. A row that does
+not say its `state` is dropped and counted.
+
+| Field | Meaning |
+|---|---|
+| `state` | `active` (the client has the address), `offered`, `reserved` (kept for it, and it does not have it now), `expired`, `busy` (the server found somebody else on the address). **Required.** |
+| `address` | Left out for a reservation that gives any address of a `pool`. |
+| `mac`, `client_id` | What the client is known by. Left out where the other stands for it. |
+| `name` | What the client calls itself. It may say anything. |
+| `comment` | What somebody wrote beside it on the device. |
+| `reserved` | Somebody wrote down that this client gets this address, whether it has it now or not. |
+| `disabled`, `blocked` | The entry is switched off; the client is refused. |
+| `expires_in_s`, `expires` | How long the client has it: in seconds from the moment of the reading where the device says so, or the date as it is printed, by the device's own clock. |
+| `interface`, `server`, `pool` | Where the client is, which server of the device gave the address, and out of which pool. |
+
+`address_pools` is one row per pool: `name`, `ranges`
+(`10.0.0.100-10.0.0.200`, or a network), `next_pool` and the `interfaces` a
+DHCP server hands them out on.
 
 ### The `qos` kind
 
@@ -982,9 +1034,12 @@ collect:
 
 **kv** — RouterOS listings. Rows get `index`, `flags` and `comment` on top of
 the device's own properties, with `-` turned into `_`
-(`mac-address` → `mac_address`). Wrapped lines, comments that run over
-several lines, RouterOS 7's lower-case flags and items without an index are
-all handled. A listing that has items but none in `key=value` form — a table,
+(`mac-address` → `mac_address`), and `comments`, the lines of the comment one by
+one. Wrapped lines, comments that run over several lines and read like items,
+RouterOS 7's lower-case flags and items without an index are all handled. Bytes
+outside ASCII, which RouterOS prints in hex inside a property (`\D9\83`), are
+letters again; a name that holds a real backslash keeps it, unless what follows
+it happens to spell a letter: the listing looks the same then. A listing that has items but none in `key=value` form — a table,
 which is what RouterOS prints where `detail` or `terse` is left out — fails
 the step: it is not an empty listing, and is not read as one.
 
@@ -1090,6 +1145,8 @@ Filters Nocturne adds for network data:
 | `ifname` | `"Gi1/0/1" \| ifname` | `"GigabitEthernet1/0/1"` |
 | `cidr(mask)` | `"10.0.0.1" \| cidr("255.255.255.0")` | `"10.0.0.1/24"` |
 | `cidr(a, b)` | `cidr(IP_ADDRESS, PREFIX_LENGTH)` | pairs two lists item by item |
+| `parts` | `"ether1, ether2" \| parts` | `["ether1", "ether2"]`: what stands between commas. Nothing gives an empty list. |
+| `numbers` | `"100-103,110" \| numbers` | `[100, 101, 102, 103, 110]` |
 | `format_each(t)` | `addr_info \| format_each("{local}/{prefixlen}")` | `["10.0.0.1/24", …]` |
 | `regex_search(p)` | `version \| regex_search('^(\S+)')` | the first group, or nothing |
 | `regex_replace(p, r)` | `name \| regex_replace(',$', '')` | the text with the matches replaced |
@@ -1206,7 +1263,9 @@ policy.yml      read_only / change / disruptive / dangerous: commands with the c
 detect.yml      banner / snmp / probe, each with `match` and `reject`, judged against the
                 whole pack: evidence that must select this profile, and evidence that must not
 captures/<case>/
-                <command slug>.txt — the recorded output of each command, verbatim;
+                <command slug>.txt — the recorded output of each command, verbatim, byte
+                for byte: it goes through what a session does with it, so a letter the
+                console cut in two and `\r\n` at the ends of lines may stay;
                 <command slug>@<interface>.txt for a command run for each radio
                 expect.yml       — per kind, the exact row `count` and the `rows` that must
                                    come out (each row is found by its first field; every

@@ -511,6 +511,42 @@ fn no_default_route_table() {
         Some(crate::model::Severity::Info)
     );
 
+    // A default that is switched off or stands by carries nothing, and the
+    // finding says that it is there.
+    let mut off = route("0.0.0.0/0", "static");
+    off.next_hop = "10.0.0.1".into();
+    off.disabled = true;
+    let mut idle = route("0.0.0.0/0", "static");
+    idle.next_hop = "10.0.0.2".into();
+    idle.active = Some(false);
+    let unused = run(
+        "no_default_route",
+        &world(vec![device("a", "R1").routes(vec![
+            off,
+            idle.clone(),
+            route("10.0.0.0/24", "connected"),
+        ])]),
+    );
+    assert_eq!(subjects(&unused), ["a:0.0.0.0/0"]);
+    let finding = &unused.findings[0];
+    assert_eq!(finding.title, "R1 does not use its default route");
+    let evidence = format!("{:?}", finding.evidence);
+    assert!(
+        evidence.contains("by 10.0.0.1: switched off") && evidence.contains("by 10.0.0.2"),
+        "{evidence}"
+    );
+    // One beside them that is used is enough.
+    assert!(
+        run(
+            "no_default_route",
+            &world(vec![
+                device("a", "R1").routes(vec![idle, route("0.0.0.0/0", "static")])
+            ])
+        )
+        .findings
+        .is_empty()
+    );
+
     // Not enough data: no routing table collected.
     let unknown = run("no_default_route", &world(vec![device("a", "R1")]));
     assert!(unknown.findings.is_empty());

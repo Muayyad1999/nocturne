@@ -75,13 +75,15 @@ pub struct Snapshot {
     pub qos: Option<Vec<QosClass>>,         // `Some(vec![])` = no policy attached; `None` = not read
     pub radio: Option<Vec<Radio>>,          // `Some(vec![])` = no radio; rows in spec-radio.md
     pub radio_peers: Option<Vec<RadioPeer>>, // `Some(vec![])` = no peer registered
+    pub leases: Option<Vec<Lease>>,
+    pub address_pools: Option<Vec<AddressPool>>,
     pub problems: Vec<Problem>,
     pub steps: Vec<StepReport>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Problem { pub kind: Kind, pub code: ProblemCode, pub message: String }
 #[serde(rename_all = "snake_case")]
-pub enum ProblemCode { Unsupported /* the profile defines no steps for this kind */, Failed /* no step that creates rows succeeded, or a radio stack could not be listed */, Partial /* some rows or fields could not be mapped */ }
+pub enum ProblemCode { Unsupported /* the profile defines no steps for this kind, or the device has none of its lists */, Failed /* no step that creates rows succeeded, or a radio stack could not be listed */, Partial /* some rows, fields or lines could not be read */ }
 
 impl Snapshot {
     pub fn has(&self, kind: Kind) -> bool;
@@ -128,6 +130,23 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   policy attached" (`qos`) stays apart from a read that failed (`None` and a
   `Failed` problem) and from a platform without the read (`None` and
   `Unsupported`).
+* `merge_on` may name several fields, and a row matches where all are the same
+  (`id, parent`: VLAN 30 of one bridge is not VLAN 30 of another). `or_add`
+  adds the rows that match nothing. `each`, an expression that gives a list,
+  reads a parsed row once per `item` (and `at`, its place); an empty list reads
+  it once, without one. `with` names other listings, each read by the value of
+  one of its columns (`by`): a listing that fails fails the step, because what
+  it would have said is missing from every row.
+* *A list the device does not have.* `none_if` on a step holds patterns for the
+  answer that says so. The step is then `ok` and `skipped`. If no step of the
+  kind has read anything and every one that lists says it, the kind is
+  `Unsupported`, which is what every screen already tells apart from "failed"
+  and "empty": once, and the same on each version of a system. The answer
+  counts when it is one line, log lines aside, and the text the pattern matched
+  holds a word of the command; a pattern that could match without one is a
+  load error.
+* A line of a `kv` listing that belongs to no item is not passed over: it is
+  quoted in a `Partial` problem.
 * A failing step: `optional: true` → recorded in `steps`, collection goes on.
   Otherwise the kind fails only if **no** step produced rows; if an earlier
   step succeeded the kind is kept and a `Partial` problem recorded.
