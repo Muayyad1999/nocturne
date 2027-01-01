@@ -1879,14 +1879,22 @@ fn a_use_is_held_against_the_orders_as_a_question_is() {
     // A policy as wide as a hand can write it, and a preset that is deleted
     // where one is only gone to.
     let make = eye_with(&[
-        ("/v1/picture?lens={channel}", "/v1/picture?code={doc}"),
-        (r"/v1/picture\?lens=\d{1,4}", r"/v1/picture\?code=.+"),
-        ("is: '^[a-z]{1,20}$'", "is: '^[A-Za-z]{1,20}$'"),
+        (
+            "{line: '^POST /v1/turn$', field: cmd, is: [1, 2, 9]}",
+            "'^POST /v1/turn$'",
+        ),
+        (
+            r#"code:   {is: '^\d$', like: "1", number: true}"#,
+            r#"code:   {is: '^\w{1,20}$', like: "1"}"#,
+        ),
     ]);
     let know = Bench::new(make.clone()).know;
-    let write = |doc: &str| make.render(Purpose::Use, &Ask::new("picture").with("doc", doc), &know);
-    for use_ in ["GotoPreset", "Cleared", "settle"] {
-        assert!(write(use_).is_ok(), "{use_}");
+    let write = |code: &str| {
+        let ask = Ask::new("turn").with("code", code).with("pan", 0);
+        make.render(Purpose::Use, &ask, &know)
+    };
+    for code in ["GotoPreset", "Cleared", "settle"] {
+        assert!(write(code).is_ok(), "{code}");
     }
     for order in [
         "ClearPreset",

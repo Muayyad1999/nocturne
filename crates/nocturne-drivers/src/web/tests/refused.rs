@@ -662,7 +662,7 @@ fn rule_1_a_word_that_a_closed_table_does_not_have() {
     );
     refused(
         "limits: {streams: 2",
-        "recordings: [{find: ask, rows: \"r[*]\", clock: utc, map: {from: a, to: b}, days: [{request: ask, at: d, as: {none: 0, event: 1, some: 2, many: 3}}]}]\nlimits: {streams: 2",
+        "recordings: [{find: ask, rows: \"r[*]\", clock: utc, read_until: found_none, map: {from: a, to: b}, days: [{request: ask, at: d, as: {none: 0, event: 1, some: 2, many: 3}}]}]\nlimits: {streams: 2",
         "recordings[0].days[0].as.many",
         "unknown key",
     );
