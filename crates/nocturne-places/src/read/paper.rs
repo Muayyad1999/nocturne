@@ -51,7 +51,7 @@ pub struct Said {
 struct File {
     #[serde(default)]
     name: Option<String>,
-    base64: Zeroizing<String>,
+    base64: String,
 }
 
 impl Said {
@@ -115,8 +115,9 @@ impl Said {
                     return Err(too_long());
                 }
                 use base64::Engine as _;
+                let text = Zeroizing::new(file.base64);
                 let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(file.base64.as_bytes())
+                    .decode(text.as_bytes())
                     .map_err(|_| AppError::invalid("`file.base64` is not base64"))?;
                 let mut paper = Paper {
                     name: file

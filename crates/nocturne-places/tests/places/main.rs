@@ -10,6 +10,7 @@ mod labs;
 mod marks;
 mod mine;
 mod names;
+mod read;
 mod reading;
 mod secret;
 mod set;

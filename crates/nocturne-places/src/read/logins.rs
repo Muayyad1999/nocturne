@@ -4,7 +4,7 @@
 //! there already is used and not made again, so the same list can come every
 //! week.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nocturne_app::vault::VaultState;
 use nocturne_app::{App, AppResult, credentials};
@@ -23,13 +23,13 @@ pub struct Login {
     of: Vec<String>,
 }
 
-/// The logins there are, to be compared with.
-pub struct There(HashSet<(String, Zeroizing<String>)>);
+/// The passwords there are, by the user name they go with.
+pub struct There(HashMap<String, Vec<Zeroizing<String>>>);
 
 impl There {
     /// None of them while the vault is locked: what is in it is not known.
     pub fn now(app: &App) -> AppResult<There> {
-        let mut all = HashSet::new();
+        let mut all: HashMap<String, Vec<Zeroizing<String>>> = HashMap::new();
         if app.vault().state() != VaultState::Locked {
             for credential in credentials::list(app)? {
                 if !credential.has_password {
@@ -37,7 +37,7 @@ impl There {
                 }
                 let secrets = credentials::resolve(app, &credential.id)?;
                 if let Some(password) = secrets.password {
-                    all.insert((credential.username, password));
+                    all.entry(credential.username).or_default().push(password);
                 }
             }
         }
@@ -46,7 +46,8 @@ impl There {
 
     pub fn has(&self, username: &str, password: &str) -> bool {
         self.0
-            .contains(&(username.to_owned(), Zeroizing::new(password.to_owned())))
+            .get(username)
+            .is_some_and(|all| all.iter().any(|one| one.as_str() == password))
     }
 }
 

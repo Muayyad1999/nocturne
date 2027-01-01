@@ -1,0 +1,708 @@
+//! `places.read`: a pasted list becomes rows with their questions and then one
+//! step. What a list means is tested in `nocturne-cabling` (`read/lists.rs`);
+//! here it is what happens to it in the application.
+
+use std::path::Path;
+
+use nocturne_places::door::Door;
+use pretty_assertions::assert_eq;
+use serde_json::{Value, json};
+
+use super::common::{World, names, next, rows, text};
+
+impl World {
+    /// Read a text, with what is said about it.
+    async fn read(&self, list: &str, mut said: Value) -> Value {
+        said["text"] = json!(list);
+        self.ask("places.read", said).await
+    }
+
+    /// Write what was read, as it is shown.
+    async fn write_reading(&self, reading: &Value) -> Value {
+        self.ask(
+            "places.apply",
+            json!({"reading": {"id": reading["id"]}, "hash": reading["hash"]}),
+        )
+        .await
+    }
+
+    async fn write_list(&self, list: &str) -> Value {
+        let reading = self.read(list, json!({})).await;
+        self.write_reading(&reading).await
+    }
+}
+
+fn row(reading: &Value, n: u32) -> Value {
+    rows(reading)
+        .into_iter()
+        .find(|row| row["n"] == n)
+        .unwrap_or_else(|| panic!("no row {n}: {reading}"))
+}
+
+/// How many rows became what, without those that are none.
+fn counts(reading: &Value) -> Vec<(String, u64)> {
+    let counts = reading["counts"].as_object().unwrap();
+    let mut counts: Vec<(String, u64)> = counts
+        .iter()
+        .map(|(status, count)| (status.clone(), count.as_u64().unwrap()))
+        .filter(|(status, count)| *count > 0 && status != "skipped")
+        .collect();
+    counts.sort();
+    counts
+}
+
+fn is(all: &[(&str, u64)]) -> Vec<(String, u64)> {
+    all.iter()
+        .map(|(status, count)| ((*status).to_owned(), *count))
+        .collect()
+}
+
+#[tokio::test]
+async fn forty_rows_without_a_header_are_one_step() {
+    let world = World::new();
+    world.campus().await;
+    let mut ids = Vec::new();
+    for n in 1..=40 {
+        ids.push(world.device(&format!("SW-{n:02}")).await);
+    }
+    let list: String = (1..=40)
+        .map(|n| {
+            let building = ["Building B", "building c ", "Building D"][n % 3];
+            format!("SW-{n:02}\t{building}\r\n")
+        })
+        .collect();
+    let steps = world.history(json!({})).await.len();
+    let mut events = world.app.subscribe();
+
+    let reading = world.read(&list, json!({})).await;
+    assert_eq!(reading["as"], "things");
+    assert_eq!(reading["header"], Value::Null);
+    assert_eq!(counts(&reading), is(&[("changed", 40)]), "{reading}");
+    assert_eq!(names(&reading["will_make"]["places"]), ["Building D"]);
+    assert_eq!(
+        world.history(json!({})).await.len(),
+        steps,
+        "reading writes nothing"
+    );
+
+    let done = world.write_reading(&reading).await;
+    assert!(done["step"].is_number(), "{done}");
+    assert_eq!(
+        world.history(json!({})).await.len(),
+        steps + 1,
+        "forty rows and a new building are one step"
+    );
+    let changed = next(&mut events, "places.changed").await;
+    assert_eq!(changed["step"], done["step"]);
+    for (n, id) in (1..=40).zip(&ids) {
+        let building = ["Building B", "Building C", "Building D"][n % 3];
+        assert_eq!(world.path(&format!("gear:dev:{id}")).await, building);
+        assert_eq!(world.site(id).await, building, "its empty Site is filled");
+    }
+
+    // And back with one Undo, the new building too.
+    world
+        .ask("places.undo", json!({"step": done["step"]}))
+        .await;
+    world
+        .refused("places.get", json!({"ref": "Building D"}))
+        .await;
+    assert_eq!(world.site(&ids[0]).await, "");
+}
+
+#[tokio::test]
+async fn a_second_import_fills_what_was_empty_and_nothing_else() {
+    let world = World::new();
+    world.campus().await;
+    let first = "Name;Building;Ports;Remarks\n\
+                 UM-1;Building B;8;behind the door\n\
+                 UM-2;Building B;8;\n\
+                 UM-3;Building C;16;\n";
+    let done = world.write_list(first).await;
+    assert_eq!(done["counts"]["new"], 3);
+
+    // The same sheet next week.
+    let again = world.read(first, json!({})).await;
+    assert_eq!(counts(&again), is(&[("same", 3)]));
+    assert!(again.get("hash").is_none(), "there is nothing to write");
+
+    // And the week after, with something more in it, and something else.
+    let later = "Name;Building;Ports;Remarks\n\
+                 UM-1;Building C;8;on the roof\n\
+                 UM-2;Building B;8;loud\n\
+                 UM-3;Building C;16;\n";
+    let reading = world.read(later, json!({})).await;
+    assert_eq!(
+        counts(&reading),
+        is(&[("changed", 1), ("differs", 1), ("same", 1)])
+    );
+    assert_eq!(row(&reading, 2)["cells"][1]["there"], "Building B");
+    assert_eq!(row(&reading, 2)["cells"][3]["there"], "behind the door");
+    world.write_reading(&reading).await;
+    assert_eq!(world.get("UM-2").await["record"]["notes"], "loud");
+    let um1 = world.get("UM-1").await;
+    assert_eq!(names(&um1["path"]), ["Building B"]);
+    assert_eq!(um1["record"]["notes"], "behind the door");
+
+    // Unless somebody takes theirs, for one column.
+    let taken = world
+        .ask(
+            "places.read",
+            json!({"id": reading["id"], "take": {"columns": [1]}}),
+        )
+        .await;
+    world.write_reading(&taken).await;
+    let um1 = world.get("UM-1").await;
+    assert_eq!(names(&um1["path"]), ["Building C"]);
+    assert_eq!(um1["record"]["notes"], "behind the door");
+    let all = world.ask("places.contents", json!({})).await;
+    assert_eq!(all["total"], 3, "nothing is there twice");
+}
+
+/// Every file below a directory that has the word in it.
+fn files_with(dir: &Path, word: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_with(&path, word));
+        } else if let Ok(bytes) = std::fs::read(&path)
+            && bytes
+                .windows(word.len())
+                .any(|window| window == word.as_bytes())
+        {
+            found.push(path.display().to_string());
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn a_password_column_is_never_stored_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = World::at(dir.path()).await;
+    world.campus().await;
+    let mut events = world.app.subscribe();
+    let list = "Camera;Building;User;Password;Remarks\n\
+                CAM-1;Building B;admin;hunter2;\n\
+                CAM-2;Building B;admin;hunter2;PIN: 471147\n\
+                CAM-3;Building C;admin;other-hunter2;\n";
+    let mut answers = Vec::new();
+
+    // Nobody says anything: it is left out.
+    let reading = world.read(list, json!({})).await;
+    answers.push(reading.clone());
+    assert_eq!(reading["columns"][3]["as"], "leave");
+    assert_eq!(reading["columns"][3]["secret"], "a password");
+    assert_eq!(
+        reading["columns"][3]["offers"],
+        json!(["leave", "vault:Password", "credentials"])
+    );
+    let err = world
+        .refused(
+            "places.read",
+            json!({"id": reading["id"], "cells": [{"n": 2, "column": 3}]}),
+        )
+        .await;
+    answers.push(json!(err.to_string()));
+    // Nor can it be made a note.
+    let as_notes = world
+        .ask(
+            "places.read",
+            json!({"id": reading["id"], "columns": {"3": "notes"}}),
+        )
+        .await;
+    assert_eq!(as_notes["columns"][3]["as"], "leave");
+    answers.push(as_notes);
+
+    // The remark with a PIN in it to the vault, the logins to Credentials.
+    let reading = world
+        .ask(
+            "places.read",
+            json!({"id": reading["id"], "columns": {"3": "credentials"},
+                "answers": {"held:4": "vault"},
+                "cells": [{"n": 4, "column": 3, "text": "typed-hunter2"}]}),
+        )
+        .await;
+    answers.push(reading.clone());
+    assert_eq!(
+        reading["will_make"]["secrets"],
+        json!([{"as": "credentials", "count": 3}, {"as": "vault:Remarks", "count": 1}])
+    );
+    let said = text(&reading["touches"][0]);
+    assert!(said.starts_with("2 logins go to Credentials"), "{said}");
+    let done = world.write_reading(&reading).await;
+    answers.push(done.clone());
+
+    // Two cameras with one password are one login.
+    let credentials = world.ask("credentials.list", json!({})).await;
+    answers.push(credentials.clone());
+    let mut made = names(&credentials);
+    made.sort();
+    assert_eq!(made, ["CAM-1 and 1 more", "CAM-3"]);
+    let shown = world
+        .ask(
+            "places.secret.show",
+            json!({"ref": "CAM-2", "name": "Remarks"}),
+        )
+        .await;
+    assert_eq!(shown["text"], "PIN: 471147");
+
+    // Nothing that was answered, told, written down or kept has it.
+    for method in ["places.history", "audit.list", "places.contents"] {
+        answers.push(world.ask(method, json!({})).await);
+    }
+    for of in ["CAM-1", "CAM-2", "CAM-3"] {
+        answers.push(world.get(of).await);
+    }
+    answers.push(world.ask("places.readings", json!({})).await);
+    let rest = json!({"id": reading["id"], "leave": [2, 3, 4]});
+    answers.push(world.ask("places.read.rest", rest).await);
+    while let Ok(event) = events.try_recv() {
+        answers.push(json!({"topic": event.topic, "payload": event.payload}));
+    }
+    for answer in &answers {
+        let answer = answer.to_string();
+        assert!(!answer.contains("hunter2"), "{answer}");
+        assert!(!answer.contains("471147"), "{answer}");
+    }
+
+    // The same list again brings neither a login nor a code twice.
+    let again = world
+        .read(
+            &list.replace("other-hunter2", "typed-hunter2"),
+            json!({"columns": {"3": "credentials"}, "answers": {"held:4": "vault"}}),
+        )
+        .await;
+    assert_eq!(counts(&again), is(&[("same", 3)]), "{again}");
+
+    world.app.shutdown();
+    drop(world);
+    for word in ["hunter2", "471147"] {
+        assert_eq!(files_with(dir.path(), word), [""; 0], "{word}");
+    }
+}
+
+#[tokio::test]
+async fn a_locked_vault_is_said_before_and_writes_nothing() {
+    let world = World::new();
+    world.campus().await;
+    world.app.vault().set_password(None, Some("a long one")).unwrap();
+    world.app.vault().lock();
+    let list = "Camera;Building;Password\nCAM-1;Building B;hunter2\n";
+    let reading = world
+        .read(list, json!({"columns": {"2": "vault:Web page"}}))
+        .await;
+    assert_eq!(reading["vault_locked"], true, "{reading}");
+    let err = world
+        .refused(
+            "places.apply",
+            json!({"reading": {"id": reading["id"]}, "hash": reading["hash"]}),
+        )
+        .await;
+    assert!(!err.message.contains("hunter2"), "{err}");
+    world.refused("places.get", json!({"ref": "CAM-1"})).await;
+    world.app.vault().unlock("a long one").unwrap();
+    world.write_reading(&reading).await;
+    let shown = world
+        .ask(
+            "places.secret.show",
+            json!({"ref": "CAM-1", "name": "Web page"}),
+        )
+        .await;
+    assert_eq!(shown["text"], "hunter2");
+}
+
+#[tokio::test]
+async fn a_code_that_is_there_stays_unless_the_list_is_taken() {
+    let world = World::new();
+    world.campus().await;
+    world
+        .ask(
+            "places.secret.set",
+            json!({"ref": "Building B", "name": "Door code", "text": "1111"}),
+        )
+        .await;
+    let list = "Building;Door code\nBuilding B;2222\nBuilding C;3333\n";
+    let said = json!({"as": "places", "columns": {"1": "vault:Door code"}});
+    let reading = world.read(list, said).await;
+    assert_eq!(
+        counts(&reading),
+        is(&[("changed", 1), ("differs", 1)]),
+        "{reading}"
+    );
+    world.write_reading(&reading).await;
+    let code = async |of: &str| {
+        text(&world.ask("places.secret.show", json!({"ref": of})).await["text"])
+    };
+    assert_eq!(code("Building B").await, "1111");
+    assert_eq!(code("Building C").await, "3333");
+    let taken = world
+        .ask(
+            "places.read",
+            json!({"id": reading["id"], "take": {"rows": [2]}}),
+        )
+        .await;
+    assert_eq!(counts(&taken), is(&[("changed", 1), ("same", 1)]));
+    world.write_reading(&taken).await;
+    assert_eq!(code("Building B").await, "2222");
+}
+
+#[tokio::test]
+async fn undoing_a_pasted_list_leaves_no_device_and_no_site_behind() {
+    let world = World::new();
+    world.campus().await;
+    let id = world.device("SW-1").await;
+    let devices = world.ask("devices.list", json!({})).await;
+    let list = "Switch;Building;Hangs on;Port;Door code\n\
+                SW-1;Annex;;;\n\
+                UM-1;Annex;;;4711\n\
+                UM-2;Annex;UM-1;;\n";
+    let reading = world
+        .read(list, json!({"columns": {"4": "vault:Cabinet"}}))
+        .await;
+    let done = world.write_reading(&reading).await;
+    assert_eq!(world.site(&id).await, "Annex");
+    world
+        .ask("places.undo", json!({"step": done["step"]}))
+        .await;
+    assert_eq!(world.site(&id).await, "");
+    for of in ["Annex", "UM-1", "UM-2"] {
+        world.refused("places.get", json!({"ref": of})).await;
+    }
+    assert_eq!(
+        names(&world.ask("devices.list", json!({})).await),
+        names(&devices)
+    );
+    let left = world.ask("places.contents", json!({})).await;
+    assert_eq!(left["total"], 1, "only the switch of the inventory: {left}");
+}
+
+#[tokio::test]
+async fn what_the_door_stops_is_said_and_the_rest_is_written_without_it() {
+    let world = World::new();
+    world.campus().await;
+    world.write_list("PP-1;Building B;24 ports\nPP-2;Building B;24 ports\n").await;
+    // Two cords in one socket: nothing in the text says that it is wrong.
+    let list = "From;Port;To;Port\n\
+                PP-1;1;PP-2;1\n\
+                PP-1;2;PP-2;1\n\
+                PP-1;3;PP-3;1\n\
+                PP-1;4;PP-2;4\n";
+    let reading = world.read(list, json!({})).await;
+    assert_eq!(
+        counts(&reading),
+        is(&[("ask", 1), ("new", 2), ("stopped", 1)]),
+        "{reading}"
+    );
+    let stopped = row(&reading, 3);
+    assert_eq!(stopped["say"], stopped["problems"][0]["text"]);
+    let done = world.write_reading(&reading).await;
+    assert_eq!(done["counts"]["new"], 2, "{done}");
+
+    let rest = world
+        .ask("places.read.rest", json!({"id": reading["id"]}))
+        .await;
+    assert_eq!(rest["name"], "List - still open.csv");
+    let csv = text(&rest["csv"]);
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines[0], "From,Port,To,Port,What is open");
+    assert!(lines[1].starts_with("PP-1,2,PP-2,1,"), "{csv}");
+    assert!(lines[2].starts_with("PP-1,3,PP-3,1,"), "{csv}");
+    assert_eq!((lines.len(), &rest["rows"]), (3, &json!(2)));
+
+    // It still waits, because something of it is open.
+    let waiting = rows(&world.ask("places.readings", json!({})).await);
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0]["step"], done["step"]);
+}
+
+#[tokio::test]
+async fn a_list_waits_an_hour_and_is_gone_on_with() {
+    let world = World::new();
+    world.campus().await;
+    let one = world.read("UM-1;Building B;loud\n", json!({})).await;
+    let other = world
+        .read("UM-2 in Building C\n", json!({}))
+        .await;
+    let waiting = world.ask("places.readings", json!({})).await;
+    let ids: Vec<&Value> = waiting["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["id"])
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&&one["id"]) && ids.contains(&&other["id"]));
+    let first = rows(&waiting)
+        .into_iter()
+        .find(|row| row["id"] == one["id"])
+        .unwrap();
+    assert_eq!(first["begins"], "UM-1 · Building B · loud");
+
+    // Go on with the first, in another window.
+    let again = world.ask("places.read", json!({"id": one["id"]})).await;
+    assert_eq!(again["rows"], one["rows"]);
+    assert_eq!(again["hash"], one["hash"]);
+    world.write_reading(&again).await;
+    let waiting = rows(&world.ask("places.readings", json!({})).await);
+    assert_eq!(waiting.len(), 1, "what is written waits no longer");
+
+    let dropped = world
+        .ask("places.readings", json!({"drop": other["id"]}))
+        .await;
+    assert_eq!(rows(&dropped).len(), 0);
+
+    let late = world.read("UM-3;Building B\n", json!({})).await;
+    world.app.state::<Door>().shelf.age(3_600_000);
+    for (method, params) in [
+        ("places.read", json!({"id": late["id"]})),
+        ("places.read.rest", json!({"id": late["id"]})),
+        ("places.apply", json!({"reading": {"id": late["id"]}})),
+    ] {
+        let err = world.refused(method, params).await;
+        assert_eq!(err.code, "not_found", "{method}");
+        assert!(err.message.contains("an hour"), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn the_same_list_in_two_windows_is_written_once() {
+    let world = World::new();
+    world.campus().await;
+    let list = "UM-1;Building B\nUM-2;Annex\n";
+    let here = world.read(list, json!({})).await;
+    let there = world.read(list, json!({})).await;
+    world.write_reading(&here).await;
+    // With its hash and without: it would write everything twice.
+    for hash in [there["hash"].clone(), Value::Null] {
+        let err = world
+            .refused(
+                "places.apply",
+                json!({"reading": {"id": there["id"]}, "hash": hash}),
+            )
+            .await;
+        assert_eq!(err.code, "conflict", "{err}");
+    }
+    let again = world.ask("places.read", json!({"id": there["id"]})).await;
+    assert_eq!(counts(&again), is(&[("same", 2)]));
+
+    // What others write meanwhile about something else is in nobody's way.
+    let list = world.read("UM-3;Building C\n", json!({})).await;
+    world
+        .write(json!([{"op": "place.save", "name": "Gate", "kind": "building"}]))
+        .await;
+    world.write_reading(&list).await;
+    world.get("UM-3").await;
+}
+
+#[tokio::test]
+async fn what_was_said_of_a_column_holds_for_the_next_list_with_that_heading() {
+    let world = World::new();
+    world.campus().await;
+    let list = |n: u32| format!("Name;Wing;Zettel\nUM-{n};Building B;dusty\n");
+    let reading = world.read(&list(1), json!({})).await;
+    let guessed = reading["columns"][2]["as"].clone();
+    assert_eq!(guessed, "leave", "nobody can know: {reading}");
+    let said = json!({"id": reading["id"], "columns": {"1": "building", "2": "notes"}});
+    world.ask("places.read", said.clone()).await;
+    // Only what was written counts as said.
+    let next = world.read(&list(2), json!({})).await;
+    assert_eq!(next["columns"][2]["as"], guessed);
+
+    let reading = world.ask("places.read", said).await;
+    world.write_reading(&reading).await;
+    let next = world.read(&list(2), json!({})).await;
+    assert_eq!(next["columns"][2]["as"], "notes");
+    assert_eq!(next["columns"][2]["because"], "remembered");
+    world.write_reading(&next).await;
+    assert_eq!(world.get("UM-2").await["record"]["notes"], "dusty");
+}
+
+#[tokio::test]
+async fn a_file_is_read_in_whatever_it_was_saved_in() {
+    let world = World::new();
+    world.campus().await;
+    // As a spreadsheet saves "Unicode text": UTF-16 with a mark, and tabs.
+    let list = "Gerät\tGebäude\r\nSW-Ä1\tBuilding B\r\n";
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(list.encode_utf16().flat_map(u16::to_le_bytes));
+    let wide = world
+        .ask(
+            "places.read",
+            json!({"file": {"name": "C:\\Lists\\switches.txt", "base64": base64_of(&bytes)}}),
+        )
+        .await;
+    assert_eq!(wide["name"], "switches.txt");
+    assert_eq!(wide["file"]["encoding"], "UTF-16LE");
+    assert_eq!(wide["rows"][1]["cells"][0]["text"], "SW-Ä1");
+
+    // One byte a letter, in Arabic; then somebody says it was something else.
+    let arabic = [0xC7, 0xE1, 0xE3, 0xC8, 0xE4, 0xEC, b'\n'];
+    let read = world
+        .ask("places.read", json!({"file": {"base64": base64_of(&arabic)}}))
+        .await;
+    assert_eq!(read["file"]["doubtful"], true, "{read}");
+    assert!(read["file"]["others"].as_array().unwrap().len() > 3);
+    let other = world
+        .ask(
+            "places.read",
+            json!({"id": read["id"], "encoding": "Windows-1251"}),
+        )
+        .await;
+    assert_eq!(other["file"]["encoding"], "Windows-1251");
+    assert_ne!(other["rows"][0]["cells"][0], read["rows"][0]["cells"][0]);
+
+    let err = world
+        .refused(
+            "places.read",
+            json!({"file": {"base64": base64_of(b"PK\x03\x04 a workbook")}}),
+        )
+        .await;
+    assert!(err.message.contains("CSV"), "{err}");
+}
+
+fn base64_of(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+#[tokio::test]
+async fn a_tree_of_places_is_pasted_corrected_and_made() {
+    let world = World::new();
+    let mut list = String::from("Campus\n");
+    for building in ["A", "B", "C", "D"] {
+        list.push_str(&format!("  Building {building}\n"));
+        for floor in 1..=3 {
+            list.push_str(&format!("    Floor {floor}\n"));
+            for closet in 1..=2 {
+                list.push_str(&format!("      Closet {building}{floor}{closet}\n"));
+            }
+        }
+    }
+    let lines = list.lines().count() as u64;
+    let reading = world.read(&list, json!({})).await;
+    assert_eq!(reading["as"], "places");
+    assert_eq!(counts(&reading), is(&[("new", lines)]), "{reading}");
+    assert_eq!(
+        reading["will_make"]["places"].as_array().unwrap().len() as u64,
+        lines
+    );
+    let corrected = world
+        .ask(
+            "places.read",
+            json!({"id": reading["id"], "cells": [{"n": 1, "column": 0, "text": "Head office"}]}),
+        )
+        .await;
+    world.write_reading(&corrected).await;
+    assert_eq!(
+        world.path("Closet B32").await,
+        "Head office / Building B / Floor 3"
+    );
+    assert_eq!(world.history(json!({})).await.len(), 1);
+}
+
+#[tokio::test]
+async fn only_the_rows_that_are_asked_for_come() {
+    let world = World::new();
+    world.campus().await;
+    let mut list = String::from("Name;Building\n");
+    for n in 1..=20 {
+        list.push_str(&format!(
+            "UM-{n};{}\n",
+            if n % 10 == 0 { "Bilding B" } else { "Building B" }
+        ));
+    }
+    let open = world.read(&list, json!({"show": ["ask"]})).await;
+    assert_eq!(open["total"], 2);
+    assert_eq!(open["counts"]["new"], 18, "the counts are of all of them");
+    let page = world
+        .ask(
+            "places.read",
+            json!({"id": open["id"], "show": ["new"], "offset": 15, "limit": 2}),
+        )
+        .await;
+    assert_eq!(page["total"], 18);
+    assert_eq!(rows(&page).len(), 2);
+    assert_eq!(page["hash"], open["hash"]);
+}
+
+#[tokio::test]
+async fn a_row_that_hangs_on_one_left_out_is_named() {
+    let world = World::new();
+    world.campus().await;
+    let list = "Name;Building;Hangs on\nUM-1;Building B;\nCAM-1;Building B;UM-1\n";
+    let reading = world.read(list, json!({})).await;
+    let err = world
+        .refused(
+            "places.apply",
+            json!({"reading": {"id": reading["id"], "leave": [2]}}),
+        )
+        .await;
+    assert!(
+        err.message.contains("Row 3") && err.message.contains("row 2"),
+        "{err}"
+    );
+    world
+        .ask(
+            "places.apply",
+            json!({"reading": {"id": reading["id"], "leave": [3]}}),
+        )
+        .await;
+    world.get("UM-1").await;
+    world.refused("places.get", json!({"ref": "CAM-1"})).await;
+}
+
+#[tokio::test]
+async fn a_hostile_list_is_plain_text_to_its_end() {
+    let world = World::new();
+    world.campus().await;
+    let hostile = [
+        "<script>alert(1)</script>",
+        "=HYPERLINK(\"http://example.org\")",
+        "'; DROP TABLE places_record; --",
+        "{{7*7}}",
+    ];
+    let list: String = hostile
+        .iter()
+        .map(|name| format!("{name}\tBuilding B\n"))
+        .collect();
+    let reading = world.read(&list, json!({"columns": {"0": "name"}})).await;
+    world.write_reading(&reading).await;
+    let there = world
+        .ask("places.contents", json!({"ref": "Building B"}))
+        .await;
+    let mut there = names(&there["rows"]);
+    there.sort();
+    let mut hostile = hostile.map(str::to_owned).to_vec();
+    hostile.sort();
+    assert_eq!(there, hostile);
+    let rest = world
+        .ask(
+            "places.read.rest",
+            json!({"id": reading["id"], "leave": [2]}),
+        )
+        .await;
+    assert!(text(&rest["csv"]).contains("'=HYPERLINK"), "{rest}");
+}
+
+#[tokio::test]
+async fn what_cannot_be_read_is_refused_in_words_and_without_the_list() {
+    let world = World::new();
+    world.campus().await;
+    for (params, why) in [
+        (json!({}), "send a `text`"),
+        (json!({"text": ""}), "nothing in this text"),
+        (json!({"text": "a", "file": {"base64": ""}}), "either"),
+        (json!({"text": ["hunter2"]}), "`text`"),
+        (json!({"file": {"base64": "hunter2!"}}), "base64"),
+        (json!({"text": "a", "columns": {"0": "hunter2"}}), "a column"),
+        (json!({"text": "a", "encoding": "UTF-8"}), "for a file"),
+        (json!({"text": "a", "colour": 1}), "colour"),
+        (json!({"id": "gone"}), "an hour"),
+    ] {
+        let err = world.refused("places.read", params.clone()).await;
+        assert!(err.message.contains(why), "{params}: {err}");
+        assert!(!err.message.contains("hunter2"), "{err}");
+    }
+}
