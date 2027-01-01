@@ -138,7 +138,7 @@ Nocturne depends on the assistant.
 |---|---|
 | `ai.chats.list` | `{limit?}` → `[{id, title, updated_at, provider_id, messages}]` |
 | `ai.chats.create` | `{title?, provider_id?}` → chat |
-| `ai.chats.get` | `{id}` → `{chat, messages: [UiMessage]}` — the UI's view: `{id, role: user|assistant, at, blocks: [text | thinking {summary} | tool {call_id, name, title, status: running|ok|error|denied, input_summary, result_summary, link?: {type: device|change|lab|alert|job, id}} | notice {text}], usage?}` |
+| `ai.chats.get` | `{id}` → `{chat, messages: [UiMessage], seq, approvals: [{call_id, name, title, detail}]}` — the UI's view: `{id, role: user|assistant, at, blocks: [text | thinking {summary} | tool {call_id, name, title, status: running|ok|error|denied, input_summary, result_summary, link?: {type: device|change|lab|alert|job, id}} | notice {text}], usage?}`; `approvals` are the questions waiting for `ai.approve` (below) |
 | `ai.chats.rename` / `.delete` | |
 | `ai.send` | `{chat_id, text, context?: Context}` → `{turn_id}` — returns at once; the turn runs in the background |
 | `ai.cancel` | `{chat_id}` → stops the running turn (in-flight device reads finish or time out; nothing is left half done) |
@@ -170,6 +170,28 @@ before that call's `tool_end`),
 re-attaching UI can detect a gap and call `ai.chats.get`. A `link` is left
 out when what a feature gave as an id is not one (empty, longer than 128
 characters, or holding white space): an event goes to every screen.
+
+A running turn is not in the history until it ends, and an event reaches only
+the screens that are listening. What a turn is waiting to be told must not
+depend on that: a question nobody can see is answered by nobody, and the turn
+waits `approval_timeout_s` for it. So `ai.chats.get` has every question the
+turn in `chat.pending_turn` is waiting on, in the words of its
+`approval_needed` event and in the order they were asked. `seq` is read before
+them: a question is in the answer, or in an event above `seq`, or in both.
+
+A question is answered by the `call_id` of its call, which names one call of
+the conversation whatever id the model's server gave it (some give every call
+the same one).
+
+`chat.seq` is stored when a turn ends, however it ends: the running turn began
+after it. An engine that is started again after stopping in the middle of a
+turn counts on from the number before that turn, so a number seen before says
+nothing about a turn not seen before.
+
+An answer is stored before the chat that says no turn is running. A process
+killed at any moment therefore leaves the answer, or a turn in `pending_turn`,
+which the next start ends with a notice in the chat; never a question with
+nothing under it.
 
 History is stored append-only and verbatim (`nocturne_ai::Message` including
 `raw` provider blocks — Anthropic thinking signatures must be replayed

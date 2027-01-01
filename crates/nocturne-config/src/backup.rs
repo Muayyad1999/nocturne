@@ -46,6 +46,10 @@ pub enum Origin {
     Assistant,
     /// Nocturne itself, after a device reported a configuration change.
     System,
+    /// A step of a playbook.
+    Automation,
+    /// A trigger: something a person said should lead to a backup has happened.
+    Trigger,
 }
 
 impl Origin {
@@ -55,6 +59,8 @@ impl Origin {
             Origin::Schedule => "schedule",
             Origin::Assistant => "assistant",
             Origin::System => "system",
+            Origin::Automation => "automation",
+            Origin::Trigger => "trigger",
         }
     }
 
@@ -65,6 +71,8 @@ impl Origin {
             Origin::Schedule => "scheduled",
             Origin::Assistant => "assistant",
             Origin::System => "event",
+            Origin::Automation => "playbook",
+            Origin::Trigger => "trigger",
         }
     }
 }

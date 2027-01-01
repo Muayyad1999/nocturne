@@ -262,8 +262,15 @@ what ring and SQLite need.
 ## Continuous integration
 
 CI runs on every push: formatting, clippy with `-D warnings`, the whole test
-suite on Linux, macOS and Windows, the interface's unit tests and build, the
-end-to-end suite against a real server, and a compile of the desktop shell.
+suite, the interface's unit tests and build, the end-to-end suite against a
+real server, and a compile of the desktop shell.
+
+**Since 25 December 2026 the tests and the installers are for Windows only.**
+Linux and macOS wait for their turn. What is written below about three systems
+describes the runs up to that day, and nothing newer has been run on macOS.
+The tests that need net-snmp, OpenSSH or telnetd skip on Windows; they are run
+by hand on a Linux machine.
+
 Installers and server binaries are built on a tag, and the release workflow
 starts the server it just built to check that it runs and is carrying the real
 interface rather than the fallback page.

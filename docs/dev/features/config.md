@@ -11,8 +11,11 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
 
 ## Backups
 
-* `config.backup {device_ids?: [..], filter?: DeviceFilter, kinds?: ["running","startup"]}`
-  → `{job_id}`. Per device: open a CLI session, fetch each kind (the profile
+* `config.backup {device_ids?: [..], filter?: DeviceFilter, kinds?: ["running","startup"], origin?}`
+  → `{job_id}`. `origin` is who asked: `user` (default), `schedule`,
+  `assistant`, `system` (Nocturne itself, after a device reported a change),
+  `automation` (a step of a playbook) or `trigger`; the versions stored say
+  `manual`, `scheduled`, `assistant`, `event`, `playbook` or `trigger`. Per device: open a CLI session, fetch each kind (the profile
   cleans volatile lines), `store.config_insert` (identical content is not
   stored twice — the version's `last_seen` moves instead). Devices without
   CLI access or whose profile defines no config command are reported as
