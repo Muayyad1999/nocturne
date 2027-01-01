@@ -61,7 +61,8 @@ export function usePlaceField({ device, hint }: { device?: Located | null; hint?
       } else if (device) {
         const name = apart(things[0]?.name ?? '');
         const outcome = await door.apply(
-          { ops: things.map(({ ref }) => ({ op: 'gear.save', ref, place: null })) },
+          // "It needs no place" is a field of its own, and stays where only the place is emptied.
+          { ops: things.map(({ ref }) => ({ op: 'gear.save', ref, ...(was?.is === 'nowhere' ? { nowhere: null } : { place: null }) })) },
           { title: `${name}: place taken away`, done: `${name} has no place now` },
         );
         if (outcome.is !== 'done') return false;

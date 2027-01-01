@@ -9,6 +9,7 @@
 import { Hourglass } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
+import { useEvent } from '@/api/hooks';
 import { usePageHeader } from '@/app/Header';
 import { Page } from '@/app/Page';
 import { Button } from '@/design/Button';
@@ -91,6 +92,19 @@ export function PastePage() {
     setOvertaken(isStale);
     setWriting(false);
   };
+
+  // What is written can be taken back, here or anywhere else: then "written" is no longer so.
+  useEvent('places.changed', () => {
+    if (reading?.step === undefined || writing) return;
+    const { hash } = reading;
+    void list.again().then((now) => {
+      if (now && hash !== undefined && now.hash !== hash) setOvertaken(true);
+    });
+  });
+  // Unlocked in another tab, or locked by itself meanwhile.
+  useEvent('vault.changed', () => {
+    if (reading && (reading.vault_locked || (reading.will_make.secrets ?? []).length > 0)) void list.again();
+  });
 
   const place = into ? places.byRef.get(into) : undefined;
   return (

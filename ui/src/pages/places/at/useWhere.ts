@@ -42,7 +42,10 @@ export function useWhere(deviceIds: readonly string[]): Where {
     // One device more is another question: what is known stays until it is answered.
     placeholderData: (before) => before,
   });
-  useEvent('places.changed', () => void queryClient.invalidateQueries({ queryKey: ['places.of'] }));
+  const readAgain = () => void queryClient.invalidateQueries({ queryKey: ['places.of'] });
+  useEvent('places.changed', readAgain);
+  // The name of the switch something hangs on is the inventory's.
+  useEvent('devices.changed', readAgain);
   const settings = useSettings();
   useEffect(() => {
     if (settings) useFade.setState({ days: settings.fade_after_days });

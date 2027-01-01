@@ -1,7 +1,7 @@
 /** A list before it is written: counts, questions, what it makes, the rows, one button. */
 
 import { Download, PencilLine, RotateCcw } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { rpc } from '@/api/client';
 import { toRpcError } from '@/api/errors';
@@ -23,7 +23,7 @@ import { Makes } from './Makes';
 import { ListQuestions } from './Questions';
 import { Rows } from './Rows';
 import { PART, type Reading, type Said } from './useReading';
-import { ABOUT, countsText, isLines, type Look, rowsOf, SEPARATORS, STATUS, statusesOf, toWrite, writeLabel } from './words';
+import { ABOUT, countsText, isLines, type Look, rowsOf, SEPARATORS, STATUS, statusesOf, toWrite, waitBehind, writeLabel } from './words';
 import styles from './paste.module.css';
 
 export interface PreviewProps {
@@ -52,13 +52,30 @@ export function Preview({ list, places, writing, isOvertaken, onWrite, onOther }
     if (canWrite && !disabled) onWrite();
   });
 
+  /** A row somebody wants to see, which may be in a part that is not here yet. */
+  const wanted = useRef<number | null>(null);
   const showRow = (n: number) => {
-    if (!rows.some((row) => row.n === n)) {
-      // A row that is not on screen: in the list of all of them it is.
-      look({ look: 'all', offset: isWhole ? 0 : Math.floor(Math.max(0, n - 1) / PART) * PART });
+    if (rows.some((row) => row.n === n)) {
+      setGoTo((before) => ({ n, times: (before?.times ?? 0) + 1 }));
+      return;
     }
-    setGoTo((before) => ({ n, times: (before?.times ?? 0) + 1 }));
+    wanted.current = n;
+    // Not on screen: in the list of all of them it is, in this part or, where
+    // lines are empty and have a number all the same, in an earlier one.
+    look({ look: 'all', offset: isWhole ? 0 : Math.floor(Math.max(0, n - 1) / PART) * PART });
   };
+  const goOn = useEffectEvent(() => {
+    const n = wanted.current;
+    if (n === null || busy) return;
+    const isEarlier = error === null && view.offset > 0 && (rows[0]?.n ?? 0) > n;
+    if (isEarlier) {
+      look({ look: 'all', offset: Math.max(0, view.offset - PART) });
+      return;
+    }
+    wanted.current = null;
+    if (rows.some((row) => row.n === n)) setGoTo((before) => ({ n, times: (before?.times ?? 0) + 1 }));
+  });
+  useEffect(() => goOn(), [reading, view, busy, error]);
   const take = (what: { column: number } | { row: number }, yes: boolean) => {
     const before = reading.choices.take ?? {};
     const change = (all: readonly number[] | undefined, one: number) => [...(all ?? []).filter((n) => n !== one), ...(yes ? [one] : [])];
@@ -76,8 +93,8 @@ export function Preview({ list, places, writing, isOvertaken, onWrite, onOther }
         <h2 aria-live="polite">{countsText(reading)}</h2>
         <p className={styles.quiet}>
           {reading.name ? <bdi>{reading.name}</bdi> : 'Your list'}: {plural(reading.lines, 'line')}
-          {counts.skipped > 0 && `, ${formatCount(counts.skipped)} of them no row of the table`}. Nothing is written yet; it
-          waits here until <When at={reading.until} />.
+          {counts.skipped > 0 && `, ${formatCount(counts.skipped)} of them no row of the table`}.{' '}
+          {reading.step === undefined ? 'Nothing is written yet; it' : 'It'} waits here until <When at={reading.until} />.
         </p>
         {(reading.titles ?? []).map((title) => (
           <p key={title} className={styles.quiet} dir="auto">
@@ -91,7 +108,8 @@ export function Preview({ list, places, writing, isOvertaken, onWrite, onOther }
           Somebody wrote something while this list waited. It was read again: look once more, then write it.
         </p>
       )}
-      {reading.step !== undefined && (
+      {/* With rows to write it was taken back, or more was answered: the counts say how it is. */}
+      {reading.step !== undefined && write === 0 && (
         <p role="status" className={styles.notice}>
           {leave > 0
             ? `What could be written is written. ${plural(leave, 'row')} ${leave === 1 ? 'is' : 'are'} left: answer and write them, or take them back to the spreadsheet.`
@@ -121,11 +139,12 @@ export function Preview({ list, places, writing, isOvertaken, onWrite, onOther }
         places={places}
         {...(lab === undefined ? {} : { lab })}
         disabled={disabled}
+        behind={waitBehind(reading)}
         onAnswer={(ask, answer) => void say({ answers: { [ask]: answer } })}
         onRow={showRow}
       />
 
-      <Makes reading={reading} disabled={disabled} onKind={(key, kind) => void say({ kinds: { [key]: kind } })} />
+      <Makes key={reading.id} reading={reading} disabled={disabled} onKinds={(kinds) => void say({ kinds })} />
 
       {reading.differing > 0 && (
         <div className={styles.notice}>
@@ -196,7 +215,7 @@ function LookAt({ reading, look, disabled, onLook }: { reading: PlacesReading; l
   const all = sum(Object.keys(counts) as RowStatus[]);
   const open = sum(statusesOf('open') ?? []);
   const offered: { look: Look; label: string; count: number }[] = [
-    { look: 'open', label: 'With a question', count: open },
+    { look: 'open', label: counts.stopped === 0 ? 'Waiting' : counts.ask === 0 ? 'Cannot be written' : 'Not ready', count: open },
     { look: 'all', label: 'Show all', count: all },
     ...LOOKS.map((status) => ({ look: status as Look, label: LOOK_WORDS[status] ?? STATUS[status].word, count: counts[status] })),
   ];

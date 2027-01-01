@@ -10,7 +10,7 @@ import { EmptyState } from '@/design/EmptyState';
 import { ErrorState } from '@/design/ErrorState';
 import { Icon, type LucideIcon } from '@/design/Icon';
 import { Skeleton } from '@/design/Skeleton';
-import { formatCount } from '@/lib/format';
+import { formatCount, plural } from '@/lib/format';
 import { dayOf } from '@/pages/places/shared/days';
 import { PLACE_KINDS } from '@/pages/places/shared/kinds';
 import { type Placed, wayAbove } from '@/pages/places/shared/places';
@@ -57,7 +57,7 @@ function One({ placed }: { placed: Placed }) {
   const here = all.filter((row) => row.place?.ref === ref && row.state.word !== 'silent');
   const shown = [...silent, ...here].slice(0, SHOWN);
   const refs = shown.map((row) => row.ref);
-  const of = useRpc<Rows<OfRow>>('places.of', { refs }, { enabled: refs.length > 0, invalidateOn: ['places.changed'] });
+  const of = useRpc<Rows<OfRow>>('places.of', { refs }, { enabled: refs.length > 0, invalidateOn: ['places.changed', 'devices.changed'] });
   const words = new Map(of.data?.rows.map((row) => [row.ref, row]));
 
   const record = page.data?.record as Place | undefined;
@@ -175,10 +175,31 @@ function One({ placed }: { placed: Placed }) {
               )}
             </section>
           )}
+          <NotKnown rows={all} />
           {all.length === 0 && children.length === 0 && <p className={parts.quiet}>Nothing is written in it yet.</p>}
         </>
       )}
     </GoFrame>
+  );
+}
+
+/** What the lists leave out: which of the things in it say nothing of themselves, and why that is no fault. */
+function NotKnown({ rows }: { rows: readonly ThingRow[] }) {
+  const count = (word: ThingRow['state']['word']) => rows.filter((row) => row.state.word === word).length;
+  const [unknown, notAsked] = [count('unknown'), count('not_asked')];
+  return (
+    <>
+      {unknown > 0 && (
+        <p className={parts.quiet}>
+          {plural(unknown, 'thing')} in it: not known whether {unknown === 1 ? 'it answers' : 'they answer'}.
+        </p>
+      )}
+      {notAsked > 0 && (
+        <p className={parts.quiet}>
+          {plural(notAsked, 'thing')} in it {notAsked === 1 ? 'is' : 'are'} not asked whether {notAsked === 1 ? 'it answers' : 'they answer'}.
+        </p>
+      )}
+    </>
   );
 }
 

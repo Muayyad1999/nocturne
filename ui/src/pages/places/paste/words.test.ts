@@ -1,19 +1,46 @@
 import { describe, expect, it } from 'vitest';
 import { listOfSwitches, NO_COUNTS } from './testing';
-import { answerLabel, countsText, givenText, makesText, rowsOf, rowsText, waitingText, writeLabel } from './words';
+import type { NewPlace } from '@/api/types/places/read';
+import { answerLabel, countsText, givenText, groupsOf, makesText, rowsOf, rowsText, waitBehind, waitingText, writeLabel } from './words';
 
 describe('the words of a pasted list', () => {
   it('count what there is, and nothing of what there is not', () => {
     expect(countsText({ counts: { ...NO_COUNTS, new: 36, changed: 2 }, questions: [] })).toBe('36 new, 2 changed');
-    expect(countsText(listOfSwitches())).toBe('3 new, 1 question');
+    expect(countsText(listOfSwitches())).toBe('3 new, 4 wait for 1 answer');
     expect(countsText({ counts: { ...NO_COUNTS, skipped: 3 }, questions: [] })).toBe('No row that says anything');
   });
 
   it('do not count a question that was answered or has a guess to go on with', () => {
-    const list = listOfSwitches();
+    const list = listOfSwitches({ counts: { ...NO_COUNTS, new: 3 } });
     const answered = list.questions.map((question) => ({ ...question, answer: 'without' }));
     expect(countsText({ ...list, questions: answered })).toBe('3 new');
     expect(countsText({ ...list, questions: list.questions.map((question) => ({ ...question, taken: 'without' })) })).toBe('3 new');
+  });
+
+  it('count rows and not questions: a row that hangs on one with a question waits too', () => {
+    const list = listOfSwitches();
+    const rows = [...list.rows, { n: 9, status: 'ask' as const, say: 'Waits for row 2', cells: [] }];
+    const more = { ...list, rows, counts: { ...list.counts, ask: 5 } };
+    expect(countsText(more)).toBe('3 new, 5 wait for 1 answer');
+    expect(writeLabel(more.counts)).toBe('Write 3, leave 5');
+    expect(waitBehind(more)).toEqual([9]);
+    // In one part of a long list nobody can say it of the others.
+    expect(waitBehind({ ...more, counts: { ...list.counts, ask: 700 } })).toBeNull();
+  });
+
+  it('put new places of one kind together, and leave one in its line when it is called something else', () => {
+    const place = (n: number, kind: NewPlace['kind'], path: string): NewPlace => ({ key: `k${n}`, name: `Attic ${n}`, kind, guessed: true, path, depth: 2, rows: 1, first: n });
+    const places = [place(1, 'room', 'HQ / Building B'), place(2, 'room', 'HQ / Building C'), place(3, 'building', 'HQ'), place(4, 'room', 'HQ / Building B')];
+    const first = new Map(places.map((one) => [one.key, one.kind]));
+    expect(groupsOf(places, first).map(({ kind, now, within, places: own }) => [kind, now, within, own.length])).toEqual([
+      ['building', 'building', ['HQ'], 1],
+      ['room', 'room', ['Building B', 'Building C'], 3],
+    ]);
+    const changed = places.map((one) => (one.key === 'k2' ? { ...one, kind: 'closet' as const } : one));
+    expect(groupsOf(changed, first).map(({ kind, now, places: own }) => [kind, now, own.length])).toEqual([
+      ['building', 'building', 1],
+      ['room', undefined, 3],
+    ]);
   });
 
   it('say on the button how many rows are written and how many are not', () => {
@@ -46,7 +73,7 @@ describe('the words of a pasted list', () => {
   it('say of a list that waits what is left to do', () => {
     const at = new Date(2026, 11, 3, 14, 5).getTime();
     const waiting = (counts: object) => waitingText({ at, lines: 40, counts: { ...NO_COUNTS, ...counts } }, at + 60_000);
-    expect(waiting({ ask: 4, new: 30 })).toMatch(/^Your list of .*05.*, 4 rows with a question$/);
+    expect(waiting({ ask: 4, new: 30 })).toMatch(/^Your list of .*05.*, 4 rows wait for an answer$/);
     expect(waiting({ new: 1 })).toMatch(/1 row to write$/);
   });
 

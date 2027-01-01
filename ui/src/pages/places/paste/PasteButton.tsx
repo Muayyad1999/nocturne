@@ -22,7 +22,7 @@ export function PasteButton({ into, size }: { into?: Ref; size?: 'sm' | 'md' }) 
   );
 }
 
-/** "Your list of 14:05, 4 rows with a question" [Go on], for whoever left one behind. */
+/** "Your list of 14:05, 4 rows wait for an answer" [Go on], for whoever left one behind. */
 export function ListThatWaits() {
   const navigate = useNavigate();
   const { lists } = useWaiting();

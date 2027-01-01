@@ -70,7 +70,7 @@ export default function Find() {
   // What they hang on is asked of those that can be read.
   const shown = foundThings.slice(0, SHOWN);
   const refs = shown.map(({ row }) => row.ref);
-  const of = useRpc<Rows<OfRow>>('places.of', { refs }, { enabled: refs.length > 0, invalidateOn: ['places.changed'] });
+  const of = useRpc<Rows<OfRow>>('places.of', { refs }, { enabled: refs.length > 0, invalidateOn: ['places.changed', 'devices.changed'] });
   const byRef = new Map(of.data?.rows.map((row) => [row.ref, row]));
 
   const isAsked = asked.trim() !== '';
@@ -223,7 +223,8 @@ export function PlaceRows({ places }: { places: readonly Placed[] }) {
                 {placed.closed && ' (closed)'}
               </span>
             </span>
-            {placed.row.worst !== undefined && placed.row.worst !== 'quiet' && (
+            {/* A mark only for what somebody has to see to; what is not known, the place's own page says in words. */}
+            {(placed.row.worst === 'bad' || placed.row.worst === 'warn') && (
               <ToneSign tone={placed.row.worst} label={toneWords(placed.row.worst)} size={12} />
             )}
           </Link>
@@ -277,7 +278,7 @@ export function ThingLine({
           </span>
         )}
         {what && <span className={parts.quiet}>{what}</span>}
-        <StateText state={row.state} />
+        {(row.state.word === 'answers' || row.state.word === 'silent') && <StateText state={row.state} />}
       </span>
     </>
   );

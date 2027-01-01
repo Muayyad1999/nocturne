@@ -1,4 +1,4 @@
-/** Lists that were read and not written yet: "Your list of 14:05, 4 questions" [Go on]. */
+/** Lists that were read and not written yet: "Your list of 14:05, 4 rows wait for an answer" [Go on]. */
 
 import { useState } from 'react';
 import { rpc } from '@/api/client';

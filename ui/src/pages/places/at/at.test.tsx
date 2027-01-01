@@ -267,9 +267,9 @@ describe('the places of a device import', () => {
   it('make one new building once, however its name is written in the rows', () => {
     const { ops, placed, unclear } = importOps(
       [
-        { device_id: '1', place: 'Building D' },
-        { device_id: '2', place: 'building  d' },
-        { device_id: '3', place: 'Building B / Floor 2 / Closet 2A' },
+        { device_id: '1', name: 'SW-1', place: 'Building D' },
+        { device_id: '2', name: 'SW-2', place: 'building  d' },
+        { device_id: '3', name: 'SW-3', place: 'Building B / Floor 2 / Closet 2A' },
       ],
       places,
     );
@@ -279,7 +279,7 @@ describe('the places of a device import', () => {
       { op: 'gear.put', ref: 'gear:dev:2', place: 'tmp:new1' },
       { op: 'gear.put', ref: 'gear:dev:3', place: 'place:b2a' },
     ]);
-    expect([placed, unclear]).toEqual([3, []]);
+    expect([placed, unclear]).toEqual([['SW-1', 'SW-2', 'SW-3'], []]);
   });
 
   it('are shown before and written after it, and what is not clear is said and left', async () => {

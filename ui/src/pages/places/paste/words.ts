@@ -1,6 +1,8 @@
 /** What the preview of a list says, in words; and which of its rows it shows. */
 
+import type { PlaceKind } from '@/api/types/places/door';
 import type {
+  NewPlace,
   PlacesReading,
   ReadAbout,
   ReadAnswer,
@@ -13,6 +15,7 @@ import type {
 } from '@/api/types/places/read';
 import { formatCount, plural } from '@/lib/format';
 import { momentOf } from '../shared/days';
+import { PLACE_KIND_ORDER } from '../shared/kinds';
 
 /** In the order they are offered. */
 export const ABOUT: readonly { value: ReadAbout; label: string }[] = [
@@ -61,13 +64,16 @@ export const OPEN: readonly RowStatus[] = ['ask', 'stopped'];
 /** A question nobody answered, and that has no guess to go on with. */
 export const isOpen = (question: ReadQuestion) => question.answer === undefined && question.taken === undefined;
 
-/** "36 new, 2 changed, 4 questions": what there is, and nothing of what there is not. */
+/** "36 new, 2 changed, 4 wait for 1 answer": what there is, and nothing of what there is not. */
 export function countsText({ counts, questions }: Pick<PlacesReading, 'counts' | 'questions'>): string {
   const open = questions.filter(isOpen).length;
   const parts = [
     counts.new > 0 && `${formatCount(counts.new)} new`,
     counts.changed > 0 && `${formatCount(counts.changed)} changed`,
-    open > 0 && plural(open, 'question'),
+    // Rows, as everywhere else on the page: those that hang on a row with a question wait too.
+    counts.ask > 0
+      ? `${formatCount(counts.ask)} ${counts.ask === 1 ? 'waits' : 'wait'}${open > 0 ? ` for ${plural(open, 'answer')}` : ''}`
+      : open > 0 && plural(open, 'question'),
     counts.stopped > 0 && `${formatCount(counts.stopped)} cannot be written`,
     counts.differs > 0 && `${formatCount(counts.differs)} ${counts.differs === 1 ? 'differs' : 'differ'}`,
     counts.same > 0 && `${formatCount(counts.same)} the same`,
@@ -112,14 +118,24 @@ export function rowsText({ count, rows }: Pick<ReadQuestion, 'count' | 'rows'>):
   return `${formatCount(count)} rows: ${shown.join(', ')} and ${last}`;
 }
 
-/** A list that waits: "Your list of 14:05, 4 questions". */
+/**
+ * Rows nothing is asked about: they hang on one that waits, or are in it.
+ * `null` where not all that wait are in the answer.
+ */
+export function waitBehind({ rows, counts }: Pick<PlacesReading, 'rows' | 'counts'>): number[] | null {
+  const waiting = rows.filter((row) => row.status === 'ask');
+  if (waiting.length !== counts.ask) return null;
+  return waiting.filter((row) => (row.asks ?? []).length === 0).map((row) => row.n);
+}
+
+/** A list that waits: "Your list of 14:05, 4 rows wait for an answer". */
 export function waitingText({ at, counts, lines }: Pick<WaitingReading, 'at' | 'counts' | 'lines'>, now = Date.now()): string {
   const isToday = new Date(at).toDateString() === new Date(now).toDateString();
   const time = isToday ? new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : momentOf(at);
   const { write } = toWrite(counts);
   const said =
     counts.ask > 0
-      ? `${plural(counts.ask, 'row')} with a question`
+      ? `${plural(counts.ask, 'row')} ${counts.ask === 1 ? 'waits' : 'wait'} for an answer`
       : counts.stopped > 0
         ? `${plural(counts.stopped, 'row')} that cannot be written`
         : write > 0
@@ -159,6 +175,35 @@ export function makesText({ will_make: make }: Pick<PlacesReading, 'will_make'>)
       ({ as, count }) => `${plural(count, 'code')} ${as.startsWith('vault:') ? 'for the vault' : 'for Credentials'}`,
     ),
   ].filter((part) => part !== false);
+}
+
+/** New places that were taken for the same kind: one line, and one menu for all of them. */
+export interface NewPlaces {
+  /** What they were taken for at first. */
+  kind: PlaceKind;
+  /** What all of them are now; missing where somebody said something else of some. */
+  now?: PlaceKind;
+  /** The names of what they will be in, each once. */
+  within: string[];
+  places: NewPlace[];
+}
+
+/** From the largest kind to the smallest; `first` is what each was taken for when it was first read. */
+export function groupsOf(places: readonly NewPlace[], first: ReadonlyMap<string, PlaceKind>): NewPlaces[] {
+  return PLACE_KIND_ORDER.flatMap((kind): NewPlaces[] => {
+    const own = places.filter((place) => (first.get(place.key) ?? place.kind) === kind);
+    const [one] = own;
+    if (!one) return [];
+    const within = own.flatMap((place) => place.path?.split(' / ').at(-1) ?? []);
+    return [
+      {
+        kind,
+        ...(own.every((place) => place.kind === one.kind) ? { now: one.kind } : {}),
+        within: [...new Set(within)],
+        places: own,
+      },
+    ];
+  });
 }
 
 /** Which rows are shown: those with something open, all, or those of one kind. */

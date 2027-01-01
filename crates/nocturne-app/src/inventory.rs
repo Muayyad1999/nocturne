@@ -715,6 +715,10 @@ pub struct ImportRow {
     /// keeps no places; who does is told by the answer of the import.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
+    /// The device it updates is simulated: it stands in no real building, so
+    /// the answer of the import leaves its `place` out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lab: bool,
     /// `new`, `update` (a device with this name exists) or `invalid`.
     pub status: String,
     #[serde(default)]
@@ -769,15 +773,11 @@ pub fn import_preview(app: &App, format: &str, text: &str) -> AppResult<ImportPr
             row.status = "invalid".into();
             row.problem = Some("appears more than once in this import".into());
         } else {
-            row.status = if existing
+            let there = existing
                 .iter()
-                .any(|device| device.name.eq_ignore_ascii_case(&name))
-            {
-                "update"
-            } else {
-                "new"
-            }
-            .into();
+                .find(|device| device.name.eq_ignore_ascii_case(&name));
+            row.lab = there.is_some_and(|device| device.lab.is_some());
+            row.status = if there.is_some() { "update" } else { "new" }.into();
             seen.push(name);
         }
     }
@@ -1023,6 +1023,7 @@ fn parse_csv(text: &str) -> AppResult<Vec<ImportRow>> {
             },
             credential_name: cell(credential).map(str::to_string),
             place: cell(place).map(str::to_string),
+            lab: false,
             status: String::new(),
             problem: None,
         });
@@ -1067,6 +1068,7 @@ fn parse_ssh_config(text: &str) -> Vec<ImportRow> {
                         },
                         credential_name: None,
                         place: None,
+                        lab: false,
                         status: String::new(),
                         problem: None,
                     });
@@ -1209,6 +1211,7 @@ fn parse_ansible(text: &str) -> AppResult<Vec<ImportRow>> {
             },
             credential_name: None,
             place: None,
+            lab: false,
             status: String::new(),
             problem: None,
         });
@@ -2262,6 +2265,14 @@ mod tests {
             json!({"lab": {"lab_id": "demo", "node": "r1"}}),
         )
         .await;
+        let simulated = "name,address,place\nr1,10.99.0.1,Building B\nsw8,10.0.0.8,Building B\n";
+        let preview = app
+            .rpc("devices.import_preview", json!({"text": simulated}))
+            .await
+            .unwrap();
+        // Said before anything is written, and of that one only.
+        assert_eq!(preview["rows"][0]["lab"], true, "{preview}");
+        assert_eq!(preview["rows"][1].get("lab"), None, "{preview}");
         let simulated = "name,address,place\nr1,10.99.0.1,Building B\n";
         let result = app
             .rpc(

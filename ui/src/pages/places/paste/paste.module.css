@@ -262,42 +262,54 @@
   gap: var(--sp-6);
 }
 
-.makes summary {
-  width: fit-content;
-  margin-bottom: var(--sp-6);
-  color: var(--text-2);
-  cursor: pointer;
-}
-
-.tree {
+.tree,
+.each {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 260px;
   margin: 0;
-  padding: var(--sp-8) var(--sp-12);
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--bg-1);
+  padding: 0;
   list-style: none;
 }
 
-.tree li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-8);
+.tree {
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-1);
 }
 
+.each {
+  padding-block: var(--sp-4) var(--sp-8);
+  padding-inline-start: var(--sp-20);
+}
+
+.newLine {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: var(--control-sm);
+}
+
+.newLine > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.newLine > :last-child {
+  flex: none;
+}
+
+/* What does not fit in one line goes on in the next, and never under the menu. */
 .newName {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
-/* A field takes the whole line unless it is told otherwise. */
+/* A field is as wide as its box: the menu takes the width of its longest word. */
 .newKind {
   flex: none;
-  width: 130px;
+  width: fit-content;
 }
 
 .looks {
@@ -470,6 +482,7 @@
 }
 
 .text[data-from='above'] {
+  margin-inline-end: var(--sp-4);
   color: var(--text-3);
   font-style: italic;
 }
@@ -565,6 +578,15 @@
 }
 
 @media (max-width: 700px) {
+  /* Below the name, where a phone has room for them. */
+  .newLine {
+    flex-wrap: wrap;
+  }
+
+  .newLine > .newName {
+    flex: 1 0 calc(100% - 40px);
+  }
+
   .forms dl {
     grid-template-columns: minmax(0, 1fr);
   }

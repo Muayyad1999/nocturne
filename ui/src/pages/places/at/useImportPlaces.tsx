@@ -32,21 +32,25 @@ export function choicesOf(texts: Iterable<string>, places: Places): Map<string, 
   return found;
 }
 
-/** What puts the devices into their places, and the texts nobody can tell a place of. */
+/** What puts the devices into their places, the names of those, and the texts nobody can tell a place of. */
 export function importOps(
-  rows: readonly { device_id: string; place: string }[],
+  rows: readonly { device_id: string; name: string; place: string }[],
   places: Places,
-): { ops: Op[]; placed: number; unclear: string[] } {
+): { ops: Op[]; placed: string[]; unclear: string[] } {
   const choices = choicesOf(rows.map((row) => row.place), places);
   const made = new NewPlaces();
   const puts: Op[] = [];
+  const placed: string[] = [];
   const unclear = new Set<string>();
   for (const row of rows) {
     const choice = choices.get(doorName(row.place));
     if (!choice || choice.is === 'nowhere') unclear.add(row.place);
-    else puts.push({ op: 'gear.put', ref: refOfDevice(row.device_id), place: made.said(choice) });
+    else {
+      puts.push({ op: 'gear.put', ref: refOfDevice(row.device_id), place: made.said(choice) });
+      placed.push(row.name);
+    }
   }
-  return { ops: [...made.ops, ...puts], placed: puts.length, unclear: [...unclear] };
+  return { ops: [...made.ops, ...puts], placed, unclear: [...unclear] };
 }
 
 /** Its way for a narrow column: the building and the closet are what tells two rows apart. */
@@ -62,6 +66,8 @@ function briefly(choice: Choice, places: Places): string[] {
   return shortened((way.length > 2 && from > 0 ? way.slice(from) : way).map((one) => one.name));
 }
 
+const isWritten = (row: ImportRow, updates: boolean) => row.status === 'new' || (row.status === 'update' && updates);
+
 export interface ImportPlaces<Row extends ImportRow> {
   /** The column of the preview; none where no row says a place. */
   columns: TableColumn<Row>[];
@@ -71,8 +77,15 @@ export interface ImportPlaces<Row extends ImportRow> {
   note: string | null;
 }
 
-export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | undefined): ImportPlaces<Row> {
-  const texts = useMemo(() => (rows ?? []).flatMap((row) => (row.place && row.status !== 'invalid' ? [row.place] : [])), [rows]);
+/** `updates`: devices that are there already are written too. */
+export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | undefined, updates = true): ImportPlaces<Row> {
+  const hasColumn = (rows ?? []).some((row) => row.place && row.status !== 'invalid');
+  // Only of those that are written, and that stand in a building at all.
+  const texts = useMemo(
+    () => (rows ?? []).flatMap((row) => (row.place && !row.lab && isWritten(row, updates) ? [row.place] : [])),
+    [rows, updates],
+  );
+  const simulated = (rows ?? []).filter((row) => row.place && row.lab && isWritten(row, updates)).length;
   const offered = useHasMethod('places.apply');
   const isAsked = offered === true && texts.length > 0;
   const { places, query } = usePlaces({ enabled: isAsked });
@@ -84,7 +97,7 @@ export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | un
 
   const columns = useMemo<TableColumn<Row>[]>(
     () =>
-      texts.length === 0
+      !hasColumn
         ? []
         : [
             {
@@ -95,7 +108,14 @@ export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | un
               cell: (row) => {
                 if (!row.place) return '—';
                 const choice = choices?.get(doorName(row.place));
-                if (!choices || row.status === 'invalid') return <bdi className={styles.muted}>{row.place}</bdi>;
+                if (row.lab) {
+                  return (
+                    <span className={styles.muted} title={`Simulated: it stands in no building. The list says ${row.place}.`}>
+                      none: simulated
+                    </span>
+                  );
+                }
+                if (!choices || !isWritten(row, updates)) return <bdi className={styles.muted}>{row.place}</bdi>;
                 if (!choice) return <span className={styles.wrong}>{row.place}: which one?</span>;
                 const text = choiceText(choice, places);
                 return (
@@ -107,7 +127,7 @@ export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | un
               },
             },
           ],
-    [texts.length, choices, places],
+    [hasColumn, choices, places, updates],
   );
 
   const unclear = choices ? [...new Set(texts.filter((text) => choices.get(doorName(text)) === null))] : [];
@@ -115,7 +135,7 @@ export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | un
   return {
     columns,
     note:
-      texts.length === 0
+      texts.length + simulated === 0
         ? null
         : offered === false
           ? 'This build has no places: what the column Place says is not used.'
@@ -125,6 +145,9 @@ export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | un
                 made && made.size > 0 ? `Makes ${plural(made.size, 'place')}: ${listed([...made], 5)}.` : '',
                 unclear.length > 0
                   ? `${listed(unclear, 5)}: no place or more than one is called so, and these stay without one.`
+                  : '',
+                simulated > 0
+                  ? `${plural(simulated, 'device')} of the list ${simulated === 1 ? 'is' : 'are'} simulated and ${simulated === 1 ? 'gets' : 'get'} no place.`
                   : '',
               ]
                 .filter(Boolean)
@@ -138,12 +161,13 @@ export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | un
         return;
       }
       const { ops, placed } = importOps(result.places, places);
-      if (placed === 0) return;
-      const [only] = result.places;
-      const title = placed === 1 && only ? `${only.name} to ${only.place}` : `${placed} devices of an import to their places`;
+      const [first] = placed;
+      if (first === undefined) return;
+      const only = placed.length === 1 ? result.places.find((one) => one.name === first) : undefined;
+      const title = only ? `${only.name} to ${only.place}` : `${placed.length} devices of an import to their places`;
       await door.apply(
         { ops },
-        { title, done: placed === 1 && only ? `${only.name} is in ${only.place}` : `${placed} devices are in their places` },
+        { title, done: only ? `${only.name} is in ${only.place}` : `${placed.length} devices are in their places` },
       );
     },
   };

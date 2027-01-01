@@ -13,8 +13,24 @@ import { byName, click, mount, press, settle, type, unmount } from '../shared/te
 import { PastePage } from './PastePage';
 import { listOfSwitches, NO_COUNTS } from './testing';
 
-const backend = vi.hoisted(() => ({ rpc: vi.fn<(method: string, params?: unknown) => Promise<unknown>>() }));
-vi.mock('@/api/client', () => ({ rpc: backend.rpc, subscribe: () => () => undefined }));
+const backend = vi.hoisted(() => ({
+  rpc: vi.fn<(method: string, params?: unknown) => Promise<unknown>>(),
+  handlers: new Map<string, Set<(event: { payload: unknown }) => void>>(),
+}));
+vi.mock('@/api/client', () => ({
+  rpc: backend.rpc,
+  subscribe: (topic: string, handler: (event: { payload: unknown }) => void) => {
+    const all = backend.handlers.get(topic) ?? new Set();
+    backend.handlers.set(topic, all.add(handler));
+    return () => void all.delete(handler);
+  },
+}));
+const emit = async (topic: string) => {
+  act(() => {
+    for (const handler of backend.handlers.get(topic) ?? []) handler({ payload: {} });
+  });
+  await calm();
+};
 
 const METHODS = ['places.read', 'places.readings', 'places.read.rest', 'places.apply', 'places.list'];
 let list: PlacesReading;
@@ -82,7 +98,7 @@ describe('a pasted list', () => {
   it('opens with its counts and only the rows that wait for an answer', async () => {
     await open();
     await readIt();
-    expect(document.querySelector('h2')?.textContent).toBe('3 new, 1 question');
+    expect(document.querySelector('h2')?.textContent).toBe('3 new, 4 wait for 1 answer');
     expect(rowNumbers()).toEqual([2, 4, 6, 8]);
     click(byName('button', 'Show all 8'));
     expect(rowNumbers()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -155,6 +171,84 @@ describe('a pasted list', () => {
     expect(document.body.textContent).toContain('the vault is locked');
   });
 
+  it('can be written as soon as the vault is unlocked, wherever that was done', async () => {
+    list = listOfSwitches({ vault_locked: true });
+    await open();
+    await readIt();
+    list = listOfSwitches();
+    await emit('vault.changed');
+    expect((byName('button', 'Write 3, leave 4') as HTMLButtonElement).disabled).toBe(false);
+    expect(document.body.textContent).not.toContain('the vault is locked');
+  });
+
+  it('does not go on saying that it is written when that was taken back', async () => {
+    await open();
+    await readIt();
+    list = listOfSwitches({ step: 7, hash: undefined, counts: { ...NO_COUNTS, same: 3, ask: 4, skipped: 1 } });
+    click(byName('button', 'Write 3, leave 4'));
+    await calm();
+    expect(document.body.textContent).toContain('What could be written is written');
+    expect(document.body.textContent).not.toContain('Nothing is written yet');
+    // Undo, in the message or in the history of another window: the engine keeps the number of the step.
+    list = listOfSwitches({ step: 7 });
+    await emit('places.changed');
+    expect(document.querySelector('h2')?.textContent).toBe('3 new, 4 wait for 1 answer');
+    expect(document.body.textContent).not.toContain('What could be written is written');
+    expect((byName('button', 'Write 3, leave 4') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('is not read again under the eyes of whoever looks at it when somebody else writes', async () => {
+    await open();
+    await readIt();
+    await emit('places.changed');
+    expect(asked('places.read')).toHaveLength(1);
+  });
+
+  it('says which rows wait only for another one, so that the numbers agree', async () => {
+    list = listOfSwitches({
+      counts: { ...NO_COUNTS, new: 3, ask: 5, skipped: 1 },
+      rows: [...list.rows, { n: 9, status: 'ask', say: 'Waits for row 2', cells: [{ column: 0, text: 'CAM-9' }] }],
+    });
+    await open();
+    await readIt();
+    expect(document.querySelector('h2')?.textContent).toBe('3 new, 5 wait for 1 answer');
+    expect(byName('button', 'Waiting 5')).toBeTruthy();
+    expect(byName('section', 'Questions').textContent).toContain('1 more row waits only for these: 9.');
+  });
+
+  it('says once what eighteen attics are, and of a single one what it is instead', async () => {
+    const attics = Array.from({ length: 18 }, (_, n) => ({
+      key: `k${n + 1}`,
+      name: `Attic ${n + 1}`,
+      kind: 'room' as const,
+      guessed: true,
+      path: `HQ / Building ${n % 2 ? 'C' : 'B'}`,
+      depth: 2,
+      rows: 1,
+      first: n + 2,
+    }));
+    list = listOfSwitches({ will_make: { ...list.will_make, places: attics } });
+    await open();
+    await readIt();
+    const made = byName('ul', 'New places');
+    expect(made.querySelectorAll('select')).toHaveLength(1);
+    expect(made.textContent).toContain('18 rooms in Building B and Building C: Attic 1, Attic 2, Attic 3, Attic 4 and 14 more');
+    const say = async (name: string, kind: string) => {
+      const menu = byName('select', name) as HTMLSelectElement;
+      menu.value = kind;
+      menu.dispatchEvent(new Event('change', { bubbles: true }));
+      await calm();
+      return asked<ReadParams>('places.read').at(-1)?.kinds;
+    };
+    click(byName('button', 'Each of them'));
+    list = listOfSwitches({ will_make: { ...list.will_make, places: attics.map((one) => (one.key === 'k2' ? { ...one, kind: 'closet' } : one)) } });
+    expect(await say('Attic 2 is', 'closet')).toEqual({ k2: 'closet' });
+    // It stays where it was, and the sum does not call it a room.
+    expect(made.querySelectorAll('select')).toHaveLength(19);
+    expect(made.textContent).toContain('18 places in Building B and Building C');
+    expect(Object.keys((await say('All 18 are', 'closet')) ?? {})).toHaveLength(18);
+  });
+
   it('is walked with the arrows; Enter puts a cell right and Delete leaves a row out', async () => {
     await open();
     await readIt();
@@ -222,7 +316,7 @@ describe('a pasted list', () => {
     unmount();
     await open(address);
     expect(asked<ReadParams>('places.read').at(-1)).toMatchObject({ id: 'list-1' });
-    expect(document.querySelector('h2')?.textContent).toBe('3 new, 1 question');
+    expect(document.querySelector('h2')?.textContent).toBe('3 new, 4 wait for 1 answer');
   });
 
   it('says so when its hour is over, and begins again', async () => {
@@ -246,7 +340,7 @@ describe('a pasted list', () => {
     await open();
     const rows = byName('ul', 'Lists that wait').querySelectorAll('li');
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.textContent).toContain('4 rows with a question');
+    expect(rows[0]?.textContent).toContain('4 rows wait for an answer');
     click(byName('button', 'Go on'));
     await calm();
     expect(asked<ReadParams>('places.read').at(-1)).toMatchObject({ id: 'old' });
@@ -267,6 +361,41 @@ describe('a pasted list', () => {
     await readIt('PK..');
     expect(document.querySelector('[role=alert]')?.textContent).toBe('This is a workbook. Save it as CSV.');
     expect(field().value).toBe('PK..');
+  });
+
+  /** As the engine answers for a long list: the rows that were asked for, 500 at most. */
+  const inParts = (rows: PlacesReading['rows'], counts: Partial<PlacesReading['counts']>) => (params: ReadParams) => {
+    const shown = rows.filter((row) => !params.show || params.show.includes(row.status));
+    const from = params.offset ?? 0;
+    return listOfSwitches({ counts: { ...NO_COUNTS, ...counts }, rows: shown.slice(from, from + 500), total: shown.length });
+  };
+
+  it('goes to a row of a long list, in whatever part it is', async () => {
+    // Every second line is empty: row 1400 is the 700th.
+    const rows = Array.from({ length: 1200 }, (_, n) => ({ n: 2 * (n + 1), status: n === 699 ? ('ask' as const) : ('new' as const), say: 'x', cells: [] }));
+    list = listOfSwitches();
+    const [question] = list.questions;
+    if (!question) throw new Error('no question');
+    const answer = inParts(rows, { new: 1199, ask: 1 });
+    read = (params) => ({ ...answer(params), questions: [{ ...question, count: 1, rows: [1400] }] });
+    await open();
+    await readIt();
+    click(byName('button', /^Show all/));
+    await calm();
+    expect(at(1400, -1)).toBeNull();
+    click(byName('button', 'row 1400'));
+    await calm();
+    expect(document.activeElement).toBe(at(1400, -1));
+  });
+
+  it('shows only the rows that wait also when the list became a long one by an answer', async () => {
+    await open();
+    await readIt();
+    const rows = Array.from({ length: 700 }, (_, n) => ({ n: n + 1, status: n % 100 === 0 ? ('ask' as const) : ('new' as const), say: 'x', cells: [] }));
+    read = inParts(rows, { new: 693, ask: 7 });
+    press(at(2, -1), 'Delete');
+    await calm();
+    expect(rowNumbers()).toEqual([1, 101, 201, 301, 401, 501, 601]);
   });
 
   it('asks for a long list in parts, and only for the rows that are looked at', async () => {

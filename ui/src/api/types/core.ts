@@ -236,6 +236,8 @@ export interface ImportRow {
   credential_name?: string | null;
   /** What its column *Place* (or *Building*) says: `Building B / Closet 2A`. */
   place?: string;
+  /** It updates a simulated device, which stands in no real building: its `place` is not used. */
+  lab?: boolean;
   status: ImportRowStatus;
   /** Why the row is invalid. */
   problem?: string | null;

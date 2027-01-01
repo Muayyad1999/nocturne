@@ -143,7 +143,7 @@ export function ImportDialog({ open, onClose }: ImportDialogProps) {
     () => preview.data?.rows.map((row, index) => ({ ...row, key: `${index}` })),
     [preview.data],
   );
-  const places = useImportPlaces(rows);
+  const places = useImportPlaces(rows, updateExisting);
   const columns = useMemo(() => [...COLUMNS.slice(0, -1), ...places.columns, ...COLUMNS.slice(-1)], [places.columns]);
 
   const onImport = async () => {

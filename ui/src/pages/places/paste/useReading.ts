@@ -84,11 +84,13 @@ export function useReading(): Reading {
       try {
         let reading = await read(view?.look ?? 'all', view?.offset ?? 0);
         let isWhole = reading.rows.length === countOf(reading);
+        // A list that was whole is asked for without saying which rows.
+        const got = latest.current.isWhole || view === null ? { look: 'all', offset: 0 } : view;
         let next = view ?? { look: firstLook(reading), offset: 0 };
         // The last question is answered: what was behind it is shown, and not
         // an empty list.
         if (next.look === 'open' && firstLook(reading) === 'all') next = { look: 'all', offset: 0 };
-        const isOther = next.look !== (view?.look ?? 'all') || next.offset !== (view?.offset ?? 0);
+        const isOther = next.look !== got.look || next.offset !== got.offset;
         if (!isWhole && isOther) {
           const show = statusesOf(next.look);
           reading = await rpc<PlacesReading>('places.read', { id: reading.id, ...(show ? { show } : {}), offset: next.offset, limit: PART });

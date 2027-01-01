@@ -6,11 +6,13 @@ import type { ReadQuestion } from '@/api/types/places/read';
 import { Button } from '@/design/Button';
 import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
+import { plural } from '@/lib/format';
 import type { Choice } from '../pick/choice';
 import { PlacePicker } from '../pick/PlacePicker';
 import { GEAR_LABELS } from '../shared/kinds';
 import type { Places } from '../shared/places';
 import { Suggest } from '../shared/Suggest';
+import { listed } from '../shared/text';
 import { suggestHolders } from '../set/hangsOn';
 import type { Thing } from '../set/sheet';
 import { useThings } from '../set/useThings';
@@ -25,12 +27,14 @@ export interface ListQuestionsProps {
   places: Places;
   lab?: string;
   disabled: boolean;
+  /** Rows that wait for one of those the questions are about. */
+  behind: readonly number[] | null;
   onAnswer: (ask: string, answer: string | null) => void;
   /** Shows the first row a question is about. */
   onRow: (n: number) => void;
 }
 
-export function ListQuestions({ questions, places, lab, disabled, onAnswer, onRow }: ListQuestionsProps) {
+export function ListQuestions({ questions, places, lab, disabled, behind, onAnswer, onRow }: ListQuestionsProps) {
   const { things } = useThings(places);
   const names = useMemo(() => new Map(things.map((thing) => [thing.ref, thing.name])), [things]);
   const open = questions.filter(isOpen);
@@ -63,6 +67,11 @@ export function ListQuestions({ questions, places, lab, disabled, onAnswer, onRo
       {open.slice(0, AT_ONCE).map(card)}
       {open.length > AT_ONCE && (
         <p className={styles.quiet}>and {open.length - AT_ONCE} more, when these are answered</p>
+      )}
+      {open.length > 0 && behind !== null && behind.length > 0 && (
+        <p className={styles.quiet}>
+          {plural(behind.length, 'more row')} {behind.length === 1 ? 'waits' : 'wait'} only for these: {listed(behind.map(String), 6)}.
+        </p>
       )}
       {given.length > 0 && (
         <ul className={styles.given} aria-label="Answered">
