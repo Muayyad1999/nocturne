@@ -3,28 +3,35 @@
  * screen shows"): on the left, after the alert count. It is an ordinary
  * status item, a button: selecting it opens Settings → This screen — except
  * while it says "Sound waits for a click", when the click itself turns sound
- * on. It is hidden while this screen listens to no enabled channel.
+ * on. It is hidden while this screen listens to no enabled channel. While the
+ * event stream is closed no alert can arrive, whatever sound could do here, and
+ * that is what it says: "Sound on" would read as being covered.
  */
 
-import { Moon, Volume2, VolumeOff, VolumeX } from 'lucide-react';
+import { Moon, Unplug, Volume2, VolumeOff, VolumeX } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
+import { useConnection } from '@/api/connection';
 import { useStatusItem, type StatusItem } from '@/app/StatusBar/statusItems';
 import { formatTime } from '@/lib/time';
-import { listensTo, screenChannels } from './decide';
+import { listenedChannels } from './decide';
 import type { WaitReason } from './gate';
 import { quietUntil } from './quiet';
-import { turnOnSound, useChannelRows, useGate, useIsDesktop, useSoundState, useThisScreen } from './thisScreen';
+import { useChannelRows, useGate, useIsDesktop, useSoundState, useThisScreen } from './thisScreen';
 import type { SoundState, ThisScreenPrefs } from './types';
 
 /** After Monitoring's alert count (30). */
 export const SOUND_ITEM_ORDER = 31;
 export const SCREEN_SETTINGS_PATH = '/settings/screen';
 
+export const NOT_CONNECTED = 'No alerts: not connected';
+
 const hhmm = (at: number) => formatTime(at).slice(0, 5);
 
 export interface SoundItemInput {
   state: SoundState;
+  /** The event stream is open: alerts can arrive. */
+  connected: boolean;
   reason: WaitReason | null;
   prefs: Pick<ThisScreenPrefs, 'muted_until'>;
   /** The channels listened to that are in their quiet hours, and until when. */
@@ -32,11 +39,18 @@ export interface SoundItemInput {
 }
 
 /** The item's words, or null when it is hidden. */
-export function soundItem({ state, reason, prefs, quiet }: SoundItemInput): Omit<StatusItem, 'id' | 'onSelect'> | null {
+export function soundItem({ state, connected, reason, prefs, quiet }: SoundItemInput): Omit<StatusItem, 'id' | 'onSelect'> | null {
   const quietNames = quiet.map((entry) => entry.name).join(', ');
+  if (state === 'no_channel') return null;
+  if (!connected) {
+    return {
+      label: NOT_CONNECTED,
+      tone: 'warn',
+      icon: Unplug,
+      detail: 'This screen has no connection to Nocturne, so no new alert can be seen or heard here. It keeps trying, and shows what needs attention once it is back.',
+    };
+  }
   switch (state) {
-    case 'no_channel':
-      return null;
     case 'on':
       return {
         label: 'Sound on',
@@ -75,17 +89,17 @@ export function soundItem({ state, reason, prefs, quiet }: SoundItemInput): Omit
 }
 
 /**
- * What the item said when the press now on it began. The gate hears a press
- * before the item does, at its very start, and turns sound on inside it: by
- * the time the click arrives the item says "Sound on", and would take the
- * press that turned sound on for one that asks for the settings. Read on the
- * window, which hears a press before anything on the page.
+ * Whether the item asked for a click when the press now on it began. The gate
+ * hears a press before the item does, at its very start, and turns sound on
+ * inside it: by the time the click arrives the item says "Sound on", and would
+ * take the press that turned sound on for one that asks for the settings. Read
+ * on the window, which hears a press before anything on the page.
  */
-function useStateAtPress(state: SoundState): () => SoundState {
-  const now = useRef(state);
-  const atPress = useRef<SoundState | null>(null);
+function useAskedAtPress(asks: boolean): () => boolean {
+  const now = useRef(asks);
+  const atPress = useRef<boolean | null>(null);
   useEffect(() => {
-    now.current = state;
+    now.current = asks;
   });
   useEffect(() => {
     const press = () => {
@@ -108,7 +122,8 @@ function useStateAtPress(state: SoundState): () => SoundState {
 
 export function useSoundStatusItem(): void {
   const state = useSoundState();
-  const stateAtPress = useStateAtPress(state);
+  const connected = useConnection((connection) => connection.state === 'online');
+  const askedAtPress = useAskedAtPress(connected && state === 'waiting_for_click');
   const gate = useGate();
   const [prefs] = useThisScreen();
   const desktop = useIsDesktop();
@@ -116,13 +131,11 @@ export function useSoundStatusItem(): void {
   const navigate = useNavigate();
 
   const at = new Date();
-  const quiet = [...screenChannels(rows).values()]
-    .filter((channel) => channel.enabled && listensTo(channel.id, prefs.listen, desktop))
-    .flatMap((channel) => {
-      const until = quietUntil(channel.screen.quiet, at);
-      return until ? [{ name: channel.name, until: until.getTime() }] : [];
-    });
-  const item = soundItem({ state, reason: gate.reason, prefs, quiet });
+  const quiet = listenedChannels(rows, prefs.listen, desktop).flatMap((channel) => {
+    const until = quietUntil(channel.screen.quiet, at);
+    return until ? [{ name: channel.name, until: until.getTime() }] : [];
+  });
+  const item = soundItem({ state, connected, reason: gate.reason, prefs, quiet });
 
   useStatusItem(
     item
@@ -131,8 +144,8 @@ export function useSoundStatusItem(): void {
           order: SOUND_ITEM_ORDER,
           ...item,
           onSelect: () => {
-            if (stateAtPress() === 'waiting_for_click') void turnOnSound();
-            else void navigate(SCREEN_SETTINGS_PATH);
+            // While sound waits for a click, this was it: the gate has heard it.
+            if (!askedAtPress()) void navigate(SCREEN_SETTINGS_PATH);
           },
         }
       : null,

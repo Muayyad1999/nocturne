@@ -25,10 +25,6 @@ export function parseClock(text: string): number | null {
   return hours < 24 && minutes < 60 ? hours * 60 + minutes : null;
 }
 
-function minuteOfDay(at: Date): number {
-  return at.getHours() * 60 + at.getMinutes() + at.getSeconds() / 60 + at.getMilliseconds() / 60_000;
-}
-
 /** That day's wall-clock time `minutes` after midnight, `dayOffset` days from `at`'s day. */
 function wallClock(at: Date, dayOffset: number, minutes: number): Date {
   return new Date(at.getFullYear(), at.getMonth(), at.getDate() + dayOffset, Math.floor(minutes / 60), minutes % 60);
@@ -45,11 +41,10 @@ export function quietUntil(quiet: QuietHours | null, at: Date): Date | null {
   const to = parseClock(quiet.to);
   if (from === null || to === null || from === to) return null;
 
-  const day = at.getDay();
-  const today = WEEKDAYS[day];
-  const yesterday = WEEKDAYS[(day + 6) % 7];
-  const listed = (weekday: Weekday | undefined) => weekday !== undefined && quiet.days.includes(weekday);
-  const now = minuteOfDay(at);
+  const listed = (day: number) => quiet.days.includes(WEEKDAYS[day] as Weekday);
+  const today = at.getDay();
+  const yesterday = (today + 6) % 7;
+  const now = at.getHours() * 60 + at.getMinutes();
 
   if (from < to) {
     return listed(today) && now >= from && now < to ? wallClock(at, 0, to) : null;
@@ -71,6 +66,5 @@ export function inQuietHours(quiet: QuietHours | null, at: Date): boolean {
  * everything visual goes on either way.
  */
 export function quietHoldsBack(quiet: QuietHours | null, severity: Severity, at: Date): boolean {
-  if (!quiet || !inQuietHours(quiet, at)) return false;
-  return !(quiet.keep === 'critical' && severity === 'critical');
+  return inQuietHours(quiet, at) && !(quiet?.keep === 'critical' && severity === 'critical');
 }

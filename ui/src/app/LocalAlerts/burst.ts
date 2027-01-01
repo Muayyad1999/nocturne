@@ -1,7 +1,8 @@
 /**
  * Bursts (`docs/dev/spec-local-alerts.md`, "Repeats, bursts and the cap"):
  * everything due within 2 s is one sound — the worst severity's — and one
- * spoken line, and at most 12 sounds start in a minute. A switch that reboots
+ * spoken line, and at most 12 sounds start in a minute, unless the next is for
+ * something worse than all of those. A switch that reboots
  * raises a dozen alerts at once; the room hears one siren, not a dozen
  * overlapping ones, and the strip says what the limit held back.
  */
@@ -42,16 +43,27 @@ const LINES_SAID = 3;
 export interface Composed {
   /** The one item whose sound is played, or null when none of them has one. */
   sound: BurstItem | null;
+  /** The alerts that sound is for: answered, all of them, they end it. Null when nobody can answer it. */
+  soundFor: ReadonlySet<string> | null;
   /** The one line said, or null. */
   line: string | null;
+  /** The alerts that line is about; null when it also names something nobody can answer. */
+  lineFor: ReadonlySet<string> | null;
 }
+
+/** An alert can be answered. A test and a resolved notice cannot: there is nothing left to do about them. */
+function isAlert(item: BurstItem): item is BurstItem & { alertId: string; severity: Severity } {
+  return item.kind === 'firing' || item.kind === 'repeat';
+}
+
+const idsOf = (items: readonly { alertId: string }[]): ReadonlySet<string> => new Set(items.map((item) => item.alertId));
 
 /**
  * How much an item's sound matters, less being more: an alert's outranks a
  * test's, and a test's a resolved notice's.
  */
-export function soundRank(item: Pick<BurstItem, 'kind' | 'severity'>): number {
-  if (item.kind === 'firing' || item.kind === 'repeat') return severityRank(item.severity ?? 'info');
+export function soundRank(item: BurstItem): number {
+  if (isAlert(item)) return severityRank(item.severity);
   return item.kind === 'test' ? 100 : 200;
 }
 
@@ -61,6 +73,11 @@ export function soundRank(item: Pick<BurstItem, 'kind' | 'severity'>): number {
  * "5 new alerts, 2 critical.". Resolved notices are counted the same way: a
  * site that comes back resolves as many alerts at once as it raised, and the
  * room must not listen to each of them.
+ *
+ * An alert's siren is for the alerts alone, whatever was due with it: once
+ * they are answered it ends, and a chime for something that is over is not
+ * worth the rest of it. A line is said to its end as long as something in it
+ * was nobody's to answer.
  */
 export function composeBurst(items: readonly BurstItem[]): Composed {
   let sound: BurstItem | null = null;
@@ -68,21 +85,30 @@ export function composeBurst(items: readonly BurstItem[]): Composed {
     if (item.sound === 'none') continue;
     if (sound === null || soundRank(item) < soundRank(sound)) sound = item;
   }
-  return { sound, line: composeLine(items.filter((item) => item.line !== null)) };
+  const spoken = items.filter((item) => item.line !== null);
+  return {
+    sound,
+    soundFor: sound && isAlert(sound) ? idsOf(items.filter(isAlert)) : null,
+    line: composeLine(spoken) || null,
+    lineFor: spoken.every(isAlert) ? idsOf(spoken) : null,
+  };
 }
 
-function composeLine(spoken: readonly BurstItem[]): string | null {
-  if (spoken.length === 0) return null;
+function composeLine(spoken: readonly BurstItem[]): string {
   if (spoken.length <= LINES_SAID) return spoken.map((item) => item.line).join(' ');
   const tests = spoken.filter((item) => item.kind === 'test').map((item) => item.line);
   const resolved = spoken.filter((item) => item.kind === 'resolved').length;
-  const firing = spoken.filter((item) => item.kind === 'firing').map((item) => item.severity ?? 'info');
+  const firing = spoken.filter(isAlert).map((item) => item.severity);
   return [burstLine(firing, resolved), ...tests].filter(Boolean).join(' ');
 }
 
-/** At most `limit` sounds start in any `windowMs`. */
+/**
+ * At most `limit` sounds start in any `windowMs` — and one for something
+ * worse than all of them: a dozen chimes for a site that comes back must not
+ * use up the siren of the core switch that goes down right after.
+ */
 export class RateLimit {
-  private starts: number[] = [];
+  private starts: { at: number; rank: number }[] = [];
 
   constructor(
     private readonly limit = RATE_LIMIT,
@@ -90,14 +116,15 @@ export class RateLimit {
   ) {}
 
   /**
-   * Whether a sound may start at `now`; if so, it is counted. A start later
-   * than now is from before this screen's clock was set back, and is not held
-   * against it: it would silence the screen until the clock caught up.
+   * Whether a sound that matters `rank` (`soundRank`) may start at `now`; if
+   * so, it is counted. A start later than now is from before this screen's
+   * clock was set back, and is not held against it: it would silence the
+   * screen until the clock caught up.
    */
-  allow(now: number): boolean {
-    this.starts = this.starts.filter((at) => at > now - this.windowMs && at <= now);
-    if (this.starts.length >= this.limit) return false;
-    this.starts.push(now);
+  allow(now: number, rank: number): boolean {
+    this.starts = this.starts.filter(({ at }) => at > now - this.windowMs && at <= now);
+    if (this.starts.length >= this.limit && this.starts.some((start) => start.rank <= rank)) return false;
+    this.starts.push({ at: now, rank });
     return true;
   }
 }
@@ -131,18 +158,11 @@ export class BurstQueue {
       this.timer = undefined;
       const items = this.items;
       this.items = [];
-      if (items.length > 0) this.flush(items);
+      this.flush(items);
     }, this.windowMs);
-  }
-
-  /** Drops what waits for one alert: it was acknowledged, snoozed or resolved in the meantime. */
-  cancel(alertId: string): void {
-    this.items = this.items.filter((item) => item.alertId !== alertId || item.kind === 'resolved');
   }
 
   dispose(): void {
     clearTimeout(this.timer);
-    this.timer = undefined;
-    this.items = [];
   }
 }

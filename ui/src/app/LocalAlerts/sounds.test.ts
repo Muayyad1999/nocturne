@@ -1,11 +1,13 @@
 /**
- * The scores as data, and the renderer against a stand-in audio context. The
+ * The scores as data, and the renderer against a stand-in audio context that
+ * keeps what was connected to what and what was asked of it, and when. The
  * same scores are rendered for real, in Chromium, by the end-to-end suite
  * (`OfflineAudioContext`: not silent, peak at most half scale, no longer than
  * 2.5 s).
  */
 
 import { describe, expect, it } from 'vitest';
+import type { ScreenSound } from '@/api/types/monitor';
 import {
   envelope,
   MAX_LENGTH_S,
@@ -18,7 +20,7 @@ import {
   scoreLength,
   type Note,
 } from './sounds';
-import { createOutput, playScore, volumeGain } from './synth';
+import { createOutput, playBuffer, playScore, setVolume, volumeGain } from './synth';
 
 const ALL: [string, readonly Note[]][] = [...Object.entries(SCORES), ['resolved chime', RESOLVED_CHIME]];
 
@@ -77,67 +79,144 @@ describe('sounds', () => {
     expect(scoreFor('chime', 'resolved')).toBe(RESOLVED_CHIME);
     expect(scoreFor('siren', 'resolved')).toBe(SCORES.siren);
     expect(scoreFor('none')).toEqual([]);
+    expect(scoreFor('foghorn' as ScreenSound)).toEqual([]);
+  });
+
+  it('a struck note fades, and its last ramp starts from where the fade has got to', () => {
+    const [struck] = SCORES.chime;
+    // 0.4 falling by a factor of e every 0.2 s, from 8 ms to 570 ms.
+    const reached = 0.4 * Math.exp(-0.562 / 0.2);
+    expect(envelope(struck as Note)).toEqual([
+      { kind: 'set', at: 0, value: 0 },
+      { kind: 'linear', at: 0.008, value: 0.4 },
+      { kind: 'target', at: 0.008, value: 0, timeConstant: 0.2 },
+      { kind: 'set', at: 0.57, value: expect.closeTo(reached, 9) },
+      { kind: 'linear', at: 0.6, value: 0 },
+    ]);
+    const [beep] = SCORES.alarm;
+    expect(envelope(beep as Note).map((step) => step.kind)).toEqual(['set', 'linear', 'set', 'linear']);
   });
 });
 
-/** Just enough of an audio context to see what the renderer schedules. */
+/** A node of the stand-in: what it was asked, in order, and where its output goes. */
+class FakeNode {
+  readonly asked: string[] = [];
+  into: FakeNode[] = [];
+  onended: (() => void) | null = null;
+  type = '';
+  buffer: { duration: number } | null = null;
+  readonly gain = this.param('gain');
+  readonly frequency = this.param('frequency');
+
+  constructor(readonly name: string) {}
+
+  private param(name: string) {
+    const ask = (what: string) => void this.asked.push(`${name} ${what}`);
+    let value = 1;
+    return {
+      get value() {
+        return value;
+      },
+      set value(next: number) {
+        value = next;
+        ask(`= ${next}`);
+      },
+      setValueAtTime: (to: number, at: number) => ask(`set ${to.toFixed(3)} at ${at.toFixed(3)}`),
+      linearRampToValueAtTime: (to: number, at: number) => ask(`ramp ${to.toFixed(3)} at ${at.toFixed(3)}`),
+      setTargetAtTime: (to: number, at: number, time: number) => ask(`fade ${to.toFixed(3)} at ${at.toFixed(3)} by ${time}`),
+    };
+  }
+
+  connect(to: FakeNode) {
+    this.into.push(to);
+  }
+  disconnect() {
+    this.into = [];
+  }
+  start(at: number) {
+    this.asked.push(`start ${this.type} at ${at.toFixed(3)}`);
+  }
+  stop(at: number) {
+    this.asked.push(`stop at ${at.toFixed(3)}`);
+  }
+  /** Every node its sound goes through, on its way. */
+  path(): string[] {
+    return this.into.flatMap((node) => [node.name, ...node.path()]);
+  }
+}
+
 function fakeContext() {
-  const events: string[] = [];
-  const param = (owner: string) => ({
-    _value: 0,
-    get value() {
-      return this._value;
-    },
-    set value(next: number) {
-      this._value = next;
-      events.push(`${owner}.value=${next}`);
-    },
-    setValueAtTime: (value: number, at: number) => void events.push(`${owner}.set(${value}@${at.toFixed(3)})`),
-    linearRampToValueAtTime: (value: number, at: number) => void events.push(`${owner}.ramp(${value}@${at.toFixed(3)})`),
-    setTargetAtTime: () => void events.push(`${owner}.target`),
-  });
-  let oscillators = 0;
+  const nodes: FakeNode[] = [];
+  const make = (name: string) => () => {
+    const node = new FakeNode(name);
+    nodes.push(node);
+    return node;
+  };
   const context = {
     currentTime: 10,
-    destination: { name: 'speakers' },
-    createGain() {
-      return { gain: param('gain'), connect: (to: { name?: string }) => void events.push(`gain->${to.name ?? 'node'}`), disconnect() {} };
-    },
-    createOscillator() {
-      const id = oscillators++;
-      return {
-        type: 'sine',
-        frequency: param(`osc${id}.frequency`),
-        onended: null,
-        connect: () => {},
-        disconnect() {},
-        start: (at: number) => void events.push(`osc${id}.start@${at.toFixed(3)}`),
-        stop: () => {},
-      };
-    },
+    destination: new FakeNode('speakers'),
+    createGain: make('gain'),
+    createOscillator: make('oscillator'),
+    createBufferSource: make('file'),
   };
-  return { context: context as unknown as BaseAudioContext, events };
+  return { context: context as unknown as BaseAudioContext & { currentTime: number }, of: (name: string) => nodes.filter((node) => node.name === name) };
 }
 
 describe('the renderer', () => {
-  it('sets each note’s frequency before it starts, through one gain node at the square of the volume', () => {
-    const { context, events } = fakeContext();
-    const output = createOutput(context, 70);
+  it('plays each note at its moment, with its wave, its ramps and its fade, through one gain node at the square of the volume', () => {
+    const { context, of } = fakeContext();
+    const output = createOutput(context);
+    setVolume(output, 70);
     expect(output.gain.gain.value).toBeCloseTo(0.49);
-    expect(volumeGain(100)).toBe(1);
-    expect(volumeGain(0)).toBe(0);
+    expect([-5, 0, 50, 100, 400, Number.NaN].map(volumeGain)).toEqual([0, 0, 0.25, 1, 1, 0]);
 
     expect(playScore(output, SCORES.alarm, 10).end).toBeCloseTo(10.65);
-    for (const id of [0, 1, 2]) {
-      const set = events.indexOf(`osc${id}.frequency.value=880`);
-      const start = events.findIndex((event) => event.startsWith(`osc${id}.start@`));
-      expect(set).toBeGreaterThanOrEqual(0);
-      expect(start).toBeGreaterThan(set);
-    }
-    expect(events.filter((event) => event.startsWith('osc') && event.includes('.start@'))).toEqual([
-      'osc0.start@10.000',
-      'osc1.start@10.250',
-      'osc2.start@10.500',
-    ]);
+    // The frequency first: a note that starts without one starts at another.
+    expect(of('oscillator').map((node) => node.asked)).toEqual(
+      ['10.000', '10.250', '10.500'].map((at) => ['frequency = 880', `start triangle at ${at}`, `stop at ${(Number(at) + 0.15).toFixed(3)}`]),
+    );
+    const levels = () => of('gain').filter((node) => node.asked[0] === 'gain = 0');
+    expect(levels()[1]?.asked).toEqual(['gain = 0', 'gain set 0.000 at 10.250', 'gain ramp 0.450 at 10.258', 'gain set 0.450 at 10.370', 'gain ramp 0.000 at 10.400']);
+    for (const node of of('oscillator')) expect(node.path()).toEqual(['gain', 'gain', 'gain', 'speakers']);
+    expect(of('gain')[0]).toBe(output.gain);
+    expect((output.gain as unknown as FakeNode).path()).toEqual(['speakers']);
+
+    playScore(output, SCORES.chime, 20);
+    expect(of('oscillator')[3]?.asked[1]).toBe('start sine at 20.000');
+    expect(levels()[3]?.asked.slice(1, 4)).toEqual(['gain set 0.000 at 20.000', 'gain ramp 0.400 at 20.008', 'gain fade 0.000 at 20.008 by 0.2']);
+  });
+
+  it('plays a file through the same gain node, a moment from now', () => {
+    const { context, of } = fakeContext();
+    const playing = playBuffer(createOutput(context), { duration: 12 } as AudioBuffer);
+    expect(playing.end).toBeCloseTo(22.03);
+    expect(of('file')[0]).toMatchObject({ buffer: { duration: 12 }, asked: ['start  at 10.030'] });
+    expect(of('file')[0]?.path()).toEqual(['gain', 'gain', 'speakers']);
+  });
+
+  it('ends a sound in the middle on a ramp, so that it does not click, and leaves one that is over alone', () => {
+    const { context, of } = fakeContext();
+    const playing = playScore(createOutput(context), SCORES.alarm, 10);
+    const whole = of('gain')[1];
+    context.currentTime = 10.3;
+    playing.stop();
+    expect(whole?.asked).toEqual(['gain set 1.000 at 10.300', 'gain ramp 0.000 at 10.330']);
+    expect(of('oscillator').map((node) => node.asked.at(-1))).toEqual(['stop at 10.330', 'stop at 10.330', 'stop at 10.330']);
+    context.currentTime = 10.7;
+    playing.stop();
+    expect(whole?.asked).toHaveLength(2);
+  });
+
+  it('takes a sound apart when its last note has ended, and not before', () => {
+    const { context, of } = fakeContext();
+    const output = createOutput(context);
+    playScore(output, SCORES.double, 10);
+    const [first, second] = of('oscillator');
+    const whole = of('gain')[1];
+    first?.onended?.();
+    expect([first, second, whole].map((node) => node?.into.length)).toEqual([0, 1, 1]);
+    second?.onended?.();
+    expect([first, second, whole].map((node) => node?.into.length)).toEqual([0, 0, 0]);
+    expect((output.gain as unknown as FakeNode).path()).toEqual(['speakers']);
   });
 });

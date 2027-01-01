@@ -18,12 +18,14 @@ export {
 } from './ownSound';
 export type { PrefsChange } from './prefs';
 export {
+  chooseVoice,
   notificationWords,
   spokenLine,
   testNotificationWords,
   testSpokenLine,
   type AlertWords,
   type Stage,
+  type VoiceInfo,
   type WordChoice,
 } from './speech';
 export {
@@ -37,6 +39,7 @@ export {
   useIsDesktop,
   useLocalVoices,
   useNotificationAccess,
+  useSoundRefusedAtLoad,
   useSoundState,
   useThisScreen,
   type NotificationAccess,

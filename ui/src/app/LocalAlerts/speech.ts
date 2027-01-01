@@ -178,16 +178,26 @@ export interface SpeakOptions {
   voice: string | null;
   /** 0–100, this screen's volume. */
   volume: number;
+  /** What the line waits for before it is said: the sound it came with. */
+  after?: Promise<void>;
+}
+
+/** A line handed to the speaker. */
+export interface Said {
+  /** Whether it is being said, or still waits to be. */
+  pending(): boolean;
+  /** Takes it back: cut short while it is being said, and not said if it still waits. */
+  takeBack(): void;
 }
 
 export interface Speaker {
   /**
    * Says `text`, or keeps it as the one line waiting; a newer line replaces a
-   * waiting one. Without a local voice nothing is said. Answers a function
-   * that takes this line back: it is cut short while it is being said, and
-   * not said if it still waits.
+   * waiting one. A line whose turn it is, and which only waits for its sound,
+   * is not replaced: while alerts keep coming, each would be replaced by the
+   * next, and nothing would ever be said. Without a local voice nothing is said.
    */
-  say(text: string, options: SpeakOptions): () => void;
+  say(text: string, options: SpeakOptions): Said;
   /** Stops speaking and forgets what waits. */
   stop(): void;
 }
@@ -206,14 +216,18 @@ interface Line {
 
 /**
  * One line at a time: at most one waits, and a newer one replaces it. A line
- * the platform refuses (`not-allowed`: no click on the page yet) is reported
- * to `onRefused`, which treats it like an audio context that will not run.
- * Nothing said is logged.
+ * the platform refuses (`not-allowed`) is given up, and only the line: a
+ * browser may want a click of its own for speech while sounds play. Nothing
+ * said is logged.
  */
-export function createSpeaker(apis: SpeechApis, onRefused: () => void): Speaker {
+export function createSpeaker(apis: SpeechApis): Speaker {
   const { synthesis, Utterance } = apis;
-  /** The utterance is kept here too: Chromium forgets one nothing refers to, and then never says that it ended. */
-  let current: { line: Line; utterance: SpeechSynthesisUtterance } | null = null;
+  /**
+   * The line whose turn it is; without an utterance while it waits for its
+   * sound. The utterance is kept here too: Chromium forgets one nothing refers
+   * to, and then never says that it ended.
+   */
+  let current: { line: Line; utterance: SpeechSynthesisUtterance | null } | null = null;
   let waiting: Line | null = null;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
 
@@ -229,10 +243,25 @@ export function createSpeaker(apis: SpeechApis, onRefused: () => void): Speaker 
     if (line) start(line);
   };
 
+  /** Gives a line its turn: it is said now, or once its sound is over. */
   function start(line: Line): void {
-    if (!synthesis || !Utterance) return;
-    const voice = chooseVoice(synthesis.getVoices(), line.options.voice);
-    if (!voice) return;
+    if (!line.options.after) {
+      speak(line);
+      return;
+    }
+    current = { line, utterance: null };
+    void line.options.after.then(() => {
+      // Not when it was taken back meanwhile.
+      if (current?.line === line) speak(line);
+    });
+  }
+
+  function speak(line: Line): void {
+    const voice = synthesis && chooseVoice(synthesis.getVoices(), line.options.voice);
+    if (!synthesis || !Utterance || !voice) {
+      next();
+      return;
+    }
     const utterance = new Utterance(line.text);
     utterance.voice = voice;
     utterance.lang = voice.lang;
@@ -241,10 +270,7 @@ export function createSpeaker(apis: SpeechApis, onRefused: () => void): Speaker 
       if (current?.utterance === utterance) next();
     };
     utterance.onend = finish;
-    utterance.onerror = (event) => {
-      if (event.error === 'not-allowed') onRefused();
-      finish();
-    };
+    utterance.onerror = finish;
     current = { line, utterance };
     watchdog = setTimeout(
       () => {
@@ -263,20 +289,23 @@ export function createSpeaker(apis: SpeechApis, onRefused: () => void): Speaker 
       const line: Line = { text, options };
       if (current) waiting = line;
       else start(line);
-      return () => {
-        if (waiting === line) waiting = null;
-        else if (current?.line === line) {
-          synthesis?.cancel();
-          next();
-        }
+      return {
+        pending: () => waiting === line || current?.line === line,
+        takeBack() {
+          if (waiting === line) waiting = null;
+          else if (current?.line === line) {
+            if (current.utterance) synthesis?.cancel();
+            next();
+          }
+        },
       };
     },
     stop() {
       waiting = null;
       if (!current) return;
       clearTimeout(watchdog);
+      if (current.utterance) synthesis?.cancel();
       current = null;
-      synthesis?.cancel();
     },
   };
 }

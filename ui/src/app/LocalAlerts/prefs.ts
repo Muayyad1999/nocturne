@@ -9,7 +9,6 @@
  */
 
 import { create } from 'zustand';
-import type { Severity } from '@/api/types/monitor';
 import type { OwnSoundInfo, ThisScreenPrefs } from './types';
 
 export const PREFS_KEY = 'nocturne.screen';
@@ -30,60 +29,40 @@ export const DEFAULT_PREFS: Readonly<ThisScreenPrefs> = Object.freeze({
 });
 
 const SEVERITY_NAMES: readonly string[] = ['critical', 'high', 'medium', 'low', 'info'];
+const SWITCHES = ['sound', 'speech', 'browser_notifications', 'title_mark', 'start_without_click'] as const;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 
 function isOwnSound(value: unknown): value is OwnSoundInfo {
-  if (!isRecord(value)) return false;
   return (
+    isRecord(value) &&
     typeof value.name === 'string' &&
     typeof value.bytes === 'number' &&
-    Number.isFinite(value.bytes) &&
     typeof value.duration_ms === 'number' &&
-    Number.isFinite(value.duration_ms) &&
-    Array.isArray(value.severities) &&
-    value.severities.every((severity) => typeof severity === 'string' && SEVERITY_NAMES.includes(severity))
+    isStringArray(value.severities) &&
+    value.severities.every((severity) => SEVERITY_NAMES.includes(severity))
+  );
+}
+
+function isPrefs(value: unknown): value is ThisScreenPrefs {
+  if (!isRecord(value) || value.v !== 1) return false;
+  const { listen, volume, voice, own_sound, muted_until } = value;
+  return (
+    (listen === 'all' || isStringArray(listen)) &&
+    SWITCHES.every((name) => typeof value[name] === 'boolean') &&
+    typeof volume === 'number' &&
+    volume >= 0 &&
+    volume <= 100 &&
+    (voice === null || typeof voice === 'string') &&
+    (own_sound === null || isOwnSound(own_sound)) &&
+    (muted_until === null || muted_until === 'manual' || typeof muted_until === 'number')
   );
 }
 
 /** This screen's choices from a stored value; the defaults for a value of any other shape. */
 export function parsePrefs(value: unknown): ThisScreenPrefs {
-  return validPrefs(value) ?? { ...DEFAULT_PREFS };
-}
-
-/** A clean copy of `value` when it has exactly the shape of this screen's choices, else null. */
-function validPrefs(value: unknown): ThisScreenPrefs | null {
-  if (!isRecord(value) || value.v !== 1) return null;
-  const { listen, sound, speech, browser_notifications, title_mark, start_without_click, volume, voice, own_sound, muted_until } = value;
-  const valid =
-    (listen === 'all' || isStringArray(listen)) &&
-    typeof sound === 'boolean' &&
-    typeof speech === 'boolean' &&
-    typeof browser_notifications === 'boolean' &&
-    typeof title_mark === 'boolean' &&
-    typeof start_without_click === 'boolean' &&
-    typeof volume === 'number' &&
-    Number.isFinite(volume) &&
-    volume >= 0 &&
-    volume <= 100 &&
-    (voice === null || typeof voice === 'string') &&
-    (own_sound === null || isOwnSound(own_sound)) &&
-    (muted_until === null || muted_until === 'manual' || (typeof muted_until === 'number' && Number.isFinite(muted_until)));
-  if (!valid) return null;
-  return {
-    v: 1,
-    listen: listen === 'all' ? 'all' : [...(listen as string[])],
-    sound: sound as boolean,
-    speech: speech as boolean,
-    browser_notifications: browser_notifications as boolean,
-    title_mark: title_mark as boolean,
-    start_without_click: start_without_click as boolean,
-    volume: volume as number,
-    voice: voice as string | null,
-    own_sound: own_sound === null ? null : { ...(own_sound as OwnSoundInfo), severities: [...(own_sound as OwnSoundInfo).severities] as Severity[] },
-    muted_until: muted_until as ThisScreenPrefs['muted_until'],
-  };
+  return isPrefs(value) ? value : { ...DEFAULT_PREFS };
 }
 
 function storage(): Storage | undefined {
@@ -96,8 +75,7 @@ function storage(): Storage | undefined {
 
 function readPrefs(): ThisScreenPrefs {
   try {
-    const raw = storage()?.getItem(PREFS_KEY);
-    return raw == null ? { ...DEFAULT_PREFS } : parsePrefs(JSON.parse(raw));
+    return parsePrefs(JSON.parse(storage()?.getItem(PREFS_KEY) ?? 'null'));
   } catch {
     return { ...DEFAULT_PREFS };
   }
@@ -128,11 +106,9 @@ export function getThisScreen(): ThisScreenPrefs {
  */
 export function setThisScreen(change: PrefsChange): void {
   const current = getThisScreen();
-  const patch = typeof change === 'function' ? change(current) : change;
-  const merged: ThisScreenPrefs = { ...current, ...patch, v: 1 };
-  if (typeof patch.volume === 'number') merged.volume = Math.round(Math.min(100, Math.max(0, patch.volume)));
-  const next = validPrefs(merged);
-  if (!next) return;
+  const next: ThisScreenPrefs = { ...current, ...(typeof change === 'function' ? change(current) : change) };
+  next.volume = Math.round(Math.min(100, Math.max(0, next.volume)));
+  if (!isPrefs(next)) return;
   usePrefsStore.setState({ prefs: next });
   writePrefs(next);
 }
@@ -142,14 +118,22 @@ export function reloadThisScreen(): void {
   usePrefsStore.setState({ prefs: readPrefs() });
 }
 
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
     // `key` is null when the whole storage was cleared.
     if (event.key === PREFS_KEY || event.key === null) reloadThisScreen();
   });
 }
 
-/** Whether this screen is muted at `now` (this screen's clock). */
-export function mutedNow(prefs: Pick<ThisScreenPrefs, 'muted_until'>, now: number): boolean {
-  return prefs.muted_until === 'manual' || (typeof prefs.muted_until === 'number' && now < prefs.muted_until);
+/** The longest mute that ends by itself. */
+export const LONGEST_MUTE_MS = 4 * 60 * 60_000;
+
+/**
+ * Whether this screen is muted at `now` (this screen's clock). A mute with
+ * more than the longest one left was chosen on a clock that has been put
+ * right since — a computer whose battery is empty starts in another year —
+ * and is over: until that clock came round again, nothing would ring here.
+ */
+export function mutedNow({ muted_until: until }: Pick<ThisScreenPrefs, 'muted_until'>, now: number): boolean {
+  return until === 'manual' || (until !== null && now < until && until - now <= LONGEST_MUTE_MS);
 }

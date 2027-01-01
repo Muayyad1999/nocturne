@@ -20,6 +20,7 @@ import {
   testNotificationWords,
   testSpokenLine,
   TEXT_LIMIT,
+  type Said,
   type VoiceInfo,
 } from './speech';
 
@@ -66,8 +67,13 @@ describe('speech', () => {
     expect(spokenLine(alert({ severity: 'high', rule_name: 'Interface down' }), PLAIN, 'firing')).toBe(
       'High alert: Interface down.',
     );
+    // A name that ends its own sentence is not given another end.
+    expect(spokenLine(alert({ rule_name: 'Is the core down?' }), PLAIN, 'firing')).toBe('Critical alert: Is the core down?');
+    // One of which nothing can be said leaves the severity, and where it is.
+    expect(spokenLine(alert({ rule_name: '🚨' }), DEVICE, 'firing')).toBe('Critical alert on CORE-SW1.');
     // The table's other rows.
     expect(burstLine(['critical', 'high', 'critical', 'medium', 'low'])).toBe('5 new alerts, 2 critical.');
+    expect(burstLine(['high', 'medium', 'low', 'high'], 1)).toBe('4 new alerts. 1 alert resolved.');
     expect(testSpokenLine('Nocturne screens')).toBe(
       'This is a test of the screen channel Nocturne screens. No device is in trouble.',
     );
@@ -184,7 +190,7 @@ describe('the speaker', () => {
 
   it('says one line at a time, and a newer line replaces the one waiting', () => {
     const fake = fakeSynthesis([local]);
-    const speaker = createSpeaker(fake.apis, () => {});
+    const speaker = createSpeaker(fake.apis);
     speaker.say('first', { voice: null, volume: 70 });
     speaker.say('second', { voice: null, volume: 70 });
     speaker.say('third', { voice: null, volume: 70 });
@@ -195,43 +201,103 @@ describe('the speaker', () => {
     expect(fake.spoken.map((utterance) => utterance.text)).toEqual(['first', 'third']);
   });
 
-  it('reports a refused line as sound that waits for a click, and says nothing without a local voice', () => {
+  it('gives up a line the platform refuses or cannot say, and no other; and says nothing without a local voice', () => {
     const fake = fakeSynthesis([local]);
-    const refused = vi.fn();
-    createSpeaker(fake.apis, refused).say('first', { voice: null, volume: 70 });
+    const broken = createSpeaker(fake.apis);
+    broken.say('first', { voice: null, volume: 70 });
+    broken.say('second', { voice: null, volume: 70 });
     fake.spoken[0]?.onerror?.({ error: 'not-allowed' } as SpeechSynthesisErrorEvent);
-    expect(refused).toHaveBeenCalledTimes(1);
+    broken.say('third', { voice: null, volume: 70 });
+    fake.spoken[1]?.onerror?.({ error: 'synthesis-failed' } as SpeechSynthesisErrorEvent);
+    expect(fake.spoken.map((utterance) => utterance.text)).toEqual(['first', 'second', 'third']);
 
     const remoteOnly = fakeSynthesis([{ voiceURI: 'Google UK English', lang: 'en-GB', localService: false }]);
-    const speaker = createSpeaker(remoteOnly.apis, () => {});
+    const speaker = createSpeaker(remoteOnly.apis);
     speaker.say('anything', { voice: 'Google UK English', volume: 70 });
     expect(remoteOnly.spoken).toEqual([]);
+  });
+
+  it('a line waits for its sound, and keeps its turn while newer ones come', async () => {
+    const fake = fakeSynthesis([local]);
+    const cancel = vi.spyOn(fake.apis.synthesis, 'cancel');
+    const speaker = createSpeaker(fake.apis);
+    const sound = () => {
+      let over = () => {};
+      const after = new Promise<void>((resolve) => (over = resolve));
+      return { options: { voice: null, volume: 70, after }, end: async () => (over(), await after) };
+    };
+    const texts = () => fake.spoken.map((utterance) => utterance.text);
+    const [one, two, three] = [sound(), sound(), sound()];
+    const first = speaker.say('first', one.options);
+    // In a storm a newer burst is there before the sound of this one is over.
+    speaker.say('second', two.options);
+    speaker.say('third', three.options);
+    expect([texts(), first.pending()]).toEqual([[], true]);
+    await one.end();
+    expect(texts()).toEqual(['first']);
+    // The newest is next, once the first has been said and its own sound is over, whichever comes last.
+    await two.end();
+    fake.spoken[0]?.onend?.(new Event('end') as SpeechSynthesisEvent);
+    expect(texts()).toEqual(['first']);
+    await three.end();
+    expect(texts()).toEqual(['first', 'third']);
+    fake.spoken[1]?.onend?.(new Event('end') as SpeechSynthesisEvent);
+
+    // Taken back while it waits for its sound it is never said, and the platform is not told to stop anything.
+    for (const giveUp of [() => speaker.stop(), (line: Said) => line.takeBack()]) {
+      const silenced = sound();
+      const line = speaker.say('silenced', silenced.options);
+      giveUp(line);
+      await silenced.end();
+      expect([texts(), line.pending()]).toEqual([['first', 'third'], false]);
+    }
+    expect(cancel).not.toHaveBeenCalled();
+
+    // Without a voice when its time has come it holds up nothing.
+    const none = fakeSynthesis([]);
+    const mute = createSpeaker(none.apis);
+    const late = sound();
+    const unsaid = mute.say('unsaid', late.options);
+    await late.end();
+    expect([none.spoken, unsaid.pending()]).toEqual([[], false]);
   });
 
   it('takes a line back while it is said, while it waits, and not once it is over', () => {
     const fake = fakeSynthesis([local]);
     const cancel = vi.spyOn(fake.apis.synthesis, 'cancel');
-    const speaker = createSpeaker(fake.apis, () => {});
+    const speaker = createSpeaker(fake.apis);
     const options = { voice: null, volume: 70 };
     const first = speaker.say('first', options);
     const second = speaker.say('second', options);
-    second();
+    second.takeBack();
     expect(cancel).not.toHaveBeenCalled();
     const third = speaker.say('third', options);
-    first();
+    first.takeBack();
     // Cut short, and the one waiting behind it goes on.
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(fake.spoken.map((utterance) => utterance.text)).toEqual(['first', 'third']);
     fake.spoken[1]?.onend?.(new Event('end') as SpeechSynthesisEvent);
-    third();
+    third.takeBack();
     expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('knows which lines are still to be heard', () => {
+    const fake = fakeSynthesis([local]);
+    const speaker = createSpeaker(fake.apis);
+    const [first, second, third] = ['first', 'second', 'third'].map((text) => speaker.say(text, { voice: null, volume: 70 }));
+    // The third took the place of the second, which nobody will hear.
+    expect([first, second, third].map((line) => line?.pending())).toEqual([true, false, true]);
+    fake.spoken[0]?.onend?.(new Event('end') as SpeechSynthesisEvent);
+    expect([first, third].map((line) => line?.pending())).toEqual([false, true]);
+    speaker.stop();
+    expect(third?.pending()).toBe(false);
   });
 
   it('is not held up for good by an engine that never says a line has ended', () => {
     vi.useFakeTimers();
     const fake = fakeSynthesis([local]);
     const cancel = vi.spyOn(fake.apis.synthesis, 'cancel');
-    const speaker = createSpeaker(fake.apis, () => {});
+    const speaker = createSpeaker(fake.apis);
     speaker.say('Critical alert: Device down.', { voice: null, volume: 70 });
     speaker.say('High alert: Interface down.', { voice: null, volume: 70 });
     vi.advanceTimersByTime(3_000);
@@ -247,14 +313,49 @@ describe('the speaker', () => {
     vi.useRealTimers();
   });
 
+  it('a line that is over does not cut a later one short, and none is said twice', () => {
+    vi.useFakeTimers();
+    const fake = fakeSynthesis([local]);
+    const cancel = vi.spyOn(fake.apis.synthesis, 'cancel');
+    const speaker = createSpeaker(fake.apis);
+    const options = { voice: null, volume: 70 };
+    speaker.say('first', options);
+    speaker.say('second', options);
+    vi.advanceTimersByTime(3_000);
+    fake.spoken[0]?.onend?.(new Event('end') as SpeechSynthesisEvent);
+    // The first one's time limit, four seconds after it began, went with it.
+    vi.advanceTimersByTime(3_000);
+    fake.spoken[1]?.onend?.(new Event('end') as SpeechSynthesisEvent);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(fake.spoken.map((utterance) => utterance.text)).toEqual(['first', 'second']);
+
+    speaker.say('stopped', options);
+    speaker.say('never said', options);
+    vi.advanceTimersByTime(3_000);
+    speaker.stop();
+    // A long line is given the time it takes: a hundred characters are twelve seconds.
+    const long = 'x'.repeat(100);
+    speaker.say(long, options);
+    vi.advanceTimersByTime(11_000);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    fake.spoken[3]?.onend?.(new Event('end') as SpeechSynthesisEvent);
+    expect(fake.spoken.map((utterance) => utterance.text)).toEqual(['first', 'second', 'stopped', long]);
+    // With nothing of its own to stop, it leaves the voice to who else uses it: the settings try one.
+    speaker.stop();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
   it('asks for the voices as soon as it is made: a browser loads them only when asked', () => {
     const fake = fakeSynthesis([local]);
     const voices = vi.spyOn(fake.apis.synthesis, 'getVoices');
-    createSpeaker(fake.apis, () => {});
+    createSpeaker(fake.apis);
     expect(voices).toHaveBeenCalledTimes(1);
-    // No speech in this browser at all.
-    const none = createSpeaker({ synthesis: undefined, Utterance: undefined }, () => {});
-    expect(() => none.say('anything', { voice: null, volume: 70 })()).not.toThrow();
-    expect(() => none.stop()).not.toThrow();
+    // No speech in this browser, or half of it.
+    for (const missing of [{ synthesis: undefined, Utterance: undefined }, { synthesis: undefined }, { Utterance: undefined }]) {
+      const none = createSpeaker({ ...fake.apis, ...missing });
+      expect(none.say('anything', { voice: null, volume: 70 }).pending()).toBe(false);
+      expect(() => none.stop()).not.toThrow();
+    }
   });
 });

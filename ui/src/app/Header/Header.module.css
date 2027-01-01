@@ -56,13 +56,18 @@
   margin-right: var(--sp-8);
 }
 
-/* Looks like a field, behaves like a button: it opens the command palette. */
+/*
+ * Looks like a field, behaves like a button: it opens the command palette. It
+ * gives way where the header has no room for it: a phone makes the whole page
+ * as wide as what sticks out, and the alert strip could be pushed off its edge.
+ */
 .search {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   align-items: center;
   gap: var(--sp-8);
   width: 260px;
+  min-width: 0;
   height: var(--control-md);
   padding: 0 var(--sp-6) 0 var(--sp-8);
   border: 1px solid var(--line);

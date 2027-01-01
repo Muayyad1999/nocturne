@@ -62,6 +62,8 @@ describe('the tab', () => {
     expect(link.getAttribute('href')).toBe(ALERT_ICON);
     vi.advanceTimersByTime(1_000);
     expect(document.title).toBe('Devices · Nocturne');
+    // Looked at every second, with nothing new to say.
+    attention.update(2, true);
     vi.advanceTimersByTime(1_000);
     expect(document.title).toBe('(!) 2 alerts — Nocturne');
     // The count follows what rings; the title never names an alert or a device.
@@ -80,12 +82,30 @@ describe('the tab', () => {
     expect(document.title).toBe('(!) 1 alert — Devices · Nocturne');
     vi.advanceTimersByTime(5_000);
     expect(document.title).toBe('(!) 1 alert — Devices · Nocturne');
+    // Asked for while the title alternates, it stops at the next thing there is to say.
+    reduced = false;
+    attention.update(2, true);
+    vi.advanceTimersByTime(1_000);
+    expect(document.title).toBe('Devices · Nocturne');
+    reduced = true;
+    attention.update(3, true);
+    vi.advanceTimersByTime(5_000);
+    expect(document.title).toBe('(!) 3 alerts — Devices · Nocturne');
 
     // Nothing rings any more.
     attention.update(0, true);
     expect(document.title).toBe('Devices · Nocturne');
     expect(link.getAttribute('href')).toBe('./favicon.svg');
+
+    // Closed while it rings in the background: the tab is as it was, and stays so.
+    reduced = false;
+    attention.update(1, true);
+    expect(link.getAttribute('href')).toBe(ALERT_ICON);
     attention.dispose();
+    doc.show();
+    doc.hide();
+    vi.advanceTimersByTime(1_000);
+    expect([document.title, link.getAttribute('href')]).toEqual(['Devices · Nocturne', './favicon.svg']);
   });
 
   it('with the tab mark off the title and icon are left alone', () => {

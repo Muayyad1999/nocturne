@@ -2,10 +2,10 @@
  * What the header shows for the current page. A page calls `usePageHeader`
  * once, at the top of its route component.
  *
- * The window title has one writer, `writeTitle`, which builds it from the
- * page's title and the alert mark local alerts put on a hidden tab
- * (`setTitleMark`). With two writers, a page changing its title would wipe
- * the mark, and the mark going would leave the previous page's title behind.
+ * The window title has one writer, which builds it from the page's title and
+ * the alert mark local alerts put on a hidden tab (`setTitleMark`). With two
+ * writers, a page changing its title would wipe the mark, and the mark going
+ * would leave the previous page's title behind.
  */
 
 import { useEffect, type ReactNode } from 'react';
@@ -55,14 +55,9 @@ export function windowTitle(pageTitle: string | null, mark: TitleMark | null): s
 }
 
 /** The one place `document.title` is written. */
-function writeTitle({ pageTitle, mark }: Pick<PageHeaderState, 'pageTitle' | 'mark'>): void {
-  if (typeof document === 'undefined') return;
-  const next = windowTitle(pageTitle, mark);
-  if (document.title !== next) document.title = next;
-}
-
-usePageHeaderStore.subscribe((state, previous) => {
-  if (state.pageTitle !== previous.pageTitle || state.mark !== previous.mark) writeTitle(state);
+usePageHeaderStore.subscribe(({ pageTitle, mark }) => {
+  const title = windowTitle(pageTitle, mark);
+  if (document.title !== title) document.title = title;
 });
 
 /**

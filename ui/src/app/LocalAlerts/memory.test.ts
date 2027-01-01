@@ -5,7 +5,18 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { fakeStorage, fullStorage } from './fakes.fixture';
-import { HEARD_KEY, lastingMemory, markSilenced, pruneHeard, pruneSilenced, readHeard, readSilenced, recordHeard, SILENCED_KEY } from './memory';
+import {
+  HEARD_KEY,
+  lastingMemory,
+  markSilenced,
+  pruneHeard,
+  pruneSilenced,
+  readHeard,
+  readSilenced,
+  recordHeard,
+  rewriteHeard,
+  SILENCED_KEY,
+} from './memory';
 
 describe('what a screen remembers', () => {
   it('is what the browser keeps, and what the page keeps where the browser will not', () => {
@@ -44,6 +55,9 @@ describe('what a screen remembers', () => {
     recordHeard(memory, [{ id: 'a', slot: 1 }], true, 61_000);
     expect(room).toHaveBeenCalledTimes(2);
     expect(JSON.parse(storage.getItem(HEARD_KEY) ?? '{}')).toEqual({ a: { slot: 1, rang: 2, at: 61_000 } });
+    // From then on it is shared again: what another tab writes is what this one reads.
+    recordHeard(lastingMemory(storage), [{ id: 'b', slot: 4 }], true, 90_000);
+    expect(readHeard(memory)).toMatchObject({ b: { slot: 4, rang: 1, at: 90_000 } });
   });
 
   it('keeps what another tab recorded, counts only what sounded, and drops what is over', () => {
@@ -53,25 +67,50 @@ describe('what a screen remembers', () => {
     expect(readHeard(memory)).toEqual({ a: { slot: 3, rang: 1, at: 1_000 }, b: { slot: 0, rang: 0, at: null } });
     recordHeard(memory, [{ id: 'c', slot: 0 }], true, 3_000, (id) => id === 'a');
     expect(Object.keys(readHeard(memory))).toEqual(['b', 'c']);
+    // Put right for one alert, which leaves the others as they were.
+    rewriteHeard(memory, { b: { slot: 1, rang: 0, at: null } });
+    expect(readHeard(memory)).toEqual({ b: { slot: 1, rang: 0, at: null }, c: { slot: 0, rang: 1, at: 3_000 } });
     pruneHeard(memory, new Set(['c']));
     expect(Object.keys(readHeard(memory))).toEqual(['c']);
 
     markSilenced(memory, 'a', 'silenced');
     markSilenced(memory, 'a', 'dismissed');
-    markSilenced(memory, 'b', 'silenced', (id) => id === 'a');
-    expect(readSilenced(memory)).toEqual({ b: 'silenced' });
+    markSilenced(memory, 'b', 'silenced');
+    expect(readSilenced(memory)).toEqual({ a: 'dismissed', b: 'silenced' });
+    markSilenced(memory, 'c', 'silenced', (id) => id === 'a');
+    expect(readSilenced(memory)).toEqual({ b: 'silenced', c: 'silenced' });
     pruneSilenced(memory, new Set());
     expect(readSilenced(memory)).toEqual({});
   });
 
+  it('writes nothing when nothing happened, for every write wakes every other tab', () => {
+    const storage = fakeStorage();
+    const memory = lastingMemory(storage);
+    recordHeard(memory, [{ id: 'a', slot: 0 }], true, 1_000);
+    markSilenced(memory, 'a', 'silenced');
+    const written = vi.spyOn(storage, 'setItem');
+    recordHeard(memory, [], true, 2_000);
+    rewriteHeard(memory, {});
+    pruneHeard(memory, new Set(['a']));
+    pruneSilenced(memory, new Set(['a']));
+    expect(written).not.toHaveBeenCalled();
+  });
+
   it('takes a value of another shape for nothing', () => {
     const storage = fakeStorage();
-    storage.setItem(HEARD_KEY, '{"a":{"slot":"two"},"b":7,"c":{"slot":1,"rang":1,"at":null}}');
-    storage.setItem(SILENCED_KEY, '["a"]');
     const memory = lastingMemory(storage);
-    expect(readHeard(memory)).toEqual({ c: { slot: 1, rang: 1, at: null } });
-    expect(readSilenced(memory)).toEqual({});
-    storage.setItem(HEARD_KEY, 'not json');
-    expect(readHeard(memory)).toEqual({});
+    const heard = { slot: 1, rang: 1, at: 5 };
+    storage.setItem(
+      HEARD_KEY,
+      JSON.stringify({ whole: heard, never: { ...heard, at: null }, a: null, b: 7, c: [1], d: { ...heard, slot: '1' }, e: { ...heard, rang: null }, f: { ...heard, at: '5' } }),
+    );
+    expect(readHeard(memory)).toEqual({ whole: heard, never: { ...heard, at: null } });
+    storage.setItem(SILENCED_KEY, '{"a":"silenced","b":"dismissed","c":"loud","d":null}');
+    expect(readSilenced(memory)).toEqual({ a: 'silenced', b: 'dismissed' });
+    for (const odd of ['["silenced"]', '"silenced"', 'null', '7', 'not json', '']) {
+      storage.setItem(HEARD_KEY, odd);
+      storage.setItem(SILENCED_KEY, odd);
+      expect([readHeard(memory), readSilenced(memory)], odd).toEqual([{}, {}]);
+    }
   });
 });

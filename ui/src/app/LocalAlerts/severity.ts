@@ -34,15 +34,6 @@ export function severityWord(severity: Severity): string {
   return WORD[severity] ?? 'Unknown';
 }
 
-/** The worst of `severities`, or null when there are none. */
-export function worstOf(severities: Iterable<Severity>): Severity | null {
-  let worst: Severity | null = null;
-  for (const severity of severities) {
-    if (worst === null || severityRank(severity) < severityRank(worst)) worst = severity;
-  }
-  return worst;
-}
-
 /**
  * As Monitoring colours them: the two most serious levels share a hue and
  * are told apart by their word, never by colour alone.
