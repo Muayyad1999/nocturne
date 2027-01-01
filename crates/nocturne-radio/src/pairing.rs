@@ -427,14 +427,14 @@ impl<'a> Judge<'a> {
     fn words_for(&mut self, [registered, named]: [bool; 2], spoke: [bool; 2]) {
         let (master, slave) = (self.title(MASTER), self.title(SLAVE));
         let [master_end, slave_end] = &self.link.ends;
-        let alone = master_end
+        let takes_one = master_end
             .spot()
             .is_some_and(|on| serves_one(self.air, &on));
         let evidence = &mut self.out.evidence;
         if registered {
             evidence.push(format!("{slave} is the one station registered on {master}"));
             // What makes a link with somebody nobody knows.
-            if slave_end.device_id.is_none() && alone {
+            if slave_end.device_id.is_none() && takes_one {
                 evidence.push(format!("{master} takes one station only"));
             }
         }

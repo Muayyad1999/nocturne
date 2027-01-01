@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-radio --no-fail-fast", "cargo clippy -p nocturne-radio --all-targets -- -D warnings"], "tests": [], "keep": []}

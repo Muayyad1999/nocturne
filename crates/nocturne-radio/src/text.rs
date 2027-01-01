@@ -12,10 +12,15 @@ pub const LONGEST: usize = 120;
 /// One line of it, no longer than [`LONGEST`]. `None` when nothing is left.
 pub fn one_line(text: &str) -> Option<String> {
     let plain = |ch: char| match ch {
-        _ if ch.is_control() || reorders_a_line(ch) => ' ',
-        _ => ch,
+        // Nobody sees them, so nobody misses them: a name in Arabic or
+        // Hebrew may well have one in the middle of a word.
+        _ if reorders_a_line(ch) => None,
+        '\u{2028}' | '\u{2029}' => Some(' '),
+        _ if ch.is_control() => Some(' '),
+        _ => Some(ch),
     };
-    let mut line: String = text.trim().chars().take(LONGEST + 1).map(plain).collect();
+    let plain = text.trim().chars().filter_map(plain);
+    let mut line: String = plain.take(LONGEST + 1).collect();
     if line.chars().count() > LONGEST {
         line = line.chars().take(LONGEST - 1).chain(['…']).collect();
     }
@@ -23,12 +28,12 @@ pub fn one_line(text: &str) -> Option<String> {
     (!line.is_empty()).then(|| line.to_string())
 }
 
-/// What ends a line without being a control character, or makes the rest of
-/// it read in another order than it was written.
+/// The marks that make what follows, or what stands beside them, read in
+/// another order than it was written.
 fn reorders_a_line(ch: char) -> bool {
     matches!(
         ch,
-        '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{061c}'
+        '\u{200e}' | '\u{200f}' | '\u{061c}'
             | '\u{202a}'..='\u{202e}'
             | '\u{2066}'..='\u{2069}'
     )
@@ -48,7 +53,9 @@ mod tests {
                 Some("house  Deleted device `CORE`"),
             ),
             ("\u{1b}[2Jhouse\u{0}", Some("[2Jhouse")),
-            ("house \u{202e}7-REWOT", Some("house  7-REWOT")),
+            ("house \u{202e}7-REWOT", Some("house 7-REWOT")),
+            ("برج\u{200f} 7", Some("برج 7")),
+            ("house\u{2028}7", Some("house 7")),
             ("", None),
             ("\n\t\u{0} \u{2028}", None),
         ] {
