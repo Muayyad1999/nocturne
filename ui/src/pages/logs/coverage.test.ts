@@ -83,7 +83,7 @@ function status(over: {
       records: 0,
       counted: 0,
       dropped: 0,
-      drops: { queue_full: 0, no_room: 0, unclaimed: 0, unreadable: 0 },
+      drops: { queue_full: 0, no_room: 0, unclaimed: 0, repeated: 0, unreadable: 0 },
       queued: 0,
       rate_per_minute: 0,
       last_at: null,

@@ -62,6 +62,8 @@ const ROS_LOGIN_FAILURE: &str =
 // the words alone (`LogRule::topics`). In front of the topics there is
 // nothing, a time and a name, or the priority (`<30>interface,info …`).
 
+/// How each of them begins; left out where the topics are shown to a person.
+pub(super) const ROS_BEGINS: &str = r"(?:^|[\s>])";
 const ROS_SYSTEM: &str = r"(?:^|[\s>])system,info ";
 const ROS_INTERFACE: &str = r"(?:^|[\s>])interface,info ";
 const ROS_OSPF: &str = r"(?:^|[\s>])\S*ospf\S* ";

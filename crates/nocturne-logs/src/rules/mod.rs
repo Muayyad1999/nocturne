@@ -988,17 +988,10 @@ pub(crate) fn check(rule: &LogRule, other: &dyn Fn(&str) -> Option<LogRule>) -> 
             )));
         }
     }
-    if let Some(unless) = &rule.clear_unless_pattern {
-        if rule.clear_pattern.is_none() {
-            return Err(AppError::invalid(
-                "a pattern that keeps a line from clearing the alert needs a clearing pattern to keep back",
-            ));
-        }
-        Regex::new(unless).map_err(|err| {
-            AppError::invalid(format!(
-                "the pattern that keeps a line from clearing does not compile: {err}"
-            ))
-        })?;
+    if rule.clear_unless_pattern.is_some() && rule.clear_pattern.is_none() {
+        return Err(AppError::invalid(
+            "a pattern that keeps a line from clearing the alert needs a clearing pattern to keep back",
+        ));
     }
     if let Some(clear) = &rule.clear_pattern {
         if !raises_alert {
@@ -1148,7 +1141,7 @@ pub fn test(app: &App, rule: &LogRule, line: &str) -> AppResult<RuleTest> {
             } else if compiled.hit(line, words.as_deref(), severity).is_some() {
                 format!(
                     "the words match, but the line does not carry the topics RouterOS writes in front of them (`{}`). Without them (`bsd-syslog=yes`) the rule only counts it for a device whose type is RouterOS",
-                    rule.topics.trim_start_matches(r"(?:^|\s)").trim()
+                    rule.topics.trim_start_matches(builtin::ROS_BEGINS).trim()
                 )
             } else {
                 "the pattern does not match this line".into()

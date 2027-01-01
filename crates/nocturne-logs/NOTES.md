@@ -9,26 +9,24 @@ pattern rules (thresholds, per-instance throttling, alerts that clear, the
 security built-ins, the trap built-ins), correlation, device log buffers,
 `logs.ingest` for lab devices, forwarding to a log platform (syslog over
 UDP, TCP and TLS as RFC 5424 or JSON; JSON over HTTPS to an event
-collector) and the flow collector (NetFlow v5, v9 and IPFIX into one-minute
+collector) and the flow collector (NetFlow v1, v5, v9 and IPFIX into one-minute
 buckets of the biggest talkers, in memory, kept a day; `flows.top`,
 `flows.exporters`): done.
 
 The flow collector has met softflowd 1.1.0 (v5, v9, IPFIX, with and
 without sampling) and nfdump 1.7.3's `nfreplay` (v5, v9), both run on this
-machine against traffic written by hand as a capture file, and nothing
-else: no datagram in its tests was sent by a router or a switch, and no
-exporter in them reports interface numbers.
+machine against traffic written by hand as a capture file, and RouterOS
+7.16.2 and 6.49.17 (CHR virtual machines, 1 January 2027; v1, v5, v9 and
+IPFIX, several at once). No other router or switch has sent it anything.
 
 The forwarders have met listeners written in their own tests and nothing
 else: no Splunk, no rsyslog, no syslog-ng, no Graylog has received a byte
 from them. The HTTP event collector envelope and the `Authorization:
 Splunk` header are written from what that interface is documented to take.
 
-The trap receiver has met net-snmp's `snmptrap` and `snmpinform` and
-nothing else: no datagram in its tests was sent by a switch or a router.
+The trap receiver has met net-snmp's `snmptrap` and `snmpinform` and the
+same two versions of RouterOS, and no switch.
 
-276 tests (120 unit, 156 through `App::rpc` and real sockets — two of
-those run inside another test, in a process of their own),
 `cargo clippy -p nocturne-logs --all-targets -- -D warnings` clean,
 `cargo fmt -p nocturne-logs --check` clean, no `unsafe`.
 
@@ -46,6 +44,8 @@ src/
   flows/
     mod.rs      the flow collector: the engine's socket and bounded queue,
                 the counting task, its status; flows.top, flows.exporters
+    once.rs     an exporter that sends the same flows in several versions
+                at once is counted once
     table.rs    what is remembered: per exporter, a bucket a minute, the
                 biggest talkers six ways, `other`, and every ceiling
     label.rs    the service behind a port, the name of a marking (from
@@ -67,7 +67,7 @@ src/
     mod.rs      evaluate (threshold → throttle → signal), clearing, the
                 sweep, the ordered queue of calls to the monitor,
                 logs.rules.*
-    builtin.rs  33 built-in rules: 29 by platform and 4 on the standard
+    builtin.rs  35 built-in rules: 31 by platform and 4 on the standard
                 notifications, each with its sourced line
     track.rs    what a rule remembers per (device, instance), and its caps
   forward/
@@ -80,6 +80,8 @@ src/
                 client and what an error of its may say
   correlate.rs  logs.around: the line next to what else was known
   pull.rs       logs.pull: `show logging` / `/log print` into the same store
+  routeros.rs   RouterOS's own log as it prints it: its clock, its ways of
+                writing a time, rows its console breaks, link lines
   setup.rs      logs.device_setup: the syslog and trap lines that would
                 point a device here (a table that belongs in the profiles)
 tests/
@@ -95,6 +97,10 @@ tests/
                 spelled, a datagram's equal for a lab, a simulated
                 port-security violation end to end
   devices.rs    pulling a buffer, de-duplication, device_setup per platform
+  routeros.rs   what RouterOS 7.16.2 and 6.49.17 printed, sent and exported,
+                recorded (`fixtures/routeros/SOURCE.md` says how): the log,
+                syslog in both forms, the wordings of a change, interface
+                names, traps, flows
   forwarding.rs a UDP socket, a TCP listener, a TLS listener and an HTTPS
                 endpoint (certificates made in the test) as collectors:
                 what arrives is the stored row, the audit trail and a lab's
@@ -530,8 +536,9 @@ asks again); naming an interface from the exporter's own option data
   a burst, it is the number the drop counter is about, and without it the
   drop behaviour can only be tested by overwhelming a machine.
 * **`tcp_port: 0` means "no TCP listener"**, not "ephemeral". Tests that want
-  an ephemeral TCP port ask the OS for a free one and retry if it was taken
-  in between (`tests/support/mod.rs`).
+  an ephemeral one call `syslog::take_any_tcp_port` and the receiver itself
+  binds port 0: a port looked up first can be taken by another test before
+  the receiver gets to it.
 * **Everything kept is redacted** (`guard.rs`) through
   `nocturne_ai::Redactor`. Forty-odd regular expressions per line is too much
   at twenty thousand lines a minute, so a cheap case-insensitive scan for the
@@ -745,17 +752,10 @@ a rebind forgot; the syslog writer's batch the database refused.
   `%PARSER-5-CFGLOG_LOGGEDCMD`, FortiGate `msg="… set psksecret ENC …"`.
   This crate once carried unanchored copies; the fix went upstream and
   `guard.rs` now uses the shared redactor with nothing added.
-* **The syslog parser does not read two shapes the documentation prints.**
-  A line stamped with an uptime and no priority (`00:22:51: %PORT_SECURITY-2-…`,
-  `service timestamps log uptime`) and a RouterOS line as `/log print`
-  shows it (`dec/10/2007 10:40:06 system,error,critical …`) both come back
-  with no mnemonic and no severity. The rules still match (they read the
-  raw line), but such a line is stored as "severity unknown" — and
-  `logs.pull` stores RouterOS rows in exactly the second shape: run against
-  a `/log print` row, `pull::store` kept it with no severity, no mnemonic
-  and `ts_source: received` (the device's own date unused). Not fixed here;
-  the fix belongs in `nocturne_netprobe::syslog::parse` or in
-  `pull::buffer_lines`.
+* **The syslog parser does not read a line stamped with an uptime and no
+  priority** (`00:22:51: %PORT_SECURITY-2-…`, `service timestamps log
+  uptime`): no mnemonic and no severity. The rules still match, because they
+  read the raw line, but it is stored as "severity unknown".
 * **`nocturne_app::testing::lab` creates devices with no address**, which is
   exactly what a log receiver needs one for; every test here sets it with
   `devices.update` first. A `lab_with_addresses` helper, or an address per

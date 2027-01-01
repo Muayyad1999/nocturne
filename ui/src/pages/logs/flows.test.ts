@@ -190,7 +190,8 @@ describe('whose traffic', () => {
 
   it('says what had to be put right in an exporter’s records, by name, and nothing of the others', () => {
     expect(exporterNotes(EXPORTERS)).toEqual([]);
-    const [stranger, core] = EXPORTERS;
+    const stranger = EXPORTERS[0]!;
+    const core = EXPORTERS[1]!;
     const twice = 'Sends the same flows as NetFlow v5 and NetFlow v9 at once; each is counted once.';
     expect(exporterNotes([{ ...stranger, notes: [twice], repeated: 204 }, core])).toEqual([
       { address: '127.0.0.2', name: '127.0.0.2', text: `${twice} 204 repeated records left out so far.` },
