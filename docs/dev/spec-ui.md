@@ -265,8 +265,10 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
     "Engine online" then says that a dead connection is noticed late. An older
     page does not ask for heartbeats and gets none.
   * Connecting has a limit of 10 s, then 20 s for each further attempt.
-  * **Calls** are told apart by a list of those that only read, each by its
-    full name; whatever is not on it is taken for a change. A read is given up
+  * **Calls** are told apart by a list, `ui/src/api/methods.json`, in which every
+    method stands by its full name either under `reads` or under `changes`. A
+    test of the server fails for a method that stands in neither; the page takes
+    one it does not know for a change. A read is given up
     (`unavailable`) as soon as the connection is found dead (or was closed, and
     the next attempt met with silence);
     one that only reads what the engine has stored also when its answer has not

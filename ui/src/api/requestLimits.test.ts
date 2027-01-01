@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { changes, reads } from './methods.json';
 import { requestKind } from './requestLimits';
 
 describe('requestKind', () => {
@@ -13,6 +14,11 @@ describe('requestKind', () => {
       const expected = method === 'ipam.export' ? 'change' : 'read';
       expect(requestKind(method), method).toBe(expected);
     }
+  });
+
+  it('goes by the list the server is tested against', () => {
+    expect(reads.filter((method) => requestKind(method) === 'change')).toEqual([]);
+    expect(changes.filter((method) => requestKind(method) !== 'change')).toEqual([]);
   });
 
   it('takes everything else for a change, a method nobody has heard of among them', () => {

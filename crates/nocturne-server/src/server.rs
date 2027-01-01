@@ -518,7 +518,11 @@ mod tests {
     #[tokio::test]
     async fn a_lock_that_was_missed_among_dropped_events_counts_as_one() {
         let calls = Calls::default();
-        let begin = || calls.begin("devices.create", "a", b"body").unwrap();
+        let begin = || {
+            calls
+                .begin("devices.create", &json!({}), "a", b"body")
+                .unwrap()
+        };
         let Begun::New(ticket, _) = begin() else {
             panic!("nothing was called yet");
         };

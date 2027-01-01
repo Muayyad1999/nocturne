@@ -564,34 +564,53 @@ async fn json_of(response: reqwest::Response) -> Value {
     serde_json::from_slice(&response.bytes().await.unwrap()).unwrap()
 }
 
-/// The page gives a read up, and lets a browser repeat it, because it knows it
-/// by its full name (`ui/src/api/requestLimits.ts`). A name that is there and
-/// not here protects nobody; one that changes something must not be there.
-#[tokio::test]
-async fn what_the_page_takes_for_a_read_exists_and_leaves_no_trace() {
-    let source = include_str!("../../../../ui/src/api/requestLimits.ts");
-    let names: Vec<&str> = source
-        .split_once("// The reads begin here.")
-        .and_then(|(_, rest)| rest.split_once("// The reads end here."))
-        .expect("the list of reads is between its two marks")
-        .0
-        .split_whitespace()
-        .filter(|word| word.contains('.') && !word.contains('`'))
-        .collect();
-    assert!(names.len() > 100, "{names:?}");
+/// `reads` or `changes` of the one list that the page and these tests share.
+fn methods_listed_as(kind: &str) -> Vec<String> {
+    let lists: Value = serde_json::from_str(include_str!("../../../../ui/src/api/methods.json"))
+        .expect("methods.json is JSON");
+    serde_json::from_value(lists[kind].clone()).expect("a list of names")
+}
 
+/// The page gives a read up and asks it anew; a change it waits for, and never
+/// sends again. Somebody has to say of each method which of the two it is.
+#[test]
+fn every_method_is_said_to_read_or_to_change() {
+    let (reads, changes) = (methods_listed_as("reads"), methods_listed_as("changes"));
+    let both: Vec<&String> = reads.iter().filter(|name| changes.contains(name)).collect();
+    assert!(both.is_empty(), "these stand in both lists: {both:?}");
+    for list in [&reads, &changes] {
+        assert!(list.is_sorted_by(|a, b| a < b), "sorted, and each once");
+    }
+    let neither: Vec<String> = crate::support::test_app()
+        .methods()
+        .into_iter()
+        .map(|name| name.to_string())
+        .filter(|name| !reads.contains(name) && !changes.contains(name))
+        .collect();
+    assert!(
+        neither.is_empty(),
+        "ui/src/api/methods.json does not know these methods: {neither:?}. Put each under `reads` \
+         if it only reads (it writes no audit entry and starts no job, so it may be asked twice), \
+         and under `changes` if it may change anything or if you are not sure. If it hands out a \
+         password, a key or text in clear, add it to SECRET_ANSWERS in \
+         crates/nocturne-server/src/calls.rs as well."
+    );
+}
+
+/// What may be asked twice must change nothing. A name that this build does not
+/// have (the other edition's, or one that lands later) does no harm.
+#[tokio::test]
+async fn what_the_page_takes_for_a_read_leaves_no_trace() {
+    let names = methods_listed_as("reads");
     let server = TestServer::start().await;
     let methods = server.app.methods();
-    let has_billing = methods.iter().any(|method| method.starts_with("isp."));
-    let missing: Vec<&&str> = names
-        .iter()
-        .filter(|name| !methods.contains(name) && (has_billing || !name.starts_with("isp.")))
-        .collect();
-    assert!(missing.is_empty(), "no method has these names: {missing:?}");
 
     let before = server.call("audit.list", json!({"limit": 500})).await;
     let jobs = server.call("jobs.list", json!({})).await;
-    for name in names.iter().filter(|name| methods.contains(name)) {
+    for name in names
+        .iter()
+        .filter(|name| methods.iter().any(|method| method == name))
+    {
         // Most refuse an empty question; whatever does not must change nothing.
         let _ = server.app.rpc(name, json!({})).await;
     }

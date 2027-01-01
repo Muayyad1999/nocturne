@@ -18,6 +18,7 @@
  */
 
 import { RpcError, unknownOutcomeError, unreachableError } from './errors';
+import { reads } from './methods.json';
 
 /** For a read of what the engine has stored, until its answer begins. */
 export const READ_MS = 60_000;
@@ -45,200 +46,15 @@ export const CHANGE_WHILE_LOST_MS = 30_000;
  * treated as a change, so a method nobody thought of is waited for, sent with
  * a name of its own, and never called unfinished when it was done. A rule
  * ("whatever ends in `list`") would one day be wrong about a method written
- * long after it. The server's tests check that each of these exists and leaves
- * no trace (`what_the_page_takes_for_a_read_exists_and_leaves_no_trace`).
+ * long after it.
+ *
+ * `methods.json` has every method in one of two lists: `reads`, and `changes`
+ * for what may change something. A name that this build does not have does no
+ * harm there. The server's tests read the same file
+ * (`crates/nocturne-server/tests/it/rpc.rs`): they refuse a method that stands
+ * in neither list or in both, and a read that leaves a trace.
  */
-const READS = new Set(
-  `
-  // The reads begin here.
-  ai.chats.get
-  ai.chats.list
-  ai.presets
-  ai.providers.list
-  ai.providers.presets
-  ai.status
-  ai.tools
-  ai.usage
-  alerts.get
-  alerts.list
-  alerts.rules.list
-  alerts.summary
-  ansible.status
-  app.info
-  app.methods
-  audit.actions
-  audit.list
-  audit.search
-  changes.get
-  changes.list
-  changes.preview
-  checks.get
-  checks.history
-  checks.kinds
-  checks.list
-  collect.get
-  collect.status
-  compliance.policies.get
-  compliance.policies.list
-  compliance.policies.validate
-  compliance.results
-  compliance.runs
-  config.compare
-  config.devices
-  config.diff
-  config.drift
-  config.get
-  config.intended.get
-  config.latest
-  config.missing
-  config.search
-  config.unsaved
-  config.versions
-  credentials.list
-  design.examples
-  design.validate
-  detections.list
-  detections.recent
-  devices.facets
-  devices.get
-  devices.list
-  discovery.ignored
-  discovery.preview
-  discovery.scan_get
-  discovery.scans
-  evidence.get
-  evidence.list
-  flows.exporters
-  flows.top
-  handover.get
-  handover.list
-  hostkeys.list
-  hostkeys.refused
-  incidents.get
-  incidents.list
-  incidents.suggest_links
-  insights.checks
-  insights.coverage
-  insights.get
-  insights.list
-  ipam.address.get
-  ipam.conflicts
-  ipam.next_address
-  ipam.next_prefix
-  ipam.prefix.get
-  ipam.prefixes
-  ipam.reconcile
-  ipam.search
-  ipam.summary
-  ipam.vlans
-  isp.arrears
-  isp.capacity
-  isp.credits
-  isp.currencies
-  isp.customer.get
-  isp.customers
-  isp.invoice.get
-  isp.invoices
-  isp.links
-  isp.margin
-  isp.payments
-  isp.revenue
-  isp.subscriptions
-  isp.summary
-  isp.tariffs
-  isp.usage
-  jobs.get
-  jobs.list
-  labs.catalog
-  labs.examples
-  labs.fault.list
-  labs.flow.list
-  labs.get
-  labs.links
-  labs.list
-  labs.node.metrics
-  labs.node.tables
-  labs.packets
-  logs.around
-  logs.bursts
-  logs.forward.list
-  logs.histogram
-  logs.query
-  logs.rules.list
-  logs.sources
-  logs.status
-  logs.top
-  maintenance.list
-  metrics.query
-  metrics.query_many
-  metrics.series
-  metrics.top
-  monitor.interfaces
-  monitor.qos
-  monitor.status
-  notes.get
-  notes.list
-  notify.channels.list
-  overview.get
-  playbooks.get
-  playbooks.list
-  playbooks.run_get
-  playbooks.runs
-  playbooks.validate
-  probe.history
-  probe.history.get
-  probe.syslog.messages
-  probe.syslog.status
-  profiles.get
-  profiles.list
-  profiles.validate
-  reports.get
-  reports.kinds
-  reports.list
-  runner.compare
-  runner.get
-  runner.runs
-  runner.search
-  schedules.list
-  schedules.preview
-  search.query
-  settings.all
-  settings.get
-  sftp.list
-  sftp.stat
-  tasks.get
-  tasks.list
-  templates.get
-  templates.list
-  templates.validate
-  terminal.attach
-  terminal.classify
-  terminal.list
-  terminal.logs.list
-  terminal.logs.read
-  terminal.serial_ports
-  terminal.snippets.list
-  tftp.status
-  tools.diff
-  tools.list
-  tools.reference
-  tools.reference.tables
-  topology.changes
-  topology.get
-  topology.manual.list
-  topology.neighbors
-  topology.path
-  topology.rates
-  topology.views
-  triggers.get
-  triggers.list
-  vault.state
-  // The reads end here.
-`
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '' && !line.startsWith('//')),
-);
+const READS: ReadonlySet<string> = new Set(reads);
 
 /** Keys on their way to a device: the engine passes them on and answers at once. */
 const KEYS = /^terminal\.input(?:_many)?$/;

@@ -20,6 +20,7 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -54,9 +55,9 @@ const KEYS: [&str; 2] = ["terminal.input", "terminal.input_many"];
 
 /// The methods whose answer may be a secret, each by its full name: a password
 /// or a key, a configuration in clear, what a device printed. Whoever waits for
-/// one gets it, and then it is gone from here. (Reads are not in question:
-/// the page gives them no name, `ui/src/api/requestLimits.ts`.) The server's
-/// tests check that each of these exists.
+/// one gets it, and then it is gone from here. So is every answer that was
+/// asked for with [`redact: false`](asks_for_clear_text), whatever the method.
+/// (The page gives a read no name, `ui/src/api/requestLimits.ts`; a script may.)
 const SECRET_ANSWERS: &[&str] = &[
     // The secret answers begin here.
     "ansible.export_playbook",
@@ -67,7 +68,12 @@ const SECRET_ANSWERS: &[&str] = &[
     "labs.export",
     "labs.node.config",
     "labs.node.config_set",
+    "places.secret.show",
+    "playbooks.run_get",
+    "runner.compare",
     "runner.export",
+    "runner.get",
+    "runner.search",
     "sftp.read_text",
     "templates.render",
     "terminal.snapshot",
@@ -81,6 +87,18 @@ const SECRET_ANSWERS: &[&str] = &[
     "tools.secret.identify",
     // The secret answers end here.
 ];
+
+/// Whether the caller wants to see what is hidden otherwise. One name for it is
+/// used all over the application, and what comes back is not for keeping.
+fn asks_for_clear_text(params: &Value) -> bool {
+    match params {
+        Value::Object(fields) => fields.iter().any(|(name, value)| {
+            (name == "redact" && *value == false) || asks_for_clear_text(value)
+        }),
+        Value::Array(items) => items.iter().any(asks_for_clear_text),
+        _ => false,
+    }
+}
 
 /// How often what is too old is looked for.
 const TIDY: Duration = Duration::from_secs(60);
@@ -209,8 +227,15 @@ pub(crate) fn call_id(headers: &HeaderMap) -> Result<Option<&str>, ApiError> {
 }
 
 impl Calls {
-    /// Take on the call `id` of `method` with the request body `asked`.
-    pub(crate) fn begin(&self, method: &str, id: &str, asked: &[u8]) -> Result<Begun, ApiError> {
+    /// Take on the call `id` of `method` with `params`; `asked` is the whole
+    /// request body.
+    pub(crate) fn begin(
+        &self,
+        method: &str,
+        params: &Value,
+        id: &str,
+        asked: &[u8],
+    ) -> Result<Begun, ApiError> {
         let (book, other) = if KEYS.contains(&method) {
             (&self.keys, &self.others)
         } else {
@@ -247,7 +272,7 @@ impl Calls {
                 book: book.clone(),
                 id: id.to_owned(),
                 outcome: sender,
-                keep: !SECRET_ANSWERS.contains(&method),
+                keep: !SECRET_ANSWERS.contains(&method) && !asks_for_clear_text(params),
                 purges: known.purges,
                 is_over: false,
             },
@@ -395,14 +420,16 @@ impl Waiting {
 mod tests {
     use super::*;
     use crate::envelope;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     async fn answer(text: &str) -> Answer {
         Answer::of(envelope::success(json!(text))).await
     }
 
     fn begin(calls: &Calls, id: &str) -> Begun {
-        calls.begin("devices.create", id, b"body").unwrap()
+        calls
+            .begin("devices.create", &Value::Null, id, b"body")
+            .unwrap()
     }
 
     async fn read(waiting: Waiting) -> Value {
@@ -511,10 +538,14 @@ mod tests {
     #[tokio::test]
     async fn a_name_used_for_another_call_is_an_error_and_not_somebody_elses_answer() {
         let calls = Calls::default();
-        let _running = first(calls.begin("x.save", "a", b"one").unwrap());
-        assert!(calls.begin("x.save", "a", b"two").is_err());
+        let _running = first(calls.begin("x.save", &Value::Null, "a", b"one").unwrap());
+        assert!(calls.begin("x.save", &Value::Null, "a", b"two").is_err());
         // Nor across the two books.
-        assert!(calls.begin("terminal.input", "a", b"one").is_err());
+        assert!(
+            calls
+                .begin("terminal.input", &Value::Null, "a", b"one")
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -561,8 +592,24 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_secret_is_given_to_whoever_waits_for_it_and_kept_for_nobody() {
+        let in_clear = json!({"items": [{"id": "r1", "redact": false}]});
+        for (method, params) in [("tools.password", &json!({})), ("x.show", &in_clear)] {
+            is_kept_for_nobody(method, params).await;
+        }
+
         let calls = Calls::default();
-        let ask = || calls.begin("tools.password", "a", b"body").unwrap();
+        let ask = || {
+            calls
+                .begin("x.show", &json!({"redact": true}), "a", b"body")
+                .unwrap()
+        };
+        first(ask()).0.finish(answer("******").await);
+        assert_eq!(read(again(ask())).await["result"], "******");
+    }
+
+    async fn is_kept_for_nobody(method: &str, params: &Value) {
+        let calls = Calls::default();
+        let ask = || calls.begin(method, params, "a", b"body").unwrap();
         let (ticket, waiting) = first(ask());
         let during = again(ask());
         ticket.finish(answer("hunter2").await);
@@ -585,7 +632,7 @@ mod tests {
         for n in 0..=MAX_CALLS {
             first(
                 calls
-                    .begin("terminal.input", &format!("k{n}"), b"x")
+                    .begin("terminal.input", &Value::Null, &format!("k{n}"), b"x")
                     .unwrap(),
             )
             .0
