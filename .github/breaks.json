@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a device type pattern is read for the whole text again",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "        .multi_line(true)\n        .crlf(true)\n        .build()",
+  "new": "        .build()",
+  "test": "cargo test -p nocturne-ai --lib redact"
+ },
+ {
+  "name": "the RouterOS pattern stops at the first quote",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "    - '(?:^|[\\s.])(?:[\\w-]*(?:password|passphrase|secrets?|(?:shared|protection|private|auth|enc|encryption|authentication|md5)-key|key-val|static-key-\\d|trap-community)|key|cak|pin|sim-pin)=(?:\\\\\\r?\\n\\s*)?\"(?P<secret>(?:[^\"\\\\]|\\\\(?:.|\\r?\\n))*)\"'",
+  "new": "    - '(?:^|[\\s.])(?:[\\w-]*(?:password|passphrase|secrets?|(?:shared|protection|private|auth|enc|encryption|authentication|md5)-key|key-val|static-key-\\d|trap-community)|key|cak|pin|sim-pin)=(?:\\\\\\r?\\n\\s*)?\"(?P<secret>[^\"]*)\"'",
+  "test": "cargo test -p nocturne-config --lib own_pattern"
+ },
+ {
+  "name": "a known value is replaced inside a placeholder",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "            out.push_str(made.as_str());\n            last = made.end();",
+  "new": "            out.push_str(&made.as_str().replace(value, &token));\n            last = made.end();",
+  "test": "cargo test -p nocturne-ai --lib redact"
+ }
+]
