@@ -17,6 +17,7 @@ export {
   useOwnSoundProblem,
 } from './ownSound';
 export type { PrefsChange } from './prefs';
+export { alertAcknowledged, readFiringAgain } from './reach';
 export {
   chooseVoice,
   notificationWords,
