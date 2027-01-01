@@ -446,3 +446,84 @@ async fn the_finds_of_a_big_scan_are_paged() {
         "invalid"
     );
 }
+
+#[tokio::test]
+async fn a_screen_that_asks_for_everything_at_once_gets_the_largest_page_there_is() {
+    let (lab, _probes) = support::lab(&[]).await;
+    let scan = Scan {
+        id: "huge".into(),
+        kind: "sweep".into(),
+        state: "finished".into(),
+        started_at: 1,
+        ..Scan::default()
+    };
+    db::put_scan(&lab.app, &scan).unwrap();
+    let hosts: Vec<Found> = (0..5_003u32)
+        .map(|n| Found {
+            address: std::net::Ipv4Addr::from(0x0a00_0001 + n).to_string(),
+            alive: true,
+            via: "icmp".into(),
+            ..Found::default()
+        })
+        .collect();
+    db::put_hosts(&lab.app, &scan.id, &hosts).unwrap();
+
+    let read = async |params: Value| lab.app.rpc("discovery.scan_get", params).await.unwrap();
+    let page = read(json!({"scan_id": "huge", "limit": 1_000_000})).await;
+    assert_eq!(page["hosts"].as_array().unwrap().len(), 5_000);
+    assert_eq!(page["total"], 5_003, "and it is told that there is more");
+    let rest = read(json!({"scan_id": "huge", "limit": 1_000_000, "cursor": "5000"})).await;
+    assert_eq!(rest["hosts"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn scans_that_end_do_not_push_out_one_that_is_still_running() {
+    let (lab, probes) = support::lab(&[]).await;
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"keep_scans": 1}}),
+        )
+        .await
+        .unwrap();
+    probes
+        .host("10.0.0.1", FakeHost::alive())
+        // This one keeps its sweep running for as long as the test needs it to.
+        .host(
+            "10.0.0.2",
+            FakeHost::alive().slow(Duration::from_secs(3_600)),
+        );
+    let long = lab
+        .app
+        .rpc(
+            "discovery.scan",
+            json!({"targets": "10.0.0.1-10.0.0.2", "ports": ""}),
+        )
+        .await
+        .unwrap();
+    let long_id = long["scan_id"].as_str().unwrap();
+    once_something_answered(&lab.app, long_id).await;
+
+    let mut last = String::new();
+    for _ in 0..2 {
+        (last, _) = support::scan(&lab.app, json!({"targets": "10.0.0.1", "ports": ""}))
+            .await
+            .unwrap();
+    }
+    let listed = lab.app.rpc("discovery.scans", json!({})).await.unwrap();
+    let kept: std::collections::BTreeSet<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|scan| scan["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(kept, [long_id, &last].into(), "{listed:#}");
+    assert_eq!(
+        once_something_answered(&lab.app, long_id).await["scan"]["state"],
+        "running"
+    );
+    lab.app
+        .rpc("jobs.cancel", json!({"id": long["job_id"]}))
+        .await
+        .unwrap();
+}

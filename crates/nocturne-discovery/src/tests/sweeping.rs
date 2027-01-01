@@ -1028,6 +1028,24 @@ async fn settings_are_declared_with_the_documented_defaults_and_clamped() {
     let limits = settings.limits(&patient);
     assert_eq!((limits.timeout_ms, limits.rate), (5_000, 1));
     assert_eq!(settings.keep_scans, 1);
+
+    // Nor does a slip of the finger the other way open the floodgates.
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {
+                "rate": 1_000_000, "concurrency": 1_000_000, "timeout_ms": 1_000_000,
+                "keep_scans": 1_000_000, "max_crawl_depth": 1_000,
+            }}),
+        )
+        .await
+        .unwrap();
+    let settings = crate::settings::DiscoverySettings::load(&lab.app).unwrap();
+    assert_eq!(settings.rate, 20_000);
+    assert_eq!(settings.concurrency, 512);
+    assert_eq!(settings.timeout_ms, 30_000);
+    assert_eq!(settings.keep_scans, 200);
+    assert_eq!(settings.max_crawl_depth, 8);
 }
 
 #[tokio::test]

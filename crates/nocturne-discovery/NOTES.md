@@ -4,13 +4,19 @@ Spec: `docs/dev/features/discovery.md`. Conventions: `docs/dev/features/README.m
 
 ## State: complete
 
-126 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
+128 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
 clean, `cargo fmt -p nocturne-discovery --check` clean, no `unsafe`, no new
 third-party dependency (`ipnet`, already in the workspace, was added to this
 crate for CIDR containment and block sizes). `nocturne-transport`, a workspace
 engine the core already depends on, is a **dev**-dependency: the core's fake
 devices are lab devices, and a crawl treats those differently from a device
 on the real network, so the tests serve a fake over real SSH on loopback.
+
+Tried by hand against real software as well (1 January 2027): MikroTik's Cloud
+Hosted Router, RouterOS 7.16.2 and 6.49.17, in virtual machines. Both were
+identified, over SNMP (`RouterOS CHR`) and by the SSH banner alone
+(`SSH-2.0-ROSSSH`), added, and crawled; a second address given to each was
+afterwards recognised as the same device.
 
 ```
 src/
