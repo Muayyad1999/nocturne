@@ -1759,6 +1759,57 @@ async fn the_export_says_what_it_could_not_read() {
 }
 
 #[tokio::test]
+async fn planned_work_does_not_deny_an_outage_that_took_more_than_it_covers() {
+    let lab = lab(&["SW1", "SW2", "SW3"], With::all()).await;
+    let app = &lab.app;
+    let until = now_ms();
+    let since = until - 2 * HOUR;
+    // All three go down in the same minutes, at one site; the window has two.
+    let silent: String = (0..119)
+        .map(|minute| if (62..66).contains(&minute) { '0' } else { '1' })
+        .collect();
+    for name in ["SW1", "SW2", "SW3"] {
+        let id = lab.id(name);
+        backdate(app, &id, since - HOUR);
+        rpc(
+            app,
+            "device.update",
+            json!({"id": id, "site": "Building B"}),
+        )
+        .await;
+        reachability(app, &id, since, &silent);
+    }
+    let (starts_at, ends_at) = (since + HOUR, since + HOUR + 10 * MINUTE);
+    fixture(app).maintenance.lock().push(json!({
+        "id": "w1", "name": "New power supplies", "recurring": null, "note": "",
+        "scope": {"device_ids": [lab.id("SW1"), lab.id("SW2")]},
+        "starts_at": starts_at, "ends_at": ends_at,
+    }));
+    let handover = rpc(
+        app,
+        "handover.generate",
+        json!({"since": since, "until": until}),
+    )
+    .await;
+    assert_eq!(handover["planned"][0]["also_down"], json!(2));
+    assert_eq!(
+        told(&handover, "planned"),
+        [format!(
+            "New power supplies, agreed {} to {}. 2 of the 2 devices it covers were down while \
+             it ran",
+            utc().time(starts_at),
+            utc().time(ends_at)
+        )]
+    );
+    let happened = told(&handover, "happened");
+    assert_eq!(happened.len(), 1, "{happened:?}");
+    assert!(
+        happened[0].contains("“New power supplies”, which does not cover all of them"),
+        "{happened:?}"
+    );
+}
+
+#[tokio::test]
 async fn planned_work_is_not_called_quiet_when_nobody_could_have_seen_it() {
     let lab = lab(&["SW1", "SW2"], With::all()).await;
     let app = &lab.app;

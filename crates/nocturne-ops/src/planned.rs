@@ -69,6 +69,12 @@ pub struct PlannedWork {
     pub not_measured: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub down: Option<Down>,
+    /// How many more of them were down while it ran, in something that is
+    /// told by itself: it took devices along that this does not cover, it is
+    /// another window's, or it began long before. Nobody may read here that
+    /// they stayed up.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub also_down: usize,
     /// The handover before this one told it already.
     #[serde(skip_serializing_if = "is_false")]
     pub known: bool,
@@ -127,6 +133,7 @@ pub async fn in_period(
             slot.unwatched = among(&unseen.unwatched);
             slot.not_measured = among(&unseen.not_measured);
             slot.down = claim(&slot, &covered, events);
+            slot.also_down = also_down(&slot, &covered, events);
             work.push(slot);
         }
     }
@@ -268,6 +275,30 @@ fn claim(slot: &PlannedWork, covered: &[&str], events: &mut [Event]) -> Option<D
         }
     }
     down
+}
+
+/// How many devices of a slot were down while it ran, apart from those whose
+/// event [`claim`] gave to it.
+fn also_down(slot: &PlannedWork, covered: &[&str], events: &[Event]) -> usize {
+    let (own, others): (Vec<&Event>, Vec<&Event>) = events.iter().partition(|event| {
+        event
+            .planned
+            .as_ref()
+            .is_some_and(|planned| planned.id == slot.id && planned.from == slot.agreed_from)
+    });
+    let told: HashSet<&str> = own
+        .iter()
+        .flat_map(|event| &event.devices)
+        .map(|part| part.device.id.as_str())
+        .collect();
+    others
+        .iter()
+        .flat_map(|event| &event.devices)
+        .filter(|part| part.at < slot.until && part.to.is_none_or(|to| to > slot.agreed_from))
+        .map(|part| part.device.id.as_str())
+        .filter(|id| covered.contains(id) && !told.contains(id))
+        .collect::<HashSet<&str>>()
+        .len()
 }
 
 /// Every save of a window the trail still has: the window's id, the name it
@@ -513,6 +544,9 @@ mod tests {
                 .map(|planned| planned.id.as_str()),
             Some("w1")
         );
+        // And the window does not say of the one it has that it stayed up.
+        assert_eq!(also_down(&slot, &["agg"], &found), 1);
+        assert_eq!(also_down(&slot, &["sw2"], &found), 0);
     }
 
     #[test]
@@ -527,11 +561,15 @@ mod tests {
             ),
             (true, true)
         );
+        // But it was down while the work ran.
+        assert_eq!(also_down(&slot, &["agg"], &found), 1);
         // Begun ten minutes early is still the same work.
         let mut early = events(&[down("AGG", 20, 12)], &Map::default(), SAME_MINUTES_MS);
         assert!(claim(&slot, &["agg"], &mut early).is_some());
+        assert_eq!(also_down(&slot, &["agg"], &early), 0, "it is told here");
         // Over before the slot began: not it.
         let mut before = events(&[down("AGG", 20, 5)], &Map::default(), SAME_MINUTES_MS);
         assert_eq!(claim(&slot, &["agg"], &mut before), None);
+        assert_eq!(also_down(&slot, &["agg"], &before), 0);
     }
 }
