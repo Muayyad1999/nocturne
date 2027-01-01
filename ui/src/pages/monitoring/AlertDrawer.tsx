@@ -192,9 +192,9 @@ function Facts({ alert }: { alert: Alert }) {
           : metricFormat(chartMetric ?? '')(alert.value),
     },
     { label: 'Raised', value: formatDateTime(alert.started_at) },
-    ...(alert.screens.length > 0 ? [{ label: 'Rang on', value: rangOn(alert.screens, channels) }] : []),
     { label: 'Last seen', value: formatDateTime(alert.last_seen_at) },
     { label: 'Seen', value: alert.count === 1 ? 'Once' : `${formatCount(alert.count)} times` },
+    ...(alert.screens.length > 0 ? [{ label: 'Rang on', value: rangOn(alert.screens, channels) }] : []),
     ...(alert.acked_at
       ? [{ label: 'Acknowledged', value: `${formatDateTime(alert.acked_at)}${alert.ack_note ? ` — ${alert.ack_note}` : ''}` }]
       : []),
@@ -223,7 +223,7 @@ function Facts({ alert }: { alert: Alert }) {
       ) : (
         <p className={styles.hint}>
           {!alert.rule_id
-            ? `This was raised by ${alert.rule_name}, not by a monitoring rule, so there is no series behind it.`
+            ? 'No monitoring rule raised this, so there is no series behind it.'
             : !rules.data
               ? rules.isError
                 ? 'The rules could not be read, so what this one watches is not known.'

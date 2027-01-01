@@ -374,10 +374,15 @@ function Channels() {
       id: 'name',
       header: 'Channel',
       required: true,
+      // Two badges stand beside the name: left to what the others leave, the
+      // name was the part that went on a narrow window.
+      width: 260,
       sortValue: (channel) => channel.name,
       cell: (channel) => (
         <span className={styles.cell}>
-          <span className={styles.cellText}>{channel.name}</span>
+          <span className={styles.cellText} title={channel.name}>
+            {channel.name}
+          </span>
           <Badge variant="outline">{channelKindLabel(channel.kind)}</Badge>
           {channel.builtin && (
             <Badge variant="outline" title={BUILTIN_CHANNEL_HELP}>
@@ -396,7 +401,7 @@ function Channels() {
     {
       id: 'secret',
       header: 'Secret',
-      width: 120,
+      width: 104,
       sortValue: (channel) => ['missing', 'set', 'not_needed'].indexOf(channelSecret(channel)),
       cell: (channel) => {
         switch (channelSecret(channel)) {
@@ -438,7 +443,7 @@ function Channels() {
     {
       id: 'last',
       header: 'Last sent',
-      width: 140,
+      width: 120,
       sortValue: (channel) => channel.last_sent_at ?? null,
       cell: (channel) =>
         channel.last_sent_at == null ? <span className={styles.missing}>Never</span> : <TimeAgo at={channel.last_sent_at} />,

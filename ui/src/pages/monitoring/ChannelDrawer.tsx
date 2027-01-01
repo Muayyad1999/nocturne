@@ -199,12 +199,12 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
       title={channel ? `Edit ${channel.name}` : 'New notification channel'}
       description={
         channel?.builtin ? (
-          <span className={styles.cell}>
+          <>
             <Badge variant="outline" title={BUILTIN_CHANNEL_HELP}>
               Built in
-            </Badge>
+            </Badge>{' '}
             {channelKindHelp(kind)}
-          </span>
+          </>
         ) : (
           channelKindHelp(kind)
         )
