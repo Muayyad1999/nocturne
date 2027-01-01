@@ -8,14 +8,15 @@
 //! made of leaves this crate except through this module, and it leaves in one
 //! of two forms:
 //!
-//! * **The lines themselves** — an intent, a plan's commands, its rollback,
-//!   its predicted difference, the command of a protected hit — are kept
-//!   exactly as they are, because they are what is hashed, approved and sent.
-//!   They are read through [`change`] and [`plan`], which put a placeholder
-//!   (`<secret:3>`) where each secret value stands: one table for one answer,
-//!   so the same number is the same value wherever it appears in it. The
-//!   lines are returned whole only when the caller says `redact: false`, and
-//!   that read is written to the audit trail (`changes.view_unredacted`).
+//! * **The lines themselves** — an intent, a plan's commands and what they
+//!   were given as, its rollback, its predicted difference, the command of a
+//!   protected hit — are kept exactly as they are, because they are what is
+//!   hashed, approved and sent. They are read through [`change`] and
+//!   [`plan`], which put a placeholder (`<secret:3>`) where each secret value
+//!   stands: one table for one answer, so the same number is the same value
+//!   wherever it appears in it. The lines are returned whole only when the
+//!   caller says `redact: false`, and that read is written to the audit trail
+//!   (`changes.view_unredacted`).
 //!
 //! * **Everything said about them** — a step's or a check's detail, an error,
 //!   a warning, a reason for a risk level, a job log line, an event, an audit
@@ -45,7 +46,9 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::model::{Change, Check, Intent, Plan, ProtectedHit, Step, Target, TargetResult};
+use crate::model::{
+    Change, Check, Intent, Plan, ProtectedHit, Step, Target, TargetResult, Written,
+};
 
 /// What stands where a value was, in text that is written down.
 pub const HIDDEN: &str = "<hidden>";
@@ -581,6 +584,10 @@ impl Shown {
 
     fn plan(&self, plan: &mut Plan) {
         self.lines(&mut plan.commands);
+        for Written { given, sent } in &mut plan.written {
+            *given = self.text(given);
+            self.lines(sent);
+        }
         self.lines(&mut plan.rollback);
         self.diff(&mut plan.diff);
         for hit in &mut plan.protected_hits {
@@ -592,8 +599,13 @@ impl Shown {
 
 /// Every line of a plan that is kept whole, in the order they are read.
 fn plan_lines(plan: &Plan) -> impl Iterator<Item = &str> {
+    let written = plan
+        .written
+        .iter()
+        .flat_map(|Written { given, sent }| std::iter::once(given).chain(sent));
     plan.commands
         .iter()
+        .chain(written)
         .chain(&plan.rollback)
         .map(String::as_str)
         .chain(plan.diff.lines.iter().map(|line| line.text.as_str()))

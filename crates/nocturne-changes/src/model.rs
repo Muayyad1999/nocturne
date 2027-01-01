@@ -144,15 +144,19 @@ impl Default for Intent {
 
 /// Exactly what will be sent to one device, and what it is predicted to do.
 ///
-/// `commands`, `rollback`, `diff` and a hit's `command` are configuration
-/// lines, kept whole. `warnings`, `risk.reasons` and a hit's `subject` and
-/// `why` are sentences about those lines, and are kept with `<hidden>` where
-/// a line they quote holds a secret value.
+/// `commands`, `written`, `rollback`, `diff` and a hit's `command` are
+/// configuration lines, kept whole. `warnings`, `risk.reasons` and a hit's
+/// `subject` and `why` are sentences about those lines, and are kept with
+/// `<hidden>` where a line they quote holds a secret value.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Plan {
     /// Exactly what will be sent in configuration mode, in order.
     pub commands: Vec<String>,
+    /// The lines that are sent in other words than they were given in, in the
+    /// order they were given and each once. Empty where every line is sent as
+    /// it was given.
+    pub written: Vec<Written>,
     /// What undoes it, computed from the same diff (empty = it could not be
     /// computed; see `warnings`).
     pub rollback: Vec<String>,
@@ -182,6 +186,19 @@ pub struct Plan {
     pub profile: String,
     /// How far that device type has been checked against real hardware.
     pub maturity: String,
+}
+
+/// A line that says the same in the words of the device: `interface fa0/1` is
+/// sent as `interface FastEthernet0/1`, because the device writes the port
+/// so, and what is planned, checked and undone goes by what it writes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Written {
+    /// The line as it was given.
+    pub given: String,
+    /// What is sent for it. More than one where it was for several:
+    /// `interface range fa0/1 - 4` is a section for each port.
+    pub sent: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

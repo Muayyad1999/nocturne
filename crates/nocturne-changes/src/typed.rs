@@ -1,0 +1,945 @@
+//! What somebody wrote, made into what is sent.
+//!
+//! People write configuration the way they say it: `int fa0/3`, `interface
+//! range fa0/1 - 4 , gi0/1`, `line vty 0 15`. A device takes all of it, and
+//! writes it in its own words. Everything after this module goes by what a
+//! line says — the prediction, the risk, the protected resources, the hash
+//! that is approved, the check, the way back — so the lines leave here in the
+//! device's words or not at all:
+//!
+//! * a **name** or a **header** the device writes otherwise is written so, and
+//!   the plan lists what was given and what is sent for it ([`Written`]);
+//! * a **range** is a section for each of its ports;
+//! * a word that is **cut short** is refused, with the line written out for
+//!   the person to take over: what a short word meant is for them to say. All
+//!   such lines are named in one answer;
+//! * what the device **may not take** as it stands is sent as it is, and the
+//!   plan says so, is never called low risk and arms the dead-man switch.
+
+use nocturne_app::error::{AppError, AppResult};
+use nocturne_drivers::hier::{self, ConfigTree, Node, Place, Syntax};
+use nocturne_drivers::ifname;
+use nocturne_drivers::profile::Platform;
+use serde::Serialize;
+use serde_json::json;
+
+use crate::abbrev::{self, Look};
+use crate::model::Written;
+use crate::names::{Names, quoted};
+use crate::phrases::Mode;
+use crate::redact::Hider;
+use crate::sections::Sections;
+
+/// Sub-commands that only mean something inside a section. Typing one at the
+/// top level is a mistake, not a command to guess at.
+const SUB_COMMANDS: &[&str] = &[
+    "switchport",
+    "shutdown",
+    "description ",
+    "ip address ",
+    "ip ospf ",
+    "ip access-group ",
+    "ip helper-address ",
+    "speed ",
+    "duplex ",
+    "channel-group ",
+    "spanning-tree portfast",
+    "spanning-tree bpduguard",
+    "spanning-tree cost",
+    "spanning-tree port-priority",
+    "exec-timeout ",
+    "transport input",
+    "transport output",
+    "access-class ",
+    "network ",
+    "neighbor ",
+    "redistribute ",
+    "passive-interface ",
+    "standby ",
+    "encapsulation ",
+    "vrf forwarding ",
+    "permit ",
+    "deny ",
+    "remark ",
+    "name ",
+];
+
+/// A device as far as its words go: what it has, and how it writes it.
+#[derive(Default)]
+pub(crate) struct Device<'a> {
+    names: Names<'a>,
+    sections: Sections,
+    syntax: Option<Syntax>,
+}
+
+/// What may turn out otherwise than the lines say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Doubt {
+    /// For the plan's warnings: a sentence.
+    pub(crate) warning: String,
+    /// Why the change is not of low risk: a clause.
+    pub(crate) reason: String,
+}
+
+/// What a list of typed lines comes to on a device.
+#[derive(Debug, Default)]
+pub(crate) struct Typed {
+    pub(crate) commands: Vec<String>,
+    pub(crate) written: Vec<Written>,
+    /// Words in the lines Nocturne does not know.
+    pub(crate) unknown: Vec<String>,
+    pub(crate) doubts: Vec<Doubt>,
+}
+
+/// A line that cannot be planned as it is written.
+#[derive(Debug, Serialize)]
+struct Refused {
+    /// Which of the lines it is, from nought.
+    index: usize,
+    /// The line, its secret value hidden.
+    given: String,
+    /// The same with every word written out, where there is one way to read
+    /// it: a value that is hidden in `given` is hidden here.
+    full: Option<String>,
+    why: String,
+    /// The words to replace, for whoever has the line: `full` can hold
+    /// `<hidden>`.
+    words: Vec<Word>,
+    /// Only its words are cut short; nothing else is wrong with it.
+    #[serde(skip)]
+    only_short: bool,
+    #[serde(skip)]
+    section: Option<String>,
+}
+
+/// A word of a line and what it stands for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct Word {
+    /// Which word of the line it is, from nought.
+    at: usize,
+    given: String,
+    full: String,
+}
+
+/// A line with its keywords written out, as far as that goes.
+struct Read {
+    text: String,
+    words: Vec<Word>,
+    /// The word that can stand for several, where one can.
+    stuck: Option<(usize, String)>,
+    unknown: Option<String>,
+}
+
+/// Sections a header named together, and what was typed for all of them.
+struct Together {
+    headers: Vec<String>,
+    body: Vec<String>,
+}
+
+struct Reader<'r, 'a> {
+    device: &'r mut Device<'a>,
+    hide: &'r Hider,
+    place: Place,
+    /// The last header was not understood, so what the lines after it belong
+    /// to is not known.
+    lost: bool,
+    together: Option<Together>,
+    out: Typed,
+    refused: Vec<Refused>,
+}
+
+impl<'a> Device<'a> {
+    pub(crate) fn of(running: &'a ConfigTree, platform: &Platform, name: &str) -> Device<'a> {
+        let syntax = platform.profile.config.syntax;
+        Device {
+            names: Names::of(running, platform, name),
+            sections: Sections::of(running, syntax, name),
+            syntax: Some(syntax),
+        }
+    }
+
+    fn syntax(&self) -> Syntax {
+        self.syntax.unwrap_or(Syntax::Ios)
+    }
+
+    /// Whether the lines of this device have words and names that are read
+    /// here.
+    fn is_read(&self) -> bool {
+        matches!(self.syntax(), Syntax::Ios | Syntax::Vrp)
+    }
+
+    /// The sections a line enters that names several interfaces, and the way
+    /// it says so. `None` for a line that does not.
+    fn ports_of(&self, line: &str) -> Result<Option<(&'static str, Vec<String>)>, String> {
+        let (verb, rest) = ["no ", "default ", ""]
+            .into_iter()
+            .find_map(|verb| Some((verb, line.strip_prefix(verb)?.strip_prefix("interface ")?)))
+            .unwrap_or_default();
+        let list = rest.trim();
+        let range = list.strip_prefix("range ");
+        if range.is_none() && !ifname::is_list(list) {
+            return Ok(None);
+        }
+        let list = range.unwrap_or(list);
+        if list.trim_start().starts_with("macro ") {
+            return Err(
+                "it means a list that is kept on the device by a name. Write the ports themselves"
+                    .into(),
+            );
+        }
+        let names = self.names.several(list, range.is_some())?;
+        let headers = names
+            .iter()
+            .map(|name| {
+                let header = format!("interface {name}");
+                Ok(self.names.header(&header)?.unwrap_or(header))
+            })
+            .collect::<Result<Vec<String>, String>>()?;
+        Ok(Some((verb, headers)))
+    }
+
+    /// What the device may not take as these lines say it, as far as that can
+    /// be told from the names in them.
+    pub(crate) fn doubts(&self, commands: &[String]) -> Vec<Doubt> {
+        let mut doubts = Vec::new();
+        if !self.is_read() {
+            return doubts;
+        }
+        let device = self.names.device();
+        let absent = self.names.absent(commands);
+        if !absent.is_empty() {
+            let names = quoted(&absent, "and");
+            doubts.push(Doubt {
+                warning: format!(
+                    "`{device}` has no {names} in its configuration; the device may refuse {}.",
+                    if absent.len() == 1 { "it" } else { "them" }
+                ),
+                reason: format!("it names what `{device}` does not have ({names})"),
+            });
+        }
+        let mut seen: Vec<String> = Vec::new();
+        for command in commands {
+            if let Some((word, own)) = self.names.perhaps(command)
+                && !seen.contains(&word)
+            {
+                doubts.push(Doubt {
+                    warning: format!(
+                        "`{word}` in `{command}` is sent as it was given: Nocturne does not know that a port is named there. If one is, `{device}` writes it `{own}`, and the check after the change will not find the line."
+                    ),
+                    reason: format!("`{word}` may be `{own}` in other words"),
+                });
+                seen.push(word);
+            }
+        }
+        doubts
+    }
+
+    fn nearly(&self, path: &[String], header: &str) -> Option<Doubt> {
+        let own = self.sections.nearly(path, header)?;
+        let device = self.sections.device();
+        Some(Doubt {
+            warning: format!(
+                "`{device}` has `{own}`, and `{header}` is another one beside it: the two differ in capitals alone."
+            ),
+            reason: format!("it makes `{header}` beside `{own}`"),
+        })
+    }
+}
+
+/// Check a hand-written list of configuration lines, and write them the way
+/// the device does.
+///
+/// Every line is looked at before any is refused, and the refusal is one
+/// error with all of them in its details. It names each line with its secret
+/// value hidden (`hide`), like everything else that is said about a change:
+/// an error goes to the caller, into a job's record and its log.
+pub(crate) fn lines(given: &[String], device: &mut Device, hide: &Hider) -> AppResult<Typed> {
+    let mut reader = Reader {
+        device,
+        hide,
+        place: Place::default(),
+        lost: false,
+        together: None,
+        out: Typed::default(),
+        refused: Vec::new(),
+    };
+    for (index, raw) in given.iter().enumerate() {
+        let line = raw.trim();
+        if !(line.is_empty() || line.starts_with(['!', '#'])) {
+            reader.read(index, line);
+        }
+    }
+    reader.set_apart();
+    let Reader { out, refused, .. } = reader;
+    if !refused.is_empty() {
+        return Err(refusal(refused, hide));
+    }
+    if out.commands.is_empty() {
+        return Err(AppError::invalid(
+            "there are no configuration lines to send",
+        ));
+    }
+    Ok(out)
+}
+
+fn words_of(line: &str) -> Vec<&str> {
+    line.split_whitespace().collect()
+}
+
+impl Reader<'_, '_> {
+    fn read(&mut self, index: usize, line: &str) {
+        let section = self.place.open().first().map(|open| self.hide.line(open));
+        if line.contains(['\n', '\r']) {
+            let given = self.hide.text(line);
+            self.refused.push(Refused {
+                index,
+                why: format!("`{given}` contains a line break; give one command per line"),
+                given,
+                full: None,
+                words: Vec::new(),
+                only_short: false,
+                section,
+            });
+            return;
+        }
+        let read = self.written_out(line);
+        if let Some((at, why)) = read.stuck {
+            // The rules know a secret by the keywords in front of it, and
+            // these are the keywords that were not understood: the line is
+            // quoted as far as it was.
+            let words = words_of(&read.text);
+            let start = self.hide.line(&words[..=at].join(" "));
+            let given = if at + 1 < words.len() {
+                format!("{start} …")
+            } else {
+                start
+            };
+            // A header may be what it was.
+            if at <= usize::from(matches!(words[0], "no" | "default")) {
+                self.set_apart();
+                self.place = Place::default();
+                self.lost = true;
+            }
+            self.refused.push(Refused {
+                index,
+                given,
+                full: None,
+                why,
+                words: Vec::new(),
+                only_short: true,
+                section,
+            });
+            return;
+        }
+        let (given, full) = self.quotable(line, &read.text);
+        let mut why: Vec<String> = Vec::new();
+        if !read.words.is_empty() {
+            why.push(short_words(&read.words));
+        }
+        if let Some(word) = read.unknown
+            && !self.out.unknown.contains(&word)
+        {
+            self.out.unknown.push(word);
+        }
+        // A marking the prediction cannot spell the way the device will print
+        // it back would be sent, and the change rolled back by its own
+        // verification.
+        if self.device.syntax() == Syntax::Ios
+            && let Some(problem) = hier::marking_problem(&read.text)
+        {
+            why.push(format!(
+                "`{full}` cannot be checked after it is sent: {}",
+                self.hide.text(&problem)
+            ));
+        }
+        if let Err(wrong) = self.place(&read.text, &full) {
+            why.push(self.hide.text(&wrong));
+        }
+        if !why.is_empty() {
+            let only_short = !read.words.is_empty() && why.len() == 1;
+            self.refused.push(Refused {
+                index,
+                given,
+                full: Some(full).filter(|_| !read.words.is_empty()),
+                why: why.join(", and "),
+                words: read.words,
+                only_short,
+                section,
+            });
+        }
+    }
+
+    /// The line with its keywords written out.
+    fn written_out(&self, line: &str) -> Read {
+        let mut read = Read {
+            text: line.to_string(),
+            words: Vec::new(),
+            stuck: None,
+            unknown: None,
+        };
+        if self.device.syntax() != Syntax::Ios {
+            return read;
+        }
+        let mode = Mode::of(self.place.open()).filter(|_| !self.lost);
+        // Once for each word that has to be written out, and once more.
+        for _ in 0..=words_of(line).len() {
+            // Examined with its value hidden: a community or a password made
+            // of lower-case letters is a value, not a keyword somebody
+            // abbreviated or one Nocturne does not know — and the word that
+            // is reported ends up in an error or in the reasons for the risk.
+            let shown = self.hide.text(&read.text);
+            let short = match abbrev::look(&shown, mode) {
+                Look::Full => break,
+                Look::Unknown(word) => {
+                    read.unknown = Some(word);
+                    break;
+                }
+                Look::Short(short) => short,
+            };
+            let (words, shown) = (words_of(&read.text), words_of(&shown));
+            let mut full: Vec<(usize, &str)> = Vec::new();
+            for word in &short {
+                // A value of several words stands in front of it: it is none
+                // of the leading keywords.
+                if words.get(word.at) != shown.get(word.at) {
+                    continue;
+                }
+                match word.stands_for.as_slice() {
+                    [one] => full.push((word.at, one)),
+                    several => {
+                        read.stuck = Some((word.at, abbrev::why(words[word.at], several)));
+                        return read;
+                    }
+                }
+            }
+            if full.is_empty() {
+                break;
+            }
+            let mut text = read.text.clone();
+            for (at, full) in full.into_iter().rev() {
+                let given = words[at];
+                let start = given.as_ptr() as usize - read.text.as_ptr() as usize;
+                text.replace_range(start..start + given.len(), full);
+                read.words.push(Word {
+                    at,
+                    given: given.to_string(),
+                    full: full.to_string(),
+                });
+            }
+            read.text = text;
+        }
+        read.words.sort_by_key(|word| word.at);
+        read
+    }
+
+    /// The line as it was typed and as it reads, both with the value in it
+    /// hidden: what a secret is known by are the words that are written out.
+    fn quotable(&self, typed: &str, full: &str) -> (String, String) {
+        let shown = self.hide.text(full);
+        if typed == full {
+            return (shown.clone(), shown);
+        }
+        if shown == full {
+            return (typed.to_string(), shown);
+        }
+        let (typed, full, seen) = (words_of(typed), words_of(full), words_of(&shown));
+        let mut given: Vec<&str> = Vec::new();
+        for (at, word) in typed.iter().enumerate() {
+            match (full.get(at), seen.get(at)) {
+                (Some(full), Some(seen)) if full == seen => given.push(word),
+                (_, Some(hidden)) => {
+                    given.push(hidden);
+                    if full.len() != seen.len() {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+        (given.join(" "), shown)
+    }
+
+    /// Put a line where it belongs, in the words of the device. An error is
+    /// why it cannot be there. `shown` is the line as it may be quoted.
+    fn place(&mut self, line: &str, shown: &str) -> Result<(), String> {
+        let syntax = self.device.syntax();
+        let mut next = self.place.clone();
+        next.follow(line, syntax);
+        let lower = line.to_ascii_lowercase();
+        if matches!(lower.as_str(), "exit" | "quit" | "end") {
+            if next.open().is_empty() || !matches!(syntax, Syntax::Ios | Syntax::Vrp) {
+                self.set_apart();
+                next = Place::default();
+                self.lost = false;
+            }
+            self.send(line.to_string());
+            self.place = next;
+            return Ok(());
+        }
+        if hier::opens_section(line, syntax) {
+            let result = self.enter(line, next);
+            if result.is_err() {
+                // What it holds is still read as what it would hold.
+                self.set_apart();
+                self.place.follow(line, syntax);
+            }
+            self.lost = false;
+            return result;
+        }
+        if next.open().len() < self.place.open().len() && !line.starts_with("default ") {
+            // `exit-address-family`
+            self.send(line.to_string());
+            self.place = next;
+            return Ok(());
+        }
+        self.where_it_stands(line, shown)?;
+        let sent = self.in_its_words(line)?;
+        if line.starts_with("default interface ") {
+            self.set_apart();
+            self.place = next;
+        }
+        self.say(line, &sent);
+        for line in sent {
+            self.send(line);
+        }
+        Ok(())
+    }
+
+    /// Whether a line that opens no section may stand where it does.
+    fn where_it_stands(&self, line: &str, shown: &str) -> Result<(), String> {
+        if self.lost {
+            return Ok(());
+        }
+        let Some(open) = self.place.open().first() else {
+            let lower = line.to_ascii_lowercase();
+            let bare = lower.strip_prefix("no ").unwrap_or(&lower);
+            return match SUB_COMMANDS.iter().find(|sub| bare.starts_with(**sub)) {
+                Some(sub) => Err(format!(
+                    "`{shown}` is a sub-command (`{}` belongs inside a section): put the `interface …`, `line …`, `router …` or `vlan …` line it belongs to in front of it",
+                    sub.trim()
+                )),
+                None => Ok(()),
+            };
+        };
+        if !hier::is_global(line, self.device.syntax()) {
+            return Ok(());
+        }
+        let exits = match self.place.open().len() {
+            1 => "an `exit`".to_string(),
+            deep => format!("`exit` {deep} times"),
+        };
+        Err(format!(
+            "`{shown}` is a top-level command but `{open}` is still open. Put {exits} in front of it: Nocturne will not guess whether you meant it to apply to `{open}`"
+        ))
+    }
+
+    /// A line that opens a section; `next` is where it leads.
+    fn enter(&mut self, line: &str, next: Place) -> Result<(), String> {
+        let syntax = self.device.syntax();
+        let (path, _) = next.open().split_at(next.open().len().saturating_sub(1));
+        let headers = if let Some((_, headers)) = self.device.ports_of(line)? {
+            headers
+        } else if let Some(own) = self.device.names.header(line)? {
+            vec![own]
+        } else {
+            self.device.sections.header(path, &ifname::tidy(line))?
+        };
+        for header in &headers {
+            if let Some(doubt) = self.device.nearly(path, header) {
+                self.out.doubts.push(doubt);
+            }
+            self.device.sections.made(path, header);
+        }
+        self.say(line, &headers);
+        if path.is_empty() {
+            self.set_apart();
+            self.place.follow(&headers[0], syntax);
+            match headers.as_slice() {
+                [one] => self.send(one.clone()),
+                _ => {
+                    self.together = Some(Together {
+                        headers,
+                        body: Vec::new(),
+                    });
+                }
+            }
+        } else {
+            self.place.follow(&headers[0], syntax);
+            for header in headers {
+                self.send(header);
+            }
+        }
+        Ok(())
+    }
+
+    /// What is sent for a line that opens no section.
+    fn in_its_words(&mut self, line: &str) -> Result<Vec<String>, String> {
+        if !self.device.is_read() {
+            return Ok(vec![line.to_string()]);
+        }
+        if let Some((verb, headers)) = self.device.ports_of(line)? {
+            return Ok(headers
+                .iter()
+                .map(|header| format!("{verb}{header}"))
+                .collect());
+        }
+        if let Some(own) = self.device.names.header(line)? {
+            return Ok(vec![own]);
+        }
+        let syntax = self.device.syntax();
+        let tidy = ifname::tidy(line);
+        if syntax == Syntax::Ios {
+            if let Some(target) = tidy.strip_prefix("no ") {
+                if let Some(own) = self.removes(target)? {
+                    return Ok(vec![format!("no {own}")]);
+                }
+            }
+            self.device.sections.line(&tidy)?;
+        }
+        let in_session = self
+            .place
+            .open()
+            .first()
+            .is_some_and(|open| open.starts_with("monitor session "));
+        let each = Some(syntax)
+            .filter(|syntax| *syntax == Syntax::Ios)
+            .and_then(|_| hier::one_port_each(&tidy, in_session))
+            .unwrap_or_else(|| vec![tidy]);
+        each.iter()
+            .map(|line| self.device.names.line(line))
+            .collect()
+    }
+
+    /// The section `no <target>` removes, as the device writes it.
+    fn removes(&mut self, target: &str) -> Result<Option<String>, String> {
+        let sections = &mut self.device.sections;
+        if let Some(number) = target.strip_prefix("access-list ")
+            && let Some(own) = sections.list(number)
+        {
+            let own = own.clone();
+            sections.gone(&own);
+            return Ok(Some(own));
+        }
+        if !hier::opens_section(target, Syntax::Ios) {
+            return Ok(None);
+        }
+        // Inside a section it is one of that section's.
+        if hier::opens_nested(target, Syntax::Ios) && !self.place.open().is_empty() {
+            for depth in (1..=self.place.open().len()).rev() {
+                let path = &self.place.open()[..depth];
+                let own = sections.header(path, target)?.remove(0);
+                if sections.has(path, &own) {
+                    return Ok(Some(own));
+                }
+            }
+            return Ok(None);
+        }
+        let own = sections.removed(target)?;
+        let own = sections
+            .entry_of_that_number(&own)
+            .cloned()
+            .unwrap_or(own);
+        sections.gone(&own);
+        Ok(Some(own))
+    }
+
+    /// Note what is sent for a line, where that is not the line.
+    fn say(&mut self, given: &str, sent: &[String]) {
+        if !self.device.is_read() || sent == [ifname::tidy(given)] {
+            return;
+        }
+        let written = Written {
+            given: given.to_string(),
+            sent: sent.to_vec(),
+        };
+        if !self.out.written.contains(&written) {
+            self.out.written.push(written);
+        }
+    }
+
+    fn send(&mut self, line: String) {
+        match &mut self.together {
+            Some(together) => together.body.push(line),
+            None => self.out.commands.push(line),
+        }
+    }
+
+    /// The sections a header named together are over: each of them, with all
+    /// that was typed for them.
+    fn set_apart(&mut self) {
+        if let Some(Together { headers, body }) = self.together.take() {
+            for header in headers {
+                self.out.commands.push(header);
+                self.out.commands.extend(body.iter().cloned());
+            }
+        }
+    }
+}
+
+/// Which words of a line are not written out: a clause.
+fn short_words(words: &[Word]) -> String {
+    let (capitals, cut): (Vec<&Word>, Vec<&Word>) = words
+        .iter()
+        .partition(|word| word.given.eq_ignore_ascii_case(&word.full));
+    let mut said = Vec::new();
+    match cut.as_slice() {
+        [] => {}
+        [one] => said.push(abbrev::why(&one.given, &[&one.full])),
+        several => {
+            let given: Vec<&str> = several.iter().map(|word| word.given.as_str()).collect();
+            let full: Vec<&str> = several.iter().map(|word| word.full.as_str()).collect();
+            said.push(format!(
+                "{} are abbreviations of {}",
+                quoted(&given, "and"),
+                quoted(&full, "and")
+            ));
+        }
+    }
+    said.extend(
+        capitals
+            .iter()
+            .map(|word| abbrev::why(&word.given, &[&word.full])),
+    );
+    said.join(", and ")
+}
+
+/// Every line that was refused, as one error.
+fn refusal(refused: Vec<Refused>, hide: &Hider) -> AppError {
+    const SHOWN: usize = 4;
+    const WHY: &str = "A change is read by people and compared with the device afterwards, so Nocturne will not guess what an abbreviation meant.";
+    let more = |shown: usize| match refused.len().saturating_sub(shown) {
+        0 => String::new(),
+        more => format!(" And {more} more."),
+    };
+    let message = match refused.as_slice() {
+        [one] if one.only_short => {
+            let words = if one.words.len() > 1 { "keywords" } else { "keyword" };
+            format!("{}; write the {words} out in full. {WHY}", one.why)
+        }
+        [one] => format!("{}.", one.why),
+        lines if lines.iter().all(|line| line.only_short) => format!(
+            "{} of these lines are not written out in full. {}{} {WHY}",
+            lines.len(),
+            lines
+                .iter()
+                .take(SHOWN)
+                .map(|line| match &line.full {
+                    Some(full) => format!("`{}` is `{full}`.", line.given),
+                    None => format!("In `{}`, {}.", line.given, line.why),
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+            more(SHOWN)
+        ),
+        lines => format!(
+            "{} of these lines cannot be planned as they are written. {}{}",
+            lines.len(),
+            lines
+                .iter()
+                .take(SHOWN)
+                .map(|line| format!("Line {}: {}.", line.index + 1, line.why))
+                .collect::<Vec<_>>()
+                .join(" "),
+            more(SHOWN)
+        ),
+    };
+    let first = &refused[0];
+    let details = json!({
+        "index": first.index,
+        "line": first.given,
+        "section": first.section,
+        "lines": refused,
+    });
+    AppError::invalid(hide.text(&message)).with_details(details)
+}
+
+// --------------------------------------------------- an intended configuration
+
+/// A configuration somebody wrote, in the words of the device.
+pub(crate) struct Configured {
+    pub(crate) text: String,
+    pub(crate) written: Vec<Written>,
+}
+
+/// Write a configuration the way the device would, so that the difference
+/// between the two is what they differ in. `exact`: it is the whole of one,
+/// as an undo and a restore give it. An error is why it cannot be read.
+pub(crate) fn config(
+    text: &str,
+    exact: bool,
+    device: &mut Device,
+) -> Result<Configured, String> {
+    let mut out = Configured {
+        text: text.to_string(),
+        written: Vec::new(),
+    };
+    if !device.is_read() {
+        return Ok(out);
+    }
+    let syntax = device.syntax();
+    let mut tree = ConfigTree::parse(text, syntax);
+    let mut roots: Vec<Node> = Vec::with_capacity(tree.roots.len());
+    for node in tree.roots {
+        if let Some(why) = cut_short(&node.text, exact) {
+            return Err(why);
+        }
+        let Node { text, children } = node;
+        let headers = headers(&text, &[], device, &mut out.written)?;
+        // A list the device prints as lines has no section to compare with.
+        if let Some(number) = device.sections.printed_as_lines(&headers[0]) {
+            for entry in &children {
+                if entry.text.starts_with(|c: char| c.is_ascii_digit()) {
+                    return Err(format!(
+                        "`{}` in `{}`: `{}` prints access list {number} without the numbers of its entries, so which of them that is cannot be told. Write the entries without",
+                        entry.text,
+                        headers[0],
+                        device.sections.device()
+                    ));
+                }
+                roots.push(Node {
+                    text: format!("access-list {number} {}", entry.text),
+                    children: Vec::new(),
+                });
+            }
+            continue;
+        }
+        let children = inside(children, &headers[..1], device, &mut out.written)?;
+        for header in headers {
+            // One section under two spellings is one, as it is on the device
+            // they are typed into.
+            let is_section = hier::opens_section(&header, syntax);
+            match roots
+                .iter_mut()
+                .find(|open| is_section && open.text == header)
+            {
+                Some(open) => open.children.extend(children.iter().cloned()),
+                None => {
+                    device.sections.made(&[], &header);
+                    roots.push(Node {
+                        text: header,
+                        children: children.clone(),
+                    });
+                }
+            }
+        }
+    }
+    tree.roots = roots;
+    if !out.written.is_empty() || tree != ConfigTree::parse(text, syntax) {
+        out.text = tree.render();
+    }
+    Ok(out)
+}
+
+/// A line of a configuration in the words of the device; several where it is
+/// the header of several sections.
+fn headers(
+    line: &str,
+    path: &[String],
+    device: &Device,
+    written: &mut Vec<Written>,
+) -> Result<Vec<String>, String> {
+    let tidy = ifname::tidy(line);
+    let sent = if let Some((verb, headers)) = device.ports_of(line)? {
+        headers
+            .iter()
+            .map(|header| format!("{verb}{header}"))
+            .collect()
+    } else if let Some(own) = device.names.header(line)? {
+        vec![own]
+    } else if device.syntax() == Syntax::Ios && hier::opens_section(line, Syntax::Ios) {
+        device.sections.header(path, &tidy)?
+    } else {
+        if device.syntax() == Syntax::Ios && path.is_empty() {
+            device.sections.line(&tidy)?;
+        }
+        vec![device.names.line(line)?]
+    };
+    if sent != [tidy] {
+        let entry = Written {
+            given: line.to_string(),
+            sent: sent.clone(),
+        };
+        if !written.contains(&entry) {
+            written.push(entry);
+        }
+    }
+    Ok(sent)
+}
+
+fn inside(
+    nodes: Vec<Node>,
+    path: &[String],
+    device: &Device,
+    written: &mut Vec<Written>,
+) -> Result<Vec<Node>, String> {
+    let mut out = Vec::with_capacity(nodes.len());
+    for Node { text, children } in nodes {
+        for text in headers(&text, path, device, written)? {
+            let path = [path, &[text.clone()]].concat();
+            out.push(Node {
+                children: inside(children.clone(), &path, device, written)?,
+                text,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// `int gi0/1`: the header of a section with its keyword cut short, which no
+/// device prints. In a configuration it would be a line of its own that the
+/// device completes and Nocturne does not find again, and the section it
+/// means would be missing. Where the text may be a device's own, only an
+/// interface is looked for: a word nobody here knows must not keep a device
+/// from being put back.
+fn cut_short(line: &str, exact: bool) -> Option<String> {
+    let Look::Short(short) = abbrev::look(line, Some(Mode::Global)) else {
+        return None;
+    };
+    let mut words: Vec<&str> = words_of(line);
+    for word in &short {
+        let [full] = word.stands_for.as_slice() else {
+            return None;
+        };
+        words[word.at] = full;
+    }
+    let full = words.join(" ");
+    let header = ["no ", "default "]
+        .iter()
+        .find_map(|verb| full.strip_prefix(verb))
+        .unwrap_or(&full);
+    (header.starts_with("interface ")
+        || !exact && hier::opens_section(header, Syntax::Ios))
+    .then(|| {
+        format!(
+            "`{line}` is `{full}` with its words cut short, which no device writes: write them out in full"
+        )
+    })
+}
+
+/// The lines of an intended configuration that look cut short, among the
+/// commands worked out from it: they are sent as they are, and the device
+/// will write them otherwise.
+pub(crate) fn short_lines(commands: &[String], syntax: Syntax, hide: &Hider) -> Vec<Doubt> {
+    let mut place = Place::default();
+    let mut doubts = Vec::new();
+    if syntax != Syntax::Ios {
+        return doubts;
+    }
+    for line in commands {
+        let shown = hide.text(line);
+        if let Look::Short(short) = abbrev::look(&shown, Mode::of(place.open())) {
+            let words = words_of(&shown);
+            let first = &short[0];
+            doubts.push(Doubt {
+                warning: format!(
+                    "`{shown}` looks cut short: {}. It is sent as it is, and the check after the change will not find it if `{}` is what the device writes.",
+                    abbrev::why(words[first.at], &first.stands_for),
+                    first.stands_for[0]
+                ),
+                reason: format!("`{shown}` is not written out in full"),
+            });
+        }
+        place.follow(line, syntax);
+    }
+    doubts
+}

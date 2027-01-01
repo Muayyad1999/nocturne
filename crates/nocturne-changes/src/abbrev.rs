@@ -7,71 +7,150 @@
 //! allowed-VLAN list that black-holes a trunk.
 //!
 //! Rather than re-implement a device's parser (and get it subtly wrong), the
-//! planner refuses abbreviated keywords in a `Lines` intent and shows the full
-//! form. Lines computed from an `Intended` configuration are never abbreviated
-//! — they come out of `hier::remediate`, which writes keywords in full.
+//! planner refuses abbreviated keywords in a `Lines` intent and says what the
+//! line reads as written out, all of the lines at once. Nobody has to type it
+//! again, and nothing is sent that a person has not seen in full.
 //!
-//! Only the leading keywords of a line are examined: everything from the first
+//! The words of a line are read along the commands of the section it is typed
+//! into ([`phrases`]), and where those do not go on, against the list below.
+//! There only the leading keywords are examined: everything from the first
 //! value (`10`, `Gi0/1`, `WEB`) or free-text word (`description to core sw`)
 //! onwards is left alone. A word that is not a prefix of any keyword Nocturne
 //! knows is *unknown*, not abbreviated: the line is kept as typed, and the
 //! caller is told so it can refuse to call the change low risk.
 
-/// What a line's leading keywords turned out to be.
+use crate::phrases::{self, Mode, Reading};
+
+/// A word that stands for a keyword without being it: cut short, or in
+/// capitals.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Short {
+    /// Which word of the line it is, from nought.
+    pub(crate) at: usize,
+    /// The keywords it can stand for. One where there is no doubt.
+    pub(crate) stands_for: Vec<&'static str>,
+}
+
+/// What the keywords of a line turned out to be.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Verdict {
-    /// Every leading keyword was written out in full and in lower case.
+pub(crate) enum Look {
+    /// Every one was written out, in the letters a device prints it in.
     Full,
-    /// A keyword was abbreviated or miscased; the message names the full form.
-    Refuse(String),
+    /// These were not. More than one only where there is no doubt about any.
+    Short(Vec<Short>),
     /// A word Nocturne does not know. It may be perfectly valid — a platform
     /// Nocturne has no vocabulary for, or a command added by a newer release —
     /// but its effect cannot be judged.
     Unknown(String),
 }
 
-fn miscased(token: &str, lower: &str) -> Verdict {
-    Verdict::Refuse(format!(
-        "`{token}` must be written in lower case (`{lower}`): Nocturne sends configuration exactly as it is written here and compares it with what the device prints back"
-    ))
-}
-
-fn abbreviation(token: &str, candidates: &[&str]) -> Verdict {
-    match candidates {
-        [] => Verdict::Unknown(token.to_string()),
-        [one] => Verdict::Refuse(format!(
-            "`{token}` is an abbreviation of `{one}`; write the keyword out in full. \
-             A change is read by people and compared with the device afterwards, so Nocturne will not guess what an abbreviation meant."
-        )),
-        many => Verdict::Refuse(format!(
-            "`{token}` is an abbreviation ({}); write the keyword out in full.",
-            many.iter()
+/// Why a word is refused, with the keywords it stands for: a clause.
+pub(crate) fn why(word: &str, stands_for: &[&str]) -> String {
+    match stands_for {
+        [one] if one.eq_ignore_ascii_case(word) => {
+            format!("`{word}` must be written in lower case (`{one}`)")
+        }
+        [one] => format!("`{word}` is an abbreviation of `{one}`"),
+        several => format!(
+            "`{word}` is an abbreviation ({})",
+            several
+                .iter()
+                .take(4)
                 .map(|keyword| format!("`{keyword}`"))
                 .collect::<Vec<_>>()
                 .join(" or ")
-        )),
+        ),
     }
 }
 
-/// Examine the leading keywords of one configuration line.
-pub fn inspect(line: &str) -> Verdict {
-    let line = line.trim();
+/// Examine the keywords of one configuration line, typed in `mode` (`None`:
+/// in a section whose commands are not known).
+pub(crate) fn look(line: &str, mode: Option<Mode>) -> Look {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    // What is negated is a command like any other.
+    let first = usize::from(words.len() > 1 && negates(words[0]));
+    let mut known = 0;
+    if let Some(mode) = mode {
+        // A device reads a command its mode does not have in the mode above.
+        let mut readings = phrases::readings(&words[first..], mode);
+        if readings.is_empty() && mode != Mode::Global {
+            readings = phrases::readings(&words[first..], Mode::Global);
+        }
+        let short = short_words(&readings, &words[first..], first);
+        if !short.is_empty() {
+            return Look::Short(short);
+        }
+        if let [reading] = readings.as_slice() {
+            known = first + reading.words.len();
+        }
+    }
+    leading_keywords(&words, known)
+}
+
+fn negates(word: &str) -> bool {
+    ["no", "undo", "default"]
+        .iter()
+        .any(|negates| word.eq_ignore_ascii_case(negates))
+}
+
+/// The words that are not what they stand for, in every way the line reads:
+/// all of them where there is one way, and otherwise the first word on which
+/// the ways part.
+fn short_words(readings: &[Reading], words: &[&str], first: usize) -> Vec<Short> {
+    let is_short = |typed: &str, known: &str| {
+        typed != known
+            // Printed with a capital in one place and without in another
+            // (`encapsulation dot1Q`, `switchport trunk encapsulation dot1q`).
+            && !(typed.eq_ignore_ascii_case(known) && known.contains(char::is_uppercase))
+    };
+    let mut short = Vec::new();
+    for (at, typed) in words.iter().enumerate() {
+        let mut stands_for: Vec<&'static str> = Vec::new();
+        let mut a_value = false;
+        for reading in readings {
+            match reading.words.get(at).copied().flatten() {
+                Some(known) if !stands_for.contains(&known) => stands_for.push(known),
+                Some(_) => {}
+                None => a_value = true,
+            }
+        }
+        // It may be what somebody called something.
+        if a_value {
+            continue;
+        }
+        let word = Short {
+            at: first + at,
+            stands_for,
+        };
+        match word.stands_for.as_slice() {
+            [] => {}
+            [one] if !is_short(typed, one) => {}
+            [_] => short.push(word),
+            _ => return vec![word],
+        }
+    }
+    short
+}
+
+/// The leading keywords against the list. The first `known` words are known to
+/// be right.
+fn leading_keywords(words: &[&str], known: usize) -> Look {
+    let short = |at: usize, stands_for: Vec<&'static str>| Look::Short(vec![Short { at, stands_for }]);
     let mut skip_next = false;
     // Keywords that may stand between a `NAMED` keyword and the name.
-    let mut qualifiers: &[&str] = &[];
+    let mut qualifiers: &[&'static str] = &[];
     // The keyword before this word: `cos` is the word itself only where a
     // marking is meant (see `COS_AFTER`).
     let mut previous: Option<String> = None;
-    let mut words = line.split_whitespace().peekable();
-    while let Some(raw) = words.next() {
+    for (at, raw) in words.iter().enumerate() {
         let token = raw.trim_end_matches(',');
+        let lower = token.to_ascii_lowercase();
         if skip_next {
             // `class-map match-any NAME`, `service-policy output NAME`: the
             // name is the word after the qualifier, which is a keyword.
-            let lower = token.to_ascii_lowercase();
-            if qualifiers.contains(&lower.as_str()) {
-                if token != lower {
-                    return miscased(token, &lower);
+            if let Some(qualifier) = qualifiers.iter().find(|known| **known == lower) {
+                if token != lower && at >= known {
+                    return short(at, vec![qualifier]);
                 }
                 qualifiers = &[];
                 continue;
@@ -82,13 +161,13 @@ pub fn inspect(line: &str) -> Verdict {
             // not what the device prints back, and the line that attaches a
             // policy is not recognised as one by the rules that read it. A
             // last word is the name: a child policy (`service-policy in`).
-            let cut: Vec<&str> = qualifiers
+            let cut: Vec<&'static str> = qualifiers
                 .iter()
                 .copied()
-                .filter(|qualifier| qualifier.starts_with(&lower) && *qualifier != lower)
+                .filter(|qualifier| qualifier.starts_with(&lower))
                 .collect();
-            if !cut.is_empty() && words.peek().is_some() {
-                return abbreviation(token, &cut);
+            if !cut.is_empty() && at + 1 < words.len() && at >= known {
+                return short(at, cut);
             }
             // The word after `username` (and friends) is a name somebody chose.
             skip_next = false;
@@ -96,9 +175,8 @@ pub fn inspect(line: &str) -> Verdict {
             continue;
         }
         if token.is_empty() {
-            return Verdict::Full;
+            return Look::Full;
         }
-        let lower = token.to_ascii_lowercase();
         // `cos` is also the start of `cost` (`ip ospf cost`, `spanning-tree
         // cost`): anywhere a marking is not meant it is that abbreviation,
         // refused as it always was.
@@ -106,29 +184,27 @@ pub fn inspect(line: &str) -> Verdict {
             && !previous
                 .as_deref()
                 .is_some_and(|word| COS_AFTER.contains(&word));
-        if is_keyword(&lower) && !cut_cost {
-            if token != lower {
-                return miscased(token, &lower);
+        if let Some(keyword) = keyword(&lower).filter(|_| !cut_cost) {
+            if token != lower && at >= known && !EITHER_CASE.contains(&keyword) {
+                return short(at, vec![keyword]);
             }
-            if FREE_TEXT.contains(&lower.as_str()) || VALUES.contains(&lower.as_str()) {
+            if FREE_TEXT.contains(&keyword) || VALUES.contains(&keyword) {
                 // The rest of the line is a value chosen by a human.
-                return Verdict::Full;
+                return Look::Full;
             }
-            if lower == "interface" {
+            if keyword == "interface" {
                 // What follows is a name, in two words as well as in one:
                 // `Vlan 99` is no keyword in capitals, and the `fa` of
                 // `fa 0/1` no `fair-queue` cut short.
-                let mut name = words.clone();
-                let kind = name.next();
-                let number = name.next();
+                let (kind, number) = (words.get(at + 1), words.get(at + 2));
                 if kind.is_some_and(|word| !word.eq_ignore_ascii_case("range"))
                     && number.is_some_and(|word| word.starts_with(|c: char| c.is_ascii_digit()))
                 {
-                    return Verdict::Full;
+                    return Look::Full;
                 }
             }
-            skip_next = NAMED.contains(&lower.as_str());
-            qualifiers = match lower.as_str() {
+            skip_next = NAMED.contains(&keyword);
+            qualifiers = match keyword {
                 "class-map" => &["match-any", "match-all"],
                 "service-policy" => &["input", "output"],
                 "access-group" => &["name"],
@@ -153,30 +229,42 @@ pub fn inspect(line: &str) -> Verdict {
             .is_none_or(|word| matches!(word, "no" | "undo" | "default"));
         if !letters(!starts) {
             // A value: an interface name, an address, a number, a label.
-            return Verdict::Full;
+            return Look::Full;
         }
-        let candidates: Vec<&str> = KEYWORDS
+        if at < known {
+            previous = Some(lower);
+            continue;
+        }
+        let stands_for: Vec<&'static str> = KEYWORDS
             .iter()
             .copied()
             .filter(|keyword| keyword.starts_with(&lower) && *keyword != lower)
-            .take(4)
             .collect();
-        return abbreviation(token, &candidates);
+        return if stands_for.is_empty() {
+            Look::Unknown(token.to_string())
+        } else {
+            short(at, stands_for)
+        };
     }
-    Verdict::Full
+    Look::Full
 }
+
+/// Words the IOS family prints with a capital in one command and without in
+/// another.
+const EITHER_CASE: &[&str] = &["dot1q"];
 
 /// The keywords `cos` follows where it means a class-of-service marking:
 /// `match cos`, `set cos`, `mls qos trust cos`, `mls qos cos 5`.
 const COS_AFTER: &[&str] = &["match", "set", "trust", "qos"];
 
-fn is_keyword(lower: &str) -> bool {
-    KEYWORDS.binary_search(&lower).is_ok()
+fn keyword(lower: &str) -> Option<&'static str> {
+    KEYWORDS.binary_search(&lower).ok().map(|at| KEYWORDS[at])
 }
 
 /// Keywords after which the next word is a name, not a keyword. A class or a
 /// policy is named by whoever wrote it, in any case: `class voice`,
-/// `service-policy input int` (after an optional qualifier, see `inspect`).
+/// `service-policy input int` (after an optional qualifier, see
+/// `leading_keywords`).
 /// So is an access list, which is as often named after what it does
 /// (`ip access-list extended DROP`, `ip access-group POLICE in`, `match
 /// access-group name DSCP`) as after a word of the QoS vocabulary.
@@ -251,6 +339,7 @@ const KEYWORDS: &[&str] = &[
     "boot",
     "both",
     "bpduguard",
+    "bridge",
     "bridge-domain",
     "broadcast",
     "cdp",
@@ -301,12 +390,21 @@ const KEYWORDS: &[&str] = &[
     "exec",
     "exec-timeout",
     "exit",
+    "exit-address-family",
+    "exit-af-interface",
+    "exit-af-topology",
+    "exit-peer-policy",
+    "exit-peer-session",
+    "exit-service-family",
+    "exit-vrf",
+    "exp",
     "export",
     "extended",
     "fair-queue",
     "filter",
     "first",
     "flowcontrol",
+    "forward",
     "forward-protocol",
     "forwarding",
     "full",
@@ -315,6 +413,7 @@ const KEYWORDS: &[&str] = &[
     "gt",
     "guard",
     "half",
+    "hello",
     "hello-interval",
     "helper-address",
     "history",
@@ -379,6 +478,7 @@ const KEYWORDS: &[&str] = &[
     "negotiate",
     "negotiation",
     "neighbor",
+    "net",
     "network",
     "next-hop",
     "no",
@@ -410,9 +510,11 @@ const KEYWORDS: &[&str] = &[
     "portfast",
     "power",
     "pppoe",
+    "pre-share",
     "pre-shared-key",
     "precedence",
     "preempt",
+    "prefix",
     "prefix-list",
     "primary",
     "priority",
@@ -461,6 +563,7 @@ const KEYWORDS: &[&str] = &[
     "set",
     "shape",
     "shutdown",
+    "snmp",
     "snmp-server",
     "source",
     "source-interface",
@@ -484,6 +587,7 @@ const KEYWORDS: &[&str] = &[
     "tag",
     "tcp",
     "telnet",
+    "time",
     "timeout",
     "timers",
     "timezone",
@@ -522,6 +626,87 @@ const KEYWORDS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Verdict {
+        Full,
+        Refuse(String),
+        Unknown(String),
+    }
+
+    /// What is said of a line by itself, wherever it is typed.
+    fn inspect(line: &str) -> Verdict {
+        match look(line, None) {
+            Look::Full => Verdict::Full,
+            Look::Unknown(word) => Verdict::Unknown(word),
+            Look::Short(short) => {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                Verdict::Refuse(why(words[short[0].at], &short[0].stands_for))
+            }
+        }
+    }
+
+    #[test]
+    fn the_words_of_a_line_are_read_along_the_commands_of_its_section() {
+        let shorts = |line: &str, mode: Mode| match look(line, Some(mode)) {
+            Look::Short(short) => short
+                .into_iter()
+                .map(|word| (word.at, word.stands_for))
+                .collect(),
+            _ => Vec::new(),
+        };
+        // Each of these words is short for several, and for one where it
+        // stands.
+        assert_eq!(
+            shorts("sw acc vl 10", Mode::Interface),
+            [
+                (0, vec!["switchport"]),
+                (1, vec!["access"]),
+                (2, vec!["vlan"])
+            ]
+        );
+        assert_eq!(shorts("no shut", Mode::Interface), [(1, vec!["shutdown"])]);
+        // `add` is a word, of another command.
+        assert_eq!(
+            shorts("ip add 10.0.0.1 255.255.255.0", Mode::Interface),
+            [(1, vec!["address"])]
+        );
+        assert_eq!(
+            look("switchport trunk allowed vlan add 10", Some(Mode::Interface)),
+            Look::Full
+        );
+        // Behind a value as well.
+        assert_eq!(
+            shorts("channel-group 1 mode act", Mode::Interface),
+            [(3, vec!["active"])]
+        );
+        // A command of the mode above.
+        assert_eq!(shorts("host SW2", Mode::Interface), [(0, vec!["hostname"])]);
+        // In doubt it is one word, and all it can be.
+        assert_eq!(
+            shorts("channel-group 1 mode a", Mode::Interface),
+            [(3, vec!["active", "auto"])]
+        );
+        // Capitals are other letters than the device prints.
+        assert_eq!(
+            shorts("Switchport MODE access", Mode::Interface),
+            [(0, vec!["switchport"]), (1, vec!["mode"])]
+        );
+        // Where a device prints one, it is right either way.
+        for line in ["encapsulation dot1Q 100", "encapsulation dot1q 100"] {
+            assert_eq!(look(line, Some(Mode::Interface)), Look::Full, "{line}");
+            assert_eq!(inspect(line), Verdict::Full, "{line}");
+        }
+        // What the section does not know is looked up in the list.
+        assert_eq!(
+            look("frobnicate the-widget", Some(Mode::Interface)),
+            Look::Unknown("frobnicate".into())
+        );
+        assert_eq!(
+            shorts("permit tc any any eq 80", Mode::AccessList),
+            [(1, vec!["tcp"])]
+        );
+    }
 
     #[test]
     fn the_keyword_list_is_sorted_and_unique() {

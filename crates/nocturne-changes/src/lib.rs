@@ -16,6 +16,7 @@ pub mod compare;
 pub mod db;
 pub mod model;
 mod names;
+mod phrases;
 pub mod plan;
 pub mod protect;
 pub mod redact;

@@ -1675,8 +1675,8 @@ fn numbered_entry(text: &str) -> Option<(&str, &str)> {
     (is_number && !entry.trim().is_empty()).then_some((number, entry.trim()))
 }
 
-/// Which kind of list a number is, by the ranges the IOS family has.
-fn numbered_kind(number: &str) -> Option<&'static str> {
+/// Which kind of access list a number is, by the ranges the IOS family has.
+pub fn numbered_kind(number: &str) -> Option<&'static str> {
     match number.parse::<u32>().ok()? {
         1..=99 | 1300..=1999 => Some("standard"),
         100..=199 | 2000..=2699 => Some("extended"),
@@ -1796,8 +1796,9 @@ fn mirrors(header: &str) -> bool {
 
 /// A line that gives a mirror session several ports, or takes them from it,
 /// as a line for each. Which of them a device prints together depends on
-/// which were given together, and not on what is mirrored.
-fn one_port_each(line: &str, in_session: bool) -> Option<Vec<String>> {
+/// which were given together, and not on what is mirrored. `in_session` in
+/// the section NX-OS has for a session.
+pub fn one_port_each(line: &str, in_session: bool) -> Option<Vec<String>> {
     let target = line.strip_prefix("no ").unwrap_or(line);
     if !(mirrors(target) || in_session && matches!(first_word(target), "source" | "destination")) {
         return None;
