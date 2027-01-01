@@ -158,6 +158,48 @@ async fn a_device_that_was_down_before_the_vault_was_locked_stays_down() {
     assert_eq!(harness.open_alerts().len(), 1);
 }
 
+/// It drops echoes by design and had missed one answer, or was down, when
+/// somebody locked the vault. From then on nobody asks it anything it would
+/// answer, so nothing more is found out about it, and nothing written down.
+#[tokio::test(start_paused = true)]
+async fn what_a_device_only_snmp_can_prove_was_when_the_vault_was_locked_it_stays() {
+    for (missed, down) in [(1, false), (2, true)] {
+        let harness = Harness::new().await;
+        harness.with_snmp_credential("public").await;
+        harness.only_rule("builtin.device_down").await;
+        let id = harness.snmp_device("SW1", "10.0.0.1", agent()).await;
+        harness.probe.down("10.0.0.1");
+        assert!(harness.poll_and_evaluate(&id).await.ok, "SNMP proves it");
+        harness.snmp.edit("10.0.0.1:161", |agent| {
+            agent.fail = Some("timed out".into());
+        });
+        for _ in 0..missed {
+            tokio::time::sleep(MINUTES).await;
+            harness.poll_and_evaluate(&id).await;
+        }
+        assert_eq!(record(&harness, &id).down, down);
+        let alerts = harness.open_alerts().len();
+        assert_eq!(alerts, usize::from(down));
+        let written = harness.samples(&id, "up", "").len();
+
+        lock(&harness).await;
+        for _ in 0..5 {
+            tokio::time::sleep(MINUTES).await;
+            let poll = harness.poll_and_evaluate(&id).await;
+            assert!(poll.unknown, "nobody asked it: {poll:?}");
+            assert_eq!(poll.down, down, "{poll:?}");
+        }
+        assert_eq!(record(&harness, &id).failures, missed);
+        assert_eq!(
+            harness.samples(&id, "up", "").len(),
+            written,
+            "a night behind the lock is a hole in the report, not an outage"
+        );
+        assert_eq!(harness.all_alerts().len(), alerts);
+        assert_eq!(reachable(&harness, &id), down.then_some(false));
+    }
+}
+
 /// It is polled every minute and logged in to every five. In four of the
 /// five nothing is asked of it at all.
 #[tokio::test(start_paused = true)]
@@ -191,6 +233,60 @@ async fn a_device_with_only_a_command_line_is_not_down_between_two_logins() {
     );
     assert!(harness.samples(&id, "up", "").is_empty());
     assert!(harness.all_alerts().is_empty());
+}
+
+/// It died in the night. The first poll after the opening finds it silent,
+/// which is not yet a verdict, and nothing anybody could call "up".
+#[tokio::test(start_paused = true)]
+async fn what_died_behind_the_lock_is_not_up_until_it_is_called_down() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    let id = harness.snmp_device("SW1", "10.0.0.1", agent()).await;
+    harness.probe.down("10.0.0.1");
+    harness.poll(&id).await;
+    lock(&harness).await;
+    tokio::time::sleep(MINUTES).await;
+    harness.poll(&id).await;
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        agent.fail = Some("timed out".into());
+    });
+
+    open(&harness).await;
+    for expected in [None, Some(false)] {
+        tokio::time::sleep(MINUTES).await;
+        harness.poll(&id).await;
+        assert_eq!(reachable(&harness, &id), expected);
+    }
+}
+
+/// At once for a person, and not all in the same second for the network.
+#[tokio::test(start_paused = true)]
+async fn a_hundred_devices_are_not_all_asked_in_the_second_the_vault_is_opened() {
+    let harness = Harness::new().await;
+    harness.silence_rules().await;
+    harness.with_snmp_credential("public").await;
+    for host in 1..=100 {
+        let address = format!("10.0.0.{host}");
+        let id = harness
+            .snmp_device(&format!("SW{host}"), &address, agent())
+            .await;
+        harness.due_now(&id, 60);
+    }
+    lock(&harness).await;
+    scheduler::spawn(&harness.app);
+    run_for(5).await;
+    assert!(harness.snmp.opened.lock().is_empty());
+
+    open(&harness).await;
+    run_for(2).await;
+    let first = harness.snmp.opened.lock().len();
+    assert!(
+        (1..75).contains(&first),
+        "{first} of them in two seconds, where five are allowed"
+    );
+    run_for(6).await;
+    assert_eq!(harness.snmp.opened.lock().len(), 100, "each of them once");
+    harness.app.shutdown();
 }
 
 /// Every device and check with an interval of an hour, so that only the
@@ -392,6 +488,44 @@ async fn what_was_over_or_taken_on_before_the_vault_was_opened_is_not_announced(
     assert_eq!(listener.events_after_a_pause().await.len(), 3);
 }
 
+/// Somebody works on it, so nobody has to be told any more. But then nobody
+/// behind the lock has to be told either that it is over.
+#[tokio::test]
+async fn a_channel_that_never_heard_of_an_outage_does_not_hear_of_its_end() {
+    let (harness, _clock, listener) = harness_with_a_channel().await;
+    lock(&harness).await;
+    for key in ["taken on", "still at it"] {
+        let alert = raise(&harness, key).await;
+        harness.rpc("alerts.ack", json!({"id": alert["id"]})).await;
+    }
+    assert_eq!(
+        the_channel(&harness).await["held"],
+        json!(0),
+        "nothing would be sent if the vault were opened now"
+    );
+    open(&harness).await;
+    // Passes as the scheduler makes them, before and after it is over.
+    let pass = async || {
+        held::release(&harness.app).expect("what waits is read");
+        assert!(listener.events_after_a_pause().await.is_empty());
+    };
+    pass().await;
+    harness
+        .rpc("alerts.clear", json!({"dedup_key": "taken on"}))
+        .await;
+    pass().await;
+    assert_eq!(
+        harness
+            .app
+            .store()
+            .list::<Value>(collections::HELD)
+            .expect("the store answers")
+            .len(),
+        1,
+        "what is over is not kept"
+    );
+}
+
 /// A request a receiver has, and has not answered yet.
 async fn request(receiver: &TcpListener) -> (TcpStream, Value) {
     let (mut stream, _) = receiver.accept().await.expect("a request");
@@ -416,6 +550,37 @@ async fn answer(mut request: TcpStream, status: u16) {
         .write_all(answer.as_bytes())
         .await
         .expect("answered");
+}
+
+/// A receiver that takes its time. The passes go on meanwhile, and none of
+/// them sends it the rest of the night next to what it has not answered yet.
+#[tokio::test]
+async fn what_waited_goes_to_a_channel_one_after_the_other() {
+    let (harness, _clock, _) = harness_with_a_channel().await;
+    let receiver = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let address = receiver.local_addr().expect("its address");
+    harness
+        .rpc(
+            "notify.channels.save",
+            json!({"id": the_channel(&harness).await["id"], "name": "hook", "kind": "webhook",
+                   "url": format!("http://{address}/hook"), "own_network": true}),
+        )
+        .await;
+    lock(&harness).await;
+    raise(&harness, "first").await;
+    raise(&harness, "second").await;
+    open(&harness).await;
+
+    held::release(&harness.app).expect("what waits is read");
+    let (asked, _) = request(&receiver).await;
+    for _ in 0..3 {
+        held::release(&harness.app).expect("what waits is read");
+    }
+    let early = tokio::time::timeout(Duration::from_millis(500), receiver.accept()).await;
+    assert!(early.is_err(), "it has not answered the first yet");
+    answer(asked, 200).await;
+    let (asked, _) = request(&receiver).await;
+    answer(asked, 200).await;
 }
 
 /// Somebody locks the vault while a receiver that is in trouble is being

@@ -120,7 +120,7 @@ tried. So nothing counts it as a failure, gives up, or needs a restart.
 
 | | While the vault is locked | When it is opened |
 |---|---|---|
-| **Polling** (monitor) | A device whose SNMP or login is behind the lock is *not known*, not down: no `up` sample, no failure counted, no alert, `reachable: null`. One that answers echoes is still up or down by those. | Every device that was left unasked has a turn within a minute (within seconds when they are few), whatever its interval |
+| **Polling** (monitor) | A device whose SNMP or login is behind the lock is *not known*, not down: no `up` sample, no failure counted, no alert, `reachable: null`. One that answered echoes when it was last seen is still up or down by those. | Every device that was left unasked has a turn within a minute (within seconds when they are few), whatever its interval |
 | **Service checks** (monitor) | An SNMP check cannot run, with the code `vault_locked`; the built-in "cannot run" rule leaves it alone | As above |
 | **Notices** (monitor) | A notice for a channel whose URL or password is in the vault is kept, one for each alert and channel, also across a restart | Sent, the oldest first, if it is still true: not one that somebody took on or that is over. The end of an outage whose beginning the channel was never told is not announced |
 | **The lock itself** (monitor) | After ten minutes one alert, "The vault is locked" (medium), says how many devices and channels stand still. It reaches the channels that need no secret. `monitor.status` says it from the first moment (`vault_locked`) | The alert ends |
@@ -331,6 +331,10 @@ and no later than before: after a login that failed it is asked again at the ver
 poll until `down_after` has its answer, so that every failure that counts is a real
 try. Reports measure such a device against its logins, not against its polls
 (`docs/dev/features/ops.md`).
+
+The same holds for a device whose SNMP is switched on and silent (nobody enabled
+the agent, or no credential is named) while the logins find it well. The agent's
+silence is how it always is, so it says nothing in between either.
 
 ## Tests
 

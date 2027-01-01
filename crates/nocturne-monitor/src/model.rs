@@ -649,8 +649,22 @@ pub struct DeviceRecord {
     /// was found on a device that was not there, and says nothing about the
     /// service now.
     pub up_since: Option<i64>,
+    /// What had answered when the device last proved to be there; `None`
+    /// until it has (and for one last polled before this was written down).
+    pub answered: Option<Answered>,
     /// The outcome of the last QoS read.
     pub qos: QosRecord,
+}
+
+/// Which of the questions every poll asks a device had answered when it last
+/// proved to be there. Silence to one of the others is how it always is, and
+/// no news: a firewall that drops echoes, an agent nobody ever switched on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Answered {
+    /// An echo, or a connection to its management port.
+    pub echoes: bool,
+    pub snmp: bool,
 }
 
 #[cfg(test)]

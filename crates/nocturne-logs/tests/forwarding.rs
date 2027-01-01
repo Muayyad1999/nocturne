@@ -1795,6 +1795,62 @@ async fn a_forwarder_whose_url_is_behind_the_lock_holds_its_lines_until_the_vaul
     assert_eq!(row["last_error"], Value::Null);
 }
 
+/// It had read its URL and its token before somebody pressed "Lock now".
+/// Locked means that they are not used, and that it says so.
+#[tokio::test]
+async fn a_forwarder_that_was_sending_stops_when_the_vault_is_locked_and_goes_on_when_it_is_opened()
+{
+    const MASTER: &str = "correct horse battery";
+    let (lab, _core, port) = campus().await;
+    let app = &lab.app;
+    let (collector, mut posted) = http_collector(accepted()).await;
+    let forwarder = save(
+        app,
+        json!({
+            "name": "Events",
+            "kind": "https_json",
+            "url": format!("http://127.0.0.1:{}/services/collector", collector.port),
+            "streams": ["syslog"],
+        }),
+    )
+    .await;
+    let id = id_of(&forwarder);
+    app.rpc("vault.set_password", json!({"new": MASTER}))
+        .await
+        .expect("a master password");
+    send_udp("127.0.0.1", port, &[LINK_DOWN]).await;
+    assert!(
+        next(&mut posted, "the first line")
+            .await
+            .body
+            .contains("LINK-3-UPDOWN")
+    );
+
+    app.rpc("vault.lock", Value::Null).await.expect("locked");
+    send_udp("127.0.0.1", port, &[CONFIGURED]).await;
+    until(app, &id, 5, "the forwarder to hold the line", |row| {
+        row["queued_bytes"].as_u64() > Some(0) && row["state"] == json!("waiting")
+    })
+    .await;
+    let sent = within(&mut posted, Duration::from_millis(500)).await;
+    assert!(sent.is_empty(), "the vault is locked: {sent:?}");
+
+    app.rpc("vault.unlock", json!({"password": MASTER}))
+        .await
+        .expect("unlocked");
+    assert!(
+        next(&mut posted, "the line that waited")
+            .await
+            .body
+            .contains("SYS-5-CONFIG_I")
+    );
+    let row = until(app, &id, 5, "both to be counted", |row| {
+        row["sent"] == json!(2)
+    })
+    .await;
+    assert_eq!(row["dropped"], json!(0));
+}
+
 // ---------------------------------------------------------------- the test
 
 #[tokio::test]
