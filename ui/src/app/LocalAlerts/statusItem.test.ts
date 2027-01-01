@@ -5,7 +5,7 @@ import { soundItem, type SoundItemInput } from './statusItem';
 
 /** The item in one state, without its icon, which every state has: the words are never a colour's alone. */
 function item(patch: Partial<SoundItemInput>) {
-  const shown = soundItem({ state: 'on', reason: null, prefs: { muted_until: null }, quiet: [], ...patch });
+  const shown = soundItem({ state: 'on', connected: true, reason: null, prefs: { muted_until: null }, quiet: [], ...patch });
   if (!shown) return null;
   const { icon, ...words } = shown;
   expect(icon, words.label).toBeDefined();
@@ -51,5 +51,19 @@ describe("the sound item's words", () => {
     expect(item({ quiet: quiet.slice(1) })).toEqual({ label: 'Sound on', detail: `${on} In their quiet hours: Night shift.` });
     // Read in the very moment the last of them ends.
     expect(item({ state: 'quiet_hours' })?.label).toBe('Quiet hours');
+  });
+
+  it('do not say that sound is on, or off, while no alert can arrive', () => {
+    const states = ['on', 'waiting_for_click', 'muted', 'quiet_hours', 'off_here', 'unavailable'] as const;
+    for (const state of states) {
+      expect(item({ state, connected: false }), state).toEqual({
+        label: 'No alerts: not connected',
+        tone: 'warn',
+        detail:
+          'This screen has no connection to Nocturne, so no new alert can be seen or heard here. It keeps trying, and shows what needs attention once it is back.',
+      });
+    }
+    // A screen that listens to nothing misses nothing.
+    expect(item({ state: 'no_channel', connected: false })).toBeNull();
   });
 });

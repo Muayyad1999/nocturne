@@ -315,7 +315,8 @@ function broadcastElection(
       recount();
     },
     clicked() {
-      self.clickedAt = apis.now();
+      // Later than every click before it, also when the clock was set back since.
+      self.clickedAt = Math.max(apis.now(), ...[...peers.values()].map((peer) => peer.clickedAt + 1));
       beat();
       recount();
     },

@@ -1,7 +1,8 @@
 /**
  * Bursts (`docs/dev/spec-local-alerts.md`, "Repeats, bursts and the cap"):
  * everything due within 2 s is one sound — the worst severity's — and one
- * spoken line, and at most 12 sounds start in a minute. A switch that reboots
+ * spoken line, and at most 12 sounds start in a minute, unless the next is for
+ * something worse than all of those. A switch that reboots
  * raises a dozen alerts at once; the room hears one siren, not a dozen
  * overlapping ones, and the strip says what the limit held back.
  */
@@ -101,9 +102,13 @@ function composeLine(spoken: readonly BurstItem[]): string {
   return [burstLine(firing, resolved), ...tests].filter(Boolean).join(' ');
 }
 
-/** At most `limit` sounds start in any `windowMs`. */
+/**
+ * At most `limit` sounds start in any `windowMs` — and one for something
+ * worse than all of them: a dozen chimes for a site that comes back must not
+ * use up the siren of the core switch that goes down right after.
+ */
 export class RateLimit {
-  private starts: number[] = [];
+  private starts: { at: number; rank: number }[] = [];
 
   constructor(
     private readonly limit = RATE_LIMIT,
@@ -111,14 +116,15 @@ export class RateLimit {
   ) {}
 
   /**
-   * Whether a sound may start at `now`; if so, it is counted. A start later
-   * than now is from before this screen's clock was set back, and is not held
-   * against it: it would silence the screen until the clock caught up.
+   * Whether a sound that matters `rank` (`soundRank`) may start at `now`; if
+   * so, it is counted. A start later than now is from before this screen's
+   * clock was set back, and is not held against it: it would silence the
+   * screen until the clock caught up.
    */
-  allow(now: number): boolean {
-    this.starts = this.starts.filter((at) => at > now - this.windowMs && at <= now);
-    if (this.starts.length >= this.limit) return false;
-    this.starts.push(now);
+  allow(now: number, rank: number): boolean {
+    this.starts = this.starts.filter(({ at }) => at > now - this.windowMs && at <= now);
+    if (this.starts.length >= this.limit && this.starts.some((start) => start.rank <= rank)) return false;
+    this.starts.push({ at: now, rank });
     return true;
   }
 }

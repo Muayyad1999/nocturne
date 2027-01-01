@@ -21,7 +21,7 @@ import type { Alert, AlertsChangedEvent, ChannelRow, NotifyScreenTestedEvent, Sc
 import { formatDate, formatTime } from '@/lib/time';
 import type { Attention } from './attention';
 import type { BrowserNotifier } from './browserNotify';
-import { BurstQueue, composeBurst, RATE_WINDOW_MS, RateLimit, type BurstItem } from './burst';
+import { BurstQueue, composeBurst, RATE_WINDOW_MS, RateLimit, soundRank, type BurstItem } from './burst';
 import { EngineClock } from './clock';
 import {
   decideNotice,
@@ -55,7 +55,7 @@ import {
 } from './memory';
 import { createPlayer } from './player';
 import { DEFAULT_PREFS, mutedNow } from './prefs';
-import { quietHoldsBack } from './quiet';
+import { inQuietHours, quietHoldsBack } from './quiet';
 import { dueSlot, repeats, settleHeard, slotAt, slotCount, snoozedAt, soundStopped, type Heard } from './schedule';
 import { severityRank, severityWord } from './severity';
 import { spokenLine, testSpokenLine, type Speaker } from './speech';
@@ -71,6 +71,10 @@ const NAMED_MS = 500;
 const TICK_MS = 1_000;
 /** Ticks further apart than this: the browser holds this page's timers back, as it does a hidden tab's. */
 const LATE_TICK_MS = 3_000;
+/** Ticks further apart than this, which no browser does to a page that is open: the computer slept. */
+const SLEPT_MS = 90_000;
+/** How long after that an alert known from before waits for `alerts.list` to say that it still rings. */
+const WAKE_WAIT_MS = 10_000;
 /** When `alerts.list` fails: how soon it is asked again, doubling up to the longest wait. */
 export const RETRY_MIN_MS = 2_000;
 export const RETRY_MAX_MS = 60_000;
@@ -278,6 +282,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   const touched = new Set<string>();
   let retry: ReturnType<typeof setTimeout> | undefined;
   let retryMs = RETRY_MIN_MS;
+  /** Set when the computer wakes, until the list has been read or the wait for it is over. */
+  let wakingUntil: number | null = null;
 
   let ticker: ReturnType<typeof setInterval> | undefined;
   let tickedAt = 0;
@@ -432,6 +438,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
     /** Puts the slot that is due for an alert in the burst, or records why it passes in silence. */
     const consider = (alert: Alert, channel: ScreenChannel, known: Heard | undefined): void => {
+      if (inDoubt(alert.id)) return;
       const slot = dueSlot(alert, channel.screen, now, known);
       if (slot === null || burst.has(slotKey(alert.id, slot))) return;
       if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen)) !== null) {
@@ -551,9 +558,26 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   function tick(): void {
     const local = apis.localNow();
     const timersLate = local - tickedAt > LATE_TICK_MS;
+    noticeSleep();
     tickedAt = local;
     evaluate(timersLate);
   }
+
+  /** Whatever comes first after a sleep — a tick, an event, a burst that was gathering — finds out that there was one. */
+  function noticeSleep(): void {
+    const local = apis.localNow();
+    if (ticker === undefined || local - tickedAt <= SLEPT_MS) return;
+    tickedAt = local;
+    wakingUntil = local + WAKE_WAIT_MS;
+    void rebuild();
+  }
+
+  /**
+   * Somebody may have answered an alert while this computer slept: whoever
+   * opens the lid must not be met by the siren of what a colleague has had in
+   * hand for an hour. What an event has told of since is known.
+   */
+  const inDoubt = (alertId: string) => wakingUntil !== null && stillUp(wakingUntil, WAKE_WAIT_MS, apis.localNow()) && !touched.has(alertId);
 
   // --------------------------------------------------------------- playing
 
@@ -566,7 +590,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     if (item.alertId === null || item.slot === null) return screenSilent() === null ? item : null;
     const alert = alerts.get(item.alertId);
     const channel = alert && ringingChannel(alert, context());
-    if (!alert || !channel || snoozedAt(alert, now) || marks[alert.id]) return null;
+    if (!alert || !channel || inDoubt(alert.id) || snoozedAt(alert, now) || marks[alert.id]) return null;
     if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen)) !== null) return null;
     if (!item.heldBack && dueSlot(alert, channel.screen, now, heard[alert.id]) !== item.slot) return null;
     // A sound held back and played late stands for the slot it is in now,
@@ -576,13 +600,14 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   };
 
   function flush(items: readonly BurstItem[]): void {
+    noticeSleep();
     const now = clock.now();
     const local = apis.localNow();
     const marks = readSilenced(memory);
     const heard = readHeard(memory);
     const wanted = canPlay() ? items.flatMap((item) => asItIsNow(item, now, marks, heard) ?? []) : [];
     const composed = composeBurst(wanted);
-    const played = composed.sound === null || rate.allow(local);
+    const played = composed.sound === null || rate.allow(local, soundRank(composed.sound));
     /** The slots its alerts are done with, whether it was played or dropped. */
     const done: DoneSlot[] = wanted.flatMap(({ alertId, slot }) => (alertId === null || slot === null ? [] : [{ id: alertId, slot }]));
     if (played) {
@@ -680,7 +705,10 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     // it does for an alert's slots. So each tab gathers it, and the one that
     // has the role once its burst has come is heard: also when another tab
     // was clicked in between.
-    if (!mark && silentBecause(alert.severity, decision.channel, decision.sound) === null) {
+    // Critical alerts may sound in quiet hours where the channel keeps them;
+    // that one is over is no reason to wake somebody a second time.
+    const quiet = inQuietHours(decision.channel.screen.quiet, new Date(apis.localNow()));
+    if (!mark && !quiet && silentBecause(alert.severity, decision.channel, decision.sound) === null) {
       burst.add({
         key: `resolved:${alert.id}`,
         alertId: alert.id,
@@ -754,6 +782,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     }
     if (disposed || mine !== generation) return;
     retryMs = RETRY_MIN_MS;
+    wakingUntil = null;
     const next = new Map<string, Alert>();
     for (const alert of list) if (!answered.has(alert.id)) next.set(alert.id, alert);
     // An event that arrived while the list was on its way is newer than the
@@ -803,6 +832,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       // This event's own time counts for judging it. Which listener hears an
       // event first depends on which page was open before this started.
       clock.observe(event.at);
+      noticeSleep();
       handler(event.payload as T);
     });
 

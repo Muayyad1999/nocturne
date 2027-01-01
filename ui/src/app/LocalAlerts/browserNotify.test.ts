@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useConnection } from '@/api/connection';
-import { createBrowserNotifier, pageNotifier, type NotifyApis } from './browserNotify';
+import { createBrowserNotifier, GAP_MS, pageNotifier, type NotifyApis } from './browserNotify';
 import { screenChannels, type ScreenChannel } from './decide';
 import { createElection } from './election';
 import { fakeLocks, fakeStorage } from './fakes.fixture';
@@ -132,6 +132,53 @@ describe('browser notifications', () => {
     expect(shows({ secure: () => false }, 'always')).toBe(false);
     expect(shows({}, 'always')).toBe(true);
     expect(fake.shown).toMatchObject([{ title: 'High alert', requireInteraction: false }]);
+  });
+
+  it('a site that loses its uplink is three notifications and a count, not one for each of its four hundred alerts', async () => {
+    const fake = fakeNotifications();
+    const opened: (string | null)[] = [];
+    let hidden = true;
+    const notifier = createBrowserNotifier(browser(fake, { hidden: () => hidden, focused: () => !hidden, open: (id) => void opened.push(id) }));
+    const shownNow = () => fake.shown.map(({ title, body }) => `${title}: ${body}`);
+    const high = (silent = false, setting: 'away' | 'always' = 'away') =>
+      notifier.firing(firing({ severity: 'high' }), channel({ system_notification: setting }), ASKED, silent);
+    for (let index = 0; index < 400; index += 1) high();
+    expect(shownNow()).toEqual(Array(3).fill('High alert: Device down'));
+    // What is worse than all of them is told by itself, and at once.
+    notifier.firing(firing({ severity: 'critical' }), channel(), ASKED, false);
+    notifier.firing(firing({ severity: 'critical' }), channel(), ASKED, false);
+    expect(shownNow()).toHaveLength(4);
+    expect(fake.shown[3]).toMatchObject({ title: 'Critical alert', requireInteraction: true });
+    await vi.advanceTimersByTimeAsync(GAP_MS);
+    expect(shownNow().slice(4)).toEqual(['Nocturne: 398 more alerts need attention']);
+    // One of those it stands for is critical, so it stays up like one.
+    expect(fake.shown[4]).toMatchObject({ requireInteraction: true, silent: null });
+    // It goes on: the count grows in its place, and nothing else comes.
+    high();
+    await vi.advanceTimersByTimeAsync(GAP_MS);
+    expect(shownNow().slice(4)).toEqual(['Nocturne: 399 more alerts need attention']);
+    fake.shown[4]?.onclick?.();
+    expect(opened).toEqual([null]);
+
+    // Ten seconds without another, and each is told by itself again.
+    await vi.advanceTimersByTimeAsync(GAP_MS);
+    fake.shown.length = 0;
+    for (let index = 0; index < 4; index += 1) high(true);
+    await vi.advanceTimersByTimeAsync(GAP_MS);
+    expect(shownNow()).toEqual([...Array(3).fill('High alert: Device down'), 'Nocturne: 1 more alert needs attention']);
+    // Muted here, or quiet hours: the count makes no sound of the system's own either.
+    expect(fake.shown[3]).toMatchObject({ requireInteraction: false, silent: true });
+
+    // Whoever is back at the window sees the strip, and needs no count — unless the channel always notifies.
+    await vi.advanceTimersByTimeAsync(GAP_MS);
+    for (const [setting, count] of [['away', 3], ['always', 4]] as const) {
+      fake.shown.length = 0;
+      hidden = true;
+      for (let index = 0; index < 4; index += 1) high(false, setting);
+      hidden = false;
+      await vi.advanceTimersByTimeAsync(2 * GAP_MS);
+      expect(shownNow()).toHaveLength(count);
+    }
   });
 
   it('a refused, withdrawn or impossible permission shows nothing and breaks nothing', () => {

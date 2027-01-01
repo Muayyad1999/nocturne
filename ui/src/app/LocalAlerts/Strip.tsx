@@ -109,18 +109,21 @@ interface LineProps {
   runtime: Runtime;
   /** Where the line stands, as far as it can move its buttons. */
   place: string;
+  /** The id of the words its buttons are described by, so that each says which alert it is for. */
+  describedBy: string;
   /** In the list: whether the list is only now opening, with this line in it. */
   opening?: RefObject<boolean>;
-  /** In the list: the id of the words its buttons are described by, so that each says which alert it is for. */
-  describedBy?: string;
   /** Called when the line takes the person to another page, so that the list can close. */
   onLeave?: () => void;
 }
 
-function Line({ line, runtime, place, opening, describedBy, onLeave }: LineProps) {
+function Line({ line, runtime, place, describedBy, opening, onLeave }: LineProps) {
   const navigate = useNavigate();
   const { alert } = line;
-  const guard = usePressGuard([place, line.key, line.kind, line.heldBack, line.silenced].join('|'), opening);
+  // Not whether sound waits: the press that turns it on may be one on these
+  // buttons, and counts. "Turn on sound here" stands where its coming and
+  // going moves none of them.
+  const guard = usePressGuard([place, line.key, line.kind, line.silenced].join('|'), opening);
   /** A resolved line's pill says it all; a test's title does, but for why this screen is silent. */
   const words = line.kind === 'ringing' ? line.status : line.silence;
 
@@ -138,12 +141,13 @@ function Line({ line, runtime, place, opening, describedBy, onLeave }: LineProps
         ) : (
           alert && <SeverityMark severity={alert.severity} />
         )}
-        <span className={styles.title} title={alert?.title}>
+        {/* A name in Arabic starts at its right: `dir` has a narrow window cut its end, as it does a Latin one's. */}
+        <span className={styles.title} dir="auto" title={alert?.title}>
           {alert ? alert.title : line.status}
         </span>
         <span className={styles.about}>
           {alert?.device && (
-            <span className={styles.device} title={alert.device}>
+            <span className={styles.device} dir="auto" title={alert.device}>
               {alert.device}
             </span>
           )}
@@ -157,8 +161,8 @@ function Line({ line, runtime, place, opening, describedBy, onLeave }: LineProps
       </span>
       <span className={styles.actions} {...guard}>
         {/* Once, on the strip: one click turns sound on for every alert in the list. */}
-        {line.heldBack && !describedBy && (
-          <Button size="sm" variant="primary" icon={Volume2} onClick={() => void turnOnSound()}>
+        {line.heldBack && !opening && (
+          <Button size="sm" variant="primary" icon={Volume2} className={styles.turnOn} onClick={() => void turnOnSound()}>
             Turn on sound here
           </Button>
         )}
@@ -255,9 +259,21 @@ function othersText(lines: readonly StripLine[]): string | null {
   return others.length > 0 ? `${others.length} resolved` : null;
 }
 
+/** "3 more need attention", of which a phone has room for "3 more"; the button keeps its whole name. */
+function OthersWords({ text }: { text: string }) {
+  const [, short = text, rest = ''] = /^(\d+ more)( .*)$/.exec(text) ?? [];
+  return (
+    <>
+      {short}
+      <span className={styles.others}>{rest}</span>
+    </>
+  );
+}
+
 export function Strip({ runtime }: { runtime: Runtime }) {
   const lines = useStrip((state) => state.lines);
   const dropped = useStrip((state) => state.dropped);
+  const id = useId();
   const primary = lines[0];
   if (!primary) return null;
   const others = othersText(lines);
@@ -265,7 +281,7 @@ export function Strip({ runtime }: { runtime: Runtime }) {
   return (
     <section className={styles.strip} aria-label="Alerts that need attention" data-tone={toneOf(primary)}>
       {/* What stands after the line pushes its buttons aside when it comes and goes. */}
-      <Line line={primary} runtime={runtime} place={`strip, ${others ? 'others' : 'alone'}, ${dropped > 0 ? 'dropped' : 'heard'}`} />
+      <Line line={primary} runtime={runtime} place={`strip, ${others ? 'others' : 'alone'}, ${dropped > 0 ? 'dropped' : 'heard'}`} describedBy={id} />
       {dropped > 0 && (
         <span className={styles.dropped}>
           {dropped === 1 ? '1 alert' : `${dropped} alerts`} made no sound: too many at once
@@ -278,7 +294,7 @@ export function Strip({ runtime }: { runtime: Runtime }) {
           className={styles.panel}
           trigger={
             <Button size="sm" variant="ghost" trailingIcon={ChevronDown}>
-              {others}
+              <OthersWords text={others} />
             </Button>
           }
         >
