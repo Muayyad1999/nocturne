@@ -1,0 +1,135 @@
+[
+ {
+  "name": "a find that matches another number of items goes ahead",
+  "file": "crates/nocturne-drivers/src/routeros/state.rs",
+  "old": "        if answer.len() != count {",
+  "new": "        if answer.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "a secret left out of the wanted configuration is written as empty",
+  "file": "crates/nocturne-drivers/src/routeros/work.rs",
+  "old": "                            \"`{}` keeps the `{name}` it has: the wanted configuration does not say one.\",\n                            what()\n                        ));",
+  "new": "                            \"`{}` keeps the `{name}` it has: the wanted configuration does not say one.\",\n                            what()\n                        ));\n                        out.push((name.clone(), Value::Is(String::new())));",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "an item is made anew without the password nobody knows",
+  "file": "crates/nocturne-drivers/src/routeros/work.rs",
+  "old": "                \"always\" | \"optional\" => true,",
+  "new": "                \"always\" | \"optional\" => false,",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "\"must be present\" resets what is not mentioned",
+  "file": "crates/nocturne-drivers/src/routeros/work.rs",
+  "old": "            if !said && self.mode == Mode::Present {\n                continue;\n            }",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "the order of rules is not looked at",
+  "file": "crates/nocturne-drivers/src/routeros/work.rs",
+  "old": "    if !menu.ordered {\n        return BTreeSet::new();\n    }\n    let places",
+  "new": "    if menu.ordered || !menu.ordered {\n        return BTreeSet::new();\n    }\n    let places",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "a new rule goes to the end",
+  "file": "crates/nocturne-drivers/src/routeros/work.rs",
+  "old": "        if self.mode == Mode::Exact {\n            return Some(Place::Before(following));\n        }",
+  "new": "        if self.mode == Mode::Exact {\n            return Some(Place::End);\n        }",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "a thing is made before what it names",
+  "file": "crates/nocturne-drivers/src/routeros/work.rs",
+  "old": "find(|at| blocked[*at].is_none() && !waits(*at))",
+  "new": "find(|at| blocked[*at].is_none() && (!waits(*at) || *at < usize::MAX))",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "what names a thing goes after it",
+  "file": "crates/nocturne-drivers/src/routeros/work.rs",
+  "old": "                    seen.insert(other);\n                    at = other;",
+  "new": "                    seen.insert(other);\n                    return at;",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "a VLAN with another name is a VLAN taken away and made anew",
+  "file": "crates/nocturne-drivers/src/routeros/work.rs",
+  "old": "                        have[*h].handle.is_none() && rivals(&menu, have[*h], want[*w])",
+  "new": "                        have[*h].handle.is_some() && rivals(&menu, have[*h], want[*w])",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "after a set only the old state of an item is judged",
+  "file": "crates/nocturne-drivers/src/routeros/state.rs",
+  "old": "                self.set(&menu, at, properties);\n                Ok(Some(at))",
+  "new": "                self.set(&menu, at, properties);\n                Ok(None)",
+  "test": "cargo test -p nocturne-changes --lib protect"
+ },
+ {
+  "name": "a question mark is sent as it is",
+  "file": "crates/nocturne-drivers/src/routeros/value.rs",
+  "old": "            '?' => out.push_str(\"\\\\3F\"),\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "a configuration is compared by its lines again when a change is checked",
+  "file": "crates/nocturne-changes/src/compare.rs",
+  "old": "    if syntax == Syntax::Routeros {\n        let read",
+  "new": "    if syntax == Syntax::Routeros && expected.render().is_empty() {\n        let read",
+  "test": "cargo test -p nocturne-changes --lib compare"
+ },
+ {
+  "name": "drift of what only has to be there asks for the rest to go",
+  "file": "crates/nocturne-config/src/intended.rs",
+  "old": "            config\n                .remediate_additions(&running, wanted)\n                .unwrap_or_default()\n        };\n",
+  "new": "            config.remediate(&running, wanted)\n        };\n",
+  "test": "cargo test -p nocturne-config --test drift"
+ },
+ {
+  "name": "a property the router takes no ! for is unset all the same",
+  "file": "crates/nocturne-drivers/src/routeros/menus.rs",
+  "old": "_ if self.clears && !self.stays.contains(property) =>",
+  "new": "_ if self.clears =>",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "what belongs to an action stays when the action goes",
+  "file": "crates/nocturne-drivers/src/routeros/menus.rs",
+  "old": ".is_some_and(|actions| !actions.contains(action))",
+  "new": ".is_some_and(|actions| actions.is_empty() && !action.is_empty())",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "an item is looked for by what only one version has",
+  "file": "crates/nocturne-drivers/src/routeros/work.rs",
+  "old": "                || menu.one_version.contains(name) && item.get(name).is_none()\n",
+  "new": "                || menu.one_version.contains(name) && item.get(name).is_none() && name.is_empty()\n",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "passwords nobody can see are called the same",
+  "file": "crates/nocturne-drivers/src/routeros/work.rs",
+  "old": "        let Some(first) = both.first() else {",
+  "new": "        let Some(first) = both.first().filter(|first| first.is_empty()) else {",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "an approval for commands worked out otherwise is carried out",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "    way.commands == plan.commands\n",
+  "new": "    way.commands == plan.commands || way.supported\n",
+  "test": "cargo test -p nocturne-changes --test routeros"
+ },
+ {
+  "name": "a device type that says no is only asked about the whole way",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "            return Some(self.remediate(running, wanted));",
+  "new": "            return hier::remediate_additions(running, wanted, self.syntax);",
+  "test": "cargo test -p nocturne-drivers --lib profile"
+ }
+]
