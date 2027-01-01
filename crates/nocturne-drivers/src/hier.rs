@@ -6263,9 +6263,10 @@ interface GigabitEthernet0/1
         let waited = finished.recv_timeout(std::time::Duration::from_secs(60));
         assert!(waited.is_ok(), "still at it after a minute");
 
+        let defined = "class-map match-any A\nclass-map match-any B\n";
         let most = u64::MAX;
         let huge = format!(
-            "policy-map P\n class A\n  bandwidth percent {most}\n class B\n  bandwidth percent 2\n"
+            "{defined}policy-map P\n class A\n  bandwidth percent {most}\n class B\n  bandwidth percent 2\n"
         );
         let typed = ["policy-map P", "class B", "bandwidth percent 3"].map(str::to_string);
         assert_eq!(qos_refusal(&huge, &typed), None, "it holds more than that");
@@ -6277,7 +6278,6 @@ interface GigabitEthernet0/1
             &format!("bandwidth percent {most}"),
         ]
         .map(str::to_string);
-        let defined = "class-map match-any A\nclass-map match-any B\n";
         let refusal = qos_refusal(defined, &typed).expect("more than there is");
         assert_eq!(refusal.index, 4);
     }
