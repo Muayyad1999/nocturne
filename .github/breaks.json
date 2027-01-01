@@ -1,0 +1,1 @@
+[{"name": "a merge that was taken back still gives its names away", "file": "crates/nocturne-places/src/door/forget.rs", "old": "if let Some(row) = base.records.row(&gone) {", "new": "if let Some(row) = base.records.row(&gone).filter(|_| false) {", "test": "cargo test -p nocturne-places --test places forget"}]
