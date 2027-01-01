@@ -1,0 +1,79 @@
+[
+ {
+  "name": "the port under a new sub-interface is not looked for",
+  "file": "crates/nocturne-changes/src/names.rs",
+  "old": "Some((port, _))\n                    if made",
+  "new": "Some((port, _))\n                    if false && made",
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "a sub-interface's sisters do not tell its port",
+  "file": "crates/nocturne-changes/src/names.rs",
+  "old": "own.starts_with(&others)",
+  "new": "own == &others",
+  "test": "cargo test -p nocturne-changes --lib"
+ },
+ {
+  "name": "numbers of vty lines overflow",
+  "file": "crates/nocturne-changes/src/sections.rs",
+  "old": "word.parse::<u16>().ok().map(u32::from)",
+  "new": "word.parse::<u32>().ok()",
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "a save in the middle of a change is sent",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "config.save.iter().any(|save| is(save, false)) || is(ALSO_SAVES, true)",
+  "new": "config.save.is_empty() && is(ALSO_SAVES, true)",
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "a capital No is a word of its own",
+  "file": "crates/nocturne-changes/src/abbrev.rs",
+  "old": "first.filter(|no| *no != words[0])",
+  "new": "first.filter(|_| false)",
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "the community behind a version cut short",
+  "file": "crates/nocturne-changes/src/phrases.rs",
+  "old": "    \"snmp-server host * version 1|2c * ...\",\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "a configuration with a secret behind a cut word is taken",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "if hidden != full {",
+  "new": "if hidden != full && hidden.is_empty() {",
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "entries of an access list are sent again",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "if removes || is_entry && has(running, &open, line) {",
+  "new": "if removes || is_entry && false {",
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "the plan says a list is rebuilt that is only added to",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "match warning.split_once(hier::REBUILT) {",
+  "new": "match warning.split_once(hier::STAYS) {",
+  "test": "cargo test -p nocturne-changes --test names"
+ },
+ {
+  "name": "another port with the same start is the same port",
+  "file": "crates/nocturne-drivers/src/ifname.rs",
+  "old": "self.rest_of(line).is_some_and(|rest| rest.is_empty())",
+  "new": "self.rest_of(line).is_some()",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "the dead-man switch is cancelled before the way back is typed",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "    let device = run.device_name.clone();\n    let failed = |err: DriverError, doing: &str| {",
+  "new": "    if let Some((armed, guard)) = undo.guarded() {\n        let _ = disarm(run, cli, guard, armed).await;\n    }\n    let device = run.device_name.clone();\n    let failed = |err: DriverError, doing: &str| {",
+  "test": "cargo test -p nocturne-changes --test qos"
+ }
+]
