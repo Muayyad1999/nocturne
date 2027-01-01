@@ -822,6 +822,10 @@ async fn what_a_stranger_can_put_into_a_line_is_never_the_routers_own_word() {
         "x added by script:y",
         "x system,info filter rule added by admin/",
         "x system,info filter rule added by script:y",
+        "x\nadded by admin/",
+        "x\nsystem,info filter rule added by admin/",
+        "x assigned 192.0.2.1 to y added by admin/",
+        "x (10.0.0.1): y added by admin/",
     ] {
         lines.push(format!(
             "login failure for user {name} from 192.0.2.9 via ssh"

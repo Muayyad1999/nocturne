@@ -368,10 +368,11 @@ impl Words<'_> {
         // Where the router's own words end, each at what tells it. The last
         // two (`<name> (<address>): trying to log in by …`, `user <name>
         // authentication failed`) are as MikroTik's pages on the hotspot
-        // and PPP have them; no such line was recorded.
+        // and PPP have them; no such line was recorded. A name can hold a
+        // line break too: the API asks for no other.
         static QUOTING: LazyLock<Regex> = LazyLock::new(|| {
             regex(
-                r"^(?s:.*? )??(?:(?P<login>login failure for user .* from \S+ via \S+\s*$)|(?P<client>(?:de)?assigned [0-9A-Fa-f.:]\S* (?:for|to|from) |\([0-9A-Fa-f.:]+\): )|user (?s:.*) (?P<caller>authentication failed))",
+                r"(?s)^(?:.*? )??(?:(?P<login>login failure for user .* from \S+ via \S+\s*$)|(?P<client>(?:de)?assigned [0-9A-Fa-f.:]\S* (?:for|to|from) |\([0-9A-Fa-f.:]+\): )|user .* (?P<caller>authentication failed))",
             )
         });
         // RouterOS 7 ends a change with the command in brackets, and what

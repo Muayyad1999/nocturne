@@ -56,7 +56,7 @@ const IOS_LOGIN_SUCCESS: &str = r"%SEC_LOGIN-5-LOGIN_SUCCESS: ?Login Success \[u
 /// are some the words follow on them (or on the prefix of a `/system
 /// logging` rule): in `dhcp,info … assigned … login failure for user x …`
 /// they are the name a client gave itself.
-const ROS_LOGIN_FAILURE: &str = r"^(?:[^,]*[\s>])?(?:[a-z]+(?:,[a-z]+)+ (?:\S+: )?)?login failure for user (?P<user>.*) from (?P<source>\S+) via (?P<service>\S+)\s*$";
+const ROS_LOGIN_FAILURE: &str = r"^(?:[^,]*[\s>])?(?:[a-z]+(?:,[a-z]+)+ (?:\S+: )?)?login failure for user (?P<user>(?s:.*)) from (?P<source>\S+) via (?P<service>\S+)\s*$";
 
 // RouterOS marks a line with topics in front, and a router set to
 // `bsd-syslog=yes` leaves them out. Each pattern below is the topics and

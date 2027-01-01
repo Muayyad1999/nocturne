@@ -51,8 +51,10 @@ Receivers restart when their settings change.
   they are only taken for RouterOS's on a line of a device whose profile is
   a RouterOS one (`LogRule.topics`), and compared from the first word on.
   Lines that quote a stranger — the user name of a failed login, the name a
-  DHCP client gives itself — are no such words: whoever types `x added by
-  admin/` at a login would otherwise write the router's log. With topics it
+  DHCP client, a guest of the hotspot or a caller gives itself — are no such
+  words: whoever types `x added by admin/` at a login would otherwise write
+  the router's log. What stands in the command behind a change quotes nobody:
+  a comment that reads like such a line does not hide the change. With topics it
   is the first topics of a line that count, for the same reason. The
   router's own name in front of the words is no event either, whatever it
   says. Where it ends cannot be seen in the line when it holds a blank
@@ -407,7 +409,12 @@ day and how far its zone is from UTC.
   that the log could not be read. `note` says "no log lines" only of a buffer that printed none.
 * The same line twice in one second is two lines, as the device had it, and
   reading the buffer again stores neither a second time, however many lines
-  the device has sent in between.
+  the device has sent in between, and when two people read it at the same
+  moment.
+* A line the device *sent* and one read from its buffer are two entries
+  (`via: syslog`, `via: pull`) even when they tell of the same thing: the
+  first has the time it arrived, the second the time the device wrote, and
+  which of two alike belongs to which cannot be told.
 
 Events (contract): `logs.appended {entries: [LogEntry]}` — batched, at most
 4 per second, capped at 200 entries per event with a `dropped` count (the
@@ -466,9 +473,12 @@ monitoring*, and `by` somebody at the end. `router rebooted by …` is none.
 Who it was is written in three ways: version 6 says the user and nothing
 else (`by admin`); version 7 the way in, the user and the address, then the
 command in brackets (`by ssh-cmd:admin@10.0.0.5/action:16 (/interface set
-…)`, for a terminal `ssh:admin+ct511w4098h@…`); and for a script its name
-(`by script:nightly`). `by`, `from`, `via` and `what` of
-`logs.config_changed` come from there.
+…)`, for a terminal `ssh:admin+ct511w4098h@…`, for WinBox
+`winbox-3.41/tcp-msg(winbox):admin@…` or `tcp-msg(winbox):admin@…`); and for
+a script its name (`by script:nightly`, `by scheduler:nightly`). `by`,
+`from`, `via` and `what` of `logs.config_changed` come from there. The
+command may be cut off or hold a line break, and the line counts all the
+same.
 
 A failed login from one of the device's own addresses, or from its
 127.0.0.1, to a router is the router's own `/tool fetch` signing in at
@@ -1001,7 +1011,9 @@ rate of a busy router's export has not been measured against the queue.
 The trap receiver has met net-snmp's `snmptrap` and `snmpinform` (5.9.4)
 and the same two virtual routers (v2c: link, start and authentication
 traps), never a switch and no device's informs. Of RouterOS's log lines the
-OSPF ones are still from documentation, and a link that changes its speed
-was not seen: a virtual port has none. The `logs.device_setup` lines for
+OSPF, hotspot and PPP ones and `by scheduler:` are still from documentation,
+those of a change made in WinBox as people quote them in MikroTik's forum
+(7.15.3 to 7.20.7), what WebFig and The Dude write for it is not known, and a
+link that changes its speed was not seen: a virtual port has none. The `logs.device_setup` lines for
 RouterOS were typed at both versions; Cisco's are written from
 documentation and have not been applied to a device.
