@@ -16,15 +16,15 @@
 #[path = "../../nocturne-ai/tests/secrets/mod.rs"]
 mod secrets;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use nocturne_app::testing::{self, Lab};
 use nocturne_changes::redact::Hider;
 use nocturne_suite::{App, AppBuilder, AppConfig};
 use secrets::{
-    Entry, PLACES, Place, Wanted, corpus, hides_what_routeros_prints, hold, leaves_ordinary_lines,
-    survivor,
+    Entry, PIECE, PLACES, Place, Wanted, corpus, hides_what_routeros_prints, hold,
+    leaves_ordinary_lines, survivor,
 };
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::TryRecvError;
@@ -78,7 +78,7 @@ async fn network() -> Network {
     for (platform, entries) in by_platform {
         let id = lab.id(platform);
         // A maker Nocturne has no device type for is a device nobody set a
-        // type on: the built-in rules are all there is.
+        // type on.
         if types.iter().any(|known| known == platform) {
             lab.app
                 .rpc("devices.update", json!({"id": id, "profile": platform}))
@@ -163,6 +163,16 @@ fn strings(value: &Value, out: &mut String) {
     }
 }
 
+/// Every piece of `PIECE` characters in a row there is in `text`.
+fn pieces(text: &str) -> HashSet<&str> {
+    let starts = text.char_indices().map(|(at, _)| at);
+    let ends = text.char_indices().map(|(at, ch)| at + ch.len_utf8());
+    starts
+        .zip(ends.skip(PIECE - 1))
+        .map(|(start, end)| &text[start..end])
+        .collect()
+}
+
 /// What is wrong with the answers, one line each, until they are all in.
 #[derive(Default)]
 struct Judge {
@@ -172,12 +182,21 @@ struct Judge {
 impl Judge {
     /// `answer` shows none of the values.
     fn shows_none(&mut self, what: &str, answer: &Value, entries: &[Entry]) {
+        let t = std::time::Instant::now();
         let mut text = String::new();
         strings(answer, &mut text);
+        // A thousand values are looked for in a megabyte, answer after
+        // answer. One with no piece in the text has not survived in it, and
+        // only the others are worth reading it for.
+        let there = pieces(&text);
         for entry in entries {
             for value in &entry.values {
                 // A PIN of four digits is also a port or a year.
                 if value.len() < 6 {
+                    continue;
+                }
+                let too_short = value.lines().any(|line| line.chars().count() < PIECE);
+                if !too_short && pieces(value).is_disjoint(&there) {
                     continue;
                 }
                 // Six digits of a long hexadecimal key turn up in the random
@@ -196,6 +215,7 @@ impl Judge {
                 }
             }
         }
+        eprintln!("TIME {} judge {}", t.elapsed().as_millis(), what.split(" of ").next().unwrap());
     }
 
     /// As above, and something was there to hide.
@@ -215,9 +235,12 @@ impl Judge {
 }
 
 async fn ask(app: &App, method: &str, params: Value) -> Value {
-    app.rpc(method, params)
+    let t = std::time::Instant::now();
+    let r = app.rpc(method, params)
         .await
-        .unwrap_or_else(|err| panic!("{method}: {err:?}"))
+        .unwrap_or_else(|err| panic!("{method}: {err:?}"));
+    eprintln!("TIME {} {method}", t.elapsed().as_millis());
+    r
 }
 
 /// Wait for a job and give back all there is to read of it.

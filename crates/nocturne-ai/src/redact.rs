@@ -137,6 +137,9 @@ impl Extra {
     }
 }
 
+/// How many lists of rules are kept compiled.
+const LISTS_KEPT: usize = 32;
+
 pub struct Redactor {
     extra: Arc<Extra>,
     table: Mutex<Table>,
@@ -176,8 +179,22 @@ impl Redactor {
     /// here, because one that compiles by itself may be too large with the
     /// flags that make it read line by line. What was left out is in the log,
     /// once for each pattern.
+    ///
+    /// Compiled once for each list of patterns, however often it is asked for:
+    /// that takes longer than most texts take to read, and the lists are the
+    /// device types there are.
     pub fn with_usable<S: AsRef<str>>(patterns: &[S]) -> Redactor {
         static SAID: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+        static MADE: LazyLock<Mutex<HashMap<Vec<String>, Redactor>>> =
+            LazyLock::new(Mutex::default);
+        let list: Vec<String> = patterns
+            .iter()
+            .map(|one| one.as_ref().to_string())
+            .collect();
+        let made = || MADE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(redactor) = made().get(&list) {
+            return redactor.anew();
+        }
         let mut usable = Vec::with_capacity(patterns.len());
         for pattern in patterns.iter().map(AsRef::as_ref) {
             match per_line(pattern) {
@@ -193,7 +210,14 @@ impl Redactor {
                 }
             }
         }
-        Redactor::of(usable)
+        let redactor = Redactor::of(usable);
+        let mut made = made();
+        // Somebody who edits a device type makes a new list each time.
+        if made.len() >= LISTS_KEPT {
+            made.clear();
+        }
+        made.insert(list, redactor.anew());
+        redactor
     }
 
     fn of(rules: Vec<Regex>) -> Redactor {
@@ -460,11 +484,20 @@ mod tests {
             "purr (?P<secret>\\S+)",
         ];
         assert!(Redactor::with_rules(&patterns).is_err());
-        let redactor = Redactor::with_usable(&patterns);
-        assert_eq!(
-            redactor.redact("squeak Wh1skers\npurr Tail-22\nsnmp-server community S3cr3tOne RO\n"),
-            "squeak <secret:1>\npurr <secret:2>\nsnmp-server community <secret:3> RO\n"
-        );
+        // The second time they are not compiled again, and nothing of the
+        // first answer is left in it.
+        for _ in 0..2 {
+            let redactor = Redactor::with_usable(&patterns);
+            assert!(redactor.export().entries.is_empty());
+            assert_eq!(
+                redactor
+                    .redact("squeak Wh1skers\npurr Tail-22\nsnmp-server community S3cr3tOne RO\n"),
+                "squeak <secret:1>\npurr <secret:2>\nsnmp-server community <secret:3> RO\n"
+            );
+        }
+        // Fewer rules are another list, not the same one.
+        let fewer = Redactor::with_usable(&patterns[..1]);
+        assert_eq!(fewer.redact("purr Tail-22\n"), "purr Tail-22\n");
     }
 
     /// A careless pattern in one device type must not shift the placeholders

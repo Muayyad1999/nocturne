@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-suite --test secrets_stay_hidden -- --nocapture", "cargo test -p nocturne-config -p nocturne-terminal -p nocturne-ops -p nocturne-lab", "cargo test -p nocturne-assistant -p nocturne-changes -p nocturne-app -p nocturne-ai"], "tests": [], "keep": []}

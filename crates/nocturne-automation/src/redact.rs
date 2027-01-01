@@ -492,8 +492,12 @@ impl Marks {
         let together = RegexBuilder::new(&any.join("|"))
             .size_limit(limit)
             .build()
-            .inspect_err(|err| {
-                tracing::debug!(values = values.len(), %err, "hidden values are looked for one by one");
+            .inspect_err(|_| {
+                // How many, and not the error: one may quote its pattern.
+                tracing::debug!(
+                    values = values.len(),
+                    "hidden values are looked for one by one"
+                );
             })
             .ok();
         Marks {
@@ -854,10 +858,14 @@ mod tests {
             "Cedar-Fallow-88-north",
             "Maple.Hollow.31",
         ];
+        // A handful of literals is never too much for a pattern.
+        let others = (0..2_000).map(|n| format!("Filler-Value-{n}"));
         let placeholders: HashMap<String, String> = values
-            .iter()
+            .map(str::to_string)
+            .into_iter()
+            .chain(others)
             .enumerate()
-            .map(|(index, value)| (value.to_string(), format!("<secret:{}>", index + 1)))
+            .map(|(index, value)| (value, format!("<secret:{}>", index + 1)))
             .collect();
         let text = "Cedar-Fallow-88-north, Maple.Hollow.31, Cedar-Fallow-88, MapleXHollowX31";
         for (limit, one_pattern) in [(64 << 20, true), (1, false)] {

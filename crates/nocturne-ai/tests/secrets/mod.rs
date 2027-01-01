@@ -20,7 +20,7 @@ const LOST: &str = include_str!("lost.txt");
 const HOLE: &str = "@@";
 
 /// A value survives when this many characters in a row of it do.
-const PIECE: usize = 6;
+pub const PIECE: usize = 6;
 
 /// One command, as a device writes it.
 #[derive(Clone, Debug)]
