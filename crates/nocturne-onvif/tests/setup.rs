@@ -372,6 +372,24 @@ async fn a_field_the_device_did_not_tell_is_never_written() {
             json!({"text": "Gate 3"}),
             "letters, digits and hyphens",
         ),
+        ("name.device", json!({"text": "gate-"}), "begins or ends"),
+        ("name.device", json!({"text": "gate..3"}), "begins or ends"),
+        ("name.device", json!({"text": ""}), "cannot be empty"),
+        (
+            "name.device",
+            json!({"text": "g".repeat(64)}),
+            "longer than 63 signs",
+        ),
+        (
+            "picture.exposure",
+            json!({"shortest_ms": 20, "longest_ms": 5}),
+            "longer than the longest",
+        ),
+        (
+            "picture.exposure",
+            json!({"shortest_ms": 41}),
+            "can be 0.03 to 40",
+        ),
         (
             "name.channel",
             json!({"text": " Gate"}),
