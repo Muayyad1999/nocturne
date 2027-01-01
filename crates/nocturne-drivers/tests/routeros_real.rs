@@ -56,7 +56,14 @@ impl Router {
             .0
             .get("mikrotik_routeros")
             .expect("the profile is part of the program");
-        let suffix = platform.profile.cli.login.username_suffix.clone();
+        let suffix = platform
+            .profile
+            .cli
+            .login
+            .username_suffix
+            // So that no line is echoed over several rows: what a router says
+            // to a line is looked at here as it stands.
+            .replace("511w", "4095w");
         let params = SshParams {
             host: host.into(),
             username: format!("{user}{suffix}"),
@@ -184,6 +191,8 @@ async fn play(host: String, pairs: usize, seed: u64) -> Result<(), String> {
         .lines()
         .filter(|line| {
             line.starts_with("/port ")
+                || line.starts_with("/system note ")
+                || line.starts_with("/interface wireless security-profiles set")
                 || line.starts_with("/interface ethernet set")
                 || line.starts_with("/ip address") && line.contains("interface=ether1")
                 || line.starts_with("/ip dhcp-client") && line.contains("interface=ether1")

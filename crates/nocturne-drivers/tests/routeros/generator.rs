@@ -193,11 +193,13 @@ pub fn make(dice: &mut Dice, version: u8) -> Made {
     ports.extend(vlans.iter().cloned());
     ports.extend(bridges.iter().cloned());
     if d.one_in(3) {
-        let pass = d.pick(&[
-            "",
-            " authentication=simple password=vp",
-            " priority=150 preemption-mode=no",
-        ]);
+        // Version 7 makes VRRP 3 by itself, which has no passwords.
+        let simple = if seven {
+            " authentication=simple password=vp version=2"
+        } else {
+            " authentication=simple password=vp"
+        };
+        let pass = d.pick(&["", simple, " priority=150 preemption-mode=no"]);
         out.put(
             "/interface vrrp",
             format!(
@@ -316,7 +318,12 @@ pub fn make(dice: &mut Dice, version: u8) -> Made {
     let mut served: Vec<String> = Vec::new();
     for (net, port) in &nets {
         let pool = format!("pool{net}");
-        if !pools.contains(&pool) || served.contains(port) || d.one_in(3) {
+        // A tunnel of layer 3 hands out no leases: version 6 refuses it there.
+        if !pools.contains(&pool)
+            || served.contains(port)
+            || ["gre 1", "wg0"].contains(&port.as_str())
+            || d.one_in(3)
+        {
             continue;
         }
         served.push(port.clone());

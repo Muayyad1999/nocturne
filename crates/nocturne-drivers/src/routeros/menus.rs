@@ -37,6 +37,10 @@ pub struct Menu {
     pub key: Vec<String>,
     pub within: Vec<String>,
     pub ordered: bool,
+    /// The names of its built-in items in the order of their numbers, where
+    /// the numbers are places among all items: what was added may stand in
+    /// front of the last of them (`/queue type`).
+    pub numbered: Vec<String>,
     pub clears: bool,
     pub unique: Vec<Vec<String>>,
     pub filled: BTreeSet<String>,
@@ -211,6 +215,21 @@ impl Menu {
             _ if self.clears => Untold::Is(Value::Unset),
             _ => Untold::NotKnown,
         }
+    }
+
+    /// Whether this is what one version or another makes of `property` where
+    /// nobody mentions it, and the versions do not agree.
+    pub fn on_one_version(&self, fixed: Option<&str>, property: &str, value: &Value) -> bool {
+        fixed
+            .and_then(|item| self.fixed.iter().find(|f| f.item == item))
+            .and_then(|fixed| fixed.differs.get(property))
+            .or_else(|| self.differs.get(property))
+            .is_some_and(|versions| {
+                versions.values().any(|default| {
+                    value::same_form(self, property, &of(default))
+                        == value::same_form(self, property, value)
+                })
+            })
     }
 
     /// The properties a fixed item or this menu has when nobody touched it.
