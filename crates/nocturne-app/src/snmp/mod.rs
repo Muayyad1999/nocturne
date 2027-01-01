@@ -58,6 +58,7 @@ use vlans::Vlans;
 use crate::app::App;
 use crate::error::{AppError, AppResult};
 use crate::model::Device;
+use crate::util::now_ms;
 use crate::{inventory, profiles};
 pub use session::SnmpState;
 
@@ -106,6 +107,15 @@ impl Reader {
     }
 }
 
+/// What an agent said.
+#[derive(Debug, Default)]
+pub struct Read {
+    pub snapshot: Snapshot,
+    /// When the reading of each kind began. A switch may be read for minutes,
+    /// and its first table is as old as it is when the last one is in.
+    pub began: Vec<(Kind, i64)>,
+}
+
 /// Read `kinds` from the device's agent.
 ///
 /// The snapshot says per kind whether it was read, and why not when it was
@@ -116,7 +126,7 @@ pub async fn read(
     device: &Device,
     platform: Option<&Platform>,
     kinds: &[Kind],
-) -> AppResult<Snapshot> {
+) -> AppResult<Read> {
     let agent = Agent::of(app, device)?;
     let _turn = app.state::<SnmpState>().turn(&device.id).await;
     let long = interfaces::long_names(app, device);
@@ -179,13 +189,20 @@ async fn read_from(
     make: Make,
     long: bool,
     kinds: &[Kind],
-) -> AppResult<Snapshot> {
+) -> AppResult<Read> {
+    // The device may have been somebody else's until now, and that time is
+    // not the agent's.
+    agent.begin(Kind::Interfaces);
     let started = Instant::now();
     let [before] = agent
         .get([oids::SYS_UP_TIME])
         .await
         .map_err(|trouble| match trouble {
-            Trouble::Silent(message) => AppError::timeout(message),
+            // All there is to go by: an agent does not say that it was asked
+            // with the wrong community, it says nothing.
+            Trouble::Silent(message) => AppError::timeout(format!(
+                "{message}. Check that SNMP is switched on there and lets this computer ask, and that the community or the user in its credential is right"
+            )),
             Trouble::Bad(message) => AppError::unavailable(message),
         })?;
     let kinds: Vec<Kind> = KINDS
@@ -193,6 +210,7 @@ async fn read_from(
         .filter(|kind| kinds.contains(kind))
         .collect();
     let mut snapshot = Snapshot::default();
+    let mut began = Vec::with_capacity(kinds.len());
 
     let interfaces = Interfaces::read(&mut agent, long).await;
     let mut reader = Reader {
@@ -227,6 +245,7 @@ async fn read_from(
             continue;
         }
         reader.agent.begin(kind);
+        began.push((kind, now_ms()));
         let mut settle = Settle {
             kind,
             problems: &mut snapshot.problems,
@@ -288,8 +307,9 @@ async fn read_from(
     {
         discard(&mut snapshot);
     }
+    reader.agent.still_wanted().map_err(AppError::conflict)?;
     snapshot.steps = reader.agent.steps;
-    Ok(snapshot)
+    Ok(Read { snapshot, began })
 }
 
 /// Where the answer about one kind goes.
