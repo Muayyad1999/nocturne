@@ -1,0 +1,86 @@
+[
+ {
+  "name": "the first line of a banner may hold a separator",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "(index == 0 || !banner)",
+  "new": "!banner",
+  "test": "cargo test -p nocturne-drivers --lib -- typed term session"
+ },
+ {
+  "name": "a shell's history is not known",
+  "file": "crates/nocturne-drivers/profiles/linux.yaml",
+  "old": "    recalls: '!'\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "every ! is refused",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "None | Some(' ' | '=')",
+  "new": "None",
+  "test": "cargo test -p nocturne-drivers --lib -- typed term session"
+ },
+ {
+  "name": "RouterOS is said to make a key of a letter",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "let effect = \"would leave this one out without a word\".into();",
+  "new": "let effect = seven_bits(ch);",
+  "test": "cargo test -p nocturne-drivers --lib -- typed term session"
+ },
+ {
+  "name": "a worked out line is not looked at",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "    typed::check_commands(&commands, &platform, &device.name, &hide)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test typed"
+ },
+ {
+  "name": "the lines are not looked at before the first is typed",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "for (index, line) in lines.iter().enumerate() {\n            self.platform",
+  "new": "for (index, line) in lines.iter().enumerate().take(0) {\n            self.platform",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "what belongs in a section left out is typed",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "index += inside(&commands[index..], syntax);",
+  "new": "let _ = inside(&commands[index..], syntax);",
+  "test": "cargo test -p nocturne-changes --lib -- typed"
+ },
+ {
+  "name": "a banner of an unknown kind is typed over several lines",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "if !text.contains('\\n') && ends {",
+  "new": "if ends {",
+  "test": "cargo test -p nocturne-drivers --lib -- typed term session"
+ },
+ {
+  "name": "the rollback of a stored plan is not looked at",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "(&plan.rollback, \"would put back\"),",
+  "new": "(&plan.commands, \"would put back\"),",
+  "test": "cargo test -p nocturne-changes --test typed"
+ },
+ {
+  "name": "the end of a letter cut off is lost",
+  "file": "crates/nocturne-drivers/src/term.rs",
+  "old": "        let rest = std::mem::take(&mut self.unfinished);\n        self.feed_str(&String::from_utf8_lossy(&rest));\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib -- typed term session"
+ },
+ {
+  "name": "a device type's own commands are not looked at",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "        check_typed(&mut problems, &profile);\n",
+  "new": "        let _ = check_typed;\n",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ },
+ {
+  "name": "a user name is typed unseen",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "typing.check(name, false).map_err(",
+  "new": "typing.check(\"\", false).map_err(",
+  "test": "cargo test -p nocturne-drivers --lib -- typed term session"
+ }
+]
