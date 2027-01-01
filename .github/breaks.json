@@ -1,0 +1,135 @@
+[
+ {
+  "name": "a device type pattern is read for the whole text again",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "        .multi_line(true)\n        .crlf(true)\n        .build()",
+  "new": "        .build()",
+  "test": "cargo test -p nocturne-config --lib -- redact guard text::tests"
+ },
+ {
+  "name": "the RouterOS pattern stops at the first quote",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "    - '(?:^|[\\s.])(?:[\\w-]*(?:password|passphrase|secrets?|(?:shared|protection|private|auth|enc|encryption|authentication|md5)-key|key-val|static-key-\\d|trap-community)|key|cak|pin|sim-pin)=(?:\\\\\\r?\\n\\s*)?\"(?P<secret>(?:[^\"\\\\]|\\\\(?:.|\\r?\\n))*)\"'",
+  "new": "    - '(?:^|[\\s.])(?:[\\w-]*(?:password|passphrase|secrets?|(?:shared|protection|private|auth|enc|encryption|authentication|md5)-key|key-val|static-key-\\d|trap-community)|key|cak|pin|sim-pin)=(?:\\\\\\r?\\n\\s*)?\"(?P<secret>[^\"]*)\"'",
+  "test": "cargo test -p nocturne-config --lib -- redact guard text::tests"
+ },
+ {
+  "name": "a line broken with a backslash is read as two",
+  "file": "crates/nocturne-ai/src/redact/spans.rs",
+  "old": "        let broken = broken_lines(text);",
+  "new": "        let broken: Vec<Range<usize>> = Vec::new();",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "a key number of five digits is taken for a key",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": "if sure == Word { 6 } else { 3 }",
+  "new": "if sure == Word { 3 } else { 3 }",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "a rule may run over the end of a line",
+  "file": "crates/nocturne-ai/src/redact/spans.rs",
+  "old": "            if !text[whole.start()..broken].trim().is_empty() {\n                at = broken + 1;",
+  "new": "            if false {\n                at = broken + 1;",
+  "test": "cargo test -p nocturne-ops --lib -- redact guard text::tests && cargo test -p nocturne-ai --lib redact && cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "words that are no value with more behind them are taken for one",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": "        if more && WITH_MORE.contains(&word) {",
+  "new": "        if false && more && WITH_MORE.contains(&word) {",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "the configuration view loses the lines a key took",
+  "file": "crates/nocturne-config/src/redact.rs",
+  "old": "self.redactor.redact_line_for_line(",
+  "new": "self.redactor.redact(",
+  "test": "cargo test -p nocturne-config --lib -- redact guard text::tests"
+ },
+ {
+  "name": "the terminal shows a page without the lines above it",
+  "file": "crates/nocturne-terminal/src/text.rs",
+  "old": "    let above = window.start.min(LINES_ABOVE);",
+  "new": "    let above = 0;\n    let _ = LINES_ABOVE;",
+  "test": "cargo test -p nocturne-terminal --lib -- redact guard text::tests"
+ },
+ {
+  "name": "the log store asks only about lines with the word password",
+  "file": "crates/nocturne-logs/src/guard.rs",
+  "old": "    Redactor::is_worth_a_look(text)",
+  "new": "    text.contains(\"password\")",
+  "test": "cargo test -p nocturne-logs --lib -- redact guard text::tests"
+ },
+ {
+  "name": "a PIN that was put back is hidden in every number after",
+  "file": "crates/nocturne-assistant/src/redact.rs",
+  "old": "if !is_short_number(&value) && restored",
+  "new": "if restored",
+  "test": "cargo test -p nocturne-assistant --lib -- redact guard text::tests"
+ },
+ {
+  "name": "evidence takes the end of a placeholder for a prompt",
+  "file": "crates/nocturne-ops/src/redact.rs",
+  "old": "(*ch == '>' && !closes_a_placeholder(line, *index))",
+  "new": "*ch == '>'",
+  "test": "cargo test -p nocturne-ops --lib -- redact guard text::tests"
+ },
+ {
+  "name": "evidence is stored without the rules",
+  "file": "crates/nocturne-ops/src/redact.rs",
+  "old": "        let whole = self.rules(text);",
+  "new": "        let whole = text.to_string();",
+  "test": "cargo test -p nocturne-ops --lib -- redact guard text::tests"
+ },
+ {
+  "name": "a comparison answers without asking the redactor",
+  "file": "crates/nocturne-config/src/diff.rs",
+  "old": "(redaction.text(&a.text), redaction.text(&b.text))",
+  "new": "(redaction.text(&a.text), b.text.clone())",
+  "test": "cargo test -p nocturne-suite --test secrets_stay_hidden"
+ },
+ {
+  "name": "a lab file is exported as it is",
+  "file": "crates/nocturne-lab/src/redact.rs",
+  "old": "                node.startup_config = Some(self.text(text));",
+  "new": "                node.startup_config = Some(text.to_string());",
+  "test": "cargo test -p nocturne-lab --lib -- redact guard text::tests && cargo test -p nocturne-lab --test twin"
+ },
+ {
+  "name": "a known value is replaced inside a placeholder",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "            out.push_str(made.as_str());\n            last = made.end();",
+  "new": "            out.push_str(&made.as_str().replace(value, &token));\n            last = made.end();",
+  "test": "cargo test -p nocturne-ops --lib -- redact guard text::tests"
+ },
+ {
+  "name": "an unsaved line of a key is read by itself",
+  "file": "crates/nocturne-insights/src/checks/config.rs",
+  "old": "Some(shown) => shown.clone(),",
+  "new": "Some(_) => redactor.redact(line.trim()),",
+  "test": "cargo test -p nocturne-insights --lib unsaved"
+ },
+ {
+  "name": "the key of a simulated radio has no rule",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": "(Number, r\"\\bradio \\S+ (?:set key |[^\\n]*?\\bkey=){V}\"),",
+  "new": "",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "a line taken back is another line",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": "[+-]?[ \\t]*(?:(?:no|undo) )?set ",
+  "new": "[+-]?[ \\t]*set ",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "a lab answers a replaced configuration as it was typed",
+  "file": "crates/nocturne-lab/src/redact.rs",
+  "old": "        self.redactor.redact_line_for_line(text)",
+  "new": "        text.to_string()",
+  "test": "cargo test -p nocturne-lab --test persistence key_of"
+ }
+]
