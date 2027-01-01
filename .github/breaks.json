@@ -1,0 +1,107 @@
+[
+ {
+  "name": "a size between two whole pictures is not looked at",
+  "file": "crates/nocturne-video/src/pictures.rs",
+  "old": "sizes.find(|&(width, height)| too_large(width, height))",
+  "new": "sizes.find(|_| false)",
+  "test": "cargo test -p nocturne-video --lib -- pictures"
+ },
+ {
+  "name": "a JPEG without a head is given out",
+  "file": "crates/nocturne-video/src/mp4/film.rs",
+  "old": "let Some(measured) = crate::jpeg::size(&body) else {",
+  "new": "let Some(measured) = crate::jpeg::size(&body).or(Some((16, 16))) else {",
+  "test": "cargo test -p nocturne-video --lib -- mp4::"
+ },
+ {
+  "name": "a film that breaks off is an error of the disk",
+  "file": "crates/nocturne-video/src/mp4/film.rs",
+  "old": "ErrorKind::UnexpectedEof =>",
+  "new": "ErrorKind::NotFound =>",
+  "test": "cargo test -p nocturne-video --lib -- mp4::"
+ },
+ {
+  "name": "a clock put right squeezes the film",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "} else if (-HOLE_MS..0).contains(&dates) && moved <= HOLE_MS {",
+  "new": "} else if (0..0).contains(&dates) && moved <= HOLE_MS {",
+  "test": "cargo test -p nocturne-video --lib -- dav::"
+ },
+ {
+  "name": "a count that stands still is believed",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "const STILL: u32 = 3;",
+  "new": "const STILL: u32 = u32::MAX;",
+  "test": "cargo test -p nocturne-video --lib -- dav::"
+ },
+ {
+  "name": "a jump that looks like the last is thrown away",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "&& [1, 2].contains(&before.wrapping_sub(self.number as u8))",
+  "new": "&& [3].contains(&before.wrapping_sub(self.number as u8))",
+  "test": "cargo test -p nocturne-video --lib -- rtsp::session"
+ },
+ {
+  "name": "a refusal without a number is a word about the verb",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "401 if to_this || answer.number().is_none() => {",
+  "new": "401 if to_this => {",
+  "test": "cargo test -p nocturne-video --lib -- rtsp::session"
+ },
+ {
+  "name": "no time passes while a camera sets its clock",
+  "file": "crates/nocturne-video/src/rtsp/reader.rs",
+  "old": "(at - behind).max(reached))",
+  "new": "(at - behind).min(reached))",
+  "test": "cargo test -p nocturne-video --lib -- rtsp::session"
+ },
+ {
+  "name": "a picture in pieces grows without end",
+  "file": "crates/nocturne-video/src/unpack.rs",
+  "old": "if fragment.len() > MAX_UNIT {",
+  "new": "if fragment.len() > 40 * MAX_UNIT {",
+  "test": "cargo test -p nocturne-video --lib -- unpack"
+ },
+ {
+  "name": "a packet that comes twice is a new count",
+  "file": "crates/nocturne-video/src/rtp.rs",
+  "old": "const MAX_LATE: i32 = 100;",
+  "new": "const MAX_LATE: i32 = 0;",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "a box may reach beyond the file",
+  "file": "crates/nocturne-video/src/mp4/boxes.rs",
+  "old": "let whole = size >= content && size <= end - at;",
+  "new": "let whole = size >= content;",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "an address a camera names may hold the end of a line",
+  "file": "crates/nocturne-video/src/address.rs",
+  "old": "(rest.len() <= MAX_ADDRESS && !rest.chars().any(char::is_control)).then(",
+  "new": "(rest.len() <= MAX_ADDRESS).then(",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "a camera that names no seconds is asked all the time",
+  "file": "crates/nocturne-video/src/rtsp/message.rs",
+  "old": "timeout.filter(|&seconds| seconds > 0)",
+  "new": "timeout",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "a film may ask for any amount of memory",
+  "file": "crates/nocturne-video/src/mp4/film.rs",
+  "old": "if size == 0 || size > MAX_UNIT as u64 {",
+  "new": "if size == 0 {",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "bits beyond the end of a set are passed over",
+  "file": "crates/nocturne-video/src/bits.rs",
+  "old": "(self.at <= self.bytes.len() * 8).then_some(())",
+  "new": "Some(())",
+  "test": "cargo test -p nocturne-video --lib"
+ }
+]
