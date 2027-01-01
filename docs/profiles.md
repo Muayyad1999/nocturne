@@ -423,7 +423,35 @@ identifies it just as well. If nothing matches, the session stays on
 | `errors` | Patterns for a rejected configuration line, when they differ from `cli.errors`. |
 | `answers` | Questions asked while configuring. |
 | `guard` | The platform's dead-man switch: `name`, `arm` (with `{minutes}`), `disarm`, `effect`. `reload in 5` on IOS, `commit confirmed` on Junos. If the platform has none that can be armed by sending a command, leave it out and say why — do not invent one. |
-| `secrets` | Extra patterns with a `(?P<secret>…)` group, so passwords and keys are redacted before anything is shown, logged or sent to the AI. |
+| `secrets` | Extra patterns with a `(?P<secret>…)` group, so passwords and keys are redacted before anything is shown, logged or sent to the AI. See below. |
+
+#### Writing a `secrets` pattern
+
+The engine knows the words every maker uses (`password`, `secret`, `community`,
+`pre-shared-key`, …) and the forms a hash and a key have. A device type adds
+what only its own commands say, and restates what its own commands say
+anyway: some readers ask for this platform's patterns alone.
+
+* **The value, and only the value, is the group `secret`.** Everything else in
+  the match stays as it is. Keep what tells a person something out of the
+  group: the type digit of `password 7 …`, the quotes round a value, a privilege.
+* **A pattern is read one line at a time.** `^` and `$` are the ends of a line,
+  LF or CRLF, and `\s` never reaches the next one. A RouterOS line that goes on
+  after a `\` is read as the one line it is.
+* **A line may stand behind something**: a prompt, the `+` of a difference, a
+  log message that quotes the command, the path of its sections. Anchor to
+  the words (`\bset\s+…`), not to the start of the line, unless the line
+  would be ambiguous without it.
+* **Quotes.** Where the platform quotes, a quote inside the value is escaped:
+  `"(?P<secret>(?:[^"\\]|\\.)*)"`. A pattern that stops at the first quote
+  shows the rest of the password.
+* **What must stay readable is half of the work.** `key 2580` is the number of a
+  key and `password min-length 8` a rule about passwords. Say which words make it
+  a secret; `no`, `show` and a description that talks about a password do not.
+* **Add the command to the corpus** (`crates/nocturne-ai/tests/secrets/`):
+  `corpus.txt` holds every secret-bearing command of every platform with the
+  source of each, `ordinary.txt` the lines that must be left exactly as they
+  are. Every redactor of the program is held to both.
 
 ### `policy`
 

@@ -220,11 +220,10 @@ for each incident whose timeline moved.
   `rename` is refused `unavailable` with what to do (unlock it; repair or
   delete that credential) and nothing is stored. An item is never redacted
   again, so one kept without that layer would keep a stored password that
-  no rule recognises where it stands, under the word "redacted". A device type's pattern is applied one
-  line at a time (it is written for a line of configuration; across a line
-  break a pattern for `password: value` takes the word after a `Password:`
-  prompt), and a placeholder already in the text is never cut in two by a
-  later rule. An unknown parameter such as `redact: false` changes nothing.
+  no rule recognises where it stands, under the word "redacted". Every
+  pattern reads one line at a time, a `Password:` prompt never takes the word
+  of the line after it, and a placeholder already in the text is left whole:
+  the engine sees to all three (`docs/profiles.md`, `secrets`). An unknown parameter such as `redact: false` changes nothing.
   * **A private key** is replaced whole when both its markers are there, in
     a transcript, in a string of a chart and in the text of a drawing. One
     that the edge of a capture cut off — the last lines of a session, a

@@ -350,7 +350,11 @@ the last lines of a scrollback and a page is a piece of a file.
   1 MiB is returned in pieces — the log writer ends a line itself after
   64 KiB of output without a line break — and a piece never splits a
   character.
-* A private key is the one secret longer than a line, so a window can hold
+* The 64 lines above a window are read by the rules with it, for what only
+  they tell: a RouterOS password that a `\` broke off in the middle, the
+  section that says its names are communities. A line that is nothing but the
+  rest of such a value reads `<hidden>`. Every line keeps its place.
+* A private key is longer than that, so a window can hold
   lines of one and neither of its markers. Whether a line is key material is
   therefore decided on more than the window: all of the scrollback for a
   snapshot, and up to 256 KiB of the file on either side of a page. That

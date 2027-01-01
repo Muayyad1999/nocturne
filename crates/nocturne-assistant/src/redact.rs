@@ -242,10 +242,15 @@ impl ChatRedactor {
     /// Put the real values back in place of placeholders, and keep hiding
     /// them: a restored secret that comes back through any later tool result
     /// is turned into its placeholder again.
+    ///
+    /// Not a number of up to five digits. A PIN is hidden where the words
+    /// beside it say that it is one; hidden wherever it stands, `8021` would
+    /// take a VLAN, a port and a counter out of everything the model reads
+    /// for the rest of the chat.
     pub fn restore(&self, text: &str) -> Restored {
         let restored = self.redactor.restore(text);
         for (_, value) in self.redactor.export().entries {
-            if restored.text.contains(&value) {
+            if !is_short_number(&value) && restored.text.contains(&value) {
                 self.remember(&value);
             }
         }
@@ -382,6 +387,11 @@ fn scrubbable_anywhere(value: &str) -> bool {
     kinds.into_iter().filter(|present| *present).count() >= 2
 }
 
+/// A PIN, and as likely a port, a VLAN or a year.
+fn is_short_number(value: &str) -> bool {
+    value.len() <= 5 && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 fn vault_id(chat_id: &str) -> String {
     format!("ai:chat:{chat_id}:redaction")
 }
@@ -418,6 +428,21 @@ mod tests {
             redactor: Redactor::with_rules(&patterns).expect("the shipped patterns compile"),
             known: Mutex::new(Vec::new()),
         }
+    }
+
+    #[test]
+    fn a_pin_that_was_put_back_is_not_looked_for_in_every_number_after() {
+        let chat = of_every_type();
+        let line = "username front-desk password 8021";
+        let shown = chat.scrub(line);
+        assert!(!shown.contains("8021"), "{shown}");
+        assert_eq!(chat.restore(&shown).text, line);
+        assert_eq!(chat.scrub("vlan 8021 is up"), "vlan 8021 is up");
+        assert_eq!(chat.scrub(line), shown, "where the words say so it is");
+        // Anything that is not a mere number is kept back everywhere.
+        let shown = chat.scrub("username front-desk password kiosk7");
+        chat.restore(&shown);
+        assert!(!chat.scrub("login as kiosk7 failed").contains("kiosk7"));
     }
 
     #[test]
