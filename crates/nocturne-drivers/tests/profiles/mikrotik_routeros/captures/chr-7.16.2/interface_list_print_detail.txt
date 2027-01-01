@@ -1,0 +1,13 @@
+Flags: * - builtin, D - dynamic 
+ 0 * ;;; contains all interfaces
+     name="all" dynamic=no include="" exclude="" 
+
+ 1 * ;;; contains no interfaces
+     name="none" dynamic=no include="" exclude="" 
+
+ 2 * ;;; contains dynamic interfaces
+     name="dynamic" dynamic=no include="" exclude="" 
+
+ 3 * ;;; contains static interfaces
+     name="static" dynamic=no include="" exclude="" 
+

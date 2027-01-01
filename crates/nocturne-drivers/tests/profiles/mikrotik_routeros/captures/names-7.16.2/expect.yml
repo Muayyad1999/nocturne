@@ -1,0 +1,92 @@
+# Read from the files beside it. Nothing that a comment says of an item, of
+# another one or of itself is read as one: no interface is called `evil`.
+kinds:
+  interfaces:
+    count: 14
+    rows:
+      - name: "ether1"
+        vlan: null
+      - name: "trunk-b1"
+        vlan: 1
+      - name: "in-a-list"       # a port by way of the list LAN
+        vlan: 20
+      - name: "v,lan=5 x"       # in two pieces nowhere: no blank before `lan=`
+        description: 'nice disabled=no name="evil" mac-address=00:00:00:00:00:01'
+        mac: "fe:c3:fa:99:d7:af"
+        admin_up: true
+        vlan: 76
+      - name: "v lan=5 x"       # as a port it is printed without quotes, and reads as `v`
+        description: '9  R  name="evil2" type="ether"'
+        admin_up: true
+        vlan: null
+      - name: "odd,name w, commas"
+        description: 'switched off name="evil3" disabled=no'
+        admin_up: false
+        vlan: 78
+      - name: "uplink"
+        ipv4: ["10.40.0.1/24"]
+      - name: "odd,up w, commas"
+        ipv4: ["10.41.0.1/24"]
+  vlans:
+    count: 8
+    rows:
+      - id: 1
+        parent: "br-campus"
+        untagged: ["br-campus", "trunk-b1"]
+      - id: 20
+        untagged: ["LAN", "in-a-list"]
+      - id: 61
+        name: "vlan61"
+        tagged: ["br-campus"]
+      - id: 76
+        untagged: ["v,lan=5 x"]
+      - id: 78
+        untagged: ["odd,name w, commas"]
+      - id: 80
+        untagged: ["*9"]        # the interface is gone, its port is not
+      - id: 2005
+        tagged: ["*10", "trunk-b1"]
+      - id: 2006
+        tagged: ["trunk-b1"]
+  routes:
+    rows:
+      - prefix: "10.41.0.0/24"
+        protocol: "connected"
+        interface: "odd,up w, commas"
+      - prefix: "198.18.1.0/24"
+        protocol: "static"
+        next_hop: ""
+        interface: "odd,up w, commas"
+        active: true
+      - prefix: "198.18.6.0/24"     # the table it is looked up in is no part of the address
+        next_hop: "10.40.0.99"
+        interface: ""
+        active: false
+      - prefix: "198.18.8.0/24"
+        next_hop: "10.77.0.9"
+        interface: ""
+        disabled: true
+        vrf: "guests"
+      - prefix: "198.18.9.0/24"     # nor of the name of an interface
+        next_hop: ""
+        interface: "guest-port"
+        active: true
+        vrf: ""
+      - prefix: "198.18.10.0/24"
+        next_hop: "10.42.0.9"
+        interface: "guest-port"
+      - prefix: "198.18.11.0/24"
+        next_hop: "10.42.0.9"
+        interface: "guest-port"
+      - prefix: "198.18.7.0/24"
+        action: "blackhole"
+        vrf: "guests"
+# What has a name that cannot be read back is said with its line: the port and
+# the VLANs of `v lan=5 x`, and the port that stands for the list `a list=of ports`.
+problems:
+  - kind: interfaces
+    code: partial
+    contains: "`/interface bridge port print detail`: 2 items under no `name` that was listed, the first `2 I interface=v lan=5 x bridge=br-campus"
+  - kind: vlans
+    code: partial
+    contains: "`/interface vlan print detail`: 1 line, the first `0 name=\"vlan60\""

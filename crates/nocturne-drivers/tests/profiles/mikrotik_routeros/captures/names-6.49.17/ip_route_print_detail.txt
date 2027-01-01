@@ -1,0 +1,10 @@
+Flags: X - disabled, A - active, D - dynamic, C - connect, S - static, r - rip, b - bgp, o - ospf, m - mme, B - blackhole, U - unreachable, P - prohibit 
+ 0 ADC  dst-address=10.40.0.0/24 pref-src=10.40.0.1 gateway=uplink gateway-status=uplink reachable distance=0 scope=10 
+
+ 1 ADC  dst-address=10.41.0.0/24 pref-src=10.41.0.1 gateway=odd,up w, commas gateway-status=odd,up w, commas reachable distance=0 scope=10 
+
+ 2 ADC  dst-address=10.213.7.0/24 pref-src=10.213.7.2 gateway=ether1 gateway-status=ether1 reachable distance=0 scope=10 
+
+ 3 A S  ;;; by the office 9 A S  dst-address=198.18.9.0/24 gateway=10.40.0.66
+        dst-address=198.18.2.0/24 gateway=10.40.0.99 gateway-status=10.40.0.99 reachable via  uplink distance=1 scope=30 target-scope=10 
+

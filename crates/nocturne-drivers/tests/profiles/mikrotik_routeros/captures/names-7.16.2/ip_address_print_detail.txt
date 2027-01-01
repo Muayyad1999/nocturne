@@ -1,0 +1,10 @@
+Flags: X - disabled, I - invalid, D - dynamic; S - slave 
+ 0    address=10.213.5.2/24 network=10.213.5.0 interface=ether1 actual-interface=ether1 
+
+ 1    ;;; of the office 7 X address=10.66.0.1/24 interface=uplink
+      address=10.40.0.1/24 network=10.40.0.0 interface=uplink actual-interface=uplink 
+
+ 2    address=10.41.0.1/24 network=10.41.0.0 interface=odd,up w, commas actual-interface=odd,up w, commas 
+
+ 3    address=10.42.0.1/24 network=10.42.0.0 interface=guest-port actual-interface=guest-port 
+

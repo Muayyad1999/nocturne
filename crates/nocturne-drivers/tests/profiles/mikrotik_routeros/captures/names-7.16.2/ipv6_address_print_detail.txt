@@ -1,0 +1,15 @@
+Flags: X - disabled, I - invalid, D - dynamic; G - global, L - link-local; S - slave; d - deprecated 
+ 0 D    address=::1/128 from-pool="" interface=lo actual-interface=lo eui-64=no advertise=no no-dad=no 
+
+ 1 DL   address=fe80::5054:ff:fed5:502/64 from-pool="" interface=ether1 actual-interface=ether1 eui-64=no advertise=no no-dad=no 
+
+ 2 DL   address=fe80::fc6d:4aff:fedd:49b3/64 from-pool="" interface=br-campus actual-interface=br-campus eui-64=no advertise=no no-dad=no 
+
+ 3 DL   address=fe80::fc6d:4aff:fedd:49b3/64 from-pool="" interface=vlan61 actual-interface=vlan61 eui-64=no advertise=no no-dad=no 
+
+ 4 DL   address=fe80::e0a1:ecff:fec9:ca62/64 from-pool="" interface=uplink actual-interface=uplink eui-64=no advertise=no no-dad=no 
+
+ 5 DL   address=fe80::bccd:7bff:fe81:8b29/64 from-pool="" interface=odd,up w, commas actual-interface=odd,up w, commas eui-64=no advertise=no no-dad=no 
+
+ 6 DL   address=fe80::f485:1aff:fef9:af42/64 from-pool="" interface=guest-port actual-interface=guest-port eui-64=no advertise=no no-dad=no 
+

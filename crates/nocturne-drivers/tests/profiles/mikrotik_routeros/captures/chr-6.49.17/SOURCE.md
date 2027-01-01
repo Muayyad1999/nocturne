@@ -19,5 +19,8 @@ what came is kept as it came. The commands are those of the file names.
 `system_routerboard_print.txt` and the IPv6 files of 6.49.17 hold the refusals the router
 answers with.
 
+`interface_list_print_detail.txt` was recorded later that day from another router of this version, on
+which nobody had made a list, as on this one: it holds the four every router has.
+
 The expected values in `expect.yml` were written by reading these files. For the comments of the
 bridges `c-…` and `d-…` they are what was typed to make them.

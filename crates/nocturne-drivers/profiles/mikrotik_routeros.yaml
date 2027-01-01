@@ -339,7 +339,7 @@ collect:
       # port of its own beside this one, which the router made (D). `*1A` stands
       # for an interface that is gone.
       must_match: >-
-        'D' not in flags and interface not in lists and not interface is matching('^\*[0-9A-F]+$')
+        interface not in lists and not interface is matching('^\*[0-9A-F]+$')
       optional: true
 
   neighbors:
@@ -367,16 +367,15 @@ collect:
 
   # The names of interfaces are printed without quotes, and one with a blank and
   # `word=` in it is cut there (`v lan=5` to `v`). So a name that no interface
-  # and no list has is not taken for a port: its line is named instead. An entry
-  # the router made itself (D) may be younger than the list of interfaces, and
-  # `*1A` is an interface that is gone.
+  # and no list has is not taken for a port: its line is named instead. `*1A` is
+  # an interface that is gone.
   vlans:
     - command: /interface vlan print detail
       parser: kv
       with:
         known: &known {command: /interface print detail, parser: kv, by: name}
       unread_if: >-
-        'D' not in flags and [interface]
+        [interface]
         | reject('in', known) | reject('matching', '^\*[0-9A-F]+$') | list
       map:
         id: vlan_id
@@ -398,7 +397,7 @@ collect:
         known: *known
         lists: *lists
       unread_if: >-
-        'D' not in flags and (tagged ~ ',' ~ untagged) | parts
+        (tagged ~ ',' ~ untagged ~ ',' ~ current_untagged) | parts
         | reject('in', known) | reject('in', lists) | reject('matching', '^\*[0-9A-F]+$') | list
       when: *port_of_a_filtering_bridge
       each: vlan_ids | numbers
@@ -423,7 +422,7 @@ collect:
         known: *known
         lists: *lists
       unread_if: >-
-        'D' not in flags and [interface]
+        [interface]
         | reject('in', known) | reject('in', lists) | reject('matching', '^\*[0-9A-F]+$') | list
       when: >-
         'X' not in flags and bridges[bridge].vlan_filtering == 'yes'

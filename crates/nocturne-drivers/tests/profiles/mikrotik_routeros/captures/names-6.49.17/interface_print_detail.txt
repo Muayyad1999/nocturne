@@ -1,0 +1,26 @@
+Flags: D - dynamic, X - disabled, R - running, S - slave 
+ 0  R  name="ether1" default-name="ether1" type="ether" mtu=1500 actual-mtu=1500 mac-address=52:54:00:D5:07:02 last-link-up-time=jan/01/2027 11:01:46 link-downs=0 
+
+ 1  R  name="br-campus" type="bridge" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:12:1A:AE:EE:9A last-link-up-time=jan/01/2027 11:13:39 link-downs=0 
+
+ 2   S name="in-a-list" type="eoip" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:CE:5E:BF:F2:B6 link-downs=0 
+
+ 3  XS ;;; switched offname="evil3" disabled=no
+       name="odd,name w, commas" type="eoip" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:EB:1D:9B:A4:EB link-downs=0 
+
+ 4  R  name="odd,up w, commas" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=76:78:8B:04:7B:91 last-link-up-time=jan/01/2027 11:14:23 link-downs=0 
+
+ 5   S name="trunk-b1" type="eoip" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:12:1A:AE:EE:9A link-downs=0 
+
+ 6  R  name="uplink" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=7E:D4:B9:01:6D:EC last-link-up-time=jan/01/2027 11:14:21 link-downs=0 
+
+ 7   S ;;;  9  R  name="evil2" type="ether"
+       name="v lan=5 x" type="eoip" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:2C:F0:DD:69:5C link-downs=0 
+
+ 8   S ;;; nicedisabled=no name="evil" mac-address=00:00:00:00:00:01
+       name="v,lan=5 x" type="eoip" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:93:3D:52:E9:11 link-downs=0 
+
+ 9     name="vlan60" type="vlan" mtu=1500 actual-mtu=1500 l2mtu=65531 mac-address=FE:2C:F0:DD:69:5C link-downs=0 
+
+10  R  name="vlan61" type="vlan" mtu=1500 actual-mtu=1500 l2mtu=65531 mac-address=FE:12:1A:AE:EE:9A last-link-up-time=jan/01/2027 11:14:18 link-downs=0 
+
