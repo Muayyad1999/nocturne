@@ -1231,8 +1231,8 @@ motd|login` (delimiter handling, multi-line), `line con 0|vty 0 4|vty 5 15`
 synchronous`, `access-class`), `crypto key generate rsa [modulus N]`, `ip ssh
 version 2`, `ip routing`, `ip route`, `ip default-gateway`, `ip
 default-network` (accept), `vlan N` (+`name`, `state`, ranges `vlan 10,20,30-35`),
-`no vlan N`, `vtp mode|domain` (mode transparent/server/client stored and
-shown; no propagation), `spanning-tree mode pvst|rapid-pvst`, `spanning-tree
+`no vlan N`, `vtp mode|domain` (mode transparent/off/server/client stored and
+shown; no propagation; VLAN 1 keeps its name), `spanning-tree mode pvst|rapid-pvst`, `spanning-tree
 vlan N priority|root`, `spanning-tree portfast default`, `interface X`,
 `interface range X-Y, Z`, `default interface X`, interface subcommands
 (`description`, `shutdown`, `ip address A M [secondary]`, `ip address dhcp`,
@@ -1262,7 +1262,7 @@ to catch typos.) Lines that are accepted-and-stored must appear in
 from the text of its own `show running-config` must reproduce exactly the same
 running-config, in real IOS ordering (version/services, hostname, boot,
 enable, usernames, aaa, clock, ip settings, vlans (only in vlan-transparent
-style when `vtp mode transparent`; otherwise VLANs live in `vlan.dat` and still
+style when `vtp mode transparent` or `off`; otherwise VLANs live in `vlan.dat` and still
 persist with the lab), spanning-tree, class maps, policy maps, interfaces in
 natural order, routers,
 `ip route`s, ACLs, NAT, snmp, banner, lines, ntp, `end`), `!` separators and

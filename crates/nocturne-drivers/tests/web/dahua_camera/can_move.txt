@@ -1,0 +1,18 @@
+source: HTTP API 3.35, 8.1.3
+mark: doc
+status: 200
+type: text/plain
+
+caps.AuxMax=8
+caps.AuxMin=1
+caps.Flip=false
+caps.Name=DH-SD1
+caps.Pan=true
+caps.PanSpeedMax=255
+caps.PanSpeedMin=1
+caps.PresetMax=80
+caps.PresetMin=1
+caps.Tile=true
+caps.TileSpeedMax=255
+caps.TileSpeedMin=1
+caps.Zoom=true

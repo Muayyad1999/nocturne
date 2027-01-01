@@ -1,0 +1,9 @@
+source: HTTP API 3.35, 9.8.1
+mark: doc
+status: 200
+type: text/plain
+
+table.SmartMotionDetect[0].Enable=true
+table.SmartMotionDetect[0].Sensitivity=Middle
+table.SmartMotionDetect[0].ObjectTypes.Human=true
+table.SmartMotionDetect[0].ObjectTypes.Vehicle=false

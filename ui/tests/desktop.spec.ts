@@ -47,6 +47,9 @@ function freezesThePrototype(): boolean {
 let backend: Backend;
 
 test.beforeAll(async () => {
+  // As long as `startBackend` waits: it compiles the server for whichever file
+  // runs first, and in a run of a few chosen files that is this one.
+  test.setTimeout(600_000);
   backend = await startBackend({});
 });
 

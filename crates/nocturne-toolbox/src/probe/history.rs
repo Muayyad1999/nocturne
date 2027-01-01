@@ -41,7 +41,7 @@ pub struct Run {
     /// are really asking when they ping from a NOC tool.
     pub from: String,
     /// How it was actually sent, when the engine can say: `icmp_datagram`,
-    /// `system_command`, `native-udp`, or the device command that was run.
+    /// `icmp_helper`, `system_command`, `native-udp`, or the device command that was run.
     pub method: Option<String>,
     /// The job it runs as, for the probes that have one.
     pub job_id: Option<String>,

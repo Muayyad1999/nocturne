@@ -1,0 +1,14 @@
+source: HTTP API 3.35, 4.5.18
+mark: doc
+status: 200
+type: text/plain
+
+caps.AutoSyncPhase=false
+caps.Backlight=2
+caps.CoverCount=4
+caps.CoverType=1
+caps.DayNightColor=true
+caps.ElectricFocus=true
+caps.Exposure=16
+caps.Flip=true
+caps.IRCUT=true
