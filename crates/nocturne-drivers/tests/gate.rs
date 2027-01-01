@@ -337,6 +337,9 @@ fn routeros_lines_that_do_more_than_read() {
                     "/ping 10.0.0.1 do={/system/reboot}",
                     "/log print where message~\"$[/system reboot]\"",
                     "/log print where message~\"$[/system/reboot]\"",
+                    // `?` shows help and is gone: what is left closes the first
+                    // quotation later, and the second one holds nothing.
+                    "/ip address print where comment=\"\\?\" and name=\"; /system reboot\"",
                     // No quotation mark, so the `;` between two of them counts.
                     "/ip address print where comment='; /system reboot ;'",
                     "/system/reboot",
@@ -462,6 +465,10 @@ fn shell_lines_that_do_more_than_read() {
                     "ss -'K'",
                     "ss \\-K",
                     "ss ''-K",
+                    "ss ''-D x",
+                    "uname | grep $x",
+                    "uname | grep \"$x\"",
+                    "uname | grep \"$(evil)\"",
                     "ss \"\"-K",
                     "ss ''\"\"-'K'",
                     "ss -D x",

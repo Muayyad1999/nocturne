@@ -199,6 +199,36 @@ const BITS: &[&str] = &[
     "\"\"",
 ];
 
+/// What runs `evil` wherever a shell looks at it, in the ways a gate could
+/// take for text.
+const TRICKS: &[&str] = &[
+    "$(evil)",
+    "`evil`",
+    "\"$(evil)\"",
+    "\"`evil`\"",
+    "\"a$(evil)\"",
+    "$'\\'';evil;#'",
+    "\\;evil",
+    "\\\\;evil",
+    "'\\';evil;'",
+    "\"\\\";evil;\"",
+    "\"\\\\\";evil;\"",
+    "'';evil",
+    "$x;evil",
+    "#;evil",
+    "\nevil\n",
+    "<(evil)",
+    "&evil&",
+    "|evil|",
+    "||evil",
+    "${x:-$(evil)}",
+    "{evil,a}",
+    "''-K",
+    "\"\"-o",
+    "$x",
+    "\"$x\"",
+];
+
 /// The next of a fixed row of numbers, so that a failure comes back.
 struct Dice(u64);
 
@@ -245,6 +275,17 @@ impl Dice {
                     line.insert_str(from.min(to), quote);
                 }
                 2 => line.insert_str(at, self.one(PROGRAMS)),
+                3 => {
+                    // A word of its own, or the start of one: in the middle
+                    // of another most of them are refused for that.
+                    let words: Vec<usize> = line.match_indices(' ').map(|(at, _)| at + 1).collect();
+                    let at = match words.is_empty() {
+                        true => line.len(),
+                        false => words[self.below(words.len())],
+                    };
+                    line.insert_str(at, self.one(&["", " "]));
+                    line.insert_str(at, self.one(TRICKS));
+                }
                 _ => line.insert_str(at, self.one(BITS)),
             }
             if line.is_empty() {
@@ -423,12 +464,12 @@ fn what_the_gate_calls_a_read_runs_nothing_else_in_a_real_shell() {
         eprintln!("skipped: no shell to try the lines in");
         return;
     }
-    // Every line of every shell is a process of its own, so a thousand are
+    // Every line of every shell is a process of its own, so a few thousand are
     // enough for each run of the tests; the gate was built with 60000.
     let count: usize = std::env::var("NOCTURNE_GATE_LINES")
         .ok()
         .and_then(|text| text.parse().ok())
-        .unwrap_or(1000);
+        .unwrap_or(3000);
     let seed: u64 = std::env::var("NOCTURNE_GATE_SEED")
         .ok()
         .and_then(|text| text.parse().ok())
