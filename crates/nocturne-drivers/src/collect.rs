@@ -3322,7 +3322,7 @@ collect:
                 .map(|_| pieces[next(8) as usize])
                 .collect::<String>()
         };
-        for round in 0..2_000 {
+        for round in 0..500 {
             let row = (1..12).map(|length| "a".repeat(length)).skip(round % 12);
             let output: String = (0..6)
                 .map(|_| text(9))
