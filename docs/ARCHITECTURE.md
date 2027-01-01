@@ -107,6 +107,14 @@ it, and by default before a human does.
 work on it exactly as on hardware — which is how Nocturne can be tried,
 demonstrated and tested end to end without a single real switch.
 
+**A lab is a network of its own.** A twin has the names, addresses and VLANs
+of the real devices on purpose, so what a device reports is only ever matched
+with devices of the same network: the real one, or its own lab
+(`Device::network()` in the core). The map, a path, finding a host and the
+findings keep to that and say which network they speak of; whatever compares
+one device's data with another's has to. `docs/dev/features/topology.md` has
+the whole of it.
+
 ## Why not Ansible as the engine?
 
 Ansible's ideas are here — idempotent configuration by diffing intended
