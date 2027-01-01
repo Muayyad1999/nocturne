@@ -15,7 +15,7 @@ chat.ts          useCurrentChat (one selected chat for both), followChat (when a
 stream.ts        what was heard of a running turn, beside what was read  (unit tested)
 markup.ts        the little formatting a model's prose needs              (unit tested)
 context.ts       what the screen offers the model, as removable chips     (unit tested)
-useChats.ts      the chat list, and getting hold of a chat to talk in
+useChats.ts      the chat list, and getting hold of a chat to talk in      (unit tested)
 Transcript.tsx   turns, thinking, notices, usage
 ToolStep.tsx     one tool call, opened: what ran, what came back, what it may reach
 links.ts         where a step's link goes, or that it goes nowhere       (unit tested)
@@ -35,7 +35,7 @@ Usage.tsx        what the conversations cost, from ai.usage
 Backend: all 19 `ai.*` methods, the `ai.event` stream, and the two extra
 topics the crate added (`ai.chats.changed`, `ai.providers.changed`).
 
-Tests: `ui/tests/assistant.spec.ts` (28, against a real `nocturne-server` —
+Tests: `ui/tests/assistant.spec.ts` (30, against a real `nocturne-server` —
 the free edition, and the ISP edition for the ledger switch — and a real
 OpenAI-compatible endpoint served by the test process) and
 `ui/tests/assistant.shots.ts` (`pnpm shots`, 21 PNGs a theme into
@@ -87,23 +87,54 @@ interface, the way `NOCTURNE_SERVER_BIN` skips cargo.
   number a read was answered at, that list decides which are open; after it,
   the events do. So a reload, a look at another screen, a dock opened again,
   a dropped socket and `events.lagged` all bring the card back, and a
-  question answered in another window goes.
+  question answered in another window goes. A message this window sent is
+  asked about as well when nothing is heard after it: `ai.send` has a
+  connection of its own, and its answer is the only sign of the turn when the
+  socket has died and nobody has noticed.
+* **One read at a time, unless the connection is a new one.** To a window that
+  cannot keep up, `events.lagged` comes at nearly every event. Each used to
+  begin the read anew, and only the newest read counts: the window was shown
+  nothing for as long as it went on, and asked for the whole chat dozens of
+  times. Now what was being read is shown and one more read follows it. That
+  first one was asked before the hole, so it does not close it. After a socket
+  that was gone it is the other way about: the read in flight went out over
+  the connection that died and may not be answered for minutes, so it is given
+  up.
 * **Any order, not the likely one.** `chat.test.ts` plays the engine, which
   writes and publishes in the order the real one does, and draws the order of
   events, reads, losses and restarts at random from fixed seeds
-  (`VITE_SEEDS=20` looks twenty times as far). It holds at every moment that
-  nothing is shown twice, that the running turn is on the screen exactly as
-  far as it has arrived, with a mark where some of it is missing, and that a
-  question stays for as long as it waits and goes when its end arrives; and at
-  the end, that the screen says what the engine does. A change to when the
-  engine stores what belongs in there too.
+  (`VITE_SEEDS=20` looks twenty times as far). A socket can be dead there
+  without a word, and tool calls are made side by side or refused before they
+  begin. It holds at every moment that nothing is shown twice, that the
+  running turn is on the screen exactly as far as it has arrived, with a mark
+  where some of it is missing, and that a question stays for as long as it
+  waits and goes when its end arrives; and at the end, that the screen says
+  what the engine does. A change to when the engine stores what belongs in
+  there too.
 * **The composer is never remounted when the chat changes.** It used to be
   keyed on the chat id; the list refreshing underneath a half-typed message
   threw the message away (and made the end-to-end suite flaky in a way that
   took a trace of every RPC to see). Per-chat state is cleared by hand instead.
-* **Creating a chat is single-flight**, and `ensureChat` waits for a create in
-  flight. Pressing Enter right after *New chat* must not drop the message in
-  the old conversation, and the first message of a session must not open two.
+* **Creating a chat is single-flight**, for the dock and the screen together,
+  and `ensureChat` waits for a create in flight. Pressing Enter right after
+  *New chat* must not drop the message in the old conversation, and the first
+  message of a session must not open two.
+* **From *New chat* on, the next message is for the new one.** `starting` says
+  so until the engine has made it. An answer still being written in the old
+  one used to hold the composer back: Enter did nothing, the chat changed, and
+  the question stood in the field unsent.
+* **The running answer and the stored one are one element.** The stored copy
+  takes the other's place the moment the turn ends, under the same key and
+  with the same parts in the same places. As two elements, a step or a thought
+  somebody had just opened closed itself then, and the focus was gone. A
+  thought goes by being the second thought, not the fourth block: the engine
+  leaves out of what it stores a text of nothing but line breaks.
+* **What was typed is not lost.** The field is emptied when Enter is pressed,
+  and gets the words back when the chat could not be made or `ai.send`
+  refused, above whatever was typed since.
+* **A deleted conversation is left.** For the newest one there is, and when it
+  was the only one, for a new one. It used to stay open in that case, and
+  every message written in it was refused.
 * **One chat for the dock and the screen** (`useCurrentChat`), not persisted:
   coming back opens the most recent conversation, which is what the chat list
   already means.
