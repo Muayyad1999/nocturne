@@ -511,7 +511,10 @@ counts from a private or link-local address, from the networks the cards are in
 and, because new cameras have one, from a factory address nobody's card can
 reach; one from a public address is dropped and counted. The same bytes from
 the same sender are given out once. Asking single addresses opens no port to
-listen on (`hear`): their answer comes back to the socket that asked.
+listen on (`hear`): their answer comes back to the socket that asked. The port
+of `hear` is opened shared. On Windows it then works beside the maker's own
+tool, and "held by another program" is said only when that tool forbade it;
+elsewhere every program that did not share the port holds it.
 
 **A rule can send nothing.** A pack from elsewhere may hold finders and
 questions; they arrive switched off, are shown word for word, and a person

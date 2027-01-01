@@ -85,8 +85,9 @@ off by its name.
 **Nothing in the packs has been checked against a real camera.** They rest on
 published documents and on answers others recorded; `from` names the source of
 each. `verified` is empty everywhere. The one exception is RouterOS 7.16.2 and
-6.49.17, asked in a virtual machine (`from: chr`): both answer the search, and
-what one of them says stands among the whole devices.
+6.49.17, asked in a virtual machine (`from: chr`): both answer the search, what
+one of them says stands among the whole devices, and a first look knew both for
+MikroTik by their page and FTP greeting, in 2 and 7 seconds and 10 connections.
 
 ## Limits
 
