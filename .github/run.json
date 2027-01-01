@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-drivers --lib --test routeros_items", "cargo check --tests -p nocturne-changes -p nocturne-config"], "tests": ["-p nocturne-drivers --test routeros_real --test routeros_items"], "keep": []}

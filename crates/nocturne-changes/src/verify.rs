@@ -194,7 +194,7 @@ fn config_check(
     hide: &Hider,
 ) -> Check {
     if plan.predicted_sha256.is_empty() {
-        // On a grammar the engine cannot apply commands to (RouterOS, Junos
+        // On a grammar the engine cannot apply commands to (Junos
         // `set`) nothing predicts what the lines do. A change that names the
         // configuration the device must end up with is checked against that
         // instead: an undo there used to be held to the configuration from
@@ -228,7 +228,7 @@ fn config_check(
         };
     }
     let (predicted, _) = crate::plan::predict(before, &plan.commands, syntax);
-    let differences = compare::differences(&predicted, &ConfigTree::parse(after, syntax));
+    let differences = compare::differences(&predicted, &ConfigTree::parse(after, syntax), syntax);
     if differences.is_empty() {
         Check {
             name: "configuration".into(),

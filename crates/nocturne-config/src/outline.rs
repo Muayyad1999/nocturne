@@ -463,19 +463,6 @@ pub fn canonical(text: &str, syntax: Syntax) -> String {
     out
 }
 
-/// A RouterOS configuration with one complete command per line (the form
-/// `/export terse` prints and the remediation engine expects), whichever way
-/// it was exported.
-pub fn routeros_terse(text: &str) -> String {
-    let outline = Outline::parse(text, Syntax::Routeros);
-    let mut out = String::new();
-    for statement in (0..outline.lines.len()).filter_map(|index| outline.statement(index)) {
-        out.push_str(&statement);
-        out.push('\n');
-    }
-    out
-}
-
 /// The nodes of `wanted` that `have` lacks. A block that exists but lacks some
 /// of its lines is returned with only the missing lines inside.
 pub fn missing(wanted: &[Node], have: &[Node]) -> Vec<Node> {
@@ -697,7 +684,6 @@ add name=hello source=\"/log info \\\"one\\\"\\r\\
         let expected: Vec<String> = ROS_TERSE.lines().map(str::to_string).collect();
         assert_eq!(statements(&export), expected);
         assert_eq!(statements(&terse), expected);
-        assert_eq!(routeros_terse(ROS_EXPORT), ROS_TERSE);
 
         // Menus are sections in both forms, with the commands inside.
         for outline in [&export, &terse] {

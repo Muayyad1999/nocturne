@@ -14,6 +14,7 @@
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult, Router};
 use nocturne_drivers::hier::{self, ConfigTree, Syntax, TextDiff};
+use nocturne_drivers::routeros;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -119,6 +120,10 @@ struct Drift {
 struct Computed {
     version: ConfigVersion,
     remediation: hier::Remediation,
+    /// Whether the commands change anything that a configuration shows. A
+    /// router that keeps its passwords to itself gets them set again, and that
+    /// is no drift.
+    changes: bool,
     /// The two texts whose difference shows the drift.
     before: String,
     after: String,
@@ -127,19 +132,10 @@ struct Computed {
 impl Computed {
     fn in_sync(&self, diff: &TextDiff) -> bool {
         if self.remediation.supported {
-            self.remediation.commands.is_empty() && self.remediation.warnings.is_empty()
+            !self.changes && self.remediation.warnings.is_empty()
         } else {
             diff.added == 0 && diff.removed == 0
         }
-    }
-}
-
-/// The intended text in the form the remediation engine reads for this grammar.
-fn engine_form(text: &str, syntax: Syntax) -> String {
-    match syntax {
-        // One complete command per line, however the text was exported or typed.
-        Syntax::Routeros => outline::routeros_terse(text),
-        _ => text.to_string(),
     }
 }
 
@@ -148,15 +144,38 @@ fn compute(app: &App, target: &Target, intended: &Intended) -> AppResult<Compute
         versions::require_latest(app, &target.device.name, &target.device.id, Kind::Running)?;
     let (version, running) = versions::read(app, version.id)?;
     let syntax = target.syntax(app);
-    let running = engine_form(&running, syntax);
-    let wanted = engine_form(&intended.text, syntax);
+    let wanted = &intended.text;
     let have = ConfigTree::parse(&running, syntax);
-    let want = ConfigTree::parse(&wanted, syntax);
 
+    if syntax == Syntax::Routeros {
+        // Items are where they belong whatever line they were written on, so
+        // the two texts do not show what differs. What the commands make of the
+        // running configuration does.
+        let remediation = if intended.exact {
+            hier::remediate(&running, wanted, syntax)
+        } else {
+            hier::remediate_additions(&running, wanted, syntax).unwrap_or_default()
+        };
+        let mut then = have.clone();
+        then.apply(&remediation.commands, syntax);
+        let (before, after) = (have.render(), then.render());
+        let items = |text: &str| routeros::Config::read(text);
+        return Ok(Computed {
+            version,
+            changes: !routeros::differences(&items(&after), &items(&before)).is_empty(),
+            remediation,
+            before,
+            after,
+        });
+    }
+
+    let want = ConfigTree::parse(wanted, syntax);
     Ok(if intended.exact {
+        let remediation = hier::remediate(&running, wanted, syntax);
         Computed {
             version,
-            remediation: hier::remediate(&running, &wanted, syntax),
+            changes: !remediation.commands.is_empty(),
+            remediation,
             before: have.render(),
             after: want.render(),
         }
@@ -168,9 +187,11 @@ fn compute(app: &App, target: &Target, intended: &Intended) -> AppResult<Compute
         let already = ConfigTree {
             roots: outline::present(&want.roots, &have.roots),
         };
+        let remediation = hier::remediate(&running, &goal.render(), syntax);
         Computed {
             version,
-            remediation: hier::remediate(&running, &goal.render(), syntax),
+            changes: !remediation.commands.is_empty(),
+            remediation,
             before: already.render(),
             after: want.render(),
         }
@@ -286,7 +307,7 @@ async fn fix(app: &App, target: &Target) -> AppResult<String> {
         "drift",
         vec![ChangeTarget::intended(
             &target.device.id,
-            &engine_form(&intended.text, syntax),
+            &intended.text,
             intended.exact,
         )],
     )
@@ -327,7 +348,7 @@ async fn restore(app: &App, version_id: i64) -> AppResult<String> {
         "restore",
         vec![ChangeTarget::intended(
             &target.device.id,
-            &engine_form(&text, target.syntax(app)),
+            &text,
             true,
         )],
     )
