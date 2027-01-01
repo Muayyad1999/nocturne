@@ -53,6 +53,29 @@
   font-size: 11px;
 }
 
+/* Under the name, not under the box it stands beside. */
+.prospect {
+  margin: 0 0 2px 24px;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.prospect:is([data-copy='empty'], [data-copy='nothing']) {
+  color: var(--warn);
+}
+
+.before {
+  margin: 10px 0 0;
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.before[data-warn] {
+  color: var(--warn);
+}
+
 /* ---------------------------------------------------------------- progress */
 
 .progress {

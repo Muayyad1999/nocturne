@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { TwinCopy, TwinNode } from '@/api/types/lab';
+import type { TwinCopy, TwinForecast, TwinNode } from '@/api/types/lab';
 import {
   TWIN_STEPS,
+  emptyAfter,
+  emptyBefore,
   isTrueCopy,
   isWhole,
   linesWords,
+  prospectWords,
+  signInWords,
   stoppedWords,
   tableTone,
   tableWords,
@@ -97,5 +101,59 @@ describe('how true a copy is', () => {
     expect(tableWords({ ...table, known: false })).toBe('not read from both');
     expect(tableTone({ ...table, known: false })).toBe('idle');
     expect(tableTone({ ...table, different: 1 })).toBe('warn');
+  });
+});
+
+describe('before the press', () => {
+  const of = (device: string, more: Partial<TwinForecast> = {}): TwinForecast => ({
+    device_id: device,
+    device,
+    os: 'IOS',
+    copy: 'working',
+    signs_in: true,
+    reason: null,
+    ...more,
+  });
+  const mikrotik = (name: string) => of(name, { os: 'RouterOS', copy: 'empty' });
+
+  it('each device says what its copy will be', () => {
+    expect(prospectWords(of('a'))).toBe('a working copy');
+    expect(prospectWords(of('a', { os: 'NX-OS', copy: 'partly' }))).toBe(
+      'a copy of what the simulator understands of NX-OS, which is not all of it',
+    );
+    expect(prospectWords(mikrotik('a'))).toBe(
+      'an empty device of that name: the simulator does not speak RouterOS',
+    );
+    expect(prospectWords(of('a', { os: null, copy: 'unknown' }))).toContain('its type is not set');
+    expect(prospectWords(of('a', { copy: 'nothing', reason: 'it is only monitored' }))).toBe(
+      'no copy: it is only monitored',
+    );
+  });
+
+  it('it is said how many real devices are signed in to', () => {
+    expect(signInWords([of('a'), of('b')])).toBe(
+      'This signs in to 2 real devices, to read and back up what is not known yet.',
+    );
+    expect(signInWords([of('a'), of('b', { signs_in: false })])).toBe(
+      'This signs in to 1 real device, to read and back up what is not known yet. 1 more was read and backed up before.',
+    );
+    expect(signInWords([of('b', { signs_in: false })])).toContain('no real device');
+    // One that is not copied at all was not "read before".
+    expect(signInWords([of('c', { signs_in: false, copy: 'nothing' })])).toBe('');
+  });
+
+  it('a lab of mostly empty devices is not called a twin, before and after', () => {
+    expect(emptyBefore([of('a'), mikrotik('b')])).toBe('');
+    expect(emptyBefore([of('a'), mikrotik('b'), mikrotik('c')])).toBe(
+      'This will not be a twin of that network: 2 of 3 copies will have nothing of their device’s configuration but the name.',
+    );
+    // A device without a copy is not one of the copies.
+    expect(emptyBefore([of('a', { copy: 'nothing' }), mikrotik('b')])).toContain('1 of 1 copy');
+    expect(emptyBefore([])).toBe('');
+
+    expect(emptyAfter([{ accepted: 12 }, { accepted: 0 }])).toBe('');
+    expect(emptyAfter([{ accepted: 0 }])).toBe(
+      'This is not a twin of that network: 1 of 1 copy has nothing of its device’s configuration.',
+    );
   });
 });

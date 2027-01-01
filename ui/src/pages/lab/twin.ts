@@ -5,7 +5,7 @@
  */
 
 import type { Job } from '@/api/types/core';
-import type { CompareCounts, CopyOf, TwinNode, TwinTable } from '@/api/types/lab';
+import type { CompareCounts, CopyOf, TwinForecast, TwinNode, TwinTable } from '@/api/types/lab';
 import { plural } from '@/lib/format';
 
 /** The steps of the job, in order; its `done` counts them (`nocturne-lab/src/twin.rs`). */
@@ -47,6 +47,54 @@ export function stoppedWords(job: Pick<Job, 'done'>): string {
   return job.done >= LAB_EXISTS
     ? 'The lab had been built by then, and it stays in the list. Its devices are read and backed up when it is started next.'
     : 'No lab was made. Nothing was changed on any device.';
+}
+
+/** What the copy of one chosen device will be. */
+export function prospectWords(of: TwinForecast): string {
+  const speaks = of.os ?? 'its language';
+  switch (of.copy) {
+    case 'working':
+      return 'a working copy';
+    case 'partly':
+      return `a copy of what the simulator understands of ${speaks}, which is not all of it`;
+    case 'empty':
+      return `an empty device of that name: the simulator does not speak ${speaks}`;
+    case 'unknown':
+      return 'what its copy will be is not known yet: its type is not set';
+    case 'nothing':
+      return `no copy: ${of.reason ?? 'it cannot be read'}`;
+  }
+}
+
+/** Whom the press signs in to. Said before it, for these are real devices. */
+export function signInWords(chosen: readonly TwinForecast[]): string {
+  const signsIn = chosen.filter((device) => device.signs_in).length;
+  const known = chosen.filter((device) => !device.signs_in && device.copy !== 'nothing').length;
+  if (signsIn === 0) {
+    return known === 0 ? '' : 'This signs in to no real device: all of it was read and backed up before.';
+  }
+  const rest = known === 0 ? '' : ` ${known} more ${known === 1 ? 'was' : 'were'} read and backed up before.`;
+  return `This signs in to ${plural(signsIn, 'real device')}, to read and back up what is not known yet.${rest}`;
+}
+
+/** Whether most of these copies are empty, which is no twin of any network. */
+function mostly(empty: number, copies: number): boolean {
+  return empty * 2 > copies;
+}
+
+/** What is said before a lab of mostly empty devices is built; '' for any other. */
+export function emptyBefore(chosen: readonly TwinForecast[]): string {
+  const copies = chosen.filter((device) => device.copy !== 'nothing');
+  const empty = copies.filter((device) => device.copy === 'empty');
+  if (!mostly(empty.length, copies.length)) return '';
+  return `This will not be a twin of that network: ${empty.length} of ${plural(copies.length, 'copy', 'copies')} will have nothing of ${empty.length === 1 ? 'its' : 'their'} device’s configuration but the name.`;
+}
+
+/** The same, once it is built. */
+export function emptyAfter(nodes: readonly Pick<TwinNode, 'accepted'>[]): string {
+  const empty = nodes.filter((node) => node.accepted === 0).length;
+  if (!mostly(empty, nodes.length)) return '';
+  return `This is not a twin of that network: ${empty} of ${plural(nodes.length, 'copy', 'copies')} ${empty === 1 ? 'has' : 'have'} nothing of ${empty === 1 ? 'its' : 'their'} device’s configuration.`;
 }
 
 /** "207 of 207 lines of its configuration", never without what is missing beside it. */

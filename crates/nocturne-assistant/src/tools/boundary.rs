@@ -625,6 +625,7 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "labs.node.metrics",
             "labs.node.tables",
             "labs.packets",
+            "labs.twin.preview",
             "logs.device_setup",
             "logs.histogram",
             "logs.rules.list",

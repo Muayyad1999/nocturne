@@ -103,6 +103,9 @@ for (const theme of ['dark', 'light'] as const) {
       port: 1,
       profile: 'cisco_ios',
     });
+    for (const name of ['branch-1', 'branch-2', 'branch-3', 'branch-4']) {
+      await rpc('devices.create', { name, address: '127.0.0.1', port: 1, profile: 'mikrotik_routeros' });
+    }
     await openApp(page, '/lab', { theme, backend });
     await shoot(page, theme, 'list');
     await page.getByRole('button', { name: 'New lab' }).first().click();
@@ -115,6 +118,9 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(drawer.getByText(/Cisco IOS/).first()).toBeVisible();
     await shoot(page, theme, 'twin-pick');
     for (const box of await drawer.getByRole('checkbox').all()) await box.check();
+    await expect(drawer.getByText(/This will not be a twin of that network/)).toBeVisible();
+    await shoot(page, theme, 'twin-chosen');
+    for (const box of await drawer.getByRole('checkbox', { name: /branch-/ }).all()) await box.uncheck();
     await drawer.getByRole('button', { name: 'Build the twin' }).click();
     await expect(drawer.getByRole('list', { name: 'Building the twin' })).toBeVisible();
     const directory = join(SHOTS, FOLDER[theme]);

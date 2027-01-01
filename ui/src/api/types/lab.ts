@@ -1050,6 +1050,29 @@ export interface LabsTwinParams {
   name?: string;
 }
 
+/**
+ * What a copy will be, as far as the device's type says: the simulator speaks
+ * its language (`working`), a dialect of it (`partly`) or another one
+ * (`empty`: a device of that name and nothing more); its type is not known
+ * yet; or there will be none (`nothing`, with the `reason`).
+ */
+export type TwinProspect = 'working' | 'partly' | 'empty' | 'unknown' | 'nothing';
+
+/**
+ * `labs.twin.preview` `{device_ids}` → one of these per device, asked before
+ * `labs.twin`. It reads no device.
+ */
+export interface TwinForecast {
+  device_id: string;
+  device: string;
+  /** What its type calls the operating system; `null` while the type is unknown. */
+  os?: string | null;
+  copy: TwinProspect;
+  /** The job will sign in to it, because something a copy needs was never read or backed up. */
+  signs_in: boolean;
+  reason?: string | null;
+}
+
 /** What one real device became, and how faithfully. */
 export interface TwinNode {
   device_id: string;

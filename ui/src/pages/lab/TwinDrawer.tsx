@@ -22,13 +22,14 @@ import {
   Square,
   TriangleExclamationPoint,
 } from 'lucide-react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { rpc } from '@/api/client';
 import type { RpcError } from '@/api/errors';
-import { useRpc, useRpcMutation } from '@/api/hooks';
+import { rpcQueryKey, useRpc, useRpcMutation } from '@/api/hooks';
 import type { DeviceRow, Job, ProfileList } from '@/api/types/core';
-import type { TwinCopy, TwinNode, TwinResult } from '@/api/types/lab';
+import type { TwinCopy, TwinForecast, TwinNode, TwinResult } from '@/api/types/lab';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { Checkbox } from '@/design/Checkbox';
@@ -45,9 +46,13 @@ import { plural } from '@/lib/format';
 import { Comparison } from './Comparison';
 import styles from './TwinDrawer.module.css';
 import {
+  emptyAfter,
+  emptyBefore,
   isTrueCopy,
   isWhole,
   linesWords,
+  prospectWords,
+  signInWords,
   stoppedWords,
   tableTone,
   tableWords,
@@ -125,6 +130,24 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
     );
   }, [real, query]);
 
+  // One that was deleted while this is open is not chosen any more.
+  const ids = real.filter((device) => chosen.has(device.id)).map((device) => device.id);
+  // What the press would do, before it is pressed: the last answer stays while
+  // the next is on its way, or every tick would make the lines jump.
+  const asked = { device_ids: ids };
+  const preview = useQuery<TwinForecast[], RpcError>({
+    queryKey: rpcQueryKey('labs.twin.preview', asked),
+    queryFn: () => rpc<TwinForecast[]>('labs.twin.preview', asked),
+    enabled: open && jobId === null && ids.length > 0,
+    placeholderData: keepPreviousData,
+    staleTime: 0,
+  });
+  const foretold = new Map(
+    (preview.data ?? []).filter((of) => ids.includes(of.device_id)).map((of) => [of.device_id, of]),
+  );
+  const signIn = signInWords([...foretold.values()]);
+  const hollow = emptyBefore([...foretold.values()]);
+
   const result = job.data?.state === 'succeeded' ? (job.data.result as TwinResult | null) : null;
   const running = job.data?.state === 'running';
 
@@ -189,11 +212,11 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
               variant="primary"
               icon={Copy}
               loading={twin.isPending}
-              disabled={chosen.size === 0}
+              disabled={ids.length === 0}
               onClick={() =>
                 twin.mutate(
                   {
-                    device_ids: [...chosen],
+                    device_ids: ids,
                     ...(name.trim() === '' ? {} : { name: name.trim() }),
                   },
                   { onSuccess: (started) => setJobId(started.job_id) },
@@ -221,7 +244,7 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
           <div className={styles.pickerHead}>
             <SearchInput value={query} onChange={setQuery} aria-label="Search devices" />
             <span className={styles.count}>
-              {chosen.size} of {real.length} selected
+              {ids.length} of {real.length} selected
             </span>
           </div>
 
@@ -264,10 +287,29 @@ export function TwinDrawer({ open, onClose }: TwinDrawerProps) {
                       {device.site ? ` · ${device.site}` : ''}
                     </span>
                   </Checkbox>
+                  {foretold.has(device.id) && (
+                    <p className={styles.prospect} data-copy={foretold.get(device.id)?.copy}>
+                      {prospectWords(foretold.get(device.id) as TwinForecast)}
+                    </p>
+                  )}
                 </li>
               ))}
             </ul>
           )}
+          <div role="status">
+            {ids.length > 0 && preview.error ? (
+              <p className={styles.before}>What the copies will be could not be asked: {preview.error.message}</p>
+            ) : (
+              <>
+                {signIn !== '' && <p className={styles.before}>{signIn}</p>}
+                {hollow !== '' && (
+                  <p className={styles.before} data-warn>
+                    {hollow}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
         </>
       ) : (
         <TwinProgress
@@ -363,6 +405,7 @@ function Steps({ job }: { job: Job }) {
 /** How true each copy is, and what nobody could copy. */
 export function TwinReport({ result }: { result: TwinResult }) {
   const perfect = result.nodes.every(isTrueCopy) && result.refused.length === 0;
+  const hollow = emptyAfter(result.nodes);
 
   return (
     <div className={styles.result}>
@@ -372,6 +415,8 @@ export function TwinReport({ result }: { result: TwinResult }) {
           {result.name}: {plural(result.nodes.length, 'device')}, {plural(result.links.length, 'cable')}
         </strong>
       </header>
+
+      {hollow !== '' && <p className={styles.caveat}>{hollow}</p>}
 
       {result.not_started && (
         <p className={styles.caveat}>

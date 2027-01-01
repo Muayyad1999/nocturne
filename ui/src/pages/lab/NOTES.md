@@ -103,6 +103,10 @@ simulator is the thing being tested, so there is nothing worth mocking.
   VLANs, interfaces and routes beside the device's, and the devices refused
   with the reason. A twin that does not state its fidelity is a twin nobody
   should trust.
+* **The twin says before the press what comes of it.** Each chosen device says
+  what its copy will be, and the line under the list to how many real devices
+  the job signs in to (`labs.twin.preview`, which asks what the job asks). A
+  lab of mostly empty copies is not called a twin, before or after.
 * **The twin belongs to the engine.** Closing the drawer does not stop the
   job; opening it again while one runs shows that one.
 

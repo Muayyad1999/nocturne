@@ -18,9 +18,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nocturne_app::collect::{self, ProblemCode};
 use nocturne_app::jobs::{self, JobCtx, JobSpec};
-use nocturne_app::model::Device;
+use nocturne_app::model::{Device, Transport};
 use nocturne_app::util::now_ms;
-use nocturne_app::{App, AppError, AppResult, Router, inventory};
+use nocturne_app::{App, AppError, AppResult, Router, inventory, profiles};
+use nocturne_drivers::hier::Syntax;
 use nocturne_drivers::ifname;
 use nocturne_drivers::model::{Facts, Interface, Kind, Neighbor, Vlan};
 use nocturne_netsim::{
@@ -31,6 +32,7 @@ use serde_json::{Value, json};
 
 use crate::api::RejectedLine;
 use crate::compare::{self, Counts, is_virtual};
+use crate::devices::NETWORK_PROFILE;
 use crate::model::{self, CopyOf, LabRecord};
 use crate::ready::{self, Reading, Target};
 use crate::redact::Redaction;
@@ -56,6 +58,9 @@ const KINDS: [Kind; 5] = [
     Kind::Vlans,
     Kind::Routes,
 ];
+
+/// Why a device of a lab is not copied.
+const SIMULATED: &str = "it is a simulated device already; copy the real one instead";
 
 #[derive(Deserialize)]
 struct TwinParams {
@@ -217,6 +222,94 @@ fn unread(app: &App, device_id: &str) -> AppResult<Vec<Kind>> {
         _ => false,
     });
     Ok(if needed { missing } else { Vec::new() })
+}
+
+/// What a copy of a device will be, as far as its type says so before anything
+/// is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Prospect {
+    /// The simulator speaks the device's language.
+    Working,
+    /// A dialect of it: the copy has the lines the simulator understands.
+    Partly,
+    /// Another language: an empty device of its name.
+    Empty,
+    /// Nobody knows yet what kind of device it is.
+    Unknown,
+    /// There will be none, and `reason` says why.
+    Nothing,
+}
+
+/// What one press would do with a device, and what would come of it.
+#[derive(Debug, Serialize)]
+struct Forecast {
+    device_id: String,
+    device: String,
+    /// The operating system its type names; `None` while the type is unknown.
+    os: Option<String>,
+    copy: Prospect,
+    /// The job signs in to it. It does not where everything a copy is made of
+    /// was read and backed up before.
+    signs_in: bool,
+    reason: Option<String>,
+}
+
+/// The type says which language a device speaks, and the simulator speaks the
+/// one of the profile its own devices are driven with.
+fn prospect(app: &App, profile: Option<&str>) -> (Prospect, Option<String>) {
+    let Some(platform) = profile.and_then(|id| profiles::platform(app, id).ok()) else {
+        return (Prospect::Unknown, None);
+    };
+    let os = Some(platform.profile.os.clone()).filter(|os| !os.is_empty());
+    let syntax = platform.profile.config.syntax;
+    // A type somebody derived from it speaks it too.
+    let mut next = Some(platform);
+    while let Some(platform) = next {
+        if platform.profile.id == NETWORK_PROFILE {
+            return (Prospect::Working, os);
+        }
+        next = platform
+            .profile
+            .extends
+            .as_deref()
+            .and_then(|parent| profiles::platform(app, parent).ok());
+    }
+    let copy = match syntax {
+        Syntax::Ios => Prospect::Partly,
+        _ => Prospect::Empty,
+    };
+    (copy, os)
+}
+
+/// What [`twin`] would do with a device. It asks what the job itself asks, so
+/// that what is said before the press is what happens after it.
+fn forecast(app: &App, device: &Device) -> AppResult<Forecast> {
+    let (copy, os) = prospect(app, profile_of(app, device).as_deref());
+    let mut forecast = Forecast {
+        device_id: device.id.clone(),
+        device: device.name.clone(),
+        os,
+        copy,
+        signs_in: false,
+        reason: None,
+    };
+    if device.lab.is_some() {
+        forecast.copy = Prospect::Nothing;
+        forecast.reason = Some(SIMULATED.into());
+    } else if !unread(app, &device.id)?.is_empty() || latest_config(app, &device.id).is_none() {
+        if device.transport == Transport::None {
+            forecast.copy = Prospect::Nothing;
+            forecast.reason = Some(
+                "it is only monitored: without a way to sign in, nobody can read what a copy is \
+                 made of"
+                    .into(),
+            );
+        } else {
+            forecast.signs_in = true;
+        }
+    }
+    Ok(forecast)
 }
 
 /// Read what is missing of one device. What went wrong, by kind; `Err` when
@@ -837,10 +930,7 @@ async fn twin(ctx: JobCtx, devices: Vec<Device>, wanted_name: Option<String>) ->
     let mut refused = Vec::new();
     for (device, attempt) in devices.into_iter().zip(&attempts) {
         let source = if device.lab.is_some() {
-            Err(refusal(
-                &device,
-                "it is a simulated device already; copy the real one instead".into(),
-            ))
+            Err(refusal(&device, SIMULATED.into()))
         } else {
             // It may have been deleted while the others were read.
             inventory::get(&app, &device.id)
@@ -957,18 +1047,33 @@ async fn twin(ctx: JobCtx, devices: Vec<Device>, wanted_name: Option<String>) ->
     }))
 }
 
+/// The devices somebody named, each once.
+fn chosen(app: &App, references: &[String]) -> AppResult<Vec<Device>> {
+    let mut devices: Vec<Device> = Vec::new();
+    for reference in references {
+        let device = inventory::find(app, reference)?;
+        if !devices.iter().any(|known| known.id == device.id) {
+            devices.push(device);
+        }
+    }
+    Ok(devices)
+}
+
 pub fn init(router: &mut Router) {
+    router.add(
+        "labs.twin.preview",
+        |app: App, params: TwinParams| async move {
+            chosen(&app, &params.device_ids)?
+                .iter()
+                .map(|device| forecast(&app, device))
+                .collect::<AppResult<Vec<Forecast>>>()
+        },
+    );
     router.add("labs.twin", |app: App, params: TwinParams| async move {
         if params.device_ids.is_empty() {
             return Err(AppError::invalid("choose at least one device to copy"));
         }
-        let mut devices: Vec<Device> = Vec::new();
-        for reference in &params.device_ids {
-            let device = inventory::find(&app, reference)?;
-            if !devices.iter().any(|known| known.id == device.id) {
-                devices.push(device);
-            }
-        }
+        let devices = chosen(&app, &params.device_ids)?;
         let ids: Vec<String> = devices.iter().map(|device| device.id.clone()).collect();
         let title = match devices.as_slice() {
             [only] => format!("Copy {} into a lab", only.name),

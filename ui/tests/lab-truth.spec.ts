@@ -156,6 +156,27 @@ test.describe('a running lab', () => {
 });
 
 test.describe('a copy of real switches', () => {
+  test('is not promised of a device that speaks another language', async ({ page, request }) => {
+    const rpc = rpcFor(request, backend);
+    const router = await rpc<{ id: string }>('devices.create', {
+      name: 'branch-mikrotik',
+      address: '127.0.0.1',
+      port: 1,
+      profile: 'mikrotik_routeros',
+    });
+    await openApp(page, '/lab', { backend });
+    await page.getByRole('button', { name: 'Twin the real network…' }).click();
+    const drawer = page.getByRole('dialog', { name: 'Build a lab from the real network' });
+    await drawer.getByRole('checkbox', { name: /branch-mikrotik/ }).check();
+    await expect(
+      drawer.getByText('an empty device of that name: the simulator does not speak RouterOS'),
+    ).toBeVisible();
+    await expect(drawer.getByText(/This will not be a twin of that network: 1 of 1 copy/)).toBeVisible();
+    await drawer.getByRole('checkbox', { name: /branch-mikrotik/ }).uncheck();
+    await expect(drawer.getByText(/This will not be a twin/)).toHaveCount(0);
+    await rpc('devices.delete', { id: router.id });
+  });
+
   test('has their VLANs, takes their login, and stands beside them', async ({ page, request }) => {
     const consoleWatch = watchConsole(page);
     const rpc = rpcFor(request, backend);
@@ -170,6 +191,9 @@ test.describe('a copy of real switches', () => {
     await expect(drawer.getByText(/cisco_ios/)).toHaveCount(0);
     await drawer.getByRole('checkbox', { name: /south-core/ }).check();
     await drawer.getByRole('checkbox', { name: /north-sw/ }).check();
+    // What will come of it, and whom it signs in to, before it is pressed.
+    await expect(drawer.getByText('a working copy', { exact: true })).toHaveCount(2);
+    await expect(drawer.getByText(/This signs in to 2 real devices/)).toBeVisible();
     await drawer.getByRole('textbox', { name: 'Name' }).fill('Rehearsal');
     await drawer.getByRole('button', { name: 'Build the twin' }).click();
 
