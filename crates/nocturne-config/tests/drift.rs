@@ -432,10 +432,6 @@ async fn on_a_router_drift_is_about_items_and_their_order() {
         .rpc("config.drift.fix", json!({"device_id": &id}))
         .await
         .expect("a change");
-    let asked = changes
-        .lock()
-        .last()
-        .cloned()
-        .expect("a change was asked for");
+    let asked = changes.last();
     assert_eq!(asked["targets"][0]["intent"]["config"], text, "{asked:#}");
 }

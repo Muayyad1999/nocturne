@@ -230,7 +230,7 @@ menus:
   defaults: {arp: enabled, arp-interval: 100ms, arp-ip-targets: '', arp-timeout: auto, disabled: 'no',
     down-delay: 0ms, forced-mac-address: ~, lacp-rate: 30secs, link-monitoring: mii, mii-interval: 100ms,
     min-links: '0', mode: balance-rr, mtu: '1500', primary: none, transmit-hash-policy: layer-2,
-    up-delay: 0ms}
+    up-delay: 0ms, lacp-user-key: '0', mlag-id: '0'}
 - menu: /caps-man datapath
   kind: datapath
   seen_on: '6'
@@ -252,7 +252,7 @@ menus:
 - menu: /interface lte apn
   key: [name]
   defaults: {add-default-route: 'yes', authentication: none, default-route-distance: '2', ip-type: auto,
-    use-network-apn: 'no', use-peer-dns: 'yes'}
+    use-network-apn: 'no', use-peer-dns: 'yes', ipv6-interface: none, passthrough-interface: none}
   fixed:
     - item: '[ find default=yes ]'
       is: {apn: internet, name: default, use-network-apn: 'yes'}
@@ -312,6 +312,7 @@ menus:
 - menu: /ip dhcp-server option
   kind: dhcp-option
   key: [name]
+  defaults: {force: 'no'}
 - menu: /ip dhcp-server option sets
   kind: dhcp-option
   key: [name]
@@ -333,20 +334,22 @@ menus:
   key: [name]
   unique: [[interface]]
   defaults: {addresses-per-mac: '2', disabled: 'yes', idle-timeout: 5m, keepalive-timeout: none,
-    login-timeout: none}
+    login-timeout: none, address-pool: none}
 - menu: /ip hotspot user profile
   kind: hotspot-user-profile
   key: [name]
   defaults: {add-mac-cookie: 'yes', address-list: '', idle-timeout: none, insert-queue-before: ~,
     keepalive-timeout: 2m, mac-cookie-timeout: 3d, parent-queue: ~, queue-type: ~, shared-users: '1',
-    status-autorefresh: 1m, transparent-proxy: 'no'}
+    status-autorefresh: 1m, transparent-proxy: 'no', address-pool: none, incoming-filter: '',
+    incoming-packet-mark: '', on-login: '', on-logout: '', outgoing-filter: '', outgoing-packet-mark: '',
+    rate-limit: '', session-timeout: '0'}
   fixed:
     - item: '[ find default=yes ]'
       is: {name: default}
 - menu: /ip ipsec mode-config
   kind: ipsec-mode
   key: [name]
-  defaults: {split-dns: '', system-dns: 'yes'}
+  defaults: {split-dns: '', system-dns: 'yes', split-include: ''}
   fixed:
     - item: '[ find default=yes ]'
       is: {name: request-only, responder: 'no', use-responder-dns: exclusively}
@@ -360,7 +363,7 @@ menus:
   kind: ipsec-profile
   key: [name]
   defaults: {dh-group: 'modp2048,modp1024', enc-algorithm: 'aes-128,3des', hash-algorithm: sha1,
-    lifetime: 1d, nat-traversal: 'yes', proposal-check: obey}
+    lifetime: 1d, nat-traversal: 'yes', proposal-check: obey, lifebytes: '0'}
   differs:
     dpd-interval: {'7': 8s, '6': 2m}
     dpd-maximum-failures: {'7': '4', '6': '5'}
@@ -373,7 +376,8 @@ menus:
 - menu: /ip ipsec peer
   kind: ipsec-peer
   key: [name]
-  defaults: {disabled: 'no', exchange-mode: main, profile: default, send-initial-contact: 'yes'}
+  defaults: {disabled: 'no', exchange-mode: main, profile: default, send-initial-contact: 'yes',
+    passive: 'no', port: '0', local-address: '0.0.0.0'}
 - menu: /ip ipsec proposal
   kind: ipsec-proposal
   key: [name]
@@ -390,11 +394,14 @@ menus:
 - menu: /ip pool
   kind: pool
   key: [name]
+  defaults: {next-pool: none}
 - menu: /ip dhcp-server
   kind: dhcp-server
   key: [name]
   unique: [[interface]]
-  defaults: {lease-script: '', use-radius: 'no', authoritative: 'yes'}
+  defaults: {lease-script: '', use-radius: 'no', authoritative: 'yes', add-arp: 'no',
+    always-broadcast: 'no', client-mac-limit: '', delay-threshold: '', dhcp-option-set: none,
+    relay: '0.0.0.0', server-address: '0.0.0.0'}
   differs:
     disabled: {'7': 'no', '6': 'yes'}
     lease-time: {'7': 30m, '6': 10m}
@@ -417,13 +424,13 @@ menus:
   filled: [mac-address]
   defaults: {allow-fast-path: 'yes', arp: enabled, arp-timeout: auto, disabled: 'no',
     dont-fragment: disabled, loop-protect: default, loop-protect-disable-time: 5m,
-    loop-protect-send-interval: 5s, max-fdb-size: '4096', mtu: '1500'}
+    loop-protect-send-interval: 5s, max-fdb-size: '4096', mtu: '1500', local-address: ~}
 - menu: /ipv6 dhcp-server
   kind: dhcp-server
   seen_on: '7'
   key: [name]
   defaults: {dhcp-option: '', disabled: 'no', lease-time: 3d, preference: '255', rapid-commit: 'yes',
-    route-distance: '1', use-radius: 'no'}
+    route-distance: '1', use-radius: 'no', binding-script: ''}
 - menu: /ipv6 pool
   kind: pool
   seen_on: '7'
@@ -477,7 +484,7 @@ menus:
   defaults: {add-default-route: 'no', allow: 'pap,chap,mschap1,mschap2', allow-fast-path: 'no',
     dial-on-demand: 'no', disabled: 'yes', keepalive-timeout: '60', l2tp-proto-version: l2tpv2,
     l2tpv3-digest-hash: md5, max-mru: '1450', max-mtu: '1450', mrru: disabled, profile: default-encryption,
-    use-ipsec: 'no', use-peer-dns: 'no'}
+    use-ipsec: 'no', use-peer-dns: 'no', src-address: '0.0.0.0'}
 - menu: /interface sstp-client
   kind: interface
   key: [name]
@@ -499,7 +506,7 @@ menus:
     password: always
   defaults: {ac-name: '', add-default-route: 'no', allow: 'pap,chap,mschap1,mschap2', dial-on-demand: 'no',
     disabled: 'yes', keepalive-timeout: '10', max-mru: auto, max-mtu: auto, mrru: disabled,
-    profile: default, service-name: '', use-peer-dns: 'no'}
+    profile: default, service-name: '', use-peer-dns: 'no', host-uniq: ~}
 - menu: /queue type
   kind: queue-type
   key: [name]
@@ -536,7 +543,8 @@ menus:
   ordered: true
   defaults: {bucket-size: 0.1/0.1, burst-limit: 0/0, burst-threshold: 0/0, burst-time: 0s/0s,
     disabled: 'no', limit-at: 0/0, max-limit: 0/0, packet-marks: '', parent: none, priority: 8/8,
-    queue: default-small/default-small, time: ~}
+    queue: default-small/default-small, time: ~, dst: ~, total-burst-threshold: '0', total-burst-time: '0',
+    total-max-limit: '0'}
 - menu: /queue tree
   kind: queue
   key: [name]
@@ -558,6 +566,15 @@ menus:
   seen_on: '7'
   key: [name]
   clears: true
+  defaults: {add-path-out: ~, cluster-id: ~, hold-time: ~, input.accept-communities: ~,
+    input.accept-ext-communities: ~, input.accept-large-communities: ~, input.accept-nlri: ~,
+    input.accept-unknown: ~, input.affinity: ~, input.allow-as: ~, input.filter: ~,
+    input.ignore-as-path-len: ~, input.limit-process-routes-ipv4: ~, input.limit-process-routes-ipv6: ~,
+    keepalive-time: ~, multihop: ~, nexthop-choice: ~, output.affinity: ~, output.as-override: ~,
+    output.default-prepend: ~, output.filter-chain: ~, output.filter-select: ~,
+    output.keep-sent-attributes: ~, output.network: ~, output.no-client-to-client-reflection: ~,
+    output.no-early-cut: ~, output.redistribute: ~, output.remove-private-as: ~, router-id: ~, save-to: ~,
+    templates: ~, use-bfd: ~}
   fixed:
     - item: default
       is: {as: '65530', name: default}
@@ -573,14 +590,15 @@ menus:
     metric-other-ospf: auto, metric-rip: '20', metric-static: '20', mpls-te-area: ~, mpls-te-router-id: ~,
     out-filter: ospf-out, redistribute-bgp: 'no', redistribute-connected: 'no',
     redistribute-other-ospf: 'no', redistribute-rip: 'no', redistribute-static: 'no', routing-table: ~,
-    use-dn: ~}
+    use-dn: ~, in-filter-chain: ~, mpls-te-address: ~, out-filter-chain: ~, out-filter-select: ~,
+    redistribute: ~}
   fixed:
     - item: '[ find default=yes ]'
       is: {name: default, router-id: '0.0.0.0'}
 - menu: /routing ospf area
   kind: ospf-area
   key: [name]
-  defaults: {area-id: '0.0.0.0', type: default, disabled: 'no', instance: default}
+  defaults: {area-id: '0.0.0.0', type: default, disabled: 'no', instance: default, nssa-translator: ~}
   fixed:
     - item: '[ find default=yes ]'
       is: {name: backbone}
@@ -591,6 +609,8 @@ menus:
   kind: rip-instance
   seen_on: '7'
   key: [name]
+  defaults: {in-filter-chain: ~, out-filter-chain: ~, out-filter-select: ~, redistribute: ~,
+    routing-table: ~}
 - menu: /routing table
   kind: routing-table
   seen_on: '7'
@@ -691,6 +711,9 @@ menus:
   within: [chain]
   ordered: true
   clears: true
+  defaults: {in-bridge: ~, in-bridge-list: ~, in-interface-list: ~, ingress-priority: ~, log: 'no',
+    log-prefix: '', mac-protocol: ~, out-bridge: ~, out-bridge-list: ~, out-interface-list: ~,
+    packet-mark: ~}
 - menu: /interface bridge msti
   key: [bridge, identifier]
   defaults: {disabled: 'no', priority: '0x8000'}
@@ -860,7 +883,9 @@ menus:
   secrets:
     private-key: harmless
     preshared-key: harmless
-  defaults: {client-endpoint: '', disabled: 'no', endpoint-address: '', endpoint-port: '0'}
+  defaults: {client-endpoint: '', disabled: 'no', endpoint-address: '', endpoint-port: '0',
+    client-address: '', client-dns: '', client-keepalive: '0', client-listen-port: '0', is-responder: 'no',
+    persistent-keepalive: '0'}
 - menu: /ip address
   key: [address, interface]
   filled: [network]
@@ -878,7 +903,7 @@ menus:
 - menu: /ip dhcp-client
   key: [interface]
   defaults: {add-default-route: 'yes', default-route-distance: '1', dhcp-options: 'hostname,clientid',
-    use-peer-dns: 'yes', use-peer-ntp: 'yes'}
+    use-peer-dns: 'yes', use-peer-ntp: 'yes', script: ''}
   differs:
     disabled: {'7': 'no', '6': 'yes'}
 - menu: /ip dhcp-relay
@@ -893,12 +918,13 @@ menus:
   unique: [[address], [mac-address, server]]
   unfindable: [block-access]
   defaults: {address-lists: '', allow-dual-stack-queue: ~, dhcp-option: '', disabled: 'no',
-    insert-queue-before: ~, parent-queue: ~, queue-type: ~}
+    insert-queue-before: ~, parent-queue: ~, queue-type: ~, always-broadcast: 'no', block-access: 'no',
+    client-id: '', dhcp-option-set: none, lease-time: '0', rate-limit: '', routes: '', use-src-mac: 'no'}
 - menu: /ip dhcp-server network
   key: [address]
   unfindable: [dns-server]
   defaults: {caps-manager: '', dhcp-option: '', dns-server: '', next-server: ~, ntp-server: '',
-    wins-server: ''}
+    wins-server: '', boot-file-name: '', dhcp-option-set: none, dns-none: 'no', domain: '', netmask: '0'}
 - menu: /ip dns
   only: true
   defaults: {address-list-extra-time: 0s, allow-remote-requests: 'no', cache-max-ttl: 1w,
@@ -914,7 +940,7 @@ menus:
   within: [name, regexp, type]
   ordered: true
   unique: [[name, type, address]]
-  defaults: {disabled: 'no', ttl: 1d, type: A}
+  defaults: {disabled: 'no', ttl: 1d, address-list: '', match-subdomain: 'no', type: A}
 - menu: /ip firewall address-list
   key: [list, address]
   defaults: {disabled: 'no', dynamic: 'no'}
@@ -970,7 +996,7 @@ menus:
 - menu: /ip hotspot ip-binding
   within: [address, mac-address]
   ordered: true
-  defaults: {disabled: 'no'}
+  defaults: {disabled: 'no', to-address: '0.0.0.0', mac-address: '00:00:00:00:00:00'}
 - menu: /ip hotspot service-port
   key: [name]
   fixed:
@@ -980,7 +1006,9 @@ menus:
   key: [name]
   secrets:
     password: optional
-  defaults: {disabled: 'no', profile: default}
+  defaults: {disabled: 'no', profile: default, address: '0.0.0.0', limit-bytes-in: '0',
+    limit-bytes-out: '0', limit-bytes-total: '0', limit-uptime: '0', routes: '',
+    mac-address: '00:00:00:00:00:00'}
   fixed:
     - item: '[ find default=yes ]'
       is: {comment: 'counters and limits for trial users', name: default-trial}
@@ -1161,7 +1189,7 @@ menus:
   seen_on: '7'
   key: [interface]
   defaults: {add-default-route: 'no', dhcp-options: '', disabled: 'no', pool-prefix-length: '64',
-    prefix-hint: '::/0', use-peer-dns: 'yes'}
+    prefix-hint: '::/0', use-peer-dns: 'yes', script: '', use-interface-duid: 'no'}
 - menu: /ipv6 firewall address-list
   seen_on: '7'
   key: [list, address]
@@ -1200,7 +1228,7 @@ menus:
   defaults: {advertise-dns: 'yes', advertise-mac-address: 'yes', disabled: 'no', hop-limit: unspecified,
     managed-address-configuration: 'no', mtu: unspecified, other-configuration: 'no', ra-delay: 3s,
     ra-interval: 3m20s-10m, ra-lifetime: 30m, ra-preference: medium, reachable-time: unspecified,
-    retransmit-interval: unspecified}
+    retransmit-interval: unspecified, dns: ''}
   fixed:
     - item: '[ find default=yes ]'
       is: {interface: all}
@@ -1234,7 +1262,7 @@ menus:
     secret: always
   defaults: {accounting-backup: 'no', accounting-port: '1813', authentication-port: '1812', called-id: '',
     certificate: none, disabled: 'no', domain: '', protocol: udp, realm: '',
-    require-message-auth: yes-for-request-resp, timeout: 300ms}
+    require-message-auth: yes-for-request-resp, timeout: 300ms, src-address: '0.0.0.0'}
 - menu: /radius incoming
   only: true
   defaults: {accept: 'no', port: '3799', vrf: main}
@@ -1507,7 +1535,11 @@ menus:
 - menu: /tool netwatch
   key: [host, type]
   filled: [name]
-  defaults: {disabled: 'no', down-script: '', interval: 1m, timeout: 1s, up-script: '', type: simple}
+  defaults: {disabled: 'no', down-script: '', interval: 1m, timeout: 1s, up-script: '',
+    accept-icmp-time-exceeded: ~, check-certificate: ~, dns-server: ~, http-codes: ~, packet-count: ~,
+    packet-interval: ~, packet-size: ~, port: ~, src-address: ~, start-delay: ~, startup-delay: ~,
+    test-script: ~, thr-avg: ~, thr-http-time: ~, thr-jitter: ~, thr-loss-count: ~, thr-loss-percent: ~,
+    thr-max: ~, thr-stdev: ~, thr-tcp-conn-time: ~, ttl: ~, type: simple}
 - menu: /tool romon
   only: true
   defaults: {enabled: 'no', secrets: '', id: '00:00:00:00:00:00'}

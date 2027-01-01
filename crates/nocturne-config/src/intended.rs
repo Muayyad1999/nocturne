@@ -289,7 +289,6 @@ async fn fix(app: &App, target: &Target) -> AppResult<String> {
         ))
         .with_details(json!({"warnings": reasons})));
     }
-    let syntax = target.syntax(app);
     let change_id = handoff::create_change(
         app,
         &format!("Fix configuration drift on `{name}`"),
