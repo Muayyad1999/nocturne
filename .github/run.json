@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-netsim --test zz_probe2 -- --nocapture --test-threads=2"], "tests": [], "keep": []}
