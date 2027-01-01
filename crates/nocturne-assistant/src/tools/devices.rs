@@ -480,6 +480,14 @@ async fn one_device(ctx: &ToolCtx, reference: &str, commands: &[String]) -> AppR
             if let Some(verdict) = ctx.classify(&profile, command)
                 && verdict.class != CommandClass::ReadOnly
             {
+                // Such a command configures nothing, so a change is no place
+                // for it, and a model told to propose one would.
+                if verdict.class == CommandClass::Disruptive {
+                    return Err(AppError::forbidden(format!(
+                        "on {name}, {}.",
+                        verdict.reason
+                    )));
+                }
                 return Err(AppError::forbidden(format!(
                     "`{}` is not a read-only command on {name} ({}). Commands that change a device go through propose_change, where they are planned, reviewed and can be rolled back.",
                     shape::one_line(command, 80),

@@ -297,11 +297,29 @@ export interface AiChatIdParams {
   id: string;
 }
 
+/**
+ * What a tool call is waiting to be told with `ai.approve`, in the words of
+ * its `approval_needed` event.
+ */
+export interface AiQuestion {
+  call_id: string;
+  name: string;
+  title: string;
+  /** What is asked, for a person to read: see `approval_needed` in {@link AiEvent}. */
+  detail: string;
+}
+
 export interface AiChatView {
   chat: Chat;
+  /** The stored history. A running turn is not in it until it ends. */
   messages: UiMessage[];
   /** The newest event sequence number; anything above this is yet to come. */
   seq: number;
+  /**
+   * The questions the running turn is waiting on, in the order they were
+   * asked: all that were waiting at `seq` and have not been answered since.
+   */
+  approvals: AiQuestion[];
 }
 
 /** `ai.chats.get` {@link AiChatIdParams} → {@link AiChatView} */

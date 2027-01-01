@@ -18,7 +18,7 @@ use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::{new_id, now_ms};
 use nocturne_app::{App, AppBuilder};
 use parking_lot::Mutex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, oneshot};
 
@@ -40,15 +40,64 @@ struct Running {
     cancel: CancellationToken,
 }
 
+/// What a tool call has asked the person, in the words of its
+/// `approval_needed` event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Question {
+    pub call_id: String,
+    pub name: String,
+    pub title: String,
+    pub detail: String,
+}
+
+/// A question, the turn that asks it, and the way back for its answer.
+struct Asked {
+    turn_id: String,
+    question: Question,
+    answer: oneshot::Sender<bool>,
+}
+
 #[derive(Default)]
 pub struct TurnState {
     running: Mutex<HashMap<String, Running>>,
-    /// Answers to `approval_needed`, keyed by chat and call.
-    approvals: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+    /// The questions waiting for `ai.approve`, by chat, in the order they
+    /// were asked. The event that asks one reaches the screens listening at
+    /// that moment and no other, so the words are kept for as long as the
+    /// turn waits: `ai.chats.get` has them for a page that was reloaded, or
+    /// opened since.
+    questions: Mutex<HashMap<String, Vec<Asked>>>,
     slots: Mutex<Option<Arc<Semaphore>>>,
 }
 
 impl TurnState {
+    /// What a turn is waiting to be told. The turn is named because a chat
+    /// is read one part after another while its turns go on: what the next
+    /// one asks is no answer about this one.
+    pub fn questions(&self, chat_id: &str, turn_id: &str) -> Vec<Question> {
+        let questions = self.questions.lock();
+        questions
+            .get(chat_id)
+            .into_iter()
+            .flatten()
+            .filter(|asked| asked.turn_id == turn_id)
+            .map(|asked| asked.question.clone())
+            .collect()
+    }
+
+    /// Takes a question off the list, answered or not.
+    fn take_question(&self, chat_id: &str, call_id: &str) -> Option<oneshot::Sender<bool>> {
+        let mut questions = self.questions.lock();
+        let asked = questions.get_mut(chat_id)?;
+        let at = asked
+            .iter()
+            .position(|one| one.question.call_id == call_id)?;
+        let taken = asked.remove(at);
+        if asked.is_empty() {
+            questions.remove(chat_id);
+        }
+        Some(taken.answer)
+    }
+
     /// Turns that may run at once, fixed on first use from the settings.
     fn slots(&self, settings: &Settings) -> Arc<Semaphore> {
         let mut slots = self.slots.lock();
@@ -60,10 +109,6 @@ impl TurnState {
             })
             .clone()
     }
-}
-
-fn approval_key(chat_id: &str, call_id: &str) -> String {
-    format!("{chat_id}/{call_id}")
 }
 
 // ------------------------------------------------------------- the host
@@ -83,6 +128,7 @@ struct CallOutcome {
 struct Approvals {
     app: App,
     chat_id: String,
+    turn_id: String,
     sink: Arc<EventSink>,
     /// Where a question is handed to the turn's collector, which publishes
     /// it after the events the agent had already sent — so a screen sees a
@@ -98,18 +144,33 @@ impl Approvals {
     /// end of the turn. `None` is the turn having been stopped.
     async fn wait(&self, call_id: &str, tool: &Tool, detail: String) -> Option<Answer> {
         let (tx, rx) = oneshot::channel();
-        let key = approval_key(&self.chat_id, call_id);
         let state = self.app.state::<TurnState>();
-        state.approvals.lock().insert(key.clone(), tx);
-        let question = AiEvent::ApprovalNeeded {
+        let question = Question {
             call_id: call_id.to_string(),
             name: tool.name.to_string(),
             title: tool.title.to_string(),
             detail: self.redactor.scrub_values(&detail),
         };
+        let event = AiEvent::ApprovalNeeded {
+            call_id: question.call_id.clone(),
+            name: question.name.clone(),
+            title: question.title.clone(),
+            detail: question.detail.clone(),
+        };
+        // On the list before it is published: whoever has heard it finds it.
+        state
+            .questions
+            .lock()
+            .entry(self.chat_id.clone())
+            .or_default()
+            .push(Asked {
+                turn_id: self.turn_id.clone(),
+                question,
+                answer: tx,
+            });
         // If the collector has gone, say it directly: a question that is
         // waited for must never go unpublished.
-        if let Err(unsent) = self.questions.send(question) {
+        if let Err(unsent) = self.questions.send(event) {
             self.sink.send(unsent.0);
         }
         let answer = tokio::select! {
@@ -118,7 +179,7 @@ impl Approvals {
             () = tokio::time::sleep(self.timeout) => Some(Answer::Nobody),
             () = self.cancel.cancelled() => None,
         };
-        state.approvals.lock().remove(&key);
+        state.take_question(&self.chat_id, call_id);
         answer
     }
 }
@@ -396,6 +457,9 @@ async fn send(app: &App, params: SendParams) -> AppResult<Value> {
             sink.send(AiEvent::Done { stop: Stop::End });
             if let Ok(mut chat) = chats::get(&app_for_turn, &chat_id) {
                 chat.pending_turn = None;
+                // The next turn begins after this number, however this one
+                // ended.
+                chat.seq = chats::peek_seq(&app_for_turn, &chat_id);
                 let _ = chats::append_ui(
                     &app_for_turn,
                     &mut chat,
@@ -475,6 +539,7 @@ async fn run_turn(
         approvals: Arc::new(Approvals {
             app: app.clone(),
             chat_id: chat.id.clone(),
+            turn_id: turn_id.clone(),
             sink: sink.clone(),
             questions,
             redactor: redactor.clone(),
@@ -503,6 +568,7 @@ async fn run_turn(
         () = cancel.cancelled() => {
             sink.send(AiEvent::Done { stop: Stop::Cancelled });
             chat.pending_turn = None;
+            chat.seq = chats::peek_seq(app, &chat.id);
             chats::save(app, &chat)?;
             return Ok(());
         }
@@ -625,8 +691,11 @@ async fn run_turn(
     }
 
     redactor.save(app, &chat.id);
-    chat.pending_turn = None;
     chats::save_context(app, &mut chat, &history, collector.compacted)?;
+    // With the answer and not before it: a process killed in between leaves a
+    // turn that was interrupted, which the next start says in the chat. The
+    // other way round it would leave no answer and not a word about it.
+    chat.pending_turn = None;
     chats::append_ui(
         app,
         &mut chat,
@@ -829,8 +898,9 @@ pub fn register(builder: &mut AppBuilder) {
     });
 
     router.add("ai.approve", |app: App, params: ApproveParams| async move {
-        let key = approval_key(&params.chat_id, &params.call_id);
-        let answer = app.state::<TurnState>().approvals.lock().remove(&key);
+        let answer = app
+            .state::<TurnState>()
+            .take_question(&params.chat_id, &params.call_id);
         match answer {
             Some(tx) => {
                 let _ = tx.send(params.allow);
@@ -842,4 +912,36 @@ pub fn register(builder: &mut AppBuilder) {
             ))),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ai.chats.get` reads the chat, which names the turn that is running,
+    /// and then the questions. A turn can end in between and the next one
+    /// ask: a screen that was told both would draw the question under the
+    /// wrong answer, and lose it with the next event.
+    #[test]
+    fn a_turn_is_not_said_to_wait_for_what_the_next_one_asks() {
+        let state = TurnState::default();
+        let question = Question {
+            call_id: "c1".into(),
+            name: "run_commands".into(),
+            title: "Run commands".into(),
+            detail: "show version".into(),
+        };
+        let (answer, _wait) = oneshot::channel();
+        state.questions.lock().insert(
+            "chat".into(),
+            vec![Asked {
+                turn_id: "second".into(),
+                question: question.clone(),
+                answer,
+            }],
+        );
+        assert_eq!(state.questions("chat", "first"), vec![]);
+        assert_eq!(state.questions("chat", "second"), vec![question]);
+        assert_eq!(state.questions("another chat", "second"), vec![]);
+    }
 }
