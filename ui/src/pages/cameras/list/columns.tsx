@@ -7,7 +7,7 @@ import { StatusDot } from '@/design/StatusDot';
 import type { StatusTone } from '@/design/tone';
 import { compareIp, compareNatural } from '@/lib/net';
 import { Copy } from '../frame/Copy';
-import { BuildingText, PlaceLine } from '../frame/Place';
+import { BuildingText, PlaceCell } from '../frame/Place';
 import type { CameraColumn } from '../frame/registry';
 import { COLUMN, KIND, LIST, STATE } from '../words/list';
 import { PLACE } from '../words/place';
@@ -47,12 +47,19 @@ export function StateText({ row }: { row: CameraRow }) {
   );
 }
 
+/** Below headings that name the building and the switch, rows do not repeat them. */
+export function underHeadings(columns: readonly CameraColumn[]): CameraColumn[] {
+  return columns.map((column) =>
+    column.id === 'port' ? { ...column, cell: (row) => <PlaceCell under where={row.where} /> } : column,
+  );
+}
+
 export const columns: CameraColumn[] = [
   {
     id: 'number',
     order: 10,
     header: COLUMN.number,
-    width: 72,
+    width: 60,
     align: 'right',
     sortValue: (row) => row.number,
     text: (row) => row.number?.toString() ?? '',
@@ -90,7 +97,7 @@ export const columns: CameraColumn[] = [
     id: 'state',
     order: 30,
     header: COLUMN.state,
-    width: 184,
+    width: 150,
     sortValue: (row) => ({ silent: 0, not_asked: 1, answers: 2, off: 3 })[row.word],
     text: (row) => (row.state === 'in_use' ? row.says : `${STATE[row.state]}. ${row.says}`),
     cell: (row) => <StateText row={row} />,
@@ -112,10 +119,10 @@ export const columns: CameraColumn[] = [
     id: 'port',
     order: 50,
     header: COLUMN.port,
-    width: 246,
+    width: 300,
     compare: byPort,
     text: (row) => row.where.line,
-    cell: (row) => <PlaceLine where={row.where} />,
+    cell: (row) => <PlaceCell where={row.where} />,
   },
   {
     id: 'address',

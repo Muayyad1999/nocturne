@@ -167,6 +167,7 @@ fn place(row: Row, direct: Option<&Direct>) -> Place {
     said.shown = Where {
         // Its own sentence, for the words that only it has.
         line: row.text.trim_end_matches('.').to_string(),
+        under: None,
         word,
         // Alone on a port is not a proof; a person's word is, and so is a port
         // that was tested.
@@ -232,7 +233,11 @@ fn place(row: Row, direct: Option<&Direct>) -> Place {
 fn offer(value: &Value) -> Option<Offer> {
     let label = value["label"].as_str()?.to_string();
     let does: Does = serde_json::from_value(value["does"].clone()).ok()?;
-    Some(Offer { label, does })
+    Some(Offer {
+        label,
+        does,
+        beside: None,
+    })
 }
 
 #[cfg(test)]

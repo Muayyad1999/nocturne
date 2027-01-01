@@ -141,6 +141,7 @@ pub fn coverage<'a>(
                     offer.as_ref().map(|offer| Offer {
                         label: format!("Name {port} ({count})"),
                         does: offer.does.clone(),
+                        beside: None,
                     })
                 }));
                 match ports.as_slice() {

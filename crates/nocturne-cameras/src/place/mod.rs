@@ -95,6 +95,10 @@ pub enum Does {
 pub struct Offer {
     pub label: String,
     pub does: Does,
+    /// What it is called in a list, where it stands beside the line itself and
+    /// not behind a press on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beside: Option<String>,
 }
 
 impl Offer {
@@ -105,6 +109,7 @@ impl Offer {
                 method: method.into(),
                 params,
             },
+            beside: None,
         }
     }
 
@@ -112,6 +117,14 @@ impl Offer {
         Offer {
             label: label.into(),
             does: Does::Go { go: path.into() },
+            beside: None,
+        }
+    }
+
+    pub fn beside(self, short: &str) -> Offer {
+        Offer {
+            beside: Some(short.into()),
+            ..self
         }
     }
 }
@@ -121,6 +134,10 @@ impl Offer {
 #[serde(default)]
 pub struct Where {
     pub line: String,
+    /// The same below a heading that names the building and the switch or box
+    /// it hangs on: what the heading does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
     pub word: Word,
     /// Its own port, with a proof.
     pub exact: bool,

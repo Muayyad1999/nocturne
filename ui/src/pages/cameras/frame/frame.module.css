@@ -55,6 +55,52 @@
   text-align: start;
 }
 
+/* The line, and what is one press beside it. */
+.cell {
+  display: flex;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+}
+
+.cell[data-whole] {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.beside {
+  flex: none;
+}
+
+/* What is cut in a narrow column: the reasons first, then the name of the
+   switch in itself, and never the port. */
+.line {
+  display: inline-flex;
+  min-width: 0;
+  white-space: pre;
+}
+
+.before,
+.rest {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.before {
+  flex: 0 1 auto;
+}
+
+.port {
+  flex: none;
+}
+
+.rest {
+  flex: 0 10000 auto;
+}
+
 .door {
   padding: 0;
   border: 0;
@@ -73,12 +119,14 @@
   white-space: normal;
 }
 
-.door .cut {
+.door .cut,
+.door .line > span {
   text-decoration: underline dotted var(--text-3);
   text-underline-offset: 3px;
 }
 
-.door:hover .cut {
+.door:hover .cut,
+.door:hover .line {
   color: var(--accent-strong);
 }
 

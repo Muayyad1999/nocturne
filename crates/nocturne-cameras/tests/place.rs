@@ -87,6 +87,9 @@ async fn the_row_says_where_it_hangs_or_why_that_is_not_known() {
     // that writes one down, with the switch and the port in it.
     let between = &row["where"]["offers"][1];
     assert_eq!(between["label"], "A small switch stands between: name it");
+    // In a list it is one press, beside the line.
+    assert_eq!(between["beside"], "Small switch");
+    assert!(row["where"]["offers"][0].get("beside").is_none(), "{row:#}");
     assert_eq!(
         between["does"]["go"],
         format!("/cameras?box={b2}&port=7"),
@@ -546,4 +549,59 @@ async fn the_network_is_asked_once_for_a_camera_and_by_its_ip_address_only_where
     net.rpc("cameras.list", json!({})).await;
     net.rpc("cameras.switches", json!({})).await;
     assert_eq!(net.wires.lock().asked, Vec::<String>::new());
+}
+
+/// In a list by places the heading names the building and the switch. Each
+/// row says the rest, and never less than the port.
+#[tokio::test]
+async fn below_a_heading_a_row_says_only_what_the_heading_does_not() {
+    let net = net();
+    let b2 = net.switch("SW-B2", "Building B").await;
+    net.add(json!({
+        "how": "import",
+        "boxes": [{"name": "ATTIC-B", "building": "Attic", "hangs_on": "SW-B2 port 12"}],
+        "rows": [
+            {"name": "Stairs", "mac": mac(1), "hangs_on": "ATTIC-B port 3"},
+            {"name": "Roof", "mac": mac(2), "hangs_on": "ATTIC-B"},
+            {"name": "Gate", "mac": mac(3)},
+            {"name": "Yard", "mac": mac(4)},
+            {"name": "Gone", "mac": mac(5)},
+            {"name": "Nobody", "mac": mac(6)},
+        ],
+    }))
+    .await;
+    net.learn(&mac(3), vec![alone(&b2, "GigabitEthernet1/0/7")]);
+    net.learn(&mac(4), vec![with(&b2, "20", 9)]);
+    net.learn(&mac(5), vec![alone(&b2, "8")]);
+    let places = async || net.rpc("cameras.list", json!({"sort": "number"})).await["rows"].clone();
+    let under = |rows: &serde_json::Value, name: &str| {
+        let rows = rows.as_array().unwrap();
+        let row = rows.iter().find(|row| row["name"] == name).unwrap();
+        row["where"]["under"].as_str().map(str::to_string)
+    };
+    let rows = places().await;
+    assert_eq!(under(&rows, "Stairs").unwrap(), "port 3 (list, today)");
+    assert_eq!(under(&rows, "Roof").unwrap(), "Port not known");
+    assert_eq!(
+        under(&rows, "Gate").unwrap(),
+        "Gi1/0/7, alone there: directly, or through something nobody can read"
+    );
+    assert_eq!(
+        under(&rows, "Yard").unwrap(),
+        "Behind port 20 with 8 others; nobody has named what is there"
+    );
+    assert_eq!(under(&rows, "Nobody"), None, "no heading names anything");
+
+    // What speaks against it is in no heading.
+    net.learn(&mac(5), Vec::new());
+    net.learn(&mac(1), vec![alone(&b2, "9")]);
+    let rows = places().await;
+    let gone = under(&rows, "Gone").unwrap();
+    assert!(gone.starts_with("Not seen now. Until "), "{gone}");
+    assert!(gone.ends_with(" on port 8"), "{gone}");
+    let stairs = under(&rows, "Stairs").unwrap();
+    assert!(
+        stairs.starts_with("port 3 (list, today), written today, but it is seen on SW-B2 port 9"),
+        "{stairs}"
+    );
 }

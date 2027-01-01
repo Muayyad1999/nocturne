@@ -7,7 +7,7 @@ import { Checkbox } from '@/design/Checkbox';
 import { Skeleton } from '@/design/Skeleton';
 import type { TableGroups } from '@/design/Table';
 import { LIST } from '../words/list';
-import { PlaceLine } from '../frame/Place';
+import { PlaceCell } from '../frame/Place';
 import { StateText } from './columns';
 import styles from './List.module.css';
 
@@ -63,7 +63,7 @@ export function Cards({ rows, groups, loading, selected, onSelect, empty }: Card
                     </span>
                   </Link>
                   <StateText row={row} />
-                  <PlaceLine whole where={row.where} />
+                  <PlaceCell whole where={row.where} />
                 </div>
               </li>
             ))}

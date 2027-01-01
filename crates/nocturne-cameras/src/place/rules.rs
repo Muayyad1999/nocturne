@@ -853,10 +853,15 @@ impl Rules<'_> {
                             "set": {"direct": {"switch": switch.id, "port": port}},
                         }]}),
                     ));
-                    said.shown.offers.push(Offer::go(
-                        "A small switch stands between: name it",
-                        name_it(switch, &seen.port),
-                    ));
+                    // Most small switches that feed cameras cannot be asked,
+                    // so this is one press in the list as well.
+                    said.shown.offers.push(
+                        Offer::go(
+                            "A small switch stands between: name it",
+                            name_it(switch, &seen.port),
+                        )
+                        .beside("Small switch"),
+                    );
                 }
             }
             others => {

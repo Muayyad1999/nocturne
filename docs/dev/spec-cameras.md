@@ -2249,9 +2249,9 @@ Row { device_id, name, number?, kind, state, maker?, model?, address?, looks_at?
     lamps?: { network: Lamp, login: Lamp, picture: Lamp, recorded: Lamp },       // from S8b on; before it there is no such column, and no grey one in its place
     where: Short & { building?: { ref?, name, sure }, floor?, switch?: { device_id, name, port? }, box?: { device_id, name, port? }, at?, moved?: { from, at }, offers?: [Offer] },
     recorders?: [{ recorder_id, name, channel, state }], still?: { channel, at }, clock_off_ms?, differs?: int }
-Short { line, word, exact: bool }                                             // "Building B, first floor · SW-B2 port 7"
+Short { line, word, exact: bool, under? }                                     // "SW-B2 port 7 · Building B, first floor"; `under`: the same below a heading that names the building and the switch, "port 7"
 Lamp { tone: 'ok'|'warn'|'bad'|'unknown'|'behind', word, at?, why? }          // 'behind': it lies behind an earlier broken lamp
-Offer { label, does: { method, params } | { go: path }, costs?, needs?: right, why_not? }   // a button: what it says and what it calls. It does nothing before the press
+Offer { label, does: { method, params } | { go: path }, beside?, costs?, needs?: right, why_not? }   // a button: what it says and what it calls. It does nothing before the press. `beside`: its short name in a list, where it stands beside the line and is one press
 Piece { name, offset, data /* base64, 1 MiB at most, in order */, last: bool }
 LoginState { device_id, credential_id, list: 'device'|'onvif', word: 'worked'|'refused'|'locked'|'refused_or_locked'|'not_tried', at, tries, tries_left?, locked_until?, lock_from: 'device'|'assumed' }
 // looking

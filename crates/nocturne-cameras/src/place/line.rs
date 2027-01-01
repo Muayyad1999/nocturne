@@ -280,6 +280,7 @@ pub fn finish(said: Said, now: i64) -> Place {
         .unwrap_or_default();
     let building = building(&shown);
     shown.line = format!("{first}{doubt}{building}");
+    shown.under = under(&shown, &first, &hangs).map(|under| format!("{under}{doubt}"));
     if shown.word == Word::Port && !shown.exact {
         how.push(
             "it is the only device on that port, and a small switch with one living camera on it \
@@ -292,6 +293,25 @@ pub fn finish(said: Said, now: i64) -> Place {
     }
     let text = sentence(&shown, &first);
     Place { shown, text, how }
+}
+
+/// The line without what stands over it in a list by places: the building, the
+/// switch or box, and what that box hangs on.
+fn under(shown: &Where, first: &str, hangs: &str) -> Option<String> {
+    let names_one = matches!(
+        shown.word,
+        Word::Port | Word::Shared | Word::BoxPort | Word::Box | Word::Behind | Word::Last
+    );
+    let carrier = shown.on_box.as_ref().or(shown.switch.as_ref())?;
+    if !names_one {
+        return None;
+    }
+    let text = first.replacen(hangs, "", usize::from(!hangs.is_empty()));
+    if carrier.port.is_none() {
+        let text = text.strip_prefix(&format!("On {}, p", carrier.name))?;
+        return Some(format!("P{text}"));
+    }
+    Some(text.replacen(&format!("{} ", carrier.name), "", 1))
 }
 
 /// `Gate 3`, `Gate 3 and Gate 4`, `Gate 3, Gate 4 and 6 more`.

@@ -8,7 +8,7 @@ import { Popover } from '@/design/Popover';
 import { TimeAgo } from '@/design/TimeAgo';
 import { cx } from '@/lib/cx';
 import { useOffers } from '../offers';
-import { MARK, markOf, PLACE } from '../words/place';
+import { MARK, markOf, partsOfLine, PLACE } from '../words/place';
 import styles from './frame.module.css';
 
 const ICON = { seen: Eye, written: Pencil, follows: Link2 } as const;
@@ -56,15 +56,26 @@ export function BuildingText({ where }: { where: Where }) {
 /**
  * The short line of a place. Where something can be done about it, it is a
  * door: a press shows why it is so and what would settle it. `whole` breaks it
- * over lines instead of cutting it off.
+ * over lines instead of cutting it off. `under` a heading that names the
+ * building and the switch it says only what the heading does not.
  */
-export function PlaceLine({ where, whole }: { where: Where; whole?: boolean }) {
+export function PlaceLine({ where, whole, under }: { where: Where; whole?: boolean; under?: boolean }) {
+  const words = (under && where.under) || where.line;
+  const parts = whole ? null : partsOfLine(where, words);
   const text = (
     <>
       <PlaceMark where={where} />
-      <span className={styles.cut} dir="auto">
-        {where.line}
-      </span>
+      {parts ? (
+        <span className={styles.line} dir="auto">
+          <span className={styles.before}>{parts[0]}</span>
+          <span className={styles.port}>{parts[1]}</span>
+          <span className={styles.rest}>{parts[2]}</span>
+        </span>
+      ) : (
+        <span className={styles.cut} dir="auto">
+          {words}
+        </span>
+      )}
     </>
   );
   if (!where.offers?.length && !where.doubt && !where.written) {
@@ -92,6 +103,35 @@ export function PlaceLine({ where, whole }: { where: Where; whole?: boolean }) {
     >
       {(close) => <PlaceDoor where={where} onDone={close} />}
     </Popover>
+  );
+}
+
+/**
+ * The line in a list, and beside it what is so often the answer that it is one
+ * press: that a small switch stands between.
+ */
+export function PlaceCell(props: { where: Where; whole?: boolean; under?: boolean }) {
+  const offers = useOffers();
+  const beside = props.where.offers?.filter((offer) => offer.beside) ?? [];
+  if (beside.length === 0) return <PlaceLine {...props} />;
+  return (
+    <span className={styles.cell} data-whole={props.whole || undefined}>
+      <PlaceLine {...props} />
+      {beside.map((offer) => (
+        <Button
+          key={offer.label}
+          size="sm"
+          className={styles.beside}
+          aria-label={offer.label}
+          title={offer.label}
+          loading={offers.busy}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onClick={() => void offers.run(offer)}
+        >
+          {offer.beside}
+        </Button>
+      ))}
+    </span>
   );
 }
 

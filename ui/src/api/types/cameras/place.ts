@@ -45,11 +45,15 @@ export interface PlacePort {
 export interface Offer {
   label: string;
   does: { go: string } | { method: string; params: unknown };
+  /** Its short name in a list, where it stands beside the line itself. */
+  beside?: string;
 }
 
 /** What stands beside the name of a camera, everywhere. */
 export interface Where {
   line: string;
+  /** The same below a heading that names the building and the switch or box. */
+  under?: string;
   word: PlaceWord;
   /** Its own port, with a proof. */
   exact: boolean;

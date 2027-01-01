@@ -90,11 +90,11 @@ export const tasks: Task[] = [
     // Most small switches that feed cameras cannot be asked, and in every table
     // a camera on one of them looks like a camera on the port itself.
     name: 'a small switch between a camera and the port it is seen on',
-    presses: 5,
+    // One of them in the list itself: the rest is the name.
+    presses: 4,
     run: async (hands, page) => {
       await hands.click('Cameras', 'link');
-      await hands.click(/^Gate B\b/, 'link');
-      await hands.click(/^A small switch stands between/);
+      await hands.click(/^A small switch stands between/, 'button', /\bGate B\b/);
       // Which port, and the building of its switch: only the name is missing.
       const form = page.getByRole('dialog', { name: 'What is on SW-B2 Gi1/0/1?' });
       await expect(form.getByLabel('Building')).toHaveValue('Building B');
@@ -103,7 +103,10 @@ export const tasks: Task[] = [
     },
     done: async (page) => {
       const gate = page.getByRole('row').filter({ has: page.getByRole('link', { name: 'Gate B', exact: true }) });
-      await expect(gate).toContainText('On GATE-BOX, port not known · hangs on SW-B2 Gi1/0/1 · Building B');
+      await expect(gate).toContainText('Port not known');
+      await expect(page.getByRole('row', { name: /^Building B\s*GATE-BOX.*on SW-B2 Gi1\/0\/1/ })).toBeVisible();
+      // And no offer is left that would name it a second time.
+      await expect(gate.getByRole('button', { name: /^A small switch/ })).toHaveCount(0);
     },
   },
 ];

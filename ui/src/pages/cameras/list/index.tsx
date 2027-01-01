@@ -68,6 +68,7 @@ import {
   type GroupBy,
 } from '../words/list';
 import { Cards } from './Cards';
+import { underHeadings } from './columns';
 import { useChosenList } from './chosen';
 import { CountingLine } from './CountingLine';
 import { sheetOf } from './export';
@@ -143,6 +144,10 @@ export default function CameraListPage() {
   );
   // While somebody searches, the best hit is on top and not the first building.
   const grouped = by !== 'none' && !query.trim();
+  const shownColumns = useMemo(
+    () => (grouped && by === 'place' ? underHeadings(columns) : columns),
+    [grouped, by, columns],
+  );
   const groups = useMemo(() => {
     if (!grouped) return undefined;
     const found = groupsOf(rows, by, nameOf);
@@ -452,7 +457,7 @@ export default function CameraListPage() {
             className={styles.table}
             aria-label={LIST.table}
             density="comfortable"
-            columns={columns}
+            columns={shownColumns}
             rows={rows}
             rowKey={rowKey}
             groups={groups}

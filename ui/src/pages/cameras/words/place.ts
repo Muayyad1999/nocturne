@@ -46,6 +46,21 @@ export const PLACE = {
   assumed: (building: string) => `probably ${building}`,
 };
 
+/**
+ * The line in three: what stands before the port, the port, the rest. A narrow
+ * column cuts the rest first and the name of the switch next, and never the
+ * port. Null where the line names no port.
+ */
+export function partsOfLine(where: Where, text: string): [string, string, string] | null {
+  const port = (where.box ?? where.switch)?.port;
+  if (!port) return null;
+  const label = /^\d+$/.test(port) ? `port ${port}` : port;
+  const at = text.indexOf(label);
+  if (at < 0) return null;
+  const end = at + label.length;
+  return [text.slice(0, at), text.slice(at, end), text.slice(end)];
+}
+
 /** How much was looked at, in one line. */
 export function readingLine(reading: Reading): string {
   if (reading.missing) return reading.missing;

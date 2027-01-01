@@ -105,9 +105,12 @@ export function About({ one }: { one: CameraOne }) {
                   {TOPIC[reading.topic] ?? reading.topic}
                   {reading.why && <span className={styles.quiet}> · {reading.why}</span>}
                 </span>
-                <span className={styles.quiet}>
-                  {reading.at === undefined ? READING.neverRead : <TimeAgo at={reading.at} />}
-                </span>
+                {/* A reading that never was says why, and that is enough. */}
+                {(reading.at !== undefined || !reading.why) && (
+                  <span className={styles.quiet}>
+                    {reading.at === undefined ? READING.neverRead : <TimeAgo at={reading.at} />}
+                  </span>
+                )}
               </li>
             ))}
           </ul>

@@ -5,7 +5,7 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { rpc } from '@/api/client';
 import { toRpcError } from '@/api/errors';
 import { invalidateMethods } from '@/api/hooks';
@@ -24,6 +24,20 @@ function isStarted(answer: unknown): answer is JobStarted {
   return typeof answer === 'object' && answer !== null && 'job_id' in answer;
 }
 
+/**
+ * Where an offer leads. A form that opens over the list (`/cameras?box=…`)
+ * leaves the list below it as somebody has filtered it.
+ */
+export function stays(here: { pathname: string; search: string }, go: string): string {
+  const [path, asked = ''] = go.split('?');
+  const wanted = new URLSearchParams(asked);
+  if (path !== here.pathname || !wanted.has('box')) return go;
+  const search = new URLSearchParams(here.search);
+  search.delete('port');
+  for (const [key, value] of wanted) search.set(key, value);
+  return `${path}?${search}`;
+}
+
 export interface Offers {
   busy: boolean;
   run: (offer: Offer) => Promise<void>;
@@ -33,6 +47,7 @@ export interface Offers {
 
 export function useOffers(): Offers {
   const navigate = useNavigate();
+  const here = useLocation();
   const queryClient = useQueryClient();
   const { save, saving } = useSaving();
   const [running, setRunning] = useState(0);
@@ -67,7 +82,7 @@ export function useOffers(): Offers {
     readSwitches: (ids, label) => call(label, 'collect.run', { device_ids: ids, kinds: TABLES }),
     run: async ({ label, does }) => {
       if ('go' in does) {
-        await navigate(does.go);
+        await navigate(stays(here, does.go));
       } else if (does.method === 'cameras.save') {
         // Through the one door of edits, which can take it back.
         const { rows, title } = does.params as CameraSaveParams;
