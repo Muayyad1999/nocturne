@@ -585,6 +585,8 @@ async fn every_method_is_said_to_read_or_to_change() {
         .methods()
         .into_iter()
         .map(|name| name.to_string())
+        // `test_app` has three of its own.
+        .filter(|name| !name.starts_with("test."))
         .filter(|name| !reads.contains(name) && !changes.contains(name))
         .collect();
     assert!(
