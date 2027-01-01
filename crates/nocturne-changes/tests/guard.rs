@@ -878,3 +878,424 @@ async fn what_a_device_has_saved_is_empty_only_when_it_says_so() {
         ],
     );
 }
+
+// --------------------------------- a switch whose time comes meanwhile
+
+/// The way the session goes in these tests: it dies over the second line of
+/// the change, and the device is reached again only at the second attempt, two
+/// minutes apart.
+async fn slow_to_come_back(app: &nocturne_app::App, attempts: u32) {
+    app.rpc(
+        "settings.set",
+        json!({"section": "changes", "value": {
+            "reconnect_attempts": attempts, "reconnect_interval_s": 120, "connect_wait_s": 2,
+        }}),
+    )
+    .await
+    .expect("settings");
+}
+
+/// What the device holds after the reload its switch caused.
+fn reloaded(lab: &nocturne_app::testing::Lab) {
+    lab.fake("SW1").with(|state| {
+        state.load(BASE_CONFIG);
+        state.reload_in = None;
+    });
+}
+
+/// The switch fires while Nocturne is still trying to reach the device, and
+/// the device comes back as it was saved. There is no reload left to cancel,
+/// and one that says so in the words of a refusal is not "still armed": a
+/// person was told to hurry and cancel a reload that had already been.
+#[tokio::test]
+async fn a_switch_that_fired_while_the_device_was_out_of_reach_is_not_said_to_be_armed() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    slow_to_come_back(app, 2).await;
+    let before = lab.fake("SW1").running_config();
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        desk_change(),
+        json!({"guard_minutes": 1}),
+    )
+    .await;
+    approve(app, &change).await.expect("approve");
+    lab.fake("SW1").with(|state| {
+        state.outputs.insert(
+            "reload cancel".into(),
+            "% No reload is scheduled, unable to cancel".into(),
+        );
+    });
+    cut_at(&lab, "SW1", "description desk 14", 1, true);
+    reloaded(&lab);
+    tokio::time::pause();
+    let applied = {
+        run_job(app, "changes.apply", json!({"id": change["id"]})).await;
+        app.rpc("changes.get", json!({"id": change["id"]}))
+            .await
+            .expect("get")
+    };
+
+    assert_eq!(target_state(&applied), "rolled_back", "{}", story(&applied));
+    assert_eq!(lab.fake("SW1").running_config(), before);
+    let error = error_of(&applied);
+    says(&error, &["`SW1` was reached again and put back as it was"]);
+    assert!(
+        !error.contains("armed") && !error.contains("cancel"),
+        "{error}"
+    );
+    says(
+        &story(&applied),
+        &["reload timer no longer armed: it was due at about "],
+    );
+    assert!(
+        app.store()
+            .get::<Value>("changes.guards", &lab.id("SW1"))
+            .unwrap()
+            .is_none(),
+        "nothing waits there for the next change"
+    );
+}
+
+/// The same device, which could not be put back either: the reload has been,
+/// so it is not "the way back" that is left, and nobody is told to leave it
+/// alone.
+#[tokio::test]
+async fn a_rollback_that_fails_after_the_switch_was_due_does_not_send_a_person_to_wait_for_it() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    slow_to_come_back(app, 2).await;
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        json!({"type": "lines", "lines": [
+            "interface GigabitEthernet0/2",
+            "description desk 14",
+            "switchport voice vlan 20",
+            "exit",
+        ]}),
+        json!({"guard_minutes": 1}),
+    )
+    .await;
+    approve(app, &change).await.expect("approve");
+    lab.fake("SW1")
+        .with(|state| state.reject.push("desk 12".into()));
+    cut_at(&lab, "SW1", "switchport voice vlan 20", 1, true);
+    tokio::time::pause();
+    run_job(app, "changes.apply", json!({"id": change["id"]})).await;
+    let applied = app
+        .rpc("changes.get", json!({"id": change["id"]}))
+        .await
+        .expect("get");
+
+    assert_eq!(
+        target_state(&applied),
+        "rollback_failed",
+        "{}",
+        story(&applied)
+    );
+    let error = error_of(&applied);
+    says(
+        &error,
+        &[
+            "Its reload timer was due at about ",
+            "The device has answered since, so that is over, and nothing has been saved: `SW1` stays like this until somebody puts it right.",
+        ],
+    );
+    assert!(!error.contains("the way back"), "{error}");
+}
+
+/// Never reached again, and its time has come and gone: it is not said to be
+/// about to fire.
+#[tokio::test]
+async fn a_switch_whose_time_has_come_is_said_to_have_been_due() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    slow_to_come_back(app, 2).await;
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        desk_change(),
+        json!({"guard_minutes": 1}),
+    )
+    .await;
+    approve(app, &change).await.expect("approve");
+    cut_at(&lab, "SW1", "description desk 14", 1, false);
+    tokio::time::pause();
+    run_job(app, "changes.apply", json!({"id": change["id"]})).await;
+    let applied = app
+        .rpc("changes.get", json!({"id": change["id"]}))
+        .await
+        .expect("get");
+    assert_eq!(target_state(&applied), "guard_fired", "{}", story(&applied));
+    let error = error_of(&applied);
+    says(
+        &error,
+        &["could not be reached again. Its reload timer was due at about "],
+    );
+    assert!(!error.contains(" fires at "), "{error}");
+}
+
+/// The clock of the PC is set back (here: it stands still) while two minutes
+/// pass on the device. The time a person is given, and the one kept for the
+/// next change, are by the clock as it is now: the device counts its minutes
+/// whatever the PC says.
+#[tokio::test]
+async fn a_clock_that_was_set_while_the_change_ran_does_not_move_the_time_the_switch_fires() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    slow_to_come_back(app, 1).await;
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        desk_change(),
+        json!({"guard_minutes": 10}),
+    )
+    .await;
+    approve(app, &change).await.expect("approve");
+    cut_at(&lab, "SW1", "description desk 14", 1, false);
+    tokio::time::pause();
+    run_job(app, "changes.apply", json!({"id": change["id"]})).await;
+    let applied = app
+        .rpc("changes.get", json!({"id": change["id"]}))
+        .await
+        .expect("get");
+    assert_eq!(target_state(&applied), "guard_fired", "{}", story(&applied));
+    let kept: Value = app
+        .store()
+        .get("changes.guards", &lab.id("SW1"))
+        .unwrap()
+        .expect("the switch is on record");
+    let ago = now_ms() - kept["armed_at"].as_i64().expect("a time");
+    assert!(
+        (115_000..180_000).contains(&ago),
+        "armed two minutes ago by the device, {ago} ms by the record"
+    );
+}
+
+// ------------------------------- a switch somebody else's change left
+
+/// Two people with a change each for one switch. The first is rolled back and
+/// its reload timer will not be cancelled; the second was planned before that,
+/// arms none, verifies and is saved — and the switch reloads minutes later
+/// with nobody told. Its plan does not hold any more.
+#[tokio::test]
+async fn a_change_planned_before_a_switch_was_left_armed_is_sent_back_to_planning() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let first = planned(app, &lab.id("SW1"), desk_change(), doomed()).await;
+    let second = planned(app, &lab.id("SW1"), desk_change(), json!({})).await;
+    assert!(plan(&second)["guard"].is_null());
+    lab.fake("SW1").with(|state| {
+        state.unreachable.push("192.0.2.7".into());
+        state
+            .outputs
+            .insert("reload cancel".into(), "% Unable to do that now".into());
+    });
+    let first = apply(app, &first).await;
+    assert_eq!(target_state(&first), "rolled_back", "{}", story(&first));
+    lab.fake("SW1").clear_seen();
+
+    let second = apply(app, &second).await;
+    assert_eq!(target_state(&second), "failed", "{}", story(&second));
+    says(
+        &error_of(&second),
+        &[
+            "`test change` left the reload timer of `SW1` armed: unless somebody has cancelled it since, it fires at about ",
+            "planned before that and arms none of its own, so nothing was sent: plan again",
+        ],
+    );
+    assert!(
+        !lab.fake("SW1")
+            .seen()
+            .iter()
+            .any(|line| line == "configure terminal" || line == "write memory")
+    );
+
+    // Planned again, it knows.
+    run_job(app, "changes.plan", json!({"id": second["id"]})).await;
+    let again = app
+        .rpc("changes.get", json!({"id": second["id"]}))
+        .await
+        .expect("get");
+    assert!(plan(&again)["guard"].is_object(), "{}", plan(&again));
+}
+
+/// A person was told of the earlier change's timer and chose to arm none. What
+/// the change says at its end says it again: the device does reload.
+#[tokio::test]
+async fn a_change_that_arms_none_says_at_its_end_that_the_earlier_switch_still_fires() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    left_to_its_switch(&lab).await;
+    let options = json!({"guard_minutes": 0, "verify": {"pings": ["192.0.2.7"]}});
+    let line = || json!({"type": "lines", "lines": ["ntp server 192.0.2.1"]});
+
+    let undone = planned(app, &lab.id("SW1"), line(), options.clone()).await;
+    let undone = apply(app, &undone).await;
+    assert_eq!(target_state(&undone), "rolled_back", "{}", story(&undone));
+    says(
+        &error_of(&undone),
+        &[
+            "`SW1` is back as it was before this change",
+            "The reload timer `test change` left armed on `SW1` was not cancelled",
+            "it fires at about ",
+        ],
+    );
+
+    let stuck = planned(app, &lab.id("SW1"), line(), options).await;
+    lab.fake("SW1")
+        .with(|state| state.reject.push("no ntp server".into()));
+    let stuck = apply(app, &stuck).await;
+    assert_eq!(target_state(&stuck), "rollback_failed", "{}", story(&stuck));
+    let error = error_of(&stuck);
+    says(
+        &error,
+        &[
+            "This change armed no dead-man switch and nothing has been saved",
+            "The reload timer `test change` left armed on `SW1` was not cancelled",
+        ],
+    );
+    assert!(
+        !error.contains("stays like this"),
+        "it does not: it reloads: {error}"
+    );
+}
+
+/// A switch that refuses to be armed again: the earlier change's is still
+/// running, and still on record for whoever comes next.
+#[tokio::test]
+async fn a_switch_that_is_refused_leaves_the_earlier_one_on_record() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    left_to_its_switch(&lab).await;
+    let next = planned(app, &lab.id("SW1"), put_right(), json!({})).await;
+    lab.fake("SW1").with(|state| {
+        state
+            .outputs
+            .insert("reload in 10".into(), "% Unable to do that now".into());
+    });
+    let applied = apply(app, &next).await;
+    assert_eq!(target_state(&applied), "failed", "{}", story(&applied));
+    let after = planned(app, &lab.id("SW1"), put_right(), json!({})).await;
+    says(
+        &warnings(&after),
+        &["`test change` left the reload timer of `SW1` armed"],
+    );
+}
+
+// --------------------------------- no switch, and the way in is gone
+
+/// The change passes its configuration check and then cuts the way in, while
+/// the neighbours are read. A read that fails only says "not run", so the
+/// change read `applied` on a switch nobody could reach any more.
+#[tokio::test]
+async fn a_session_lost_during_the_checks_is_not_a_change_that_passed_them() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    impatient(app).await;
+    let before = lab.fake("SW1").running_config();
+    for (reachable, state) in [(true, "rolled_back"), (false, "failed")] {
+        let change = planned(
+            app,
+            &lab.id("SW1"),
+            desk_change(),
+            json!({"guard_minutes": 0, "save": false}),
+        )
+        .await;
+        // Read once before the change, and once after it.
+        cut_at_later(&lab, "SW1", "show cdp neighbors detail", 1, reachable);
+        let applied = apply(app, &change).await;
+        assert_eq!(target_state(&applied), state, "{}", story(&applied));
+        says(
+            &error_of(&applied),
+            &["the session was lost while the change was being checked"],
+        );
+        if reachable {
+            assert_eq!(lab.fake("SW1").running_config(), before);
+            continue;
+        }
+        // It may hold the change, so once it answers the way back is a click
+        // away. It used to be refused: "the change did not leave it changed".
+        assert!(
+            lab.fake("SW1")
+                .running_config()
+                .contains("description desk 14")
+        );
+        says(&error_of(&applied), &["Roll back…"]);
+        cut_at(&lab, "SW1", "", 0, true);
+        let undo = undo_of(app, applied["id"].as_str().unwrap(), json!([])).await;
+        assert!(
+            commands(&undo).contains(&"description desk 12".to_string()),
+            "{:?}",
+            commands(&undo)
+        );
+    }
+}
+
+/// A device that failed before anything was sent to it has nothing to undo.
+#[tokio::test]
+async fn a_device_nothing_was_sent_to_is_not_offered_a_way_back() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let change = planned(app, &lab.id("SW1"), desk_change(), json!({})).await;
+    lab.fake("SW1").with(|state| {
+        state.apply(&["ntp server 192.0.2.9"]).expect("by hand");
+    });
+    let applied = apply(app, &change).await;
+    assert_eq!(target_state(&applied), "failed", "{}", story(&applied));
+    let refused = app
+        .rpc("changes.rollback", json!({"id": applied["id"]}))
+        .await
+        .expect_err("nothing was sent");
+    assert_eq!(refused.code, "invalid");
+}
+
+// ------------------------------------------- a change that is not saved
+
+/// The change is good and the device will not save it. Applied is what it is,
+/// and it used to say no more: the next restart takes the change away, and the
+/// only trace was a step in a list.
+#[tokio::test]
+async fn a_change_the_device_will_not_save_says_that_a_restart_takes_it_away() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    impatient(app).await;
+    let change = planned(app, &lab.id("SW1"), desk_change(), json!({})).await;
+    lab.fake("SW1").with(|state| {
+        state
+            .outputs
+            .insert("write memory".into(), "% Unable to write to NVRAM".into());
+    });
+    let applied = apply(app, &change).await;
+    assert_eq!(target_state(&applied), "applied", "{}", story(&applied));
+    says(
+        &error_of(&applied),
+        &[
+            "could not be saved (% Unable to write to NVRAM): `SW1` loses it when it restarts",
+            "Save the configuration by hand (`write memory`).",
+        ],
+    );
+
+    // And where the session dies over it, nobody knows.
+    lab.fake("SW1").with(|state| state.outputs.clear());
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        json!({"type": "lines", "lines": ["ntp server 192.0.2.1"]}),
+        json!({}),
+    )
+    .await;
+    cut_after(&lab, "SW1", "write memory", 1, true);
+    let applied = apply(app, &change).await;
+    assert_eq!(target_state(&applied), "applied", "{}", story(&applied));
+    says(&error_of(&applied), &["whether it is saved is not known"]);
+
+    // One that is saved has nothing to say.
+    cut_at(&lab, "SW1", "", 0, true);
+    let change = planned(app, &lab.id("SW1"), put_right(), json!({})).await;
+    let applied = apply(app, &change).await;
+    assert_eq!(target_state(&applied), "applied");
+    assert_eq!(error_of(&applied), "");
+}

@@ -16,10 +16,11 @@
 //! be cancelled is said the same way, whatever became of the change: a device
 //! that is going to reload is never recorded as one that is done.
 
+use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
-use futures::StreamExt;
 use futures::stream::FuturesUnordered;
+use futures::{FutureExt, StreamExt};
 use nocturne_app::connect::{self, Cli, CliOptions};
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::jobs::JobCtx;
@@ -28,15 +29,18 @@ use nocturne_app::{App, inventory};
 use nocturne_drivers::hier::{self, Syntax};
 use nocturne_drivers::profile::Platform;
 use nocturne_drivers::session::DriverError;
+use parking_lot::Mutex;
 use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::time::Instant;
 
 use crate::apart;
 use crate::compare;
 use crate::db;
 use crate::model::{
-    Change, ChangeState, Check, GuardPlan, Options, Plan, Step, TargetResult, TargetState,
+    Change, ChangeState, ChangeSummary, Check, GuardPlan, Options, Plan, Step, TargetResult,
+    TargetState,
 };
 use crate::redact::Hider;
 use crate::settings::Settings;
@@ -69,14 +73,22 @@ pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
             "some devices in this change have no plan; plan the change again before applying it",
         ));
     }
+    let started_at = now_ms();
     for target in &mut change.targets {
         target.result = Some(TargetResult {
             state: TargetState::Pending,
+            // Waiting, and counted from here: a device that still reads like
+            // this after a crash was sent nothing (`db::interrupted`).
+            started_at,
             redacted: true,
             ..TargetResult::default()
         });
     }
     db::store(&app, &mut change)?;
+    let title = change.title.clone();
+    // Every device writes itself into the one record while the others are
+    // under way (`Run::reached`).
+    let record = Mutex::new(change);
 
     let mut in_flight = FuturesUnordered::new();
     let mut next = 0;
@@ -94,21 +106,35 @@ pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
             let app = app.clone();
             let ctx = ctx.clone();
             let change_id = change_id.clone();
-            let title = change.title.clone();
+            let title = title.clone();
             let options = options.clone();
             let settings = settings.clone();
+            let record = &record;
             in_flight.push(async move {
-                let result = apply_device(
+                let applying = apply_device(
                     &app,
                     &ctx,
                     (&change_id, &title),
+                    Place { record, index },
                     &device_id,
                     &plan,
                     exact.as_deref(),
                     &options,
                     &settings,
-                )
-                .await;
+                );
+                // A fault of Nocturne's own on one device must not take the
+                // others down with it in the middle of theirs.
+                let result = AssertUnwindSafe(applying).catch_unwind().await;
+                let result = result.unwrap_or_else(|_| {
+                    let mut target = record.lock().targets[index].clone();
+                    db::interrupted(
+                        &app,
+                        &change_id,
+                        &mut target,
+                        "An internal error ended the apply",
+                    );
+                    target.result.unwrap_or_default()
+                });
                 (index, result)
             });
         }
@@ -129,7 +155,7 @@ pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
             Some(&device_id),
             format!(
                 "Change `{}` on `{}`: {}",
-                change.title,
+                title,
                 inventory::get(&app, &device_id)
                     .map(|device| device.name)
                     .unwrap_or_else(|_| device_id.clone()),
@@ -145,11 +171,17 @@ pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
                 "after_version_id": result.after_version_id,
             }),
         );
-        if let Some(target) = change.targets.get_mut(index) {
-            target.result = Some(result);
+        {
+            let mut change = record.lock();
+            change.targets[index].result = Some(result);
+            // Other devices may be in the middle of theirs, and to end here
+            // would drop their sessions as they are. What could not be
+            // written is written with the next result.
+            if let Err(err) = db::store(&app, &mut change) {
+                tracing::error!(%err, change_id, "the result on a device could not be stored yet");
+            }
+            app.publish("changes.changed", &db::summary(&app, &change));
         }
-        db::store(&app, &mut change)?;
-        app.publish("changes.changed", &db::summary(&app, &change));
         if failed && options.stop_on_failure {
             stop = true;
         }
@@ -158,6 +190,9 @@ pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
             stop = true;
         }
     }
+
+    drop(in_flight);
+    let mut change = record.into_inner();
 
     // Whatever was not started is skipped, and says why.
     let reason = if cancelled {
@@ -184,7 +219,7 @@ pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
 
     change.state = outcome(&change);
     change.job_id = None;
-    let summary = db::save(&app, &mut change)?;
+    let summary = save_the_outcome(&app, &mut change).await?;
     // An undo that put devices back makes the change it undoes read as
     // rolled back on them — cancelled part way or not.
     crate::rollback::undone(&app, &change);
@@ -230,6 +265,23 @@ pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
     Ok(json!({"change_id": change.id, "state": summary.state, "devices": states}))
 }
 
+/// Write down how an apply ended. What is in hand is the only account of what
+/// was done to the devices, so a store that refuses it for a moment (a disk
+/// that is full, a file another program holds) is asked again before it is
+/// given up.
+async fn save_the_outcome(app: &App, change: &mut Change) -> AppResult<ChangeSummary> {
+    for _ in 0..5 {
+        match db::save(app, change) {
+            Ok(summary) => return Ok(summary),
+            Err(err) => {
+                tracing::error!(%err, change_id = %change.id, "the outcome of a change could not be stored; trying again");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+    db::save(app, change)
+}
+
 /// The steps of a device's result that did not go well, by name and in
 /// order, each once.
 fn failed_steps(result: &TargetResult) -> Vec<String> {
@@ -243,7 +295,7 @@ fn failed_steps(result: &TargetResult) -> Vec<String> {
 }
 
 /// The state of the change once every device has been dealt with.
-fn outcome(change: &Change) -> ChangeState {
+pub(crate) fn outcome(change: &Change) -> ChangeState {
     let states: Vec<TargetState> = change
         .targets
         .iter()
@@ -300,13 +352,30 @@ struct Run<'a> {
     app: &'a App,
     ctx: &'a JobCtx,
     change_id: &'a str,
+    place: Place<'a>,
     device_id: String,
     device_name: String,
     result: TargetResult,
     hide: Hider,
 }
 
+/// Where a device's result goes: its target in the change that is applied.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    record: &'a Mutex<Change>,
+    index: usize,
+}
+
 impl Run<'_> {
+    /// Write down that from here on the device may be changed, with the
+    /// version it has to get back to. It is what is left to go by when
+    /// Nocturne does not live to write down how it went.
+    fn reached(&self) -> AppResult<()> {
+        let mut change = self.place.record.lock();
+        change.targets[self.place.index].result = Some(self.result.clone());
+        db::store(self.app, &mut change)
+    }
+
     fn step(&mut self, name: &str, ok: bool, detail: impl Into<String>) {
         let detail = self.hide.text(&detail.into());
         self.result.steps.push(Step {
@@ -330,6 +399,26 @@ impl Run<'_> {
             if ok { "info" } else { "error" },
             format!("{}: {name} — {detail}", self.device_name),
         );
+    }
+
+    /// [`fires`], said of a switch this change leaves armed. Where the PC's
+    /// clock was set while the change ran, what is kept of the switch is put
+    /// right with the words: the next change goes by it.
+    fn fires(&self, guard: &GuardPlan, armed: &Armed) -> String {
+        let at = armed.at_by_the_clock_now();
+        if at != armed.at
+            && let Some(kept) = db::guard_on_record(self.app, &self.device_id)
+        {
+            db::guard_armed(
+                self.app,
+                &self.device_id,
+                &db::ArmedGuard {
+                    armed_at: at,
+                    ..kept
+                },
+            );
+        }
+        fires(&self.device_name, guard, armed)
     }
 
     fn fail(&mut self, state: TargetState, error: impl Into<String>) {
@@ -367,6 +456,7 @@ async fn apply_device(
     app: &App,
     ctx: &JobCtx,
     (change_id, title): (&str, &str),
+    place: Place<'_>,
     device_id: &str,
     plan: &Plan,
     exact: Option<&str>,
@@ -390,6 +480,7 @@ async fn apply_device(
         app,
         ctx,
         change_id,
+        place,
         device_id: device_id.to_string(),
         device_name: device.name.clone(),
         result: TargetResult {
@@ -488,6 +579,40 @@ async fn apply_device(
         "the running configuration is still the one the plan was computed against",
     );
 
+    // A switch that an earlier change left armed since this was planned fires
+    // whatever this one does, and nobody who approved this was told. A plan
+    // with a switch of its own puts that in its place, as it would for one it
+    // knew of.
+    let left = db::guard_left(app, device_id, &printed, syntax)
+        .ok()
+        .flatten();
+    if let Some(left) = &left
+        && plan.guard.is_none()
+    {
+        let (earlier, switch) = (&left.armed.title, &left.armed.guard);
+        let armed = format!(
+            "`{earlier}` left the {} of `{}` armed: unless somebody has cancelled it since, it fires at about {} by Nocturne's clock ({})",
+            switch.name,
+            device.name,
+            utc(left.armed.fires_at()),
+            clause(&switch.effect)
+        );
+        if left.armed.armed_at > plan.planned_at {
+            let message = format!(
+                "{armed}. This change was planned before that and arms none of its own, so nothing was sent: plan again, read what the plan says of it, and approve the new plan"
+            );
+            run.step("drift check", false, message.clone());
+            run.fail(TargetState::Failed, message);
+            finish(&mut run, cli, settings).await;
+            return run.result;
+        }
+        run.step(
+            "guard",
+            true,
+            format!("{armed}. This change arms none of its own and does not cancel that one"),
+        );
+    }
+
     // 3. Snapshot what verification will compare against.
     let baseline = verify::snapshot(app, &mut cli, &options.verify).await;
     let wanted = options.verify.neighbors || options.verify.interfaces || options.verify.routes;
@@ -546,11 +671,24 @@ async fn apply_device(
     // 5. Arm the dead-man switch before anything is sent. It takes the place of
     // one an earlier change left running, and what that one was left to undo
     // is this one's to undo until this change is known to be good.
-    let inherited = db::guard_left(app, device_id, &printed, syntax)
-        .ok()
-        .flatten()
+    let inherited = left
+        .as_ref()
         .filter(|left| left.needed)
-        .map(|left| left.armed);
+        .map(|left| left.armed.clone());
+    // One this change does not replace still fires, whatever becomes of this.
+    let other = left.map(|left| left.armed).filter(|_| plan.guard.is_none());
+    // From here on the device may be changed, and a machine that loses its
+    // power does not write anything down any more.
+    if let Err(err) = run.reached() {
+        let message = format!(
+            "the change was not sent: that it is under way could not be recorded ({})",
+            err.message
+        );
+        run.step("record", false, message.clone());
+        run.fail(TargetState::Failed, message);
+        finish(&mut run, cli, settings).await;
+        return run.result;
+    }
     let mut armed: Option<Armed> = None;
     if let Some(guard) = &plan.guard {
         let on_record = |at: i64| db::ArmedGuard {
@@ -565,6 +703,10 @@ async fn apply_device(
                 None => run.result.before_version_id,
             },
         };
+        // Kept before the device hears of it: one that is armed and written
+        // down nowhere reloads a device nobody expects to go away.
+        let earlier = db::guard_on_record(app, device_id);
+        db::guard_armed(app, device_id, &on_record(now_ms()));
         match arm(&mut cli, guard).await {
             Ok((detail, how)) => {
                 db::guard_armed(app, device_id, &on_record(how.at));
@@ -577,10 +719,7 @@ async fn apply_device(
                     guard.name
                 );
                 if perhaps {
-                    let armed = Armed {
-                        at: now_ms(),
-                        said: Vec::new(),
-                    };
+                    let armed = Armed::now(Vec::new());
                     db::guard_armed(app, device_id, &on_record(armed.at));
                     run.step("arm guard", false, why);
                     let undo = Undo {
@@ -592,8 +731,13 @@ async fn apply_device(
                         syntax,
                         armed: Some(&armed),
                         inherited: inherited.as_ref(),
+                        other: None,
                     };
                     return perhaps_armed(run, cli, &undo, said, lost).await;
+                }
+                match &earlier {
+                    Some(earlier) => db::guard_armed(app, device_id, earlier),
+                    None => db::guard_cancelled(app, device_id),
                 }
                 run.step("arm guard", false, why);
                 run.fail(TargetState::Failed, said);
@@ -612,6 +756,7 @@ async fn apply_device(
         syntax,
         armed: armed.as_ref(),
         inherited: inherited.as_ref(),
+        other: other.as_ref(),
     };
 
     // 6. Send.
@@ -694,6 +839,18 @@ async fn apply_device(
                     .map(|check| format!("{}: {}", check.name, check.detail))
                     .collect();
                 run.result.verification = checks;
+                // A check that could not be made does not fail the change, and
+                // one reason why it could not is that the change has cut the
+                // way in by now. A switch proves the way open when it is
+                // cancelled; without one, ask.
+                if bad.is_empty()
+                    && undo.guarded().is_none()
+                    && run.result.verification.iter().any(|check| check.not_run)
+                    && let Err(err) = cli.session().sync().await
+                {
+                    run.step("verify", false, err.to_string());
+                    return lost(run, cli, &undo, Loss::of_the_checks(err)).await;
+                }
                 if bad.is_empty() {
                     let summary = verified(&run.result.verification);
                     run.step("verify", true, summary);
@@ -728,7 +885,7 @@ async fn apply_device(
 
     // 9. Disarm, then save — never the other way round.
     if let Some((armed, guard)) = undo.guarded() {
-        match disarm(&mut run, &mut cli, guard).await {
+        match disarm(&mut run, &mut cli, guard, armed).await {
             Ok(()) => {}
             // Until the switch is off the change has not proved that it leaves
             // the way in open, and it may be what cut the session.
@@ -745,11 +902,9 @@ async fn apply_device(
                         "not saved: the dead-man switch is still armed, and saving now would make the change survive the reload it will cause",
                     );
                 }
-                let fires = fires(&device.name, guard, armed);
+                let fires = run.fires(guard, armed);
                 run.step("guard", true, format!("left armed: it {fires}"));
-                let save = quoted(&cli.platform.profile.config.save)
-                    .map(|save| format!(" ({save})"))
-                    .unwrap_or_default();
+                let save = by_hand(&cli.platform);
                 run.fail(
                     TargetState::GuardFired,
                     format!(
@@ -763,16 +918,32 @@ async fn apply_device(
             }
         }
     }
+    let mut unsaved = None;
     if options.save {
-        match cli.session().save().await {
-            Ok(outputs) => {
-                let error = outputs.iter().find_map(|output| output.error.clone());
-                match error {
-                    None => run.step("save", true, "written to the startup configuration"),
-                    Some(error) => run.step("save", false, error),
-                }
+        let refused = match cli.session().save().await {
+            Ok(outputs) => outputs
+                .iter()
+                .find_map(|output| output.error.clone())
+                .map(|error| (error, false)),
+            Err(err) => Some((err.to_string(), session_lost(&err))),
+        };
+        match refused {
+            None => run.step("save", true, "written to the startup configuration"),
+            Some((why, lost)) => {
+                let save = by_hand(&cli.platform);
+                unsaved = Some(if lost {
+                    format!(
+                        "The change is in and passed its checks, but the session was lost while it was being saved ({why}): whether it is saved is not known. Until it is, `{}` loses it when it restarts: save the configuration by hand{save}.",
+                        device.name
+                    )
+                } else {
+                    format!(
+                        "The change is in and passed its checks, but it could not be saved ({why}): `{}` loses it when it restarts. Save the configuration by hand{save}.",
+                        device.name
+                    )
+                });
+                run.step("save", false, why);
             }
-            Err(err) => run.step("save", false, err.to_string()),
         }
     }
     match run.result.after_version_id {
@@ -788,8 +959,18 @@ async fn apply_device(
         ),
     }
     run.done(TargetState::Applied);
+    // Applied it is, and there is something left for a person to do.
+    run.result.error = unsaved.map(|text| run.hide.text(&text));
     finish(&mut run, cli, settings).await;
     run.result
+}
+
+/// The commands that save a configuration, to go in brackets after a sentence
+/// that asks a person to do it.
+fn by_hand(platform: &Platform) -> String {
+    quoted(&platform.profile.config.save)
+        .map(|save| format!(" ({save})"))
+        .unwrap_or_default()
 }
 
 /// What a verify step that stopped nothing says. A check that could not be
@@ -840,10 +1021,56 @@ async fn pin(app: &App, version_id: i64, change_id: &str) {
 struct Armed {
     /// When the device took the commands that arm it, by Nocturne's clock.
     at: i64,
+    /// The same moment by a clock nobody sets. The one of the PC can be put
+    /// right, or wrong, while the change runs; the device counts its minutes
+    /// all the same.
+    since: Instant,
     /// What the device answered, without the questions it asked on the way
     /// and the answers typed to them: on IOS the time it will reload, by its
     /// own clock — which nothing says agrees with Nocturne's.
     said: Vec<String>,
+}
+
+/// How much later than its time a device is given to fire, before a switch is
+/// taken to be gone: it counts from when it read the command, and not always
+/// to the second.
+const LATE: Duration = Duration::from_secs(60);
+
+impl Armed {
+    fn now(said: Vec<String>) -> Armed {
+        Armed {
+            at: now_ms(),
+            since: Instant::now(),
+            said,
+        }
+    }
+
+    /// When it was armed, by Nocturne's clock as it is set now: as it was
+    /// written down, unless somebody has put the clock to another time since.
+    fn at_by_the_clock_now(&self) -> i64 {
+        let ran = i64::try_from(self.since.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let at = now_ms().saturating_sub(ran);
+        if (at - self.at).abs() < 5_000 {
+            self.at
+        } else {
+            at
+        }
+    }
+
+    /// Its minutes are over.
+    fn is_due(&self, guard: &GuardPlan) -> bool {
+        self.since.elapsed() >= minutes(guard)
+    }
+
+    /// Its minutes are well over: on a device that answers it has fired, or
+    /// somebody has cancelled it there.
+    fn is_gone(&self, guard: &GuardPlan) -> bool {
+        self.since.elapsed() >= minutes(guard) + LATE
+    }
+}
+
+fn minutes(guard: &GuardPlan) -> Duration {
+    Duration::from_secs(u64::from(guard.minutes) * 60)
 }
 
 /// Why the dead-man switch is not known to be armed.
@@ -892,7 +1119,7 @@ async fn arm(cli: &mut Cli, guard: &GuardPlan) -> Result<(String, Armed), NotArm
         }
         said.extend(statements(&cli.platform, &output.output));
     }
-    let armed = Armed { at: now_ms(), said };
+    let armed = Armed::now(said);
     let detail = format!(
         "{} armed for {} minutes — if this change cuts the session, {}{}",
         guard.name,
@@ -978,14 +1205,20 @@ pub(crate) fn utc(ms: i64) -> String {
 }
 
 /// When a dead-man switch that is still armed fires and what that does: a
-/// clause that follows its name.
+/// clause that follows its name. One whose time has come while Nocturne was
+/// still at work is not said to be about to fire.
 fn fires(device: &str, guard: &GuardPlan, armed: &Armed) -> String {
     let own_clock = quoted(&armed.said)
         .map(|said| format!(" (by its own clock, `{device}` answered: {said})"))
         .unwrap_or_default();
     format!(
-        "fires at about {} by Nocturne's clock, {} minutes after it was armed{own_clock}: {}",
-        utc(guard.fires_at(armed.at)),
+        "{} at about {} by Nocturne's clock, {} minutes after it was armed{own_clock}: {}",
+        if armed.is_due(guard) {
+            "was due"
+        } else {
+            "fires"
+        },
+        utc(guard.fires_at(armed.at_by_the_clock_now())),
         guard.minutes,
         clause(&guard.effect)
     )
@@ -993,11 +1226,29 @@ fn fires(device: &str, guard: &GuardPlan, armed: &Armed) -> String {
 
 /// The same for a switch that is left armed on purpose, and what not to do
 /// until it fires.
-fn still_the_way_back(device: &str, guard: &GuardPlan, armed: &Armed) -> String {
+fn still_the_way_back(run: &Run<'_>, guard: &GuardPlan, armed: &Armed) -> String {
     format!(
         "{}. Nothing has been saved. Cancel it ({}) only once the configuration has been put right by hand: until then it is the way back.",
-        fires(device, guard, armed),
+        run.fires(guard, armed),
         cancelling(guard)
+    )
+}
+
+/// What is said at the end of a change that armed no switch on a device where
+/// an earlier one had left its own.
+fn left_by_another(device: &str, other: &db::ArmedGuard) -> String {
+    format!(
+        "The {} `{}` left armed on `{device}` was not cancelled: unless somebody does ({}), it {} at about {} by Nocturne's clock: {}.",
+        other.guard.name,
+        other.title,
+        cancelling(&other.guard),
+        if other.fires_at() > now_ms() {
+            "fires"
+        } else {
+            "was due"
+        },
+        utc(other.fires_at()),
+        clause(&other.guard.effect)
     )
 }
 
@@ -1005,13 +1256,25 @@ fn still_the_way_back(device: &str, guard: &GuardPlan, armed: &Armed) -> String 
 /// to finish.
 pub(crate) fn left_behind(device: &str, armed: &db::ArmedGuard) -> String {
     let (guard, at) = (&armed.guard, armed.fires_at());
+    let (when, what_now) = if at > now_ms() {
+        (
+            "fires",
+            format!(
+                "Cancel it ({}) only if the device is to stay as it is now.",
+                cancelling(guard)
+            ),
+        )
+    } else {
+        (
+            "was due",
+            "Unless somebody cancelled it there, that has happened by now: look at what the device holds before you do anything else.".to_string(),
+        )
+    };
     format!(
-        "The {} of `{device}` was armed before the change was sent, and nothing has cancelled it since: it {} at about {} by Nocturne's clock ({}). Cancel it ({}) only if the device is to stay as it is now.",
+        "The {} of `{device}` was armed before the change was sent, and Nocturne has not cancelled it: it {when} at about {} by Nocturne's clock ({}). {what_now}",
         guard.name,
-        if at > now_ms() { "fires" } else { "fired" },
         utc(at),
         clause(&guard.effect),
-        cancelling(guard)
     )
 }
 
@@ -1033,8 +1296,14 @@ enum StillArmed {
     Lost(DriverError),
 }
 
-/// Cancel the dead-man switch.
-async fn disarm(run: &mut Run<'_>, cli: &mut Cli, guard: &GuardPlan) -> Result<(), StillArmed> {
+/// Cancel the dead-man switch. A device that answers long after its switch
+/// was due has none any more, whatever it makes of the command.
+async fn disarm(
+    run: &mut Run<'_>,
+    cli: &mut Cli,
+    guard: &GuardPlan,
+    armed: &Armed,
+) -> Result<(), StillArmed> {
     for command in &guard.disarm {
         let still = match cli.session().exec(command).await {
             Ok(output) => match output.error {
@@ -1044,6 +1313,9 @@ async fn disarm(run: &mut Run<'_>, cli: &mut Cli, guard: &GuardPlan) -> Result<(
             Err(err) if session_lost(&err) => StillArmed::Lost(err),
             Err(err) => StillArmed::Refused(err.to_string()),
         };
+        if matches!(still, StillArmed::Refused(_)) && armed.is_gone(guard) {
+            break;
+        }
         let detail = match &still {
             StillArmed::Refused(why) => format!("{why} — {} is still armed", guard.name),
             StillArmed::Lost(err) => {
@@ -1054,7 +1326,17 @@ async fn disarm(run: &mut Run<'_>, cli: &mut Cli, guard: &GuardPlan) -> Result<(
         return Err(still);
     }
     db::guard_cancelled(run.app, &run.device_id);
-    run.step("disarm guard", true, format!("{} cancelled", guard.name));
+    let detail = if armed.is_due(guard) {
+        // That it fired is not claimed: somebody may have cancelled it there.
+        format!(
+            "{} no longer armed: it was due at about {}, and the device answers",
+            guard.name,
+            utc(guard.fires_at(armed.at_by_the_clock_now()))
+        )
+    } else {
+        format!("{} cancelled", guard.name)
+    };
+    run.step("disarm guard", true, detail);
     Ok(())
 }
 
@@ -1072,12 +1354,21 @@ struct Undo<'a> {
     /// The switch an earlier change had left armed, to undo what is still on
     /// the device: "as it was before this change" is then as that one left it.
     inherited: Option<&'a db::ArmedGuard>,
+    /// A switch an earlier change left armed and this one did not replace: the
+    /// plan has none of its own.
+    other: Option<&'a db::ArmedGuard>,
 }
 
 impl Undo<'_> {
     /// The dead-man switch, if one was armed for this change.
     fn guarded(&self) -> Option<(&Armed, &GuardPlan)> {
         Some((self.armed?, self.plan.guard.as_ref()?))
+    }
+
+    /// The same, as long as it can still be armed on a device that answers.
+    fn still_guarded(&self) -> Option<(&Armed, &GuardPlan)> {
+        self.guarded()
+            .filter(|(armed, guard)| !armed.is_gone(guard))
     }
 }
 
@@ -1103,11 +1394,11 @@ async fn perhaps_armed(
             &run.device_id,
             &db::ArmedGuard {
                 guard: guard.clone(),
-                armed_at: armed.at,
+                armed_at: armed.at_by_the_clock_now(),
                 ..earlier.clone()
             },
         );
-        let words = still_the_way_back(&device, guard, armed);
+        let words = still_the_way_back(&run, guard, armed);
         run.step(
             "guard",
             true,
@@ -1132,7 +1423,7 @@ async fn perhaps_armed(
             ),
         ),
         Err(why) => {
-            let fires = fires(&device, guard, armed);
+            let fires = run.fires(guard, armed);
             run.step("guard", false, format!("may be armed: it then {fires}"));
             run.fail(
                 TargetState::GuardFired,
@@ -1173,17 +1464,17 @@ async fn conclude(
     run.result.after_version_id = None;
     let left = match restored {
         Ok(()) => {
-            if let (Some(earlier), Some((armed, guard))) = (undo.inherited, undo.guarded()) {
+            if let (Some(earlier), Some((armed, guard))) = (undo.inherited, undo.still_guarded()) {
                 db::guard_armed(
                     run.app,
                     &run.device_id,
                     &db::ArmedGuard {
                         guard: guard.clone(),
-                        armed_at: armed.at,
+                        armed_at: armed.at_by_the_clock_now(),
                         ..earlier.clone()
                     },
                 );
-                let words = still_the_way_back(&device, guard, armed);
+                let words = still_the_way_back(&run, guard, armed);
                 run.step("guard", true, format!("left armed: it {words}"));
                 run.fail(
                     TargetState::RolledBack,
@@ -1198,7 +1489,7 @@ async fn conclude(
             let (cli, cancelled) = cancel(&mut run, cli, undo, None).await;
             let error = match (cancelled, undo.guarded()) {
                 (Err(why), Some((armed, guard))) => {
-                    let fires = fires(&device, guard, armed);
+                    let fires = run.fires(guard, armed);
                     run.step("guard", true, format!("left armed: it {fires}"));
                     format!(
                         "{so_far}. `{device}` is back as it was before the change, but its {} could not be cancelled ({why}) and is still armed: it {fires}. Nothing is left for it to undo: cancel it by hand ({}) before then, or the device reloads all the same.",
@@ -1206,7 +1497,19 @@ async fn conclude(
                         cancelling(guard)
                     )
                 }
-                _ => said,
+                _ => match (undo.inherited, undo.other) {
+                    // Its time came while this was being undone: what the
+                    // earlier change left is there again, and no switch is.
+                    (Some(earlier), _) if undo.guarded().is_some() => format!(
+                        "{so_far}. `{device}` is back as it was before this change, which is as `{}` left it, and no dead-man switch is armed any more to undo that: put it right, or it stays like this.",
+                        earlier.title
+                    ),
+                    (_, Some(other)) => format!(
+                        "{so_far}. `{device}` is back as it was before this change. {}",
+                        left_by_another(&device, other)
+                    ),
+                    _ => said,
+                },
             };
             run.fail(TargetState::RolledBack, error);
             if let Some(cli) = cli {
@@ -1216,13 +1519,25 @@ async fn conclude(
         }
         Err(left) => left,
     };
-    let words = match undo.guarded() {
-        Some((armed, guard)) => {
-            let words = still_the_way_back(&device, guard, armed);
+    let words = match (undo.still_guarded(), undo.guarded(), undo.other) {
+        (Some((armed, guard)), ..) => {
+            let words = still_the_way_back(&run, guard, armed);
             run.step("guard", true, format!("left armed: it {words}"));
             format!("Its {} is left armed and {words}", guard.name)
         }
-        None => format!(
+        (None, Some((armed, guard)), _) => {
+            db::guard_cancelled(run.app, &run.device_id);
+            format!(
+                "Its {} {}. The device has answered since, so that is over, and nothing has been saved: `{device}` stays like this until somebody puts it right.",
+                guard.name,
+                fires(&device, guard, armed)
+            )
+        }
+        (None, None, Some(other)) => format!(
+            "This change armed no dead-man switch and nothing has been saved. {}",
+            left_by_another(&device, other)
+        ),
+        (None, None, None) => format!(
             "No dead-man switch was armed and nothing has been saved: `{device}` stays like this until somebody puts it right."
         ),
     };
@@ -1245,12 +1560,12 @@ async fn cancel(
     undo: &Undo<'_>,
     lost: Option<DriverError>,
 ) -> (Option<Cli>, Result<(), String>) {
-    let Some((_, guard)) = undo.guarded() else {
+    let Some((armed, guard)) = undo.guarded() else {
         return (Some(cli), Ok(()));
     };
     let lost = match lost {
         Some(err) => err,
-        None => match disarm(run, &mut cli, guard).await {
+        None => match disarm(run, &mut cli, guard, armed).await {
             Ok(()) => return (Some(cli), Ok(())),
             Err(StillArmed::Refused(why)) => return (Some(cli), Err(why)),
             Err(StillArmed::Lost(err)) => err,
@@ -1264,7 +1579,7 @@ async fn cancel(
             )),
         );
     };
-    let cancelled = match disarm(run, &mut cli, guard).await {
+    let cancelled = match disarm(run, &mut cli, guard, armed).await {
         Ok(()) => Ok(()),
         Err(StillArmed::Refused(why)) => Err(why),
         Err(StillArmed::Lost(err)) => Err(err.to_string()),
@@ -1444,6 +1759,15 @@ impl Loss {
         }
     }
 
+    /// After the configuration was read back, with no switch armed to say
+    /// whether the way in is still open.
+    fn of_the_checks(err: DriverError) -> Loss {
+        Loss {
+            when: "while the change was being checked".into(),
+            ..Loss::of_the_change(err)
+        }
+    }
+
     /// Before a verified change was heard to have its dead-man switch
     /// cancelled.
     fn of_the_switch(err: DriverError, guard: &GuardPlan) -> Loss {
@@ -1530,7 +1854,7 @@ async fn lost(mut run: Run<'_>, cli: Cli, undo: &Undo<'_>, loss: Loss) -> Target
     let Some(mut cli) = reconnect(&mut run, cli, undo).await else {
         match undo.guarded() {
             Some((armed, guard)) => {
-                let fires = fires(&device, guard, armed);
+                let fires = run.fires(guard, armed);
                 run.step("guard", true, format!("left armed: it {fires}"));
                 let or_else = or_else
                     .map(|sentence| format!(" {sentence}"))
@@ -1546,7 +1870,10 @@ async fn lost(mut run: Run<'_>, cli: Cli, undo: &Undo<'_>, loss: Loss) -> Target
             None => run.fail(
                 TargetState::Failed,
                 format!(
-                    "{story}, `{device}` is unreachable and no dead-man switch was armed. Check it: its configuration may be half-changed."
+                    "{story}, `{device}` is unreachable and no dead-man switch was armed. Check it: its configuration may be half-changed, and nothing has been saved. Once it answers, \"Roll back…\" on this change works out the way back from what it holds then.{}",
+                    undo.other
+                        .map(|other| format!(" {}", left_by_another(&device, other)))
+                        .unwrap_or_default()
                 ),
             ),
         }
@@ -1612,6 +1939,33 @@ mod tests {
         ] {
             assert_eq!(utc(seconds * 1000 + 999), written, "{seconds}");
         }
+    }
+
+    /// The clock of the PC put an hour on, an hour back, or left alone, since
+    /// the device was told to reload.
+    #[test]
+    fn a_switch_is_timed_by_the_minutes_that_passed_and_not_by_the_clock_of_the_pc() {
+        let guard = GuardPlan {
+            name: "reload timer".into(),
+            minutes: 10,
+            arm: vec!["reload in 10".into()],
+            disarm: vec!["reload cancel".into()],
+            effect: "The device reloads.".into(),
+        };
+        for hours in [-1, 1] {
+            let mut armed = Armed::now(Vec::new());
+            armed.at += hours * 3_600_000;
+            assert!(!armed.is_due(&guard) && !armed.is_gone(&guard), "{hours}");
+            assert!((now_ms() - armed.at_by_the_clock_now()).abs() < 5_000);
+            assert!(fires("SW1", &guard, &armed).starts_with("fires at about "));
+        }
+        let mut armed = Armed::now(Vec::new());
+        armed.at -= 1_500;
+        assert_eq!(
+            armed.at_by_the_clock_now(),
+            armed.at,
+            "what was written down stands"
+        );
     }
 
     #[test]

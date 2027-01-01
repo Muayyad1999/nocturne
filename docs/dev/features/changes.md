@@ -99,7 +99,7 @@ struct Approval { by, at, plan_hashes: Vec<String>, note, confirmed_devices: Vec
 struct TargetResult {                                 // nothing in here holds a secret value: `<hidden>` stands where one was
     state: pending|applying|applied|failed|rolled_back|rollback_failed|skipped|guard_fired, // guard_fired: the dead-man switch will fire and take the change away
     started_at, finished_at,
-    steps: Vec<Step { name, ok, detail, at }>,       // connect, drift check, snapshot, backup, arm guard, apply, verify, rollback, reconnect, guard, disarm guard, save, final backup
+    steps: Vec<Step { name, ok, detail, at }>,       // connect, drift check, snapshot, backup, arm guard, apply, verify, rollback, reconnect, guard, disarm guard, save, final backup; `record` where it could not be written down that the device is being changed
     sent: Vec<CommandOutput>,                         // every configuration line that was sent with the device's answer, values hidden (the planned lines are whole in the plan)
     failed_line: Option<usize>, error: Option<String>,
     before_version_id: Option<i64>, after_version_id: Option<i64>,
@@ -411,11 +411,22 @@ the queue it takes on every link after this one). Every level comes with
 Per device (in `options.parallel` lanes, in target order):
 
 1. Connect; **drift check** (above), of what the device keeps apart as well
-   where the change is about it.
+   where the change is about it. A guard that an earlier change left armed on
+   the device *after* this one was planned is drift too, where the plan has no
+   guard of its own: the device will reload whatever this change does, and
+   nobody who approved it was told. The target is `failed`, nothing sent, and
+   the words say to plan again. (A plan with a guard puts its own in that
+   one's place; one that was planned with the earlier guard known and arms
+   none says at its end that the earlier one still fires, and when.)
 2. Snapshot what verification needs (`collect::run_on` for neighbors /
    interfaces / routes as requested) — best effort: a kind the platform
    cannot collect disables that check with a note, it does not fail the change.
-3. Store the pre-change running-config (`before_version_id`), pin it.
+3. Store the pre-change running-config (`before_version_id`), pin it. Then
+   write into the change itself that this device is being worked on (target
+   `applying`, with the steps so far and the version to get back to): from
+   here on the device may be changed, and this is what is left to go by if
+   Nocturne does not live to write more. If that cannot be written the device
+   is `failed` and nothing is sent.
 4. **Guard**: when the profile has a `config.guard`, the device has
    something saved for it to go back to (Planning, step 7), and
    `options.guard_minutes` is set or the risk is high at least, arm it
@@ -432,7 +443,10 @@ Per device (in `options.parallel` lanes, in target order):
    from the change (store collection `changes.guards`, one per device, removed
    when Nocturne cancels it): the change itself is written down only when a
    device is done with, and starts over when it is planned again, and the
-   switch fires all the same.
+   switch fires all the same. It is kept *before* the command that arms it is
+   sent, and taken back (or the earlier one put back) when the device refuses
+   it: a crash in between must not leave a timer running that is written down
+   nowhere.
 
    Where a guard could not be armed nothing is sent, but the device may have
    taken the command all the same: the session died before its answer was
@@ -476,15 +490,23 @@ Per device (in `options.parallel` lanes, in target order):
    the change has not proved that it leaves the way in open) — reconnect (3
    attempts over ~60 s). If reachable, roll back; what a rollback already
    under way left to do is worked out from what the device holds, the plan's
-   own is not sent twice. Lost a second time, that is where it ends. If not
+   own is not sent twice. Lost a second time, that is where it ends. Without
+   a guard nothing proves the way in open after the checks, and a check that
+   only reads says `not_run` when the session has died under it: so where a
+   check was not run and no guard is armed, the prompt is asked for once more,
+   and no answer is a session lost during verify. If not
    reachable, the result is `guard_fired` when a guard was armed (with when it
    fires and what it does; and, where the session died over the command that
    cancels it, that the device keeps the change unsaved if it did take that)
    or `failed` with "the device is unreachable and no dead-man switch was
-   armed".
+   armed"; that one may hold the change, and can be undone on demand (below)
+   once it answers.
 8. Disarm the guard — after a verified change, or a rollback that put the
    device back; save if `options.save` (a verified change only); store the
-   post-change version (`after_version_id`); done.
+   post-change version (`after_version_id`); done. A verified change that
+   could not be saved is `applied`, and `error` says that the device loses it
+   when it restarts, why it was not saved, and how to save it by hand (or that
+   the session was lost over the save, and whether it is saved is not known).
 
    **A rollback that leaves the device different keeps the guard armed.**
    The guard exists for the device the pipeline cannot put back, and its
@@ -516,14 +538,25 @@ Per device (in `options.parallel` lanes, in target order):
    saved, and `error` says how to keep the change: cancel the guard by hand,
    then save.
 
+   **A guard whose time has come** while Nocturne was still at work (the
+   device out of reach for longer than its minutes, a rollback that took long)
+   is not said to be about to fire, but to have been due. On a device that
+   answers more than a minute after that there is none any more, whatever it
+   says to the command that cancels it: a rollback that put the device back is
+   then plainly `rolled_back`, and one that did not says that the reload has
+   been and that nothing will put the device back by itself. The minutes are
+   counted by a clock nobody can set; if the PC's own clock was put to another
+   time while the change ran, the time given, and the one kept in
+   `changes.guards`, are by the clock as it is now.
+
    **A guard this change took over from an earlier one** (Planning, step 7)
    stays armed when this change is rolled back: "as it was" is then as the
    earlier one left the device, whose way back the reload still is. `error`
    says so, and names that change.
 
    **An apply that Nocturne did not live to finish** (below) says it too: the
-   guard of a device it had reached is still armed, and the target's `error`
-   gives the time it fires, or fired.
+   guard of the device it was working on is still armed, so the target is
+   `guard_fired`, and its `error` gives the time it fires, or fired.
 
    The `error` of a lab router left like that, copied from a test run (a
    change that creates vty lines 5 to 15, which the engine never takes away,
@@ -544,10 +577,34 @@ Nothing is ever applied "blind": no bulk paste, no partial plan, no retry
 that re-sends lines without re-reading the device.
 
 Cancelling an apply: finish or roll back the device in flight, skip the
-rest. An app shutdown mid-apply is the same; on the next start, changes found
-in `applying` are marked `failed` with "Nocturne was closed during the apply
-— check these devices" and the devices listed, each with the guard that was
-armed on it.
+rest. An app shutdown mid-apply cancels the job the same way, but the process
+does not wait for the device in flight to be finished.
+
+**An apply nobody finished.** On the next start, every change found in
+`applying` is closed, each by itself (a record that cannot be read does not
+keep the others from it):
+
+* a device nothing had been sent to is `skipped`, and `error` says that this
+  change did not touch it: nobody has to go and look;
+* a device that was being worked on is `failed`, or `guard_fired` when this
+  apply had armed its guard (with when it fires, and how to cancel it; or, when
+  its time has passed, that the device has probably been through it). `error`
+  says to check it, that it may be half-changed, and which version it had
+  before; a step `apply` (`ok: false`) says that nothing was written down after
+  the change began. It can be undone on demand;
+* a device that was done with keeps its result.
+
+The change's state follows from its devices as after any apply, except that one
+in which no device was touched is `failed` and not `cancelled`: nobody
+cancelled it, and it can be planned again. The audit entry
+`changes.interrupted` names the devices to check.
+
+Two faults inside Nocturne end the same way without a restart. An internal
+error while it works on one device closes that device like this, and the others
+are finished as usual. A store that refuses a write (a full disk, a file held
+by another program) never ends an apply: a result is written with the next one,
+and the outcome is tried for some seconds; a change whose outcome could not be
+written at all is closed like an interrupted one as soon as the store takes it.
 
 ## On-demand undo
 
@@ -584,12 +641,14 @@ like any change's.
 
 Decisions:
 
-* **Which devices.** A device the original change left changed — `applied`,
-  `rollback_failed` or `guard_fired` — and whose configuration from before was
+* **Which devices.** A device the original change left changed or may have —
+  `applied`, `rollback_failed`, `guard_fired`, or `failed` once sending had
+  begun (its steps have `apply`: the session was lost for good with no guard
+  armed, or Nocturne was closed) — and whose configuration from before was
   backed up. `device_ids` narrows it to those named (by id, name or address).
   A device named that cannot be undone is refused with the reason (`invalid`):
   not one of the change's devices; not left changed (it was skipped, rolled
-  back, failed, or never reached); no backup of what it had before was kept;
+  back, failed before anything was sent, or never reached); no backup of what it had before was kept;
   that backup can no longer be read. When nobody named it, a device of the
   last two kinds is left out and the undo's description says why; one never
   changed is simply not offered. Nothing to undo at all is `invalid`. A change
@@ -608,6 +667,11 @@ Decisions:
 * **A device that cannot be reached** when the undo is planned leaves the undo
   in `draft` with the planning error, like any change; plan it again when the
   device answers.
+* **What it put back.** Once the undo is applied, each device it put back reads
+  `rolled_back` in the original, with a step `undone`. What the original's
+  `error` told a person to do about that device (save it by hand, wait for its
+  guard, go and look) is over and goes; the steps still say what happened. An
+  undo that Nocturne did not live to finish counts for the devices it had done.
 * **One at a time.** While an undo of a change is not finished (`draft`,
   `planned`, `approved`, `applying`), asking for another is refused
   (`conflict`, naming it, `details.change_id`). Once it is cancelled, rolled
@@ -1179,6 +1243,17 @@ same after a failed check and after a lost session reached again: the guard
 still armed and never cancelled, nothing saved, the words with the switch's
 own answer.
 
+An apply nobody finishes (`tests/interrupted.rs`): Nocturne is killed after
+every single line it types to the first of two fake switches, with a guard and
+without, and started again on the same data folder: no change reads as being
+applied, a switch that holds some of it is named with its way back, which is
+then planned, one whose reload timer runs is `guard_fired` with the time, and
+the second is said not to have been touched; a fault on one device does not
+drop the session of another; a store that refuses to write for two seconds
+costs neither the other device nor the record; nothing is sent to a device
+while it cannot be written down that it is; and a record that cannot be read
+does not keep the others from being closed.
+
 The guard when something goes wrong with it, or with the session that has to
 arm or cancel it (`tests/guard.rs`, the fake switch; the session is cut at one
 exact line, which the switch never receives, or receives and is not heard to
@@ -1200,7 +1275,16 @@ leaves the timer armed for what the first one left; a device put right by hand
 in the meantime is an ordinary one, whose timer goes with the next change; the
 assistant, which may change any other lab device, may not change one that is
 waiting for its reload; a guard whose time has passed is not one that is
-armed; a plan that arms a guard names the unsaved lines a reload would take
+armed; a guard whose time comes while the switch is out of reach is not said to be
+armed, or about to fire, whatever the switch answers to its cancelling (put
+back, not put back, never reached again; tokio's clock stands in for the
+minutes), and its time is by the PC's clock as it is set now; a change planned
+before an earlier one left its guard is sent back to planning, one that arms
+none on purpose says at its end that the earlier one fires, and a guard the
+switch refuses leaves the earlier one on record; a session that dies while the
+checks are read, with no guard, is not a change that passed them, and the way
+back is there once the switch answers; a change that could not be saved says
+so; a plan that arms a guard names the unsaved lines a reload would take
 away, no secret among them, and one that arms none does not; a certificate
 printed two ways is no such line, and a saved configuration the device did not
 write is not compared line by line; a device that will not show what it has

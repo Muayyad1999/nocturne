@@ -1049,7 +1049,21 @@ async fn start_apply(app: &App, mut change: Change, origin: &str) -> AppResult<S
                 AppError::internal("the change was not stored before the apply started")
             })?;
             let app = ctx.app().clone();
-            let outcome = apply::run(app, ctx, change_id).await;
+            let outcome = apply::run(app.clone(), ctx, change_id.clone()).await;
+            // The one way an apply ends without having written down how: the
+            // store would not take it. Left `applying`, the change could be
+            // neither cancelled, undone nor deleted until the next start.
+            if outcome.is_err()
+                && let Ok(mut change) = db::get(&app, &change_id)
+                && change.state == ChangeState::Applying
+                && let Err(err) = db::abandon(
+                    &app,
+                    &mut change,
+                    "Nocturne could not write down how the apply ended",
+                )
+            {
+                tracing::error!(%err, change_id, "a change that is over still reads as being applied");
+            }
             drop(claim);
             outcome
         },
