@@ -2113,6 +2113,44 @@ fn a_busy_level_nobody_read_is_named_whatever_another_hour_measured() {
 }
 
 #[test]
+fn a_busy_level_nobody_read_beside_a_channel_is_named_as_well() {
+    // Half of the time somebody is on 5825/20, edge to edge with 5795/40, and
+    // the survey printed no level for him. Put 10 dB over the floor he is too
+    // weak to count; at -50 dBm the busy half of the time would be his. Which
+    // it is, nobody measured.
+    let beside = |centre: u32, level: Option<f64>| {
+        let mut input = t1_achieving();
+        let mut survey = usage(
+            "m",
+            End::Master,
+            &[(5745, 20, -70.0, 60.0), (centre, 20, 0.0, 50.0)],
+        );
+        survey.rows.last_mut().unwrap().max_signal_dbm = level;
+        input.link.master.surveys = vec![fresh(survey)];
+        evaluate(&input)
+    };
+    let strong = beside(5825, Some(-50.0));
+    assert_eq!(scored(&strong, ch(5795, 40)).ends.master.busy, 0.5);
+    assert!(scored(&strong, ch(5795, 40)).assumed.is_empty());
+
+    let named = vec!["busy level at the master on 5795/40".to_string()];
+    let unread = beside(5825, None);
+    let candidate = scored(&unread, ch(5795, 40));
+    assert_eq!(candidate.ends.master.busy, 0.0);
+    assert_eq!(candidate.evidence.master, Class::Measured);
+    assert_eq!(candidate.assumed, named);
+    assert!(unread.trial);
+    // The channel in use ends 40 MHz below him, where nothing leaks: what it
+    // would give rests on no guess.
+    assert!(scored(&unread, ch(5755, 40)).assumed.is_empty());
+
+    // As far from both, he reaches neither, however strong he is.
+    let far = beside(5865, None);
+    assert!(scored(&far, ch(5795, 40)).assumed.is_empty());
+    assert!(!far.trial);
+}
+
+#[test]
 fn evidence_for_the_channel_in_use_is_asked_for_as_well() {
     // The master measured 5795/40, and only scanned the channel in use,
     // where it decoded a neighbour: the gain is the difference of a

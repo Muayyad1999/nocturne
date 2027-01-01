@@ -36,7 +36,7 @@ use std::collections::BTreeSet;
 use crate::channel::{Channel, Span};
 use crate::level::{db, hundredths, lin, meets};
 use crate::rate::RateTable;
-use crate::survey::{BinState, Bins, Coverage, End, Peer, combine, heard_on};
+use crate::survey::{Bin, BinState, Bins, Coverage, End, Peer, combine, heard_on};
 
 use super::input::{EndInput, Leak, OwnRadio, Policy, Verdict};
 use super::key;
@@ -411,6 +411,7 @@ impl<'a> EndEvidence<'a> {
         let mut busy_sum = 0.0;
         let mut busy: f64 = 0.0;
         let mut counting = Vec::new();
+        let mut busy_level = false;
         for &k in &inside {
             let bin = self.bins.get(k).expect("every bin inside is known");
             quiet += lin(bin.q_dbm);
@@ -431,6 +432,10 @@ impl<'a> EndEvidence<'a> {
             let Some(leak) = arith.leak_db(gap) else {
                 continue;
             };
+            // Whether it lends its busy fraction at all goes by its level, so
+            // one nobody read is an assumption also where the figure put in
+            // its place is too low to count.
+            busy_level |= level_not_read(bin);
             let leaked = bin.p_dbm - leak;
             busy_sum += lin(leaked);
             if meets(leaked, arith.quiet_bin_dbm) {
@@ -461,7 +466,7 @@ impl<'a> EndEvidence<'a> {
         // every network heard were always transmitting"); "not ruled out" is
         // true only where nothing at all was decoded.
         let (mut all_measured, mut any_heard, mut in_busy_hours) = (true, false, true);
-        let (mut busy_level, mut occupancy) = (false, false);
+        let mut occupancy = false;
         for k in &counting {
             let bin = self.bins.get(*k).expect("a counting bin is known");
             match bin.state {
@@ -472,11 +477,7 @@ impl<'a> EndEvidence<'a> {
                 }
                 BinState::NothingDecoded => all_measured = false,
             }
-            // A level measured at another hour does not say how strong the bin
-            // was when it was busy and nobody read a level: what it is
-            // counted at stays an assumption, also where it is not the
-            // assumed figure that counts.
-            busy_level |= bin.p_assumed || bin.state == BinState::LevelAssumed;
+            busy_level |= level_not_read(bin);
             occupancy |= bin.state == BinState::Heard;
         }
         let class = match (all_measured, any_heard) {
@@ -599,6 +600,13 @@ impl<'a> EndEvidence<'a> {
         }
         Ok(rate)
     }
+}
+
+/// A level measured at another hour does not say how strong the bin was when it
+/// was busy and nobody read a level: what it is counted at stays an assumption,
+/// also where it is not the assumed figure that counts.
+fn level_not_read(bin: &Bin) -> bool {
+    bin.p_assumed || bin.state == BinState::LevelAssumed
 }
 
 fn no_table(c: &Channel) -> String {
