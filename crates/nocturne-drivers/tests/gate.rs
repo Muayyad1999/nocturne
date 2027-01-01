@@ -1290,6 +1290,29 @@ fn a_mistake_in_the_policy_is_named_with_its_place() {
     );
 }
 
+/// What `docs/profiles.md` says of its example, asked of that example.
+#[test]
+fn the_example_of_the_guide_does_what_the_guide_says() {
+    let guide = include_str!("../../../docs/profiles.md").replace("\r\n", "\n");
+    let block = guide
+        .split("```yaml\n")
+        .filter_map(|rest| rest.split("```").next())
+        .find(|block| block.contains("id: example_line\n"))
+        .expect("the example is in the guide");
+    let (mut registry, _) = Registry::builtin();
+    let platform = registry.add(block, Origin::User).unwrap();
+    for (line, class) in [
+        ("show run | inc vlan|interface", ReadOnly),
+        ("show clock ; show log | last 50", ReadOnly),
+        ("show run | red flash:x", Change),
+        ("show tech", Change),
+        ("show clock ; do reload", Dangerous),
+    ] {
+        let verdict = platform.policy().classify(line);
+        assert_eq!(verdict.class, class, "{line}: {}", verdict.reason);
+    }
+}
+
 /// The types a person writes are kept as text and read again, so a key that is
 /// written must come back as it was.
 #[test]

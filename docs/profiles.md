@@ -430,22 +430,107 @@ identifies it just as well. If nothing matches, the session stays on
 | Key | Meaning |
 |---|---|
 | `read_only` | Patterns for commands that only display things. Everything else is a change. |
+| `change` | `{match, says}` pairs for commands that look like a read and are none, tested before `read_only`. `says` is shown after the command, so that a person knows what to write instead. |
 | `disruptive` | Patterns for commands that change no configuration but interrupt service while they run: a radio survey, which takes the radio off the air. |
 | `dangerous` | Patterns for commands that can take the device, its configuration or its software away: `reload`, `erase`, `format`, `delete`, `write erase`, `/system reset-configuration`, a factory reset. |
-| `shell` | `true` when the CLI is a POSIX shell: `|`, `&&`, `||` and `&` then chain separate commands, each classified on its own, and a line with a redirection or a command substitution is never read-only. |
+| `runs` | Patterns for what may stand in front of another command and runs it: `^do\s+`, `^sudo\s+`. What follows is tried on `dangerous` and `disruptive` too. |
+| `line` | How this CLI takes a line apart: what a `|`, a `;`, a quotation mark or a bracket means. Below. |
+| `shell` | `true` when the CLI is a POSIX shell. The shell's own rules then take the place of `line`. |
 
-Patterns are matched case-insensitively against the trimmed command. On a
-network CLI, `|` is an output filter, so `show run | include vlan` stays
-read-only — but `| redirect`, `| tee`, `| save` and the like write somewhere
-and make it a change.
+A line is a read only when Nocturne can take **all** of it apart the way the
+device does, and every part is on a list: the command on `read_only`, what
+follows each `|` on `line.filters`, what stands in square brackets on
+`line.inside`. Anything else is a change. An unprotected `>` or `<` is never
+part of a read, nor is a control character (a key press to the device: Ctrl+U
+takes back what was typed before it), a character that is not ASCII, or a line
+of more than 1000 characters.
+
+A profile that says nothing about `line` gets the strictest reading there is,
+since an unknown device may be anything: each of
+``; & < > ` $ ( ) [ ] { } !`` makes the line a change, between quotes as well.
+After a `|` it may use these filters, by their full names: `begin`, `count`,
+`display`, `except`, `exclude`, `find`, `grep`, `include`, `last`, `match`,
+`no-more`, `section`. So say only what makes the device *less* strict, and take
+it from the maker's documents or a device you tried it on.
+
+| `line` key | Meaning |
+|---|---|
+| `plain` | The characters that are only text on this CLI: `"()[]"` on IOS, where a search pattern needs them. |
+| `separators` | Characters that end one command and start the next. Each command is judged by itself. |
+| `quotes` | The quotation marks, each with the characters that act between two of them all the same: `{'"': '$`'}`. A mark that is not named protects nothing. |
+| `escape` | Between two quotation marks, the character that makes the next one plain text: `\`. |
+| `path` | The character between the menus of a path, which this CLI takes for a blank. With `/`, `/ip/address/print` is judged as `/ip address print`, on every list. |
+| `inside` | Patterns for the commands that may stand in `[ ]` in a read. The command around them sees an allowed one as `[]`. |
+| `filters` | What may follow a `|`, by full name. Naming any replaces the ones above. `{}` means this CLI has none. |
+| `short_filters` | `true` when a filter may be shortened as long as it means one: `| inc`. |
+
+A filter is a pattern for everything that may follow its name (`''` for
+nothing), or a mapping (`{}` takes any text):
+
+| Filter key | Meaning |
+|---|---|
+| `takes` | That pattern. |
+| `to_end` | `true` when the filter searches for all the rest of the line, so that a `|` without a blank before it means "or": `| include vlan|interface` on IOS. |
+| `exact` | `true` for a program, which has no short form. |
+| `does` | For a filter that does more than filter: what it does. It never stands in a read, and neither does a short form that could mean it. |
+
+```yaml
+# profile
+id: example_line
+name: Example (how a line is read)
+description: A CLI with filters after a pipe, two commands on a line and quotation marks.
+maturity: experimental
+policy:
+  read_only: ['^show\s+\S']
+  change:
+    - {match: '^show tech\b', says: 'writes an archive; `show tech brief` would be a read'}
+  dangerous: ['^reload\b']
+  runs: ['^do\s+']
+  line:
+    plain: '()[]{}!'
+    separators: ';'
+    quotes: {'"': '$`'}
+    short_filters: true
+    filters:
+      include: {to_end: true}
+      count: ''
+      last: '\d+'
+      redirect: {does: writes a file}
+```
+
+On this device `show run | inc vlan|interface` is a read, and so is
+`show clock ; show log | last 50`. `show run | red flash:x` is a change, and
+the reason says what `red` is short for. `show clock ; do reload` is dangerous.
+
+With `shell: true` every command between `;`, `&&`, `||` and `|` is judged by
+itself, without its quotes, so `"ss" -'K'` is `ss -K`. Whatever a shell would
+put something else in the place of (`$x`, `$(…)`, `*`, `~`, `{a,b}`) is never
+part of a read unless two single quotes protect it. Three things differ:
+
+* `read_only`, `change` and the filters are matched **exactly as written**,
+  since `ss -k` and `ss -K` are two commands. Everywhere else, and on
+  `dangerous` and `disruptive` always, capitals make no difference.
+* `line.filters` is the only key of `line`: programs that may stand after a
+  `|`, each with a pattern for what it may be given. At the start of a line
+  such a program would wait for the keyboard, so there it needs an entry in
+  `read_only` that names a file.
+* Look up each program in its manual page for the options that write, set,
+  kill, restart or never end, and list the options that read instead of
+  writing `-\w+`. `sort -o` writes a file, `ss -K` closes connections.
+
+A blank between two quotation marks is not the space between two words: a
+pattern sees it as `\u2423` (`[^\s]` matches it, `\s` does not).
 
 Write one space where the device takes any number of them: `dangerous` and
 `disruptive` are also tried with every run of blanks as one, so a second space
-does not take a command off its list. A control character in a command is a key
-press on the device: Ctrl+U takes back what was typed before it, Ctrl+L takes
-back nothing. So what stands on either side of one is judged as a command by
-itself, and both sides together as one, and a line that holds one is never
-read-only.
+does not take a command off its list. Both are tried on every part of a line
+that the device could run by itself, whatever it stands in: after a separator,
+in brackets, on either side of a key press. So the class of a line that is no
+read is the true one.
+
+A flood is no read either: it can fill a link and the processor of the device.
+The shipped types let a ping send up to 1000 packets and not without a wait
+between them.
 
 The four classes go from harmless to worst — read-only, change, disruptive,
 dangerous — and a line with several commands on it is as bad as its worst
@@ -474,10 +559,10 @@ radio off the air and can only be run as a survey. List every command that takes
 device off the air, including those the vendor says nothing about: a command
 left off the list is taken for whatever `read_only` makes of it.
 
-Write the read-only patterns tightly. `^/ip route print` is read-only;
-`^/ip route print file=routes` writes a file and must not be. Because there
-is no "not" in these patterns, the trick is to anchor the end and list the
-arguments the read action really takes.
+Write the read-only patterns tightly. `^/ip route print` also matches
+`/ip route print file=routes`, which writes a file. Because there is no "not"
+in these patterns, anchor the end and list the arguments the read action
+really takes; `change` then says why the others are refused.
 
 ### `collect`
 
@@ -1199,6 +1284,9 @@ anonymise and cite it.
       read-only; nothing that changes state does. Destructive commands are in
       `dangerous`; commands that take the device off the air while they run
       without changing anything (a radio survey) are in `disruptive`.
+- [ ] `policy.line` says what the maker's documents say about `|`, `;`, `>`,
+      brackets and quotation marks, and every filter that writes, mails or
+      runs something is named with `does` or left out.
 - [ ] `config.ignore` makes two fetches of an untouched device compare equal.
 - [ ] `config.guard` is filled in, or its absence is explained in a comment.
 - [ ] Each collector checked against real output of several devices — a

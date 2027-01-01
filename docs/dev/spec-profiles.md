@@ -248,6 +248,19 @@ Every non-abstract profile fills, as far as the platform allows:
   `policy::DISRUPTIVE_REFUSAL` ("takes the radio off the air; it can only be
   run as a survey, from Monitoring → Radio links"), which is what a refusal
   of one says in place of "go through a change".
+  A line is a read only when all of it can be taken apart by the platform's
+  grammar and every part is on a list. The grammar is `policy.line`
+  (`policy::LineSpec`), or the shell's own with `shell: true`; a profile that
+  says nothing gets the strictest. `policy.change` holds the commands that look
+  like a read and are none, each with what a person is told; `policy.runs` what
+  stands before another command and runs it. `docs/profiles.md`, `policy`, is
+  the description of all of it. What is judged is what is sent: nothing may
+  change a command between `classify` and the session, and
+  `CliSession::fetch_config` judges the command of `config.running` and
+  `config.startup` itself. `tests/gate.rs` holds the lines that once got past
+  and the reads of an ordinary day; `tests/shells.rs` runs what the gate calls
+  a read in real shells (`NOCTURNE_GATE_LINES`, `NOCTURNE_GATE_SEED` and
+  `NOCTURNE_GATE_BUSYBOX` say how many lines, which, and where a busybox is).
 * `collect`: as many kinds as the platform exposes — `facts`, `interfaces`
   (state, description, MAC, MTU, speed/duplex, IPs, VLAN/mode where
   applicable, counters), `neighbors` (LLDP and the vendor protocol — CDP,
