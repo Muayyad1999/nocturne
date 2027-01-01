@@ -1206,11 +1206,12 @@ async fn a_tower_that_had_the_station_before_does_not_hold_the_link_of_the_one_t
     let before = net.device("TOWER-B").await;
     let on_it = [peer("wlan1", B, "house")];
     net.read(&before, &[master("wlan1", C)], &on_it).await;
-    // Who is registered on this one was read before its radios ever were,
-    // so no read has been counted in which it had that station.
+    // The row of this one's radio was left out when its stations were read,
+    // so no read has been counted in which it had this station.
     let tower = net.device("TOWER-A").await;
-    net.read_peers(&tower, &on_it).await;
-    net.read_radios(&tower, &[master("wlan1", A)]).await;
+    net.read(&tower, &[master("wlan2", D)], &on_it).await;
+    net.read_radios(&tower, &[master("wlan1", A), master("wlan2", D)])
+        .await;
     let ends = json!([
         {"device_id": tower, "interface": "wlan1"},
         {"mac": B, "seen_as": "house"},
@@ -1462,6 +1463,29 @@ async fn what_a_device_prints_twice_is_there_once() {
     let unread = twice(peer("wlan1", "4c:5e:c:0:0:b", "HOUSE"));
     net.read(&tower, &[master("wlan1", A)], &unread).await;
     assert_eq!(net.link().await["state"], "held");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_station_that_two_radios_of_one_device_have_makes_no_link_with_either() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let radios = [master("wlan1", A), master("wlan2", D)];
+    // It went from one to the other, and the one it left has not noticed.
+    let stations = [peer("wlan1", B, "house"), peer("wlan2", B, "house")];
+    for _ in 0..3 {
+        net.read(&tower, &radios, &stations).await;
+    }
+    assert_eq!(net.links().await, Vec::<Value>::new());
+    for (one, other) in [("wlan1", "wlan2"), ("wlan2", "wlan1")] {
+        assert_eq!(
+            net.unpaired("TOWER-A", one).await,
+            format!(
+                "its station, house (4c:5e:0c:00:00:0b), is registered on TOWER-A {other} as well"
+            )
+        );
+    }
+    net.read(&tower, &radios, &stations[1..]).await;
+    assert_eq!(net.link().await["ends"][0]["interface"], "wlan2");
 }
 
 #[tokio::test(start_paused = true)]
