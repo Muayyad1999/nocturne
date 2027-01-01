@@ -29,6 +29,21 @@
   white-space: nowrap;
 }
 
+/*
+ * Where the window is narrow the facts on the right give way first, and the
+ * live state on the left is scrolled rather than drawn over.
+ */
+.side:first-child {
+  flex-shrink: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.side:last-child {
+  flex-shrink: 1000;
+  overflow: hidden;
+}
+
 button.item {
   transition:
     background-color var(--dur-fast) ease-out,
