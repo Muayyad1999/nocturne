@@ -763,6 +763,142 @@ fn what_tells_a_key_from_other_text_stays_with_it() {
     );
 }
 
+/// Nocturne hides a password by the word in front of it. A read that leaves the
+/// word out, or cuts it off, would show the password to a person and to a model.
+#[test]
+fn no_read_shows_a_password_without_the_word_that_tells_it_is_one() {
+    rule(
+        &[
+            (
+                "linux",
+                &[
+                    "sysctl -n -a",
+                    "sysctl -n net.ipv4",
+                    "sysctl -n net/ipv6/conf/eth0.100",
+                    "sysctl -n net.ipv6.conf.all",
+                    "sysctl -a | cut -d= -f2",
+                    "sysctl -a | grep ipv4 | awk '{print $3}'",
+                    "sysctl net.ipv6.conf | rev",
+                    "sysctl -a | grep -o '= .*'",
+                    "grep -oP '(?<=wpa-psk ).*' /etc/network/interfaces",
+                    "grep wpa /etc/network/interfaces --only-matching",
+                    "tail -c 20 /etc/network/interfaces",
+                    "cat -A /etc/network/interfaces",
+                    "cat /etc/network/interfaces | awk '{print $2}'",
+                    "cat /etc/network/interfaces | cat -T",
+                    "grep wpa /etc/network/interfaces | cut -d' ' -f4",
+                    "cat /etc/fstab | cut -d= -f3",
+                    "vtysh -c 'show running-config' | awk '{print $4}'",
+                    "vtysh -c 'show run' | tail -c 200",
+                ],
+            ),
+            (
+                "cisco_nxos",
+                &[
+                    "show running-config | cut -c 20-200",
+                    "show running-config | include password | cut -d : -f 2",
+                    "show running-config | tr p x",
+                ],
+            ),
+            ("cisco_xr", &["show running-config | utility cut -c 20-90"]),
+            (
+                "juniper_junos",
+                &[
+                    "show configuration | trim 40",
+                    "show configuration | display set | trim 40",
+                    "show configuration | tri 40",
+                ],
+            ),
+            (
+                "mikrotik_routeros",
+                &[
+                    "/ppp secret get 0 password",
+                    "/ppp secret get [find name=joe] password",
+                    "/ppp secret get joe value-name=password",
+                    "/ppp secret get 0 pass",
+                    "/ppp secret get 0 pa",
+                    "/ppp/secret/get 0 passwor",
+                    "/tool e-mail get password",
+                    "/tool e-mail get \"password\"",
+                    "/tool e-mail get \"\\70assword\"",
+                    "/radius get 0 sec",
+                    "/interface wireguard get wg1 priv",
+                    "/interface l2tp-client get 0 ipsec-secret",
+                    "/interface l2tp-client get 0 i",
+                    "/interface wifi security print proplist=name,security.passphrase",
+                    "/interface vrrp get [/interface vrrp find] password",
+                    ":put [/ppp secret get [find name=joe] pas]",
+                    ":put [/ppp secret get 0 password]",
+                    ":put [/ppp/secret/get 0 password]",
+                    "/ppp secret print proplist=password",
+                    "/ppp secret print proplist=name,password",
+                    "/ppp secret print as-value proplist=password",
+                    "/interface wireless security-profiles get 0 wpa2-pre-shared-key",
+                    "/interface wireguard get wg1 private-key",
+                    "/interface wireguard peers get 0 preshared-key",
+                    "/radius get 0 secret",
+                    "/snmp community get 0 name",
+                    "/snmp community print proplist=name",
+                ],
+            ),
+        ],
+        &[
+            (
+                "linux",
+                &[
+                    "sysctl -a",
+                    "sysctl -a | grep rp_filter",
+                    "sysctl -n net.ipv4.ip_forward",
+                    "sysctl -n kernel.hostname",
+                    "sysctl -n net.ipv6.conf.eth0.forwarding",
+                    "sysctl net.ipv4.ip_forward | awk '{print $3}'",
+                    "cat /etc/network/interfaces",
+                    "cat /etc/network/interfaces | grep -i iface",
+                    "grep -A3 eth0 /etc/network/interfaces",
+                    "cat /etc/hosts | awk '{print $1}'",
+                    "cat /etc/fstab",
+                    "vtysh -c 'show running-config'",
+                    "vtysh -c 'show ip route' | awk '{print $2}'",
+                ],
+            ),
+            (
+                "cisco_nxos",
+                &[
+                    "show running-config | include password",
+                    "show ip arp | sort",
+                ],
+            ),
+            ("cisco_xr", &["show running-config | utility egrep bgp"]),
+            ("juniper_junos", &["show configuration | display set"]),
+            (
+                "mikrotik_routeros",
+                &[
+                    "/ppp secret print",
+                    "/ppp secret print detail",
+                    "/ppp secret get 0",
+                    "/ppp secret get 0 name",
+                    "/ppp secret get 0 profile",
+                    "/ppp secret get 0 service",
+                    "/ppp secret print proplist=name,profile,service",
+                    "/interface wireguard get wg1 public-key",
+                    "/interface wireguard print proplist=name,public-key,listen-port",
+                    "/interface get ether1 name",
+                    "/ip service get ssh port",
+                    "/ip ssh get host-key-size",
+                    "/snmp community get 0 addresses",
+                    ":put [/system resource get uptime]",
+                ],
+            ),
+        ],
+    );
+    says("linux", "sysctl -n -a", &["keys", "net.ipv4.ip_forward"]);
+    says(
+        "cisco_nxos",
+        "show running-config | cut -c 20-200",
+        &["password"],
+    );
+}
+
 /// `sudo` can wait for a password in a session nobody looks at, and makes every
 /// file readable.
 #[test]
@@ -895,6 +1031,7 @@ fn a_dangerous_command_is_dangerous_in_every_form_it_can_be_written_in() {
                 "/system package apply-changes",
                 "/system backup lo name=x",
                 "/system script ru x",
+                "/system script r 0",
                 "/system routerboard upg",
                 "/file rem x",
                 "/file r x",

@@ -170,6 +170,7 @@ compared:
   - show running-config | include vlan|interface
   - 'show running-config | redirect flash:x'
   - 'show running-config | r flash:x'
+  - 'show running-config | cut -c 20-200'
   - show logging
   - show logging follow
   - show tech-support
@@ -194,8 +195,10 @@ compared:
   - /interface monitor-traffic ether1
   - /interface monitor-traffic ether1 once
   - '/interface get [find name=ether1] running'
+  - /ppp secret get 0 password
   - ss -tulpn
   - ss -K
+  - sysctl -n -a
   - ethtool eth0
   - ethtool -r eth0
   - sensors

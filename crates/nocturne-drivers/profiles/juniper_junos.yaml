@@ -280,8 +280,9 @@ policy:
       match: {}
       no-more: ''
       resolve: '(?:full-names)?'
-      trim: '\d+'
       append: {does: writes a file}
+      # Nocturne finds a password by the word that stands before it.
+      trim: {does: 'shows a password without the word that tells it is one, so Nocturne could not hide it'}
       hold: {does: waits at the end of the output for a key}
       clipboard: {does: changes the clipboard of the session}
       refresh: {does: goes on until somebody stops it}

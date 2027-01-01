@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 
 use nocturne_app::App;
 use nocturne_app::AppError;
-use nocturne_app::collect;
+use nocturne_app::collect::{self, ProblemCode};
 use nocturne_app::connect::Cli;
 use nocturne_drivers::hier::{ConfigTree, Syntax};
 use nocturne_drivers::ifname;
@@ -115,10 +115,37 @@ pub fn exact_configuration(intent: &Intent) -> Option<String> {
     }
 }
 
-/// Run every check the options ask for. `before` is the configuration the
+/// One thing to look at after a change.
+#[derive(Clone, Debug)]
+pub enum Look {
+    Config,
+    /// Which policies the device reports attached, where the plan decides it.
+    Qos,
+    /// A kind of state, compared with what it was before the change.
+    State(Kind),
+    Ping(String),
+}
+
+/// Everything the options ask to look at, in the order it is done.
+pub fn looks(verify: &Verify) -> Vec<Look> {
+    let config = verify.config.then_some(Look::Config);
+    let pings = verify.pings.iter().cloned().map(Look::Ping);
+    config
+        .into_iter()
+        .chain([Look::Qos])
+        .chain(wanted_kinds(verify).into_iter().map(Look::State))
+        .chain(pings)
+        .collect()
+}
+
+/// Make the checks of `looks`. `before` is the configuration the
 /// drift check confirmed the plan was computed against, `after` is the one
 /// the device shows now (both already fetched by the caller). `exact` is
 /// [`exact_configuration`] of the change's intent.
+///
+/// A check that gets no answer ends its session. The looks behind it come
+/// back with the checks, for the caller to take up in another session: that one
+/// command hung says nothing about them.
 ///
 /// A check's detail is kept in the change, published and logged: every one
 /// of them leaves here through `hide`, whatever it quotes — configuration
@@ -129,60 +156,84 @@ pub async fn run_checks(
     cli: &mut Cli,
     plan: &Plan,
     exact: Option<&str>,
-    verify: &Verify,
+    looks: Vec<Look>,
     baseline: &Baseline,
     before: &str,
     after: &str,
     syntax: Syntax,
     hide: &Hider,
-) -> Vec<Check> {
+) -> (Vec<Check>, Vec<Look>) {
     let mut checks = Vec::new();
-
-    if verify.config {
-        checks.push(config_check(plan, exact, before, after, syntax, hide));
-    }
-    if let Some(check) = qos_check(app, cli, plan, before, syntax).await {
-        checks.push(check);
-    }
-
-    let kinds = wanted_kinds(verify);
-    let now = if kinds.is_empty() {
-        None
-    } else {
-        match collect::run_on(app, cli, &kinds).await {
-            Ok(snapshot) => Some(snapshot),
-            Err(err) => {
-                checks.push(Check {
-                    name: "state".into(),
-                    ok: false,
-                    detail: format!(
-                        "the device could not be read after the change: {}",
-                        err.message
-                    ),
-                    not_run: false,
-                });
-                None
+    let mut looks = looks.into_iter();
+    while !cli.session().hung_up()
+        && let Some(look) = looks.next()
+    {
+        match look {
+            Look::Config => {
+                checks.push(config_check(plan, exact, before, after, syntax, hide));
             }
+            Look::Qos => checks.extend(qos_check(app, cli, plan, before, syntax).await),
+            // Kind by kind, so that it is known which of them hung.
+            Look::State(kind) => {
+                let now = match collect::run_on(app, cli, &[kind]).await {
+                    Ok(snapshot) => Some(snapshot),
+                    Err(err) => {
+                        checks.push(Check {
+                            name: "state".into(),
+                            ok: false,
+                            detail: format!(
+                                "the device could not be read after the change: {}",
+                                err.message
+                            ),
+                            not_run: false,
+                        });
+                        None
+                    }
+                };
+                checks.push(match kind {
+                    Kind::Neighbors => neighbor_check(baseline, now.as_ref()),
+                    Kind::Interfaces => {
+                        interface_check(baseline, now.as_ref(), &shut_down_by(plan, syntax))
+                    }
+                    _ => route_check(baseline, now.as_ref()),
+                });
+            }
+            Look::Ping(address) => checks.push(ping_check(cli, &address).await),
         }
-    };
+    }
+    let checks = checks.into_iter().map(|check| hide.check(check)).collect();
+    (checks, looks.collect())
+}
 
-    if verify.neighbors {
-        checks.push(neighbor_check(baseline, now.as_ref()));
+/// What is said of looks that no session was left for. A ping somebody asked
+/// for was to prove something, so without it the change has not passed.
+pub fn not_made(looks: &[Look], why: &str, hide: &Hider) -> Vec<Check> {
+    looks
+        .iter()
+        .filter_map(|look| {
+            let (name, ok) = match look {
+                // It asks the device nothing, and is always among the first.
+                // Of the other nobody knows here whether the plan needs it.
+                Look::Config | Look::Qos => return None,
+                Look::State(kind) => (name_of(*kind).to_string(), true),
+                Look::Ping(address) => (format!("ping {address}"), false),
+            };
+            Some(hide.check(Check {
+                name,
+                ok,
+                detail: format!("not checked: a check before it got no answer ({why})"),
+                not_run: ok,
+            }))
+        })
+        .collect()
+}
+
+fn name_of(kind: Kind) -> &'static str {
+    match kind {
+        // As a person reads it in the list of checks.
+        Kind::Neighbors => "neighbours",
+        other => other.as_str(),
     }
-    if verify.interfaces {
-        checks.push(interface_check(
-            baseline,
-            now.as_ref(),
-            &shut_down_by(plan, syntax),
-        ));
-    }
-    if verify.routes {
-        checks.push(route_check(baseline, now.as_ref()));
-    }
-    for address in &verify.pings {
-        checks.push(ping_check(cli, address).await);
-    }
-    checks.into_iter().map(|check| hide.check(check)).collect()
 }
 
 /// The one check that makes a change honest: is the device what the plan said
@@ -552,7 +603,7 @@ fn neighbor_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check
         return Check {
             name,
             ok: true,
-            detail: not_run("neighbours", baseline),
+            detail: not_run(Kind::Neighbors, baseline, now),
             not_run: true,
         };
     };
@@ -601,7 +652,7 @@ fn interface_check(
         return Check {
             name,
             ok: true,
-            detail: not_run("interfaces", baseline),
+            detail: not_run(Kind::Interfaces, baseline, now),
             not_run: true,
         };
     };
@@ -656,7 +707,7 @@ fn route_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check {
         return Check {
             name,
             ok: true,
-            detail: not_run("routes", baseline),
+            detail: not_run(Kind::Routes, baseline, now),
             not_run: true,
         };
     };
@@ -703,16 +754,25 @@ fn route_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check {
     }
 }
 
-fn not_run(kind: &str, baseline: &Baseline) -> String {
-    match baseline
+fn not_run(kind: Kind, baseline: &Baseline, now: Option<&collect::Snapshot>) -> String {
+    let note = baseline
         .notes
         .iter()
-        .find(|note| note.starts_with(kind))
-        .cloned()
-    {
-        Some(note) => format!("not checked: {note}"),
-        None => format!(
-            "not checked: this device type does not collect {kind}, so there is nothing to compare"
+        .find(|note| note.starts_with(kind.as_str()) || note.starts_with("nothing could be read"));
+    let problem = now.and_then(|now| {
+        now.problems
+            .iter()
+            .find(|problem| problem.kind == kind && problem.code != ProblemCode::Unsupported)
+    });
+    let name = name_of(kind);
+    match (note, problem) {
+        (Some(note), _) => format!("not checked: {note}"),
+        (None, Some(problem)) => format!(
+            "not checked: the {name} could not be read after the change ({})",
+            problem.message
+        ),
+        (None, None) => format!(
+            "not checked: this device type does not collect {name}, so there is nothing to compare"
         ),
     }
 }
@@ -752,10 +812,11 @@ async fn ping_check(cli: &mut Cli, address: &str) -> Check {
     let output = match asked {
         Ok(output) => output,
         Err(err) => {
+            // Somebody asked for it, so a change without it has not passed.
             return Check {
                 name,
                 ok: false,
-                detail: format!("the ping could not be run: {}", err.message),
+                detail: format!("the ping was not made: {}", err.message),
                 not_run: false,
             };
         }

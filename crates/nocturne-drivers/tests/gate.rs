@@ -827,7 +827,7 @@ fn the_reads_of_an_ordinary_day_are_reads() {
                 "show route 10.0.0.0/8 | no-more",
                 "show bgp summary | find 10.0.0.1",
                 "show route 10.0.0.1 | resolve",
-                "show system processes extensive | trim 10",
+                "show system processes extensive | last 10",
                 "ping 10.0.0.1 count 5 rapid source 10.0.0.2",
             ],
         ),
@@ -1062,7 +1062,9 @@ fn what_the_application_sends_and_offers_is_a_read() {
     // the assistant and of the checks after a change.
     let (registry, _) = Registry::builtin();
     for platform in registry.platforms() {
-        if !platform.is_abstract() && platform.id() != "generic" {
+        // A camera has no command line.
+        let types = !platform.is_abstract() && platform.profile.web.is_none();
+        if types && platform.id() != "generic" {
             let ping = nocturne_drivers::ping::ping_line(&platform.profile, "10.0.0.9", 5)
                 .expect("an address");
             let verdict = platform.policy().classify(&ping);

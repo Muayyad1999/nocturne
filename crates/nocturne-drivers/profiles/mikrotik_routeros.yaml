@@ -196,6 +196,14 @@ policy:
     # it ("Command line interface": `pi 10.1 c 3 si 100`).
     - match: '[\s(!)"\]]f(?:i(?:l(?:e)?)?)?(?:\s*=|\s|$)'
       says: 'writes what it prints to a file'
+    # `config.secrets` finds a password by its name, and these print it without
+    # one. The console takes any short form of a property that means only one
+    # (`get 0 pa`, tried on both versions), so every beginning is meant; the
+    # names are the ones `config.secrets` knows.
+    - match: '^/\S+ get\s(?:.*\s)?(?:value-name=)?"?(?:(?:[\w.\-]*[.\-])?(?:p(?:a(?:s(?:s(?:[wp]\w*)?)?)?|in?|sk?|ri(?:v\w*(?:-k\w*)?)?|re(?:-|-?s[\w\-]*)?)?|s(?:e(?:c(?:r\w*)?)?)?)|[\w.\-]*(?:shared|protection|private|auth|enc|encryption|authentication|md5|ao|static)-k\w*(?:-\d?)?|k(?:ey?)?(?:-v\w*)?|ca?k?|ch(?:a(?:l\w*-?)?)?|w[pe]?|wpa[\w\-]*|wep[\w\-]*|i(?:p(?:s(?:e(?:c-?)?)?)?)?|ot?p?|tc(?:p(?:-|-m[\w\-]*|-ao?)?)?|trap-c\w*)"?$|^/\S+ get\s+"[^"]*\\|^/snmp/community/ get\s.*\s(?:value-name=)?na?m?e?$'
+      says: 'shows a password or a key without the word that tells it is one; without the last word it is a read'
+    - match: '^/\S* pr\w*\s(?:.*\s)?pro\w*=(?:[\w.\-]+,)*(?:(?:[\w.\-]*[.\-])?(?:p(?:a(?:s(?:s(?:[wp]\w*)?)?)?|in?|sk?|ri(?:v\w*(?:-k\w*)?)?|re(?:-|-?s[\w\-]*)?)?|s(?:e(?:c(?:r\w*)?)?)?)|[\w.\-]*(?:shared|protection|private|auth|enc|encryption|authentication|md5|ao|static)-k\w*(?:-\d?)?|k(?:ey?)?(?:-v\w*)?|ca?k?|ch(?:a(?:l\w*-?)?)?|w[pe]?|wpa[\w\-]*|wep[\w\-]*|i(?:p(?:s(?:e(?:c-?)?)?)?)?|ot?p?|tc(?:p(?:-|-m[\w\-]*|-ao?)?)?|trap-c\w*)(?:,|\s|$)|^/snmp/community/ pr\w*\s(?:.*\s)?pro\w*=(?:[\w.\-]+,)*na?m?e?(?:,|\s|$)'
+      says: 'shows a password or a key without the word that tells it is one; without `proplist=` it is a read'
     - match: '[\s(!)"\]]do\s*='
       says: 'runs the script after `do=`'
     # Every beginning of the two words, and no other word: `where interface=…`
@@ -523,7 +531,7 @@ policy:
     - '^/?system\s+routerboard\s+(?:up|rei)\w*'
     - '^/?system\s+backup\s+l\w*'
     - '^/?disk\s+fo\w*'
-    - '^/?system\s+script\s+ru\w*'
+    - '^/?system\s+script\s+r(?:u\w*)?(?:\s|$)'
     - '^/?system\s+(?:disk|store)\s+(?:format-drive|destroy)\b'
     - '^/?file\s+r(?:e(?:m\w*)?)?(?:\s|$)'
     - '^[/:]?im(?:p\w*)?(?:\s|$)'

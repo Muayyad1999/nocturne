@@ -122,7 +122,6 @@ policy:
       exclude: {to_end: false}
       include: {to_end: false}
       section: {to_end: false}
-      cut: '(?:-d\s*\S+\s+)?-[bcf]\s*[\d,\-]+(?:\s+-d\s*\S+)?'
       # A `"`, a `'` or a `\` in front of a `-` may leave an option behind.
       egrep: '(?:(?:ignore-case|invert-match|line-exp|line-number|word-exp|count|(?:next|prev)\s+\d+|-[civnwxE]+|-[ABCab]\s*\d+)\s+)*["'']?[^\s\-"''\\]\S*'
       grep: '(?:(?:ignore-case|invert-match|line-exp|line-number|word-exp|count|(?:next|prev)\s+\d+|-[civnwxE]+|-[ABCab]\s*\d+)\s+)*["'']?[^\s\-"''\\]\S*'
@@ -133,11 +132,13 @@ policy:
       last: '\d*'
       no-more: ''
       sort: '(?:-[bdfgiMnru]+(?:\s+|$))*'
-      tr: '(?:-[cds]+\s+)*[^\s\-]\S*(?:\s+[^\s\-]\S*)?'
       uniq: '(?:-[cdiu]+(?:\s+|$))*'
       wc: '(?:-[clLmw]+(?:\s+|$))*'
       xml: ''
       awk: {does: can run commands and write files}
+      # Nocturne finds a password by the word that stands before it.
+      cut: {does: 'shows a password without the word that tells it is one, so Nocturne could not hide it'}
+      tr: {does: 'changes the words that tell a password is one, so Nocturne could not hide it'}
       diff: {does: keeps a copy of the output on the device}
       email: {does: sends the output away}
       less: {does: 'waits for keys, and one of them runs commands'}

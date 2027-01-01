@@ -293,7 +293,7 @@ impl Cli {
             }
             self.read_command(rules, &scan, head)?;
             if let Some(bar) = bar {
-                self.read_filters(&scan, &cells[bar + 1..])?;
+                self.read_filters(rules, &scan, &cells[bar + 1..])?;
             }
         }
         if commands == 0 {
@@ -326,7 +326,7 @@ impl Cli {
         if let Some(listed) = rules.listed(text, &self.forms(text)) {
             return Err(listed);
         }
-        let view = self.view(scan, cells, false)?;
+        let view = self.view(rules, scan, cells, false)?;
         rules.read(text, &self.readings(view.trim()))
     }
 
@@ -377,13 +377,20 @@ impl Cli {
     /// The command as the patterns see it: a blank between two quotes is not
     /// the space between two words, and `[…]` stands for a command in square
     /// brackets that may be there.
-    fn view(&self, scan: &Scan, cells: &[Cell], search: bool) -> Result<String, Classification> {
-        self.view_until(scan, cells, &mut 0, None, search)
+    fn view(
+        &self,
+        rules: &Rules,
+        scan: &Scan,
+        cells: &[Cell],
+        search: bool,
+    ) -> Result<String, Classification> {
+        self.view_until(rules, scan, cells, &mut 0, None, search)
     }
 
     /// The same up to the end of the bracket that stands at `opened`.
     fn view_until(
         &self,
+        rules: &Rules,
         scan: &Scan,
         cells: &[Cell],
         index: &mut usize,
@@ -399,8 +406,13 @@ impl Cli {
                 Kind::Live if cell.ch == ']' && opened.is_some() => return Ok(view),
                 Kind::Live if cell.ch == '[' && !self.inside.is_empty() => {
                     let start = *index;
-                    let inner = self.view_until(scan, cells, index, Some(start - 1), search)?;
+                    let inner =
+                        self.view_until(rules, scan, cells, index, Some(start - 1), search)?;
                     let readings = self.readings(inner.trim());
+                    let written = scan.text(&cells[start..*index - 1]);
+                    if let Some(remark) = rules.remark(written, &readings) {
+                        return Err(remark);
+                    }
                     if !self
                         .inside
                         .iter()
@@ -409,7 +421,7 @@ impl Cli {
                         return Err(change(format!(
                             "`[{}]` is a command the device runs before the rest of the line, and \
                              it is none that a read may hold",
-                            shown(scan.text(&cells[start..*index - 1]))
+                            shown(written)
                         )));
                     }
                     view.push_str("[]");
@@ -424,7 +436,12 @@ impl Cli {
     }
 
     /// Everything after the first `|`.
-    fn read_filters(&self, scan: &Scan, cells: &[Cell]) -> Result<(), Classification> {
+    fn read_filters(
+        &self,
+        rules: &Rules,
+        scan: &Scan,
+        cells: &[Cell],
+    ) -> Result<(), Classification> {
         let mut rest = cells;
         // What to write instead, if the text after the `|` was meant as
         // another text to search for.
@@ -474,7 +491,7 @@ impl Cli {
                     false => *cell,
                 })
                 .collect();
-            let view = self.view(scan, &taken, true)?;
+            let view = self.view(rules, scan, &taken, true)?;
             if let Some(takes) = &filter.takes
                 && !takes.is_match(view.trim())
             {

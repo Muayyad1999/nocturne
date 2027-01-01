@@ -305,8 +305,22 @@ policy:
     - match: '^ss\s(?:.*\s)?-(?:\w*i\w*H|\w*H\w*i)|^ss\s(?:.*\s)?(?:-\w*i|--in).*\s(?:-\w*H|--no-h)|^ss\s(?:.*\s)?(?:-\w*H|--no-h).*\s(?:-\w*i|--in)'
       says: 'shows the keys of signed sessions where nothing tells that they are keys; without `-H` it is a read'
     - match: '^ss\s(?:.*\s)?(?:-\w*i|--in)'
-      into: '^(?:cut|tr|rev|awk|column)\b|^(?:head|tail)\s.*(?:-c|--by)|^[ef]?grep\s.*(?:-\w*o|--o|--col)'
+      into: &cuts '^(?:cut|tr|rev|awk|column)\b|^(?:head|tail)\s.*(?:-c|--by)|^[ef]?grep\s.*(?:-\w*o|--o|--col)|^cat\s.*-\w*[AtT]'
       says: 'shows the keys of signed sessions, and this filter would cut off what tells that they are keys'
+    # `config.secrets` finds a key by the name before it, so nothing may take
+    # the two apart: no filter, and no option that leaves the name out.
+    - match: '^(?:cat|tac|head|tail|wc|[ef]?grep)\s.*/etc/(?:network/interfaces|fstab)|^vtysh\s.*sh\w*\x{2423}(?:run|startup)|^findmnt\s.*-\w*s'
+      into: *cuts
+      says: 'can show a password or a key, and this filter would cut off the word that tells it is one'
+    - match: '^sysctl\s'
+      unless: &named '^sysctl(?:\s+-[ne])*\s+(?:(?:kernel|vm|fs|dev|user)\.[\w.\-]+|net\.(?:core|netfilter|bridge|unix)\.[\w.\-]+|net\.ipv[46]\.(?:bindv6only|\w*_\w*|(?:route|icmp)\.\w+|(?:conf|neigh)\.[\w\-]+(?:/\d+)?\.[a-z]\w*))$'
+      into: *cuts
+      says: 'shows the keys of the kernel too, and this filter would cut off their names; name the one value instead: `sysctl net.ipv4.ip_forward`'
+    - match: '^sysctl\s(?:.*\s)?-\w*n'
+      unless: *named
+      says: 'shows the keys of the kernel too, and without their names nothing tells that they are keys; `sysctl -n net.ipv4.ip_forward` is a read'
+    - match: '^(?:(?:head|tail)\s.*(?:-c|--by)|[ef]?grep\s(?:.*\s)?(?:-\w*o|--o|--col)|cat\s(?:.*\s)?-\w*[AtT]).*/etc/(?:network/interfaces|fstab)|^[ef]?grep\s.*/etc/(?:network/interfaces|fstab).*\s(?:-\w*o|--o|--col)'
+      says: 'can show a password or a key without the word that tells it is one; the whole lines are a read'
     - match: '^ss\s.*-\w*E|^ss\s.*--ev'
       says: 'goes on until somebody stops it'
     - match: '^ping6?\s(?:.*\s)?-(?:\w*f|-flood)'

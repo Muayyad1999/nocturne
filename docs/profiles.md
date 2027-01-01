@@ -461,7 +461,7 @@ and the type is not used.
 | Key | Meaning |
 |---|---|
 | `read_only` | Patterns for commands that only display things. Everything else is a change. Each begins with `^`, and none may match a command that changes something: a fixed list of those is tried when the type is loaded. |
-| `change` | What looks like a read and is none, tested before `read_only`: `match`, and `says`, which is shown after the command, so that a person knows what to write instead. `unless` is a pattern for the commands that `match` too and are not meant. With `into` (for `shell: true`) it counts only where the output goes on, behind a `|`, into a command that matches. |
+| `change` | What looks like a read and is none, tested before `read_only`: `match`, and `says`, which is shown after the command, so that a person knows what to write instead. `unless` is a pattern for the commands that `match` too and are not meant. A command in `[ ]` is tried too. With `into` (for `shell: true`) it counts only where the output goes on, behind a `|`, into a command that matches. |
 | `disruptive` | Patterns for commands that change no configuration but interrupt service while they run: a radio survey, which takes the radio off the air. |
 | `dangerous` | Patterns for commands that can take the device, its configuration or its software away: `reload`, `erase`, `format`, `delete`, `write erase`, `/system reset-configuration`, a factory reset; and for what nothing afterwards can check or undo, such as `/tool fetch`. Where a console runs a command by its first letters, a pattern begins with the fewest that are enough. |
 | `runs` | Patterns for what may stand in front of another command and runs it: `^do\s+`, `^sudo\s+`. What follows is tried on `dangerous` and `disruptive` too. |
@@ -572,7 +572,10 @@ ones do on your platform, and let `says` name the form that ends.
 A command whose purpose is to show a password or a private key is no read, and
 on a shell a file is a read by its name only, when it is known to hold none. A
 configuration is a read although it holds secrets: `config.secrets` takes those
-out of it, and has to know every form in which the device prints them.
+out of it, and has to know every form in which the device prints them. It finds
+a secret by the word in front of it, so whatever prints the secret without that
+word is no read either: `/ppp secret get 0 password`, `sysctl -n -a`, a filter
+that cuts columns out of a configuration.
 
 The four classes go from harmless to worst — read-only, change, disruptive,
 dangerous — and a line with several commands on it is as bad as its worst
