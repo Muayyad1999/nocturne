@@ -145,7 +145,8 @@ describe('two devices side by side', () => {
   });
 
   it('says which side is which, and how old each is', () => {
-    answers.compare = { data: DIFF };
+    // The other one was last read a day and an hour before.
+    answers.compare = { data: { ...DIFF, b: version('d2', 9, { last_seen: AT - 25 * 3_600_000 }) } };
     compare({ other: 'd2' });
     expect(answers.asked.at(-1)).toMatchObject({
       a: { device_id: 'd1' },
@@ -155,7 +156,7 @@ describe('two devices side by side', () => {
       redact: true,
     });
     expect(host.querySelector('[data-testid="compared-as-of"]')?.textContent).toBe(
-      'Running configuration of SW1 from 2026-12-22 09:14 (version 4) and of SW2 from 2026-12-22 09:14 (version 9).',
+      'Running configuration of SW1 from 2026-12-22 09:14 (version 4) and of SW2 from 2026-12-21 08:14 (version 9).',
     );
     expect(host.querySelector('[data-testid="diff-counts"]')?.textContent).toContain('+ only on SW2');
     expect(words()).not.toContain('added');

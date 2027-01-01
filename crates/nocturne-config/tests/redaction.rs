@@ -311,6 +311,83 @@ async fn comparing_two_devices_gives_a_shared_secret_the_same_placeholder() {
     assert_eq!(compare["diff"]["added"], 2, "hostname and the VPN key");
 }
 
+/// What only one of the two device types calls a secret is hidden on whichever
+/// side it stands.
+#[tokio::test]
+async fn a_comparison_hides_what_either_device_type_calls_a_secret() {
+    let lab = lab(&["SW1"]).await;
+    lab.app
+        .rpc(
+            "profiles.save",
+            json!({"yaml": "\
+id: house_switch
+name: House switch
+extends: cisco_ios
+config:
+  secrets:
+    - '^door code (?P<secret>\\S+)'
+"}),
+        )
+        .await
+        .expect("a device type of one's own");
+    let house = lab
+        .app
+        .rpc(
+            "devices.create",
+            json!({"name": "H1", "address": "192.0.2.9", "profile": "house_switch", "transport": "ssh"}),
+        )
+        .await
+        .expect("a device")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let plain = lab.id("SW1");
+    store(&lab.app, &house, "hostname H1\ndoor code 4711x\n");
+    store(&lab.app, &plain, "hostname SW1\ndoor code 4711x\n");
+
+    for (a, b) in [(&plain, &house), (&house, &plain)] {
+        let compared = lab
+            .app
+            .rpc(
+                "config.compare",
+                json!({"a": {"device_id": a}, "b": {"device_id": b}, "context": 9}),
+            )
+            .await
+            .expect("the comparison");
+        let text = compared.to_string();
+        assert!(!text.contains("4711x"), "{text}");
+        assert!(text.contains("door code <secret:"), "{text}");
+    }
+}
+
+/// Both devices' trails say that somebody looked, each with its own version.
+#[tokio::test]
+async fn two_devices_compared_in_clear_are_two_devices_looked_at() {
+    let lab = lab(&["SW1", "SW2"]).await;
+    let first = store(&lab.app, &lab.id("SW1"), ZOO);
+    let second = store(&lab.app, &lab.id("SW2"), ZOO);
+    lab.app
+        .rpc(
+            "config.compare",
+            json!({"a": {"device_id": lab.id("SW1")}, "b": {"device_id": lab.id("SW2")}, "redact": false}),
+        )
+        .await
+        .expect("the comparison");
+    let mut looked: Vec<(Option<String>, serde_json::Value)> =
+        audits(&lab.app, "config.view_unredacted")
+            .into_iter()
+            .map(|entry| (entry.device_id, entry.body.unwrap()["version_id"].clone()))
+            .collect();
+    looked.sort_by_key(|(_, version)| version.as_i64());
+    assert_eq!(
+        looked,
+        [
+            (Some(lab.id("SW1")), json!(first)),
+            (Some(lab.id("SW2")), json!(second)),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn search_never_shows_a_secret_and_never_finds_one() {
     let lab = lab(&["SW1", "SW2"]).await;

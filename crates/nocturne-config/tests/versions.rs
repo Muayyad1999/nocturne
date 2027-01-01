@@ -651,6 +651,31 @@ async fn the_copy_a_change_saved_is_no_news() {
     );
 }
 
+/// Nothing is announced about a saved copy, and the announcement is what
+/// retention otherwise follows.
+#[tokio::test]
+async fn saved_copies_are_not_kept_beyond_the_limit() {
+    let (lab, changes) = lab_with_changes(&["SW1"]).await;
+    let device = lab.id("SW1");
+    rpc(
+        &lab.app,
+        "settings.set",
+        json!({"section": "config", "value": {"keep_versions": 2}}),
+    )
+    .await;
+    backup_device(&lab, "SW1").await;
+    for n in 1..=3 {
+        let id = format!("c{n}");
+        let server = format!("ntp server 192.0.2.{n}");
+        apply_change(&lab, "SW1", &id, &[server.as_str()], true).await;
+        changes.record(&id, "Time server", &device, &[("save", true)]);
+        backup_device(&lab, "SW1").await;
+    }
+    let startup = history(&lab.app, &device, "startup").await;
+    assert_eq!(column(&startup, "number"), [json!(4), json!(3)]);
+    assert_eq!(startup[0]["changes"][0]["role"], "saved");
+}
+
 #[tokio::test]
 async fn a_change_that_did_not_save_is_not_said_to_have_saved() {
     let (lab, changes) = lab_with_changes(&["SW1"]).await;
@@ -1127,6 +1152,15 @@ async fn a_pinned_version_says_why() {
             .iter()
             .any(|entry| entry.message.ends_with("before the core swap"))
     );
+
+    // Taking off a reason nobody gave changes nothing, and is nothing that happened.
+    rpc(
+        &lab.app,
+        "config.unpin",
+        json!({"version_id": first, "reason": "before the cable swap"}),
+    )
+    .await;
+    assert_eq!(audits(&lab.app, "config.unpin").len(), 0);
 
     // Each reason is its own pin: whoever takes theirs off leaves the other's.
     let left = rpc(

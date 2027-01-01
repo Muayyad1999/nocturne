@@ -433,6 +433,23 @@ mod tests {
         (left, own)
     }
 
+    /// `10.0.5.0/24` on an interface is how some print the network it is in. A
+    /// route to it is not a line about the device itself.
+    #[test]
+    fn a_network_is_nobodys_own_address() {
+        let of = |addresses: &[&str]| identity(&["SW1"], addresses).addresses;
+        assert_eq!(
+            of(&["10.0.5.0/24", "0.0.0.0/0", "10.0.5.1/24"]),
+            ["10.0.5.1/24"]
+        );
+        // Where two share a link, and where there is one alone, all of them are addresses.
+        assert_eq!(
+            of(&["10.0.6.0/31", "10.0.7.0/32", "2001:db8::/127"]),
+            ["10.0.6.0/31", "10.0.7.0/32", "2001:db8::/127"]
+        );
+        assert!(of(&["2001:db8::/64"]).is_empty());
+    }
+
     #[test]
     fn names_and_addresses_that_must_differ_are_set_aside() {
         let (left, own) = compared(
