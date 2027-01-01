@@ -359,7 +359,7 @@ fn every_text(app: &App, of: &Ref, what: &What) -> AppResult<Stood> {
     if let Some(row) = base.records.row(of) {
         texts_in(&row.body, what, &mut texts);
     }
-    let mut open = vec![of.clone()];
+    let (mut open, mut others) = (vec![of.clone()], Stood::default());
     while let Some(one) = open.pop() {
         for step in steps_of(app, &one)? {
             let Some(detail) = super::step::detail(app.store(), step)? else {
@@ -379,12 +379,17 @@ fn every_text(app: &App, of: &Ref, what: &What) -> AppResult<Stood> {
                 continue;
             }
             for gone in after.iter().flat_map(|body| became_part_of(body, &detail)) {
-                if gone != *of && texts.with.insert(gone.clone()) {
+                if let Some(row) = base.records.row(&gone) {
+                    // The merge was taken back: it is a place of its own
+                    // again, and its names are its own.
+                    texts_in(&row.body, what, &mut others);
+                } else if gone != *of && texts.with.insert(gone.clone()) {
                     open.push(gone);
                 }
             }
         }
     }
+    texts.texts.retain(|text| !others.texts.contains(text));
     Ok(texts)
 }
 
