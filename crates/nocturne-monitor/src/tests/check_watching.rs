@@ -297,19 +297,21 @@ async fn an_evaluation_closes_what_its_rules_no_longer_look_at_without_having_be
 /// its alert the switch can have been thrown and everything open closed. That
 /// alert is then one nothing would ever look at again, so the evaluation has
 /// to look at the device once more before it ends. Two threads, many times
-/// over: the moment is a short one.
+/// over, and a dozen rules, so that the switch lands among them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn monitoring_switched_off_during_an_evaluation_leaves_nothing_open() {
     let harness = Harness::new().await;
     harness.only_rule("none").await;
-    harness
-        .rpc(
-            "alerts.rules.save",
-            json!({"name": "Slow", "for_s": 0,
-                   "condition": {"type": "threshold", "metric": "icmp.rtt_ms",
-                                 "op": "gt", "value": 100.0}}),
-        )
-        .await;
+    for rule in 0..12 {
+        harness
+            .rpc(
+                "alerts.rules.save",
+                json!({"name": format!("Slow {rule}"), "for_s": 0,
+                       "condition": {"type": "threshold", "metric": "icmp.rtt_ms",
+                                     "op": "gt", "value": 100.0}}),
+            )
+            .await;
+    }
     let device = harness.device("SW9", "10.5.0.9", json!({})).await;
     harness.probe.set(
         "10.5.0.9",
@@ -321,7 +323,7 @@ async fn monitoring_switched_off_during_an_evaluation_leaves_nothing_open() {
     let poll = Arc::new(harness.poll(&device).await);
 
     let (mut raised, mut left_open) = (0, 0);
-    for _ in 0..200 {
+    for _ in 0..30 {
         let before = harness.all_alerts().len();
         let mut row = nocturne_app::inventory::get(&harness.app, &device).unwrap();
         let store = |app: &nocturne_app::App, row: &nocturne_app::model::Device| {
