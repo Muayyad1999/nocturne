@@ -1973,6 +1973,23 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_device_that_echoes_on_one_line_is_not_waited_for() {
+        let mut session = open(FakeDevice::ssh("SW1")).await;
+        let lines: Vec<String> = (1..=100).map(|id| format!("vlan {id}")).collect();
+        let started = tokio::time::Instant::now();
+        let result = session.configure(&lines).await.unwrap();
+        assert!(result.ok() && result.lines.len() == 100);
+        // The pause after a prompt that came too early is for such a prompt
+        // only: on every line it would make a long change minutes longer, in
+        // which a device is half configured.
+        assert!(
+            started.elapsed() < 5 * SETTLE,
+            "100 lines took {:?}",
+            started.elapsed()
+        );
+    }
+
     #[test]
     fn output_that_only_resembles_the_command_is_kept() {
         let lines = |text: &str| text.lines().map(str::to_string).collect::<Vec<_>>();

@@ -258,7 +258,7 @@ async fn a_name_with_its_own_options_is_sent_as_it_stands() {
     let id = device(&app, &credential, &stranger, json!({})).await;
     let (code, message) = refused(&app, &id).await;
     assert_eq!(code, "auth");
-    assert!(!message.contains("signed in as"), "{message}");
+    assert!(!message.contains("The name Nocturne gave"), "{message}");
 }
 
 #[tokio::test]
@@ -272,7 +272,7 @@ async fn a_refused_login_says_which_name_was_sent_and_is_not_tried_again() {
     let (code, message) = refused(&app, &id).await;
     assert_eq!(code, "auth");
     for part in [
-        "`admin+ct511w4098h`",
+        "The name Nocturne gave was `admin+ct511w4098h`",
         "user name `admin` ",
         "MikroTik RouterOS",
         "not tried again",

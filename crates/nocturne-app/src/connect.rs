@@ -589,7 +589,7 @@ fn sent_name_note(platform: &Platform, username: &str) -> String {
         return String::new();
     }
     format!(
-        ". Nocturne signed in as `{sent}`: the credential's user name `{username}` with the session options `{}` that the device type {} takes behind it. \
+        ". The name Nocturne gave was `{sent}`: the credential's user name `{username}` with the session options `{}` that the device type {} takes behind it. \
          If the device is of another type, set the right one; if the type is right, check the credential. It was not tried again as `{username}`, because every refused login can count towards locking the account.",
         login.username_suffix, platform.profile.name,
     )
