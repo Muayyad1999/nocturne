@@ -599,6 +599,14 @@ describe('what was chosen and not saved', () => {
 });
 
 describe('which rows there are', () => {
+  it('marks what nobody is to touch', async () => {
+    without = things(2).map((one) => ({ ...one, keep_off: one.name === 'SW-02' }));
+    await open();
+    expect([...document.querySelectorAll('[title="Do not touch"]')].map((mark) => mark.closest('[role="row"]')?.textContent)).toEqual([
+      expect.stringContaining('SW-02'),
+    ]);
+  });
+
   it('counts nothing as missing that has no place, and leaves out what is of a lab', async () => {
     nowhere = [{ ...(things(1)[0] as ThingRow), ref: 'gear:dev:77', device_id: '77', name: 'SW-VIRTUAL' }];
     devices = [{ id: '5', name: 'SW-05', address: '', site: '', lab: { lab_id: 'demo', node: 'R1' }, state: {} as DeviceRow['state'] }];

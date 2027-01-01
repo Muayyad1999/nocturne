@@ -23,6 +23,8 @@ export interface Thing {
   site: string;
   /** Where somebody wrote it is. */
   was: Choice | null;
+  /** Somebody wrote "do not touch" on it. */
+  keepOff?: boolean;
 }
 
 /** A switch nobody can read, written down here and not saved yet. */

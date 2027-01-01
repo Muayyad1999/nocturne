@@ -10,6 +10,7 @@ import { ProblemList } from '../door/Problems';
 import type { Choice } from '../pick/choice';
 import { PlacePicker, type PlacePickerHandle, type PlacePickerProps } from '../pick/PlacePicker';
 import { GEAR_LABELS, gearIcon } from '../shared/kinds';
+import { KeepOffMark } from '../shared/state';
 import { apart } from '../shared/text';
 import { Name } from '../shared/Way';
 import styles from './SetBuildings.module.css';
@@ -30,6 +31,7 @@ export interface SheetRowProps {
   /** Written down here: not there yet. */
   isBox: boolean;
   isSelected: boolean;
+  keepOff: boolean;
   problems?: readonly Problem[];
   /** Set on the one row that is being worked on. */
   picker?: Omit<PlacePickerProps, 'onChange' | 'onEnter' | 'onMove' | 'value'> & {
@@ -64,6 +66,7 @@ export const SheetRow = memo(function SheetRow({
   isChanged,
   isBox,
   isSelected,
+  keepOff,
   problems,
   picker,
   on,
@@ -95,6 +98,7 @@ export const SheetRow = memo(function SheetRow({
         <span className={styles.nameText} title={apart(name)}>
           <Name>{name}</Name>
         </span>
+        {keepOff && <KeepOffMark />}
         {isBox && <span className={styles.new}>new</span>}
         <span className={styles.hintBelow}>{hint}</span>
       </span>

@@ -29,6 +29,7 @@ export function thingOf(row: ThingRow, device: DeviceRow | undefined): Thing {
     kind: row.kind,
     hint: [model || (row.kind === 'unknown' ? '' : GEAR_LABELS[row.kind]), device?.address].filter(Boolean).join(' · '),
     site: device?.site ?? '',
+    keepOff: row.keep_off,
     was: isPlaced && row.place ? { is: 'place', ref: row.place.ref } : null,
   };
 }

@@ -32,7 +32,7 @@ export function Overview({ places, list }: { places: Places; list: PlaceList }) 
       {list.without_place > 0 && (
         <div className={styles.free}>
           <p>
-            <Link to="/places/without">{plural(list.without_place, 'device')}</Link>{' '}
+            <Link to="/places/without">{plural(list.without_place, 'thing')}</Link>{' '}
             {list.without_place === 1 ? 'has' : 'have'} no place yet.
           </p>
           <Button size="sm" icon={ListChecks} onClick={() => void navigate('/places/set')}>

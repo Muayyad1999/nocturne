@@ -435,6 +435,7 @@ export function SetBuildings() {
         isChanged={isChanged}
         isBox={one !== undefined}
         isSelected={selected.has(key)}
+        keepOff={thing?.keepOff === true}
         problems={problems.get(key)}
         {...(key === active
           ? {
