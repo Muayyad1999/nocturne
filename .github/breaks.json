@@ -1,0 +1,247 @@
+[
+ {
+  "name": "one answer for one address",
+  "file": "crates/nocturne-netprobe/src/finders/mod.rs",
+  "old": "(from.ip(), bytes).hash(&mut hash);",
+  "new": "from.ip().hash(&mut hash);",
+  "test": "cargo test -p nocturne-netprobe --lib sixty_devices_at_one"
+ },
+ {
+  "name": "the repeats are given out again",
+  "file": "crates/nocturne-netprobe/src/finders/mod.rs",
+  "old": "if self.given.contains(&hash.finish()) {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-netprobe --lib finders"
+ },
+ {
+  "name": "no cap for one address",
+  "file": "crates/nocturne-netprobe/src/finders/mod.rs",
+  "old": "if full || *self.of_one.entry(address).or_default() >= ANSWERS_OF_ONE {",
+  "new": "if full {",
+  "test": "cargo test -p nocturne-netprobe --lib a_flood_from_one"
+ },
+ {
+  "name": "only the first card asks",
+  "file": "crates/nocturne-netprobe/src/finders/mod.rs",
+  "old": "for (card, own) in &cards {\n                match card::to_everybody",
+  "new": "for (card, own) in cards.iter().take(1) {\n                match card::to_everybody",
+  "test": "cargo test -p nocturne-netprobe --lib a_question_leaves_by_every_card"
+ },
+ {
+  "name": "our own question counts as an answer",
+  "file": "crates/nocturne-netprobe/src/finders/mod.rs",
+  "old": "            && *bytes == *self.bytes\n",
+  "new": "            && false\n",
+  "test": "cargo test -p nocturne-netprobe --lib our_own_question_is_not_one"
+ },
+ {
+  "name": "anybody is heard when one was asked",
+  "file": "crates/nocturne-netprobe/src/finders/mod.rs",
+  "old": "Whose::Only(asked) => asked.contains(&address),",
+  "new": "Whose::Only(_) => true,",
+  "test": "cargo test -p nocturne-netprobe --lib only_whoever_was_asked"
+ },
+ {
+  "name": "a held port is not said",
+  "file": "crates/nocturne-netprobe/src/finders/mod.rs",
+  "old": "                Trouble::PortHeld { port: hear.udp }\n",
+  "new": "                Trouble::NoCard\n",
+  "test": "cargo test -p nocturne-netprobe --lib a_port_somebody_else_holds"
+ },
+ {
+  "name": "the repeats do not count in the pace",
+  "file": "crates/nocturne-netprobe/src/finders/mod.rs",
+  "old": "gap = Duration::from_secs(1) / a_second.clamp(1, QUESTIONS_A_SECOND) * repeats",
+  "new": "gap = Duration::from_secs(1) / a_second.clamp(1, QUESTIONS_A_SECOND) * repeats.min(1)",
+  "test": "cargo test -p nocturne-netprobe --lib addresses_are_asked_one_after"
+ },
+ {
+  "name": "printer ports are opened",
+  "file": "crates/nocturne-netprobe/src/traces/mod.rs",
+  "old": "if manners::PRINTS_WHAT_ARRIVES.contains(&port) {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-netprobe --lib raw_port"
+ },
+ {
+  "name": "a redirect may leave the host",
+  "file": "crates/nocturne-netprobe/src/traces/web.rs",
+  "old": "if next.host.parse::<IpAddr>().ok() != Some(address) {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-netprobe --lib a_page_is_cut"
+ },
+ {
+  "name": "redirects without end",
+  "file": "crates/nocturne-netprobe/src/traces/web.rs",
+  "old": "if steps == REDIRECTS {",
+  "new": "if steps == REDIRECTS + 2 {",
+  "test": "cargo test -p nocturne-netprobe --lib a_redirect_on_the_device"
+ },
+ {
+  "name": "a description from elsewhere",
+  "file": "crates/nocturne-netprobe/src/finders/common/ssdp.rs",
+  "old": "(host == from && !tls)",
+  "new": "(!tls)",
+  "test": "cargo test -p nocturne-netprobe --lib a_description_is_fetched_only"
+ },
+ {
+  "name": "a telephone is called",
+  "file": "crates/nocturne-netprobe/src/traces/telephone.rs",
+  "old": "\"OPTIONS sip:{host} SIP/2.0",
+  "new": "\"INVITE sip:{host} SIP/2.0",
+  "test": "cargo test -p nocturne-netprobe --lib a_telephone_is_asked"
+ },
+ {
+  "name": "a broadcast of the own network only",
+  "file": "crates/nocturne-netprobe/src/finders/mod.rs",
+  "old": "to.push(Ipv4Addr::BROADCAST)",
+  "new": "to.push(Ipv4Addr::new(192, 168, 1, 255))",
+  "test": "cargo test -p nocturne-netprobe --lib a_broadcast_goes_to_everybody"
+ },
+ {
+  "name": "old encryption is no answer",
+  "file": "crates/nocturne-netprobe/src/traces/certificate.rs",
+  "old": "if failed.end == End::Silent {",
+  "new": "if true {",
+  "test": "cargo test -p nocturne-netprobe --lib encryption_too_old"
+ },
+ {
+  "name": "the number of a visit is kept",
+  "file": "crates/nocturne-netprobe/src/traces/web.rs",
+  "old": "const COOKIE_MAX: usize = 16;",
+  "new": "const COOKIE_MAX: usize = 1600;",
+  "test": "cargo test -p nocturne-netprobe --lib not_the_number_of_the_visit"
+ },
+ {
+  "name": "a careful thing is asked on",
+  "file": "crates/nocturne-netprobe/src/traces/look.rs",
+  "old": "!self.look.allowed && self.identity().careful",
+  "new": "false",
+  "test": "cargo test -p nocturne-netprobe --lib a_machine_or_a_patient"
+ },
+ {
+  "name": "never_scan is asked",
+  "file": "crates/nocturne-netprobe/src/traces/look.rs",
+  "old": "if is_never || dial.may_be_asked().is_err() {",
+  "new": "if dial.may_be_asked().is_err() {",
+  "test": "cargo test -p nocturne-netprobe --lib what_is_never_scanned"
+ },
+ {
+  "name": "connections without end",
+  "file": "crates/nocturne-netprobe/src/traces/look.rs",
+  "old": "if opened >= manners::CONNECTIONS || knocks",
+  "new": "if knocks",
+  "test": "cargo test -p nocturne-netprobe --lib fifteen_connections"
+ },
+ {
+  "name": "bytes without end",
+  "file": "crates/nocturne-netprobe/src/traces/look.rs",
+  "old": "if self.bytes.load(Ordering::Relaxed) >= self.bytes_max {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-netprobe --lib without_end"
+ },
+ {
+  "name": "every maker asks although one is known",
+  "file": "crates/nocturne-netprobe/src/traces/look.rs",
+  "old": "Some(builder) => question.maker == builder,",
+  "new": "Some(_) => true,",
+  "test": "cargo test -p nocturne-netprobe --lib only_by_its_own_maker"
+ },
+ {
+  "name": "a reset changes nothing",
+  "file": "crates/nocturne-netprobe/src/traces/look.rs",
+  "old": "leave(&self.left, Left::Reset);",
+  "new": "",
+  "test": "cargo test -p nocturne-netprobe --lib breaks_off_or_gets_slower"
+ },
+ {
+  "name": "a public address may be asked",
+  "file": "crates/nocturne-netprobe/src/manners.rs",
+  "old": "if is_public(address) && !own",
+  "new": "if false && !own",
+  "test": "cargo test -p nocturne-netprobe --lib manners"
+ },
+ {
+  "name": "a person's words in the flood",
+  "file": "crates/nocturne-identify/src/claims.rs",
+  "old": "partition(|seen| seen.source() == \"person\")",
+  "new": "partition(|_| false)",
+  "test": "cargo test -p nocturne-identify --test hold a_persons_word_is_never"
+ },
+ {
+  "name": "LLDP is not read like SNMP",
+  "file": "crates/nocturne-identify/data/fields.yaml",
+  "old": "  lldp.system_descr: snmp.sys_descr\n",
+  "new": "",
+  "test": "cargo test -p nocturne-identify --test engine whichever_way_it_comes"
+ },
+ {
+  "name": "SIP server is not read",
+  "file": "crates/nocturne-identify/data/fields.yaml",
+  "old": "  sip.server: sip.user_agent\n",
+  "new": "",
+  "test": "cargo test -p nocturne-identify --test engine whichever_way_it_comes"
+ },
+ {
+  "name": "compiling ahead does nothing",
+  "file": "crates/nocturne-identify/src/packs/index.rs",
+  "old": "if field.set().is_none() {",
+  "new": "if field.set.get().is_none() {",
+  "test": "cargo test -p nocturne-identify --lib compiled_ahead"
+ },
+ {
+  "name": "nobody compiles at start",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "    builder.on_start(|_| contact::get_ready());\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib the_patterns_are_worked_out"
+ },
+ {
+  "name": "a camera is signed in to",
+  "file": "crates/nocturne-app/src/connect/contact.rs",
+  "old": "if contact.has_no_command_line() {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-app --lib known_to_be_a_camera"
+ },
+ {
+  "name": "what is possible is refused too",
+  "file": "crates/nocturne-app/src/connect/contact.rs",
+  "old": "kind.word >= Word::Likely",
+  "new": "kind.word >= Word::Possible",
+  "test": "cargo test -p nocturne-app --lib video_alone"
+ },
+ {
+  "name": "the look is repeated every time",
+  "file": "crates/nocturne-app/src/connect/contact.rs",
+  "old": "kept.address == device.address && kept.at.elapsed() < KEPT)\n        .map",
+  "new": "false && kept.at.elapsed() < KEPT)\n        .map",
+  "test": "cargo test -p nocturne-app --lib looked_at_once_an_hour"
+ },
+ {
+  "name": "another address is the same device",
+  "file": "crates/nocturne-app/src/connect/contact.rs",
+  "old": "kept.address == device.address && kept.at.elapsed() < KEPT)\n        .map",
+  "new": "kept.at.elapsed() < KEPT)\n        .map",
+  "test": "cargo test -p nocturne-app --lib looked_at_once_an_hour"
+ },
+ {
+  "name": "a lab is looked for on the real network",
+  "file": "crates/nocturne-app/src/connect/contact.rs",
+  "old": "!on_the_network || device.network().is_some() ||",
+  "new": "!on_the_network ||",
+  "test": "cargo test -p nocturne-app --lib not_looked_for_on_the_real"
+ },
+ {
+  "name": "a licence without its text",
+  "file": "crates/nocturne-app/src/system.rs",
+  "old": "    std::iter::once(templates).chain(learnt).collect()",
+  "new": "    std::iter::once(templates).chain(learnt.skip(1)).collect()",
+  "test": "cargo test -p nocturne-app --lib shown_with_its_licence"
+ },
+ {
+  "name": "the page shows the name and no text",
+  "file": "ui/src/pages/settings/Licences.tsx",
+  "old": "code={component.text}",
+  "new": "code={component.licence}",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Licences.test.tsx"
+ }
+]
