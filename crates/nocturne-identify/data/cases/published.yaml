@@ -59,6 +59,11 @@ cases:
         mndp.version: '7.16.2 (stable) 2024-11-26 12:09:40'},
      expect: {brand: [confirmed, mikrotik], builder: [confirmed, mikrotik], kind: [confirmed, router], model: [confirmed, CHR],
         firmware: [sure, '7.16.2 (stable) 2024-11-26 12:09:40']}}
+  - {name: a router as its neighbour hears it, from: known, note: 'recorded: the second neighbour in the captures of nocturne-drivers',
+     sees: {lldp.system_descr: 'MikroTik RouterOS 7.15.1 (stable) 2024-06-07 12:49:11 RB450Gx4', lldp.capabilities: [bridge, router],
+        mndp.platform: MikroTik, mndp.board: RB450Gx4, mndp.version: '7.15.1 (stable) 2024-06-07 12:49:11'},
+     expect: {brand: [sure, mikrotik], kind: [sure, [access_point, radio_bridge, router, switch]], model: [sure, RB450Gx4],
+        firmware: [sure, '7.15.1 (stable) 2024-06-07 12:49:11']}}
   - {name: a firewall by the title of its page, from: recog, note: 'added: that it forwards', sees: {http.title: FortiGate, snmp.forwards: router},
      expect: {kind: [likely, firewall], brand: [likely, fortinet]}}
 

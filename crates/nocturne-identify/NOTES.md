@@ -46,6 +46,9 @@ crate is laid out, why, and what to do when something in it has to change.
 * **Recog has one word where we have several.** Its "WAP" is the router of a house, one end of a radio link, a controller and once a KVM
   switch (`wireless`); its "DVR" is the web server of Hikvision's cameras too. Where a maker uses one firmware for two kinds, the rule gives
   both. Read the list of kinds and examples through after every new edition: each rule passes its own example whatever kind it names.
+* **The text over SNMP often belongs to a part.** HP, Brother, Epson, Oce and OKI show the print server's number there, Aruba the letters
+  of a version, and Recog calls both the product; of Ubiquiti it takes the kernel's version for the firmware (`MODEL_OF_A_PART`,
+  `NO_FIRMWARE` in the converter). One printer then had two models, and neither was sure.
 * **A pattern is measured when a pack is read** (`Pattern::check`), because the library only tells whether one stays below a limit.
   Five hundred patterns with `\w{60}` in them, 60 KB of text, took 1.9 GB.
 * **A longer form of a name is one answer with the shorter.** Recorded devices give `IPC-HFW2431S-S-S2` signed in and

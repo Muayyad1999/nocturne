@@ -12,6 +12,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 
@@ -129,6 +130,8 @@ const COMMON_NAMES: &[&str] = &[
     "ipc",
     "nvr",
     "dvr",
+    "xvr",
+    "cctv",
     "printer",
     "router",
     "switch",
@@ -140,6 +143,10 @@ const COMMON_NAMES: &[&str] = &[
     "openwrt",
     "ubnt",
     "lwip",
+    "esp32",
+    "routeros",
+    "fritz",
+    "system name",
     "ubuntu",
     "debian",
     "raspberrypi",
@@ -204,6 +211,15 @@ pub fn keys(packs: &Packs, sighting: &Sighting<'_>, identity: &Identity, now: i6
         }
     }
 
+    // A router nobody named calls itself as its maker is called, a radio as its
+    // model is, and so does the next one.
+    let is_everybodys = |low: &str| {
+        let host = low.split('.').next().unwrap_or_default();
+        COMMON_NAMES.contains(&host)
+            || packs.maker_of(host).is_some()
+            || (identity.model.values().iter()).any(|model| letters(model) == letters(low))
+    };
+
     // What a switch or a router read of it counts as if the thing had said it
     // (`Asked::Told`): its chassis and its name reach nobody else.
     let said = |seen: &&Observation| seen.state == State::Value;
@@ -225,9 +241,17 @@ pub fn keys(packs: &Packs, sighting: &Sighting<'_>, identity: &Identity, now: i6
                     add(KeyKind::Onvif, format!("{low}/{with}"), text);
                 }
             }
-            "lldp.chassis" if mac(text).is_none() => add(KeyKind::Chassis, low, text),
+            // A telephone gives the address it has here, and before it has one
+            // 0.0.0.0. That is no more its own than any other address.
+            "lldp.chassis"
+                if mac(text).is_none()
+                    && low.parse::<IpAddr>().is_err()
+                    && !is_everybodys(&low) =>
+            {
+                add(KeyKind::Chassis, low, text);
+            }
             "snmp.engine_id" if is_own_engine(text) => add(KeyKind::SnmpEngine, low, text),
-            "smb.guid" => add(KeyKind::Smb, low, text),
+            "smb.guid" if !is_one_letter(text) => add(KeyKind::Smb, low, text),
             "ssh.key" => add(KeyKind::SshKey, text.to_owned(), text),
             "tls.sha256" => add(KeyKind::TlsKey, letters(text), text),
             "dhcp.host_name" | "mdns.host" | "netbios.name" | "lldp.system_name"
@@ -238,13 +262,7 @@ pub fn keys(packs: &Packs, sighting: &Sighting<'_>, identity: &Identity, now: i6
                 // that address inherits it.
                 let host = low.split('.').next().unwrap_or_default();
                 let is_address = host.bytes().all(|byte| byte.is_ascii_digit());
-                // A router nobody named calls itself as its maker is called, a
-                // radio as its model is, and so does the next one.
-                let is_model = |model: &String| letters(model) == letters(&low);
-                let is_everybodys = COMMON_NAMES.contains(&host)
-                    || packs.maker_of(host).is_some()
-                    || identity.model.values().iter().any(is_model);
-                if host.len() >= 3 && !is_address && !is_everybodys {
+                if host.len() >= 3 && !is_address && !is_everybodys(&low) {
                     let text = format!("{}/{host}", sighting.network);
                     add(KeyKind::HostName, text, host);
                 }
@@ -408,6 +426,12 @@ fn is_own_engine(text: &str) -> bool {
     let in_this_form = front.starts_with(['8', '9', 'a', 'b', 'c', 'd', 'e', 'f']);
     let is_address = in_this_form && matches!(&front[8..], "01" | "02");
     !is_address && own.chars().any(|digit| digit != '0')
+}
+
+/// Whether it is one letter over and over: a number nobody filled in.
+fn is_one_letter(text: &str) -> bool {
+    let text = letters(text);
+    text.chars().all(|letter| text.starts_with(letter))
 }
 
 /// What a list says of another device holds while the same list says in the

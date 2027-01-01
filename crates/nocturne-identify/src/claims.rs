@@ -258,7 +258,9 @@ fn say<'a>(
         if text.is_empty() {
             continue;
         }
-        if says_nothing(packs, question, &text) {
+        // A camera called "Camera" was not named. One a person calls so was.
+        let is_given = question == Question::Label && family == Family::Person;
+        if !is_given && says_nothing(packs, question, &text) {
             all.idle.push((question, seen));
             continue;
         }

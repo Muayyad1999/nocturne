@@ -135,6 +135,29 @@ const NO_MODEL: &[&str] = &[
     "UniFi",
 ];
 
+/// Texts over SNMP that give the number of a part, by Recog's own words for
+/// them: the network card in a battery supply or a printer, and the letters a
+/// switch's versions begin with. The box has another number.
+const MODEL_OF_A_PART: &[&str] = &[
+    "APC UPS",
+    "Brother multifunction device - variant 1",
+    "Epson Print Server",
+    "HP Aruba Network Switch",
+    "HP JetDirect printer",
+    "Oce NC Series of Print Servers",
+    "OKI Print Server",
+    "OKI Print Server - rev space variant",
+];
+
+/// Where its version is none of the firmware: the letter of a series, and the
+/// version of the network card alone.
+const NO_FIRMWARE: &[&str] = &[
+    "Allen-Bradley PLC/SLC",
+    "Allen-Bradley MicroLogix PLC/SLC",
+    "Allen-Bradley PLC/SLC Ethernet Interface - variant 1",
+    "Dell Color Laser Printer",
+];
+
 #[derive(Debug, Default)]
 struct Fingerprint {
     pattern: String,
@@ -673,9 +696,9 @@ fn gives(file: &File, from: &Fingerprint, packs: &Packs, groups: usize, told: &m
         .unwrap_or(1.0);
     let model = model(from, groups)
         .filter(|model| !NO_MODEL.contains(&model.as_str()))
-        // The number there is the one of the network card, and the box it is
-        // in has another.
-        .filter(|_| from.description != "APC UPS");
+        .filter(|_| {
+            file.see != "snmp.sys_descr" || !MODEL_OF_A_PART.contains(&from.description.as_str())
+        });
     let strength = if certainty < CERTAIN {
         Strength::E
     } else if file.told && model.is_some() {
@@ -708,7 +731,15 @@ fn gives(file: &File, from: &Fingerprint, packs: &Packs, groups: usize, told: &m
             Some(Param::Group(group)) if *group <= groups => Some(format!("${{g{group}}}")),
             _ => None,
         };
-        if let Some(version) = own("os.version") {
+        // Of a box that runs Linux the system's version may be the kernel's,
+        // and its firmware then stands as the version of the box.
+        let version = match (fixed("os.family"), own("hw.version")) {
+            _ if NO_FIRMWARE.contains(&from.description.as_str()) => None,
+            (Some("Linux"), Some(version)) => Some(version),
+            _ if from.params.contains_key("linux.kernel.version") => None,
+            _ => own("os.version"),
+        };
+        if let Some(version) = version {
             answers.push(("firmware", vec![version]));
         }
         if let Some(serial) = own("hw.serial_number") {
@@ -823,6 +854,11 @@ fn expected(
     }
     text.push_str(rest);
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Whoever published the text wrote this over the number, and our engine
+    // takes it for none.
+    if question == "serial" && "1234567890".starts_with(&text) {
+        return None;
+    }
     let first = text.split(' ').next().unwrap_or_default();
     (!text.is_empty() && packs.maker_of(first).is_none() && packs.maker_of(&text).is_none())
         .then_some(text)

@@ -538,6 +538,97 @@ fn what_its_maker_calls_every_box_is_no_name() {
     );
 }
 
+/// A name is given, and it holds until the person gives another: neither the
+/// device's own of today nor the weeks since take it back. Whoever calls his
+/// camera "Camera" means it, and the works that wrote the same word did not.
+#[test]
+fn the_name_a_person_gave_stands_however_old_it_is() {
+    let given = |name: &str, days: i64, who: &str| {
+        Observation::value("person.name", name, NOW - days * DAY, who)
+    };
+    let today = seen("maker.label", "IPC-HALL").signed_in("cred_1");
+    let name = |said: &[Observation]| identify(said).label;
+    assert_eq!(
+        name(&[given("Gate 3", 200, "Petr"), today.clone()]).as_deref(),
+        Some("Gate 3")
+    );
+    let twice = [
+        given("Gate 3", 200, "Petr"),
+        given("Gate 4", 100, "Jana"),
+        today.clone(),
+    ];
+    assert_eq!(name(&twice).as_deref(), Some("Gate 4"));
+    assert_eq!(
+        name(&[given("Camera", 1, "Petr"), today]).as_deref(),
+        Some("Camera")
+    );
+    assert_eq!(name(&[seen("maker.label", "Camera")]), None);
+}
+
+/// Over SNMP a printer may show the card that is put into it. That is not the
+/// number on the box, and a box that says its own is not in doubt because of it.
+#[test]
+fn the_number_of_a_part_is_no_model_of_the_box() {
+    let card = "HP ETHERNET MULTI-ENVIRONMENT,ROM none,JETDIRECT,JD153,EEPROM JSI24090012,CIDATE 03/10/2020";
+    for (text, brand) in [
+        (card, "hp"),
+        ("EPSON Built-in 11b/g/n Print Server", "epson"),
+        (
+            "Brother NC-8900h, Firmware Ver.1.06  (18.01.10),MID 84UB07",
+            "brother",
+        ),
+    ] {
+        let identity = identify(&[seen("snmp.sys_descr", text)]);
+        assert_eq!(answer(&identity.kind).0, Some("printer"), "{text}");
+        assert_eq!(answer(&identity.brand).0, Some(brand), "{text}");
+        assert_eq!(identity.model.word, Word::Unknown, "{text}");
+    }
+    let both = identify(&[
+        seen("snmp.sys_descr", card),
+        seen("ipp.make_and_model", "HP LaserJet M404dn"),
+    ]);
+    assert_eq!(answer(&both.model), (Some("LaserJet M404dn"), Word::Sure));
+    let switch = identify(&[seen(
+        "snmp.sys_descr",
+        "Aruba JL256A 2930F-48G-PoE+-4SFP+ Switch, revision WC.16.11.0004, ROM WC.16.01.0010",
+    )]);
+    assert_eq!(answer(&switch.model), (Some("JL256A"), Word::Sure));
+    assert_eq!(switch.firmware.value.as_deref(), Some("WC.16.11.0004"));
+}
+
+/// Two versions stand in one text, and who looks for the update of a switch is
+/// not helped by the one of Linux.
+#[test]
+fn the_version_of_a_kernel_is_no_firmware() {
+    let text = "EdgeSwitch 24-Port 250W, 1.7.0.4922887, Linux 3.6.5-f4a26ed5, 0.0.0.0000000";
+    let said = identify(&[seen("snmp.sys_descr", text)]).firmware;
+    assert_eq!(said.value.as_deref(), Some("1.7.0.4922887"));
+}
+
+/// What its neighbours hear of a box is often all there is of it. The access
+/// points of one family are numbered among its switches.
+#[test]
+fn a_switch_is_not_taken_for_what_hangs_on_it() {
+    for (platform, kind) in [
+        ("cisco C9200L-24P-4G", "switch"),
+        ("cisco C9300-48P", "switch"),
+        ("cisco WS-C2960X-48FPD-L", "switch"),
+        ("N9K-C93180YC-EX", "switch"),
+        ("cisco C9120AXI-E", "access_point"),
+        ("cisco AIR-CAP2702I-E-K9", "access_point"),
+        ("cisco AIR-CT5508-K9", "wireless_controller"),
+        ("cisco C9800-40-K9", "wireless_controller"),
+        ("cisco ISR4331/K9", "router"),
+    ] {
+        let said = identify(&[seen("cdp.platform", platform)]);
+        assert_eq!(answer(&said.kind), (Some(kind), Word::Sure), "{platform}");
+        if let Some(model) = platform.strip_prefix("cisco ") {
+            assert_eq!(answer(&said.brand), (Some("cisco"), Word::Sure));
+            assert_eq!(answer(&said.model), (Some(model), Word::Sure));
+        }
+    }
+}
+
 /// A board of a radio link runs the system of a router, and greets like one.
 #[test]
 fn routeros_is_what_its_board_is() {
@@ -555,6 +646,8 @@ fn routeros_is_what_its_board_is() {
     assert_eq!(page.builder.word, Word::Unknown, "{:?}", page.builder);
     for (board, kind) in [
         ("RBSXTsq5nD", "radio_bridge"),
+        ("RBwAPG-60ad", "radio_bridge"),
+        ("wAP 60G", "radio_bridge"),
         ("CRS326-24G-2S+", "switch"),
         ("RBwAPG-5HacT2HnD", "access_point"),
         ("CCR1009-7G-1C-1S+", "router"),

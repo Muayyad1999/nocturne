@@ -490,7 +490,17 @@ fn label(
                     .iter()
                     .filter(|other| other.answers == claim.answers)
                     .count();
-                (claim.strength, !is_fresh(claim, now), Reverse(others))
+                // A person's word ages like any other where facts are weighed.
+                // A name is none: it was given, and it holds until the person
+                // gives another.
+                let given = claim.by_person().then_some(Reverse(claim.seen.at));
+                (
+                    given.is_none(),
+                    given,
+                    claim.strength,
+                    !is_fresh(claim, now),
+                    Reverse(others),
+                )
             };
             rank(a).cmp(&rank(b)).then_with(|| in_order(a, b))
         })

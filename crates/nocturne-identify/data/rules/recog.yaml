@@ -130,18 +130,18 @@ rules:
   - {id: recog_sysdescr_c0330d78, see: snmp.sys_descr, re: '^OPTI-MX (?P<g1>19 inch domestic shelf)$',
      gives: {brand: adtran, model: '${g1}'}, strength: B, from: recog, note: 'ADTRAN OPTI-MX Shelf',
      match: [{v: 'OPTI-MX 19 inch domestic shelf', model: '19 inch domestic shelf'}]}
-  - {id: recog_sysdescr_9bed2dd6, see: snmp.sys_descr, re: '^Allen-Bradley (?P<g1>\S+ (?:PLC|SLC)\S+) Series (?P<g2>\S+) Revision (?:\S+) \S+ (?:\S+) \S+$',
-     gives: {brand: rockwell, kind: industrial_controller, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Allen-Bradley PLC/SLC',
-     match: [{v: 'Allen-Bradley 1747-L551/C SLC-5/05 Series C Revision 11 1747_slc 3.46 13-Jan-06', model: '1747-L551/C SLC-5/05', firmware: C}, {v: 'Allen-Bradley 1747-L552/C SLC-5/05 Series C Revision 9 1747_slc 3.33 16-Nov-04', model: '1747-L552/C SLC-5/05', firmware: C}, {v: 'Allen-Bradley 1785-L20E PLC5-20/E Series E Revision B.2 np520e 1.67 13-Jan-98', model: '1785-L20E PLC5-20/E', firmware: E}]}
-  - {id: recog_sysdescr_4b4d233b, see: snmp.sys_descr, re: '^Allen-Bradley (?P<g1>\S+) (?P<g2>[^/]+)/(?:\S+) MicroLogix1400 Series \S+ Revision \S+$',
-     gives: {brand: rockwell, kind: industrial_controller, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Allen-Bradley MicroLogix PLC/SLC',
-     match: [{v: 'Allen-Bradley 1766-L32AWA A/5.00 MicroLogix1400 Series A Revision 5.0', model: '1766-L32AWA', firmware: A}, {v: 'Allen-Bradley 1766-L32AWAA A/3.00 MicroLogix1400 Series A Revision 3.0', model: '1766-L32AWAA', firmware: A}, {v: 'Allen-Bradley 1766-L32BWA A/5.00 MicroLogix1400 Series A Revision 5.0', model: '1766-L32BWA', firmware: A}]}
+  - {id: recog_sysdescr_9bed2dd6, see: snmp.sys_descr, re: '^Allen-Bradley (?P<g1>\S+ (?:PLC|SLC)\S+) Series (?:\S+) Revision (?:\S+) \S+ (?:\S+) \S+$',
+     gives: {brand: rockwell, kind: industrial_controller, model: '${g1}'}, strength: B, from: recog, note: 'Allen-Bradley PLC/SLC',
+     match: [{v: 'Allen-Bradley 1747-L551/C SLC-5/05 Series C Revision 11 1747_slc 3.46 13-Jan-06', model: '1747-L551/C SLC-5/05'}, {v: 'Allen-Bradley 1747-L552/C SLC-5/05 Series C Revision 9 1747_slc 3.33 16-Nov-04', model: '1747-L552/C SLC-5/05'}, {v: 'Allen-Bradley 1785-L20E PLC5-20/E Series E Revision B.2 np520e 1.67 13-Jan-98', model: '1785-L20E PLC5-20/E'}]}
+  - {id: recog_sysdescr_4b4d233b, see: snmp.sys_descr, re: '^Allen-Bradley (?P<g1>\S+) (?:[^/]+)/(?:\S+) MicroLogix1400 Series \S+ Revision \S+$',
+     gives: {brand: rockwell, kind: industrial_controller, model: '${g1}'}, strength: B, from: recog, note: 'Allen-Bradley MicroLogix PLC/SLC',
+     match: [{v: 'Allen-Bradley 1766-L32AWA A/5.00 MicroLogix1400 Series A Revision 5.0', model: '1766-L32AWA'}, {v: 'Allen-Bradley 1766-L32AWAA A/3.00 MicroLogix1400 Series A Revision 3.0', model: '1766-L32AWAA'}, {v: 'Allen-Bradley 1766-L32BWA A/5.00 MicroLogix1400 Series A Revision 5.0', model: '1766-L32BWA'}]}
   - {id: recog_sysdescr_63f485e4, see: snmp.sys_descr, re: '^Allen-Bradley (?P<g1>\S+-ENET) Revision: (?P<g2>\S+) \S+ (?:\S+) \S+$',
      gives: {brand: rockwell, kind: industrial_controller, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Allen-Bradley PLC/SLC Ethernet Interface',
      match: [{v: 'Allen-Bradley 1756-ENET Revision: 2.7 icp_enet 1.135 12-Apr-02', model: '1756-ENET', firmware: '2.7'}]}
-  - {id: recog_sysdescr_2103cf62, see: snmp.sys_descr, re: '^Allen-Bradley (?P<g1>\S+-ENET) Ethernet Interface Series (?P<g2>\S+) Revision (?:\S+) \S+ (?:\S+) \S+$',
-     gives: {brand: rockwell, kind: industrial_controller, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Allen-Bradley PLC/SLC Ethernet Interface - variant 1',
-     match: [{v: 'Allen-Bradley 1785-ENET Ethernet Interface Series E Revision B.0 1785enet 1.35 06-Mar-98', model: '1785-ENET', firmware: E}]}
+  - {id: recog_sysdescr_2103cf62, see: snmp.sys_descr, re: '^Allen-Bradley (?P<g1>\S+-ENET) Ethernet Interface Series (?:\S+) Revision (?:\S+) \S+ (?:\S+) \S+$',
+     gives: {brand: rockwell, kind: industrial_controller, model: '${g1}'}, strength: B, from: recog, note: 'Allen-Bradley PLC/SLC Ethernet Interface - variant 1',
+     match: [{v: 'Allen-Bradley 1785-ENET Ethernet Interface Series E Revision B.0 1785enet 1.35 06-Mar-98', model: '1785-ENET'}]}
   - {id: recog_sysdescr_b4b3ea6d, see: snmp.sys_descr, re: '^Rockwell Automation (?P<g1>\S+)$',
      gives: {brand: rockwell, kind: industrial_controller, model: '${g1}'}, strength: B, from: recog, note: 'Rockwell Automation PLC',
      match: [{v: 'Rockwell Automation 1756-EN2T/A', model: '1756-EN2T/A'}, {v: 'Rockwell Automation 1756-EN2T/C', model: '1756-EN2T/C'}, {v: 'Rockwell Automation 1756-EN2TR/B', model: '1756-EN2TR/B'}]}
@@ -166,9 +166,9 @@ rules:
   - {id: recog_sysdescr_5eab911f, see: snmp.sys_descr, re: '^Arista Networks EOS version (?P<g1>[\S]+) running on an Arista (?:Networks )?(?P<g2>[\S]+)$',
      gives: {brand: arista, kind: switch, model: '${g2}', firmware: '${g1}'}, strength: B, from: recog, note: 'Arista Network Switch',
      match: [{v: 'Arista Networks EOS version 4.28.6.1M running on an Arista Networks DCS-7050QX-32S', model: 'DCS-7050QX-32S', firmware: '4.28.6.1M'}, {v: 'Arista Networks EOS version 4.18.0F running on an Arista Networks DCS-7050S-52', model: 'DCS-7050S-52', firmware: '4.18.0F'}, {v: 'Arista Networks EOS version 4.22.4M running on an Arista Networks DCS-7280SR2K-48C6', model: 'DCS-7280SR2K-48C6', firmware: '4.22.4M'}]}
-  - {id: recog_sysdescr_d8e31646, see: snmp.sys_descr, re: '^Aruba.*revision\s+(?:(?P<g1>[^\.]+)\.)?(?P<g2>[\d\.]+).*ROM.*$',
-     gives: {brand: hpe, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'HP Aruba Network Switch',
-     match: [{v: 'Aruba JL256A 2930F-48G-PoE+-4SFP+ Switch, revision WC.16.11.0004, ROM WC.16.01.0010', model: WC, firmware: '16.11.0004'}, {v: 'Aruba JL074A 3810M-48G-PoE+-1-slot Switch, revision KB.16.10.0002, ROM KB.16.01.0009', model: KB, firmware: '16.10.0002'}, {v: 'Aruba JL258A 2930F-8G-PoE+-2SFP+ Switch, revision WC.16.02.0014, ROM WC.16.01.0003', model: WC, firmware: '16.02.0014'}]}
+  - {id: recog_sysdescr_d8e31646, see: snmp.sys_descr, re: '^Aruba.*revision\s+(?:(?:[^\.]+)\.)?(?:[\d\.]+).*ROM.*$',
+     gives: {brand: hpe, kind: switch}, strength: C, from: recog, note: 'HP Aruba Network Switch',
+     match: ['Aruba JL256A 2930F-48G-PoE+-4SFP+ Switch, revision WC.16.11.0004, ROM WC.16.01.0010', 'Aruba JL074A 3810M-48G-PoE+-1-slot Switch, revision KB.16.10.0002, ROM KB.16.01.0009', 'Aruba JL258A 2930F-8G-PoE+-2SFP+ Switch, revision WC.16.02.0014, ROM WC.16.01.0003']}
   - {id: recog_sysdescr_300c3e02, see: snmp.sys_descr, re: 'ArubaOS \(MODEL: (?P<g1>[^\)]+)\), Version (?P<g2>8\.[^\s]+)',
      gives: {brand: hpe, kind: [wireless_controller, access_point], model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Aruba OS 8',
      match: [{v: 'ArubaOS (MODEL: ArubaMM-VA), Version 8.12.0.2 SSR (90468)', model: 'ArubaMM-VA', firmware: '8.12.0.2'}]}
@@ -256,9 +256,9 @@ rules:
   - {id: recog_sysdescr_e56a9f80, see: snmp.sys_descr, re: '^SP NC-[^,]+, Firmware Ver\.(?:\S+)',
      gives: {brand: brother, kind: printer}, strength: C, from: recog, note: 'Brother multifunction device',
      match: ['SP NC-6300h, Firmware Ver.B  ,MID 5CS-157', 'SP NC-6300h, Firmware Ver.C  ,MID 5CS-157']}
-  - {id: recog_sysdescr_66cb102e, see: snmp.sys_descr, re: '^Brother (?P<g1>NC-\d+\S+),\s*Firmware Ver\.\s?(?P<g2>[^\s,]+)',
-     gives: {brand: brother, kind: printer, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Brother multifunction device - variant 1',
-     match: [{v: 'Brother NC-130h, Firmware Ver.0.09  ,MID 8CA-A17-001', model: 'NC-130h', firmware: '0.09'}, {v: 'Brother NC-6800h, Firmware Ver.1.04  (09.05.08),MID 8C5-D61,FID 2', model: 'NC-6800h', firmware: '1.04'}, {v: 'Brother NC-6400h, Firmware Ver.1.11 (06.12.20),MID 84UZ92', model: 'NC-6400h', firmware: '1.11'}]}
+  - {id: recog_sysdescr_66cb102e, see: snmp.sys_descr, re: '^Brother (?:NC-\d+\S+),\s*Firmware Ver\.\s?(?:[^\s,]+)',
+     gives: {brand: brother, kind: printer}, strength: C, from: recog, note: 'Brother multifunction device - variant 1',
+     match: ['Brother NC-130h, Firmware Ver.0.09  ,MID 8CA-A17-001', 'Brother NC-6800h, Firmware Ver.1.04  (09.05.08),MID 8C5-D61,FID 2', 'Brother NC-6400h, Firmware Ver.1.11 (06.12.20),MID 84UZ92']}
   - {id: recog_sysdescr_2d528926, see: snmp.sys_descr, re: '^Cabletron(?: Systems(?:, Inc\.)?)? (?P<g1>\S+) Rev (?P<g2>\S+) .* ofc$',
      gives: {brand: cabletron, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Cabletron Switch',
      match: [{v: 'Cabletron 2E42-27 Rev 04.09.08 08/25/99--02:09 ofc', model: '2E42-27', firmware: '04.09.08'}, {v: 'Cabletron Systems HSIM-W6 Rev 02.01.09 IFO Based Switch 04/30/99--12:39 ofc', model: 'HSIM-W6', firmware: '02.01.09'}, {v: 'Cabletron Systems, Inc. 2E42-27R Rev 04.07.07 10/26/98--19:36 ofc', model: '2E42-27R', firmware: '04.07.07'}]}
@@ -439,9 +439,9 @@ rules:
   - {id: recog_sysdescr_dcafcc67, see: snmp.sys_descr, re: '^Dell (?P<g1>\d{4}[cd]?n) (?:Laser )?MFP',
      gives: {brand: dell, kind: printer, model: '${g1}'}, strength: B, from: recog, note: 'Dell MFP Laser Printer',
      match: [{v: 'Dell 2135cn MFP; Net 12.10, Controller 200903191302, Engine 03.00.10', model: '2135cn'}, {v: 'Dell 2335dn MFP; 2.70.03.02;Engine 1.10.65;NIC V4.01.30(2335dn MFP) 02-05-2010;S/N JQF9FG1', model: '2335dn'}, {v: 'Dell 2355dn Laser MFP; V2.70.45.30 May-20-2013;Engine 1.20.25;NIC V4.01.42(2355dn MFP) 4-23-2013;S/N 3DKCJM1', model: '2355dn'}]}
-  - {id: recog_sysdescr_db21dd8a, see: snmp.sys_descr, re: '^Dell(?:.*Laser.*)? (?P<g1>\w*\d{4}cn)(?:.*Net |; V)(?P<g2>\S+)(?:,| )',
-     gives: {brand: dell, kind: printer, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Dell Color Laser Printer',
-     match: [{v: 'Dell Laser Printer 5100cn (Net 6.26, Controller 200408201123, Engine 01.00.04)', model: '5100cn', firmware: '6.26,'}, {v: 'Dell Color Laser 3110cn; Net 8.29, Controller 200604102121, Engine 05.03.00', model: '3110cn', firmware: '8.29,'}, {v: 'Dell Color Laser 5110cn; Net 11.33, Controller 200612011020, Engine 01.03.00', model: '5110cn', firmware: '11.33,'}]}
+  - {id: recog_sysdescr_db21dd8a, see: snmp.sys_descr, re: '^Dell(?:.*Laser.*)? (?P<g1>\w*\d{4}cn)(?:.*Net |; V)(?:\S+)(?:,| )',
+     gives: {brand: dell, kind: printer, model: '${g1}'}, strength: B, from: recog, note: 'Dell Color Laser Printer',
+     match: [{v: 'Dell Laser Printer 5100cn (Net 6.26, Controller 200408201123, Engine 01.00.04)', model: '5100cn'}, {v: 'Dell Color Laser 3110cn; Net 8.29, Controller 200604102121, Engine 05.03.00', model: '3110cn'}, {v: 'Dell Color Laser 5110cn; Net 11.33, Controller 200612011020, Engine 01.03.00', model: '5110cn'}]}
   - {id: recog_sysdescr_9d0d3e6b, see: snmp.sys_descr, re: '^Dell Laser Printer (?P<g1>\S+) version (?P<g2>\S+)',
      gives: {brand: dell, kind: printer, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Dell Laser Printer',
      match: [{v: 'Dell Laser Printer 1720dn version NM.NA.N099 kernel 2.6.10 All-N-1', model: '1720dn', firmware: 'NM.NA.N099'}, {v: 'Dell Laser Printer 5210n version NS.NP.N212 kernel 2.6.6 All-N-1', model: '5210n', firmware: 'NS.NP.N212'}, {v: 'Dell Laser Printer W5300 version 55.10.19 kernel 2.4.0-test6 All-N-1', model: W5300, firmware: '55.10.19'}]}
@@ -499,9 +499,9 @@ rules:
   - {id: recog_sysdescr_8e948364, see: snmp.sys_descr, re: '^EPSON (?P<g1>[A-Z]\S+)$',
      gives: {brand: epson, kind: printer, model: '${g1}'}, strength: B, from: recog, note: 'Epson Printer - model only',
      match: [{v: 'EPSON LP-M720', model: 'LP-M720'}, {v: 'EPSON LP-S820', model: 'LP-S820'}, {v: 'EPSON AL-CX28', model: 'AL-CX28'}]}
-  - {id: recog_sysdescr_9efef101, see: snmp.sys_descr, re: '^(?:EPSON|EpsonNet)(?: Built-in)? (?P<g1>.* Print Server)$',
-     gives: {brand: epson, kind: printer, model: '${g1}'}, strength: B, from: recog, note: 'Epson Print Server',
-     match: [{v: 'EPSON 11b/g & 10/100 USB Ext. Print Server', model: '11b/g & 10/100 USB Ext. Print Server'}, {v: 'EPSON Type B 10Base-T Print Server', model: 'Type B 10Base-T Print Server'}, {v: 'EPSON Type B 10Base-T/100Base-TX Print Server', model: 'Type B 10Base-T/100Base-TX Print Server'}]}
+  - {id: recog_sysdescr_9efef101, see: snmp.sys_descr, re: '^(?:EPSON|EpsonNet)(?: Built-in)? (?:.* Print Server)$',
+     gives: {brand: epson, kind: printer}, strength: C, from: recog, note: 'Epson Print Server',
+     match: ['EPSON 11b/g & 10/100 USB Ext. Print Server', 'EPSON Type B 10Base-T Print Server', 'EPSON Type B 10Base-T/100Base-TX Print Server']}
   - {id: recog_sysdescr_2c681488, see: snmp.sys_descr, re: '^EPSON (?:Internal .* Scanning Card|Network Image Express|Network Scanning Box)$',
      gives: {brand: epson, kind: scanner}, strength: C, from: recog, note: 'Epson Network Scanner',
      match: ['EPSON Internal 10Base-T/100Base-TX Scanning Card', 'EPSON Network Image Express', 'EPSON Network Scanning Box']}
@@ -688,9 +688,9 @@ rules:
   - {id: recog_sysdescr_6182bee5, see: snmp.sys_descr, re: '^HP ETHERNET MULTI-ENVIRONMENT$',
      gives: {brand: hp, kind: printer}, strength: C, from: recog, note: 'HP JetDirect print server',
      match: ['HP ETHERNET MULTI-ENVIRONMENT']}
-  - {id: recog_sysdescr_10e81994, see: snmp.sys_descr, re: '^HP ETHERNET MULTI-ENVIRONMENT,ROM (?P<g1>\S+?),JETDIRECT(?: EX)?,(?P<g2>\w+),EEPROM',
-     gives: {brand: hp, kind: printer, model: '${g2}', firmware: '${g1}'}, strength: B, from: recog, note: 'HP JetDirect printer',
-     match: [{v: 'HP ETHERNET MULTI-ENVIRONMENT,ROM A.03.15,JETDIRECT,JD24,EEPROM A.04.09', model: JD24, firmware: 'A.03.15'}, {v: 'HP ETHERNET MULTI-ENVIRONMENT,ROM A.05.03,JETDIRECT,JD24,EEPROM A.05.05', model: JD24, firmware: 'A.05.03'}, {v: 'HP ETHERNET MULTI-ENVIRONMENT,ROM A.05.03,JETDIRECT,JD24,EEPROM A.08.49', model: JD24, firmware: 'A.05.03'}]}
+  - {id: recog_sysdescr_10e81994, see: snmp.sys_descr, re: '^HP ETHERNET MULTI-ENVIRONMENT,ROM (?:\S+?),JETDIRECT(?: EX)?,(?:\w+),EEPROM',
+     gives: {brand: hp, kind: printer}, strength: C, from: recog, note: 'HP JetDirect printer',
+     match: ['HP ETHERNET MULTI-ENVIRONMENT,ROM A.03.15,JETDIRECT,JD24,EEPROM A.04.09', 'HP ETHERNET MULTI-ENVIRONMENT,ROM A.05.03,JETDIRECT,JD24,EEPROM A.05.05', 'HP ETHERNET MULTI-ENVIRONMENT,ROM A.05.03,JETDIRECT,JD24,EEPROM A.08.49']}
   - {id: recog_sysdescr_4b72370b, see: snmp.sys_descr, re: '^HP ETHERNET MULTI-ENVIRONMENT,SN:\w+,FN:\w+,SVCID:\d+,PID:HP (?:Color )?LaserJet (?P<g1>.*)$',
      gives: {brand: hp, kind: printer, model: '${g1}'}, strength: B, from: recog, note: 'HP JetDirect-based printer',
      match: [{v: 'HP ETHERNET MULTI-ENVIRONMENT,SN:CNBJL00199,FN:JK0086J,SVCID:17036,PID:HP LaserJet P2015 Series', model: 'P2015 Series'}, {v: 'HP ETHERNET MULTI-ENVIRONMENT,SN:CNBJL53447,FN:JK35P6Y,SVCID:00000,PID:HP LaserJet P2015 Series', model: 'P2015 Series'}, {v: 'HP ETHERNET MULTI-ENVIRONMENT,SN:CNF9B1HNBY,FN:PT50G6X,SVCID:20132,PID:HP Color LaserJet CM2320nf MFP', model: 'CM2320nf MFP'}]}
@@ -865,9 +865,9 @@ rules:
   - {id: recog_sysdescr_91238ddf, see: snmp.sys_descr, re: '^Linux (?:SUNSP00144F\S+) (?:\S*).* (?:\S+)$',
      gives: {brand: oracle, kind: management_processor}, strength: C, from: recog, note: 'Yellow Dog (Sun) Linux',
      match: ['Linux SUNSP00144F9E0508 2.4.22 #1 Sat Apr 21 11:28:21 PDT 2007 ppc']}
-  - {id: recog_sysdescr_b83b7007, see: snmp.sys_descr, re: '^Silver Peak Systems, Inc\. (?P<g1>\S+) Linux (?P<g2>.*?) (?P<g3>[0-9]+\.[0-9]+\.[0-9]+\S*).* (?:[0-9]{4}|[A-Z][A-Z][A-Z]{1,2}|\+[0-9]+|Local time.*(?:manual|zic|m\S*)) (?:\S+)',
-     gives: {brand: silver_peak, kind: router, model: '${g1}', firmware: '${g3}', label: '${g2}'}, strength: B, from: recog, note: 'Silver Peak Systems',
-     match: [{v: 'Silver Peak Systems, Inc. NX7600 Linux foo 2.6.22.14 hidalgo 3.3.0.0_32549 #1 2010-07-20 04:25:08 SMP x86_64', model: NX7600, firmware: '2.6.22.14', label: foo}]}
+  - {id: recog_sysdescr_b83b7007, see: snmp.sys_descr, re: '^Silver Peak Systems, Inc\. (?P<g1>\S+) Linux (?P<g2>.*?) (?:[0-9]+\.[0-9]+\.[0-9]+\S*).* (?:[0-9]{4}|[A-Z][A-Z][A-Z]{1,2}|\+[0-9]+|Local time.*(?:manual|zic|m\S*)) (?:\S+)',
+     gives: {brand: silver_peak, kind: router, model: '${g1}', label: '${g2}'}, strength: B, from: recog, note: 'Silver Peak Systems',
+     match: [{v: 'Silver Peak Systems, Inc. NX7600 Linux foo 2.6.22.14 hidalgo 3.3.0.0_32549 #1 2010-07-20 04:25:08 SMP x86_64', model: NX7600, label: foo}]}
   - {id: recog_sysdescr_298941bd, see: snmp.sys_descr, re: '^LX Console Manager, s/w version=(?:\S+)$',
      gives: {kind: small_thing}, strength: C, from: recog, note: 'MRV LX console servers',
      match: ['LX Console Manager, s/w version=5.3.9']}
@@ -943,9 +943,9 @@ rules:
   - {id: recog_sysdescr_fd976f43, see: snmp.sys_descr, re: '^Nortel (?P<g1>Layer2-3 GbE Switch Module)',
      gives: {brand: nortel, kind: switch, model: '${g1}'}, strength: B, from: recog, note: 'Nortel Switch Module',
      match: [{v: 'Nortel Layer2-3 GbE Switch Module(Copper)', model: 'Layer2-3 GbE Switch Module'}]}
-  - {id: recog_sysdescr_47fbd7a8, see: snmp.sys_descr, re: '^Oce (?P<g1>NC-\d+h), Firmware Ver.(?P<g2>\d+.\d+)\s+\(\d{1,2}.\d{1,2}.\d{1,2}\),',
-     gives: {brand: oce, kind: printer, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Oce NC Series of Print Servers',
-     match: [{v: 'Oce NC-6800h, Firmware Ver.1.01  (10.01.08),MID 8C5-D92,FID 2', model: 'NC-6800h', firmware: '1.01'}, {v: 'Oce NC-6400h, Firmware Ver.1.03  (07.02.27),MID 8C5-B29,FID 2', model: 'NC-6400h', firmware: '1.03'}]}
+  - {id: recog_sysdescr_47fbd7a8, see: snmp.sys_descr, re: '^Oce (?:NC-\d+h), Firmware Ver.(?:\d+.\d+)\s+\(\d{1,2}.\d{1,2}.\d{1,2}\),',
+     gives: {brand: oce, kind: printer}, strength: C, from: recog, note: 'Oce NC Series of Print Servers',
+     match: ['Oce NC-6800h, Firmware Ver.1.01  (10.01.08),MID 8C5-D92,FID 2', 'Oce NC-6400h, Firmware Ver.1.03  (07.02.27),MID 8C5-B29,FID 2']}
   - {id: recog_sysdescr_4945f540, see: snmp.sys_descr, re: '^Oce (?P<g1>im\d+)$',
      gives: {brand: oce, kind: printer, model: '${g1}'}, strength: B, from: recog, note: 'Oce IM series multifunction device',
      match: [{v: 'Oce im2330', model: im2330}, {v: 'Oce im4512', model: im4512}]}
@@ -988,12 +988,12 @@ rules:
   - {id: recog_sysdescr_da785563, see: snmp.sys_descr, re: '^NRG (?P<g1>(?:MP|SP )?\S+|DSm\d+) (?:V|v)?\.?(?P<g2>\S+)',
      gives: {brand: ricoh, kind: printer, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Ricoh NRG network multifunction device',
      match: [{v: 'NRG SP C312DN V1.03 / NRG Network Printer C model', model: 'SP C312DN', firmware: '1.03'}, {v: 'NRG MP 3350 1.10 / NRG Network Printer C model / NRG Network Scanner C model', model: MP, firmware: '3350'}, {v: 'NRG MP C3500 1.67 / NRG Network Printer C model / NRG Network Scanner C model', model: MP, firmware: C3500}]}
-  - {id: recog_sysdescr_4086508d, see: snmp.sys_descr, re: '^OKI (?P<g1>\S+(?: \S+)?(?: \S+)?) Rev\. \S+ .*Print\s*Server',
-     gives: {brand: oki, kind: printer, model: '${g1}'}, strength: B, from: recog, note: 'OKI Print Server - rev space variant',
-     match: [{v: 'OKI OkiLAN 6400e Rev. 10/100BASE Ethernet PrintServer: Attached to B6250 Rev.8.1: (C)2005 OKI DATA CORP', model: 'OkiLAN 6400e'}, {v: 'OKI OkiLAN 6400e Rev. 10/100BASE Ethernet PrintServer: Attached to B6500 Rev.2.19 C1: (C)2005 OKI DATA CORP', model: 'OkiLAN 6400e'}, {v: 'OKI OkiLAN 6400e Rev. 10/100BASE Ethernet PrintServer: Attached to B720n Rev.7.1b1: (C)2005 OKI DATA CORP', model: 'OkiLAN 6400e'}]}
-  - {id: recog_sysdescr_a08deae6, see: snmp.sys_descr, re: '^OKI (?P<g1>\S+(?: \S+)?(?: \S+)?) Rev\.(?P<g2>\S+) .*Print\s*Server',
-     gives: {brand: oki, kind: printer, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'OKI Print Server',
-     match: [{v: 'OKI FastEther8450e Rev.01.08 10/100BASE Ethernet PrintServer: Attached to B430 Rev.C2.00 : Copyright (c) 2008 Oki Data Corporation. All rights reserved.', model: FastEther8450e, firmware: '01.08'}, {v: 'OKI FastEther8450e Rev.08.01 10/100BASE Ethernet PrintServer: Attached to C5650 Rev.M1.02 : Copyright (c) 2007 Oki Data Corporation. All rights reserved.', model: FastEther8450e, firmware: '08.01'}]}
+  - {id: recog_sysdescr_4086508d, see: snmp.sys_descr, re: '^OKI (?:\S+(?: \S+)?(?: \S+)?) Rev\. \S+ .*Print\s*Server',
+     gives: {brand: oki, kind: printer}, strength: C, from: recog, note: 'OKI Print Server - rev space variant',
+     match: ['OKI OkiLAN 6400e Rev. 10/100BASE Ethernet PrintServer: Attached to B6250 Rev.8.1: (C)2005 OKI DATA CORP', 'OKI OkiLAN 6400e Rev. 10/100BASE Ethernet PrintServer: Attached to B6500 Rev.2.19 C1: (C)2005 OKI DATA CORP', 'OKI OkiLAN 6400e Rev. 10/100BASE Ethernet PrintServer: Attached to B720n Rev.7.1b1: (C)2005 OKI DATA CORP']}
+  - {id: recog_sysdescr_a08deae6, see: snmp.sys_descr, re: '^OKI (?:\S+(?: \S+)?(?: \S+)?) Rev\.(?:\S+) .*Print\s*Server',
+     gives: {brand: oki, kind: printer}, strength: C, from: recog, note: 'OKI Print Server',
+     match: ['OKI FastEther8450e Rev.01.08 10/100BASE Ethernet PrintServer: Attached to B430 Rev.C2.00 : Copyright (c) 2008 Oki Data Corporation. All rights reserved.', 'OKI FastEther8450e Rev.08.01 10/100BASE Ethernet PrintServer: Attached to C5650 Rev.M1.02 : Copyright (c) 2007 Oki Data Corporation. All rights reserved.']}
   - {id: recog_sysdescr_a7355812, see: snmp.sys_descr, re: '^Overland Neo Series$',
      gives: {brand: overland, kind: storage}, strength: C, from: recog, note: 'Overland NEO tape library',
      match: ['Overland Neo Series']}
@@ -1225,21 +1225,21 @@ rules:
   - {id: recog_sysdescr_845a7251, see: snmp.sys_descr, re: '^(?:TrueNAS|FreeNAS)-(?P<g2>\S+) \((?:\S+)\)\. Hardware: (?:\S+) ',
      gives: {brand: ixsystems, kind: storage, firmware: '${g2}'}, strength: B, from: recog, note: 'TrueNAS/FreeNAS Device',
      match: [{v: 'FreeNAS-11.3-U3.2 (1e9dd3b3e2). Hardware: amd64 Intel(R) Xeon(R) CPU E3-1230 v6 @ 3.50GHz running at 3504. Software: FreeBSD 11.3-RELEASE-p9 (revision 199506)', firmware: '11.3-U3.2'}, {v: 'TrueNAS-12.0-U4.1 (fb0389beb0). Hardware: amd64 Intel(R) Xeon(R) CPU E5-1620 v3 @ 3.50GHz running at 3491 MHz. Software: FreeBSD 12.2-RELEASE-p6 (revision 199506)', firmware: '12.0-U4.1'}]}
-  - {id: recog_sysdescr_cc9c177c, see: snmp.sys_descr, re: '^(?P<g1>UAP-[^\s]+) (?:[0-9][.a-zA-Z0-9\-]+)$',
-     gives: {brand: ubiquiti, kind: access_point, model: '${g1}'}, strength: B, from: recog, note: 'Ubiquiti Wireless UAP',
-     match: [{v: 'UAP-AC-Mesh-Pro 4.3.20.11298', model: 'UAP-AC-Mesh-Pro'}]}
-  - {id: recog_sysdescr_e8c77e3a, see: snmp.sys_descr, re: '^(?P<g1>EdgeSwitch [^,]+), (?:[0-9][.a-zA-Z0-9\-]+), Linux (?P<g3>[0-9][.a-zA-Z0-9\-]+)',
-     gives: {brand: ubiquiti, kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'Ubiquiti EdgeSwitch w/Version and Linux version',
-     match: [{v: 'EdgeSwitch 48-Port Lite, 1.8.1.5145168, Linux 3.6.5-1b505fb7, 1.1.0.5102011', model: 'EdgeSwitch 48-Port Lite', firmware: '3.6.5-1b505fb7'}]}
-  - {id: recog_sysdescr_5415b812, see: snmp.sys_descr, re: '^(?P<g1>USW GigaBit Ethernet Switch), firmware v?(?:[0-9][.a-zA-Z0-9\-]+)$',
-     gives: {brand: ubiquiti, kind: switch, model: '${g1}'}, strength: B, from: recog, note: 'Ubiquiti GigaBit Ethernet Switch w/Version',
-     match: [{v: 'USW GigaBit Ethernet Switch, firmware 5.34.0.12180', model: 'USW GigaBit Ethernet Switch'}, {v: 'USW GigaBit Ethernet Switch, firmware v4.3.20.1129', model: 'USW GigaBit Ethernet Switch'}]}
-  - {id: recog_sysdescr_780d3396, see: snmp.sys_descr, re: '^(?P<g1>US[W]?-[^\s]+), (?:[0-9][.a-zA-Z0-9\-]+), Linux (?P<g3>[0-9][.a-zA-Z0-9\-]+)$',
-     gives: {brand: ubiquiti, kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'Ubiquiti Switch w/Version and Linux version',
-     match: [{v: 'USW-8P-60, 4.3.20.11298, Linux 3.6.5', model: 'USW-8P-60', firmware: '3.6.5'}, {v: 'US-24-500W, 5.43.36.12724, Linux 3.6.5', model: 'US-24-500W', firmware: '3.6.5'}]}
-  - {id: recog_sysdescr_3b82187a, see: snmp.sys_descr, re: '^(?P<g1>USW-[^\s,]+)(?:,)? (?:[0-9][.a-zA-Z0-9\-]+)$',
-     gives: {brand: ubiquiti, kind: switch, model: '${g1}'}, strength: B, from: recog, note: 'Ubiquiti Switch w/Version (no Linux version)',
-     match: [{v: 'USW-5-Flex, 4.0.80.10875', model: 'USW-5-Flex'}, {v: 'USW-Flex 5.64.8.13083', model: 'USW-Flex'}]}
+  - {id: recog_sysdescr_cc9c177c, see: snmp.sys_descr, re: '^(?P<g1>UAP-[^\s]+) (?P<g2>[0-9][.a-zA-Z0-9\-]+)$',
+     gives: {brand: ubiquiti, kind: access_point, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Ubiquiti Wireless UAP',
+     match: [{v: 'UAP-AC-Mesh-Pro 4.3.20.11298', model: 'UAP-AC-Mesh-Pro', firmware: '4.3.20.11298'}]}
+  - {id: recog_sysdescr_e8c77e3a, see: snmp.sys_descr, re: '^(?P<g1>EdgeSwitch [^,]+), (?P<g2>[0-9][.a-zA-Z0-9\-]+), Linux (?:[0-9][.a-zA-Z0-9\-]+)',
+     gives: {brand: ubiquiti, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Ubiquiti EdgeSwitch w/Version and Linux version',
+     match: [{v: 'EdgeSwitch 48-Port Lite, 1.8.1.5145168, Linux 3.6.5-1b505fb7, 1.1.0.5102011', model: 'EdgeSwitch 48-Port Lite', firmware: '1.8.1.5145168'}]}
+  - {id: recog_sysdescr_5415b812, see: snmp.sys_descr, re: '^(?P<g1>USW GigaBit Ethernet Switch), firmware v?(?P<g2>[0-9][.a-zA-Z0-9\-]+)$',
+     gives: {brand: ubiquiti, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Ubiquiti GigaBit Ethernet Switch w/Version',
+     match: [{v: 'USW GigaBit Ethernet Switch, firmware 5.34.0.12180', model: 'USW GigaBit Ethernet Switch', firmware: '5.34.0.12180'}, {v: 'USW GigaBit Ethernet Switch, firmware v4.3.20.1129', model: 'USW GigaBit Ethernet Switch', firmware: '4.3.20.1129'}]}
+  - {id: recog_sysdescr_780d3396, see: snmp.sys_descr, re: '^(?P<g1>US[W]?-[^\s]+), (?P<g2>[0-9][.a-zA-Z0-9\-]+), Linux (?:[0-9][.a-zA-Z0-9\-]+)$',
+     gives: {brand: ubiquiti, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Ubiquiti Switch w/Version and Linux version',
+     match: [{v: 'USW-8P-60, 4.3.20.11298, Linux 3.6.5', model: 'USW-8P-60', firmware: '4.3.20.11298'}, {v: 'US-24-500W, 5.43.36.12724, Linux 3.6.5', model: 'US-24-500W', firmware: '5.43.36.12724'}]}
+  - {id: recog_sysdescr_3b82187a, see: snmp.sys_descr, re: '^(?P<g1>USW-[^\s,]+)(?:,)? (?P<g2>[0-9][.a-zA-Z0-9\-]+)$',
+     gives: {brand: ubiquiti, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Ubiquiti Switch w/Version (no Linux version)',
+     match: [{v: 'USW-5-Flex, 4.0.80.10875', model: 'USW-5-Flex', firmware: '4.0.80.10875'}, {v: 'USW-Flex 5.64.8.13083', model: 'USW-Flex', firmware: '5.64.8.13083'}]}
   - {id: recog_sysdescr_af9155bf, see: snmp.sys_descr, re: '^Ubiquiti UniFi (?:[0-9][.a-zA-Z0-9\-]+) Linux (?:[0-9][.a-zA-Z0-9\-]+) (?:[a-zA-Z0-9]+)$',
      gives: {brand: ubiquiti}, strength: C, from: recog, note: 'Ubiquiti UniFi w/Linux and platform version',
      match: ['Ubiquiti UniFi 5.1.19 Linux 5.4.213 ipq9574']}
@@ -2185,7 +2185,7 @@ rules:
      match: [{v: 'Mfg=DELL;Typ=Printer;Mod=Dell B2360dn Laser Printer;Ser=ABCDEF1;', model: B2360dn, serial: ABCDEF1}, {v: 'Mfg=DELL;Typ=Printer;Mod=Dell 2330dn Laser Printer;Ser=123ABCD;', model: '2330dn', serial: '123ABCD'}, {v: 'Mfg=DELL;Typ=Printer;Mod=Dell S2830dn;Ser=1A2BC34;', model: S2830dn, serial: '1A2BC34'}]}
   - {id: recog_dhcp_a77234ab, see: dhcp.class, re: '^Mfg=Dell;Typ=printer;Mod=Dell Color Printer (?P<g1>S\d{4}cdn);Ser=(?P<g2>[0-9]{6})$',
      gives: {brand: dell, kind: printer, model: '${g1}', serial: '${g2}'}, strength: B, from: recog, note: 'Dell Color Printer',
-     match: [{v: 'Mfg=Dell;Typ=printer;Mod=Dell Color Printer S3840cdn;Ser=123456', model: S3840cdn, serial: '123456'}]}
+     match: [{v: 'Mfg=Dell;Typ=printer;Mod=Dell Color Printer S3840cdn;Ser=123456', model: S3840cdn}]}
   - {id: recog_dhcp_794cc0a9, see: dhcp.class, re: '^Dell Color MFP (?P<g1>S\d{4}cdn)$$',
      gives: {brand: dell, kind: printer, model: '${g1}'}, strength: B, from: recog, note: 'Dell Color Multifunction Printer',
      match: [{v: 'Dell Color MFP S2825cdn', model: S2825cdn}]}

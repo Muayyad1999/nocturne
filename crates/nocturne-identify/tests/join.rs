@@ -194,6 +194,35 @@ fn what_a_switch_or_a_router_read_of_a_thing_joins_it() {
     }
 }
 
+/// Telephones call themselves by the address they have, and before they have
+/// one by 0.0.0.0. The next telephone at that address is another one.
+#[test]
+fn a_chassis_that_is_an_address_or_everybodys_name_joins_nothing() {
+    for (chassis, together) in [
+        ("192.0.2.31", false),
+        ("0.0.0.0", false),
+        ("fe80::1", false),
+        ("MikroTik", false),
+        ("FOC1234X0AB", true),
+    ] {
+        let one = [seen("lldp.chassis", chassis).told()];
+        let joined = join(&[at(None, &one), at(None, &one)]);
+        assert_eq!(joined.things.len() == 1, together, "{chassis}");
+    }
+}
+
+#[test]
+fn a_file_sharing_number_nobody_filled_in_joins_nothing() {
+    for (guid, together) in [
+        ("00000000-0000-0000-0000-000000000000", false),
+        ("3f2504e0-4f89-11d3-9a0c-0305e82c3301", true),
+    ] {
+        let one = [seen("smb.guid", guid)];
+        let joined = join(&[at(None, &one), at(None, &one)]);
+        assert_eq!(joined.things.len() == 1, together, "{guid}");
+    }
+}
+
 /// Two routers show one address for both, and it moves from one to the other
 /// when the first fails.
 #[test]
@@ -227,7 +256,16 @@ fn a_name_joins_within_its_network_unless_it_is_everybodys() {
     };
     assert_eq!(groups(&join(&[here[0], elsewhere])), [vec![0], vec![1]]);
 
-    for name in ["localhost", "android", "camera", "192.168.1.108", "pc"] {
+    for name in [
+        "localhost",
+        "android",
+        "camera",
+        "XVR",
+        "fritz.box",
+        "RouterOS",
+        "192.168.1.108",
+        "pc",
+    ] {
         let any = [seen("dhcp.host_name", name)];
         let joined = join(&[at(None, &any), at(None, &any)]);
         assert_eq!(groups(&joined), [vec![0], vec![1]], "{name}");
@@ -292,7 +330,13 @@ fn two_routers_as_they_come_are_two() {
 /// Boxes that were never given a number all say the same one.
 #[test]
 fn a_serial_number_of_zeros_joins_nothing() {
-    for none in ["000000000000", "0", "XXXXXXXX", "To be filled by O.E.M."] {
+    for none in [
+        "000000000000",
+        "0",
+        "12345678",
+        "XXXXXXXX",
+        "To be filled by O.E.M.",
+    ] {
         let it = [seen("maker.brand", "Dahua"), seen("maker.serial", none)];
         let joined = join(&[at(None, &it), at(None, &it)]);
         assert_eq!(groups(&joined), [vec![0], vec![1]], "{none}");

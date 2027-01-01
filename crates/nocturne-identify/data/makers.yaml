@@ -190,8 +190,8 @@ makers:
      mostly: [router, access_point]}
   - {id: mikrotik, own: true, name: MikroTik, says: [MikroTik, Mikrotik], mac: [Routerboard.com], numbers: [14988],
      models: [{re: '^(?:CRS|CSS)[0-9]|^RB2[56]0', kind: switch, match: [CRS326-24G-2S+, CSS610-8G-2S+, RB260GS]},
-        {re: '^(?:RB)?(?:SXT|LHG|DISC|LDF|QRT|DynaDish|Cube|nRAY|wAPG-60ad)', kind: radio_bridge,
-         match: [SXTsq 5 ac, LHG 5 ac, RBLHGG-60ad]},
+        {re: '^(?:RB)?(?:SXT|LHG|DISC|LDF|QRT|DynaDish|Cube|nRAY|wAPG-60ad|wAP 60G)', kind: radio_bridge,
+         match: [SXTsq 5 ac, LHG 5 ac, RBLHGG-60ad, RBwAPG-60ad, wAP 60G]},
         {re: '^(?:RB)?[cmw]AP', kind: access_point, match: [cAP ac, RBwAPG-5HacT2HnD, cAPGi-5HaxD2HaxD]},
         {re: '^(?:hEX|hAP|CCR[0-9]|CHR|L009|LtAP|RB(?:75[0-9]|760|95[0-9]|20[0-9]{2}|30[0-9]{2}|40[0-9]{2}|5009|11[0-9]{2}))',
          kind: router, match: [CCR1009-7G-1C-1S+, hEX S, 'hAP ac^2', RB5009UG+S+, RB4011iGS+, RB750Gr3, RB760iGS]}]}
@@ -292,6 +292,8 @@ makers:
      mostly: [radio_bridge, access_point]}
   - {id: arista, name: Arista, says: [Arista, Arista Networks], mac: [Arista Networks, Arista Network], numbers: [30065],
      mostly: [switch]}
+  - {id: onv, name: ONV, says: [ONV, Optical Network Video Technologies], mac: [OPTICAL NETWORK VIDEO TECHNOLOGIES (SHENZHEN)],
+     mostly: [switch], remark: 'switches that power cameras'}
   - {id: brocade, name: Brocade, says: [Brocade], mac: [Brocade Communications Systems], numbers: [1588, 1991], mostly: [switch]}
   - {id: allied_telesis, name: Allied Telesis, says: [Allied Telesis, Allied Telesyn],
      mac: [Allied Telesis, Allied Telesyn, Allied Telesis Labs], numbers: [207], mostly: [switch]}

@@ -78,7 +78,9 @@ Step { do: 'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_
   Nor does what every new box of a make says: its maker's or its model's name
   as its own, or an engine number with nothing, zeros or an IP address behind
   the maker. RouterOS 7.16.2 and 6.49.17 both come as `MikroTik` and
-  `80003a8c04`.
+  `80003a8c04`. Nor a chassis that is such a name or an IP address (telephones
+  give the one they have, and `0.0.0.0` before they have one), nor an SMB number
+  of zeros.
   * MAC addresses are compared first, although they are not the strongest: only
     they tell whether another key stands on two boxes. A MAC that a list tells
     (`told.mac`) counts while the newest answer of that list calls it connected.
@@ -162,7 +164,8 @@ What no sum may pass:
   one habit; a second one from another family (it takes power from its port)
   gives *possible*, and more of them give no more.
 * A value that says nothing (`General`, `IPC`, `Network Camera`, `Linux`,
-  `localhost`; the packs hold the list) supports nothing.
+  `localhost`; the packs hold the list) supports nothing. Except as the name a
+  person gives: who calls a camera "Camera" means it.
 * **What does not fit lowers the word by one and is shown beside it**, when it
   is C or better; D and E that do not fit are only listed. Two that speak
   against each other with the same strength: "either a printer or a recorder",
@@ -170,10 +173,15 @@ What no sum may pass:
   Dahua" is no contradiction: that is the brand and the builder.
 * A person's word stays on top with name and date. When the device says
   something else later, both stand there: that is how a swapped box shows
-  itself.
+  itself. The *name* a person gave does not grow old: it stands until a person
+  gives another, whatever the device calls itself today.
 * **What was seen in the last seven days outweighs** what is older and no
   stronger when the two exclude each other; the older one is still shown, with
   its date.
+* **The number of a part is not the model of the box.** Over SNMP many printers
+  and battery supplies show the network card in them, switches the letters their
+  versions begin with, and what runs Linux the version of its kernel. None of
+  these is the model or the firmware.
 * **No percentages**: nobody has measured one. For sorting and for exports the
   words are 4, 3, 2, 1, 0.
 
@@ -809,7 +817,8 @@ from:        # one line per source: the family it counts in, how strong its plai
 nothing:     # values that answer nothing, compared whole and without case
   brand: [general, generic, oem, unknown, none, n/a, '-', manufacturer, onvif, ip camera, ipcamera, to be filled by o.e.m.]
   model: [general, generic, ipc, ipcamera, ip camera, ip-camera, network camera, camera, nvr, dvr, device, unknown, none, n/a, '-', onvif, embedded net dvr, linux]
-  serial: ['0', '00000000', '0123456789', '123456789', unknown, none, n/a, '-', default string]
+  serial: ['0', '00000000', '0123456789', '12345', '123456', '1234567', '12345678', '123456789',
+    '1234567890', unknown, none, n/a, '-', default string]
   label: [ipc, camera, ip camera, network camera, ipcamera, nvr, hvr, device, localhost, unknown, none, root, '(none)', admin]
   place_told: [country/china, city/hangzhou, '0', unknown, none]
 ```
@@ -1196,9 +1205,19 @@ rules:
   - {id: lldp_med_phone, see: lldp.med.class, is: 3, gives: {kind: [phone, conference, intercom]}, strength: B, from: std,
      note: "ANSI/TIA-1057: class 3 is an end user's communication device, a telephone above all", match: [3], reject: [1, 4]}
   - {id: cdp_platform, see: cdp.platform,
-     re_table: {'^Cisco IP Phone': phone, '^AXIS ': camera, '^cisco (?:AIR|C9[1-3])': access_point, '^VMware ESX': hypervisor},
-     gives: {kind: '${table}'}, strength: B, from: known, match: [{v: Cisco IP Phone 8845, kind: phone}],
-     reject: [cisco WS-C2960X-48FPD-L]}
+     re_table: {'^Cisco IP Phone': phone, '^AXIS ': camera, '^VMware ESX': hypervisor,
+        '^cisco (?:AIR-[A-Z]{0,2}AP|C91[0-9]{2})': access_point, '^cisco (?:AIR-CT|C98[0-9]{2})': wireless_controller,
+        '^cisco (?:WS-C|C1000-|C9[2-6][0-9]{2})|^N[2-9]K-': switch, '^cisco (?:ISR|ASR|CSR)[0-9]': router},
+     gives: {kind: '${table}'}, strength: B, from: known,
+     note: 'of the Catalyst 9000 family C91xx hangs on the ceiling, C98xx looks after those, and the numbers between are switches',
+     match: [{v: Cisco IP Phone 8845, kind: phone}, {v: cisco WS-C2960X-48FPD-L, kind: switch}, {v: cisco C9300-48P, kind: switch},
+        {v: cisco C9200L-24P-4G, kind: switch}, {v: cisco C9120AXI-E, kind: access_point},
+        {v: cisco AIR-CAP2702I-E-K9, kind: access_point}, {v: cisco AIR-CT5508-K9, kind: wireless_controller},
+        {v: cisco C9800-40-K9, kind: wireless_controller}, {v: N9K-C93180YC-EX, kind: switch}, {v: cisco ISR4331/K9, kind: router}],
+     reject: [Linux, MikroTik, cisco C8200-1N-4T]}
+  - {id: cdp_cisco, see: cdp.platform, re: '^cisco (?P<model>(?:WS-C|C[0-9]{4}|AIR-|ISR|ASR|CSR)[^ ]*)$', gives: {brand: cisco, model: '${model}'},
+     strength: B, from: known, match: [{v: cisco C9300-48P, model: C9300-48P}, {v: cisco WS-C2960X-48FPD-L, model: WS-C2960X-48FPD-L}],
+     reject: [Cisco IP Phone 8845, Linux]}
   - {id: mikrotik_announces, see: mndp.platform, is: MikroTik,
      gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: B, from: known, match: [MikroTik],
      reject: [Linux]}
@@ -1219,9 +1238,10 @@ rules:
      note: 'RFC 8011: only printers and print servers have this', match: [HP LaserJet M404dn, Brother HL-L5200DW series],
      reject: ['']}
   - {id: phone_user_agent, see: sip.user_agent,
-     re: '^(?P<maker>Yealink|Grandstream|snom|Fanvil|Polycom)[ /-]?(?P<model>[A-Za-z0-9-]+)?',
+     re: '^(?P<maker>Yealink|Grandstream|snom|Fanvil)[ /-]?(?P<model>[A-Za-z0-9-]+)?',
      gives: {brand: '${maker}', kind: [phone, conference, intercom, voice_gateway], model: '${model}'}, strength: B,
-     from: recog, match: [{v: Yealink SIP-T46S 66.86.0.15, brand: yealink, model: SIP-T46S}], reject: [Asterisk PBX 18.9]}
+     from: recog, match: [{v: Yealink SIP-T46S 66.86.0.15, brand: yealink, model: SIP-T46S}],
+     reject: [Asterisk PBX 18.9, PolycomVVX-VVX_411-UA/5.9.0.9373]}
 
   # ---- greetings
 

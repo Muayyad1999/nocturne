@@ -45,6 +45,18 @@ rules:
      reject: ['Cisco IOS Software, C2900 Software (C2900-UNIVERSALK9-M), Version 15.2(4)M3, RELEASE SOFTWARE (fc2)',
         'Cisco IOS Software, C1240 Software (C1240-K9W7-M), Version 12.4(21a)JA1, RELEASE SOFTWARE (fc1)']}
 
+  - {id: aruba_switch, see: snmp.sys_descr, re: '^Aruba (?P<model>[JRS][0-9A-Z]{3,5}A) .*[Ss]witch, revision (?P<firmware>[A-Z]+\.[0-9.]*[0-9])',
+     gives: {brand: hpe, kind: switch, model: '${model}', firmware: '${firmware}'}, strength: B, from: recog,
+     match: [{v: 'Aruba JL256A 2930F-48G-PoE+-4SFP+ Switch, revision WC.16.11.0004, ROM WC.16.01.0010', model: JL256A, firmware: WC.16.11.0004}],
+     reject: ['ArubaOS (MODEL: 515), Version 8.6.0.4 SSR']}
+  - {id: switch_in_its_words, see: snmp.sys_descr, case: any,
+     re: '\b(?:managed|smart|poe|ethernet)(?: [a-z0-9+/-]+)? switch\b', gives: {kind: switch}, strength: C, from: known,
+     note: 'what the makers of small switches write there, often with no name beside it',
+     match: [JetStream 24-Port Gigabit L2 Managed Switch with 4 SFP Slots, SG300-28 28-Port Gigabit Managed Switch,
+        'GS724Tv4 ProSafe 24-port Gigabit Ethernet Smart Switch, 6.3.1.19, B1.0.0.4', L2+ Managed Industrial PoE Switch],
+     reject: ['Cisco IOS Software [Amsterdam], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.3.5, RELEASE SOFTWARE (fc2)',
+        IP-Console-Switch-1x1x16 03.00.01, Linux web1 5.15.0-91-generic]}
+
   # A program that anybody may put on any computer. Its maker is the brand; its own name is at least something to call the box by until
   # it says a better one.
   - {id: program_in_snmp, see: snmp.sys_descr, re: '^(?P<program>TrueNAS|FreeNAS)-[0-9]', gives: {label: '${program}'}, strength: E,
@@ -66,12 +78,31 @@ rules:
   - {id: lldp_med_phone, see: lldp.med.class, is: 3, gives: {kind: [phone, conference, intercom]}, strength: B, from: std,
      note: "ANSI/TIA-1057: class 3 is an end user's communication device, a telephone above all", match: [3], reject: [1, 4]}
   - {id: cdp_platform, see: cdp.platform,
-     re_table: {'^Cisco IP Phone': phone, '^AXIS ': camera, '^cisco (?:AIR|C9[1-3])': access_point, '^VMware ESX': hypervisor},
-     gives: {kind: '${table}'}, strength: B, from: known, match: [{v: Cisco IP Phone 8845, kind: phone}],
-     reject: [cisco WS-C2960X-48FPD-L]}
+     re_table: {'^Cisco IP Phone': phone, '^AXIS ': camera, '^VMware ESX': hypervisor,
+        '^cisco (?:AIR-[A-Z]{0,2}AP|C91[0-9]{2})': access_point, '^cisco (?:AIR-CT|C98[0-9]{2})': wireless_controller,
+        '^cisco (?:WS-C|C1000-|C9[2-6][0-9]{2})|^N[2-9]K-': switch, '^cisco (?:ISR|ASR|CSR)[0-9]': router},
+     gives: {kind: '${table}'}, strength: B, from: known,
+     note: 'of the Catalyst 9000 family C91xx hangs on the ceiling, C98xx looks after those, and the numbers between are switches',
+     match: [{v: Cisco IP Phone 8845, kind: phone}, {v: cisco WS-C2960X-48FPD-L, kind: switch}, {v: cisco C9300-48P, kind: switch},
+        {v: cisco C9200L-24P-4G, kind: switch}, {v: cisco C9120AXI-E, kind: access_point},
+        {v: cisco AIR-CAP2702I-E-K9, kind: access_point}, {v: cisco AIR-CT5508-K9, kind: wireless_controller},
+        {v: cisco C9800-40-K9, kind: wireless_controller}, {v: N9K-C93180YC-EX, kind: switch}, {v: cisco ISR4331/K9, kind: router}],
+     reject: [Linux, MikroTik, cisco C8200-1N-4T]}
+  - {id: cdp_cisco, see: cdp.platform, re: '^cisco (?P<model>(?:WS-C|C[0-9]{4}|AIR-|ISR|ASR|CSR)[^ ]*)$', gives: {brand: cisco, model: '${model}'},
+     strength: B, from: known, match: [{v: cisco C9300-48P, model: C9300-48P}, {v: cisco WS-C2960X-48FPD-L, model: WS-C2960X-48FPD-L}],
+     reject: [Cisco IP Phone 8845, Linux]}
   - {id: mikrotik_announces, see: mndp.platform, is: MikroTik,
      gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: B, from: known, match: [MikroTik],
      reject: [Linux]}
+
+  # What the other makers send over LLDP is their text for SNMP. RouterOS has one of its own.
+  - {id: routeros_lldp, see: lldp.system_descr,
+     re: '^MikroTik RouterOS (?P<firmware>[0-9][^ ]* \([a-z-]+\)(?: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8})?) (?P<model>[A-Za-z].*)$',
+     gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge], model: '${model}', firmware: '${firmware}'},
+     strength: B, from: known, note: 'as two recorded routers show their neighbours, in the captures of nocturne-drivers',
+     match: [{v: MikroTik RouterOS 6.49.14 (stable) RB750UPr2, model: RB750UPr2, firmware: 6.49.14 (stable)},
+        {v: 'MikroTik RouterOS 7.15.1 (stable) 2024-06-07 12:49:11 RB450Gx4', model: RB450Gx4, firmware: '7.15.1 (stable) 2024-06-07 12:49:11'}],
+     reject: [RouterOS CHR, MikroTik]}
 
   # ---- RouterOS: the same system in routers, switches, access points and radio links, so the board alone tells the kind
   - {id: routeros_snmp, see: snmp.sys_descr, re: '^RouterOS (?P<model>[A-Za-wyz][^ ].*)$', gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge], model: '${model}'},
@@ -122,9 +153,10 @@ rules:
      note: 'RFC 8011: only printers and print servers have this', match: [HP LaserJet M404dn, Brother HL-L5200DW series],
      reject: ['']}
   - {id: phone_user_agent, see: sip.user_agent,
-     re: '^(?P<maker>Yealink|Grandstream|snom|Fanvil|Polycom)[ /-]?(?P<model>[A-Za-z0-9-]+)?',
+     re: '^(?P<maker>Yealink|Grandstream|snom|Fanvil)[ /-]?(?P<model>[A-Za-z0-9-]+)?',
      gives: {brand: '${maker}', kind: [phone, conference, intercom, voice_gateway], model: '${model}'}, strength: B,
-     from: recog, match: [{v: Yealink SIP-T46S 66.86.0.15, brand: yealink, model: SIP-T46S}], reject: [Asterisk PBX 18.9]}
+     from: recog, match: [{v: Yealink SIP-T46S 66.86.0.15, brand: yealink, model: SIP-T46S}],
+     reject: [Asterisk PBX 18.9, PolycomVVX-VVX_411-UA/5.9.0.9373]}
 
   # ---- greetings
 

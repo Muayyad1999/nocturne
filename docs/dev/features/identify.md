@@ -62,7 +62,7 @@ Everything about makers is data, in `crates/nocturne-identify/data/`:
 | File | What is in it |
 |---|---|
 | `fields.yaml` | every field there is, its sentence, how much each source is worth, answers that say nothing |
-| `makers.yaml` | 323 makers: how they write themselves, their registered names and numbers, how they name their models |
+| `makers.yaml` | 324 makers: how they write themselves, their registered names and numbers, how they name their models |
 | `rules/cameras.yaml`, `rules/things.yaml` | traces, written by hand, each with examples and counter-examples |
 | `rules/recog.yaml` | some 1,600 rules made from the open collection Recog by `examples/import_recog.rs` |
 | `asks.yaml` | four searches of makers and four questions over the web port; none signs in |
