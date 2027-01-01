@@ -1,0 +1,93 @@
+[
+ {
+  "name": "a skip goes past the secret that stands there",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": ".filter(|far| self.spelled[*far].said.len() > alike)",
+  "new": ".filter(|far| self.spelled[*far].said.len() > 0)",
+  "test": "cargo test -p nocturne-drivers --lib -- collect::tests"
+ },
+ {
+  "name": "the walk stops at the first secret though it leaves its key",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "if one.stays == 0 {",
+  "new": "if one.stays < usize::MAX {",
+  "test": "cargo test -p nocturne-drivers --lib -- collect::tests"
+ },
+ {
+  "name": "what is alike is taken one byte too long",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "if one.said.len() > alike {",
+  "new": "if one.said.len() > alike + 1 {",
+  "test": "cargo test -p nocturne-drivers --lib -- collect::tests"
+ },
+ {
+  "name": "the menu's word must have the same case",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "let (text, word) = (text.to_ascii_lowercase(), word.to_ascii_lowercase());",
+  "new": "let (text, word) = (text.to_string(), word.to_string());",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a condition on a step that is no radio's passes",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "(\"for\", step.only_for.is_some()),",
+  "new": "(\"for\", false),",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "absent on a step that is no radio's passes",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "(\"absent\", !step.absent.is_empty()),",
+  "new": "(\"absent\", false),",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a field that could not be worked out is called a silent radio as well",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "&& mapped.field_errors == 0",
+  "new": "&& mapped.field_errors < usize::MAX",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "only the first radio that could not be asked is named",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": ".map(|(name, reason)| format!(\"{name:?}: {reason}\"))",
+  "new": ".take(1).map(|(name, reason)| format!(\"{name:?}: {reason}\"))",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a stack that gave no row that fits is hidden by another that did",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": ".all(|judged| judged.dropped < judged.rows)",
+  "new": ".any(|judged| judged.dropped < judged.rows)",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "the secrets of a refusal are counted but not its key",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "said: &text[said..ends],",
+  "new": "said: &text[begins..ends],",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "any number of captures pass for the one radio they name",
+  "file": "crates/nocturne-drivers/tests/harness/captures.rs",
+  "old": "Some((slug, _)) => format!(\"{slug}@<interface>\"),",
+  "new": "Some((slug, _)) => slug.to_string(),",
+  "test": "cargo test -p nocturne-drivers --test harness_rules"
+ },
+ {
+  "name": "a listing's second answer is read only to its first line",
+  "file": "crates/nocturne-drivers/src/parse.rs",
+  "old": ".find(|line| !line.is_empty() && !is_legend(line) && !is_log_echo(line))",
+  "new": ".take(1).find(|line| !line.is_empty() && !is_legend(line) && !is_log_echo(line))",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a value that is only an anchor's worth of a name is admitted",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "Regex::new(&format!(r\"\\A(?:{pattern})\\z\"))",
+  "new": "Regex::new(&format!(r\"\\A(?:{pattern})$\"))",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ }
+]
