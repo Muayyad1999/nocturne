@@ -130,6 +130,11 @@ test.describe('Terminal', () => {
     await expectOnScreen(page, 'FakeOS 1.0 console');
   }
 
+  /** A device's row in the list: not its open session, nor its entry among the recent ones. */
+  function deviceRow(page: Page, name: string): Locator {
+    return page.locator(`button[title^="${name} — "]`);
+  }
+
   // --------------------------------------------------------------- tests
 
   test('opens a session to a device and the device answers', async ({ page }) => {
@@ -538,6 +543,49 @@ test.describe('Terminal', () => {
     await expectOnScreen(page, '[AFTER-CLEAR]');
     expect(engine.device.said).toEqual(['say AFTER-NO', 'say AFTER-CLEAR']);
 
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  test('a double click opens one session', async ({ page }) => {
+    const console = watchConsole(page);
+    await openApp(page, '/terminal', { backend: engine.backend });
+    await deviceRow(page, 'SW1-LAB').dblclick();
+    await expectOnScreen(page, 'FakeOS 1.0 console');
+    await expect(page.getByRole('tab', { name: /SW1-LAB/ })).toHaveCount(1);
+    expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(1);
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  test('a device that is being dialled is not dialled again, and can be later', async ({ page }) => {
+    const console = watchConsole(page);
+    const second = await engine.rpc<{ id: string }>('devices.create', {
+      name: 'SW2-LAB',
+      address: '127.0.0.1',
+      port: engine.device.port,
+      transport: 'telnet',
+    });
+    const sessions = () => engine.rpc<{ id: string }[]>('terminal.list');
+    try {
+      await openApp(page, '/terminal', { backend: engine.backend });
+      const rows = [deviceRow(page, 'SW1-LAB'), deviceRow(page, 'SW2-LAB')] as const;
+      await expect(rows[1]).toBeVisible();
+      // Single clicks, all before a device has answered: a browser counts
+      // these as no double click. The second device is dialled meanwhile.
+      await page.evaluate(() => {
+        const row = (name: string) => document.querySelector<HTMLElement>(`button[title^="${name} — "]`);
+        for (const name of ['SW1-LAB', 'SW1-LAB', 'SW2-LAB', 'SW1-LAB']) row(name)?.click();
+      });
+      for (const row of rows) await expect(row.getByText('open', { exact: true })).toBeVisible();
+      expect(await sessions()).toHaveLength(2);
+
+      for (const session of await sessions()) await engine.rpc('terminal.close', { session_id: session.id });
+      for (const row of rows) await expect(row.getByText('open', { exact: true })).toHaveCount(0);
+      await rows[0].click();
+      await expect(rows[0].getByText('open', { exact: true })).toBeVisible();
+      expect(await sessions()).toHaveLength(1);
+    } finally {
+      await engine.rpc('devices.delete', { ids: [second.id] });
+    }
     expect(console.messages, engine.backend.log()).toEqual([]);
   });
 

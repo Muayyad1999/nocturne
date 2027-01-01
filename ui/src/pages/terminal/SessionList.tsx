@@ -7,7 +7,7 @@
  */
 
 import { Cable, MonitorCog, Plug, Server, TerminalSquare, X } from 'lucide-react';
-import { useMemo, useState, type RefObject } from 'react';
+import { useMemo, useState, type MouseEvent, type RefObject } from 'react';
 import type { RpcError } from '@/api/errors';
 import type { Adhoc, SerialPortInfo, SessionInfo } from '@/api/types/terminal';
 import { Button } from '@/design/Button';
@@ -55,6 +55,17 @@ export interface SessionListProps {
   onOpenAdhoc: (adhoc: Adhoc, label: string) => void;
   onSelectSession: (sessionId: string) => void;
   onCloseSession: (sessionId: string) => void;
+}
+
+/**
+ * A row that opens a session opens one for a double click as well, which is
+ * how a row is opened in every other list: its second click, which finds the
+ * first one's session not there yet, does nothing.
+ */
+function onePress(open: () => void) {
+  return (event: MouseEvent) => {
+    if (event.detail <= 1) open();
+  };
 }
 
 function sessionTone(session: SessionInfo): 'ok' | 'warn' | 'crit' {
@@ -114,6 +125,13 @@ export function SessionList({
   for (const session of sessions) {
     if (session.device_id && session.state !== 'closed') liveByDevice.set(session.device_id, session);
   }
+
+  /** Opens the device, or goes to the session it already has. */
+  const go = (device: InventoryDevice) => {
+    const live = liveByDevice.get(device.id);
+    if (live) onSelectSession(live.id);
+    else onOpenDevice(device);
+  };
 
   const connect = () => {
     setTouched(true);
@@ -216,7 +234,7 @@ export function SessionList({
                   type="button"
                   className={styles.row}
                   data-active={live && live.id === activeSessionId ? true : undefined}
-                  onClick={() => (live ? onSelectSession(live.id) : onOpenDevice(device))}
+                  onClick={onePress(() => go(device))}
                   title={`${device.name} — ${deviceStateLabel(device)}`}
                 >
                   <StatusDot tone={deviceTone(device)} size={8} label={deviceStateLabel(device)} />
@@ -245,7 +263,7 @@ export function SessionList({
                 key={`${recent.kind}:${recent.kind === 'device' ? recent.id : recent.target}`}
                 type="button"
                 className={styles.row}
-                onClick={() => {
+                onClick={onePress(() => {
                   if (recent.kind === 'device') {
                     const device = devices?.find((entry) => entry.id === recent.id);
                     if (device) onOpenDevice(device);
@@ -253,7 +271,7 @@ export function SessionList({
                   }
                   const parsedRecent = parseQuickConnect(recent.target, recent.transport === 'telnet' ? 'telnet' : 'ssh');
                   if (parsedRecent.ok) onOpenAdhoc(adhocFor(parsedRecent.target), recent.label);
-                }}
+                })}
               >
                 <Icon icon={recent.kind === 'device' ? Server : Plug} size={14} />
                 <span className={styles.rowText}>
@@ -349,9 +367,9 @@ function LocalRow({ icon, title, detail, disabled, reason, onOpen }: LocalRowPro
       className={styles.row}
       data-disabled={disabled || undefined}
       aria-disabled={disabled || undefined}
-      onClick={() => {
+      onClick={onePress(() => {
         if (!disabled) onOpen();
-      }}
+      })}
     >
       <Icon icon={icon} size={14} />
       <span className={styles.rowText}>
