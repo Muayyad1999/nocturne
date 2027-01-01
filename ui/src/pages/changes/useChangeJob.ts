@@ -111,7 +111,13 @@ export function describeOutcome(change: Change): { title: string; detail?: strin
   );
 
   if (change.state === 'applied') {
-    return { title: `Applied and verified on ${plural(applied, 'device')}`, tone: 'ok' };
+    // Applied, with something left for a person to do: it could not be saved.
+    const left = results.find((result) => result?.error)?.error;
+    return {
+      title: `Applied and verified on ${plural(applied, 'device')}`,
+      ...(left ? { detail: left } : {}),
+      tone: left ? 'warn' : 'ok',
+    };
   }
   if (change.state === 'rolled_back') {
     return {

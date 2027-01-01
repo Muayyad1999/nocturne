@@ -3,6 +3,9 @@
 
 #![allow(dead_code)]
 
+pub mod answering;
+pub mod simulator;
+
 use nocturne_app::jobs::{self, Job, JobState};
 use nocturne_app::testing::{self, Lab};
 use nocturne_app::{App, AppResult};
@@ -246,6 +249,26 @@ pub async fn apply(app: &App, change: &Value) -> Value {
         .expect("get")
 }
 
+/// Ask for the undo of a change and wait for the engine to plan it.
+pub async fn undo_of(app: &App, id: &str, device_ids: Value) -> Value {
+    let answer = app
+        .rpc(
+            "changes.rollback",
+            json!({"id": id, "device_ids": device_ids}),
+        )
+        .await
+        .unwrap_or_else(|err| panic!("changes.rollback: {err}"));
+    let undo_id = answer["change"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the answer names the undo: {answer:#}"))
+        .to_string();
+    let planning = finish(app, &answer).await;
+    assert_eq!(planning.state, JobState::Succeeded, "{:?}", planning.error);
+    app.rpc("changes.get", json!({"id": undo_id}))
+        .await
+        .expect("the undo")
+}
+
 /// The state of the first target.
 pub fn target_state(change: &Value) -> String {
     change["targets"][0]["result"]["state"]
@@ -430,6 +453,123 @@ impl nocturne_app::connect::SimConnector for Tap {
     }
 }
 
+/// Serve the lab's fake device `name` through a connection that dies when
+/// `line` is typed to it, `times` times and then no more: the device never
+/// receives it, and what was typed before it stands. It is how a session is
+/// lost at one exact point; `reachable` says whether the device answers again
+/// afterwards.
+pub fn cut_at(lab: &Lab, name: &str, line: &str, times: u32, reachable: bool) {
+    cut(lab, name, line, false, 0, times, reachable);
+}
+
+/// The same, from the time after the first `spared` times on that `line` is
+/// typed: a read that is made before the change and again after it.
+pub fn cut_at_later(lab: &Lab, name: &str, line: &str, spared: u32, reachable: bool) {
+    cut(lab, name, line, false, spared, 1, reachable);
+}
+
+/// The same a moment later: the device receives `line` and does what it says,
+/// and nobody hears what it answered.
+pub fn cut_after(lab: &Lab, name: &str, line: &str, times: u32, reachable: bool) {
+    cut(lab, name, line, true, 0, times, reachable);
+}
+
+fn cut(lab: &Lab, name: &str, line: &str, arrives: bool, spared: u32, times: u32, reachable: bool) {
+    lab.app
+        .state::<nocturne_app::connect::ConnectState>()
+        .set_sim_connector(std::sync::Arc::new(Cut {
+            fake: lab.fake(name).clone(),
+            line: line.to_string(),
+            arrives,
+            spared: std::sync::Arc::new(parking_lot::Mutex::new(spared)),
+            left: std::sync::Arc::new(parking_lot::Mutex::new(times)),
+            was_cut: std::sync::Arc::default(),
+            reachable,
+        }));
+}
+
+struct Cut {
+    fake: nocturne_app::testing::FakeDevice,
+    line: String,
+    arrives: bool,
+    spared: std::sync::Arc<parking_lot::Mutex<u32>>,
+    left: std::sync::Arc<parking_lot::Mutex<u32>>,
+    was_cut: std::sync::Arc<parking_lot::Mutex<bool>>,
+    reachable: bool,
+}
+
+#[async_trait::async_trait]
+impl nocturne_app::connect::SimConnector for Cut {
+    async fn open(
+        &self,
+        _app: &App,
+        _lab: &nocturne_app::model::LabRef,
+        _cols: u16,
+        _rows: u16,
+    ) -> AppResult<Connection> {
+        use nocturne_transport::{Backend, Input, Output};
+        if *self.was_cut.lock() && !self.reachable {
+            return Err(nocturne_app::AppError::unavailable("no answer"));
+        }
+        let device = self.fake.connection();
+        let (engine, Backend { mut input, output }) = Connection::pair(device.info().clone(), 256);
+        let (writer, mut reader) = device.split();
+        let (line, left, was_cut) = (self.line.clone(), self.left.clone(), self.was_cut.clone());
+        let (arrives, spared) = (self.arrives, self.spared.clone());
+        tokio::spawn(async move {
+            // Held back until its line is whole, so that a line that cuts the
+            // session does not reach the device at all.
+            let mut typed: Vec<u8> = Vec::new();
+            loop {
+                tokio::select! {
+                    item = input.recv() => match item {
+                        Some(Input::Data(bytes)) => {
+                            typed.extend_from_slice(&bytes);
+                            let Some(end) = typed.iter().rposition(|byte| matches!(byte, b'\n' | b'\r')) else {
+                                continue;
+                            };
+                            let whole: Vec<u8> = typed.drain(..=end).collect();
+                            let cuts = String::from_utf8_lossy(&whole)
+                                .lines()
+                                .any(|sent| sent.trim() == line);
+                            if cuts && *spared.lock() > 0 {
+                                *spared.lock() -= 1;
+                            } else if cuts && *left.lock() > 0 {
+                                *left.lock() -= 1;
+                                *was_cut.lock() = true;
+                                if arrives {
+                                    // It reads this before it reads the end of the session.
+                                    let _ = writer.send(whole).await;
+                                }
+                                writer.close().await;
+                                let _ = output.send(Output::Closed { reason: None }).await;
+                                break;
+                            }
+                            if writer.send(whole).await.is_err() {
+                                break;
+                            }
+                        }
+                        Some(Input::Close) | None => {
+                            writer.close().await;
+                            break;
+                        }
+                        Some(_) => {}
+                    },
+                    item = reader.recv() => match item {
+                        Some(item) => {
+                            if output.send(item).await.is_err() {
+                                break;
+                            }
+                        }
+                        None => break,
+                    },
+                }
+            }
+        });
+        Ok(engine)
+    }
+}
+
 /// What was typed between entering and leaving configuration mode, each
 /// time, in `typed` (the bytes a [`tap`] kept).
 pub fn configuration_sessions(typed: &str) -> Vec<String> {
@@ -455,4 +595,47 @@ pub async fn impatient(app: &App) {
     )
     .await
     .expect("settings");
+}
+
+// ------------------------------------------------ what a change says of itself
+
+/// Every step of the first target with its detail, for a failure message.
+pub fn story(change: &Value) -> String {
+    let result = &change["targets"][0]["result"];
+    let mut out = String::new();
+    for step in result["steps"].as_array().cloned().unwrap_or_default() {
+        out.push_str(&format!(
+            "\n  {} {} — {}",
+            step["name"].as_str().unwrap_or_default(),
+            if step["ok"] == true { "ok" } else { "FAILED" },
+            step["detail"].as_str().unwrap_or_default()
+        ));
+    }
+    out.push_str(&format!("\n  error: {}", result["error"]));
+    out
+}
+
+pub fn error_of(change: &Value) -> String {
+    change["targets"][0]["result"]["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+pub fn warnings(change: &Value) -> String {
+    plan(change)["warnings"].to_string()
+}
+
+pub fn says(text: &str, wanted: &[&str]) {
+    for part in wanted {
+        assert!(text.contains(part), "`{part}` is not in: {text}");
+    }
+}
+
+pub fn texts(lines: &[&str]) -> Vec<String> {
+    lines.iter().map(|line| line.to_string()).collect()
+}
+
+pub fn lines(lines: &[String]) -> Value {
+    json!({"type": "lines", "lines": lines})
 }

@@ -1,0 +1,14 @@
+source: HTTP API 3.35, 5.3.1
+mark: doc
+status: 200
+type: text/plain
+
+table.VideoInBacklight[0][0].GlareInhibition=50
+table.VideoInBacklight[0][0].Mode=WideDynamic
+table.VideoInBacklight[0][0].WideDynamicRange=40
+table.VideoInBacklight[0][1].GlareInhibition=50
+table.VideoInBacklight[0][1].Mode=WideDynamic
+table.VideoInBacklight[0][1].WideDynamicRange=40
+table.VideoInBacklight[0][2].GlareInhibition=50
+table.VideoInBacklight[0][2].Mode=WideDynamic
+table.VideoInBacklight[0][2].WideDynamicRange=40

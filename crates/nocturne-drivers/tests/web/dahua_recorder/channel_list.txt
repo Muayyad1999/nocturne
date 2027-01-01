@@ -1,0 +1,21 @@
+source: answers printed by independent projects, the keys, without the login that stands among them
+mark: seen
+status: 200
+type: text/plain
+
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_0.Address=10.1.1.65
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_0.DeviceType=IPC-HFW2431S
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_0.Enable=true
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_0.HttpPort=80
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_0.Mac=3c:ef:8c:00:2b:05
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_0.Name=IPC
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_0.Port=37777
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_0.ProtocolType=Private
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_0.SerialNo=7K0A12BPAG00043
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_1.Address=192.0.2.32
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_1.DeviceType=
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_1.Enable=true
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_1.Mac=ff:ff:ff:ff:ff:ff
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_1.Port=80
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_1.ProtocolType=Onvif
+table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_1.SerialNo=
