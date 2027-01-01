@@ -1,0 +1,257 @@
+[
+ {
+  "name": "1 the terminal is focused at the yes, not after the sheet",
+  "file": "ui/src/pages/terminal/index.tsx",
+  "old": "    terminals.focus(sessionId);\n  }, [pasteQuestion]);",
+  "new": "  }, [pasteQuestion]);",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --retries=0 -g 'a blank after a paste|Enter after a paste'"
+ },
+ {
+  "name": "1 the toolbar takes the focus",
+  "file": "ui/src/pages/terminal/index.tsx",
+  "old": "if (event.currentTarget.contains(event.target as Node)) event.preventDefault();",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --retries=0 -g 'leaves the keyboard in the terminal'"
+ },
+ {
+  "name": "2 the second click opens too",
+  "edits": [
+   [
+    "ui/src/pages/terminal/SessionList.tsx",
+    "if (event.detail <= 1) open();",
+    "open();"
+   ],
+   [
+    "ui/src/pages/terminal/index.tsx",
+    "    if (dialling.current.has(device.id)) return;\n",
+    ""
+   ]
+  ],
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --retries=0 -g 'a double click opens one'"
+ },
+ {
+  "name": "2 a device being dialled is dialled again",
+  "file": "ui/src/pages/terminal/index.tsx",
+  "old": "    if (dialling.current.has(device.id)) return;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --retries=0 -g 'is being dialled'"
+ },
+ {
+  "name": "2 the mark is taken off in onSettled",
+  "file": "ui/src/pages/terminal/index.tsx",
+  "edits": [
+   [
+    "ui/src/pages/terminal/index.tsx",
+    "          onSuccess: (info) => {\n            landSession(info);\n            setRecents(rememberRecent({ kind: 'device'",
+    "          onSettled: () => dialling.current.delete(device.id),\n          onSuccess: (info) => {\n            landSession(info);\n            setRecents(rememberRecent({ kind: 'device'"
+   ],
+   [
+    "ui/src/pages/terminal/index.tsx",
+    ".finally(() => dialling.current.delete(device.id));",
+    ".finally(() => undefined);"
+   ]
+  ],
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --retries=0 -g 'is being dialled'"
+ },
+ {
+  "name": "3 Enter opens a second session",
+  "file": "ui/src/pages/terminal/SessionList.tsx",
+  "old": "      go(first);",
+  "new": "      onOpenDevice(first);",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --retries=0 -g 'a name and Enter'"
+ },
+ {
+  "name": "3 Enter in the empty field opens",
+  "file": "ui/src/pages/terminal/SessionList.tsx",
+  "old": "event.key === 'Enter' && query.trim() !== '' && first",
+  "new": "event.key === 'Enter' && first",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --retries=0 -g 'a name and Enter'"
+ },
+ {
+  "name": "4 the saved template is not kept open",
+  "file": "ui/src/pages/automation/Templates.tsx",
+  "old": "          setOpenId(template.id);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/automation.spec.ts --project=e2e --retries=0 -g 'saving twice'"
+ },
+ {
+  "name": "4 the editor is keyed by the template",
+  "file": "ui/src/pages/automation/Templates.tsx",
+  "old": "        key={opening}",
+  "new": "        key={open?.id ?? 'new'}",
+  "test": "pnpm --dir ui exec playwright test tests/automation.spec.ts --project=e2e --retries=0 -g 'saving twice'"
+ },
+ {
+  "name": "4 nothing is asked about what is unsaved",
+  "file": "ui/src/pages/automation/Templates.tsx",
+  "old": "    unsaved.current = written !== kept;",
+  "new": "    unsaved.current = false;",
+  "test": "pnpm --dir ui exec playwright test tests/automation.spec.ts --project=e2e --retries=0 -g 'New template starts'"
+ },
+ {
+  "name": "6 no Enter on a row",
+  "file": "ui/src/pages/changes/ChangeList.tsx",
+  "old": "          onRowActivate={(row) => void navigate(`/changes/${row.id}`)}\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/changes.spec.ts --project=e2e --retries=0 -g 'with Enter, and'"
+ },
+ {
+  "name": "6 the finished ones are not asked for",
+  "file": "ui/src/pages/changes/ChangeList.tsx",
+  "old": "{ enabled: nothingOpen }",
+  "new": "{ enabled: false }",
+  "test": "pnpm --dir ui exec playwright test tests/changes.spec.ts --project=e2e --retries=0 -g 'finds a finished'"
+ },
+ {
+  "name": "7 the address is copied once",
+  "file": "ui/src/pages/monitoring/Interfaces.tsx",
+  "edits": [
+   [
+    "ui/src/pages/monitoring/Interfaces.tsx",
+    "export function InterfacesTab() {\n  const [search, setSearch] = useSearchParams();",
+    "export function InterfacesTab() {\n  const [search, setSearch] = useSearchParams();\n  const [once] = useState(search.get('problems') === '1');"
+   ],
+   [
+    "ui/src/pages/monitoring/Interfaces.tsx",
+    "problemsOnly={search.get('problems') === '1'}",
+    "problemsOnly={once}"
+   ]
+  ],
+  "test": "pnpm --dir ui exec playwright test tests/monitoring.spec.ts --project=e2e --retries=0 -g 'the tile and the filter'"
+ },
+ {
+  "name": "7 the empty list looks at the switch only",
+  "file": "ui/src/pages/monitoring/Interfaces.tsx",
+  "old": "if (problemsOnly && typed !== '' && needing !== 0) {",
+  "new": "if (problemsOnly && typed === '#') {",
+  "test": "pnpm --dir ui exec playwright test tests/monitoring.spec.ts --project=e2e --retries=0 -g 'says which filter emptied'"
+ },
+ {
+  "name": "9 a rule that leaves labs out says Every device",
+  "file": "ui/src/pages/monitoring/vocab.ts",
+  "old": "'Every device but those in labs'",
+  "new": "where",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/vocab.test.ts"
+ },
+ {
+  "name": "9 a window says it too",
+  "file": "ui/src/pages/monitoring/vocab.ts",
+  "old": "  if (labs === 'always') return where;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/vocab.test.ts"
+ },
+ {
+  "name": "10 page: all failed is did not finish",
+  "file": "ui/src/pages/devices/useCollect.ts",
+  "old": "data.failed?.length ? 'Nothing was backed up' : 'The backup did not finish'",
+  "new": "'The backup did not finish'",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/useBackup.test.tsx"
+ },
+ {
+  "name": "8 each series is judged for itself",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "            Some(at) if worse(&one, &worst[*at]) => worst[*at] = one,\n            Some(_) => {}",
+  "new": "            Some(_) => worst.push(one),",
+  "test": "cargo test -p nocturne-monitor port_errors"
+ },
+ {
+  "name": "8 the first direction speaks",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "            Some(at) if worse(&one, &worst[*at]) => worst[*at] = one,\n",
+  "new": "",
+  "test": "cargo test -p nocturne-monitor port_errors"
+ },
+ {
+  "name": "8 a missing reading is an all-clear",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "                finding.verdict = Verdict::Unknown;",
+  "new": "",
+  "test": "cargo test -p nocturne-monitor port_errors"
+ },
+ {
+  "name": "8 a port that is gone keeps its alert",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "    let gone = |instance: &String| listed.is_some_and(|listed| !listed.contains(instance));",
+  "new": "    let gone = |_: &String| false && listed.is_some();",
+  "test": "cargo test -p nocturne-monitor port_errors"
+ },
+ {
+  "name": "10 all failed is a success",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "if failed > 0 && failed == asked.len() {",
+  "new": "if failed > 0 && failed > asked.len() {",
+  "test": "cargo test -p nocturne-app jobs"
+ },
+ {
+  "name": "10 a device counts twice",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "if counted && !job.failed.iter().any(|known| known == device_id) {",
+  "new": "if counted {",
+  "test": "cargo test -p nocturne-app jobs"
+ },
+ {
+  "name": "10 some failed is not said",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "job.message = format!(\"{failed} of {} failed\", asked.len());",
+  "new": "",
+  "test": "cargo test -p nocturne-app jobs"
+ },
+ {
+  "name": "10 a change is judged by its lines",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "[\"changes.plan\", \"changes.apply\"]",
+  "new": "[\"changes.none\", \"changes.nothing\"]",
+  "test": "cargo test -p nocturne-changes --test applying"
+ },
+ {
+  "name": "10 the change a playbook could not make is not counted",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "if result.state == DeviceState::Failed && worked.contains(&result.device_id) {",
+  "new": "if result.state == DeviceState::Unreached && worked.contains(&result.device_id) {",
+  "test": "cargo test -p nocturne-automation --test playbooks"
+ },
+ {
+  "name": "10 an Ansible host that failed writes no line",
+  "file": "crates/nocturne-automation/src/ansible.rs",
+  "old": "if matches!(result.state, DeviceState::Failed | DeviceState::Unreached) {",
+  "new": "if result.name.is_empty() {",
+  "test": "cargo test -p nocturne-automation --test ansible"
+ },
+ {
+  "name": "10 the assistant loses each device's reason",
+  "file": "crates/nocturne-assistant/src/tools/mod.rs",
+  "old": "Some(\"failed\") if !job[\"result\"].is_null() => return Ok(job),",
+  "new": "Some(\"failed\") if job[\"id\"].is_null() => return Ok(job),",
+  "test": "cargo test -p nocturne-assistant --test tools"
+ },
+ {
+  "name": "11 Settings, AI",
+  "file": "crates/nocturne-ai/src/error.rs",
+  "old": "check it under Assistant → Models",
+  "new": "check it in Settings → AI",
+  "test": "cargo test -p nocturne-ai --lib error"
+ },
+ {
+  "name": "5 announced from the record at hand",
+  "edits": [
+   [
+    "ui/src/pages/changes/useChangeJob.ts",
+    "  // The change record is the outcome;",
+    "  const record = useRpc<Change>('changes.get', { id }, { invalidateOn: ['changes.changed'] }).data;\n  // The change record is the outcome;"
+   ],
+   [
+    "ui/src/pages/changes/useChangeJob.ts",
+    "rpc<Change>('changes.get', { id }).then(",
+    "Promise.resolve(record as Change).then("
+   ]
+  ],
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/useChangeJob.test.tsx"
+ },
+ {
+  "name": "5 the message does not name the change",
+  "file": "ui/src/pages/changes/useChangeJob.ts",
+  "old": "say(`${outcome.title}: ${change.title}`, {",
+  "new": "say(`${outcome.title}`, {",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/useChangeJob.test.tsx"
+ }
+]
