@@ -963,6 +963,7 @@ fn what_a_pattern_admits_is_read_off_the_pattern_and_not_tried() {
         (r"^tower.$", "' '"),
         (r"^wlan\*$", "'*'"),
         (r"^uplink[+-/]1$", "','"),
+        (r"^wlan([0-9]+|[0-9]+#)$", "'#'"),
     ] {
         let problems = refused(&with(ROUTER, interface, &format!("interface: '{pattern}'")));
         let wanted = format!("{line}: `{{interface}}` may hold {found} by its pattern");
