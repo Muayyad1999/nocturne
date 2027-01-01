@@ -956,33 +956,52 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   the title mark in `ui/src/app/Header/pageHeader.ts`; the bell's history in
   `ui/src/design/Toast/toasts.ts`; `ui/public/favicon-alert.svg`.
 * **Monitoring → Rules → Notification channels** (delivery 4): kind
-  "Screens" in the drawer, whose fields (`ScreenChannelFields.tsx`) are a
-  sound per severity, each with Play (`playSample`); the resolved sound;
-  repeats ("every 60 s, 10 times in all, for critical and worse"); speech —
-  Speak, "Include the device's name", "Include the alert's title" with its
-  warning — and, built live by `spokenLine` and `notificationWords` on an
-  example alert, the line it will say and the notification it will show;
-  the system notification (Only while the window is away / Always / Never);
-  quiet hours (from, to, the days, keep critical alerts). The drawer says
-  that screens play only while a Nocturne window is open, so somebody who
-  must be woken needs e-mail or chat as well. Its test button reads "Test on
-  every open screen…" and asks first ("Every screen listening to <name> will
-  play a test now."). Today's drawer assumes every channel but e-mail has a
-  URL: for a screen channel it shows no URL field and no own-network box,
-  does not disable Save or Test for want of a secret, and leaves out the two
-  hints about a missing secret; `channelSaveParams` sends `screen` and never
-  `url`, `password`, `email` or `own_network`. The built-in channel shows a
-  "Built in" badge. The channel table: the kind in words, "Not needed" in
-  the Secret column for a screen channel, the "Built in" badge, no Delete for
-  the built-in channel (as built-in rules offer "Built-in rules cannot be
-  deleted"), and the row's test action as "Test on every open screen…" with
-  the same question. The rule editor's channel picker lists screen channels
-  with no change of its own. The alert drawer gains a line "Rang on:
-  Nocturne screens" (from `alert.screens` and the channel list; "a deleted
-  channel" for an id no longer listed; no line when `[]`). The Alerts tab
-  opens an alert's drawer from `?alert=<id>` — fetched with `alerts.get`
-  when it is not among the rows shown — for the strip's Open and a click on
-  a browser notification.
+  "Screens" in the drawer, which starts a new one at "High and above" unless
+  a floor was chosen already, and whose fields (`ScreenChannelFields.tsx`) are
+  a sound per severity, each with Play (`playSample`) and, below the
+  channel's floor, "Not sent here"; the resolved sound; repeats (every 60
+  seconds, at most 10 times in all, for critical only), with what the three
+  come to in a sentence ("… rings 10 times over 9m, then falls silent");
+  speech — Speak, "Include the device's name", "Include the alert's title"
+  with its warning — and, built live by `spokenLine` and `notificationWords`
+  on an example alert, the lines it will say, the notification it will show,
+  or why there is none; the system notification (Only while the window is
+  away / Always / Never); quiet hours (from, to, the days, and whether
+  critical alerts sound all the same: ticked when quiet hours are first
+  turned on, so that nobody silences those by asking for a quiet night).
+  The drawer says that screens play only while a Nocturne window is open, so
+  somebody who must be woken needs e-mail or chat as well. Its test button
+  reads "Test on every open screen…" and asks first ("Play a test on every
+  open screen?" — "Every screen listening to <name> will play a test now.",
+  and, with changes not yet saved, that the test uses the channel as it was
+  last saved); what it says afterwards is that the test went out, and whether
+  this screen listens to the channel — never that it was heard, which the
+  engine cannot know. Numbers and times are checked in the form before
+  anything is sent, since the engine refuses what it cannot read as a whole
+  number (-1, 60.5) without naming a field; whatever is wrong is shown beside
+  its field, which takes the focus. Closing it with changes not saved asks
+  first. For a screen channel the drawer shows no URL field and no
+  own-network box, does not disable Save or Test for want of a secret, and
+  leaves out the two hints about a missing secret; `channelSaveParams` sends
+  `screen` and never `url`, `password`, `email` or `own_network`. The
+  built-in channel shows a "Built in" badge. The channel table: the kind in
+  words, "Not needed" in the Secret column for a screen channel (and for an
+  e-mail channel that does not log in), the "Built in" badge, no Delete for
+  the built-in channel ("The built-in channel cannot be deleted", as for
+  built-in rules), and the row's test action as "Test on every open screen…"
+  with the same question. A list of channels that could not be read says so
+  instead of "No channels", keeps the rows it had with the time they are
+  from, and is read again on `vault.changed`, since a locked vault is a reason
+  the engine gives for a channel that sends nothing. The rule editor's channel
+  picker lists screen channels with no change of its own. The alert drawer
+  gains a line "Rang on: Nocturne screens" (from `alert.screens` and the
+  channel list; "a deleted channel" for an id no longer listed; how many,
+  where the list could not be read; no line when `[]`). The Alerts tab keeps
+  the open alert in the address, `?alert=<id>`: a row that is opened puts it
+  there, and the strip's Open, a click on a browser notification or a link
+  from somebody else open it, whatever the table shows. The drawer reads it
+  with `alerts.get`, follows what others do with it, and says when it is not
+  kept any more.
 * **Settings → This screen** (delivery 3; section id `screen`, shown when
   the build has `notify.channels.list`). It says in one sentence that these
   choices are kept by this browser on this computer — in the desktop, by this
@@ -1196,13 +1215,22 @@ that keeps nothing.
 
 ### Monitoring (delivery 4)
 
+In `ui/src/pages/monitoring/`:
+
 * `channelForm.test.ts`: `a_screen_channel_sends_its_settings_and_never_a_secret`,
-  `a_refusal_about_quiet_hours_or_repeats_is_shown_beside_them`
-* `ChannelDrawer.test.tsx`: `a_screen_channel_is_saved_and_tested_without_a_secret`,
-  `the_line_it_will_say_follows_the_include_switches`,
-  `testing_a_screen_channel_asks_first`
+  `a_refusal_about_quiet_hours_or_repeats_is_shown_beside_them`, and what the
+  form checks itself
+* `ChannelDrawer.test.tsx`: `is_saved_and_tested_without_a_secret`,
+  `the_line_it_will_say_and_the_notification_follow_the_include_switches`,
+  `testing_it_asks_first_naming_the_channel_and_says_what_the_test_is_of`, and
+  the rest of what the drawer does for a screen channel
 * `vocab.test.ts`: `every_channel_kind_and_sound_has_words`
 * `AlertDrawer.test.tsx` (new): `the_drawer_says_which_screen_channels_an_alert_rang_on`
+* `Alerts.test.tsx` (new): an alert opened by its address — among the rows,
+  fetched, gone, unreadable, and changed by somebody else while it is open
+* `Rules.test.tsx` (new): the table of channels — words, badges, no Delete
+  for the built-in one, the question before a test, a list that could not be
+  read, a vault that was locked
 
 ### End to end (delivery 6)
 
@@ -1326,7 +1354,7 @@ now (`ui/src/pages/discovery/`), and it edits `docs/dev/spec-ui-pages.md`,
 | 1 | **Screen channels in the engine** | `crates/nocturne-monitor/src/model.rs`, `notify.rs`, `alerts.rs`; `lib.rs` (one call in `on_start`, after `rules::ensure_builtins`); `src/tests/screens.rs` (new); `src/tests/mod.rs` (`mod screens;`); `src/tests/delivery.rs` (the `json!([])` compared after refused saves) and `src/tests/notifications.rs` (the one-channel count), both made to leave `builtin.screens` out; `docs/dev/features/monitor.md` (Notifications and its struct, the RPC rows of `notify.channels.*` and `alerts.summary`, Events, the sentence about lists and the desktop shell, Tests); `ui/src/api/types/monitor.ts` | nothing | medium |
 | 2 | **What a screen does** | `ui/src/app/LocalAlerts/` (new: `LocalAlerts.tsx`, `decide.ts`, `schedule.ts`, `clock.ts`, `quiet.ts`, `burst.ts`, `speech.ts`, `sounds.ts`, `synth.ts`, `gate.ts`, `election.ts`, `thisScreen.ts`, `prefs.ts`, `ownSound.ts`, `attention.ts`, `browserNotify.ts`, `runtime.ts`, `player.ts`, `memory.ts`, `severity.ts`, `Strip.tsx`, `Strip.module.css`, `SeverityMark.tsx`, `AckDialog.tsx`, `LiveRegions.tsx`, `statusItem.ts`, `commands.ts`, `types.ts`, `index.ts`, and their tests); `ui/src/app/AppShell.tsx` (`<LocalAlerts />` right after the skip link); `ui/src/app/AppShell.module.css` (the `strip` row in `grid-template-areas` and `grid-template-rows`, and the comment above them); `ui/src/app/Header/pageHeader.ts` and `pageHeader.test.ts` (new: the title mark, and one writer of `document.title`); `ui/src/design/Toast/toasts.ts` and `toasts.test.ts` (new: `notifications.record`); `ui/public/favicon-alert.svg` (new) | 1's TypeScript types (they can land first, alone) | large |
 | 3 | **Settings → This screen** | `ui/src/pages/settings/Screen.tsx`, `Screen.module.css`, `Screen.test.tsx` (new); `sections.ts` (one entry: `screen`, "This screen", requires `notify.channels.list`); `index.tsx` (the import and one `BODIES` entry); `Settings.module.css` (a row folds by the section's width) | 2's first step (below) | small |
-| 4 | **The screen channel in Monitoring** | `ui/src/pages/monitoring/ScreenChannelFields.tsx` (new), `ChannelDrawer.tsx`, `ChannelDrawer.test.tsx`, `channelForm.ts`, `channelForm.test.ts`, `Rules.tsx` (the channel table), `vocab.ts`, `vocab.test.ts`, `AlertDrawer.tsx`, `AlertDrawer.test.tsx` (new), `Alerts.tsx` (`?alert=<id>`), `NOTES.md` (the files, and `alerts.get` among the methods used) | 1; 2's first step (`playSample`, `spokenLine`, `notificationWords`) | small to medium |
+| 4 | **The screen channel in Monitoring** | `ui/src/pages/monitoring/ScreenChannelFields.tsx` (new), `ChannelDrawer.tsx`, `ChannelDrawer.test.tsx`, `channelForm.ts`, `channelForm.test.ts`, `Rules.tsx` (the channel table), `vocab.ts`, `vocab.test.ts`, `data.ts` (the channel list on `vault.changed`; the question before a screen test), `AlertDrawer.tsx`, `AlertDrawer.test.tsx` (new), `Alerts.tsx` (`?alert=<id>`), `Alerts.test.tsx`, `Rules.test.tsx`, `ScreenChannelFields.module.css`, `engine.fixture.ts`, `pageKit.fixture.tsx` (new), `NOTES.md` (the files, and `alerts.get` among the methods used) | 1; 2's first step (`playSample`, `spokenLine`, `notificationWords`) | small to medium |
 | 5 | **The desktop shell** | `apps/desktop/src-tauri/src/notify.rs`, `attention.rs` (new), `tray.rs`, `lib.rs`; `docs/dev/spec-desktop.md` ("Behaviour": Notifications and the tray; "Validation": the check by hand) | 1 | medium |
 | 6 | **End to end and the record** | `ui/tests/local-alerts.spec.ts`, `ui/tests/local-alerts.shots.ts`, `ui/tests/support/audio-spy.ts` (all new); an existing spec the strip breaks, except `ui/tests/assistant.spec.ts`; `docs/dev/spec-ui-pages.md` ("Global pieces": the strip and the sound item; "Settings": This screen); `docs/STATUS.md` (the features, and the checks by hand) | 1 to 5; the discovery screen's edit of `docs/dev/spec-ui-pages.md` landed | medium |
 
