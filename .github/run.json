@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo test -p nocturne-ipam"], "tests": ["-p nocturne-ipam --test holders"], "keep": []}
