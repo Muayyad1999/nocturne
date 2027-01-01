@@ -562,9 +562,10 @@ between them. Nor is a command that goes on until somebody stops it: `ping X`
 on RouterOS, Junos and Linux, `monitor` without `once`, `tail -f`. Look up which
 ones do on your platform, and let `says` name the form that ends.
 
-A command that shows a password or a key as plain text is no read, and a file
-is a read by its name only, when it is known to hold none. `config.secrets` is
-the second wall behind that and not the first.
+A command whose purpose is to show a password or a private key is no read, and
+on a shell a file is a read by its name only, when it is known to hold none. A
+configuration is a read although it holds secrets: `config.secrets` takes those
+out of it, and has to know every form in which the device prints them.
 
 The four classes go from harmless to worst — read-only, change, disruptive,
 dangerous — and a line with several commands on it is as bad as its worst
