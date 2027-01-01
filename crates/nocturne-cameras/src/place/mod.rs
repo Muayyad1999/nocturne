@@ -4,8 +4,8 @@
 //!
 //! Asked in this order: `places.where`; without Places `locate.hosts` of
 //! topology, by MAC address before IP address, with the switch's *Site* as the
-//! building. [`line`] makes the one short line, [`rules`] decides what may be
-//! said at all.
+//! building. [`near`] finds the port among all that list an address, [`rules`]
+//! decides what may be said at all, [`line`] makes the one short line.
 //!
 //! The one thing that is remembered is the port a camera was *last* seen on
 //! ([`crate::db::LastSeen`]): a switch forgets a silent camera in minutes, and
@@ -13,6 +13,7 @@
 
 pub mod ask;
 pub mod line;
+mod near;
 pub mod places;
 pub mod rules;
 pub mod switches;

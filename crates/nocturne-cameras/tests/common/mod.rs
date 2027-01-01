@@ -32,8 +32,8 @@ pub struct Learnt {
 pub struct Wires {
     /// By MAC address, or by IP address where a router lists it.
     pub learnt: BTreeMap<String, Vec<Learnt>>,
-    /// IP address → MAC address.
-    pub arp: BTreeMap<String, String>,
+    /// IP address → MAC address, in the real network (none) or in a lab.
+    pub arp: BTreeMap<(Option<String>, String), String>,
     pub links: Vec<Value>,
 }
 
@@ -58,13 +58,14 @@ pub fn net_in(config: AppConfig) -> Net {
             let asked = asked.clone();
             async move {
                 let wires = asked.lock();
+                let lab = params["lab_id"].as_str().map(str::to_string);
                 let rows: Vec<Value> = params["queries"]
                     .as_array()
                     .expect("queries")
                     .iter()
                     .map(|query| {
                         let query = query.as_str().expect("a text");
-                        answer(&app, &wires, query)
+                        answer(&app, &wires, &lab, query)
                     })
                     .collect();
                 Ok(rows)
@@ -91,9 +92,11 @@ pub fn net_in(config: AppConfig) -> Net {
     }
 }
 
-fn answer(app: &App, wires: &Wires, query: &str) -> Value {
+/// One network answers, as topology's does: the lab that was named, else the
+/// real one.
+fn answer(app: &App, wires: &Wires, lab: &Option<String>, query: &str) -> Value {
     let (mac, ip) = match query.parse::<std::net::IpAddr>() {
-        Ok(_) => match wires.arp.get(query) {
+        Ok(_) => match wires.arp.get(&(lab.clone(), query.to_string())) {
             Some(mac) => (mac.clone(), Some(query)),
             None => {
                 return json!({"query": query, "error": {
@@ -110,12 +113,14 @@ fn answer(app: &App, wires: &Wires, query: &str) -> Value {
         .get(&mac)
         .into_iter()
         .flatten()
-        .map(|one| {
+        .filter_map(|one| {
             let device = nocturne_app::inventory::get(app, &one.switch).expect("a switch");
-            json!({
-                "device_id": one.switch, "device": device.name, "interface": one.port,
-                "kind": one.kind, "seen_at": one.at, "macs_on_port": one.macs,
-                "entry_kind": "dynamic", "why": "a test says so",
+            (device.network() == *lab).then(|| {
+                json!({
+                    "device_id": one.switch, "device": device.name, "interface": one.port,
+                    "kind": one.kind, "seen_at": one.at, "macs_on_port": one.macs,
+                    "entry_kind": "dynamic", "why": "a test says so",
+                })
             })
         })
         .collect();
@@ -173,7 +178,38 @@ impl Net {
     }
 
     pub fn arp(&self, ip: &str, mac: &str) {
-        self.wires.lock().arp.insert(ip.into(), mac.into());
+        self.wires.lock().arp.insert((None, ip.into()), mac.into());
+        nocturne_cameras::place::throw_away(&self.app);
+    }
+
+    pub fn arp_in(&self, lab: &str, ip: &str, mac: &str) {
+        self.wires
+            .lock()
+            .arp
+            .insert((Some(lab.into()), ip.into()), mac.into());
+        nocturne_cameras::place::throw_away(&self.app);
+    }
+
+    /// What was read from a device, as its collector keeps it.
+    pub fn read(&self, device_id: &str, kind: Kind, rows: Vec<Value>) {
+        collect::store(&self.app, device_id, kind, rows, "test").unwrap();
+        nocturne_cameras::place::throw_away(&self.app);
+    }
+
+    /// The device is one of a lab.
+    pub fn into_lab(&self, device_id: &str, lab: &str) {
+        nocturne_app::inventory::update(
+            &self.app,
+            device_id,
+            nocturne_app::inventory::DeviceInput {
+                lab: Some(nocturne_app::model::LabRef {
+                    lab_id: lab.into(),
+                    node: "copy".into(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         nocturne_cameras::place::throw_away(&self.app);
     }
 
@@ -239,6 +275,14 @@ pub fn with(switch: &str, port: &'static str, macs: usize) -> Learnt {
         macs,
         kind: if macs > 3 { "trunk" } else { "access" },
         at: now_ms(),
+    }
+}
+
+/// The same, from a table read so many minutes ago.
+pub fn ago(minutes: i64, learnt: Learnt) -> Learnt {
+    Learnt {
+        at: now_ms() - minutes * 60_000,
+        ..learnt
     }
 }
 

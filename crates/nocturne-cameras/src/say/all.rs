@@ -25,7 +25,7 @@ pub enum Group {
     Behind,
     Recorder,
     Wireless,
-    /// Two places, or behind a switch that was read without it.
+    /// On one of several ports, or behind a switch that was read without it.
     Unclear,
     Last,
     /// The network says nothing; a person wrote the building.
@@ -156,7 +156,8 @@ pub fn coverage<'a>(
             Group::Recorder => format!("{n} {are} reached through a recorder only"),
             Group::Wireless => format!("{n} {are} on a radio link or the wireless"),
             Group::Unclear => {
-                format!("{n} {are} in two places or behind a switch read without them")
+                let them = if n == 1 { "it" } else { "them" };
+                format!("{n} {are} on one of several ports, or behind a switch read without {them}")
             }
             Group::Last => format!("{n} {are} not seen now; their last port is known"),
             Group::Written => format!("{n} {have} only the building somebody wrote"),
@@ -170,7 +171,8 @@ pub fn coverage<'a>(
                 format!("{n} {are} in no table of a switch")
             }
             Group::NoMac => {
-                format!("{n} {have} nothing to be looked for by: no router lists them")
+                let of = if n == 1 { "its" } else { "their" };
+                format!("{n} {have} no MAC address of {of} own to be looked for by")
             }
             Group::NotRead if reading.of == 0 => {
                 fix.push(Offer::go("Add the switches", "/cameras/first"));

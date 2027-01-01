@@ -28,6 +28,20 @@ pub struct Said {
     pub missing: Option<String>,
     pub address: Option<String>,
     pub nothing_to_look_for: bool,
+    /// When the table was read that says it, where that is long ago.
+    pub old: Option<i64>,
+    /// The cameras one MAC address on that port answers for as well.
+    pub shared_by: Vec<String>,
+    /// Another switch is at the end of that port, and which is not known.
+    pub leads_on: bool,
+    /// Why two ports do not fit together.
+    pub conflict: Option<String>,
+    /// The ports it may be behind.
+    pub among: Vec<String>,
+    /// Whose MAC address answers at its IP address.
+    pub answered_by: Option<String>,
+    /// Somebody else's does, and nobody knows whose.
+    pub stranger: bool,
 }
 
 impl Said {
@@ -174,6 +188,13 @@ pub fn finish(said: Said, now: i64) -> Place {
                 "all hang"
             }
         ),
+        Word::Behind if !said.shared_by.is_empty() => format!(
+            "Behind {switch}: one MAC address answers there for it and {}",
+            some_of(&said.shared_by)
+        ),
+        Word::Behind if said.leads_on => {
+            format!("Behind {switch}, which leads to another switch")
+        }
         Word::Behind => format!(
             "Behind {switch} with {} {}; nobody has named what is there",
             shown.others.unwrap_or_default(),
@@ -183,7 +204,15 @@ pub fn finish(said: Said, now: i64) -> Place {
                 "others"
             }
         ),
-        Word::Conflict => format!("On {}; one of them is old", said.one_of.join(" and on ")),
+        Word::Conflict if !said.among.is_empty() => format!(
+            "Behind {}; which of these ports leads to the other is not known",
+            shortened(&said.among).join(" or behind ")
+        ),
+        Word::Conflict => format!(
+            "On {}; {}",
+            said.one_of.join(" and on "),
+            said.conflict.as_deref().unwrap_or("one of them is old")
+        ),
         Word::BehindSwitch => match &said.next {
             Some((name, Some(at))) => format!("Behind {name}, read {} without it", when(*at, now)),
             Some((name, None)) => format!("On {name} or behind it; {name} was never read"),
@@ -212,6 +241,15 @@ pub fn finish(said: Said, now: i64) -> Place {
         Word::NoMac if said.nothing_to_look_for => {
             "Not known: no address and no MAC address is written".into()
         }
+        Word::NoMac if said.stranger => format!(
+            "{} is answered by another MAC address than its own, which is in no table",
+            said.address.as_deref().unwrap_or("Its address")
+        ),
+        Word::NoMac if said.answered_by.is_some() => format!(
+            "{} is answered by the MAC address of {}, so its own is not known",
+            said.address.as_deref().unwrap_or("Its address"),
+            said.answered_by.as_deref().unwrap_or_default()
+        ),
         Word::NoMac => format!(
             "No router that was read lists {}, so its MAC address is not known",
             said.address.as_deref().unwrap_or("its address")
@@ -222,9 +260,19 @@ pub fn finish(said: Said, now: i64) -> Place {
             said.recorder.as_deref().unwrap_or("its recorder")
         ),
         Word::Asking => "Looking for it in the switches' tables …".into(),
+        Word::Recorder if said.answered_by.is_some() => format!(
+            "{} is answered by {}, so it is somewhere behind it",
+            said.address.as_deref().unwrap_or("Its address"),
+            said.answered_by.as_deref().unwrap_or_default()
+        ),
         // Only Places says these, in its own words.
         Word::Recorder | Word::Air | Word::Wifi | Word::Which | Word::Itself => shown.line.clone(),
     };
+    let old = said
+        .old
+        .map(|at| format!(" (table of {})", when(at, now)))
+        .unwrap_or_default();
+    let first = format!("{first}{old}");
     let doubt = shown
         .doubt
         .as_ref()
@@ -244,6 +292,24 @@ pub fn finish(said: Said, now: i64) -> Place {
     }
     let text = sentence(&shown, &first);
     Place { shown, text, how }
+}
+
+/// `Gate 3`, `Gate 3 and Gate 4`, `Gate 3, Gate 4 and 6 more`.
+fn some_of(names: &[String]) -> String {
+    let mut some: Vec<String> = names.iter().take(2).cloned().collect();
+    if names.len() > some.len() {
+        some.push(format!("{} more", names.len() - some.len()));
+    }
+    listed(&some)
+}
+
+/// The first three, and how many there are besides.
+fn shortened(ports: &[String]) -> Vec<String> {
+    let mut some: Vec<String> = ports.iter().take(3).cloned().collect();
+    if ports.len() > some.len() {
+        some.push(format!("{} other ports", ports.len() - some.len()));
+    }
+    some
 }
 
 /// The line as a sentence that can be read aloud.

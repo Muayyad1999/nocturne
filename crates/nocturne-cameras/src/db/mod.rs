@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS camera_last (
     device_id TEXT PRIMARY KEY,
     switch_id TEXT NOT NULL,
     port      TEXT NOT NULL,
+    others    INTEGER NOT NULL,
     at        INTEGER NOT NULL
 ) WITHOUT ROWID;
 ";
@@ -111,6 +112,9 @@ pub struct Kept {
 pub struct LastSeen {
     pub switch_id: String,
     pub port: String,
+    /// How many more were learnt there: on a port with several the building of
+    /// the switch says nothing about the camera, then as now.
+    pub others: u32,
     pub at: i64,
 }
 
@@ -279,14 +283,15 @@ pub fn edited_since(
 
 pub fn last_seen(app: &App) -> AppResult<HashMap<String, LastSeen>> {
     app.store().with(|conn| {
-        conn.prepare_cached("SELECT device_id, switch_id, port, at FROM camera_last")?
+        conn.prepare_cached("SELECT device_id, switch_id, port, others, at FROM camera_last")?
             .query_map([], |row| {
                 Ok((
                     row.get(0)?,
                     LastSeen {
                         switch_id: row.get(1)?,
                         port: row.get(2)?,
-                        at: row.get(3)?,
+                        others: row.get(3)?,
+                        at: row.get(4)?,
                     },
                 ))
             })?
@@ -301,10 +306,18 @@ pub fn remember_seen(app: &App, seen: &[(String, LastSeen)]) -> AppResult<()> {
     app.store().transaction(|tx| {
         for (device_id, last) in seen {
             tx.prepare_cached(
-                "INSERT INTO camera_last (device_id, switch_id, port, at) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (device_id) DO UPDATE SET switch_id = ?2, port = ?3, at = ?4",
+                "INSERT INTO camera_last (device_id, switch_id, port, others, at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (device_id) DO UPDATE
+                 SET switch_id = ?2, port = ?3, others = ?4, at = ?5",
             )?
-            .execute(params![device_id, last.switch_id, last.port, last.at])?;
+            .execute(params![
+                device_id,
+                last.switch_id,
+                last.port,
+                last.others,
+                last.at
+            ])?;
         }
         Ok(())
     })
@@ -387,29 +400,32 @@ impl World {
             .filter(|row| Kind::of(&row.device).is_some())
     }
 
-    /// A device by its name, or by the first part of a fully qualified one:
-    /// neighbours announce `SW-B2.campus.example`.
+    /// A device by its name, whichever network it is in: a name is given once.
     pub fn named(&self, name: &str) -> Option<&Device> {
-        let name = name.trim();
-        if name.is_empty() {
-            return None;
-        }
-        let exact = self
-            .rows
+        self.rows
             .iter()
-            .find(|row| row.device.name.eq_ignore_ascii_case(name));
-        exact
-            .or_else(|| {
-                let short = name.split('.').next()?;
-                (!short.is_empty() && name.parse::<std::net::IpAddr>().is_err())
-                    .then(|| {
-                        self.rows
-                            .iter()
-                            .find(|row| row.device.name.eq_ignore_ascii_case(short))
-                    })
-                    .flatten()
-            })
             .map(|row| &row.device)
+            .find(|device| device.name.eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// The device of one network a neighbour calls by this name, or by the
+    /// first part of a fully qualified one: `SW-B2.campus.example`. A copy of
+    /// that device in a lab is called the same and is another one.
+    pub fn neighbour(&self, network: &Option<String>, name: &str) -> Option<&Device> {
+        let name = name.trim();
+        let called = |name: &str| {
+            self.rows.iter().map(|row| &row.device).find(|device| {
+                !name.is_empty()
+                    && device.name.eq_ignore_ascii_case(name)
+                    && device.network() == *network
+            })
+        };
+        called(name).or_else(|| {
+            name.parse::<std::net::IpAddr>()
+                .is_err()
+                .then(|| called(name.split('.').next().unwrap_or_default()))
+                .flatten()
+        })
     }
 }
 

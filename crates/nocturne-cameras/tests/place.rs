@@ -392,7 +392,7 @@ async fn the_counting_line_adds_up_and_every_number_is_a_filter() {
          1 hangs on a port directly or through something nobody can read, 1 is on a box whose \
          port is not known, 1 hangs on a switch whose building nobody has written, 2 are behind \
          SW-B2 port 20, which nobody has named yet, 1 has only the building somebody wrote, 1 is \
-         in no table of a switch, 1 has nothing to be looked for by: no router lists them and 1 \
+         in no table of a switch, 1 has no MAC address of its own to be looked for by and 1 \
          is spare, not mounted or retired."
     );
 }
@@ -488,18 +488,7 @@ async fn a_switch_of_a_lab_says_nothing_about_a_camera_of_the_real_network() {
     let net = net();
     let real = net.switch("SW-B2", "Building B").await;
     let copy = net.switch("SW-B2 copy", "Nowhere").await;
-    nocturne_app::inventory::update(
-        &net.app,
-        &copy,
-        nocturne_app::inventory::DeviceInput {
-            lab: Some(nocturne_app::model::LabRef {
-                lab_id: "twin".into(),
-                node: "SW-B2".into(),
-            }),
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    net.into_lab(&copy, "twin");
     let gate = net
         .camera(json!({"name": "Gate", "address": "192.0.2.14"}))
         .await;

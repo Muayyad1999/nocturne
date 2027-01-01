@@ -10,10 +10,10 @@ use nocturne_drivers::model::{Interface, Kind as Table};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::db::{LastSeen, World};
+use crate::db::World;
 use crate::list::{Row, Seen, walking};
 use crate::model::{Camera, Kind};
-use crate::place::{self, Place, Reading};
+use crate::place::{self, Place, Port, Reading, Word};
 use crate::search;
 
 #[derive(Debug, Deserialize)]
@@ -156,11 +156,7 @@ fn address_of_page(device: &Device, camera: &Camera) -> Option<Page> {
 }
 
 /// What its switch says of the port it is on.
-fn port_reading(
-    app: &App,
-    world: &World,
-    on: Option<LastSeen>,
-) -> AppResult<(Told, Option<String>)> {
+fn port_reading(app: &App, world: &World, on: Option<Port>) -> AppResult<(Told, Option<String>)> {
     let missing = |word, why: &str| Told {
         topic: "port",
         word,
@@ -169,16 +165,16 @@ fn port_reading(
         value: Value::Null,
         why: Some(why.into()),
     };
-    let Some(on) = on else {
+    let Some((switch_id, on_port)) = on.and_then(|on| Some((on.device_id?, on.port?))) else {
         return Ok((
             missing("not_asked", "nobody knows on which port of a switch it is"),
             None,
         ));
     };
     let name = world
-        .device(&on.switch_id)
+        .device(&switch_id)
         .map_or_else(String::new, |device| device.name.clone());
-    let Some(stored) = collect::latest(app, &on.switch_id, Table::Interfaces)? else {
+    let Some(stored) = collect::latest(app, &switch_id, Table::Interfaces)? else {
         return Ok((
             missing("not_asked", "the ports of its switch were never read"),
             None,
@@ -187,7 +183,7 @@ fn port_reading(
     let Some(port) = stored
         .typed::<Interface>()
         .into_iter()
-        .find(|interface| ifname::same(&interface.name, &on.port))
+        .find(|interface| ifname::same(&interface.name, &on_port))
     else {
         return Ok((missing("empty", "its switch lists no such port"), None));
     };
@@ -197,7 +193,7 @@ fn port_reading(
             topic: "port",
             word: "value",
             at: Some(stored.collected_at),
-            from: place::line::on(&name, &on.port),
+            from: place::line::on(&name, &on_port),
             value: json!({
                 "link": port.oper_up,
                 "switched_on": port.admin_up,
@@ -286,19 +282,13 @@ pub async fn get(app: &App, device_id: &str) -> AppResult<One> {
             why: Some("nobody has signed in to it from here".into()),
         },
     });
-    let on = place
-        .shown
-        .switch
-        .as_ref()
-        // On a box its port of the switch is the box's, and shared.
-        .filter(|_| place.shown.on_box.is_none())
-        .and_then(|port| {
-            Some(LastSeen {
-                switch_id: port.device_id.clone()?,
-                port: port.port.clone()?,
-                at: 0,
-            })
-        });
+    // Its own port. One that a box is plugged into, or that leads to several
+    // things, says nothing about the camera by being up.
+    let own = matches!(
+        place.shown.word,
+        Word::Port | Word::Shared | Word::BoxPort | Word::Last
+    ) && place.shown.on_box.is_none();
+    let on = place.shown.switch.clone().filter(|_| own);
     let (port, description) = port_reading(app, &world, on)?;
     readings.push(port);
 
