@@ -754,6 +754,7 @@ async fn a_question_nobody_answered_or_that_was_stopped_is_no_longer_in_the_chat
             .start(&harness.chat_id, "look at SW1")
             .await
             .expect("the turn starts");
+        let mut asked = Value::Null;
         loop {
             let event = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
                 .await
@@ -761,6 +762,7 @@ async fn a_question_nobody_answered_or_that_was_stopped_is_no_longer_in_the_chat
                 .expect("the bus is open");
             match event.payload["event"]["type"].as_str() {
                 Some("approval_needed") => {
+                    asked = event.payload["event"]["call_id"].clone();
                     let waiting = questions_in(&harness, &harness.chat_id).await;
                     assert_eq!(waiting.as_array().map(Vec::len), Some(1), "{waiting:#}");
                     if stop {
@@ -775,6 +777,21 @@ async fn a_question_nobody_answered_or_that_was_stopped_is_no_longer_in_the_chat
                     assert_eq!(
                         questions_in(&harness, &harness.chat_id).await,
                         json!([]),
+                        "stopped: {stop}"
+                    );
+                    // The turn can be over by now, and then the chat asks
+                    // nothing whatever is still on the list. Whoever answers
+                    // is told all the same that nobody waits for it.
+                    let late = harness
+                        .app()
+                        .rpc(
+                            "ai.approve",
+                            json!({"chat_id": harness.chat_id, "call_id": asked, "allow": true}),
+                        )
+                        .await;
+                    assert_eq!(
+                        late.map_err(|err| err.code),
+                        Err("not_found"),
                         "stopped: {stop}"
                     );
                 }
