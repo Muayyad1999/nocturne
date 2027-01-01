@@ -9,7 +9,9 @@ plus `inventory`; **no device access at all**. A "Refresh" in the UI is a
 | File | What it does |
 |---|---|
 | `model.rs` | the graph types the UI is written against, and the settings |
-| `data.rs` | everything collected, read once, and the identity index |
+| `data.rs` | everything collected, read once and kept apart by network, and the identity index of each |
+| `ask.rs` | which network a question is put to, and who else could answer it |
+| `warning.rs` | a warning with the devices it is about |
 | `physical.rs` | LLDP/CDP/MNDP reports → links (the hard part) |
 | `l3.rs` | interfaces that share a subnet → links and groups |
 | `endpoints.rs` | MAC tables on edge ports → host nodes; port classification |
@@ -23,10 +25,37 @@ plus `inventory`; **no device access at all**. A "Refresh" in the UI is a
 
 ## Decisions
 
+* **A lab is another world, by construction.** `Networks` holds one
+  `Collected` per network and there is no index over all of them, so a match
+  across is not forbidden by a check somebody can forget: the other network's
+  device is not in there to be found. Everything that takes a `&Collected`
+  works inside one network without knowing it. Only `graph.rs` (parts side by
+  side), `layout.rs` (blocks beside each other), `history.rs` (a history
+  each), `manual.rs` (a drawn link has two ends a person chose) and `ask.rs`
+  see more than one.
+* **Which network answers** (`ask.rs`): a device decides, an address does
+  not. An address only a lab has is still "not found" in the real network,
+  with the lab in `also_in`: if the lab answered instead, building one would
+  change what is said about the network people work in.
+* **Warnings carry device ids** (`warning.rs`). `topology.neighbors` used to
+  pick the warnings of a device by looking for its name in the text, which
+  gave `SW1` everything about `SW10`, and `DS1` everything about `Campus/DS1`.
+* **Snapshots from before** hold every network in one drawing. Compared as
+  they are, the first one of the real network alone would say that every
+  lab device had been taken out of it; `history::take_apart` splits them when
+  they are first read, under ids made from the old ones.
+* **Places from before**: the ids of a lab's stubs and hosts have since got
+  the lab's id at the end. `views::keep_former_places` finds a place stored
+  under the old id where only one node can have been meant.
+* **Sightings are in the order of the device names**, not of the ids: ids are
+  random, and which of two equally good ports was "the best" changed when the
+  same devices were added again.
 * **Node ids** are stable strings: managed devices use the inventory
   `device_id`; unmanaged neighbours `u:<key>` (key = first DNS label of the
   reported name, or the bare chassis MAC, or the management address);
-  endpoints `h:<bare mac>`; manual-only nodes `m:<slug>`. Link ids are a
+  endpoints `h:<bare mac>`; manual-only nodes `m:<slug>`; in a lab each of
+  those, and the groups of sites and subnets, with `@<lab_id>` behind it
+  (`Collected::own_id`). Link ids are a
   64-bit FNV of the link's signature, so they survive a rebuild.
 * **Identity matching** (neighbour → inventory) is exact, never fuzzy, in this
   order: chassis MAC (any notation) against collected interface MACs → full
@@ -83,6 +112,17 @@ plus `inventory`; **no device access at all**. A "Refresh" in the UI is a
   three or more → a `subnet` group.
 * **Staleness** never hides anything: stale devices are counted, named in
   `warnings`, and their links are still drawn.
+* **Layout, several networks**: each is arranged alone and moved clear of the
+  others, so the real drawing is the same to the pixel with and without labs.
+  What a person placed is never moved for a lab. The one case in which a lab
+  can move the real drawing: places are stored for things of a lab only, and
+  they lie where the unplaced real drawing would be (the screen saves every
+  place it shows, and narrowed to a lab it shows only that lab). Then the
+  real drawing goes beside.
+* **A view narrowed to a lab** (`views::unseen`): the real network's places are
+  kept when the lab is arranged, and the lab is put clear of them. Before, all
+  places of the view were dropped, pinned ones too, and the lab was stored at
+  the origin, which is where the real network stands.
 * **Layout** is a pure function of the graph — ties break on the node *name*,
   never on the (random) id, so `ACC02` comes before `ACC10`. A rank too wide
   for a drawing is wrapped onto several lines, at site boundaries where it
@@ -106,6 +146,12 @@ row wrapping, wider cards with clipping that fits, labels only on ports of
 nodes with six links or fewer, links that skip a row bowed away from the
 nearest card, group outlines chosen per layer and drawn all-or-nothing for
 sites. The result is 1238 × 1058 and readable.
+
+With a lab on the drawing the line of counts says how many of the devices are
+simulated, in the words the page uses ("19 devices, 13 of them in the lab
+Campus"), and the drawing is never narrower than that line. A lab may be
+called anything, so the name of an outline is cut to the outline's width:
+what runs out of it is read as the name of whatever stands beside it.
 
 Speed, 500 nodes, release build on four cores: layered 5 ms, force 60 ms,
 radial 2 ms. The test asserts a much looser bound because it runs unoptimised

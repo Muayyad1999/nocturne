@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo clippy -p nocturne-topology -p nocturne-cameras -p nocturne-assistant -p nocturne-suite --all-targets -- -D warnings", "cargo test -p nocturne-topology -p nocturne-cameras"], "tests": [], "keep": []}

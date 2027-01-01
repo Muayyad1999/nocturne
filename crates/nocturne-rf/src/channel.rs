@@ -28,9 +28,16 @@ pub const BIN_MHZ: u32 = 5;
 
 /// The widest channel any radio standard defines: 802.11ay bonds four
 /// 2.16 GHz channels. A width a device reports beyond it describes no
-/// channel, and a survey does not lay it over 5 MHz bins one by one: near
-/// `u32::MAX` that is gigabytes, and hours.
+/// channel, and a survey does not lay it over the bins: one row misread that
+/// way would be heard on every channel of the band.
 pub const MAX_WIDTH_MHZ: u32 = 8_640;
+
+/// Above every band a radio link uses: the highest, the D band, ends at
+/// 174.8 GHz. Spectrum past it is in no bin, whatever a device printed. With
+/// no such end, two scans of three thousand wide networks, each network at a
+/// frequency of its own somewhere under `u32::MAX`, took two gigabytes of
+/// bins.
+pub const MAX_FREQUENCY_MHZ: u32 = 200_000;
 
 /// A channel: written `5795/40`, centre and width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -50,6 +57,27 @@ impl Channel {
             width_mhz,
             offset_mhz,
         }
+    }
+
+    /// Why no radio can be on it; `None` where one can. It has no width, or
+    /// one wider than any radio's; or its control channel does not sit in it
+    /// (where it is the narrower of the two, it does not sit in its control
+    /// channel). Width and offset are what a device printed, and for a network
+    /// what a stranger's beacon says of itself.
+    pub fn fault(&self) -> Option<String> {
+        if !(1..=MAX_WIDTH_MHZ).contains(&self.width_mhz) {
+            return Some(format!("{} MHz wide", self.width_mhz));
+        }
+        // Half of what one is wider than the other, on each side of centre.
+        let room = self.width_mhz.abs_diff(CONTROL_WIDTH_MHZ);
+        if self.offset_mhz.unsigned_abs() > room / 2 {
+            return Some(format!(
+                "{} MHz is no control channel of {}",
+                self.control_mhz,
+                self.span()
+            ));
+        }
+        None
     }
 
     /// The centre frequency, in MHz.
@@ -97,21 +125,18 @@ impl Span {
 
     /// The survey bins this span lies on, lowest first: every `k` (a multiple
     /// of 5 MHz) whose bin `[k, k + 5)` it overlaps. A span on the 5 MHz grid
-    /// lies on exactly the bins inside it.
+    /// lies on exactly the bins inside it. Spectrum below zero or past
+    /// [`MAX_FREQUENCY_MHZ`] names none.
     pub fn bins(&self) -> Vec<u32> {
         let mut bins = Vec::new();
         if self.is_empty() {
             return bins;
         }
         let step = i64::from(BIN_MHZ) * 1000;
-        let mut lo = self.lo_khz.div_euclid(step) * step;
-        while lo < self.hi_khz {
-            // Spectrum below zero or past u32 MHz names no bin.
-            if lo >= 0
-                && let Ok(k) = u32::try_from(lo / 1000)
-            {
-                bins.push(k);
-            }
+        let mut lo = self.lo_khz.max(0).div_euclid(step) * step;
+        let hi = self.hi_khz.min(i64::from(MAX_FREQUENCY_MHZ) * 1000);
+        while lo < hi {
+            bins.extend(u32::try_from(lo / 1000));
             lo += step;
         }
         bins
@@ -159,7 +184,6 @@ pub struct ListRow {
     /// The control frequency the row names, in MHz.
     pub control_mhz: u32,
     /// The widths the device allows with this control frequency.
-    #[serde(default)]
     pub widths: Vec<u32>,
     /// `Some(true)` marked radar, `Some(false)` marked not radar, `None`: the
     /// device printed no mark.
@@ -167,7 +191,6 @@ pub struct ListRow {
     /// The power the device permits on this row, in dBm. `None`: no figure.
     pub max_power_dbm: Option<i32>,
     /// The device's own restriction words for the row.
-    #[serde(default)]
     pub restrictions: Vec<String>,
 }
 

@@ -274,7 +274,8 @@ pub fn config_changed_outside_nocturne(
         skip_rest(
             world,
             report,
-            "the changes feature is not installed, so Nocturne's own changes cannot be ruled out",
+            "the changes feature is not installed or did not answer, so Nocturne's own changes \
+             cannot be ruled out",
         );
         return;
     };

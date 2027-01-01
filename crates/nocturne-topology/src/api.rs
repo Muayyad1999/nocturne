@@ -14,7 +14,7 @@ use crate::model::{
     Algorithm, Confidence, DEFAULT_VIEW, Filter, Graph, Layer, LinkKind, Node, Position,
     SETTINGS_SECTION, Settings, Status, View,
 };
-use crate::{history, layout, locate, manual, path, rates, views};
+use crate::{data, history, layout, locate, manual, path, rates, views};
 
 /// How long to wait for the dust to settle before redrawing.
 const DEBOUNCE: Duration = Duration::from_secs(1);
@@ -96,11 +96,6 @@ pub struct NeighborsParams {
     pub device_id: String,
     #[serde(default)]
     pub include_endpoints: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct ChangesParams {
-    pub since: i64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -213,6 +208,19 @@ fn neighbors(graph: &Graph, device_id: &str) -> Vec<NeighborRow> {
         )
     });
     rows
+}
+
+/// The node a person means by the middle of a radial drawing: by id, or by a
+/// name, and by one that a lab has too the real thing.
+fn root_node(graph: &Graph, root: &str) -> Option<String> {
+    let first = |is_it: &dyn Fn(&Node) -> bool| {
+        let node = graph.nodes.iter().find(|node| is_it(node))?;
+        Some(node.id.clone())
+    };
+    let named = |node: &Node| node.name.eq_ignore_ascii_case(root);
+    first(&|node| node.id == root)
+        .or_else(|| first(&|node| node.network.is_none() && named(node)))
+        .or_else(|| first(&named))
 }
 
 /// Redraw and announce, once the events have stopped arriving.
@@ -357,32 +365,35 @@ pub fn init(builder: &mut AppBuilder) {
             .options(&app)?;
             let graph = graph::build(&app, &options).await?;
             let algorithm = params.algorithm.unwrap_or(config.default_algorithm);
+            let stored = views::positions(&app, &view)?;
+            let unseen = views::unseen(&app, &graph, &stored)?;
             // Pinned nodes stay exactly where the person put them.
-            let pinned: BTreeMap<String, Position> = views::positions(&app, &view)?
+            let pinned: BTreeMap<String, Position> = stored
                 .into_iter()
                 .filter(|(_, position)| position.pinned)
                 .collect();
-            let root = params.root.as_deref().and_then(|root| {
-                graph
-                    .nodes
-                    .iter()
-                    .find(|node| {
-                        node.id == root
-                            || node.name.eq_ignore_ascii_case(root)
-                            || node.device_id.as_deref() == Some(root)
+            let root = params
+                .root
+                .as_deref()
+                .map(|root| {
+                    root_node(&graph, root).ok_or_else(|| {
+                        AppError::new("not_found", format!("node `{root}` is not in this view"))
                     })
-                    .map(|node| node.id.clone())
-            });
-            if params.root.is_some() && root.is_none() {
-                return Err(AppError::not_found(format!(
-                    "node `{}` is not in this view",
-                    params.root.unwrap_or_default()
-                )));
-            }
-            let positions = layout::run(&graph, algorithm, &pinned, root.as_deref());
-            if params.save.unwrap_or(true) {
-                views::clear_positions(&app, &view)?;
-                views::save_positions(&app, &view, positions.clone())?;
+                })
+                .transpose()?;
+            let positions = layout::run(
+                &graph,
+                algorithm,
+                &pinned,
+                &unseen.standing,
+                root.as_deref(),
+            );
+            // A filter that finds nothing arranges nothing, and what has a
+            // place in the view keeps it.
+            if params.save.unwrap_or(true) && !positions.is_empty() {
+                let mut places = unseen.places;
+                places.extend(positions.clone());
+                views::replace_positions(&app, &view, &places)?;
                 app.publish(
                     "topology.changed",
                     &json!({"reason": "layout", "view": view}),
@@ -399,32 +410,30 @@ pub fn init(builder: &mut AppBuilder) {
     router.add(
         "topology.neighbors",
         |app: App, params: NeighborsParams| async move {
-            let device = nocturne_app::inventory::find(&app, &params.device_id)?;
-            let graph = graph::build(
+            let device = data::find_device(&app, &params.device_id)?;
+            let drawn = graph::draw(
                 &app,
                 &Options {
                     layer: Layer::Physical,
                     include_endpoints: params.include_endpoints,
+                    around: Some(device.id.clone()),
                     ..Options::default()
                 },
             )
             .await?;
-            let rows = neighbors(&graph, &device.id);
-            // A feature that could not answer leaves every peer in the table
-            // short of the same thing, so its warning names no device.
-            let warnings = graph
+            let rows = neighbors(&drawn.graph, &device.id);
+            let warnings = drawn
                 .warnings
                 .into_iter()
-                .filter(|warning| {
-                    warning.contains(&device.name) || graph::about_every_device(warning)
-                })
+                .filter(|warning| warning.concerns(&device.id))
+                .map(|warning| warning.text)
                 .collect();
             Ok(Neighbors {
                 device_id: device.id,
                 device: device.name,
                 rows,
                 warnings,
-                generated_at: graph.generated_at,
+                generated_at: drawn.graph.generated_at,
             })
         },
     );
@@ -436,19 +445,19 @@ pub fn init(builder: &mut AppBuilder) {
 
     router.add(
         "topology.path",
-        |app: App, params: path::Params| async move { path::trace(&app, &params) },
+        |app: App, params: path::Params| async move { path::trace(&app, &params).await },
     );
     router.add(
         "locate.host",
-        |app: App, params: locate::Params| async move { locate::locate(&app, &params) },
+        |app: App, params: locate::Params| async move { locate::locate(&app, &params).await },
     );
     router.add(
         "locate.hosts",
-        |app: App, params: locate::HostsParams| async move { locate::locate_many(&app, &params) },
+        |app: App, params: locate::HostsParams| async move { locate::locate_many(&app, params).await },
     );
     router.add(
         "topology.changes",
-        |app: App, params: ChangesParams| async move { history::changes(&app, params.since) },
+        |app: App, params: history::Params| async move { history::changes(&app, &params).await },
     );
 
     router.add(
