@@ -1,6 +1,7 @@
 //! Cross-cutting tests: the ones that need a whole app, a scheduler or a
 //! listener on a socket. The narrower ones live next to the code they check.
 
+mod acknowledging;
 mod certificates;
 mod check_definitions;
 mod check_engines;
@@ -26,3 +27,4 @@ mod rpc;
 mod scheduling;
 mod screens;
 mod snmpd;
+mod switched_off;
