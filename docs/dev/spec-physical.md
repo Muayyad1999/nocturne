@@ -93,12 +93,13 @@ for the rear). Times are ms, lengths mm, weights g. `?` may be missing.
 ```ts
 Rec    { ref, rev, code?, name?, aliases?: [{name, until}], notes?, fields?: {key: value}, lab_id?,
     keep_off?: {why, whose?}, watch?: bool, owner?, src: {how: How, by, at, step, quote? /* as the import had it */},
+    secrets?: [{name, wifi?, changed_at, by}] /* of a place or a thing: that something lies in the vault, never what */,
     checked?: {at, by, how} }
 Place  Rec & { kind, parent?, short?, number?, rank, closed?, address?, room?, geo?: {lat, lon, height_m?},
     notices?: [{text, until?}], defaults?: {cord?: Look, fixed?: Look, scheme?}, frame?: Frame, pattern?,
     accepted?: {at, by, open?: text}, duct?: {inner_mm?, fire_seal?: 'closed'|'open'|'not_known', sealed_at?},
     access?: { key?, card?, hours?, rules?, holder?: Ref, deputy?: Ref, call?: [Ref],
-    breaker?, light?, has_code: bool, reviewed_on? } }
+    breaker?, light?, reviewed_on? } }
 Contact Rec & { phone?, private?: bool }  // people to call, chosen by name; not accounts
 Frame  { form: 'cabinet'|'four_post'|'two_post'|'wall'|'bracket'|'shelf'|'plate'|'din'|'street', units, first?: 1,
     from: 'bottom'|'top', inches: 10|19|21|23, depth_mm?, rails_mm?, max_g?,
@@ -170,8 +171,23 @@ ups), *fills units without using them up* (blank, manager, brush, shelf),
 * **Keys, cards, hours and people to call** hold downward: a place without its
   own shows those of the nearest place above, marked "of Building B". One
   telephone number changed once is changed on eight doors.
+* **Codes and passwords people type** (a door code, an alarm's, a printer's PIN,
+  the visitors' Wi-Fi) are kept for a place, a thing or a device, 20 at most,
+  each with a name of 1 to 40 characters, "Door code" where none is given. The
+  text lies in the vault (`places:<ref>:<name>`) and nowhere else: not in the
+  record, the history, an event, a search, an export or before a model. The
+  record says that there is one, whose hand it is from and since when; two names
+  are one where two names on doors would be. A place also shows those of the
+  places above it, marked "of Building B". A text that is replaced or taken away
+  is gone for good, which is said before; whatever is removed takes its secrets
+  along, a device deleted from the inventory too. While the vault is locked one
+  cannot be shown, written or moved (`vault_locked`), and a merge that would move
+  one waits for it. The logins Nocturne uses
+  itself are not among them: those are under Credentials and never shown.
 
-The nine uses that are there from the start, each to be changed:
+The `use` of a port or a thing is one of those in the settings, by its id or its
+name; any other word is stopped. The nine that are there from the start, each to
+be changed:
 
 | Use | Addresses | May sleep | Moves about | Expects power |
 |---|---|---|---|---|
@@ -234,16 +250,18 @@ The nine uses that are there from the start, each to be changed:
   place, never a floor; where that name is not unique, "Branch 014 / Main".
   Beside the tick stands what selects by that text: "12 of 40 devices get Site
   *Building B*; 2 alert rules and 1 grant select by it", and only when nothing
-  does is it ticked beforehand. A Site written here is remembered as such and
+  does is it ticked beforehand. Ticked by hand it also fills the empty Site of a
+  device that stands at that place already. A Site written here is remembered as such and
   follows the place; one a person typed is never touched, and Review names a
   contradiction once a site.
 
 ### Storage
 
 * **Tables**, each a step of `SCHEMA` in the core's `store.rs`: `places_record
-  (kind, id, rev, body)`; `places_end (socket, cable, line, end)` with a unique
-  index on the socket; `places_step (id, at, by, title, how, ticket, once,
-  ops_hash, undone_by, body)`, `once` unique, with every row before and after,
+  (kind, id, rev, slot, body)`, `slot` unique: what only one record may have (a
+  name under its parent, a device); `places_end (socket, cable, line, end)` with a unique
+  index on the socket; `places_step (id, at, stored_at, by, title, how, ticket, run,
+  once, ops_hash, undoes, undone_by, head, body)`, `once` unique, with every row before and after,
   compressed; `places_step_ref`, `places_code`, `places_number`, `places_run`
   (port tests, closet runs, the window each one opened).
 * **Seen**: `places_seen_device` (last reading, last name, model and serial),
@@ -275,16 +293,17 @@ one Undo, one audit line and one event.
 
 ```ts
 places.apply { ops: [Op], reading?: { id, change?: [{n, ops: [Op]}], leave?: [n] } /* of places.read, instead of ops */,
-    title?, dry_run?, hash?, skip_stopped?, ticket?, run?, at?, clock?, once?, whys?: {[i]: text} }
- -> { step?, hash, counts: {new, changed, same, stopped}, ops: [{ i, status, ref?, problems?: [Problem] }],
-      touches?: ["2 alert rules select by Site Building B"] }
+    title?, dry_run?, hash?, skip_stopped?, ticket?, run?, at?, clock?, once?, whys?: {[i]: text}, fill_site? }
+ -> { step?, hash, counts: {new, changed, same, stopped}, ops: [{ i, n? /* row of the reading */, status, ref?, problems?: [Problem] }],
+      sites?: [{text, devices, of, fill}] /* the Site it fills, see Identity */,
+      touches?: ["2 alert rules select by Site Building B"], again? /* done before with this `once` */ }
 Problem { level: 'stop'|'reason'|'look', code, text, offers?: [{label, op}] }   // 'reason': passes with a typed why, kept with it
 ```
 
 | `op` | Fields | Right |
 |---|---|---|
 | `place.save` / `.move` | `ref` or `tmp`, fields of Place / `ref, to, before?` | `document` |
-| `place.merge` / `.remove` | `keep, drop, door_code?: 'keep'\|'drop'` (asked when both have one) / `ref, contents: 'refuse'\|'lift'` (lift: to *Without a place*); a removed place's door code is deleted | `arrange` |
+| `place.merge` / `.remove` | `keep, drop, secrets?: {<name>: 'keep'\|'drop'}` (asked for each name both have: "Door code: that of Building B or of B-Block?") / `ref, contents: 'refuse'\|'lift'` (lift: to *Without a place*); what is removed takes its secrets with it | `arrange` |
 | `contact.save` / `.remove` | fields of Contact / `ref`, naming the places it stands at | `document` |
 | `gear.save` | `ref` or `tmp`, fields of Gear; `inventory: true` also makes the inventory device (`transport: none`, no address) | `document` |
 | `gear.put` / `.retire` | `ref, place, at?` or `ref, nowhere` / `ref, cables: 'take_out'\|'leave'` | `document` |
@@ -1414,18 +1433,19 @@ and `worst`, is `ok`, `warn`, `bad`, `quiet` or `unknown`.
 
 | Method | Parameters → result | R | Reach | D |
 |---|---|---|---|---|
-| `places.list` | → `{places: [{id, kind, name, short?, parent?, rank, lab_id?, closed?, devices, worst?}], without_place, nowhere, rev}`, the whole tree | s | narrow | 1 |
+| `places.list` | → `{places: [{id, kind, name, short?, parent?, rank?, lab_id?, closed?, devices, worst?}], without_place, nowhere, rev, unreadable?}`, the whole tree in its order | s | narrow | 1 |
 | `places.get` | `{ref}` → the record, path, children, key and contacts that hold here (with `of`), coverage, open tickets, last look | s | thing | 1 |
-| `places.of` | `{refs? \| device_ids? \| macs?}` → `[{ref, place?, basis}]`, `place` as in Where: cheap, for other features' lists | s | narrow | 1 |
-| `places.contents` | `{ref, deep?, kinds?, q?}` → `[{ref, kind, name, place, at?, model?, state, word?, basis}]` | s | thing | 1 |
+| `places.of` | `{refs? \| device_ids? \| macs?}` 2,000 at most → `{rows: [{ref?, device_id?, mac?, place?, nowhere?}], total}` in the order asked, `place` as in Where: cheap, for other features' lists | s | narrow | 1 |
+| `places.contents` | `{ref? \| tray?: 'without_place'\|'nowhere', deep?, kinds?, q?}` → `[{ref, kind, name, place, at?, model?, state, word?, keep_off, basis}]`, `keep_off` whether, not why | s | thing | 1 |
 | `places.summary` | `{level: 'building'\|'closet', in?}` → `[{ref, worst, lines: [{text, ref}], devices: {answers, silent, not_asked, unknown}, ports?: {up, down, unknown}, findings?, not_written?, unnamed?, tickets?}]`; a count nobody can make yet is absent | s | narrow | 1 |
 | `places.search` | `{q, kinds?, in?, near?}` → `{hits: [{ref, kind, title, line, tone, place?, matched, offers?}], partial}`; `line` is the answer | s* | narrow | 1 |
 | `places.apply`, `.undo`, `.read` | "One door"; another person's step: `a` | by op, d, d | thing | 1 |
-| `places.set` | `{things: [Ref\|{mac}], to: Ref\|"HQ / Building B"\|{nowhere}, create?, fill_site?, dry_run?}` → as `apply`, with `made`, `sites_filled`, `behind?` (how many things have a building because of it) | d | thing | 1 |
-| `places.history` | `{ref?, step?, by?, since?, kinds?}` → `[{at, by, title, how, refs, step?, can_undo}]`; of one step also its rows before and after | s | narrow | 1 |
-| `places.mine` | `{set?: {favourites?, views?, shows?}}` → the caller's own favourites, saved views and what their screens show | s | own | 1 |
-| `places.forget` | `{ref, what: 'name'\|'notes'\|'sits'\|'field:…'}`: clears the text in the record and in every row of the history; "removed on 25 Dec" stands there instead | a | thing | 1 |
-| `places.secret.set`, `.show` | `{place, text}`; `{place}` → `{text, hide_at}`, 30 s | d, f | thing | 1 |
+| `places.set` | `{things: [Ref\|{mac}], to: Ref\|"HQ / Building B"\|{nowhere}, create?, fill_site?, dry_run?, hash?, once?}` → as `apply`, with `made`, `sites_filled`, `behind?` (how many things have a building because of it) | d | thing | 1 |
+| `places.history` | `{ref?, step?, by?, since?, kinds?}` → rows `{step, at, by, title, how, refs, count, undoes?, undone_by?, can_undo, why_not?}`; of one step also `changes`: its rows before and after, 2,000 at most, and `cut?`: how many more | s | narrow | 1 |
+| `places.mine` | `{set?: {favourites?, views?, shows?}}` → the caller's own favourites, saved views, what their screens show, and `recent`, the last places they put something in | s | own | 1 |
+| `places.contacts` | `{q?}` → `[{ref, name, phone?, private?, doors, rev}]`, by name, or a number with any gaps | f | narrow | 1 |
+| `places.forget` | `{ref, what: 'name'\|'notes'\|'sits'\|'field:…'}`: clears the text in the record and in every row of the history; "removed on 25 Dec 2026" stands there instead → `{instead, steps, kept_in?}`: where it still stands, because the audit trail is never rewritten | a | thing | 1 |
+| `places.secret.set`, `.names`, `.show` | `{ref, name?, text, wifi?}`, `text: null` takes it away → as `apply`; `{ref}` → `[{name, wifi, changed_at, by, of?}]`, never a text; `{ref, name?}` → `{text, hide_at, of?, scan?}`, 30 s, written down with what and which | d, s, f | thing | 1 |
 | `review.list`, `.summary` | `{words?, proposals?, in?, state?}` → `[{key, word, text, port?, refs, written, seen, leans, since, story, offers: [Offer]}]`; counts by word, findings and proposals apart | s* | narrow | 1 |
 | `review.settle` | `{keys, do, story?, why?, until?, dry_run?}` → as `apply`; 20 at once, more are shown first | d | thing | 1 |
 | `locate.hosts`, `.history` | `{queries, lab_id?}` → `[{query, macs, ips, sightings: [{device_id, interface, members?, vlan?, others, at, nearest}], word, not_read}]`; `{mac, lab_id?}` → `[{device_id, interface, vlan?, from, until?, crowd}]`, of something that is no inventory device with `field` | s | narrow | 2 |
@@ -1685,8 +1705,10 @@ computer" and may do all.
   the picture of this feature, a ticket, a message, a document, a sign, the
   search or an answer to the assistant.
 * **Forgetting**: `places.forget` clears a text in the record and in every row
-  of the history ("removed on 25 Dec"). Sightings, runs and steps have an end
-  of their own in Settings.
+  of the history ("removed on 25 Dec"); a place's name also in the Sites that
+  were written with it. In the database file what a step replaces is
+  overwritten, and the write-ahead log is emptied after it; copies made before
+  keep it. Sightings, runs and steps have an end of their own in Settings.
 * **Assistant**: `where_is` (takes over `locate_host`), `look_up_places` (one
   tool over the starred methods), `propose_records` (`review.suggest`, asks
   first). It writes no record. Its suggestions may only add or fill what is

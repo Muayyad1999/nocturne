@@ -25,6 +25,10 @@ pub fn init(builder: &mut AppBuilder) {
     nocturne_toolbox::init(builder);
     nocturne_topology::init(builder);
     nocturne_monitor::init(builder);
+    // After the map and monitoring, which it asks by name what a device is
+    // and what selects by a Site; before the features that ask it where
+    // something is.
+    nocturne_places::init(builder);
     // After everything it watches: the log collector's signals, new
     // configuration versions, the change engine's records, the core's audit
     // trail, and monitoring, through which every hit is raised as an alert.
@@ -192,6 +196,22 @@ mod tests {
             "topology.export",
             "topology.rates",
             "locate.host",
+            // places, things, ports and cables
+            "places.apply",
+            "places.undo",
+            "places.set",
+            "places.history",
+            "places.forget",
+            "places.list",
+            "places.get",
+            "places.of",
+            "places.contents",
+            "places.summary",
+            "places.mine",
+            "places.contacts",
+            "places.secret.set",
+            "places.secret.names",
+            "places.secret.show",
             // the network designer
             "design.examples",
             "design.validate",

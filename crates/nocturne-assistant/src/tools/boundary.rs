@@ -568,6 +568,28 @@ pub const NEVER: &[(&str, &[&str])] = &[
         &["terminal.snippets.render"],
     ),
     (
+        "Where things are is written down by people: the assistant may propose, never write; \
+         codes and contacts never reach a model; the methods that only read move to the allowed \
+         list with the tool that looks places up.",
+        &[
+            "places.apply",
+            "places.contacts",
+            "places.contents",
+            "places.forget",
+            "places.get",
+            "places.history",
+            "places.list",
+            "places.mine",
+            "places.of",
+            "places.secret.names",
+            "places.secret.set",
+            "places.secret.show",
+            "places.set",
+            "places.summary",
+            "places.undo",
+        ],
+    ),
+    (
         "A read no tool is built on. A method joins the allow-list together with a tool that \
          shapes its answer for a model, never on its own.",
         &[
