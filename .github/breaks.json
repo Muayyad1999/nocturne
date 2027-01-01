@@ -1,0 +1,198 @@
+[
+ {
+  "name": "what one lens refuses holds for all",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "(request.op(), to.path().to_owned(), request.about().to_vec())",
+  "new": "(request.op(), to.path().to_owned(), request.about()[..0].to_vec())",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "no answer to the proof is a wrong password",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "Login::Unknown if !state.unproven =>",
+  "new": "Login::Unknown if state.unproven && state.moves > 90 =>",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "a clock that moved for several is found by one",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "(by_token && state.moves != moves).then_some",
+  "new": "(by_token && state.moves > moves + 90).then_some",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "any namespace is a service",
+  "file": "crates/nocturne-onvif/src/op.rs",
+  "old": "if !rest.contains('/') {",
+  "new": "if rest.is_empty() {",
+  "test": "cargo test -p nocturne-onvif --test answers"
+ },
+ {
+  "name": "a device has its clock set by a word of its own",
+  "file": "crates/nocturne-onvif/src/setup/time.rs",
+  "old": "        told.remove_attribute(SET);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "a device says how far its clock is off",
+  "file": "crates/nocturne-onvif/src/setup/time.rs",
+  "old": "        told.remove_attribute(OFF);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "the filter goes out to the old port",
+  "file": "crates/nocturne-onvif/src/setup/mod.rs",
+  "old": "    Filter,\n    /// After the list of who may talk to it, which would have to be sent to\n    /// the new port. Never beside an address: see [`Sheet::change`].\n    Ports,",
+  "new": "    Ports,\n    Filter,",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "port and address in one plan",
+  "file": "crates/nocturne-onvif/src/setup/mod.rs",
+  "old": "if moves && door =>",
+  "new": "if moves && door && self.things.len() > 90 =>",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "a wish taken back is missed",
+  "file": "crates/nocturne-onvif/src/setup/mod.rs",
+  "old": "        fields.retain(|field, _| !later.iter().any(|other| other.fields.contains_key(field)));\n",
+  "new": "        fields.retain(|_, _| true);\n",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "a list that shuts this computer out",
+  "file": "crates/nocturne-onvif/src/setup/network.rs",
+  "old": "holds(&entries, from) != (kind == \"only\")",
+  "new": "entries.len() > 90 && holds(&entries, from) != (kind == \"only\")",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "a kept bit rate the new codec does not take",
+  "file": "crates/nocturne-onvif/src/setup/video.rs",
+  "old": "is.kbps.flatten().filter(|_| !want.has(\"kbps\"))",
+  "new": "is.kbps.flatten().filter(|_| want.has(\"kbps\"))",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "the gateway goes with the DHCP server",
+  "file": "crates/nocturne-onvif/src/setup/address.rs",
+  "old": "sheet.thing(&Key::Gateway)?.again = true;",
+  "new": "sheet.thing(&Key::Gateway)?.again = false;",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "a search of twenty minutes",
+  "file": "crates/nocturne-onvif/src/film.rs",
+  "old": "Duration::from_secs(120)",
+  "new": "Duration::from_secs(1200)",
+  "test": "cargo test -p nocturne-onvif --test looking"
+ },
+ {
+  "name": "a mark twice",
+  "file": "crates/nocturne-onvif/src/ask.rs",
+  "old": "                    parameter.remove_attribute(\"IsReferenceParameter\");\n",
+  "new": "                    parameter.remove_attribute(\"nothing\");\n",
+  "test": "cargo test -p nocturne-onvif --test events"
+ },
+ {
+  "name": "a password the device cuts",
+  "file": "crates/nocturne-onvif/src/ask.rs",
+  "old": "secret.chars().count() > most as usize",
+  "new": "secret.chars().count() > most as usize * 9",
+  "test": "cargo test -p nocturne-onvif --test accounts"
+ },
+ {
+  "name": "a moment that is none ends the program",
+  "file": "crates/nocturne-onvif/src/clock.rs",
+  "old": "    TimeDelta::try_milliseconds(ms)\n        .and_then(|by| at.checked_add_signed(by))\n        .unwrap_or(at)",
+  "new": "    at + TimeDelta::milliseconds(ms)",
+  "test": "cargo test -p nocturne-onvif --test questions"
+ },
+ {
+  "name": "what stands before an at sign is a login",
+  "file": "crates/nocturne-onvif/src/contact.rs",
+  "old": "{scheme}://127.0.0.1{path}",
+  "new": "{scheme}://x{path}",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "a thumbnail is the light stream",
+  "file": "crates/nocturne-onvif/src/media.rs",
+  "old": "const LIGHT_WIDTH: u32 = 352;",
+  "new": "const LIGHT_WIDTH: u32 = 1;",
+  "test": "cargo test -p nocturne-onvif --test looking"
+ },
+ {
+  "name": "a relay at rest the other way round",
+  "file": "crates/nocturne-onvif/src/io.rs",
+  "old": "\"open\" => Some(true),",
+  "new": "\"open\" => Some(false),",
+  "test": "cargo test -p nocturne-onvif --test looking"
+ },
+ {
+  "name": "a text stands on its head",
+  "file": "crates/nocturne-onvif/src/setup/overlay.rs",
+  "old": "near((1.0 - y) / 2.0, top)) {\n                    place.set_attribute(\"y\", decimal(1.0 - top * 2.0));",
+  "new": "near((1.0 - y) / 2.0, top)) {\n                    place.set_attribute(\"y\", decimal(top * 2.0 - 1.0));",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "the interface is the last one",
+  "file": "crates/nocturne-onvif/src/device.rs",
+  "old": ".find(|interface| reached.is_some() && interface.address.as_deref() == reached)",
+  "new": ".find(|interface| reached.is_none() && interface.address.as_deref() == reached)",
+  "test": "cargo test -p nocturne-onvif --test accounts"
+ },
+ {
+  "name": "a token without its time",
+  "file": "crates/nocturne-onvif/src/token.rs",
+  "old": "        sha.update(created.as_bytes());\n",
+  "new": "",
+  "test": "cargo test -p nocturne-onvif --test questions"
+ },
+ {
+  "name": "a 403 is a wrong password",
+  "file": "crates/nocturne-onvif/src/answer.rs",
+  "old": "(403, _) => Err(status(Kind::Refused,",
+  "new": "(403, _) => Err(status(Kind::NeedsLogin,",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "the longest exposure is the shorter one",
+  "file": "crates/nocturne-onvif/src/setup/image.rs",
+  "old": "            && shortest > longest",
+  "new": "            && shortest > longest * 99.0",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "a turn nobody offered",
+  "file": "crates/nocturne-onvif/src/setup/turn.rs",
+  "old": "turns && (mirror || !mirrored)",
+  "new": "turns || mirror || !mirrored",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "endless waiting",
+  "file": "crates/nocturne-onvif/src/http.rs",
+  "old": "const MAX_INTERIM: usize = 8;",
+  "new": "const MAX_INTERIM: usize = 8_000_000;",
+  "test": "cargo test -p nocturne-onvif --test http"
+ },
+ {
+  "name": "a hyphen at the end of a name",
+  "file": "crates/nocturne-onvif/src/setup/names.rs",
+  "old": "label.starts_with('-') || label.ends_with('-')",
+  "new": "label.starts_with('-')",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "any sign in a name on the network",
+  "file": "crates/nocturne-onvif/src/setup/names.rs",
+  "old": "matches!(c, '-' | '.')",
+  "new": "matches!(c, '-' | '.' | ' ' | '_')",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ }
+]
