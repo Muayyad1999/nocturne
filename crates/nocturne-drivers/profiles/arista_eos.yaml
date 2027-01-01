@@ -185,6 +185,8 @@ collect:
         # A directly connected route says "connected" where a next hop would be.
         next_hop: NEXT_HOP | reject('equalto', 'connected') | first
         interface: INTERFACE | first
+        # What goes to Null0 is thrown away.
+        action: "'blackhole' if (INTERFACE | first) is startingwith('Null') else none"
         distance: DISTANCE
         metric: METRIC
         vrf: VRF

@@ -273,6 +273,8 @@ collect:
         next_hop: gateway
         interface: dev
         metric: metric
+        # Printed for a route that is not an ordinary one.
+        action: "type if type in ['blackhole', 'unreachable', 'prohibit'] else none"
 
   health:
     # MemAvailable is what a process could still get: memory held by caches

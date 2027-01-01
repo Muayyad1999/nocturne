@@ -251,6 +251,8 @@ collect:
         # column, and `protocol` already says so.
         next_hop: "NEXT_HOP if NEXT_HOP != 'connected' else none"
         interface: INTERFACE
+        # What goes to Null0 is thrown away.
+        action: "'blackhole' if INTERFACE is startingwith('Null') else none"
         distance: DISTANCE
         metric: METRIC
         vrf: VRF

@@ -143,7 +143,7 @@ pub fn read_kv(output: &str) -> Listing {
         // No property at all: a number on a line of its own, or a comment
         // without the item it is about.
         if pairs.is_empty() {
-            if !item.body.trim().is_empty() || !item.comments.is_empty() {
+            if !item.body.trim().is_empty() || !split_word(&item.head).1.is_empty() {
                 listing.unread.push(item.head);
             }
             continue;
@@ -240,7 +240,7 @@ pub fn letters(text: &str) -> String {
 /// as "nothing there" would be an answer nobody gave.
 pub fn kv_unread_item(output: &str) -> Option<String> {
     let listing = read_kv(output);
-    let mut lines = listing.unread.into_iter();
+    let mut lines = listing.unread.iter().map(|line| line.trim().to_string());
     lines.find(|line| {
         let (index, rest) = split_word(line);
         !index.is_empty() && index.chars().all(|c| c.is_ascii_digit()) && !rest.is_empty()
@@ -1189,8 +1189,8 @@ mod tests {
     fn a_word_the_console_cut_in_two_is_put_together_without_a_blank() {
         // Cut at the edge inside a word: the line ends without a blank.
         let long = "x".repeat(60);
-        let first = format!(" 0   ;;; note\n       name=\"{long}");
-        let output = format!("{first}yyyyy\n       zzz\" mtu=1500 \n       actual-mtu=1500 \n\n");
+        let first = format!(" 0   ;;; note\n     name=\"{long}");
+        let output = format!("{first}yyyyy\n     zzz\" mtu=1500 \n     actual-mtu=1500 \n\n");
         let rows = parse_kv(&output);
         assert_eq!(rows[0]["name"], format!("{long}yyyyyzzz"));
         assert_eq!(rows[0]["actual_mtu"], "1500");

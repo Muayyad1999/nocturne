@@ -844,7 +844,7 @@ mod tests {
                 .clone()
         };
         // The two built-in profiles that read QoS say so about that read…
-        assert_eq!(unverified("cisco_ios"), json!(["qos"]));
+        assert_eq!(unverified("cisco_ios"), json!(["qos", "leases"]));
         assert_eq!(unverified("mikrotik_routeros"), json!(["qos"]));
         // …and a profile with nothing to say has an empty list, not a missing one.
         assert_eq!(unverified("test_ios"), json!([]));

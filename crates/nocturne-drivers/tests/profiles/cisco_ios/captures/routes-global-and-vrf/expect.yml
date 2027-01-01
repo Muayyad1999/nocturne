@@ -51,6 +51,7 @@ kinds:
         protocol: bgp
         next_hop: ""
         interface: Null0
+        action: blackhole
       - prefix: 13.14.128.0/17
         protocol: ospf
         interface: Null0

@@ -2248,7 +2248,7 @@ collect:
       map: {id: id, name: name, parent: bridge}
     - command: show vlan table
       parser: kv
-      none_if: ['^no such table$']
+      none_if: ['^no such table: (?:routes|vlan)$']
       with:
         bridges: {command: show bridges, parser: kv, by: name}
       when: "bridges[bridge].filtering == 'yes'"
@@ -2264,11 +2264,11 @@ collect:
   routes:
     - command: show routes
       parser: kv
-      none_if: ['^no such table$']
+      none_if: ['^no such table: (?:routes|vlan)$']
       map: {prefix: to, next_hop: gateway}
     - command: show routes six
       parser: kv
-      none_if: ['^no such table$']
+      none_if: ['^no such table: (?:routes|vlan)$']
       map: {prefix: to, next_hop: gateway}
 "#;
 
@@ -2337,7 +2337,7 @@ collect:
             Kind::Routes,
             &[
                 ("show routes", " 0   to=10.0.0.0/8 gateway=10.9.9.1 \n"),
-                ("show routes six", "no such table\n"),
+                ("show routes six", "no such table: routes\n"),
             ],
         )
         .await;
@@ -2348,8 +2348,8 @@ collect:
         let (snapshot, _) = listed(
             Kind::Routes,
             &[
-                ("show routes", "no such table\n"),
-                ("show routes six", "no such table\n"),
+                ("show routes", "no such table: routes\n"),
+                ("show routes six", "no such table: routes\n"),
             ],
         )
         .await;
@@ -2368,7 +2368,7 @@ collect:
             Kind::Routes,
             &[
                 ("show routes", "\n"),
-                ("show routes six", "no such table\n"),
+                ("show routes six", "no such table: routes\n"),
             ],
         )
         .await;

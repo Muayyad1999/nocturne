@@ -1372,7 +1372,8 @@ What follows from it:
   still listed.** The caveat comes off the day a recording arrives, in the
   same change — not whenever somebody remembers.
 
-`cisco_ios` and `mikrotik_routeros` list `qos`. If you have such a device,
+`cisco_ios` and `mikrotik_routeros` list `qos`, and `cisco_ios` lists `leases`
+(`show ip dhcp binding`). If you have such a device,
 recording the command is read-only and takes a minute;
 `crates/nocturne-drivers/tests/profiles/<id>/captures/SOURCE.md` says how to
 anonymise and cite it.

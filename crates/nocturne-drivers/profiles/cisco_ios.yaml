@@ -20,7 +20,7 @@ maturity: verified
 # Nocturne's own simulator, and everything that shows the data says so. The
 # day a real recording is added under tests/profiles/cisco_ios/captures/ the
 # profile test fails until the kind is taken off this list.
-unverified: [qos]
+unverified: [qos, leases]
 
 detect:
   banner:
@@ -273,6 +273,8 @@ collect:
             'P': 'periodic static'}[PROTOCOL]) or PROTOCOL
         next_hop: NEXTHOP_IP
         interface: NEXTHOP_IF
+        # What goes to Null0 is thrown away.
+        action: "'blackhole' if NEXTHOP_IF is startingwith('Null') else none"
         distance: DISTANCE
         metric: METRIC
         vrf: VRF

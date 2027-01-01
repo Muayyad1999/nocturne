@@ -135,15 +135,6 @@ cli:
   # "jan/02 17:20:06 echo: ...".
   unsolicited:
     - '^\s*(?:[a-z]{3}/\d{2}\s+)?\d{2}:\d{2}:\d{2} echo: '
-  # An item the router has a remark about is printed over three lines even with
-  # `terse`, and only while the remark holds:
-  #   /ip firewall filter
-  #   # inactive time
-  #   add action=drop chain=forward time=8h-17h,mon,tue
-  grouped:
-    menu: '^/[a-z0-9-]+(?:[ /][a-z0-9-]+)*$'
-    remark: '^#'
-    command: '^(?:add|set)\s'
   timeout_s: 30
 
 config:
@@ -170,6 +161,15 @@ config:
     - '^#\s+(?:[a-z]{3}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})\s+\d{2}:\d{2}:\d{2}\s+by RouterOS\b'
     # Log lines echoed into the session while the export was printing.
     - '^\s*(?:[a-z]{3}/\d{2}\s+)?\d{2}:\d{2}:\d{2} echo: '
+  # An item the router has a remark about is printed over three lines even with
+  # `terse`, and only while the remark holds:
+  #   /ip firewall filter
+  #   # inactive time
+  #   add action=drop chain=forward time=8h-17h,mon,tue
+  grouped:
+    menu: '^/[a-z0-9-]+(?:[ /][a-z0-9-]+)*$'
+    remark: '^#'
+    command: '^(?:add|set)\s'
   # No `guard`: RouterOS's dead-man switch is Safe Mode, which is entered
   # with Ctrl-X on an interactive terminal and released the same way. It
   # cannot be armed or disarmed by sending a command line, so this profile

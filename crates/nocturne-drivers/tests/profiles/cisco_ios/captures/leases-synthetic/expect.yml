@@ -1,0 +1,22 @@
+origin: synthetic
+kinds:
+  leases:
+    count: 4
+    rows:
+      - address: 10.1.10.11
+        mac: 02:aa:00:00:00:11           # 01 and the MAC address
+        state: active
+        reserved: false
+        expires: Mar 01 2027 12:00 AM
+        interface: Vlan10
+      - address: 10.1.10.12
+        mac: 02:aa:00:00:00:12           # a hardware address alone
+        reserved: true                   # Manual
+        state: active
+        expires: Infinite
+      - address: 10.1.10.13
+        mac: ""                          # a name in hex, over three lines
+        client_id: 0063.6973.636f.2d30.3261.612e.3030.3030.2e30.3031
+        state: active
+      - address: 10.1.10.14
+        state: offered                   # Selecting

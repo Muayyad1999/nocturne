@@ -261,6 +261,8 @@ collect:
         protocol: PROTOCOL | regex_search('^[a-z]+')
         next_hop: NEXTHOP_IP
         interface: NEXTHOP_IF
+        # What goes to Null0 is thrown away.
+        action: "'blackhole' if NEXTHOP_IF is startingwith('Null') else none"
         distance: DISTANCE
         metric: METRIC
         vrf: VRF

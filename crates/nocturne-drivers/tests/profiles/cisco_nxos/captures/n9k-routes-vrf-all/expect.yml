@@ -8,12 +8,14 @@ kinds:
       - prefix: 10.0.0.0/8
         protocol: static
         interface: "Null0"
+        action: blackhole
         next_hop: ""
         distance: 1
         metric: 0
         vrf: default
       # The same prefix twice, told apart by its next hop.
       - next_hop: 11.22.159.42
+        action: forward
         prefix: 44.55.0.11/32
         protocol: static
         interface: ""
