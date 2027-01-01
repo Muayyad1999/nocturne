@@ -6,10 +6,8 @@
  * without being told, and a press takes it off again.
  *
  * It draws nothing until it is asked for, and it registers nothing in a build
- * that has no shift log. Mounting it is all a frame has to do:
- *
- *   const ShiftLogKey = lazy(() => import('@/pages/ops/ShiftLogKey'));
- *   <Suspense fallback={null}><ShiftLogKey /></Suspense>
+ * that has no shift log. The application's frame mounts it, once, for every
+ * page (`app/AppShell.tsx`).
  */
 
 import { PenLine } from 'lucide-react';

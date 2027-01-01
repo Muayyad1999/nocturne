@@ -621,6 +621,15 @@ impl Composer {
             say = say.words(format!(" {was} down for {}", duration(event.longest_ms)));
             say = self.last_back(say, event);
         }
+        if many {
+            // Two troubles in the same minutes at one site look like one, and
+            // nobody may take the line for a cause that somebody found.
+            say = say.words(if event.site.is_empty() {
+                " (together by time and wiring)"
+            } else {
+                " (together by time and place)"
+            });
+        }
         if let Some(planned) = &event.partly_planned {
             say = say.words(format!(
                 ", during the planned work “{}”, which does not cover all of them",
@@ -2180,12 +2189,13 @@ mod tests {
         assert_eq!(
             told(&event(from + 40 * MINUTE), night(), true)[1],
             "23:00–23:40: 3 devices (SW1, SW2 and SW9) at Building B were down for 40 min, SW9 \
-             not before 23:40"
+             not before 23:40 (together by time and place)"
         );
         // A minute later is one coming back.
         assert_eq!(
             told(&event(from + 5 * MINUTE), night(), true)[1],
-            "23:00–23:05: 3 devices (SW1, SW2 and SW9) at Building B were down for 5 min"
+            "23:00–23:05: 3 devices (SW1, SW2 and SW9) at Building B were down for 5 min \
+             (together by time and place)"
         );
     }
 
@@ -2205,15 +2215,18 @@ mod tests {
         };
         assert_eq!(
             said([over, over]),
-            "23:00–00:00: SW1 and SW2 were down 4 times, 3 min at the longest"
+            "23:00–00:00: SW1 and SW2 were down 4 times, 3 min at the longest \
+             (together by time and wiring)"
         );
         assert_eq!(
             said([None, None]),
-            "since 23:00: SW1 and SW2 were down 4 times, 3 min at the longest, and are down now"
+            "since 23:00: SW1 and SW2 were down 4 times, 3 min at the longest, and are down now \
+             (together by time and wiring)"
         );
         assert_eq!(
             said([over, None]),
-            "since 23:00: SW1 and SW2 were down 4 times, 3 min at the longest, and SW2 still is"
+            "since 23:00: SW1 and SW2 were down 4 times, 3 min at the longest, and SW2 still is \
+             (together by time and wiring)"
         );
     }
 

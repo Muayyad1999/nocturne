@@ -223,14 +223,9 @@ async fn work_out(app: &App, moved: &[&ConfigChange], changes: &Changes<'_>) -> 
             .iter()
             .filter_map(|id| read.get(*id).and_then(Option::as_ref))
             .collect();
-        // The oldest change of a list that was cut is where knowledge ends.
-        if changes.cut
-            && listed
-                .iter()
-                .map(|change| change.updated_at)
-                .min()
-                .is_some_and(|oldest| version.previous_at.is_none_or(|at| at < oldest))
-        {
+        // The list is by when a change was made, and the one that is missing
+        // may have been made long ago and applied a minute before.
+        if changes.cut {
             undecided.get_or_insert_with(|| {
                 format!(
                     "only the newest {} changes were looked through",

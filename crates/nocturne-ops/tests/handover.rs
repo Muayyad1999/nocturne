@@ -1391,7 +1391,9 @@ async fn a_handover_from_before_there_was_a_button_asks_nobody() {
     assert_eq!(read["notes"], "As it was.");
     assert_eq!(
         told(&read["data"], "happened"),
-        ["5 devices (B-SW0 to B-SW4) at Building B were down for 5 min"]
+        [
+            "5 devices (B-SW0 to B-SW4) at Building B were down for 5 min (together by time and place)"
+        ]
     );
     assert_eq!(told(&read["data"], "open").len(), 1);
     let sections: Vec<&str> = read["data"]["sheet"]["sections"]
@@ -2096,7 +2098,7 @@ async fn alerts_made_quiet_for_weeks_are_one_line_once_and_come_back_when_they_e
     assert_eq!(taken.len(), 1, "{taken:#?}");
     assert!(
         taken[0].starts_with("Quiet until ")
-            && taken[0].ends_with(": 3 × Old firmware: SW1, SW2 and SW3"),
+            && taken[0].ends_with(": 3 × Old firmware: SW1 to SW3"),
         "{taken:#?}"
     );
     let line = &section(&first["data"], "taken")[0];

@@ -324,3 +324,68 @@ async fn the_trail_says_that_a_line_was_written_and_not_what_it_said() {
         "not_found"
     );
 }
+
+#[tokio::test]
+async fn a_long_log_is_read_page_by_page_with_nothing_left_out_or_told_twice() {
+    let lab = lab(&["SW1"], With::nothing()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    // Ten lines in one minute, which is how a log of ten phones looks.
+    for index in 0..25 {
+        let at = now - (index / 10) * MINUTE;
+        rpc(
+            app,
+            "ops.log.add",
+            json!({"text": format!("line {index}"), "author": "Sara", "at": at}),
+        )
+        .await;
+    }
+    let mut seen = Vec::new();
+    let mut cursor = Value::Null;
+    loop {
+        let page = rpc(app, "ops.log.list", json!({"limit": 7, "cursor": cursor})).await;
+        assert!(texts(&page).len() <= 7);
+        seen.extend(texts(&page));
+        cursor = page["next_cursor"].clone();
+        if cursor.is_null() {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 25);
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 25, "{seen:?}");
+    // Both ends of a shift: its first moment is in it, its last is the next one's.
+    let listed = rpc(
+        app,
+        "ops.log.list",
+        json!({"since": now - MINUTE, "until": now}),
+    )
+    .await;
+    assert_eq!(texts(&listed).len(), 10);
+}
+
+#[tokio::test]
+async fn one_answer_has_a_thousand_lines_at_most_and_says_where_the_next_begins() {
+    let lab = lab(&["SW1"], With::nothing()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    for index in 0..1_001 {
+        let line = json!({"text": format!("line {index}"), "author": "Sara", "at": now - index});
+        rpc(app, "ops.log.add", line).await;
+    }
+    let first = rpc(app, "ops.log.list", json!({"limit": 1_000_000})).await;
+    assert_eq!(texts(&first).len(), 1_000);
+    let rest = rpc(
+        app,
+        "ops.log.list",
+        json!({"limit": 1_000_000, "cursor": first["next_cursor"]}),
+    )
+    .await;
+    assert_eq!(texts(&rest), ["line 1000"]);
+    assert_eq!(rest["next_cursor"], Value::Null);
+
+    // The handover of the shift has every one of them.
+    let handover = rpc(app, "handover.generate", json!({"since": now - HOUR})).await;
+    assert_eq!(handover["log"].as_array().unwrap().len(), 1_001);
+}

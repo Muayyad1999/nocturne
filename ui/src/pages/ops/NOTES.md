@@ -111,6 +111,13 @@ and the event `evidence.changed`. It is specified in
   one, from a menu, with the `updated_at` the form was opened with. When
   somebody was quicker, both texts are on screen, neither is lost, and the
   person decides.
+  Of its hours only what this person moved is kept and sent: a form that was
+  left and opened again would put the hours of its first look over a
+  colleague's.
+* **What was read stays when the next read fails.** An engine that is away
+  for a moment (an update, a sleeping laptop) takes neither a colleague's
+  handover nor the sheet off the page. The one being written says of when it
+  is, since it goes on; only one that was deleted goes.
 * **What is written over hours is kept, not asked about** (`kept.ts`): in
   this browser, letter by letter, over a look at an alert, another tab of the
   application and a reload. It is dropped only when the engine has answered
@@ -403,18 +410,8 @@ not otherwise be worked from the keyboard or shown at all:
 (Ctrl+Shift+H), its entry in the palette, and a small dialog with one line,
 the time, whom one called, and what the page behind is about. It draws nothing
 until it is asked for and nothing at all when the engine has no `ops.log.add`.
-It is mounted in this folder's `index.tsx` only, because `ui/src/app` was
-being changed by somebody else. For every page, `ui/src/app/AppShell.tsx`
-needs, beside `<CommandPalette />`:
-
-```tsx
-const ShiftLogKey = lazy(() => import('@/pages/ops/ShiftLogKey'));
-…
-<Suspense fallback={null}><ShiftLogKey /></Suspense>
-```
-
-Lazily, because `tests/bundle.spec.ts` guards what the first page loads. The
-mount in `index.tsx` goes when this one is there, or the key opens it twice.
+`ui/src/app/AppShell.tsx` mounts it for every page, lazily, because
+`tests/bundle.spec.ts` guards what the first page loads.
 
 **The search over what people wrote.** `search.query {q}` finds a word in
 notes, incidents, saved handovers, the shift log, alerts and maintenance

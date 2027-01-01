@@ -99,4 +99,37 @@ mod tests {
             ["alert.ack"]
         );
     }
+
+    #[test]
+    fn a_trail_longer_than_one_page_is_read_to_its_beginning_and_each_entry_once() {
+        let store = Store::in_memory().unwrap();
+        for ts in 0..2_500 {
+            store
+                .log_append(&LogEntry {
+                    id: 0,
+                    ts,
+                    stream: "audit".into(),
+                    device_id: None,
+                    severity: None,
+                    source: "maintenance.save".into(),
+                    message: format!("Saved the maintenance window `{ts}`"),
+                    body: None,
+                })
+                .unwrap();
+        }
+        let times = |period| -> Vec<i64> {
+            entries(&store, "maintenance.save", period)
+                .unwrap()
+                .iter()
+                .map(|entry| entry.ts)
+                .collect()
+        };
+        assert_eq!(times(None), (0..2_500).rev().collect::<Vec<_>>());
+        // And a period has its first moment, not its last.
+        let period = Period {
+            since: 10,
+            until: 13,
+        };
+        assert_eq!(times(Some(period)), [12, 11, 10]);
+    }
 }

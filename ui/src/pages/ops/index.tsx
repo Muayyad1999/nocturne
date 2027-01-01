@@ -59,7 +59,6 @@ import { JobsTab } from './Jobs';
 import { NotesTab } from './Notes';
 import styles from './Ops.module.css';
 import { ReportsTab } from './Reports';
-import ShiftLogKey from './ShiftLogKey';
 
 const { label: areaLabel, path: areaPath, icon: areaIcon } = destination('ops');
 
@@ -316,9 +315,6 @@ function Operations() {
       <TabPanel tabs="ops" value={current} className={styles.panel}>
         <Body tab={current} incidentId={incidentId} onOpenIncident={openIncident} present={present} />
       </TabPanel>
-      {/* On this page only until the application's frame mounts it for all of
-          them; it then goes from here, or its key is registered twice. */}
-      <ShiftLogKey />
     </Page>
   );
 }

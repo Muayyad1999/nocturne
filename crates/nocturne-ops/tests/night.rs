@@ -569,8 +569,8 @@ async fn the_shift_testers_night_fits_on_one_sheet() {
             t(22)
         ),
         format!(
-            "{}–{}: BldB/B-AGG and 10 more at Building B were down for 2 min. Incident: \
-             Building B dark: fibre to B-AGG cut",
+            "{}–{}: BldB/B-AGG and 10 more at Building B were down for 2 min (together by time and \
+             place). Incident: Building B dark: fibre to B-AGG cut",
             t(18),
             t(16)
         ),

@@ -628,9 +628,6 @@ pub struct SuggestedConfig {
     pub who: Option<String>,
 }
 
-/// How many of the newest changes are looked through for a cause.
-const SUGGEST_FROM: usize = 500;
-
 /// Alerts, changes and configuration movement on the incident's devices
 /// inside its window (extended `lead_ms` backwards) that are not linked yet.
 pub async fn suggest(
@@ -670,9 +667,9 @@ pub async fn suggest(
         Err(gap) => out.unavailable.push(gap.for_section("alerts")),
     }
 
-    let listed = sources::changes(app, json!({"limit": SUGGEST_FROM})).await;
+    let listed = sources::all_changes(app).await;
     match &listed {
-        Ok(changes) => {
+        Ok((changes, _)) => {
             for change in changes {
                 let touches = match change.devices() {
                     Some(ids) => ids.iter().any(|id| incident.device_ids.contains(id)),
@@ -699,11 +696,9 @@ pub async fn suggest(
     match configs::changes_in(app.store(), &incident.device_ids, window) {
         Ok((moved, _truncated)) => {
             let known = coverage::Changes {
-                cut: listed
-                    .as_ref()
-                    .is_ok_and(|changes| changes.len() >= SUGGEST_FROM),
+                cut: listed.as_ref().is_ok_and(|(_, cut)| *cut),
                 listed: match &listed {
-                    Ok(changes) => Ok(changes),
+                    Ok((changes, _)) => Ok(changes),
                     Err(gap) => Err(gap),
                 },
             };

@@ -184,8 +184,9 @@ test('a note for the shift is one key and one line, and knows what the page is a
   const console = watchConsole(page);
   const rpc = rpcFor(request, backend);
 
-  await openApp(page, `/ops/audit?device=${night.switchId}`, { backend });
-  await expect(page.getByTestId('audit-entry').first()).toBeVisible({ timeout: 30_000 });
+  // Not a page of operations: whoever writes the line is looking at a switch.
+  await openApp(page, `/devices/${night.switchId}`, { backend });
+  await expect(page.getByRole('heading', { name: SWITCH }).first()).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press('ControlOrMeta+Shift+H');
   const dialog = page.getByRole('dialog', { name: 'Note for the shift' });
   await expect(dialog).toContainText(`About ${SWITCH}`);

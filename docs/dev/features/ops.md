@@ -180,7 +180,10 @@ machine or a dispute.
   (`topology.get`; without it, by site alone), is one event: from, to, how
   many, the device the others hang behind, who is still down, its incident
   and what was written when its alerts were taken. That they went down
-  together is counted, not called one cause. The same devices going down
+  together is counted, not called one cause: two troubles at one site in the
+  same three minutes look like one, so a line that joined several devices
+  says by what ("together by time and place", or "and wiring" where they
+  share no site). The same devices going down
   three times or more are one line with a count. An outage is as long as the
   time between the observations says, however often somebody pressed *Poll
   now* in it. (Causes from the monitor will replace this rule when it has
@@ -309,9 +312,9 @@ Event: `ops.log.changed` — the `LogLine`, or `{id, deleted: true}`. Audit:
 be taken back, and the trail cannot.
 
 In the interface the lines are written on the Handover page and, with
-`Ctrl+Shift+H` or the palette's *Note for the shift*, wherever
-`ui/src/pages/ops/ShiftLogKey.tsx` is mounted: it reads from the address of
-the page which device, alert or incident the line is about.
+`Ctrl+Shift+H` or the palette's *Note for the shift*, on every page
+(`ui/src/pages/ops/ShiftLogKey.tsx`): it reads from the address of the page
+which device, alert or incident the line is about.
 
 ## Reports (contract)
 
