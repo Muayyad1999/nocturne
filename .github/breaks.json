@@ -1,0 +1,32 @@
+[
+ {
+  "name": "a switch hangs on its console server",
+  "file": "crates/nocturne-places/src/tree/hangs.rs",
+  "old": "        CableKind::Power | CableKind::Console | CableKind::Stack",
+  "new": "        CableKind::Power | CableKind::Stack",
+  "test": "cargo test -p nocturne-places --test places -- what_a_thing_hangs_on"
+ },
+ {
+  "name": "the found card speaks of a building for a lab",
+  "edits": [
+   [
+    "ui/src/pages/places/at/FoundPlace.tsx",
+    "useWhere(isLab ? [] : [port.device_id])",
+    "useWhere([port.device_id])"
+   ],
+   [
+    "ui/src/pages/places/at/FoundPlace.tsx",
+    "if (isLab || !of.offered) return null;",
+    "if (!of.offered) return null;"
+   ]
+  ],
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at"
+ },
+ {
+  "name": "a list that waits is opened in the address only",
+  "file": "ui/src/pages/places/paste/PastePage.tsx",
+  "old": "onGoOn={address}",
+  "new": "onGoOn={show}",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste"
+ }
+]
