@@ -147,6 +147,9 @@ fn nxos_lines_that_do_more_than_read() {
                     "show version $(X)",
                     "show version | grep x file bootflash:y",
                     "show version | grep -f bootflash:x",
+                    "show version | grep \"-rx\"",
+                    "show version | grep '-rx'",
+                    "show version | grep \\-rx",
                     "show version | sort -o bootflash:x",
                     "show version | uniq a b",
                     // Here this is a second filter, and there is none of that name.
@@ -187,6 +190,7 @@ fn xr_lines_that_do_more_than_read() {
                     "show version | utility script x",
                     "show version | u xargs rm",
                     "show version | utility egrep x disk0:y",
+                    "show version | utility egrep '-rx'",
                     "show version | utility sort -o disk0:y",
                     "show version | utility mv a b",
                     "show run | file disk0:x",

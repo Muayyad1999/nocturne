@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-drivers", "cargo build -p nocturne-drivers --example zz_v1 && cp $(find . /home -path \"*debug/examples/zz_v1\" 2>/dev/null | head -1) ./zzgatebin"], "tests": [], "keep": ["zzgatebin"]}

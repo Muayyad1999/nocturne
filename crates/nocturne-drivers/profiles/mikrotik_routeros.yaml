@@ -237,7 +237,9 @@ policy:
     path: '/'
     # What the scheduler, the netwatch, a lease, a PPP profile and the scripts
     # themselves run later.
-    scripts: ['(?:^|\s)(?:on-[a-z]+|so(?:u(?:r(?:c(?:e)?)?)?)?|(?:[a-z]+-)*scr(?:i(?:p(?:t)?)?)?)\s*=\s*']
+    # Their names may be shortened (`down=` for `down-script=`), and a blank may
+    # stand for the `=`.
+    scripts: ['(?:^|\s)(?:on?(?:-[a-z]*)?|(?:do(?:wn?)?|up?|te(?:st?)?)(?:-[a-z]*)?|so(?:u(?:r(?:c(?:e)?)?)?)?|(?:[a-z]+-)*scr(?:i(?:p(?:t)?)?)?)(?:\s*=\s*|\s+)']
     # The menus of RouterOS 7.16.2 and 6.49.17, as the routers themselves list
     # them (`/console inspect request=child`), and those that need hardware,
     # from the manual. A `*` stands after the letters that no other menu or
@@ -512,19 +514,26 @@ policy:
     filters: {}
   dangerous:
     # Everything that takes the device, its configuration or its software away.
-    - '^/?system\s+(?:reset-c\w*|reb\w*|sh\w*)\b'
-    - '^/?system\s+(?:package|routerboard)\s+(?:downgrade|upgrade|uninstall|reinstall)\b'
-    - '^/?system\s+package\s+update\s+ins\w*'
-    - '^/?system\s+backup\s+load\b'
-    - '^/?disk\s+format\S*'
-    - '^/?system\s+script\s+run\b'
+    # The console runs an action by its first letters as well, as soon as they
+    # mean one (`/file rem`, `/system backup lo`), so each begins with the
+    # fewest that do, on 7.16.2 or on 6.49.17.
+    - '^/?system\s+(?:rese|reb|sh)\w*'
+    - '^/?system\s+package\s+(?:do|upg|uni|rei|app)\w*'
+    - '^/?system\s+package\s+update\s+i\w*'
+    - '^/?system\s+routerboard\s+(?:up|rei)\w*'
+    - '^/?system\s+backup\s+l\w*'
+    - '^/?disk\s+fo\w*'
+    - '^/?system\s+script\s+ru\w*'
     - '^/?system\s+(?:disk|store)\s+(?:format-drive|destroy)\b'
-    - '^/?file\s+remove\b'
-    - '^/?import\b'
-    - '^/?certificate\s+(?:reset-certificate-cache|remove)\b'
+    - '^/?file\s+r(?:e(?:m\w*)?)?(?:\s|$)'
+    - '^[/:]?im(?:p\w*)?(?:\s|$)'
+    - '^/?certificate\s+(?:reset-certificate-cache\b|r(?:e(?:m\w*)?)?(?:\s|$))'
     # Both run a text, and nobody can say here what the text will be.
-    - '^:?(?:execute|parse)\b'
-    - '^/?user\s+remove\b'
+    - '^[/:]?(?:exe\w*|par(?:s\w*)?)(?:\s|$)'
+    - '^/?user\s+r(?:e(?:m\w*)?)?(?:\s|$)'
+    # Carries files to and from another machine, and nothing afterwards can
+    # verify or undo that.
+    - '^/?tool\s+fe\w*'
 
 collect:
   facts:

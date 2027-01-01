@@ -206,7 +206,7 @@ policy:
     # From configuration mode, an exec command.
     lead: 'do'
     # An applet of the event manager, and a list of `kron`, type these later.
-    scripts: ['^action\s+\S+\s+cli\s+(?:command\s+)?', '^cli\s+(?:command\s+)?']
+    scripts: ['^ac(?:t\w*)?\s+\S+\s+cli?\s+(?:com\w*\s+)?', '^cli?\s+(?:com\w*\s+)?']
     filters:
       # A search pattern goes on to the end of the line, so a `|` in it means
       # "or": `show running-config | include vlan|interface`.
