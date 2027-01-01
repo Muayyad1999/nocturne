@@ -240,3 +240,22 @@ async fn a_real_router_is_read_whatever_it_and_its_user_are_called() {
         "{refused:?}"
     );
 }
+
+#[tokio::test]
+#[ignore = "needs a real RouterOS to sign in to, see the head of the file"]
+async fn a_real_router_is_identified_over_telnet_and_read_whole() {
+    let real = Real::from_environment();
+    let (app, id) = real.device("admin", "").await;
+    app.rpc("devices.update", json!({"id": id, "transport": "telnet"}))
+        .await
+        .unwrap();
+    for detected in [true, false] {
+        let mut session = cli(&app, &id, CliOptions::default()).await.unwrap();
+        assert_eq!(session.detected, detected, "{:?}", session.detection);
+        // One line, longer than the 80 columns of a session without options.
+        let text = "abcdefghij".repeat(20);
+        let answer = exec(&mut session, &format!(":put \"{text}\"")).await;
+        assert_eq!(answer.output, text);
+        session.close().await;
+    }
+}
