@@ -220,8 +220,9 @@ the way there step by step; the fields stand in
 * **Old is said**: a table of more than a day is no answer for today (`last`), and
   `reading` stands beside every claim with the switches that were not read.
 
-Tables and the map's answers are kept in memory and dropped when something new
-is collected; what there is no time for within eight seconds is `not_looked`.
+The map's answers are kept in memory until an address may have moved: a new MAC or
+ARP table, or a device that changed or went. What there is no time for within
+eight seconds is `not_looked`.
 
 An IP address is followed to its card and the card to its owner, so a camera's
 address answers with the camera, and one of a switch with the switch itself.
