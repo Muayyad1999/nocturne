@@ -285,6 +285,25 @@ async fn one_that_was_left_behind_is_ended_later() {
     assert!(device.hang_up_old("nonsense").await.is_err());
 }
 
+/// A device that marked its own parameter as one: marked twice it would be no
+/// XML any more, and every question to the pull point would fail.
+#[tokio::test]
+async fn a_mark_the_device_set_itself_is_not_set_twice() {
+    let camera = Camera::new(Login::Open);
+    camera.says(Op::PullPoint, message(
+        "<tev:CreatePullPointSubscriptionResponse><tev:SubscriptionReference>\
+         <wsa:Address>http://192.0.2.14/sub</wsa:Address><wsa:ReferenceParameters>\
+         <m:Id xmlns:m=\"urn:maker\" wsa:IsReferenceParameter=\"true\">5</m:Id></wsa:ReferenceParameters>\
+         </tev:SubscriptionReference></tev:CreatePullPointSubscriptionResponse>",
+    ));
+    camera.says(Op::PullMessages, message("<tev:PullMessagesResponse/>"));
+    let device = Device::meet(camera.clone()).await;
+    let mut listening = device.listen().await.unwrap();
+    hear(&device, &mut listening).await;
+    let asked = camera.got(Op::PullMessages).remove(0).bytes;
+    assert_eq!(asked.matches("IsReferenceParameter").count(), 1, "{asked}");
+}
+
 /// The device's answer as it was recorded, from another address than the one
 /// it was reached at.
 #[tokio::test]

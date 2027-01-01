@@ -480,6 +480,122 @@ async fn gateway_and_address_go_out_in_the_order_that_keeps_the_way_open() {
     assert_eq!(plan[1].at.as_deref(), Some("198.51.100.15"));
 }
 
+/// What was one change for a person is three requests, and after the first of
+/// them the camera may be somewhere else.
+#[tokio::test]
+async fn no_step_cuts_off_the_one_after_it() {
+    // Who may talk to it goes out while it still listens at the old port.
+    let (_, _, device) = camera().await;
+    let mut sheet = device.sheet();
+    let ports = fields(json!({"http": 8080}));
+    let notes = sheet.change("network.ports", &one(), &ports).await.unwrap();
+    assert!(notes[0].contains("at the new port only"), "{notes:?}");
+    let allow = fields(json!({"enabled": true, "kind": "only", "only": ["192.0.2.0/24"]}));
+    sheet.change("network.allow", &one(), &allow).await.unwrap();
+    let ops: Vec<Op> = sheet
+        .steps()
+        .unwrap()
+        .iter()
+        .map(|step| step.request.op())
+        .collect();
+    assert_eq!(ops, [Op::SetIPAddressFilter, Op::SetNetworkProtocols]);
+
+    // A new port and a new address are two changes, whichever comes first.
+    let address = fields(json!({"address": "192.0.2.15"}));
+    let why = sheet.change("network.ipv4", &one(), &address).await;
+    let why = why.unwrap_err().to_string();
+    assert!(why.contains("One after the other"), "{why}");
+    assert_eq!(sheet.steps().unwrap().len(), 2, "what was there stays");
+    let mut sheet = device.sheet();
+    sheet
+        .change("network.ipv4", &one(), &address)
+        .await
+        .unwrap();
+    let why = sheet.change("network.ports", &one(), &ports).await;
+    assert!(why.unwrap_err().to_string().contains("One after the other"));
+    // The port of the film is no door of ours.
+    let film = fields(json!({"rtsp": 8554}));
+    let notes = sheet.change("network.ports", &one(), &film).await.unwrap();
+    assert_eq!(notes, Vec::<String>::new());
+    assert_eq!(sheet.steps().unwrap().len(), 2);
+
+    // The gateway is what carries the next request to a camera that stands
+    // behind a router.
+    for wanted in [
+        json!({"gateway": null}),
+        json!({"gateway": null, "address": "192.0.2.15"}),
+    ] {
+        let (camera, _, device) = self::camera().await;
+        camera.from("198.51.100.7");
+        let why = refusal(&device, "network.ipv4", &one(), wanted.clone()).await;
+        assert!(why.contains("is the way to this computer"), "{why}");
+        camera.from("192.0.2.200");
+        assert!(
+            !steps(&device, "network.ipv4", &one(), wanted)
+                .await
+                .is_empty()
+        );
+    }
+}
+
+/// The gateway it names may be the one of the DHCP server, which is gone with
+/// it. Nobody is told by the camera, and from another network it is dead.
+#[tokio::test]
+async fn a_camera_that_leaves_dhcp_keeps_its_gateway() {
+    let (camera, shelf, device) = camera().await;
+    shelf
+        .lock()
+        .unwrap()
+        .only(Op::GetNetworkInterfaces)
+        .at_mut("IPv4/Config/DHCP")
+        .unwrap()
+        .set_text("true");
+    *shelf.lock().unwrap().only(Op::GetDNS) = element(
+        "<tt:DNSInformation><tt:FromDHCP>true</tt:FromDHCP><tt:DNSFromDHCP><tt:Type>IPv4</tt:Type>\
+         <tt:IPv4Address>192.0.2.53</tt:IPv4Address></tt:DNSFromDHCP></tt:DNSInformation>",
+    );
+    let mut sheet = device.sheet();
+    let wanted = fields(json!({"dhcp": false, "address": "192.0.2.15", "prefix": 24}));
+    let notes = sheet.change("network.ipv4", &one(), &wanted).await.unwrap();
+    assert!(
+        notes.iter().any(|note| note.contains("Name them too")),
+        "{notes:?}"
+    );
+    let plan = sheet.steps().unwrap();
+    let ops: Vec<Op> = plan.iter().map(|step| step.request.op()).collect();
+    assert_eq!(
+        ops,
+        [Op::SetNetworkDefaultGateway, Op::SetNetworkInterfaces]
+    );
+    device.send(&plan[0].request).await.unwrap();
+    let sent = camera.got(Op::SetNetworkDefaultGateway).remove(0).body();
+    assert_eq!(sent.said("IPv4Address"), Some("192.0.2.1"));
+    let proof = plan[0].first.as_ref().unwrap();
+    assert_eq!(device.off(proof).await.unwrap(), []);
+}
+
+/// A gateway that never worked is no reason to refuse another name server.
+#[tokio::test]
+async fn what_was_wrong_before_is_in_nobodys_way() {
+    let (_, shelf, device) = camera().await;
+    shelf
+        .lock()
+        .unwrap()
+        .only(Op::GetNetworkDefaultGateway)
+        .at_mut("IPv4Address")
+        .unwrap()
+        .set_text("10.9.9.1");
+    let plan = steps(
+        &device,
+        "network.ipv4",
+        &one(),
+        json!({"dns1": "192.0.2.54"}),
+    )
+    .await;
+    assert_eq!(plan[0].request.op(), Op::SetDNS);
+    assert_eq!(plan.len(), 1);
+}
+
 #[tokio::test]
 async fn an_address_that_cannot_work_is_refused_before_it_is_sent() {
     let (_, _, device) = camera().await;
@@ -596,6 +712,110 @@ async fn a_new_zone_does_not_set_the_clock() {
         .set_text("NTP");
     let why = refusal(&device, "time.now", &one(), json!({"now": "now"})).await;
     assert!(why.contains("is set by its time server"), "{why}");
+}
+
+/// The two notes we make on our own copy have names a device can write too.
+#[tokio::test]
+async fn a_device_cannot_have_its_clock_set_by_what_it_says() {
+    for (name, value) in [("set", "now"), ("off_ms", "9223372036854775807")] {
+        let (_, shelf, device) = camera().await;
+        shelf
+            .lock()
+            .unwrap()
+            .only(Op::GetSystemDateAndTime)
+            .set_attribute(name, value);
+        let plan = steps(&device, "time.zone", &one(), json!({"offset_min": 120})).await;
+        device.send(&plan[0].request).await.unwrap();
+        let off = shelf.lock().unwrap().clock_off - TimeDelta::minutes(7);
+        assert!(off.abs() <= TimeDelta::seconds(1), "{name}: {off}");
+    }
+    // One whose time cannot be read, and that says so much beside it.
+    let (camera, _, device) = camera().await;
+    camera.script(|asked| {
+        (asked.op == Op::GetSystemDateAndTime).then(|| {
+            Ok((
+                200,
+                message(
+                    "<tds:GetSystemDateAndTimeResponse>\
+                     <tds:SystemDateAndTime off_ms=\"9223372036854775807\"/>\
+                     </tds:GetSystemDateAndTimeResponse>",
+                ),
+            ))
+        })
+    });
+    let found = device.sheet().read("time.now", &one()).await.unwrap();
+    assert_eq!(found.values["now"], Value::Null);
+}
+
+/// A person who tries one number and then another gets the second, and is not
+/// told afterwards that the first is missing.
+#[tokio::test]
+async fn of_what_was_wanted_twice_the_last_word_counts() {
+    let (_, _, device) = camera().await;
+    let mut sheet = device.sheet();
+    let text = |text: &str| json!({"text": text, "left": 0.5, "top": 0.5});
+    for (name, to, wanted) in [
+        (
+            "picture.look",
+            one(),
+            json!({"brightness": 10, "contrast": 20}),
+        ),
+        ("picture.look", one(), json!({"brightness": 90})),
+        ("time.zone", one(), json!({"offset_min": 120})),
+        ("time.zone", Target::channel(2), json!({"offset_min": 180})),
+        ("text.own", one(), text("First")),
+        ("text.own", one(), json!({"text": "Second"})),
+        ("text.own", one().slot(1), text("No more")),
+        ("text.own", one().slot(1), json!({"enabled": false})),
+    ] {
+        sheet.change(name, &to, &fields(wanted)).await.unwrap();
+    }
+    let before = sheet.off(&device).await.unwrap();
+    let missing: Vec<(&str, &Value)> = before
+        .iter()
+        .filter(|off| off.property != "text.own")
+        .map(|off| (off.field.as_str(), &off.wanted))
+        .collect();
+    assert_eq!(
+        missing,
+        [
+            ("contrast", &json!(20)),
+            ("brightness", &json!(90)),
+            ("offset_min", &json!(180)),
+        ]
+    );
+    for step in sheet.steps().unwrap() {
+        device.send(&step.request).await.unwrap();
+    }
+    assert_eq!(sheet.off(&device).await.unwrap(), []);
+}
+
+/// Another codec has limits of its own, and what is kept has to fit them too:
+/// the camera would refuse all of it, or bend it without a word.
+#[tokio::test]
+async fn another_codec_is_refused_with_numbers_it_does_not_take() {
+    let (_, shelf, device) = camera().await;
+    for options in shelf
+        .lock()
+        .unwrap()
+        .lists
+        .get_mut(&Op::GetVideoEncoderConfigurationOptions2)
+        .unwrap()
+    {
+        if options.said("Encoding") == Some("H265") {
+            options.set_attribute("GovLengthRange", "1 40");
+            options.at_mut("BitrateRange/Max").unwrap().set_text("2048");
+        }
+    }
+    for (wanted, field) in [
+        (json!({"codec": "h265", "key_every": 40}), "kbps: 4096"),
+        (json!({"codec": "h265", "kbps": 2048}), "key_every: 50"),
+    ] {
+        let why = refusal(&device, "video.main", &one(), wanted).await;
+        assert!(why.contains(field), "{why}");
+    }
+    let wanted = json!({"codec": "h265", "kbps": 2048, "key_every": 40});
+    assert_eq!(steps(&device, "video.main", &one(), wanted).await.len(), 1);
 }
 
 /// Lists: made, found again by the mark the device chose, and taken away.

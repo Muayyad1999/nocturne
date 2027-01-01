@@ -228,6 +228,25 @@ fn something_else_than_an_answer_says_what_it_is() {
     }
 }
 
+/// The namespace all services end in belongs to none of them: a device that
+/// lists it would get every question about itself there.
+#[test]
+fn a_namespace_that_names_no_service_is_none() {
+    use nocturne_onvif::Service;
+    for (space, service) in [
+        ("http://www.onvif.org/ver10/wsdl", None),
+        ("http://www.onvif.org/ver10/", None),
+        (
+            "http://www.onvif.org/ver10/device/wsdl",
+            Some(Service::Device),
+        ),
+        ("http://www.onvif.org/ver10/PTZ/wsdl/", Some(Service::Ptz)),
+        ("http://www.onvif.org/ver30/media/wsdl", None),
+    ] {
+        assert_eq!(Service::of(space), service, "{space}");
+    }
+}
+
 #[test]
 fn a_document_type_is_refused() {
     let bomb = b"<?xml version=\"1.0\"?><!DOCTYPE lolz [<!ENTITY lol \"lol\">\

@@ -395,6 +395,19 @@ fn a_token_is_the_digest_the_standard_describes() {
     assert_ne!(twice[0], twice[1]);
 }
 
+/// It comes out of a plan that was stored, or out of a camera's own words.
+#[test]
+fn a_clock_that_is_off_by_more_than_there_is_time_is_no_end() {
+    for off_ms in [i64::MAX, i64::MIN, i64::MAX / 2, 9_000_000_000_000_000] {
+        let args = Args::none()
+            .with("kind", "manual")
+            .with("summer", false)
+            .clock("now", off_ms);
+        let request = question(Op::SetSystemDateAndTime, &args, Purpose::Change, None).unwrap();
+        assert!(bytes(&request).contains("<tt:Year>2026</tt:Year>"));
+    }
+}
+
 /// The clock of a plan is a place, not a moment: the same plan reads the same
 /// tomorrow, and its bytes hold the second they are sent in.
 #[test]

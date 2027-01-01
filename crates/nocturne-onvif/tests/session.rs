@@ -199,6 +199,28 @@ async fn a_wrong_camera_clock_is_not_taken_for_a_wrong_password() {
     );
 }
 
+/// It tells its time only after it has refused: the login it refused was made
+/// with ours, and nobody can say that the password is wrong.
+#[tokio::test]
+async fn a_clock_that_is_told_too_late_leaves_the_password_in_doubt() {
+    let camera = Camera::new(Login::Token);
+    camera.with(|state| state.off = TimeDelta::days(-3));
+    camera.says(Op::GetUsers, users());
+    let mut silent = 2;
+    camera.script(move |asked| {
+        let first = asked.op == Op::GetSystemDateAndTime && silent > 0;
+        first.then(|| {
+            silent -= 1;
+            Ok((500, fault("Action", "busy")))
+        })
+    });
+    let device = Device::meet(camera.clone()).await;
+    let why = read(&device, Op::GetUsers).await.unwrap_err();
+    assert!(matches!(why, Failure::Login { sure: false, .. }), "{why}");
+    device.try_again();
+    read(&device, Op::GetUsers).await.unwrap();
+}
+
 /// Our own clock is set while the program runs. The login stays good, because
 /// the time in it goes by the stopwatch.
 #[tokio::test]
@@ -341,6 +363,177 @@ async fn an_account_that_may_not_do_one_thing_keeps_the_rest() {
     assert_eq!(camera.asked().len(), 2);
 }
 
+/// An account for the gate and not for the office: on a recorder that is the
+/// usual thing, and the gate must stay.
+#[tokio::test]
+async fn an_account_for_one_lens_keeps_it_when_another_is_refused() {
+    let camera = Camera::new(Login::Digest);
+    camera.script(|asked| {
+        (asked.op == Op::GetImagingSettings).then(|| {
+            Ok(match asked.body().said("VideoSourceToken") {
+                Some("office") => (400, fault("NotAuthorized", "not your channel")),
+                _ => (200, recorded("axis_p3818_imaging")),
+            })
+        })
+    });
+    camera.says(Op::GetNTP, recorded("ntp"));
+    let device = Device::meet(camera.clone()).await;
+    let look = |lens: &'static str| {
+        let args = Args::none().with("source", lens);
+        device.ask(Op::GetImagingSettings, args, Purpose::Read)
+    };
+    read(&device, Op::GetNTP).await.unwrap();
+    look("gate").await.unwrap();
+    let why = look("office").await.unwrap_err();
+    assert!(matches!(why, Failure::NotAllowed { .. }), "{why}");
+    assert_eq!(device.stopped(), None);
+    camera.forget();
+    look("gate").await.unwrap();
+    look("yard").await.unwrap();
+    look("office").await.unwrap_err();
+    assert_eq!(camera.ops().len(), 2, "the office is not asked for again");
+}
+
+/// Six screens are open when the password is changed. Their questions are on
+/// their way and cannot be called back; what must not happen is that each of
+/// them tries once more to find out why.
+#[tokio::test]
+async fn a_password_changed_under_many_questions_is_found_out_once() {
+    const OPS: [Op; 6] = [
+        Op::GetUsers,
+        Op::GetDNS,
+        Op::GetNTP,
+        Op::GetScopes,
+        Op::GetNetworkInterfaces,
+        Op::GetNetworkProtocols,
+    ];
+    for login in [Login::Digest, Login::Token] {
+        let camera = Camera::new(login);
+        camera.says(Op::GetDeviceInformation, recorded("axis_p3818_information"));
+        let device = Device::meet(camera.clone()).await;
+        read(&device, Op::GetDeviceInformation).await.unwrap();
+        camera.with(|state| state.password = "new".to_owned());
+        camera.forget();
+        let (a, b, c, d, e, f) = tokio::join!(
+            read(&device, OPS[0]),
+            read(&device, OPS[1]),
+            read(&device, OPS[2]),
+            read(&device, OPS[3]),
+            read(&device, OPS[4]),
+            read(&device, OPS[5]),
+        );
+        let all = [a, b, c, d, e, f].map(|answer| answer.unwrap_err());
+        let found_out = all.iter().filter(|why| {
+            matches!(
+                why,
+                Failure::Login {
+                    worked_before: true,
+                    sure: true,
+                    ..
+                }
+            )
+        });
+        assert_eq!(found_out.count(), 1, "{all:?}");
+        let proofs = camera.got(Op::GetDeviceInformation).len();
+        assert_eq!(proofs, 1, "{login:?}: {:?}", camera.ops());
+        let signed = camera
+            .asked()
+            .iter()
+            .filter(|a| !a.signed.is_empty())
+            .count();
+        assert_eq!(signed, 7, "{login:?}: {:?}", camera.ops());
+    }
+}
+
+/// Somebody sets the camera's clock while two questions are on their way. The
+/// first finds that out; the second was signed by the old time as well, and
+/// that says nothing about what this account may do.
+#[tokio::test]
+async fn a_clock_that_was_moved_bars_nothing() {
+    let camera = Camera::new(Login::Token);
+    camera.says(Op::GetUsers, users());
+    camera.says(Op::GetNTP, recorded("ntp"));
+    camera.says(Op::GetScopes, message("<tds:GetScopesResponse/>"));
+    let device = Device::meet(camera.clone()).await;
+    read(&device, Op::GetUsers).await.unwrap();
+    camera.with(|state| state.off = TimeDelta::days(-3));
+    let (a, b) = tokio::join!(read(&device, Op::GetNTP), read(&device, Op::GetScopes));
+    for why in [a.unwrap_err(), b.unwrap_err()] {
+        assert!(matches!(why, Failure::ClockMoved { .. }), "{why}");
+    }
+    read(&device, Op::GetNTP).await.unwrap();
+    read(&device, Op::GetScopes).await.unwrap();
+}
+
+/// A line that breaks just then is no wrong password, and calling it one would
+/// take a camera off every screen. But it is no reason to go on trying either.
+#[tokio::test]
+async fn a_doubt_that_cannot_be_cleared_is_no_refused_login() {
+    let camera = Camera::new(Login::Digest);
+    camera.says(Op::GetNTP, recorded("ntp"));
+    camera.says(Op::GetUsers, fault("NotAuthorized", "no"));
+    camera.says(Op::GetScopes, fault("NotAuthorized", "no"));
+    let device = Device::meet(camera.clone()).await;
+    read(&device, Op::GetNTP).await.unwrap();
+
+    camera.says_nothing(Op::GetNTP, NoAnswer::Timeout);
+    let why = read(&device, Op::GetUsers).await.unwrap_err();
+    assert!(
+        matches!(&why, Failure::Fault(said) if said.kind == Kind::NeedsLogin),
+        "{why}"
+    );
+    assert_eq!(device.stopped(), None);
+    // The line is back: now it can be told, and one thing is not allowed.
+    camera.says(Op::GetNTP, recorded("ntp"));
+    let why = read(&device, Op::GetUsers).await.unwrap_err();
+    assert!(matches!(why, Failure::NotAllowed { .. }), "{why}");
+
+    // It stays away: after the second refusal in a row nothing is signed.
+    camera.says_nothing(Op::GetNTP, NoAnswer::Timeout);
+    read(&device, Op::GetScopes).await.unwrap_err();
+    assert_eq!(device.stopped(), None);
+    let why = read(&device, Op::GetScopes).await.unwrap_err();
+    assert!(matches!(why, Failure::Login { .. }), "{why}");
+    camera.forget();
+    read(&device, Op::GetNTP).await.unwrap_err();
+    assert_eq!(camera.ops(), []);
+}
+
+/// A program that broke off leaves its pull point, and one that was refused is
+/// not the next one.
+#[tokio::test]
+async fn a_refusal_at_one_pull_point_is_not_held_against_the_next() {
+    let camera = Camera::new(Login::Digest);
+    let mut made = 0;
+    camera.script(move |asked| match asked.op {
+        Op::PullPoint => {
+            made += 1;
+            Some(Ok((
+                200,
+                message(&format!(
+                    "<tev:CreatePullPointSubscriptionResponse><tev:SubscriptionReference>\
+                     <wsa:Address>http://192.0.2.14/onvif/Sub?Idx={made}</wsa:Address>\
+                     </tev:SubscriptionReference></tev:CreatePullPointSubscriptionResponse>"
+                )),
+            )))
+        }
+        Op::PullMessages if asked.path.ends_with("=1") => {
+            Some(Ok((400, fault("NotAuthorized", "not yours"))))
+        }
+        Op::PullMessages => Some(Ok((200, message("<tev:PullMessagesResponse/>")))),
+        _ => None,
+    });
+    camera.says(Op::GetNTP, recorded("ntp"));
+    let device = Device::meet(camera.clone()).await;
+    read(&device, Op::GetNTP).await.unwrap();
+    let names = nocturne_onvif::Names::standard();
+    let mut first = device.listen().await.unwrap();
+    let why = device.hear(&mut first, &names).await.unwrap_err();
+    assert!(matches!(why, Failure::NotAllowed { .. }), "{why}");
+    let mut second = device.listen().await.unwrap();
+    device.hear(&mut second, &names).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_setting_without_an_answer_is_sent_once_and_stays_unknown() {
     let broken = b"<html>500</html>".to_vec();
@@ -477,6 +670,28 @@ async fn a_service_elsewhere_is_never_asked() {
         .unwrap();
     let asked = camera.got(Op::GetImagingSettings).remove(0);
     assert_eq!((asked.host.as_str(), asked.port), ("192.0.2.14", 8899));
+}
+
+/// What stands before an `@` is a login only where a host stands behind it.
+#[tokio::test]
+async fn an_odd_path_is_asked_as_it_was_told() {
+    let camera = Camera::new(Login::Digest);
+    let list = String::from_utf8(recorded("services")).unwrap();
+    camera.says(
+        Op::GetServices,
+        list.replace("/onvif/PTZ", "/onvif/ptz@cam.3/service?a=b@c.d")
+            .into_bytes(),
+    );
+    camera.says(Op::GetPresets, recorded("bosch_autodome_presets"));
+    let device = Device::meet(camera.clone()).await;
+    let args = Args::none().with("profile", "p");
+    device
+        .ask(Op::GetPresets, args, Purpose::Read)
+        .await
+        .unwrap();
+    let asked = camera.got(Op::GetPresets).remove(0);
+    assert_eq!(asked.path, "/onvif/ptz@cam.3/service?a=b@c.d");
+    assert_eq!((asked.host.as_str(), asked.port), ("192.0.2.14", 80));
 }
 
 /// Through a forwarded port the device's own idea of its door is of no use.
