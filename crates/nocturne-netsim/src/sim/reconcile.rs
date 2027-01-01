@@ -484,6 +484,7 @@ impl Node {
                 .iter()
                 .filter(|(port, s)| port.is_physical() && s.up)
                 .map(|(port, _)| *port)
+                .chain(self.station_ports())
                 .collect()
         } else {
             self.l2_ports()

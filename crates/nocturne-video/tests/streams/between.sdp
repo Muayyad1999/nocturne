@@ -1,0 +1,8 @@
+v=0
+s=No Name
+t=0 0
+a=tool:libavformat 60.16.100
+m=video 56220 RTP/AVP 96
+b=AS:41
+a=rtpmap:96 H264/90000
+a=fmtp:96 packetization-mode=1; sprop-parameter-sets=Z2QADKx2EQsTsBEAAAMAAQAAAwAUDxQphGA=,aOhDgxLIsA==; profile-level-id=64000C

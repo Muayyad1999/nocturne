@@ -1,0 +1,53 @@
+source: HTTP API 3.35, 4.5.11
+mark: doc
+status: 200
+type: text/plain
+
+table.VideoWidget[0].ChannelTitle.EncodeBlend=true
+table.VideoWidget[0].ChannelTitle.Rect[0]=0
+table.VideoWidget[0].ChannelTitle.Rect[1]=7372
+table.VideoWidget[0].ChannelTitle.Rect[2]=0
+table.VideoWidget[0].ChannelTitle.Rect[3]=7372
+table.VideoWidget[0].ChannelTitle.FrontColor[0]=255
+table.VideoWidget[0].ChannelTitle.FrontColor[1]=255
+table.VideoWidget[0].ChannelTitle.FrontColor[2]=255
+table.VideoWidget[0].ChannelTitle.FrontColor[3]=0
+table.VideoWidget[0].TimeTitle.EncodeBlend=true
+table.VideoWidget[0].TimeTitle.Rect[0]=6007
+table.VideoWidget[0].TimeTitle.Rect[1]=0
+table.VideoWidget[0].TimeTitle.Rect[2]=8191
+table.VideoWidget[0].TimeTitle.Rect[3]=546
+table.VideoWidget[0].TimeTitle.FrontColor[0]=255
+table.VideoWidget[0].TimeTitle.FrontColor[1]=255
+table.VideoWidget[0].TimeTitle.FrontColor[2]=255
+table.VideoWidget[0].TimeTitle.FrontColor[3]=0
+table.VideoWidget[0].TimeTitle.ShowWeek=true
+table.VideoWidget[0].UserDefinedTitle[0].EncodeBlend=false
+table.VideoWidget[0].UserDefinedTitle[0].Rect[0]=0
+table.VideoWidget[0].UserDefinedTitle[0].Rect[1]=0
+table.VideoWidget[0].UserDefinedTitle[0].Rect[2]=0
+table.VideoWidget[0].UserDefinedTitle[0].Rect[3]=0
+table.VideoWidget[0].UserDefinedTitle[0].FrontColor[0]=255
+table.VideoWidget[0].UserDefinedTitle[0].FrontColor[1]=255
+table.VideoWidget[0].UserDefinedTitle[0].FrontColor[2]=255
+table.VideoWidget[0].UserDefinedTitle[0].FrontColor[3]=0
+table.VideoWidget[0].UserDefinedTitle[0].Text=Do not enter|call 7
+table.VideoWidget[0].UserDefinedTitle[0].TextAlign=0
+table.VideoWidget[0].Covers[0].EncodeBlend=true
+table.VideoWidget[0].Covers[0].Rect[0]=819
+table.VideoWidget[0].Covers[0].Rect[1]=819
+table.VideoWidget[0].Covers[0].Rect[2]=2457
+table.VideoWidget[0].Covers[0].Rect[3]=1638
+table.VideoWidget[0].Covers[0].FrontColor[0]=255
+table.VideoWidget[0].Covers[0].FrontColor[1]=255
+table.VideoWidget[0].Covers[0].FrontColor[2]=255
+table.VideoWidget[0].Covers[0].FrontColor[3]=0
+table.VideoWidget[0].Covers[1].EncodeBlend=false
+table.VideoWidget[0].Covers[1].Rect[0]=0
+table.VideoWidget[0].Covers[1].Rect[1]=0
+table.VideoWidget[0].Covers[1].Rect[2]=0
+table.VideoWidget[0].Covers[1].Rect[3]=0
+table.VideoWidget[0].Covers[1].FrontColor[0]=255
+table.VideoWidget[0].Covers[1].FrontColor[1]=255
+table.VideoWidget[0].Covers[1].FrontColor[2]=255
+table.VideoWidget[0].Covers[1].FrontColor[3]=0

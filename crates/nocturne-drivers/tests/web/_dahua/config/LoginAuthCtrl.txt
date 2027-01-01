@@ -1,0 +1,6 @@
+source: HTTP API 3.35, 4.7.11
+mark: doc
+status: 200
+type: text/plain
+
+table.LoginAuthCtrl.PriSvrPolicy=1

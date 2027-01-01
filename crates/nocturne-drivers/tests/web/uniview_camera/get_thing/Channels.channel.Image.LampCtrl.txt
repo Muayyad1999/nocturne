@@ -1,0 +1,23 @@
+source: LAPI for cameras and recorders, LampCtrlInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/Image/LampCtrl",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Enabled": 1,
+   "Type": 2,
+   "Mode": 0,
+   "NearLevel": 5,
+   "MiddleLevel": 5,
+   "FarLevel": 5
+  }
+ }
+}

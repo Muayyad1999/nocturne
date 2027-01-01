@@ -19,31 +19,6 @@ fn desk_change() -> Value {
     ]})
 }
 
-/// Ask for the undo of a change and wait for the engine to plan it.
-async fn undo_of(app: &App, id: &str, device_ids: Value) -> Value {
-    let answer = app
-        .rpc(
-            "changes.rollback",
-            json!({"id": id, "device_ids": device_ids}),
-        )
-        .await
-        .unwrap_or_else(|err| panic!("changes.rollback: {err}"));
-    let undo_id = answer["change"]["id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the answer names the undo: {answer:#}"))
-        .to_string();
-    let planning = finish(app, &answer).await;
-    assert_eq!(
-        planning.state,
-        nocturne_app::jobs::JobState::Succeeded,
-        "{:?}",
-        planning.error
-    );
-    app.rpc("changes.get", json!({"id": undo_id}))
-        .await
-        .expect("the undo")
-}
-
 /// The commands in `seen` that do more than read the device, as its own device
 /// type's policy has it. `enable` and `exit` are how a session logs in and
 /// out; configuring anything would take `configure terminal`, which is not a

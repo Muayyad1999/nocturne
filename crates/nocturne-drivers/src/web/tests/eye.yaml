@@ -1,0 +1,81 @@
+# A camera nobody makes. The tests below change one line of it at a time.
+id: acme_eye
+name: Acme eye
+vendor: Acme
+kind: camera
+maturity: experimental
+description: A make that no file of ours describes.
+
+detect: {identity: {speaks: rtsp, kind: [camera]}}
+
+new: {address: 192.0.2.10, dhcp: false, first_login: none, password: {min: 8, max: 20, kinds: 2, of: [letters, digits]}}
+
+forgot: ["Hold the button for ten seconds. The camera's clock says {clock}."]
+
+values:
+  doc:    {is: '^[a-z]{1,20}$', like: about}
+  num:    {is: '^-?\d{1,4}$', like: "5", number: true}
+  code:   {is: '^\d$', like: "1", number: true}
+  user:   {is: '^[A-Za-z0-9_]{1,20}$', like: guard}
+
+policy:
+  read_only: ['^GET /v1/(ask|list)\?what=[a-z]+(&first=\d+)?$']
+  use:
+    - {line: '^POST /v1/turn$', field: cmd, is: [1, 2, 9]}
+    - '^GET /v1/picture\?lens=\d{1,4}$'
+
+api:
+  schemes: [http]
+  ports: {http: 8080, rtsp: 554}
+  login:
+    ways: [digest]
+    onvif_accounts: own
+    refused: [401]
+    lock: {tries: 3, minutes: 10, locks: [address], assumed: true}
+  channel: {asks_from: 0, tells_from: 0}
+  dialect:
+    answers: json
+    done: {ok: true}
+    absent: {status: [404]}
+  secrets: ['(?i)secret$']
+  store: {read: ask, write: tell, whole: false}
+  requests:
+    ask:     {get: "/v1/ask?what={doc}", class: read, from: doc, may_hold_secrets: true}
+    tell:    {post: "/v1/tell?{pairs}", class: change, hide: [pairs], from: doc}
+    turn:    {post: /v1/turn, json: {cmd: "{code}", fast: "{num:pan}"}, class: use, from: doc}
+    picture: {get: "/v1/picture?lens={channel}", class: use, answer: jpeg, from: doc}
+    restart: {get: "/v1/restart", class: disruptive, from: doc}
+    login:   {post: /v1/login, json: {who: "{user}", new: "{secret:new}"}, class: change, hide: [secret:new], from: seen}
+
+reads:
+  facts:
+    - {request: ask, with: {doc: about}, map: {model: type, serial: number, mac: {at: mac, form: mac}}}
+  clock:
+    - {request: ask, with: {doc: clock}, map: {now: {at: now, form: device_local}}}
+  video_limits:
+    - {request: ask, with: {doc: can}, rows: "streams[*]", map: {stream: {at: id, as: {main: 0, light: 1}}, fps_max: fps}}
+
+settings:
+  name.channel: [{doc: lenses, keys: {text: "lens[{index}].name"}}]
+  picture.look: [{doc: picture, base: "lens[{index}]", keys: {brightness: {at: bright, scale: [0, 255]}, contrast: {at: contrast, scale: [0, 255]}}}]
+  picture.turn:
+    - {doc: picture, base: "lens[{index}]", keys: {turn: {at: [mirror, flip], as: {none: [0, 0], mirror: [1, 0], flip: [0, 1], half: [1, 1]}}}}
+  video.main:
+    - doc: streams
+      base: "lens[{index}].main"
+      keys: {codec: {at: codec, as: {h264: avc, h265: hevc}}, fps: fps}
+      limits: video_limits
+
+operations:
+  restart:  {ways: [{request: restart}], back_within_s: 60, assumed: true, way_back: none_needed}
+  password: {ways: [{request: login}], way_back: old_password, then_try: [web, rtsp]}
+
+streams:
+  main:  [{rtsp: "/lens{channel}/full"}]
+  still: [{request: picture}]
+
+use:
+  move: [{request: turn, codes: {left: 1, right: 2}, range: [1, 5], stops_itself: false}]
+  stop: [{request: turn, with: {pan: 0}, codes: {move: 9}}]
+
+limits: {streams: 2, films: 1, users: 4, assumed: true}
