@@ -1178,7 +1178,7 @@ mod tests {
             neighbors: Some(Vec::new()),
             ..lost
         };
-        let check = neighbor_check(&baseline, Some(&silent), &off);
+        let check = neighbor_check(&baseline, &silent, &off);
         assert!(!check.ok);
         assert!(
             check.detail.ends_with("gone: core on ether1"),
