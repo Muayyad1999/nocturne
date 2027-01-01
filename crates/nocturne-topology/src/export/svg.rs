@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use nocturne_drivers::ifname;
 
-use super::{clip, timestamp, xml_text};
+use super::{Margins, clip, labs_apart, outlines, timestamp, xml_text};
 use crate::layout::Y_GAP;
 use crate::model::{Confidence, Graph, GroupKind, Layer, Link, LinkKind, Node, NodeKind, Status};
 
@@ -13,6 +13,10 @@ const CARD_WIDTH: f64 = 190.0;
 const CARD_HEIGHT: f64 = 52.0;
 const PAD: f64 = 48.0;
 const HEADER: f64 = 86.0;
+/// About how wide a letter is in the line of counts and in the name of an
+/// outline, a little on the safe side: nothing here can measure text.
+const HEADING_LETTER: f64 = 6.2;
+const OUTLINE_LETTER: f64 = 6.6;
 /// Interface names are only worth drawing while they can still be read.
 const LABEL_LIMIT: usize = 70;
 
@@ -196,7 +200,7 @@ fn subtitle(node: &Node) -> String {
     } else if let Some(address) = &node.address {
         parts.push(address.clone());
     }
-    if node.lab {
+    if node.lab && node.device_id.is_some() {
         parts.push("lab".to_string());
     }
     if node.stale {
@@ -206,6 +210,64 @@ fn subtitle(node: &Node) -> String {
         parts.push(kind_label(node.kind).to_lowercase());
     }
     clip(&parts.join(" · "), 27)
+}
+
+/// How many of the devices counted are simulated, in words, on a drawing that
+/// has a lab beside another network: nobody can walk to those. Where all of
+/// them are, or none is, the number needs no explaining.
+fn simulated(graph: &Graph) -> String {
+    let labs: Vec<(&str, usize)> = labs_apart(graph)
+        .into_iter()
+        .map(|(lab, nodes)| {
+            let devices = nodes.iter().filter(|node| node.device_id.is_some());
+            (lab, devices.count())
+        })
+        .filter(|(_, devices)| *devices > 0)
+        .collect();
+    let in_labs: usize = labs.iter().map(|(_, devices)| devices).sum();
+    if in_labs == graph.stats.devices {
+        return String::new();
+    }
+    match labs.as_slice() {
+        [] => String::new(),
+        [(lab, _)] => format!(", {in_labs} of them in the lab {}", clip(lab, 40)),
+        several => format!(", {in_labs} of them in {} labs", several.len()),
+    }
+}
+
+/// The line under the title: what is drawn, and when it was collected.
+fn heading(graph: &Graph) -> String {
+    let mut counts = format!(
+        "{} device{}{} · {} link{}",
+        graph.stats.devices,
+        if graph.stats.devices == 1 { "" } else { "s" },
+        simulated(graph),
+        graph.stats.links,
+        if graph.stats.links == 1 { "" } else { "s" }
+    );
+    if graph.stats.unmanaged > 0 {
+        let _ = write!(counts, " · {} not in inventory", graph.stats.unmanaged);
+    }
+    if graph.stats.endpoints > 0 {
+        let _ = write!(
+            counts,
+            " · {} host{}",
+            graph.stats.endpoints,
+            if graph.stats.endpoints == 1 { "" } else { "s" }
+        );
+    }
+    if let (Some(oldest), Some(newest)) = (graph.data_age.oldest_at, graph.data_age.newest_at) {
+        let _ = write!(
+            counts,
+            " · collected {}",
+            if oldest == newest {
+                timestamp(newest)
+            } else {
+                format!("{} to {}", timestamp(oldest), timestamp(newest))
+            }
+        );
+    }
+    counts
 }
 
 pub fn render(graph: &Graph) -> String {
@@ -249,7 +311,12 @@ pub fn render(graph: &Graph) -> String {
     let origin_y = min_y - PAD - HEADER;
     let width = (max_x - min_x) + PAD * 2.0;
     let height = (max_y - min_y) + PAD * 2.0 + HEADER + legend_height;
-    let width = width.max(620.0);
+    // The line that says what is drawn has to be whole on a drawing of two
+    // cards as well.
+    let counts = heading(graph);
+    let width = width
+        .max(620.0)
+        .max(counts.chars().count() as f64 * HEADING_LETTER + PAD);
 
     let mut out = String::with_capacity(4096 + graph.nodes.len() * 512);
     let _ = writeln!(
@@ -270,35 +337,6 @@ pub fn render(graph: &Graph) -> String {
         Layer::Physical => "Physical topology",
         Layer::L3 => "Layer 3 topology",
     };
-    let mut counts = format!(
-        "{} device{} · {} link{}",
-        graph.stats.devices,
-        if graph.stats.devices == 1 { "" } else { "s" },
-        graph.stats.links,
-        if graph.stats.links == 1 { "" } else { "s" }
-    );
-    if graph.stats.unmanaged > 0 {
-        let _ = writeln!(counts, " · {} not in inventory", graph.stats.unmanaged);
-    }
-    if graph.stats.endpoints > 0 {
-        let _ = writeln!(
-            counts,
-            " · {} host{}",
-            graph.stats.endpoints,
-            if graph.stats.endpoints == 1 { "" } else { "s" }
-        );
-    }
-    if let (Some(oldest), Some(newest)) = (graph.data_age.oldest_at, graph.data_age.newest_at) {
-        let _ = writeln!(
-            counts,
-            " · collected {}",
-            if oldest == newest {
-                timestamp(newest)
-            } else {
-                format!("{} to {}", timestamp(oldest), timestamp(newest))
-            }
-        );
-    }
     let _ = writeln!(
         out,
         "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"19\" font-weight=\"600\" fill=\"#0f172a\">{}</text>\n\
@@ -312,103 +350,36 @@ pub fn render(graph: &Graph) -> String {
     );
 
     // Group outlines behind everything.
-    // One kind of outline per layer: the cables are grouped by site, the
-    // addresses by subnet. Drawing both at once is a thicket.
-    let wanted = match graph.layer {
-        Layer::Physical => [GroupKind::Site, GroupKind::Lab].as_slice(),
-        Layer::L3 => [GroupKind::Subnet].as_slice(),
+    let margins = Margins {
+        card: (CARD_WIDTH, CARD_HEIGHT),
+        side: 18.0,
+        top: 26.0,
+        bottom: 18.0,
     };
-    let mut boxes: Vec<(String, f64, f64, f64, f64, GroupKind)> = Vec::new();
-    for group in graph
-        .groups
-        .iter()
-        .filter(|group| wanted.contains(&group.kind))
-    {
-        let members: Vec<&(f64, f64)> = group
-            .nodes
-            .iter()
-            .filter_map(|id| places.get(id.as_str()))
-            .collect();
-        if members.len() < 2 {
-            continue;
-        }
-        let left = members
-            .iter()
-            .map(|(x, _)| x)
-            .fold(f64::INFINITY, |a, b| a.min(*b))
-            - CARD_WIDTH / 2.0
-            - 18.0;
-        let right = members
-            .iter()
-            .map(|(x, _)| x)
-            .fold(f64::NEG_INFINITY, |a, b| a.max(*b))
-            + CARD_WIDTH / 2.0
-            + 18.0;
-        let top = members
-            .iter()
-            .map(|(_, y)| y)
-            .fold(f64::INFINITY, |a, b| a.min(*b))
-            - CARD_HEIGHT / 2.0
-            - 26.0;
-        let bottom = members
-            .iter()
-            .map(|(_, y)| y)
-            .fold(f64::NEG_INFINITY, |a, b| a.max(*b))
-            + CARD_HEIGHT / 2.0
-            + 18.0;
-        boxes.push((
-            group.label.clone(),
-            left,
-            top,
-            right - left,
-            bottom - top,
-            group.kind,
-        ));
-    }
-    // Overlapping outlines make a drawing worse, not better: the smallest
-    // ones are kept and anything that would cut across them is dropped.
-    boxes.sort_by(|one, other| {
-        (one.3 * one.4)
-            .partial_cmp(&(other.3 * other.4))
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(one.0.cmp(&other.0))
-    });
-    let boxes_wanted = boxes.len();
-    let mut kept: Vec<(String, f64, f64, f64, f64, GroupKind)> = Vec::new();
-    for candidate in boxes {
-        let clashes = kept.iter().any(|other| {
-            candidate.1 < other.1 + other.3
-                && other.1 < candidate.1 + candidate.3
-                && candidate.2 < other.2 + other.4
-                && other.2 < candidate.2 + candidate.4
-        });
-        if !clashes {
-            kept.push(candidate);
-        }
-    }
-    // Sites and labs divide the devices between them, so drawing some of the
-    // outlines and not others would say something untrue about the ones left
-    // out. Subnets genuinely overlap, so there the ones that fit are drawn.
-    if wanted[0] != GroupKind::Subnet && kept.len() != boxes_wanted {
-        kept.clear();
-    }
-    {
-        for (label, x, y, box_width, box_height, kind) in &kept {
-            let dash = if *kind == GroupKind::Subnet {
-                "6 4"
-            } else {
-                "none"
-            };
-            let _ = writeln!(
-                out,
-                "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{box_width:.1}\" height=\"{box_height:.1}\" rx=\"12\" \
-                 fill=\"#f8fafc\" stroke=\"#cbd5e1\" stroke-width=\"1\" stroke-dasharray=\"{dash}\"/>\n\
-                 <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" font-weight=\"600\" fill=\"#64748b\">{}</text>",
-                x + 12.0,
-                y + 16.0,
-                xml_text(&clip(label, 42))
-            );
-        }
+    for outline in outlines(graph, &margins) {
+        let dash = if outline.group.kind == GroupKind::Subnet {
+            "6 4"
+        } else {
+            "none"
+        };
+        let _ = writeln!(
+            out,
+            "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"12\" \
+             fill=\"#f8fafc\" stroke=\"#cbd5e1\" stroke-width=\"1\" stroke-dasharray=\"{dash}\"/>\n\
+             <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" font-weight=\"600\" fill=\"#64748b\">{}</text>",
+            outline.left,
+            outline.top,
+            outline.width,
+            outline.height,
+            outline.left + 12.0,
+            outline.top + 16.0,
+            // A lab may be called anything, and its name stays inside its own
+            // outline: beside it is somebody else's.
+            xml_text(&clip(
+                &outline.group.label,
+                (((outline.width - 24.0) / OUTLINE_LETTER) as usize).min(42)
+            ))
+        );
     }
 
     // Links.

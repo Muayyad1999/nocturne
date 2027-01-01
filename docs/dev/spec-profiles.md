@@ -35,8 +35,18 @@ pub struct Recorded { /* command → output; unknown command → DriverError::Re
 impl Recorded {
     pub fn new() -> Recorded;
     pub fn with(self, command: &str, output: &str) -> Recorded;
+    /// The device refuses `command`, with this line and what it says after it.
+    pub fn refusing(self, command: &str, error: &str) -> Recorded;
     pub fn commands_run(&self) -> &[String];
 }
+
+/// The file name (without `.txt`) a command's output is recorded under (80
+/// characters at most: a longer one is its first 71, `~` and the FNV-1a sum of
+/// the command in eight hexadecimal digits), the one for a command run for one
+/// radio (`<slug>@<interface>`), and the command a name stands for.
+pub fn command_slug(command: &str) -> String;
+pub fn row_slug(command: &str, interface: &str) -> String;
+pub fn recorded_command(platform: &Platform, name: &str) -> Result<String, String>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StepReport {
@@ -47,7 +57,7 @@ pub struct StepReport {
     pub rows: usize,
     pub error: Option<String>,
     pub elapsed_ms: u64,
-    pub skipped: bool,          // optional step that failed, or `when`-less step not needed
+    pub skipped: bool,          // optional step that failed, or one not run: nothing to add, or a radio stack could not be listed
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -71,7 +81,7 @@ pub struct Snapshot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Problem { pub kind: Kind, pub code: ProblemCode, pub message: String }
 #[serde(rename_all = "snake_case")]
-pub enum ProblemCode { Unsupported /* the profile defines no steps for this kind */, Failed /* every required step failed */, Partial /* some rows or fields could not be mapped */ }
+pub enum ProblemCode { Unsupported /* the profile defines no steps for this kind */, Failed /* no step that creates rows succeeded, or a radio stack could not be listed */, Partial /* some rows or fields could not be mapped */ }
 
 impl Snapshot {
     pub fn has(&self, kind: Kind) -> bool;
@@ -121,6 +131,68 @@ Semantics (write them into the module docs and `docs/profiles.md`):
 * A failing step: `optional: true` → recorded in `steps`, collection goes on.
   Otherwise the kind fails only if **no** step produced rows; if an earlier
   step succeeded the kind is kept and a `Partial` problem recorded.
+* **Radio stacks** (`src/radio.rs`). A platform keeps its radios in menus of
+  its own, its *stacks*; the profile declares them in `radio.stacks`, each by
+  the word its menu has. Every step of `radio` and `radio_peers` has a
+  `stack`, which must be a declared one, and no step of another kind has it.
+  The collector writes it into each `radio` row the step lists (`map.stack` is
+  a load error); a `radio_peers` row has no such field. A step that adds to
+  rows adds to those listed by a step of its own stack, and to no others. Where
+  that stack gave none it is not run, and is reported `ok` and `skipped`; that
+  no step lists its stack is a load error.
+  * *A step that lists a stack* is one with neither `merge_on` nor `per`. These
+    run before the other steps of the kind, in their order, and a kind that has
+    a `per: row` step is collected after the kinds that have none: a radio that
+    does not answer costs the session, and must not cost a table.
+  * *Absent is empty.* `absent` on a listing step holds patterns for the answers
+    that mean the device has no such stack: zero rows, read, no problem. The
+    answer is the line the device refused the command with (`cli.errors`) when
+    nothing comes after it, or a whole output of one line in which the parser
+    and `map` find nothing; log lines echoed into either do not count. A listing
+    that goes on after such a line has it in a comment, and has failed: nobody
+    read it. Each pattern must hold the stack's word, as a word of its own, and
+    so must the command; what the pattern matched must hold it again when the
+    answer comes, because a device gives the same answer to any wrong word and a
+    mistyped sub-command is a failure.
+  * *Anything else is a failure, and fails the kind.* When a listing fails (a
+    timeout, "not enough permissions"), nothing is stored whatever the other
+    stacks gave, and `optional` changes nothing: a table without that stack
+    would say it is empty. The `Failed` problem names every stack that could
+    not be listed. The other stacks are still listed, for that; no other step
+    is run, so a listing with `proplist=` that is refused never falls back to
+    an unrestricted one of the same stack. A stack that was listed and none of
+    whose rows deserialises fails the kind too, and names itself. A row of a
+    listing that `map` finds nothing in is one of those: it is not passed over
+    as in the other kinds.
+  * A listing read with the `kv` parser that gives no rows and yet prints
+    something other than its legend and echoed log lines has failed. The other
+    parsers cannot tell a header from a refusal; there `cli.errors` must know
+    the refusals.
+* **A command per radio.** A step of `radio` with `per: row` runs its command
+  once for each row whose `stack` is the step's and for which `for` (an
+  expression over the row so far, plus `row` and `facts`; optional) is truthy,
+  with that row's `interface` in place of `{interface}`. What it reads fills
+  that row's empty fields; `merge_on: interface` is required and says so. Each
+  command sent has a `StepReport` of its own; a step with no radio to run for
+  is reported once, `ok` and `skipped`.
+  * A radio that is there has something to say. When its answer gives none of
+    the step's fields (without a `map`, no field of the model), the `Partial`
+    problem of steps that added nothing names the command: nothing else would
+    tell the gap from a figure the platform does not have. Not so when the step
+    is `optional`, or when `when` left the row out.
+  * A step is run for the first 1 000 radios it is for. How many commands a
+    device is sent must not be for the device to say. A `Partial` problem says
+    how many there were.
+  * The whole name must match `radio.stacks.<stack>.values.interface`; a name
+    with a control character in it, or a blank one, never does. The command
+    with the name in it is then classified, and is sent only when it is
+    read-only.
+  * A radio that fails either test, or whose `for` cannot be evaluated, is not
+    asked. It stays in the table, its step is reported as not run with the
+    reason, and one `Partial` problem names all such radios.
+  * At load the command is judged with a few common names in it, those the
+    pattern admits, and refused when it is read-only with none of them. When
+    the pattern admits none of them, only the check before sending is left.
 * Rows become model structs through serde (`model.rs` has lenient
   deserialisers). A row that does not deserialise is dropped and counted in
   one `Partial` problem per kind that quotes the first offending row's error,
@@ -140,6 +212,18 @@ Semantics (write them into the module docs and `docs/profiles.md`):
 * The message of every `Problem`, and a step's `error`, is cut at 2 000
   characters with a note of how many were left out: both quote device
   output, and a device can print a line of any length.
+* Before that, and before the row a problem quotes is cut, every value
+  `config.secrets` finds in what the device printed during the collection is
+  replaced by `********`, however the message spells it: as printed, with its
+  escapes read, inside JSON. The patterns are asked about the output and not
+  about the message, whose own words they would hide ("the `key=value` form").
+  They are asked about a whole output at once, in multi-line mode: `^` and `$`
+  are the ends of any of its lines. Where two patterns find more and less of one
+  secret, each is hidden, and so is a value without the `"`, `;` or `,` that
+  `\S+` took along: the message may quote any of them. A value under four
+  characters, a number under six digits and a value that is part of one of the
+  profile's own commands is hidden only where it stands behind its key, as the
+  device printed it. `map_output` does the same for the error it returns.
 * Interface names are canonicalised (`ifname::long`) in every model field
   that holds one (`Interface.name`, `Interface.parent`, `Interface.members`,
   `Neighbor.local_interface`, `MacEntry.interface`, `MacEntry.bridge`,
@@ -311,6 +395,7 @@ crates/nocturne-drivers/tests/profiles/<profile_id>/
   detect.yml             # banners / sysDescr / sysObjectID / probe outputs that must (or must not) select this profile
   captures/<case>/       # one directory per recorded device
     <command slug>.txt   #   raw output of each command the collectors run (real captures; note the source in SOURCE.md)
+    <command slug>@<interface>.txt   #   the same of a command run for one radio (`per: row`)
     expect.yml           #   expected model data per kind (exact row count; listed fields must match exactly),
                          #   and `origin: recorded | documented | synthetic` (recorded unless stated)
   config/<case>.txt      # a real running-config: must survive clean_config idempotently, parse with the profile's syntax,
