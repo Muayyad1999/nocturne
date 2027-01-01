@@ -18,7 +18,7 @@ which mirrors the engine's structs and is brought up to them when they move.
 | `ageing.ts` | arrears per currency, the age bands, owed-but-not-late, and what stands in customers' favour |
 | `billing-rows.ts` | invoice status and what may be done to one; the four figures of a settlement; what is said beside a due date; the run's outcome and its two lists; what issuing many came to |
 | `drafting.ts`, `DraftDialog.tsx` | billing one customer: what a bill can be for, which of those is proposed first, and what is sent for it; the dialog shows what the bill would say before it is made |
-| `closing.ts`, `EndPlanDialog.tsx`, `StateDialog.tsx`, `Settle.tsx` | a plan's last day and an account's: what it leaves to settle, said before it is done and offered after — a final bill, a credit note for days already charged |
+| `closing.ts`, `EndPlanDialog.tsx`, `StateDialog.tsx`, `Settle.tsx` | a plan's last day and an account's: what it leaves to settle, said before it is done and offered after — a final bill, a credit note for days already charged. A plan is named there by the terms that count on that day (`nameOn`), which are not always its latest |
 | `SubscriptionDialog.tsx` | selling a plan and amending one, the tariff first |
 | `RunDialog.tsx`, `IssueDraftsDialog.tsx` | billing a period; issuing several drafts in one go |
 | `PortNote.tsx` | which port serves them, with the way to the device: a change to it is made there |

@@ -4,6 +4,7 @@
 mod common;
 
 use common::{DAY_MS, Isp, last_month, list};
+use nocturne_isp::calendar::{Calendar, day_text};
 use serde_json::json;
 
 fn now() -> i64 {
@@ -920,7 +921,8 @@ async fn new_terms_for_a_day_to_come_are_not_sold_twice_until_it_comes() {
         isp.ok(
             "isp.subscription.amend",
             json!({
-                "id": id, "mbit": mbit, "from_at": now() + days * DAY_MS,
+                "id": id, "mbit": mbit,
+                "first_day": day_text(Calendar::stored(0).day(now()) + days),
                 "price": {"currency": "USD", "minor": minor},
             }),
         )
