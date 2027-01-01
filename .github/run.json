@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo test --no-fail-fast -p nocturne-drivers -p nocturne-changes -p nocturne-config -p nocturne-assistant -p nocturne-ops -p nocturne-detect", "cargo clippy --all-targets -p nocturne-drivers -p nocturne-changes -p nocturne-config -p nocturne-assistant -p nocturne-ops -p nocturne-detect -- -D warnings"], "tests": [], "keep": []}
