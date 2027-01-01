@@ -1,0 +1,44 @@
+[
+ {
+  "name": "the final bill begins with the last plan's days",
+  "file": "ui/src/pages/isp/closing.ts",
+  "old": "(row.first_day < day ? row.first_day : day)",
+  "new": "(row.first_day > day ? row.first_day : day)",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/closing.test.ts"
+ },
+ {
+  "name": "a plan that ended counts as going on",
+  "file": "ui/src/pages/isp/closing.ts",
+  "old": "(plan.last_day === null || plan.last_day > billing.today)",
+  "new": "(plan.last_day === null || plan.last_day !== '')",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/closing.test.ts"
+ },
+ {
+  "name": "an account that closes names the plan they never got",
+  "file": "ui/src/pages/isp/StateDialog.tsx",
+  "old": "named(nameOn(plan, rows, lastDay))",
+  "new": "named(plan.tariff_name)",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/choices.test.tsx"
+ },
+ {
+  "name": "terms that were taken back give a plan its name",
+  "file": "ui/src/pages/isp/closing.ts",
+  "old": "!neverRan && row.first_day <= day",
+  "new": "row.first_day <= day",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/closing.test.ts"
+ },
+ {
+  "name": "the answer to half a word stands beside the whole one",
+  "file": "ui/src/pages/isp/settled.ts",
+  "old": "ms <= 0 || settled === key ? value : null",
+  "new": "value",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/settled.test.tsx"
+ },
+ {
+  "name": "figures turn around beside an Arabic name",
+  "file": "ui/src/pages/isp/bidi.ts",
+  "old": "return ANY.test(name) ? `${OPEN}${name}${CLOSE}` : name;",
+  "new": "return name;",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/bidi.test.ts"
+ }
+]
