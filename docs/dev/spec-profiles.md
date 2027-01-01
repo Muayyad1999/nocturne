@@ -374,11 +374,51 @@ Every non-abstract profile fills, as far as the platform allows:
 
 The driver takes the echo of a command off its output however the device drew
 it: on one line, broken over several rows, or cut off around the cursor behind
-a redrawn prompt. A prompt that appears before the echo is complete ends the
-command only when the device then stays quiet (150 ms); a device that echoes
-pays nothing for this, one that echoes nothing and prints nothing pays it once
-per command. A log message in the middle of an echo (`unsolicited`) is passed
-over.
+a redrawn prompt. A log message in the middle of an echo (`unsolicited`) is
+passed over.
+
+An answer ends at the device's prompt, and the driver tells that prompt from
+whatever else reads like one. It is **certain** when all three hold:
+
+* the echo of the command is complete, or the output began with something else;
+* the name in it is one this device has shown in a prompt before: the one it
+  showed at login, and later the shortened form some consoles use in
+  configuration mode;
+* it was drawn like an earlier prompt: RouterOS moves the cursor
+  (`\r\r\r\x1b[9999B`) before its prompt and not before a row of output, so a
+  note or a log that holds the router's own prompt stays output. A console
+  that sends nothing before its prompt (IOS) gives no such sign: there a row
+  that begins with exactly the device's own prompt, and arrives cut in two
+  right behind it, still ends the answer.
+
+A certain prompt ends the answer at once. Any other that the pattern and the
+name allow (redrawn in front of the command, a similar name, the new name after
+a command that holds it) gets a moment to go on, 150 ms. If the device stays
+quiet, **it is asked**, with an empty line: a real prompt comes once more, the
+same and with nothing before it, and after anything else the rest of the answer
+comes, however long the line had stopped. So a pause never cuts an answer
+short, and never leaves the next command with the answer to the last one. A
+device that shows nothing of what is typed pays the 150 ms and the empty line
+for each command that prints nothing; no other pays anything. A line that
+breaks while a device that shows commands has not shown this one is an error,
+not an empty answer.
+
+The empty line is typed only where something that reads like the device's
+prompt stands. Should the device have been about to ask a question, it takes
+the line for the answer: for RouterOS that is no, on IOS what the profile
+answers to `[confirm]`.
+
+A name can be anything a device lets itself be called. On RouterOS that is 64
+characters with brackets, `>`, quotation marks and blanks among them, so a
+name can hold a whole prompt (`a] > b`) or read like a question (`x [y/N]:`,
+`password:`). Until a bracketed prompt is closed nothing in it is answered as
+a question, a pager or a login prompt: neither a key nor the password is typed
+into a name. A profile whose prompt names the user as well gives it the group
+`user`; who signed in then tells where the user ends and the device begins
+(`[noc@corp@core] >`). After a rename the new name is recognised as it was
+typed or as the escapes in it read (`q\3Fx` is shown as `q?x`); one that the
+command computes (`name=("a" . "b")`) is not, and that session ends in a
+timeout.
 
 Sources to consult for facts (commands, prompts, behaviours — not code to
 copy): the vendor's command references as you know them; Netmiko's

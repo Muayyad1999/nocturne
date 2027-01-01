@@ -1261,12 +1261,12 @@ impl Platform {
         )
     }
 
-    /// Whether a line can be the beginning of a prompt that is still being
-    /// drawn, somewhere inside the brackets that hold the device's name.
-    pub(crate) fn is_inside_prompt(&self, line: &str) -> bool {
+    /// Whether a line is a prompt that holds the device's name in brackets, or
+    /// can be the beginning of one that is still being drawn. Whatever else
+    /// such a line reads like is a part of the name.
+    pub(crate) fn names_the_device(&self, line: &str) -> bool {
         line.trim_start().starts_with('[')
-            && !self.is_prompt(line)
-            && ["] >", "]>", "]$", "]#"]
+            && ["", "] >", "]>", "]$", "]#"]
                 .iter()
                 .any(|rest| self.is_prompt(&format!("{line}{rest}")))
     }

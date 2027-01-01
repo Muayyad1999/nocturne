@@ -9,6 +9,7 @@ use std::time::Duration;
 use console::line::Line;
 use console::router::{Router, Version, log};
 use console::{Habits, Seen, console};
+use nocturne_drivers::detect::probe_session;
 use nocturne_drivers::profile::{Platform, Registry};
 use nocturne_drivers::session::{
     Channel, CliSession, Credentials, DriverError, SessionOptions, Transcript,
@@ -112,6 +113,85 @@ async fn an_answer_is_whole_wherever_the_line_stops_for_a_while() {
                 );
             }
         }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_is_whole_however_often_the_line_stops() {
+    let platform = platform("mikrotik_routeros");
+    let mut state = 7u64;
+    // The same numbers on every run.
+    let mut below = |limit: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) % limit
+    };
+    for round in 0..1500 {
+        let version = [Version::Seven, Version::SevenPlain, Version::Six][round % 3];
+        let name = ["core", "core] > core", "x [y/N]:", "[admin@b] >"][below(4) as usize];
+        let mut at = 0;
+        let stops: Vec<(usize, Duration)> = (0..12)
+            .map(|_| {
+                at += below(if version == Version::Six { 400 } else { 120 }) as usize;
+                (at, PAUSES[below(3) as usize])
+            })
+            .collect();
+        let (router, _) = Router::new(version, name);
+        let line = Line::stopping_often(router, stops.clone());
+        let mut session = session(&platform, line).await;
+        for (command, answer) in [
+            ("/log print", log()),
+            ("/log info", String::new()),
+            ("/system identity set name=\"new] >\"", String::new()),
+            ("/system identity print", "  name: new] >".into()),
+            ("/log print", log()),
+        ] {
+            let said = session.exec(command).await.map(|said| said.output);
+            assert_eq!(
+                said,
+                Ok(answer),
+                "{version:?} `{name}` {stops:?}: `{command}`"
+            );
+        }
+        assert_eq!(
+            session.hostname(),
+            "new] >",
+            "{version:?} `{name}` {stops:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_router_is_identified_whatever_it_is_called() {
+    let registry = Registry::builtin().0;
+    for name in [
+        "core",
+        "reboot? [y/N] no",
+        "a] > b",
+        "password:",
+        "Core Router 1 of Site 2, rack 12",
+        " lead and trail ",
+        "] >",
+    ] {
+        let (router, ran) = Router::new(Version::SevenPlain, name);
+        let (session, detection) = probe_session(
+            Box::new(router),
+            &registry,
+            &Credentials {
+                username: Some("admin".into()),
+                password: Some("Vx3-router-pass".into()),
+                enable_secret: None,
+            },
+            &SessionOptions::default(),
+            Some("SSH-2.0-ROSSSH"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(detection.profile_id, "mikrotik_routeros", "{detection:?}");
+        assert_eq!(session.platform().id(), "mikrotik_routeros", "{name}");
+        assert_eq!(session.hostname(), name.trim());
+        assert_eq!(*ran.lock().unwrap(), ["/system resource print"]);
     }
 }
 
@@ -259,6 +339,9 @@ async fn a_line_that_breaks_before_a_command_was_shown_is_an_error_and_not_an_em
             self.0.send(data).await
         }
         async fn recv(&mut self) -> Result<Option<Vec<u8>>, String> {
+            if *self.1.lock().unwrap() == Some(0) {
+                return Ok(None);
+            }
             let data = self.0.recv().await?;
             let mut left = self.1.lock().unwrap();
             let Some(left) = left.as_mut() else {

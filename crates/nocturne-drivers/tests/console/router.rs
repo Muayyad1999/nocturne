@@ -85,6 +85,9 @@ impl Router {
                 let name = self.name.clone();
                 self.say(&format!("  name: {name}\r\r\n"));
             }
+            "/system resource print" => {
+                self.say("  version: 7.16.2 (stable)\r\n  platform: MikroTik\r\r\n");
+            }
             "/log print" => {
                 for row in LOG {
                     self.say(&format!("{row}\r\n"));

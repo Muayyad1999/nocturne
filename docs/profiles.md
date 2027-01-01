@@ -99,7 +99,8 @@ policy:
 That is enough to open a terminal, follow the prompt and stop the AI from
 sending anything that is not a `show`. The `(?P<host>…)` group matters: it is
 how the driver tells *your* device's prompt from a line of output that happens
-to end in `#`.
+to end in `#`. Where the prompt names the user too (`noc@edge>`), put that part
+into `(?P<user>…)`.
 
 ### Step 2 — the modes the CLI has
 
@@ -141,7 +142,9 @@ Try the prompt patterns against prompts you have really seen, including the
 awkward ones: an FQDN hostname with dots, a hostname with a dash, a
 `(config-if-range)#`, the standby supervisor's `-stby` suffix. Then try them
 against ordinary output — a profile whose prompt pattern matches a line of a
-`show running-config` will cut every command short.
+`show running-config` can cut a command short. Once the driver knows the
+device's name it asks, with an empty line, about a prompt with another name or
+one drawn in another way; but before that, at login, the pattern is all it has.
 
 ### Step 3 — paging, and the pager when paging will not go away
 
@@ -407,7 +410,7 @@ that names nothing gets the line feed of `generic`.
 
 | Key | Meaning |
 |---|---|
-| `prompt` | Matches a whole prompt line. A `(?P<host>…)` group pins it to this device's hostname. |
+| `prompt` | Matches a whole prompt line. A `(?P<host>…)` group pins it to this device's hostname; a `(?P<user>…)` group before an `@` is the user's name, so that a hostname with an `@` in it is read whole. |
 | `user_prompt`, `config_prompt` | Which prompts mean unprivileged and configuration mode. |
 | `enable` | `command` and `password_prompt`, where the platform has a privileged mode. |
 | `login` | `username_prompt`, `password_prompt`, `failure`, and `username_suffix` — session options the platform takes behind the user name (RouterOS's `+ct511w4098h`, which turns colour, terminal detection and paging off). See [below](#options-behind-the-user-name). |

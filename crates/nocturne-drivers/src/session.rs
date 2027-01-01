@@ -970,9 +970,8 @@ impl CliSession {
             // echoed would type keys nobody approved.
             if !line.is_empty() && !self.is_echo(&line, lines.is_empty()) {
                 // What a device is called is no question either, and some let
-                // themselves be called `reboot? [y/N]:` or `password:`. Until
-                // the bracket around the name is closed, nothing is answered.
-                let in_name = platform.is_inside_prompt(&line);
+                // themselves be called `reboot? [y/N]:` or `password:`.
+                let in_name = platform.names_the_device(&line);
                 if interactive && !in_name {
                     if let (Some(pager), Some(spec)) =
                         (&platform.pager, &platform.profile.cli.pager)
@@ -1173,7 +1172,14 @@ impl CliSession {
         self.prompt_line = line.to_string();
         if let Some(name) = self.platform.prompt_name(line, self.user.as_deref()) {
             // The hostname may legitimately change mid-session (`hostname NEW`).
-            if learn_host || self.host.is_empty() || !same_host(name, &self.host) {
+            // A shorter form of the one it has is that one cut short, unless
+            // it is what was typed.
+            if learn_host
+                || self.host.is_empty()
+                || !same_host(name, &self.host)
+                || name.starts_with(&self.host)
+                || self.platform.may_be_called(name, &self.last_keys)
+            {
                 self.host = name.to_string();
             }
         }

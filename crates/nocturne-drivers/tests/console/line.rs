@@ -1,18 +1,20 @@
 //! A line on which output stops for a while, at any byte there is.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use nocturne_drivers::session::Channel;
 use tokio::time::Instant;
 
-/// What a console says, held up once: of everything it ever sends, the bytes
-/// up to `at` arrive as they come and the rest `pause` later. A slow radio
-/// link, a lost packet and a busy router all look like this.
+/// What a console says, held up on the way: of everything it ever sends, the
+/// bytes up to a stop arrive as they come and the rest a pause later. A slow
+/// radio link, a lost packet and a busy router all look like this.
 pub struct Line<C> {
     console: C,
-    at: usize,
-    pause: Duration,
+    /// How many bytes are through, and for how long the next one is not. In
+    /// order.
+    stops: VecDeque<(usize, Duration)>,
     /// At most this many bytes arrive at a time.
     piece: usize,
     passed: usize,
@@ -22,10 +24,16 @@ pub struct Line<C> {
 
 impl<C: Channel> Line<C> {
     pub fn stopping(console: C, at: usize, pause: Duration) -> Line<C> {
+        Line::stopping_often(console, [(at, pause)])
+    }
+
+    pub fn stopping_often(
+        console: C,
+        stops: impl IntoIterator<Item = (usize, Duration)>,
+    ) -> Line<C> {
         Line {
             console,
-            at,
-            pause,
+            stops: stops.into_iter().collect(),
             piece: usize::MAX,
             passed: 0,
             waiting: Vec::new(),
@@ -37,7 +45,7 @@ impl<C: Channel> Line<C> {
     pub fn dripping(console: C) -> Line<C> {
         Line {
             piece: 1,
-            ..Line::stopping(console, usize::MAX, Duration::ZERO)
+            ..Line::stopping_often(console, [])
         }
     }
 }
@@ -56,15 +64,15 @@ impl<C: Channel> Channel for Line<C> {
             };
             self.waiting = data;
         }
-        if self.passed == self.at {
-            let resumes = *self
-                .resumes
-                .get_or_insert_with(|| Instant::now() + self.pause);
+        while let Some((_, pause)) = self.stops.front().filter(|(at, _)| *at <= self.passed) {
+            let resumes = *self.resumes.get_or_insert_with(|| Instant::now() + *pause);
             tokio::time::sleep_until(resumes).await;
+            self.resumes = None;
+            self.stops.pop_front();
         }
         let mut count = self.waiting.len().min(self.piece);
-        if self.passed < self.at {
-            count = count.min(self.at - self.passed);
+        if let Some((at, _)) = self.stops.front() {
+            count = count.min(at - self.passed);
         }
         self.passed += count;
         Ok(Some(self.waiting.drain(..count).collect()))
