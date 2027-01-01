@@ -38,8 +38,8 @@ const d: Choice = {
     { name: 'Floor 1', kind: 'floor' },
   ],
 };
-/** Everything the door names is written down, and no row has a place. */
-const page = { isThere: () => true, textOf: () => '' };
+/** Nothing the door names is written down. */
+const page = { isThere: () => false, textOf: () => '' };
 const free = (key: string) => ({ key, was: null });
 const thing = (ref: string, site = '', was: Choice | null = null): Thing => ({
   ref,
@@ -294,6 +294,9 @@ describe('two switches of one name on the sheet', () => {
       { ref: 'tmp:box2', name: 'cab', line: 'line 2 of this page · Building B' },
       { ref: 'gear:there', name: 'CAB', line: 'Building A' },
     ]);
+    // One of them can hang on the other, and is never offered itself.
+    const own = { ...several(3), ops: several(0).ops };
+    expect(rowProblems(own, opsOf(sheet), sheet, words).get('box:1')?.[0]?.candidates?.map((one) => one.ref)).toEqual(['tmp:box2', 'gear:there']);
     const [, second] = offered;
     if (!second) throw new Error('only one was offered');
     const meant = meanBox(sheet, 'box:3', 'CAB', second, true);

@@ -427,8 +427,9 @@ export function SetBuildings() {
     },
     meant: (key: string, said: string, candidate: Candidate) => {
       const { ref } = candidate;
-      // `port:<id>|f|5` is there where `gear:<id>` is.
-      const isKnown = ref.startsWith('tmp:') || byRef.has(ref.replace(/^port:([^|]*).*$/, 'gear:$1'));
+      // A box is offered by its `tmp`, so every other thing is written down; a
+      // port `port:<id>|f|5` is where `gear:<id>` is.
+      const isKnown = !ref.startsWith('port:') || byRef.has(ref.replace(/^port:([^|]*).*$/, 'gear:$1'));
       change((now) => meanBox(now, key, said, candidate, isKnown));
     },
     wayOut: (key: string, op: Op) => change((now) => wayOutOfBox(now, key, op)),

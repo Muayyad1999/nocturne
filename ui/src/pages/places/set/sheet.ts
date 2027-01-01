@@ -333,10 +333,9 @@ function asSent(names: readonly Candidate[], boxes: readonly Box[], { isThere, t
 export function rowProblems(applied: Applied, of: SheetOps, sheet: Sheet, page: PageWords): Map<string, Problem[]> {
   const found = problemsOf(applied, of);
   for (const [key, all] of found) {
-    const own = doorName(sheet.boxes.find((box) => box.key === key)?.name ?? '');
-    // Nothing hangs on itself, however alike the names are.
+    // Nothing hangs on itself; on another one of the same name it may.
     const others = (names: Candidate[] | undefined) =>
-      names && asSent(names, sheet.boxes, page, sheet.chosen).filter((one) => own === '' || doorName(one.name) !== own);
+      names && asSent(names, sheet.boxes, page, sheet.chosen).filter((one) => !isBoxKey(key) || one.ref !== tmpOf(key));
     found.set(
       key,
       ownProblems(all).map((problem) => ({
