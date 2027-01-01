@@ -29,6 +29,7 @@ pub(super) fn find(text: &str, extra: &[&Regex]) -> Vec<Range<usize>> {
     }
     blocks::find(text, &mut found);
     printed::find(text, &mut found);
+    half_hidden(text, &mut found);
     settle(text, found)
 }
 
@@ -110,7 +111,8 @@ fn by_rule(rule: &Regex, sure: Sure, text: &str, found: &mut dyn FnMut(Range<usi
             found(start..end);
             continue;
         }
-        let (span, quoted) = inside_quotes(text, start..end);
+        let (mut span, quoted) = inside_quotes(text, start..end);
+        span.end -= broken_off(text, &span);
         if span.is_empty() {
             continue;
         }
@@ -270,6 +272,51 @@ pub(super) fn already_masked(value: &str) -> bool {
     value.contains("<secret:")
         || value.chars().all(|c| matches!(c, '*' | 'x' | 'X' | '.'))
         || matches!(value, "<removed>" | "<hidden>" | "<redacted>")
+}
+
+/// The `\` that says the line goes on is not the value's, and whoever reads
+/// the next line has to see it: `password=\` read by itself has no value yet.
+pub(super) fn broken_off(text: &str, value: &Range<usize>) -> usize {
+    let ends = matches!(text[value.end..].bytes().next(), None | Some(b'\r' | b'\n'));
+    let value = text[value.clone()].trim_end_matches('\r');
+    let slashes = value.len() - value.trim_end_matches('\\').len();
+    usize::from(ends && slashes % 2 == 1)
+}
+
+/// What is left of a value of which an earlier pass saw only the first line.
+///
+/// Who reads a text line by line and then as a whole (a change does, when a
+/// quote is left open on a line) has a placeholder for the beginning of a
+/// broken value, and the rest of it on the next line, beside no word at all.
+fn half_hidden(text: &str, found: &mut Vec<Range<usize>>) {
+    if !text.contains("<secret:") || !text.contains('\\') {
+        return;
+    }
+    for lines in broken_lines(text) {
+        let mut joined = Candidates::default();
+        joined.push_joined(text, lines.clone());
+        for token in TOKEN.find_iter(&joined.text) {
+            let behind = joined.original(token.range()).end;
+            let breaks = text[behind..lines.end]
+                .strip_prefix('\\')
+                .is_some_and(|rest| rest.starts_with(['\r', '\n']));
+            if !breaks {
+                continue;
+            }
+            let rest = &joined.text[token.end()..];
+            let before = &joined.text[..token.start()];
+            let length = ["\\\\\\\"", "\\\"", "\""]
+                .iter()
+                .find(|quote| before.ends_with(**quote))
+                .map_or_else(|| rest.find([' ', '\t']), |quote| closing(rest, quote))
+                .unwrap_or(rest.len());
+            // Up to the next placeholder, should there be one.
+            let length = rest[..length].find("<secret:").unwrap_or(length);
+            if length > 0 {
+                found.push(joined.original(token.end()..token.end() + length));
+            }
+        }
+    }
 }
 
 /// The lines of a text a rule can find anything in, and where they stood.

@@ -13,8 +13,9 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::TOKEN;
 use super::rules::is_a_variable;
-use super::spans::{already_masked, line_end, line_start};
+use super::spans::{already_masked, broken_off, line_end, line_start};
 
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a built-in rule compiles")
@@ -106,7 +107,9 @@ const KINDS: &[&str] = &[
 pub(super) fn may_be_in(text: &str) -> bool {
     // Every table of it that has a secret says so in one of these, and the
     // properties are words the rules look for anyway.
-    text.contains('#') && TITLES.is_match(text) || COMMUNITY.is_match(text)
+    text.contains('#') && TITLES.is_match(text)
+        || COMMUNITY.is_match(text)
+        || COMMUNITY_OF_LIST.is_match(text)
 }
 
 pub(super) fn find(text: &str, found: &mut Vec<Range<usize>>) {
@@ -162,6 +165,8 @@ fn properties(text: &str, found: &mut Vec<Range<usize>>) {
             let next = if list { &NEXT_OF_LIST } else { &NEXT };
             let before = &line[..value - start];
             let length = ends(next, &text[value..end], before).unwrap_or(end - value);
+            // The line may be one of an export, which is indented the same.
+            let length = length - broken_off(text, &(value..value + length));
             push(text, value..value + length, found);
             continue;
         }
@@ -317,7 +322,15 @@ fn cell(row: &str, from: usize, to: Option<usize>) -> Option<Range<usize>> {
     (from < to).then(|| byte(from)..byte(to))
 }
 
-fn push(text: &str, span: Range<usize>, found: &mut Vec<Range<usize>>) {
+fn push(text: &str, mut span: Range<usize>, found: &mut Vec<Range<usize>>) {
+    // Somebody read the first line by itself and hid that: the value goes on.
+    let value = &text[span.clone()];
+    if value.contains('\n')
+        && let Some(token) = TOKEN.find(value).filter(|token| token.start() == 0)
+    {
+        let rest = &value[token.end()..];
+        span.start = span.end - rest.trim_start().len();
+    }
     let value = &text[span.clone()];
     // `authentication-password= encryption-password=`, and the settings that
     // only say whether there is a key.

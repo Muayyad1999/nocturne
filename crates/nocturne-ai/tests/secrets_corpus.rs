@@ -250,6 +250,12 @@ fn nothing_a_real_routeros_answers_shows_a_secret() {
         assert_eq!(shown.lines().count(), answer.lines().count(), "{shown}");
         let chat = Redactor::new();
         assert_eq!(chat.restore(&chat.redact(answer)).text, answer);
+        let unix = Redactor::new().redact_line_for_line(&answer.replace("\r\n", "\n"));
+        the_same(
+            &shown.replace("\r\n", "\n"),
+            &unix,
+            "how a line ends makes no difference",
+        );
         shown
     });
     // And what is beside a secret is still there to work with.
@@ -273,6 +279,23 @@ fn nothing_a_real_routeros_answers_shows_a_secret() {
     ] {
         assert!(all.contains(kept), "`{kept}` is gone\n{all}");
     }
+}
+
+/// A change reads a text that has an open quote line by line, and what came
+/// out of that as a whole. The second look finds a placeholder where a value
+/// begins, and the rest of the value on the next line.
+#[test]
+fn a_value_whose_first_line_is_hidden_already_is_hidden_to_its_end() {
+    hides_what_routeros_prints("line by line, then the whole", |answer| {
+        let redactor = Redactor::new();
+        let lines: Vec<String> = answer
+            .split('\n')
+            .map(|line| redactor.redact(line))
+            .collect();
+        let shown = redactor.redact(&lines.join("\n"));
+        assert_eq!(redactor.restore(&shown).text, answer);
+        shown
+    });
 }
 
 /// What no recording has in it yet: each was worked out from the way the

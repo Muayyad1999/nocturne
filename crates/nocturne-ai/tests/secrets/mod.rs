@@ -436,16 +436,26 @@ pub fn hides_what_routeros_prints(name: &str, mut redact: impl FnMut(&str) -> St
     let mut wrong = Vec::new();
     let mut all = String::new();
     let mut asked = 0;
-    for answer in include_str!("routeros.txt").split("##### ").skip(1) {
+    // Git on Windows may have checked the file out with `\r\n`. A device sends
+    // that too, whatever the machine: both are asked for on every one.
+    let recorded = include_str!("routeros.txt").replace("\r\n", "\n");
+    for answer in recorded.split("##### ").skip(1) {
         let (command, answer) = answer.split_once('\n').expect("a command, then its answer");
-        let shown = redact(answer);
-        asked += 1;
-        for line in shown.lines() {
-            if PARTS.iter().any(|part| line.contains(part)) {
-                wrong.push(format!("{command}: {line}"));
+        for (ends, answer) in [
+            ("", answer.to_string()),
+            (" (CRLF)", answer.replace('\n', "\r\n")),
+        ] {
+            let shown = redact(&answer);
+            asked += 1;
+            for line in shown.lines() {
+                if PARTS.iter().any(|part| line.contains(part)) {
+                    wrong.push(format!("{command}{ends}: {line}"));
+                }
+            }
+            if ends.is_empty() {
+                all.push_str(&shown);
             }
         }
-        all.push_str(&shown);
     }
     report(name, asked, &wrong);
     all
