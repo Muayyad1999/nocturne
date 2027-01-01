@@ -932,7 +932,7 @@ export interface CollectDeviceOutcome {
   name: string;
   collected: Kind[];
   problems: Problem[];
-  /** Set when the device could not be reached or logged in to at all. */
+  /** Set when nothing came back: not reached, not logged in to, or not one of the reads worked. */
   error?: string | null;
 }
 
@@ -940,6 +940,10 @@ export interface CollectDeviceOutcome {
 export interface CollectRunResult {
   devices: CollectDeviceOutcome[];
   failed: number;
+  /** Device ids, only when it was cancelled: what was being read just then, and is not stored. */
+  interrupted?: string[];
+  /** Device ids, only when it was cancelled: whose turn had not come. */
+  not_asked?: string[];
 }
 
 /** Payload of the `collect.updated` event. */
@@ -1591,6 +1595,15 @@ export interface Job {
   /** Who started it: `user`, `schedule`, `assistant` or `system`. */
   origin: string;
   device_ids: string[];
+  /**
+   * The devices it did not work for, each once. Where that is all of them, or
+   * all it did not skip, the job ends as `failed` and keeps its `result`;
+   * where it is some, the state stays and `message` says "6 of 40 failed",
+   * unless the vault was locked under it: then it is `failed` too, and `error`
+   * says so. For a change, those it did not take hold on; with none it holds
+   * on the job has failed. Absent from a recorded job of before.
+   */
+  failed?: string[];
   done: number;
   /** `0` while the amount of work is unknown. */
   total: number;

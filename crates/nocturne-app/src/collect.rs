@@ -22,6 +22,7 @@
 //! such thing** is neither: that is recorded with its reason until somebody
 //! reads the kind after all ([`absences`]).
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,6 +30,7 @@ use nocturne_drivers::collect::Collector;
 pub use nocturne_drivers::collect::{Problem, ProblemCode, Snapshot, StepReport};
 use nocturne_drivers::model::{Facts, Kind};
 use nocturne_drivers::profile::Platform;
+use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -130,7 +132,7 @@ impl Stored {
     pub fn typed<T: DeserializeOwned>(&self) -> Vec<T> {
         self.rows
             .iter()
-            .filter_map(|row| serde_json::from_value(row.clone()).ok())
+            .filter_map(|row| T::deserialize(row).ok())
             .collect()
     }
 
@@ -275,6 +277,22 @@ pub fn previous(app: &App, device_id: &str, kind: Kind) -> AppResult<Option<Stor
 /// One kind across every device that has it.
 pub fn latest_all(app: &App, kind: Kind) -> AppResult<Vec<Stored>> {
     app.store().list(&collection(kind))
+}
+
+/// When each device's `kind` was read, by device id. Without the rows: the
+/// address tables of two hundred switches are hundreds of thousands of them,
+/// and most questions are only how old they are.
+pub fn read_at_all(app: &App, kind: Kind) -> AppResult<HashMap<String, i64>> {
+    #[derive(Deserialize)]
+    struct ReadAt {
+        device_id: String,
+        collected_at: i64,
+    }
+    let all: Vec<ReadAt> = app.store().list(&collection(kind))?;
+    Ok(all
+        .into_iter()
+        .map(|one| (one.device_id, one.collected_at))
+        .collect())
 }
 
 /// Drop everything collected from a device (when it is deleted).
@@ -1060,8 +1078,21 @@ pub struct DeviceOutcome {
     pub name: String,
     pub collected: Vec<Kind>,
     pub problems: Vec<Problem>,
-    /// Set when the device could not be reached or logged in to at all.
+    /// Set when nothing came back: the device could not be reached or logged
+    /// in to, or not one of the reads worked.
     pub error: Option<String>,
+}
+
+/// What to say of a device that let us in and of which nothing was read all
+/// the same. A kind its platform does not have is no failure, also where that
+/// is all there was to ask for.
+fn nothing_read(collected: &[Kind], problems: &[Problem]) -> Option<String> {
+    let first = problems
+        .iter()
+        .find(|problem| problem.code != ProblemCode::Unsupported)?;
+    collected
+        .is_empty()
+        .then(|| format!("nothing could be read: {}: {}", first.kind, first.message))
 }
 
 /// What has been collected from a device, without the rows.
@@ -1160,10 +1191,14 @@ pub fn init(builder: &mut AppBuilder) {
             .devices(&ids)
             .origin(params.origin.as_deref().unwrap_or("user"));
         let job = jobs::start(&app, spec, move |ctx| async move {
+            let begun = Arc::new(Mutex::new(HashSet::new()));
+            let noted = begun.clone();
             let outcomes = ctx
                 .for_each(ids.clone(), 4, move |ctx, id| {
                     let kinds = kinds.clone();
+                    let noted = noted.clone();
                     async move {
+                        noted.lock().insert(id.clone());
                         let app = ctx.app().clone();
                         let name = inventory::get(&app, &id)
                             .map(|device| device.name)
@@ -1182,15 +1217,25 @@ pub fn init(builder: &mut AppBuilder) {
                                         format!("{}: {}", problem.kind, problem.message),
                                     );
                                 }
+                                let collected: Vec<Kind> = Kind::ALL
+                                    .into_iter()
+                                    .filter(|kind| snapshot.has(*kind))
+                                    .collect();
+                                let error = nothing_read(&collected, &snapshot.problems);
+                                if let Some(error) = &error {
+                                    ctx.device(&id, "error", error.clone());
+                                } else if collected.is_empty() {
+                                    ctx.skipped(
+                                        &id,
+                                        "its platform has nothing of what was asked for",
+                                    );
+                                }
                                 DeviceOutcome {
-                                    collected: Kind::ALL
-                                        .into_iter()
-                                        .filter(|kind| snapshot.has(*kind))
-                                        .collect(),
+                                    collected,
                                     problems: snapshot.problems,
                                     device_id: id,
                                     name,
-                                    error: None,
+                                    error,
                                 }
                             }
                             Err(err) => {
@@ -1208,11 +1253,35 @@ pub fn init(builder: &mut AppBuilder) {
                     }
                 })
                 .await;
-            let devices: Vec<DeviceOutcome> = outcomes.into_iter().filter_map(Result::ok).collect();
+            // Each of them ends well, whatever became of the device: the only
+            // error there is says that the job was cancelled first.
+            let mut devices = Vec::new();
+            let (mut not_asked, mut interrupted) = (Vec::new(), Vec::new());
+            for (id, outcome) in ids.iter().zip(outcomes) {
+                match outcome {
+                    Ok(outcome) => devices.push(outcome),
+                    Err(_) if begun.lock().contains(id) => {
+                        ctx.device(id, "warn", "cancelled while it was being read");
+                        interrupted.push(id.clone());
+                    }
+                    Err(_) => {
+                        ctx.device(id, "warn", "not asked: cancelled before its turn");
+                        not_asked.push(id.clone());
+                    }
+                }
+            }
             let failed = devices
                 .iter()
                 .filter(|device| device.error.is_some())
                 .count();
+            if !not_asked.is_empty() || !interrupted.is_empty() {
+                return ctx.cut_short(json!({
+                    "devices": devices,
+                    "failed": failed,
+                    "interrupted": interrupted,
+                    "not_asked": not_asked,
+                }));
+            }
             Ok(json!({"devices": devices, "failed": failed}))
         });
         Ok(jobs::started(&job))
@@ -1336,7 +1405,17 @@ mod tests {
             latest(app, &id, Kind::Interfaces).unwrap().unwrap().source,
             "snmp"
         );
-        assert_eq!(latest_all(app, Kind::Interfaces).unwrap().len(), 1);
+        let all = latest_all(app, Kind::Interfaces).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            read_at_all(app, Kind::Interfaces).unwrap(),
+            HashMap::from([(id.clone(), all[0].collected_at)])
+        );
+        assert_eq!(
+            read_at_all(app, Kind::MacTable).unwrap(),
+            HashMap::new(),
+            "what was never read has no time"
+        );
 
         let status = app
             .rpc("collect.status", json!({"id": "sw1"}))
@@ -1502,7 +1581,6 @@ mod tests {
         let job = jobs::wait(app, started["job_id"].as_str().unwrap())
             .await
             .unwrap();
-        assert_eq!(job.state, jobs::JobState::Succeeded);
         job.result.unwrap()["devices"][0].clone()
     }
 
@@ -1725,10 +1803,130 @@ mod tests {
                 .unwrap()
                 .contains("monitor-only")
         );
+        // Two of three were read: done, and not without a word about the third.
+        assert_eq!(job.failed, [unreachable["id"].as_str().unwrap()]);
+        assert_eq!(job.message, "1 of 3 failed");
+
+        // Nothing was read at all: failed, and what each device said is kept.
+        let started = app
+            .rpc("collect.run", json!({"id": unreachable["id"]}))
+            .await
+            .unwrap();
+        let job = jobs::wait(app, started["job_id"].as_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(job.state, jobs::JobState::Failed);
+        assert!(job.error.unwrap().contains("monitor-only"));
+        let result = job.result.unwrap();
+        assert_eq!(result["failed"], 1);
+        assert_eq!(result["devices"][0]["name"], "ghost");
+
         assert_eq!(latest_all(app, Kind::Vlans).unwrap().len(), 2);
         assert_eq!(
             app.rpc("collect.run", json!({})).await.unwrap_err().code,
             "invalid"
         );
+    }
+
+    #[tokio::test]
+    async fn a_device_that_answers_and_gives_nothing_has_failed() {
+        let lab = lab(builder(), &["SW1"]).await;
+        let app = &lab.app;
+        lab.fake("SW1").with(|state| {
+            state.outputs.insert(
+                "show vlan brief".into(),
+                "% Invalid input detected at '^' marker.".into(),
+            );
+        });
+        let run = async |kinds: Value| {
+            let params = json!({"id": lab.id("SW1"), "kinds": kinds});
+            let started = app.rpc("collect.run", params).await.unwrap();
+            jobs::wait(app, started["job_id"].as_str().unwrap())
+                .await
+                .unwrap()
+        };
+
+        let nothing = run(json!(["vlans"])).await;
+        assert_eq!(nothing.state, jobs::JobState::Failed, "{:?}", nothing.log);
+        let error = nothing.error.unwrap();
+        assert!(
+            error.starts_with("nothing could be read: vlans: "),
+            "{error}"
+        );
+        let result = nothing.result.unwrap();
+        assert_eq!(result["failed"], 1);
+        assert_eq!(result["devices"][0]["error"], json!(error));
+
+        // One of two was read: the other is a problem and no failure.
+        let some = run(json!(["facts", "vlans"])).await;
+        assert_eq!(some.state, jobs::JobState::Succeeded);
+        assert!(some.failed.is_empty());
+        assert_eq!(some.result.unwrap()["failed"], 0);
+
+        // What the platform has no read for was never going to come.
+        let unsupported = run(json!(["radio"])).await;
+        assert_eq!(unsupported.state, jobs::JobState::Succeeded);
+
+        // It was not read either: with the other out of reach, nobody was.
+        let ghost = app
+            .rpc(
+                "devices.create",
+                json!({"name": "ghost", "address": "192.0.2.9", "transport": "none"}),
+            )
+            .await
+            .unwrap();
+        let params = json!({"device_ids": [lab.id("SW1"), ghost["id"]], "kinds": ["radio"]});
+        let started = app.rpc("collect.run", params).await.unwrap();
+        let none = jobs::wait(app, started["job_id"].as_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(none.state, jobs::JobState::Failed);
+        assert_eq!(
+            none.error.as_deref(),
+            Some("1 of 2 failed, 1 skipped; it worked for none")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_collection_is_cancelled_and_names_who_was_not_asked() {
+        let lab = lab(builder(), &["SW1", "SW2", "SW3", "SW4", "SW5", "SW6"]).await;
+        let app = &lab.app;
+        // Somebody else is at work on four of them, and four are read at a
+        // time: with SW1 done, those four wait and SW6 has not had its turn.
+        let mut busy = Vec::new();
+        for name in ["SW2", "SW3", "SW4", "SW5"] {
+            let cli = connect::cli(app, &lab.id(name), CliOptions::default()).await;
+            busy.push(cli.unwrap());
+        }
+        let started = app
+            .rpc(
+                "collect.run",
+                json!({"device_ids": lab.ids(), "kinds": ["vlans"]}),
+            )
+            .await
+            .unwrap();
+        let job_id = started["job_id"].as_str().unwrap();
+        while jobs::get(app, job_id).unwrap().done == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        app.rpc("jobs.cancel", json!({"id": job_id})).await.unwrap();
+        let job = jobs::wait(app, job_id).await.unwrap();
+
+        assert_eq!(job.state, jobs::JobState::Cancelled);
+        assert!(job.failed.is_empty(), "nobody failed: {:?}", job.failed);
+        let result = job.result.expect("what was read is still said");
+        assert_eq!(result["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(result["devices"][0]["name"], "SW1");
+        assert_eq!(result["not_asked"], json!([lab.id("SW6")]));
+        assert_eq!(
+            result["interrupted"],
+            json!([lab.id("SW2"), lab.id("SW3"), lab.id("SW4"), lab.id("SW5")])
+        );
+        assert!(job.log.iter().any(|line| {
+            line.device_id == Some(lab.id("SW6")) && line.message.starts_with("not asked")
+        }));
+        for cli in busy {
+            cli.close().await;
+        }
     }
 }

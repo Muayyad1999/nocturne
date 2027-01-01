@@ -21,18 +21,32 @@
 //!   only when the whole of it matches the pattern the stack declares, and the
 //!   command is sent only when the line with the name in it is read-only
 //!   ([`row_command`]).
+//!
+//! The section itself is in [`RadioSpec`]: what it may say in `schema`, what
+//! it must satisfy to load in `check`, what its tables make of a radio that was
+//! read in `rows`, and the rows its operations give in `operation`.
+
+mod check;
+mod operation;
+mod rows;
+mod schema;
+#[cfg(test)]
+mod section_tests;
 
 use std::ops::Range;
 
-use indexmap::IndexMap;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
 
 use crate::expr::Expressions;
 use crate::model::Kind;
 use crate::parse::is_log_echo;
 use crate::policy::{Classification, CommandClass, Policy};
 use crate::profile::{CollectStep, Per, Platform, Profile, field_list, first_line};
+
+pub(crate) use check::check_section;
+pub use operation::{AllowedRow, DeviceInstant, GuardEntry, Heard, ScanEntry};
+pub(crate) use rows::{capped, complete, listed, strip};
+pub use schema::*;
 
 /// The one value a `per: row` command takes, written `{interface}` in it.
 const INTERFACE: &str = "interface";
@@ -41,30 +55,6 @@ const INTERFACE: &str = "interface";
 /// device is at hand, so a `per: row` command is judged with these in it. What
 /// is sent is judged again, with the name the radio really has.
 const SAMPLES: [&str; 6] = ["wlan1", "radio0", "Dot11Radio0", "ath0", "1", "0/0"];
-
-/// The `radio:` section.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct RadioSpec {
-    /// By name. A stack is called by the word its menu has on the device: that
-    /// word is what tells "no such menu" from any other refusal.
-    pub stacks: IndexMap<String, RadioStack>,
-}
-
-impl RadioSpec {
-    pub fn is_empty(&self) -> bool {
-        self.stacks.is_empty()
-    }
-}
-
-/// One radio stack.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct RadioStack {
-    /// What may be put into a command: the name it has there (`interface`)
-    /// and the pattern the whole of the value must match.
-    pub values: IndexMap<String, String>,
-}
 
 impl CollectStep {
     /// The stack this step lists: whose radios, or whose peers, its rows are.
@@ -92,6 +82,12 @@ pub fn row_command(
         .get(stack)
         .and_then(|stack| stack.values.get(INTERFACE))
         .ok_or_else(|| format!("`radio.stacks.{stack}.values` has no pattern for `interface`"))?;
+    if !interface.is_ascii() {
+        return Err(
+            "its name has letters beyond ASCII, and a device that loses them on the command line would answer for another radio"
+                .into(),
+        );
+    }
     if !admits(pattern, interface) {
         return Err(format!(
             "its name does not match `{pattern}`, and nothing else is put into a command"
@@ -172,10 +168,13 @@ fn put(command: &str, interface: &str) -> String {
 }
 
 /// Whether a value may be put into a command: the pattern matches all of it,
-/// and not a part, and no control character is in it, whatever the pattern
-/// says of those: a line break ends one command and begins the next.
+/// and not a part, and, whatever the pattern says of those, nothing in it is a
+/// control character (a line break ends one command and begins the next) or
+/// beyond ASCII. RouterOS 7 throws such letters away as they are typed, so the
+/// name of one radio would become that of another.
 fn admits(pattern: &str, value: &str) -> bool {
     !value.trim().is_empty()
+        && value.is_ascii()
         && !value.chars().any(char::is_control)
         && whole(pattern).is_ok_and(|pattern| pattern.is_match(value))
 }
@@ -219,30 +218,6 @@ fn literal(pattern: &str) -> String {
         });
     }
     text
-}
-
-/// Everything about the `radio:` section that can be wrong without a device.
-pub(crate) fn check_section(problems: &mut Vec<String>, spec: &RadioSpec) {
-    for (name, stack) in &spec.stacks {
-        let at = format!("radio.stacks.{name}");
-        if name.is_empty()
-            || !name
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
-        {
-            problems.push(format!(
-                "{at}: call a stack by the one word its menu has on the device (letters, digits, `-` and `_`)"
-            ));
-        }
-        for (value, pattern) in &stack.values {
-            if let Err(err) = whole(pattern) {
-                problems.push(format!(
-                    "{at}.values.{value}: invalid regular expression `{pattern}` ({})",
-                    first_line(&err.to_string())
-                ));
-            }
-        }
-    }
 }
 
 /// What can be wrong with the keys of a step that have to do with radio
@@ -310,6 +285,21 @@ pub(crate) fn check_step(
             "map.stack",
             "leave it out: the step's own `stack` says it for every row".into(),
         );
+    }
+    if let Some(spec) = profile
+        .radio
+        .stacks
+        .get(stack)
+        .filter(|_| kind == Kind::Radio)
+    {
+        for field in step.map.keys() {
+            if let Some(key) = rows::filled_by_the_stack(spec, field) {
+                problem(
+                    &format!("map.{field}"),
+                    format!("leave it out: `radio.stacks.{stack}.{key}` says it for every radio"),
+                );
+            }
+        }
     }
 
     if !step.absent.is_empty() && step.lists_stack().is_none() {
@@ -399,6 +389,11 @@ pub(crate) fn check_step(
                 "`{{{name}}}` cannot be filled in: `{{interface}}` is the only value a row gives a command"
             ),
         );
+    }
+    if let Some(spec) = profile.radio.stacks.get(stack) {
+        for text in check::more_than_a_value(&step.command, &spec.values) {
+            problem("command", text);
+        }
     }
     if profile
         .radio
@@ -882,6 +877,10 @@ collect:
             (".*", "", false),
             (".*", "  ", false),
             ("(?s).*", "tower A", true),
+            // RouterOS 7 drops the letter as it is typed, and `wlan1` is
+            // another radio. `\w` has every alphabet's letters in it.
+            (r"\w+", "wlan1\u{0645}", false),
+            (r"\w+", "wlan1", true),
         ] {
             assert_eq!(admits(pattern, name), admitted, "{pattern:?} for {name:?}");
         }
@@ -1542,7 +1541,7 @@ collect:
     async fn a_radio_whose_name_is_not_a_plain_word_is_listed_and_not_monitored() {
         let mut device = both_stacks().with(
             WIRELESS,
-            "0 R name=\"wlan1\" frequency=5180\n1 R name=\"tower A\" frequency=5500\n2 R name=\"b once; /system reboot\" frequency=5520\n",
+            "0 R name=\"wlan1\" frequency=5180\n1 R name=\"tower A\" frequency=5500\n2 R name=\"b once; /system reboot\" frequency=5520\n3 R name=\"wlan1\u{0645}\" frequency=5540\n",
         );
         let snapshot = collect(STACKS, &mut device, &[Kind::Radio]).await;
         assert_eq!(
@@ -1558,6 +1557,7 @@ collect:
                 ("wlan1", Some(5180), Some(-104)),
                 ("tower A", Some(5500), None),
                 ("b once; /system reboot", Some(5520), None),
+                ("wlan1\u{0645}", Some(5540), None),
                 ("wlan60-1", Some(58320), None),
             ]
         );
@@ -1573,13 +1573,14 @@ collect:
         let (code, message) = problem(&snapshot);
         assert_eq!(code, ProblemCode::Partial);
         assert!(
-            message.starts_with("2 radios were listed and not asked for more")
+            message.starts_with("3 radios were listed and not asked for more")
                 && message.contains("\"tower A\": its name does not match `[A-Za-z0-9._-]+`")
-                && message.contains("\"b once; /system reboot\": its name does not match"),
+                && message.contains("\"b once; /system reboot\": its name does not match")
+                && message.contains("\"wlan1\u{0645}\": its name has letters beyond ASCII"),
             "{message}"
         );
         let refused: Vec<_> = snapshot.steps.iter().filter(|step| !step.ok).collect();
-        assert_eq!(refused.len(), 2, "{refused:#?}");
+        assert_eq!(refused.len(), 3, "{refused:#?}");
         for step in refused {
             assert_eq!(step.command, "/interface wireless monitor {interface} once");
         }

@@ -678,8 +678,37 @@ pub fn bare_mac(text: &str) -> Option<String> {
     if trimmed.len() < 12 {
         return None;
     }
+    // As nearly every table writes it. The long way finds the maker and writes
+    // the address in five spellings, for each of half a million rows.
+    if let Some(bare) = plain_mac(trimmed.as_bytes()) {
+        return Some(bare);
+    }
     let info = nocturne_tools::mac::info(trimmed).ok()?;
     Some(info.bare)
+}
+
+/// `00:1b:21:aa:00:55`, `00-1B-21-AA-00-55`, `001b.21aa.0055`; `None` for every
+/// other spelling.
+fn plain_mac(text: &[u8]) -> Option<String> {
+    let between: &[usize] = match text.len() {
+        17 if matches!(text[2], b':' | b'-') => &[2, 5, 8, 11, 14],
+        14 if text[4] == b'.' => &[4, 9],
+        _ => return None,
+    };
+    let sign = text[between[0]];
+    let mut bare = String::with_capacity(12);
+    for (at, byte) in text.iter().enumerate() {
+        if between.contains(&at) {
+            if *byte != sign {
+                return None;
+            }
+        } else if byte.is_ascii_hexdigit() {
+            bare.push(char::from(byte.to_ascii_lowercase()));
+        } else {
+            return None;
+        }
+    }
+    Some(bare)
 }
 
 /// 12 hex digits as `aa:bb:cc:dd:ee:ff`.
@@ -740,6 +769,21 @@ mod tests {
             "001b21aabbcc",
         ] {
             assert_eq!(bare_mac(text).as_deref(), Some("001b21aabbcc"), "{text}");
+        }
+        // The short way says what the long one does, or leaves it to that one.
+        for text in [
+            "00:1b:21:AA:bb:cc",
+            "00-1B-21-AA-BB-CC",
+            "001b.21aa.BBcc",
+            "00:1b:21:aa:bb-cc",
+            "00:1b:21:aa:bb:cg",
+            "001b.21aabb.cc",
+            "001b:21aa:bbcc",
+            "00:1b:21:aa:bb:c\u{e9}",
+            "000:1b:21:aa:b:cc",
+        ] {
+            let long = nocturne_tools::mac::info(text).ok().map(|info| info.bare);
+            assert_eq!(bare_mac(text), long, "{text}");
         }
         assert_eq!(bare_mac("core1"), None);
         assert_eq!(bare_mac("switch-upstairs"), None);

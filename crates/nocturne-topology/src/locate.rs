@@ -9,7 +9,8 @@
 //! All of it in one network. A twin learns the same MAC addresses as the
 //! original, on ports nobody can walk to; see [`crate::ask`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
 
 use nocturne_app::App;
@@ -67,6 +68,14 @@ pub struct Located {
     pub also_in: Vec<Network>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mac: Option<String>,
+    /// When the ARP table was read that gives an IP address asked for this MAC
+    /// address. An address changes hands; the MAC tables may be younger.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mac_at: Option<i64>,
+    /// The MAC addresses other ARP tables have for it, each with the time of
+    /// the youngest of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_macs: Vec<MacAt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ip: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -79,6 +88,13 @@ pub struct Located {
     /// The reasoning, step by step. With more than one network the first
     /// step says which was looked in.
     pub how: Vec<String>,
+}
+
+/// What an ARP table said at one moment.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MacAt {
+    pub mac: String,
+    pub at: i64,
 }
 
 /// Why a network has no answer, and at which step it ran out.
@@ -101,6 +117,8 @@ fn everything(collected: &Collected) -> BTreeSet<String> {
 /// explain how.
 struct Resolved {
     mac: String,
+    mac_at: Option<i64>,
+    other_macs: Vec<MacAt>,
     ip: Option<String>,
     how: Vec<String>,
 }
@@ -109,85 +127,218 @@ fn is_address(query: &str) -> bool {
     query.parse::<IpAddr>().is_ok() || bare_mac(query).is_some()
 }
 
-/// Whether a network has seen an address: in an ARP table, or for a MAC
-/// address in a MAC table. That a device has it is not enough: those tables
-/// are all there is to find a port with, and a network is not to be offered
-/// that would answer "not found".
-fn has_seen(collected: &Collected, address: &str) -> bool {
-    if address.parse::<IpAddr>().is_ok() {
-        return collected.has_arp_for(address);
+/// A network with its tables turned round, so that a thousand addresses are
+/// looked up and not searched for a thousand times.
+struct Tables<'a> {
+    collected: &'a Collected,
+    /// By MAC address, the addresses ARP tables have for it.
+    addresses: BTreeMap<String, BTreeSet<String>>,
+    /// By IP address: MAC address, whose table, when. The newest first.
+    macs: HashMap<String, Vec<(String, &'a str, i64)>>,
+    /// Every MAC address a switch has learnt.
+    learnt: HashSet<String>,
+    /// On which ports each was seen. Only the network that answers needs it.
+    seen: OnceCell<BTreeMap<String, Vec<Sighting>>>,
+}
+
+impl<'a> Tables<'a> {
+    fn new(collected: &'a Collected) -> Tables<'a> {
+        let mut macs: HashMap<String, Vec<(String, &str, i64)>> = HashMap::new();
+        for (device_id, aged) in &collected.arp {
+            for entry in &aged.rows {
+                if let Some(mac) = bare_mac(&entry.mac) {
+                    let ip = entry.ip.trim().to_ascii_lowercase();
+                    macs.entry(ip).or_default().push((mac, device_id, aged.at));
+                }
+            }
+        }
+        for found in macs.values_mut() {
+            found.sort_by(|a, b| b.2.cmp(&a.2).then(a.1.cmp(b.1)));
+        }
+        Tables {
+            collected,
+            addresses: endpoints::arp_index(collected),
+            macs,
+            learnt: collected
+                .mac_table
+                .values()
+                .flat_map(|aged| &aged.rows)
+                .filter_map(|entry| bare_mac(&entry.mac))
+                .collect(),
+            seen: OnceCell::new(),
+        }
     }
-    let mut arp = collected.arp.values().flat_map(|aged| &aged.rows);
-    let wanted = bare_mac(address);
-    let mut learnt = collected.mac_table.values().flat_map(|aged| &aged.rows);
-    wanted.is_some()
-        && (learnt.any(|entry| bare_mac(&entry.mac) == wanted)
-            || arp.any(|entry| bare_mac(&entry.mac) == wanted))
+
+    /// Whether this network has seen an address: in an ARP table, or for a MAC
+    /// address in a MAC table. That a device has it is not enough: those tables
+    /// are all there is to find a port with, and a network is not to be offered
+    /// that would answer "not found".
+    fn has_seen(&self, address: &str) -> bool {
+        if address.parse::<IpAddr>().is_ok() {
+            return self.macs.contains_key(&address.to_ascii_lowercase());
+        }
+        bare_mac(address)
+            .is_some_and(|mac| self.learnt.contains(&mac) || self.addresses.contains_key(&mac))
+    }
+
+    fn sightings(&self, config: &Settings, mac: &str) -> Vec<Sighting> {
+        let seen = self.seen.get_or_init(|| {
+            let scope = everything(self.collected);
+            let reported = physical::build(self.collected, &scope);
+            endpoints::sightings(
+                self.collected,
+                &scope,
+                &reported.network_ports,
+                config.endpoint_max_macs as usize,
+            )
+        });
+        seen.get(mac).cloned().unwrap_or_default()
+    }
+}
+
+/// Everything one call looks in.
+struct Search<'a> {
+    config: Settings,
+    networks: &'a Networks,
+    tables: Vec<Tables<'a>>,
+}
+
+impl<'a> Search<'a> {
+    fn new(app: &App, networks: &'a Networks) -> AppResult<Search<'a>> {
+        Ok(Search {
+            config: settings::get(app, SETTINGS_SECTION)?,
+            networks,
+            tables: networks.all().map(Tables::new).collect(),
+        })
+    }
+
+    fn tables_of(&self, collected: &Collected) -> &Tables<'a> {
+        self.tables
+            .iter()
+            .find(|tables| std::ptr::eq(tables.collected, collected))
+            .expect("every network has its tables")
+    }
+
+    fn locate(&self, query: &str, lab_id: Option<&str>) -> AppResult<Located> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Err(AppError::invalid(
+                "give an IP address, a MAC address or a device name to look for",
+            ));
+        }
+        let named = if is_address(query) {
+            Named::Address(query)
+        } else {
+            Named::Device(query)
+        };
+        let Asked {
+            collected,
+            also_in,
+            several,
+        } = ask::which(self.networks, lab_id, &[named], |collected, address| {
+            self.tables_of(collected).has_seen(address)
+        })?;
+        let tables = self.tables_of(collected);
+        let resolved = match named {
+            Named::Address(address) => resolve_address(tables, address),
+            Named::Device(name) => {
+                // Without `lab_id` every network was asked for a device of that name.
+                let place = match lab_id {
+                    Some(lab_id) if !lab_id.trim().is_empty() => ask::called(&collected.network),
+                    _ => "the inventory".to_string(),
+                };
+                resolve_name(collected, name, &place)
+            }
+        };
+        let mut resolved = resolved.map_err(|Unanswered { step, message }| {
+            AppError::new("not_found", message).with_details(json!({
+                "query": query,
+                "step": step,
+                "network": collected.network,
+                "also_in": also_in,
+            }))
+        })?;
+        if several {
+            let place = ask::called(&collected.network);
+            resolved.how.insert(0, format!("looked in {place}"));
+        }
+        Ok(search(tables, &self.config, resolved, also_in))
+    }
 }
 
 /// Find where a host is.
 pub async fn locate(app: &App, params: &Params) -> AppResult<Located> {
-    let query = params.query.trim();
-    if query.is_empty() {
-        return Err(AppError::invalid(
-            "give an IP address, a MAC address or a device name to look for",
-        ));
-    }
-    let config: Settings = settings::get(app, SETTINGS_SECTION)?;
     let networks = Networks::load(app).await?;
-    let named = if is_address(query) {
-        Named::Address(query)
-    } else {
-        Named::Device(query)
-    };
-    let Asked {
-        collected,
-        also_in,
-        several,
-    } = ask::which(&networks, params.lab_id.as_deref(), &[named], has_seen)?;
-    let resolved = match named {
-        Named::Address(address) => resolve_address(collected, address),
-        Named::Device(name) => {
-            // Without `lab_id` every network was asked for a device of that name.
-            let place = match &params.lab_id {
-                Some(lab_id) if !lab_id.trim().is_empty() => ask::called(&collected.network),
-                _ => "the inventory".to_string(),
-            };
-            resolve_name(collected, name, &place)
-        }
-    };
-    let mut resolved = resolved.map_err(|Unanswered { step, message }| {
-        AppError::new("not_found", message).with_details(json!({
-            "query": query,
-            "step": step,
-            "network": collected.network,
-            "also_in": also_in,
-        }))
-    })?;
-    if several {
-        let place = ask::called(&collected.network);
-        resolved.how.insert(0, format!("looked in {place}"));
+    Search::new(app, &networks)?.locate(&params.query, params.lab_id.as_deref())
+}
+
+/// The most addresses one call looks for.
+pub const MOST_QUERIES: usize = 1000;
+
+#[derive(Debug, Deserialize)]
+pub struct HostsParams {
+    /// IP or MAC addresses, or device names, [`MOST_QUERIES`] at most.
+    pub queries: Vec<String>,
+    /// As for [`Params`], and the same for all of them.
+    #[serde(default)]
+    pub lab_id: Option<String>,
+}
+
+/// The answer to one query of many.
+#[derive(Debug, Serialize)]
+pub struct HostRow {
+    pub query: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub found: Option<Located>,
+    /// Why there is no answer, as `locate.host` would have refused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<AppError>,
+}
+
+/// Find where many hosts are, reading the tables once. One query that leads
+/// nowhere is that row's answer and not the end of the others.
+pub async fn locate_many(app: &App, params: HostsParams) -> AppResult<Vec<HostRow>> {
+    if params.queries.len() > MOST_QUERIES {
+        return Err(AppError::invalid(format!(
+            "{} addresses at once; ask for {MOST_QUERIES} at most",
+            params.queries.len()
+        )));
     }
-    Ok(search(collected, &config, resolved, also_in))
+    let networks = Networks::load(app).await?;
+    let search = Search::new(app, &networks)?;
+    Ok(params
+        .queries
+        .into_iter()
+        .map(|query| {
+            let (found, error) = match search.locate(&query, params.lab_id.as_deref()) {
+                Ok(found) => (Some(found), None),
+                Err(error) => (None, Some(error)),
+            };
+            HostRow {
+                query,
+                found,
+                error,
+            }
+        })
+        .collect())
 }
 
 /// Look for a MAC address in the MAC tables of one network.
 fn search(
-    collected: &Collected,
+    tables: &Tables,
     config: &Settings,
     resolved: Resolved,
     also_in: Vec<Network>,
 ) -> Located {
-    let Resolved { mac, ip, mut how } = resolved;
-    let scope = everything(collected);
-    let reported = physical::build(collected, &scope);
-    let seen = endpoints::sightings(
-        collected,
-        &scope,
-        &reported.network_ports,
-        config.endpoint_max_macs as usize,
-    );
-    let sightings: Vec<Sighting> = seen.get(&mac).cloned().unwrap_or_default();
+    let Resolved {
+        mac,
+        mac_at,
+        other_macs,
+        ip,
+        mut how,
+    } = resolved;
+    let collected = tables.collected;
+    let sightings = tables.sightings(config, &mac);
     let best = endpoints::best_sighting(&sightings);
     if sightings.is_empty() {
         how.push(format!(
@@ -309,6 +460,8 @@ fn search(
         also_in,
         vendor: nocturne_tools::mac::vendor(&pretty(&mac)),
         mac: Some(pretty(&mac)),
+        mac_at,
+        other_macs,
         ip,
         locations,
         best,
@@ -317,7 +470,7 @@ fn search(
 }
 
 /// An IP or a MAC address.
-fn resolve_address(collected: &Collected, address: &str) -> Result<Resolved, Unanswered> {
+fn resolve_address(tables: &Tables, address: &str) -> Result<Resolved, Unanswered> {
     let mut how = Vec::new();
     if address.parse::<IpAddr>().is_err()
         && let Some(mac) = bare_mac(address)
@@ -326,7 +479,8 @@ fn resolve_address(collected: &Collected, address: &str) -> Result<Resolved, Una
             "`{address}` read as the MAC address {}",
             pretty(&mac)
         ));
-        let ip = endpoints::arp_index(collected)
+        let ip = tables
+            .addresses
             .get(&mac)
             .and_then(|ips| ips.iter().next().cloned());
         if let Some(ip) = &ip {
@@ -335,21 +489,17 @@ fn resolve_address(collected: &Collected, address: &str) -> Result<Resolved, Una
                 pretty(&mac)
             ));
         }
-        return Ok(Resolved { mac, ip, how });
+        return Ok(Resolved {
+            mac,
+            mac_at: None,
+            other_macs: Vec::new(),
+            ip,
+            how,
+        });
     }
 
     let wanted = address.to_ascii_lowercase();
-    let mut found: Vec<(String, String, i64)> = Vec::new();
-    for (device_id, aged) in &collected.arp {
-        for entry in &aged.rows {
-            if entry.ip.trim().eq_ignore_ascii_case(&wanted)
-                && let Some(mac) = bare_mac(&entry.mac)
-            {
-                found.push((mac, device_id.clone(), aged.at));
-            }
-        }
-    }
-    found.sort_by(|a, b| b.2.cmp(&a.2).then(a.1.cmp(&b.1)));
+    let found = tables.macs.get(&wanted).map_or(&[][..], Vec::as_slice);
     let Some((mac, device_id, at)) = found.first().cloned() else {
         return Err(Unanswered {
             step: "arp",
@@ -362,19 +512,31 @@ fn resolve_address(collected: &Collected, address: &str) -> Result<Resolved, Una
     how.push(format!(
         "{address} is at {} in the ARP table of {} (collected {})",
         pretty(&mac),
-        collected.name_of(&device_id),
+        tables.collected.name_of(device_id),
         timestamp(at)
     ));
-    let distinct: BTreeSet<&String> = found.iter().map(|(mac, ..)| mac).collect();
-    if distinct.len() > 1 {
+    // The newest first, so the first of each is its youngest.
+    let mut other_macs: Vec<MacAt> = Vec::new();
+    for (other, _, at) in found {
+        let other = pretty(other);
+        if other != pretty(&mac) && !other_macs.iter().any(|known| known.mac == other) {
+            other_macs.push(MacAt {
+                mac: other,
+                at: *at,
+            });
+        }
+    }
+    if !other_macs.is_empty() {
         how.push(format!(
             "{} different MAC addresses are recorded for {address}; the most recently collected \
              one is used",
-            distinct.len()
+            other_macs.len() + 1
         ));
     }
     Ok(Resolved {
         mac,
+        mac_at: Some(at),
+        other_macs,
         ip: Some(wanted),
         how,
     })
@@ -475,6 +637,8 @@ fn resolve_name(collected: &Collected, query: &str, place: &str) -> Result<Resol
     ));
     Ok(Resolved {
         mac,
+        mac_at: None,
+        other_macs: Vec::new(),
         ip: Some(device.address.clone()).filter(|address| !address.is_empty()),
         how,
     })

@@ -2,6 +2,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ChevronsUpDown, Columns3, Ellipsis } from 'lucide-react';
 import {
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -20,6 +21,7 @@ import { Icon } from '../Icon';
 import { MenuPopup, type MenuEntry } from '../Menu';
 import type { AnchorPoint } from '../overlay/useFloating';
 import { Skeleton } from '../Skeleton';
+import { entriesOf, holdOrder, inGroups, type HeldOrder } from './order';
 import { isSortable, nextSort, sortRows, type SortValue, type TableSort } from './sort';
 import styles from './Table.module.css';
 
@@ -53,6 +55,26 @@ export interface TableSelection {
   onChange: (selected: Set<string>) => void;
 }
 
+/** Rows under headings: cameras by building, sessions by site. */
+export interface TableGroups<T> {
+  /** The key of the group a row belongs to. */
+  of: (row: T) => string;
+  /** The groups in order. One that is not named here comes after them. */
+  order: readonly string[];
+  /** What stands in the heading, over the whole width. */
+  heading: (key: string, rows: readonly T[]) => ReactNode;
+  /** The group in words, for the checkbox that selects all of it. */
+  label: (key: string) => string;
+}
+
+/** What a table shows at this moment, for whatever writes it down as it stands. */
+export interface TableView {
+  /** Ids of the visible columns, in order. */
+  columns: readonly string[];
+  /** Keys of the rows, in the order they stand in. */
+  keys: readonly string[];
+}
+
 export interface TableProps<T> {
   columns: readonly TableColumn<T>[];
   rows: readonly T[];
@@ -83,6 +105,17 @@ export interface TableProps<T> {
   fill?: boolean;
   /** Caps the height (a number is pixels); the table then scrolls inside. */
   maxHeight?: number | string;
+  /** Puts the rows under headings. Sorting then sorts inside each group. */
+  groups?: TableGroups<T>;
+  /**
+   * Keeps the order while the pointer is over the rows, so that an update
+   * never moves a row away from under a click; new rows come last until the
+   * pointer leaves. The text names what is being asked for: when it changes
+   * (another filter), the order is the new one's at once.
+   */
+  steady?: string;
+  /** Told which columns and rows are shown, and in which order, whenever that changes. */
+  onView?: (view: TableView) => void;
   className?: string;
 }
 
@@ -137,6 +170,9 @@ export function Table<T>({
   rowActions,
   fill = false,
   maxHeight,
+  groups,
+  steady,
+  onView,
   className,
   ...rest
 }: TableProps<T>) {
@@ -151,15 +187,27 @@ export function Table<T>({
   };
 
   const visibleColumns = columns.filter((column) => column.required || !hidden.has(column.id));
-  const sortedRows = useMemo(() => sortRows(rows, columns, sort), [rows, columns, sort]);
+  const [held, setHeld] = useState<HeldOrder | null>(null);
+  const holding = steady !== undefined && held?.of === steady ? held : null;
+  const sortedRows = useMemo(
+    () => inGroups(holdOrder(sortRows(rows, columns, sort), rowKey, holding), groups),
+    [rows, columns, sort, rowKey, holding, groups],
+  );
   const keys = useMemo(() => sortedRows.map(rowKey), [sortedRows, rowKey]);
+  // Headings are lines of the table like its rows, or the virtualised height
+  // would be wrong by one line a group.
+  const { entries, entryOfRow } = useMemo(() => entriesOf(sortedRows, groups?.of), [sortedRows, groups]);
+
+  const columnIds = visibleColumns.map((column) => column.id).join('\n');
+  const tellView = useEffectEvent(() => onView?.({ columns: columnIds.split('\n'), keys }));
+  useEffect(() => tellView(), [columnIds, keys]);
 
   // Virtualisation: only the rows in view (plus a margin) are rendered.
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowHeight = ROW_HEIGHT[density];
   const virtual = sortedRows.length > VIRTUALIZE_ABOVE;
   const virtualizer = useVirtualizer({
-    count: sortedRows.length,
+    count: entries.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowHeight,
     overscan: 12,
@@ -168,7 +216,7 @@ export function Table<T>({
   });
   const virtualItems = virtual ? virtualizer.getVirtualItems() : [];
   const firstIndex = virtual ? (virtualItems[0]?.index ?? 0) : 0;
-  const lastIndex = virtual ? (virtualItems.at(-1)?.index ?? -1) : sortedRows.length - 1;
+  const lastIndex = virtual ? (virtualItems.at(-1)?.index ?? -1) : entries.length - 1;
 
   // One row is in the tab order; arrow keys move between rows.
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
@@ -189,7 +237,7 @@ export function Table<T>({
     if (key === undefined) return;
     setFocusedKey(key);
     pendingFocus.current = key;
-    if (virtual) virtualizer.scrollToIndex(target);
+    if (virtual) virtualizer.scrollToIndex(entryOfRow[target] ?? target);
   };
 
   // Selection
@@ -209,6 +257,15 @@ export function Table<T>({
       else next.delete(each);
     }
     lastToggled.current = index;
+    selection.onChange(next);
+  };
+  const toggleGroup = (members: readonly T[], all: boolean) => {
+    if (!selection) return;
+    const next = new Set(selection.selected);
+    for (const member of members) {
+      if (all) next.delete(rowKey(member));
+      else next.add(rowKey(member));
+    }
     selection.onChange(next);
   };
   const toggleAll = () => {
@@ -288,13 +345,20 @@ export function Table<T>({
       data-bounded={(virtual && !fill && maxHeight === undefined) || undefined}
       style={{ maxHeight }}
     >
-      <div ref={scrollRef} className={styles.scroll}>
+      <div
+        ref={scrollRef}
+        className={styles.scroll}
+        onPointerMove={
+          steady === undefined || holding ? undefined : () => setHeld({ of: steady, keys })
+        }
+        onPointerLeave={steady === undefined ? undefined : () => setHeld(null)}
+      >
         <table
           className={styles.grid}
           style={{ minWidth }}
           aria-label={rest['aria-label']}
           aria-busy={loading || undefined}
-          aria-rowcount={virtual ? sortedRows.length + 1 : undefined}
+          aria-rowcount={virtual ? entries.length + 1 : undefined}
         >
           <colgroup>
             {selection && <col style={{ width: CHECK_COLUMN_WIDTH }} />}
@@ -341,6 +405,9 @@ export function Table<T>({
                         onClick={() => {
                           const next = nextSort(sort, column.id);
                           setSort(next);
+                          // The press asked for another order; the one that
+                          // was held for the pointer is over.
+                          setHeld(null);
                           remember({ sort: next, hidden: [...hidden] });
                         }}
                       >
@@ -409,8 +476,29 @@ export function Table<T>({
                 <td colSpan={columnCount} className={styles.spacer} style={{ height: firstIndex * rowHeight }} />
               </tr>
             )}
-            {sortedRows.slice(firstIndex, lastIndex + 1).map((row, offset) => {
-              const index = firstIndex + offset;
+            {entries.slice(firstIndex, lastIndex + 1).map((entry, offset) => {
+              const line = firstIndex + offset;
+              if (entry.kind === 'heading') {
+                const chosen = entry.rows.filter((member) => selected?.has(rowKey(member))).length;
+                return (
+                  <tr key={`heading ${entry.key}`} className={styles.group} aria-rowindex={virtual ? line + 2 : undefined}>
+                    {selection && (
+                      <td className={styles.checkCell}>
+                        <Checkbox
+                          aria-label={`Select all: ${groups?.label(entry.key) ?? entry.key}`}
+                          checked={chosen === entry.rows.length}
+                          indeterminate={chosen > 0 && chosen < entry.rows.length}
+                          onChange={() => toggleGroup(entry.rows, chosen === entry.rows.length)}
+                        />
+                      </td>
+                    )}
+                    <th colSpan={columnCount - (selection ? 1 : 0)} scope="colgroup">
+                      {groups?.heading(entry.key, entry.rows)}
+                    </th>
+                  </tr>
+                );
+              }
+              const { row, index } = entry;
               const key = keys[index] ?? '';
               const isSelected = selected?.has(key) ?? false;
               return (
@@ -420,7 +508,7 @@ export function Table<T>({
                   className={styles.row}
                   tabIndex={key === tabStop ? 0 : -1}
                   aria-selected={selection ? isSelected : undefined}
-                  aria-rowindex={virtual ? index + 2 : undefined}
+                  aria-rowindex={virtual ? line + 2 : undefined}
                   onFocus={(event) => {
                     if (event.target === event.currentTarget) setFocusedKey(key);
                   }}
@@ -459,12 +547,12 @@ export function Table<T>({
                 </tr>
               );
             })}
-            {virtual && lastIndex < sortedRows.length - 1 && (
+            {virtual && lastIndex < entries.length - 1 && (
               <tr aria-hidden="true">
                 <td
                   colSpan={columnCount}
                   className={styles.spacer}
-                  style={{ height: (sortedRows.length - 1 - lastIndex) * rowHeight }}
+                  style={{ height: (entries.length - 1 - lastIndex) * rowHeight }}
                 />
               </tr>
             )}

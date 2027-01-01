@@ -1027,17 +1027,26 @@ pub fn poll_now(app: &App, params: PollNowParams) -> AppResult<serde_json::Value
             let mut down = 0;
             let mut unknown = 0;
             let mut failed = 0;
+            let mut cancelled = 0;
             for (id, result) in ids.iter().zip(&results) {
                 match result {
+                    // Nothing the device did: it is no failure of its own.
+                    Err(error) if error.code == "cancelled" => {
+                        cancelled += 1;
+                        ctx.device(id, "warn", "not polled: cancelled first");
+                    }
                     Ok(poll) if poll.ok => {
                         up += 1;
                         ctx.device(id, "info", format!("`{}` answered", poll.device));
                     }
+                    // Not down, and not a poll that worked either: nobody
+                    // knows more of the device than before. The line says why,
+                    // and where that is the locked vault, so does the job.
                     Ok(poll) if poll.unknown => {
                         unknown += 1;
                         ctx.device(
                             id,
-                            "warn",
+                            "error",
                             format!(
                                 "it is not known whether `{}` answers: {}",
                                 poll.device,
@@ -1065,13 +1074,17 @@ pub fn poll_now(app: &App, params: PollNowParams) -> AppResult<serde_json::Value
                     }
                 }
             }
-            Ok(json!({
-                "polled": results.len(),
+            let result = json!({
+                "polled": results.len() - cancelled,
                 "up": up,
                 "down": down,
                 "unknown": unknown,
                 "failed": failed,
-            }))
+            });
+            if cancelled > 0 {
+                return ctx.cut_short(result);
+            }
+            Ok(result)
         },
     );
     Ok(jobs::started(&job))

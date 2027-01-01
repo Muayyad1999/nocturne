@@ -9,10 +9,10 @@
 //! addresses of the original, and a port of the one says nothing about where
 //! a host of the other is plugged in.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use nocturne_drivers::ifname;
-use nocturne_drivers::model::Interface;
+use nocturne_drivers::model::{Interface, MacEntry};
 
 use crate::data::{Collected, bare_mac, pretty};
 use crate::model::{Confidence, End, Link, LinkKind, Node, NodeKind, Status};
@@ -140,18 +140,10 @@ pub fn sightings(
         let Some(aged) = collected.mac_table.get(device_id) else {
             continue;
         };
-        // A table has thousands of rows and a few dozen ports: each is looked
-        // up once.
-        let names: BTreeMap<&str, String> = aged
-            .rows
-            .iter()
-            .map(|entry| entry.interface.as_str())
-            .collect::<BTreeSet<&str>>()
-            .into_iter()
-            .map(|said| (said, collected.port(device_id, said)))
-            .collect();
-        let name_of = |said: &String| names[said.as_str()].clone();
-        let mut per_port: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        // A table has a hundred thousand rows and forty ports. What a port is
+        // called and what it is, is found out once a port and not once a row.
+        let mut named: HashMap<&str, String> = HashMap::new();
+        let mut rows: Vec<(&MacEntry, String)> = Vec::with_capacity(aged.rows.len());
         for entry in &aged.rows {
             let Some(mac) = bare_mac(&entry.mac) else {
                 continue;
@@ -159,37 +151,42 @@ pub fn sightings(
             if entry.interface.trim().is_empty() {
                 continue;
             }
-            per_port
-                .entry(name_of(&entry.interface))
-                .or_default()
-                .insert(mac);
+            named
+                .entry(&entry.interface)
+                .or_insert_with(|| collected.port(device_id, &entry.interface));
+            rows.push((entry, mac));
+        }
+        let mut per_port: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
+        for (entry, mac) in &rows {
+            let interface = named[entry.interface.as_str()].as_str();
+            per_port.entry(interface).or_default().insert(mac);
         }
         let empty = BTreeSet::new();
         let ports = network_ports.get(device_id).unwrap_or(&empty);
-        for entry in &aged.rows {
-            let Some(mac) = bare_mac(&entry.mac) else {
-                continue;
-            };
-            if entry.interface.trim().is_empty() {
-                continue;
-            }
-            let interface = name_of(&entry.interface);
-            let macs_on_port = per_port.get(&interface).map_or(0, BTreeSet::len);
-            let (kind, why) = classify(
-                collected.interface(device_id, &interface),
-                ports.contains(&interface),
-                macs_on_port,
-                max_access_macs,
-            );
-            found.entry(mac).or_default().push(Sighting {
+        let kinds: HashMap<&str, (usize, PortKind, String)> = per_port
+            .iter()
+            .map(|(interface, macs)| {
+                let (kind, why) = classify(
+                    collected.interface(device_id, interface),
+                    ports.contains(*interface),
+                    macs.len(),
+                    max_access_macs,
+                );
+                (*interface, (macs.len(), kind, why))
+            })
+            .collect();
+        for (entry, mac) in &rows {
+            let interface = named[entry.interface.as_str()].as_str();
+            let (macs_on_port, kind, why) = &kinds[interface];
+            found.entry(mac.clone()).or_default().push(Sighting {
                 device_id: device_id.clone(),
-                interface,
+                interface: interface.to_string(),
                 vlan: entry.vlan,
-                kind,
-                macs_on_port,
+                kind: *kind,
+                macs_on_port: *macs_on_port,
                 seen_at: aged.at,
                 entry_kind: entry.kind.clone(),
-                why,
+                why: why.clone(),
             });
         }
     }

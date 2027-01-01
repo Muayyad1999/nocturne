@@ -196,6 +196,18 @@ describe('what a finished collection says', () => {
     expect(outcome.title).toBe('Could not collect from core-sw1');
     expect(outcome.detail).toContain('connection refused');
   });
+
+  it('does not count one that has nothing of what was asked for as read', () => {
+    const silent = { device_id: 'a', name: 'sw1', collected: [], problems: [], error: 'sw1: no answer' };
+    const ups = {
+      device_id: 'b',
+      name: 'ups',
+      collected: [],
+      problems: [{ kind: 'vlans' as const, code: 'unsupported' as const, message: 'no steps' }],
+    };
+    const outcome = describeOutcome(job({ failed: 1, devices: [silent, ups] }));
+    expect(outcome.title).toBe('Could not collect from sw1');
+  });
 });
 
 describe('what can be read from a device', () => {

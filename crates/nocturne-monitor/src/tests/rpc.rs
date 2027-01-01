@@ -148,6 +148,28 @@ async fn monitor_poll_now_runs_a_job_over_the_devices_it_is_given() {
     panic!("the poll job never finished");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_poll_is_cancelled_and_no_device_failed() {
+    let harness = Harness::new().await;
+    harness.silence_rules().await;
+    let first = harness.device("SW1", "10.0.0.1", json!({})).await;
+    let second = harness.device("SW2", "10.0.0.2", json!({})).await;
+    let started = harness
+        .rpc("monitor.poll_now", json!({"device_ids": [first, second]}))
+        .await;
+    let job_id = started["job_id"].as_str().unwrap().to_string();
+    harness.rpc("jobs.cancel", json!({"id": job_id})).await;
+    let job = nocturne_app::jobs::wait(&harness.app, &job_id)
+        .await
+        .unwrap();
+    assert_eq!(job.state, nocturne_app::jobs::JobState::Cancelled);
+    assert!(job.failed.is_empty(), "{job:#?}");
+    assert_eq!(
+        job.result,
+        Some(json!({"polled": 0, "up": 0, "down": 0, "unknown": 0, "failed": 0}))
+    );
+}
+
 #[tokio::test]
 async fn monitor_poll_now_needs_devices_that_exist() {
     let harness = Harness::new().await;
