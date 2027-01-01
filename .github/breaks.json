@@ -1,0 +1,16 @@
+[
+ {
+  "name": "addresses are forgotten by what the address plan alone knows",
+  "file": "crates/nocturne-ipam/src/clock.rs",
+  "old": ".min(by + nocturne_app::clock::SLACK_MS + ahead_by)",
+  "new": ".max(by + ahead_by)",
+  "test": "cargo test -p nocturne-ipam --test forgetting"
+ },
+ {
+  "name": "an old step of the places goes by the time of day",
+  "file": "crates/nocturne-places/src/door/follow.rs",
+  "old": "let Some(by) = clock::for_deleting() else {",
+  "new": "let Some(by) = Some(nocturne_app::util::now_ms() - clock::SLACK_MS) else {",
+  "test": "cargo test -p nocturne-places --test clock"
+ }
+]
