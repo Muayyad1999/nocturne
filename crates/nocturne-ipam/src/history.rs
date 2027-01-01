@@ -85,7 +85,8 @@ pub enum State {
 pub struct Moment {
     pub at: i64,
     pub state: State,
-    /// Who had it. For `changing`: who had it in the reading before.
+    /// Who had it. For `changing`: who had it in the reading before, and
+    /// nobody when it was free then.
     pub holders: Vec<Holder>,
     /// The last one known before that moment and the first one after it,
     /// where the answer is not simply somebody.
@@ -380,18 +381,32 @@ fn moment(
         .filter(|stay| stay.last_seen < at && stay.until.is_some_and(|until| at < until))
         .filter(|stay| read_then(stay))
         .collect();
-    if let Some(next_reading) = leaving.iter().filter_map(|stay| stay.until).max() {
-        let coming = stays
-            .iter()
-            .filter(|stay| stay.first_seen > at && stay.first_seen <= next_reading)
-            .filter(|stay| read_then(stay));
+    let next_reading = leaving.iter().filter_map(|stay| stay.until).max();
+    // Somebody who came to an address that was free has nobody leaving before
+    // them, and the minute they came is as unknown.
+    let coming: Vec<&Stay> = stays
+        .iter()
+        .filter(|stay| stay.first_seen > at)
+        .filter(|stay| {
+            next_reading.is_some_and(|next| stay.first_seen <= next)
+                || stay.absent_at.is_some_and(|absent| absent < at)
+        })
+        .filter(|stay| read_then(stay))
+        .collect();
+    if !leaving.is_empty() || !coming.is_empty() {
         answer.state = State::Changing;
-        answer.after = holders_among(app, coming)?.into_iter().next();
+        answer.after = holders_among(app, coming)?
+            .into_iter()
+            .min_by_key(|holder| holder.first_seen);
         answer.holders = holders_among(app, leaving)?;
         let had: Vec<String> = answer.holders.iter().map(identity::label).collect();
         answer.detail = format!(
             "Between two readings: {} in the one before, {} in the one after",
-            had.join(" and "),
+            if had.is_empty() {
+                "nobody".to_string()
+            } else {
+                had.join(" and ")
+            },
             answer
                 .after
                 .as_ref()
@@ -532,6 +547,7 @@ mod tests {
             first_seen: from,
             last_seen: to,
             until: None,
+            absent_at: None,
             open: false,
         }
     }

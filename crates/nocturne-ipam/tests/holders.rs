@@ -189,6 +189,45 @@ async fn who_had_it_at_that_moment_has_five_different_answers() {
 }
 
 #[tokio::test]
+async fn one_who_came_between_two_readings_may_have_been_there_already() {
+    let network = Network::with(&["DS1"]).await;
+    network.arp("DS1", minutes_ago(90), &[]).await;
+    network.arp("DS1", minutes_ago(60), &[]).await;
+    for at in [30, 10] {
+        network
+            .arp("DS1", minutes_ago(at), &[(ADDRESS, LAPTOP, "0")])
+            .await;
+    }
+    let asked = async |at: i64| {
+        network
+            .ok(
+                "ipam.address.history",
+                json!({"address": ADDRESS, "at": at}),
+            )
+            .await["at"]
+            .clone()
+    };
+    // The table of an hour ago was without the laptop, the one of half an hour
+    // ago had it. In between it is anybody's guess, and not "nobody".
+    let moment = asked(minutes_ago(45)).await;
+    assert_eq!(moment["state"], "changing", "{moment:#}");
+    assert_eq!(
+        moment["holders"],
+        json!([]),
+        "the reading before had nobody"
+    );
+    assert_eq!(moment["after"]["mac"], LAPTOP);
+    let detail = moment["detail"].as_str().expect("a sentence");
+    assert!(
+        detail.contains("nobody in the one before") && detail.contains(LAPTOP),
+        "{detail}"
+    );
+    // Two readings that both showed nobody say that nobody had it.
+    assert_eq!(asked(minutes_ago(75)).await["state"], "nobody");
+    assert_eq!(asked(minutes_ago(20)).await["state"], "held");
+}
+
+#[tokio::test]
 async fn a_night_without_a_reading_is_nobody_looking_and_not_nobody_there() {
     let network = Network::with(&["DS1", "DS2"]).await;
     // DS1 has the address in its table; DS2 stands in the same block and has
@@ -334,6 +373,27 @@ async fn a_device_that_leaves_the_inventory_leaves_what_it_knew() {
         "nobody can say that it still has it"
     );
     assert_eq!(last["until"], Value::Null, "and nobody has seen it leave");
+}
+
+#[tokio::test]
+async fn a_holder_that_was_deleted_keeps_its_name_and_loses_its_page() {
+    let network = Network::with(&["DS1"]).await;
+    network
+        .configured("DS1", minutes_ago(20), &[("Vlan10", "10.10.10.2/24")])
+        .await;
+    let holder = || async {
+        network
+            .ok("ipam.address.history", json!({"address": "10.10.10.2"}))
+            .await["holders"][0]
+            .clone()
+    };
+    assert_eq!(holder().await["device_id"], network.id("DS1"));
+    network
+        .ok("devices.delete", json!({"ids": [network.id("DS1")]}))
+        .await;
+    let after = holder().await;
+    assert_eq!(after["name"], "DS1", "it was still that one: {after:#}");
+    assert_eq!(after["device_id"], Value::Null, "there is no page to open");
 }
 
 // ----------------------------------------------------------- two at one time
@@ -908,8 +968,11 @@ async fn putting_a_conflict_aside_clears_its_alert_and_taking_it_up_raises_it() 
             json!({"section": "ipam", "value": {"alert_on_duplicates": false}}),
         )
         .await;
-    network.ok("ipam.sync", json!({})).await;
-    assert_eq!(noted(&neighbours.cleared).len(), 2);
+    network
+        .until("the open alert ends with the switch", || async {
+            noted(&neighbours.cleared).len() == 2
+        })
+        .await;
     assert_eq!(
         network.conflict_count().await,
         1,

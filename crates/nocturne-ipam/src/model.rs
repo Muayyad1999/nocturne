@@ -360,7 +360,8 @@ pub struct Holder {
     pub shared_by: Option<String>,
     pub name: Option<String>,
     pub name_from: Option<NameFrom>,
-    /// The device of the inventory this is.
+    /// The device of the inventory this is. `None` as well once that device
+    /// has been deleted, though its name is still known.
     pub device_id: Option<String>,
     /// `interface` when a device has the address configured, `arp` when it
     /// only answered.

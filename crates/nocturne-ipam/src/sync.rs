@@ -85,11 +85,15 @@ pub struct SyncResult {
 /// was never the intention. The second waits, then finds the prefixes the
 /// first wrote and refreshes their evidence instead of duplicating them. A
 /// block somebody documents, splits or learns at that moment is the same read
-/// and the same insert, so those wait as well.
+/// and the same insert, and so is the first free address somebody is given, so
+/// those wait as well.
 #[derive(Default)]
 pub struct SyncState {
     running: std::sync::Mutex<()>,
     so_far: std::sync::Mutex<Totals>,
+    /// Held from looking for a running re-read until the new one is listed,
+    /// so that two presses at one moment cannot both find none.
+    pub starting: std::sync::Mutex<()>,
 }
 
 /// What all syncs together have changed since the application started.

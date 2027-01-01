@@ -61,6 +61,15 @@ pub fn holder(store: &Store, stay: &Stay) -> AppResult<Holder> {
         name_from = Some(NameFrom::Record);
         device_id = record.device_id;
     }
+    // What it was called is still true of a device that has been deleted, but
+    // there is no page of it left to open.
+    if let Some(id) = &device_id
+        && store
+            .get::<serde::de::IgnoredAny>(nocturne_app::model::collections::DEVICES, id)?
+            .is_none()
+    {
+        device_id = None;
+    }
     let colon = (!mac.is_empty()).then(|| colon(mac));
     Ok(Holder {
         vendor: colon.as_deref().and_then(nocturne_tools::mac::vendor),

@@ -501,6 +501,33 @@ async fn several_addresses_are_held_back_side_by_side_or_not_at_all() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_people_who_reserve_at_one_moment_get_two_addresses() {
+    let network = Network::with(&[]).await;
+    let cameras = documented(
+        &network.app,
+        json!({"cidr": "10.1.10.0/24", "name": "Cameras"}),
+    )
+    .await;
+    let together = std::sync::Arc::new(tokio::sync::Barrier::new(16));
+    let wishes: Vec<_> = (0..16)
+        .map(|number| {
+            let (app, cameras) = (network.app.clone(), cameras.clone());
+            let together = together.clone();
+            tokio::spawn(async move {
+                together.wait().await;
+                let wish = json!({"prefix_id": cameras, "hostname": format!("cam-{number}")});
+                ok(&app, "ipam.address.reserve", wish).await["address"]["ip"].clone()
+            })
+        })
+        .collect();
+    let mut given = std::collections::BTreeSet::new();
+    for wish in wishes {
+        given.insert(wish.await.expect("an address").to_string());
+    }
+    assert_eq!(given.len(), 16, "one each: {given:?}");
+}
+
 // ----------------------------------------------------------- labs that go
 
 /// The labs there are, for `labs.list` of the neighbour that keeps them.
