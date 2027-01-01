@@ -155,7 +155,8 @@ Spec: `docs/dev/spec-netsim.md` (*The lab radio*) and `docs/dev/spec-radio.md` (
   carries a token, so one of an entry that was removed or timed anew finds nothing to do. The
   text runs line by line through an `IosShell` whose `scheduled` names the entry; whatever that
   shell would wait for, ask or close ends the run. `store` rewrites radio and schedule lines of
-  the startup configuration together.
+  the startup configuration together, and knows them however a person typed them (`is_entry`,
+  `is_export`): one it missed would bring a removed entry back with the next restart.
 * C3, options and faults: `Node.options` and `Node.faulty` (`NodeFaults`, rebuilt from the standing
   faults on every `inject` and `clear_fault`) are read where the behaviour is, and nowhere else. Tests:
   `tests/radio_guard.rs`; the fuzz test in `tests/radio.rs` sets and injects all of them.
