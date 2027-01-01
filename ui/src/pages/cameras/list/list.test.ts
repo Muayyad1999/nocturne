@@ -90,7 +90,7 @@ describe('the export', () => {
 
   it('is the list as it stands on the screen, with words for what is not known', () => {
     const [head, first, second, end] = sheetOf(rows, COLUMNS, view, null, ';').split('\r\n');
-    expect(head).toBe('\uFEFFNumber;Name;Building;Address');
+    expect(head).toBe('\uFEFFNo.;Name;Building;Address');
     expect(first).toBe(';"Roof; north";Not known;No address');
     expect(second?.startsWith('14;')).toBe(true);
     expect(end).toBe('');
