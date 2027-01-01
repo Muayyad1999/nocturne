@@ -290,8 +290,10 @@ export function useDoor(): Door {
                 },
               }
             : kept.length === 0
-              ? { action: { label: 'Try again', // The very same one: where only the answer got lost it is taken back already.
-                onSelect: () => void undo(step, title, only, outcome.again) } }
+              ? {
+                  // The very same one: where only the answer got lost it is taken back already.
+                  action: { label: 'Try again', onSelect: () => void undo(step, title, only, outcome.again) },
+                }
               : {}),
         });
         return false;

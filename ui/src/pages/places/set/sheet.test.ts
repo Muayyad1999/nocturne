@@ -154,6 +154,8 @@ describe('the sheet of Set buildings', () => {
       ['gear:3', d],
     ]);
     expect(rest.boxes).toEqual([]);
+    // What this sheet wrote itself is not said to be somebody else's change.
+    expect(isOvertaken(rest, { key: 'gear:2', was: saved.chosen.get('gear:2') ?? null })).toBe(false);
   });
 
   it('does not hold back a row that only wants a reason: that is asked once, for all', () => {

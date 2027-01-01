@@ -154,7 +154,12 @@ export function without(sheet: Sheet, written: ReadonlySet<string>): Sheet {
  */
 export function afterSaving(now: Sheet, saved: Sheet, written: ReadonlySet<string>): Sheet {
   const same = [...written].filter((key) => isBoxKey(key) || sameChoice(now.chosen.get(key) ?? null, saved.chosen.get(key) ?? null));
-  return without(now, new Set(same));
+  return {
+    ...without(now, new Set(same)),
+    // Where the others were before is over, and it was this sheet that changed
+    // it: nobody else is to be named for that.
+    seen: new Map([...now.seen].filter(([key]) => !written.has(key))),
+  };
 }
 
 /** What a box of the sheet is called in its operations. */
