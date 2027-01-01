@@ -21,7 +21,8 @@ use nocturne_app::store::LogEntry;
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult};
 use nocturne_netsim::{
-    CliKind, ConsoleId, Lab, LabEvent, LabSnapshot, LabSpec, Light, LinkId, NodeId, PacketEvent,
+    CliKind, ConsoleId, Fault, Lab, LabEvent, LabSnapshot, LabSpec, Light, LinkId, NodeId,
+    PacketEvent,
 };
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
@@ -117,6 +118,66 @@ struct Packets {
     last_seq: Option<u32>,
     /// The sequence number of the latest event sent in a `labs.packets` event.
     sent_seq: Option<u32>,
+    /// Events that had to make room for newer ones since the recording began.
+    forgotten: u64,
+    /// How the latest traces ended, oldest first. `labs.trace_done` says it
+    /// once; whoever was not listening then (a page that was loaded again)
+    /// reads it here.
+    traces: VecDeque<TraceEnd>,
+}
+
+/// How many ended traces a lab remembers.
+const TRACES_KEPT: usize = 50;
+
+/// How one traced PDU ended.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct TraceEnd {
+    pub trace_id: u32,
+    pub ok: bool,
+    /// The simulator's own sentence.
+    pub summary: String,
+}
+
+/// What `labs.packets` answers.
+#[derive(Debug, serde::Serialize)]
+pub struct PacketPage {
+    pub events: Vec<PacketEvent>,
+    pub next_seq: u32,
+    /// How many events are kept at most.
+    pub capacity: usize,
+    /// How many had to make room for newer ones since the recording began.
+    pub forgotten: u64,
+    /// Everything that happens is being recorded; without it only traced
+    /// packets are.
+    pub capture: bool,
+    /// How the latest traces ended, oldest first.
+    pub traces: Vec<TraceEnd>,
+}
+
+/// The lab as it is written down. What was broken on purpose is no part of it
+/// and ends with the run, so a device whose power a fault took away is written
+/// down as one that is on: otherwise it would stay dark after the next start
+/// with nothing left to say why, or to repair.
+fn spec_of(lab: &Lab) -> LabSpec {
+    let mut spec = lab.to_spec();
+    let faults = lab.faults();
+    let dark: Vec<NodeId> = faults
+        .iter()
+        .filter_map(|(_, fault)| match fault {
+            Fault::PowerOff { node } => Some(*node),
+            _ => None,
+        })
+        .collect();
+    if !dark.is_empty() {
+        for node in lab.snapshot().nodes {
+            if dark.contains(&node.id)
+                && let Some(written) = spec.nodes.iter_mut().find(|n| n.name == node.name)
+            {
+                written.powered = true;
+            }
+        }
+    }
+    spec
 }
 
 /// Whether the simulator numbered `seq` after `mark`. Its numbers are a u32
@@ -184,6 +245,8 @@ impl RunningLab {
                 capacity: settings.capture_events.clamp(100, 200_000) as usize,
                 last_seq: None,
                 sent_seq: None,
+                forgotten: 0,
+                traces: VecDeque::new(),
             }),
             devices: RwLock::new(HashMap::new()),
             saves: Mutex::new(HashMap::new()),
@@ -236,7 +299,7 @@ impl RunningLab {
             match std::mem::replace(&mut *sim, going) {
                 Sim::Here(lab) => {
                     if let Sim::Away(away) = &mut *sim {
-                        away.spec = lab.to_spec();
+                        away.spec = spec_of(&lab);
                     }
                     lab
                 }
@@ -285,7 +348,7 @@ impl RunningLab {
     /// it, as it was when the reset began (which is what the reset restores).
     pub fn spec(&self) -> LabSpec {
         match &*self.sim.lock() {
-            Sim::Here(lab) => lab.to_spec(),
+            Sim::Here(lab) => spec_of(lab),
             Sim::Away(away) => away.spec.clone(),
         }
     }
@@ -302,13 +365,17 @@ impl RunningLab {
         self.capture.load(Ordering::Relaxed)
     }
 
-    pub fn set_capture(&self, on: bool) -> AppResult<()> {
+    /// Record everything that happens, or stop and forget what was recorded.
+    /// `true` when that is a change.
+    pub fn set_capture(&self, on: bool) -> AppResult<bool> {
         self.with(|lab| lab.set_capture(on))?;
-        self.capture.store(on, Ordering::Relaxed);
+        let was = self.capture.swap(on, Ordering::Relaxed);
         if !on {
-            self.packets.lock().events.clear();
+            let mut buffer = self.packets.lock();
+            buffer.events.clear();
+            buffer.forgotten = 0;
         }
-        Ok(())
+        Ok(was != on)
     }
 
     /// The lab's specification has changed and should be written back.
@@ -371,12 +438,21 @@ impl RunningLab {
         buffer.last_seq = Some(last);
         let excess = buffer.events.len().saturating_sub(buffer.capacity);
         buffer.events.drain(..excess);
+        buffer.forgotten += excess as u64;
+    }
+
+    fn record_trace(&self, end: TraceEnd) {
+        let mut buffer = self.packets.lock();
+        if buffer.traces.len() >= TRACES_KEPT {
+            buffer.traces.pop_front();
+        }
+        buffer.traces.push_back(end);
     }
 
     /// Packet events after `after_seq` (every one kept, without it), oldest
     /// first, and what to pass as `after_seq` next time: the last one's
     /// sequence number or, when there is nothing newer, the one asked after.
-    pub fn packets(&self, after_seq: Option<u32>, limit: usize) -> (Vec<PacketEvent>, u32) {
+    pub fn packets(&self, after_seq: Option<u32>, limit: usize) -> PacketPage {
         let buffer = self.packets.lock();
         let events: Vec<PacketEvent> = buffer
             .events
@@ -391,7 +467,14 @@ impl RunningLab {
             .or(after_seq)
             .or(buffer.last_seq)
             .unwrap_or(0);
-        (events, next)
+        PacketPage {
+            events,
+            next_seq: next,
+            capacity: buffer.capacity,
+            forgotten: buffer.forgotten,
+            capture: self.capture(),
+            traces: buffer.traces.iter().cloned().collect(),
+        }
     }
 
     /// Nodes whose running configuration a restart would lose.
@@ -1275,10 +1358,17 @@ async fn ticker(app: App, lab: Arc<RunningLab>) {
                     changed_reason.get_or_insert("topology");
                     lab.touch();
                 }
-                LabEvent::TraceDone { trace, ok, summary } => app.publish(
-                    "labs.trace_done",
-                    &json!({"lab_id": lab.id, "trace_id": trace, "ok": ok, "summary": summary}),
-                ),
+                LabEvent::TraceDone { trace, ok, summary } => {
+                    app.publish(
+                        "labs.trace_done",
+                        &json!({"lab_id": lab.id, "trace_id": trace, "ok": ok, "summary": summary}),
+                    );
+                    lab.record_trace(TraceEnd {
+                        trace_id: trace,
+                        ok,
+                        summary,
+                    });
+                }
             }
         }
         deliver_syslog(&app, &lab.id, now, syslog).await;
@@ -1334,7 +1424,7 @@ fn tick_period(settings: &Settings) -> Duration {
 }
 
 fn publish_packets(app: &App, lab: &RunningLab) {
-    let pending: Vec<PacketEvent> = {
+    let (pending, forgotten) = {
         let mut buffer = lab.packets.lock();
         let sent = buffer.sent_seq;
         let batch: Vec<PacketEvent> = buffer
@@ -1347,7 +1437,7 @@ fn publish_packets(app: &App, lab: &RunningLab) {
         if let Some(last) = batch.last() {
             buffer.sent_seq = Some(last.seq);
         }
-        batch
+        (batch, buffer.forgotten)
     };
     // What `labs.packets` takes as `after_seq` to carry on from this batch.
     let Some(next_seq) = pending.last().map(|event| event.seq) else {
@@ -1355,7 +1445,12 @@ fn publish_packets(app: &App, lab: &RunningLab) {
     };
     app.publish(
         "labs.packets",
-        &json!({"lab_id": lab.id, "events": pending, "next_seq": next_seq}),
+        &json!({
+            "lab_id": lab.id,
+            "events": pending,
+            "next_seq": next_seq,
+            "forgotten": forgotten,
+        }),
     );
 }
 

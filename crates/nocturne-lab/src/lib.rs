@@ -23,6 +23,7 @@ mod ports;
 mod ready;
 mod redact;
 mod runtime;
+mod traffic;
 mod twin;
 mod vlans;
 mod words;

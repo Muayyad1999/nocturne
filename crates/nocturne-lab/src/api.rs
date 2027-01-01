@@ -5,19 +5,19 @@ use std::net::Ipv4Addr;
 
 use nocturne_app::{App, AppBuilder, AppError, AppResult, NoParams};
 use nocturne_netsim::{
-    CableKind, Fault, FlowSpec, HostConfig, Lab, LabSnapshot, LabSpec, Light, LinkView, NodeId,
-    NodeView, NoteSpec, PduKind, ProbeResult, catalog, demo_campus, examples,
+    CableKind, HostConfig, Lab, LabSnapshot, LabSpec, Light, LinkView, NodeId, NodeView, NoteSpec,
+    ProbeResult, catalog, demo_campus, examples,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::model::{self, ExampleInfo, LabRecord, LabSummary, LabView};
 use crate::redact::{self, Redaction};
-use crate::{compare, devices, expose, login, ports, runtime, twin, words};
+use crate::{compare, devices, expose, login, ports, runtime, traffic, twin, words};
 
 // ------------------------------------------------------------------ helpers
 
-fn node_of(sim: &Lab, name: &str) -> AppResult<NodeId> {
+pub(crate) fn node_of(sim: &Lab, name: &str) -> AppResult<NodeId> {
     sim.node_by_name(name.trim())
         .ok_or_else(|| AppError::not_found(format!("node `{name}` in this lab")))
 }
@@ -186,7 +186,7 @@ fn parse_address(text: &str) -> Option<Ipv4Addr> {
 }
 
 /// `to` is a node name or an address.
-fn target_address(sim: &Lab, to: &str) -> AppResult<Ipv4Addr> {
+pub(crate) fn target_address(sim: &Lab, to: &str) -> AppResult<Ipv4Addr> {
     let to = to.trim();
     if let Ok(address) = to.parse::<Ipv4Addr>() {
         return Ok(address);
@@ -251,8 +251,8 @@ struct IdParams {
 }
 
 #[derive(Deserialize)]
-struct LabParams {
-    lab_id: String,
+pub(crate) struct LabParams {
+    pub(crate) lab_id: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -461,59 +461,6 @@ fn ping_kind() -> String {
 struct ConnectivityParams {
     lab_id: String,
     nodes: Option<Vec<String>>,
-}
-
-#[derive(Deserialize)]
-struct CaptureParams {
-    lab_id: String,
-    on: bool,
-}
-
-#[derive(Deserialize)]
-struct TraceParams {
-    lab_id: String,
-    from: String,
-    to: String,
-    #[serde(default = "icmp_pdu")]
-    pdu: String,
-    #[serde(default)]
-    port: Option<u16>,
-}
-
-fn icmp_pdu() -> String {
-    "icmp".into()
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct PacketsParams {
-    lab_id: String,
-    after_seq: Option<u32>,
-    limit: Option<u32>,
-}
-
-#[derive(Deserialize)]
-struct FlowAddParams {
-    lab_id: String,
-    flow: FlowSpec,
-}
-
-#[derive(Deserialize)]
-struct FlowRemoveParams {
-    lab_id: String,
-    flow_id: u32,
-}
-
-#[derive(Deserialize)]
-struct FaultInjectParams {
-    lab_id: String,
-    fault: Fault,
-}
-
-#[derive(Deserialize)]
-struct FaultClearParams {
-    lab_id: String,
-    fault_id: u32,
 }
 
 // ------------------------------------------------------------------ results
@@ -1143,29 +1090,6 @@ async fn connectivity(app: &App, params: ConnectivityParams) -> AppResult<Connec
     })
 }
 
-fn trace(app: &App, params: TraceParams) -> AppResult<Value> {
-    let lab = runtime::require_running(app, &params.lab_id)?;
-    let pdu = match (params.pdu.as_str(), params.port) {
-        ("icmp", _) => PduKind::Icmp,
-        ("tcp", Some(port)) => PduKind::Tcp { port },
-        ("udp", Some(port)) => PduKind::Udp { port },
-        ("tcp" | "udp", None) => {
-            return Err(AppError::invalid("a tcp or udp trace needs a port"));
-        }
-        (other, _) => {
-            return Err(AppError::invalid(format!(
-                "`{other}` is not a kind of packet; use `icmp`, `tcp` or `udp`"
-            )));
-        }
-    };
-    let trace = lab.try_with(|sim| {
-        let from = node_of(sim, &params.from)?;
-        let to = target_address(sim, &params.to)?;
-        sim.start_trace(from, to, pdu).map_err(model::sim_error)
-    })?;
-    Ok(json!({"trace_id": trace}))
-}
-
 // ----------------------------------------------------------------- wiring up
 
 pub fn init(builder: &mut AppBuilder) {
@@ -1317,6 +1241,12 @@ pub fn init(builder: &mut AppBuilder) {
                     sim.set_host_config(node, host).map_err(model::sim_error)?;
                 }
                 if let Some(powered) = powered {
+                    if powered {
+                        // Its power may be a fault somebody put there. To
+                        // switch it on is to repair that one: a list that
+                        // went on calling the device dark would be wrong.
+                        traffic::power_restored(sim, node);
+                    }
                     sim.set_power(node, powered);
                 }
                 let node = node_view(sim, node)?;
@@ -1452,95 +1382,9 @@ pub fn init(builder: &mut AppBuilder) {
         "labs.connectivity",
         |app: App, params: ConnectivityParams| async move { connectivity(&app, params).await },
     );
-    router.add(
-        "labs.capture",
-        |app: App, params: CaptureParams| async move {
-            let lab = runtime::require_running(&app, &params.lab_id)?;
-            lab.set_capture(params.on)?;
-            Ok(json!({"capture": params.on}))
-        },
-    );
-    router.add("labs.trace", |app: App, params: TraceParams| async move {
-        trace(&app, params)
-    });
-    router.add(
-        "labs.packets",
-        |app: App, params: PacketsParams| async move {
-            let lab = runtime::require_running(&app, &params.lab_id)?;
-            let limit = params.limit.unwrap_or(500).clamp(1, 5_000) as usize;
-            let (events, next_seq) = lab.packets(params.after_seq, limit);
-            Ok(json!({"events": events, "next_seq": next_seq}))
-        },
-    );
-
-    router.add(
-        "labs.flow.add",
-        |app: App, params: FlowAddParams| async move {
-            let lab = runtime::require_running(&app, &params.lab_id)?;
-            let id = lab.try_with(|sim| sim.add_flow(params.flow).map_err(model::sim_error))?;
-            lab.touch();
-            Ok(json!({"flow_id": id}))
-        },
-    );
-    router.add(
-        "labs.flow.remove",
-        |app: App, params: FlowRemoveParams| async move {
-            let lab = runtime::require_running(&app, &params.lab_id)?;
-            lab.with(|sim| sim.remove_flow(params.flow_id))?;
-            lab.touch();
-            Ok(json!({"removed": true}))
-        },
-    );
-    router.add("labs.flow.list", |app: App, params: LabParams| async move {
-        let lab = runtime::require_running(&app, &params.lab_id)?;
-        let flows = lab.with(|sim| sim.flows())?;
-        Ok(flows
-            .into_iter()
-            .map(|(id, spec, state)| json!({"id": id, "flow": spec, "state": state}))
-            .collect::<Vec<Value>>())
-    });
-
-    router.add(
-        "labs.fault.inject",
-        |app: App, params: FaultInjectParams| async move {
-            let lab = runtime::require_running(&app, &params.lab_id)?;
-            let fault = params.fault.clone();
-            let id = lab.try_with(|sim| sim.inject(fault).map_err(model::sim_error))?;
-            app.audit(
-                "labs.fault.inject",
-                None,
-                format!(
-                    "Injected a fault into lab `{}`",
-                    model::load(&app, &params.lab_id)?.name()
-                ),
-                json!({"lab_id": params.lab_id, "fault": params.fault}),
-            );
-            runtime::publish_changed(&app, &params.lab_id, "topology");
-            Ok(json!({"fault_id": id}))
-        },
-    );
-    router.add(
-        "labs.fault.clear",
-        |app: App, params: FaultClearParams| async move {
-            let lab = runtime::require_running(&app, &params.lab_id)?;
-            lab.with(|sim| sim.clear_fault(params.fault_id))?;
-            runtime::publish_changed(&app, &params.lab_id, "topology");
-            Ok(json!({"cleared": true}))
-        },
-    );
-    router.add(
-        "labs.fault.list",
-        |app: App, params: LabParams| async move {
-            let lab = runtime::require_running(&app, &params.lab_id)?;
-            let faults = lab.with(|sim| sim.faults())?;
-            Ok(faults
-                .into_iter()
-                .map(|(id, fault)| json!({"id": id, "fault": fault}))
-                .collect::<Vec<Value>>())
-        },
-    );
 
     expose::init(router);
     twin::init(router);
     compare::init(router);
+    traffic::init(router);
 }

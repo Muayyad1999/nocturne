@@ -385,6 +385,11 @@ pub struct FlowState {
     pub current_bps: u64,
     /// Octets delivered end to end since the flow was added.
     pub delivered_octets: u64,
+    /// Addition to the contract: what reaches the destination of it right now,
+    /// bits per second, after what the devices and the cables on the way held
+    /// back. Worked out once a second of simulated time, like the offered rate.
+    #[serde(default)]
+    pub delivered_bps: u64,
     /// Node names along the resolved path, source first.
     pub path: Vec<String>,
     /// Why the flow is not delivering, empty when `active`.
