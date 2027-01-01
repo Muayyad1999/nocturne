@@ -491,6 +491,9 @@ fn kind(node: &Node<'_>, text: &str) -> Option<Kind> {
 fn pattern(node: &Node<'_>, any_case: bool) -> Option<Pattern> {
     let text = node.text("a pattern")?;
     let pattern = Pattern::new(&text, any_case);
+    if node.is_proven() {
+        return Some(pattern);
+    }
     match pattern.check() {
         Ok(_) => Some(pattern),
         Err(why) => {

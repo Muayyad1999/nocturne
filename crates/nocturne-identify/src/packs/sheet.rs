@@ -64,6 +64,10 @@ pub(crate) struct Sheet {
     /// With one kind of line ending, so that a file checked out on Windows is
     /// the same pack as anywhere else.
     pub text: String,
+    /// It is part of the program and the tests of this crate have read it, so
+    /// what takes long to check is taken on trust: compiling 1,900 patterns to
+    /// see that they compile would be most of the time of the start.
+    proven: bool,
     found: RefCell<Vec<(Place, String)>>,
 }
 
@@ -73,7 +77,16 @@ impl Sheet {
         Sheet {
             file: file.to_owned(),
             text: text.replace("\r\n", "\n"),
+            proven: false,
             found: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// A sheet of the program itself.
+    pub fn proven(file: &str, text: &str) -> Sheet {
+        Sheet {
+            proven: true,
+            ..Sheet::new(file, text)
         }
     }
 
@@ -163,6 +176,11 @@ impl<'p> Node<'p> {
             above: None,
             step: Under::Top,
         }
+    }
+
+    /// Whether what takes long to check has been checked before.
+    pub fn is_proven(&self) -> bool {
+        self.sheet.proven
     }
 
     pub fn place(&self) -> Place {

@@ -119,6 +119,7 @@ words:
   snmp.sys_location: "over SNMP it says that it stands at {v}"
   snmp.forwards: "over SNMP it says that it forwards for others ({v})"
   snmp.bridge_ports: "over SNMP it lists the ports it switches between, {v} of them"
+  snmp.engine_id: "its SNMP engine is {v}"
   snmp.engine_number: "its SNMP engine carries the number {v}"
   snmp.engine_mac: "its SNMP engine carries the MAC address {v}"
   entity.class: "over SNMP its largest part is a {v}"

@@ -240,10 +240,7 @@ impl Test {
         let (Test::Pattern(pattern) | Test::Line(pattern)) = self else {
             return Vec::new();
         };
-        pattern
-            .check()
-            .map(|regex| regex.capture_names().flatten().map(str::to_owned).collect())
-            .unwrap_or_default()
+        group_names(&pattern.text)
     }
 
     /// Every answer its table can give.
@@ -254,6 +251,30 @@ impl Test {
             _ => Vec::new(),
         }
     }
+}
+
+/// The names of the groups of a pattern that compiles, read off its text:
+/// compiling it for that is most of the work of loading a pack.
+fn group_names(pattern: &str) -> Vec<String> {
+    let (mut escaped, mut class) = (false, false);
+    let mut names = Vec::new();
+    for (at, letter) in pattern.char_indices() {
+        match letter {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '[' => class = true,
+            ']' => class = false,
+            '(' if !class => {
+                let rest = &pattern[at + 1..];
+                let name = rest.strip_prefix("?P<").or(rest.strip_prefix("?<"));
+                if let Some((name, _)) = name.and_then(|name| name.split_once('>')) {
+                    names.push(name.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    names
 }
 
 fn same(wanted: &str, text: &str, any_case: bool) -> bool {

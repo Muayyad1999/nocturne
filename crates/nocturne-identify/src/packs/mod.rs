@@ -313,7 +313,10 @@ pub fn load(folder: &Path) -> Result<Packs, Refused> {
         sheets.push(Sheet::new(&file, &text));
     }
     let packs = bundled(&name, &sheets)?;
-    check::all(&packs, &sheets, &name)?;
+    check::all(&packs, &sheets, &name, |source| {
+        std::fs::read_to_string(folder.join(format!("licences/{source}.txt")))
+            .is_ok_and(|text| !text.trim().is_empty())
+    })?;
     Ok(packs)
 }
 
@@ -395,7 +398,7 @@ fn version<'a>(texts: impl Iterator<Item = (&'a str, &'a str)>) -> String {
 static BUILT_IN: LazyLock<Arc<Packs>> = LazyLock::new(|| {
     let sheets: Vec<Sheet> = BUNDLED
         .iter()
-        .map(|(file, text)| Sheet::new(file, text))
+        .map(|(file, text)| Sheet::proven(file, text))
         .collect();
     // They are part of the program and a test reads them, so there is no
     // machine on which this fails and the tests passed.

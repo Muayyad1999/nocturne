@@ -26,6 +26,8 @@
 //! |---|---|
 //! | [`packs`] | makers, rules, finders and whole devices from YAML; a person's own laid over them, with its mistakes told line by line |
 //! | [`certainty`] | the words of certainty, and how an answer gets its word |
+//! | [`join`] | when two sightings are one thing, and by which key |
+//! | [`device_type`] | which device type is chosen for a thing, and which are only offered |
 //! | [`finder`] | the bytes of a maker's own search, and what an answer says |
 //! | [`kind`] | the one closed list of what a thing can be |
 //!
@@ -36,9 +38,12 @@
 
 pub mod certainty;
 mod claims;
+pub mod device_type;
 pub mod finder;
 mod identity;
+pub mod join;
 pub mod kind;
+mod name;
 mod next;
 mod observation;
 pub mod packs;

@@ -17,12 +17,27 @@ use crate::observation::Observation;
 use crate::rule::Rule;
 use crate::say::list;
 
-/// Tries everything in a whole set of packs.
-pub(super) fn all(packs: &Packs, sheets: &[Sheet], name: &str) -> Result<(), Refused> {
+/// Tries everything in a whole set of packs. `has_licence` tells whether the
+/// text of the licence of a source lies beside them.
+pub(super) fn all(
+    packs: &Packs,
+    sheets: &[Sheet],
+    name: &str,
+    has_licence: impl Fn(&str) -> bool,
+) -> Result<(), Refused> {
     let mut cases = packs.parts.cases.iter();
     let trees = super::trees(name, sheets)?;
     for (sheet, tree) in sheets.iter().zip(&trees) {
         let top = Node::top(sheet, tree);
+        if let Some(sources) = top.get("sources") {
+            for (id, node) in sources.pairs("`sources`") {
+                if node.get("licence").is_some() && !has_licence(&id) {
+                    node.wrong(format!(
+                        "its licence asks that its text goes with what was taken, and `licences/{id}.txt` is missing"
+                    ));
+                }
+            }
+        }
         models_of(packs, &top);
         rules_of(packs, &top);
         each(&top, "cases", |node| {

@@ -42,6 +42,12 @@ pub(crate) fn reason(packs: &Packs, claim: &Claim<'_>, outweighed: bool) -> Reas
     }
 }
 
+/// What was seen, without anything that follows from it.
+pub(crate) fn seen(packs: &Packs, seen: &Observation) -> String {
+    let shown: Vec<String> = seen.texts().iter().map(|text| text.to_string()).collect();
+    fact(packs, seen, &shown)
+}
+
 /// An answer that says nothing.
 pub(crate) fn idle(packs: &Packs, seen: &Observation) -> Reason {
     let shown: Vec<String> = seen

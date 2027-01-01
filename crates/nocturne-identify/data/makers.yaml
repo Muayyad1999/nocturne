@@ -117,6 +117,11 @@ makers:
   - {id: genetec, name: Genetec, says: [Genetec], mac: [Genetec]}
   - {id: motorola, name: Motorola Solutions, mac: [Motorola Solutions],
      remark: 'also Avigilon and Pelco cameras, and radio telephones'}
+  - {id: iqinvision, name: IQinVision, says: [IQinVision], mac: [IQinVision], numbers: [36113], mostly: [camera]}
+  - {id: nuuo, name: NUUO, says: [Nuuo, NUUO], mac: [NUUO], mostly: [recorder]}
+  - {id: siqura, name: Siqura, says: [Siqura], numbers: [37614], mostly: [camera, encoder]}
+  - {id: indect, name: INDECT, says: [INDECT], mostly: [camera]}
+  - {id: vaddio, name: Vaddio, says: [Vaddio], mac: [Vaddio], mostly: [conference]}
 
   # ---- doors and alarm
 
@@ -153,6 +158,12 @@ makers:
   - {id: ajax, name: Ajax, says: [Ajax Systems], mac: [Ajax Systems], mostly: [alarm_panel]}
   - {id: risco, name: RISCO, says: [RISCO Group], mac: [RISCO Group, RISCO], mostly: [alarm_panel]}
   - {id: satel, name: Satel, mac: [SATEL sp. z o.o.], mostly: [alarm_panel]}
+  - {id: avtech_software, name: AVTECH Software, says: [AVTECH Software, AVTECH Software Inc.], mac: [AVTECH Software],
+     numbers: [20916], mostly: [sensor], remark: 'the room sensors of the USA, not the cameras of Taiwan'}
+  - {id: gallagher, name: Gallagher, says: [Gallagher], mac: [Gallagher Group], numbers: [48115], mostly: [access_control]}
+  - {id: mercury_security, name: Mercury Security, says: [Mercury Security], mac: [MERCURY SECURITY], numbers: [40334],
+     mostly: [access_control]}
+  - {id: cdvi, name: CDVI, says: [CDVI], mac: [CDVI], mostly: [access_control]}
 
   # ---- the network
 
@@ -338,6 +349,27 @@ makers:
      mostly: [router, media_player]}
   - {id: nvidia, name: NVIDIA, says: [NVIDIA, Mellanox, Mellanox Technologies, Cumulus], mac: [NVIDIA, Mellanox Technologies],
      numbers: [5703, 33049, 40310], models: [{re: '^(?:MSN?[0-9]|SN[0-9]{4})', kind: switch, match: [MSN2100-CB2F, SN2201]}]}
+  - {id: adtran, name: Adtran, says: [ADTRAN, Adtran], mac: [Adtran], numbers: [664], mostly: [router, switch]}
+  - {id: blue_coat, name: Blue Coat, says: [Blue Coat, Blue Coat Systems], numbers: [14501]}
+  - {id: cabletron, name: Cabletron, says: [Cabletron, Cabletron Systems], mac: [Cabletron Systems], mostly: [switch]}
+  - {id: ciena, name: Ciena, says: [Ciena], mac: [Ciena], numbers: [1271, 6352], mostly: [switch]}
+  - {id: citrix, name: Citrix, says: [Citrix], mac: [Citrix Systems], numbers: [3845]}
+  - {id: eltex, name: Eltex, says: [Eltex], mac: [Eltex Enterprise], numbers: [35265]}
+  - {id: enterasys, name: Enterasys, says: [Enterasys, Enterasys Networks], mac: [Enterasys], numbers: [52, 5624], mostly: [switch]}
+  - {id: foundry, name: Foundry Networks, says: [Foundry Networks, Foundry], mostly: [switch]}
+  - {id: freebox, name: Freebox, says: [Freebox], mac: [FREEBOX], numbers: [32456], mostly: [router]}
+  - {id: gigamon, name: Gigamon, says: [Gigamon], mac: [Gigamon Systems], numbers: [26866]}
+  - {id: keenetic, name: Keenetic, says: [Keenetic], mac: [Keenetic], numbers: [52573], mostly: [router]}
+  - {id: ligowave, name: LigoWave, says: [LigoWave], mac: [LigoWave], numbers: [32750], mostly: [access_point, radio_bridge]}
+  - {id: netgate, name: Netgate, says: [Netgate, pfSense], numbers: [13644], mostly: [firewall]}
+  - {id: nortel, name: Nortel, says: [Nortel, Nortel Networks], mac: [Nortel Networks, NORTEL], numbers: [35, 2865]}
+  - {id: opnsense, name: OPNsense, says: [OPNsense], numbers: [53869], mostly: [firewall]}
+  - {id: paradyne, name: Paradyne, says: [Paradyne], mac: [PARADYNE], numbers: [1795]}
+  - {id: pulse_secure, name: Pulse Secure, says: [Pulse Secure], mostly: [firewall]}
+  - {id: riverbed, name: Riverbed, says: [Riverbed, Riverbed Technology], mac: [Riverbed Technology], numbers: [17163, 7054]}
+  - {id: silver_peak, name: Silver Peak, says: [Silver Peak, Silver Peak Systems], mac: [Silver Peak Systems], numbers: [23867],
+     mostly: [router]}
+  - {id: symbol, name: Symbol, says: [Symbol, Symbol Technologies], numbers: [388]}
 
   # ---- paper
 
@@ -377,6 +409,7 @@ makers:
   - {id: datamax, name: Datamax, says: [Datamax, "Datamax-O'Neil"], mac: [Datamax], numbers: [10917], mostly: [label_printer]}
   - {id: godex, name: GoDEX, says: [GoDEX], mac: [GODEX INTERNATIONAL], mostly: [label_printer]}
   - {id: intermec, name: Intermec, says: [Intermec], mac: [INTERMEC], numbers: [1963], mostly: [label_printer, mobile]}
+  - {id: oce, name: Oce, says: [Oce, Océ], mostly: [printer]}
 
   # ---- telephones
 
@@ -423,6 +456,12 @@ makers:
      models: [{re: '^(?:MediaPack|MP-?[0-9]|Mediant|M[0-9]{3,4})', kind: voice_gateway,
          match: [MediaPack 118, MP-112, Mediant 800B]},
         {re: '^(?:4[0-9]{2}HD|C4[0-9]{2}HD)', kind: phone, match: ['420HD', C450HD]}]}
+  - {id: konftel, name: Konftel, says: [Konftel], mostly: [conference]}
+  - {id: lifesize, name: Lifesize, says: [Lifesize, LifeSize], mac: [LifeSize Communications], numbers: [20341],
+     mostly: [conference]}
+  - {id: patton, name: Patton, says: [Patton], mac: [PATTON ELECTRONICS CO.], numbers: [1768], mostly: [voice_gateway]}
+  - {id: valcom, name: Valcom, says: [Valcom], mac: [VALCOM], numbers: [32546], mostly: [speaker]}
+  - {id: wildix, name: Wildix, says: [Wildix], mac: [Wildix srl], numbers: [43398], mostly: [phone]}
 
   # ---- power
 
@@ -461,6 +500,8 @@ makers:
   - {id: keba, name: KEBA, mac: [KEBA], numbers: [16470], mostly: [charger]}
   - {id: wallbox, name: Wallbox, numbers: [61134], mostly: [charger]}
   - {id: alfen, name: Alfen, mac: [Alfen], mostly: [charger]}
+  - {id: alpha, name: Alpha Technologies, says: [Alpha Technologies], mac: [Alpha Technologies, ALPHA TECHNOLOGIES],
+     numbers: [926, 33872], mostly: [ups]}
 
   # ---- computers and storage
 
@@ -520,6 +561,17 @@ makers:
         {re: '^(?:Apple ?)?TV', kind: media_player, match: ['AppleTV11,1', Apple TV, TV 4K]},
         {re: '^(?:AudioAccessory|HomePod)', kind: speaker, match: ['AudioAccessory5,1', HomePod mini]},
         {re: '^(?:AirPort|TimeCapsule|Time Capsule)', kind: access_point, match: ['AirPort5,117', Time Capsule]}]}
+  - {id: emc, name: EMC, says: [EMC, Data Domain], mostly: [storage]}
+  - {id: ixsystems, name: iXsystems, says: [iXsystems, TrueNAS, FreeNAS], numbers: [50536], mostly: [storage]}
+  - {id: overland, name: Overland Storage, says: [Overland, Overland Storage], mac: [Overland Storage], numbers: [6411, 3351],
+     mostly: [storage]}
+  - {id: pure_storage, name: Pure Storage, says: [Pure Storage], numbers: [40482], mostly: [storage]}
+  - {id: teradici, name: Teradici, says: [Teradici], mac: [Teradici], numbers: [25071], mostly: [thin_client]}
+  - {id: aten, name: ATEN, says: [ATEN], mac: [ATEN INTERNATIONAL], numbers: [21317]}
+  - {id: keysight, name: Keysight, says: [Keysight, Keysight Technologies, Agilent, Agilent Technologies],
+     mac: [Keysight Technologies, Agilent Technologies, Agilent], numbers: [43286, 5053], remark: measuring instruments}
+  - {id: rohde_schwarz, name: Rohde & Schwarz, says: [Rohde & Schwarz], mac: [ROHDE & SCHWARZ], numbers: [2566],
+     remark: measuring instruments}
 
   # ---- show and sound
 
@@ -572,6 +624,15 @@ makers:
   - {id: christie, name: Christie, says: [Christie Digital Systems], mac: [Christie Digital Systems], numbers: [25766],
      mostly: [projector]}
   - {id: viewsonic, name: ViewSonic, mac: [ViewSonic]}
+  - {id: barix, name: Barix, says: [Barix], mac: [Barix], numbers: [17491], mostly: [speaker]}
+  - {id: haivision, name: Haivision, says: [Haivision], mac: [Haivision Systems, HaiVision Systems, Haivision Network Video],
+     numbers: [25433], mostly: [encoder]}
+  - {id: mersive, name: Mersive, says: [Mersive], mostly: [conference]}
+  - {id: silicondust, name: SiliconDust, says: [SiliconDust], mac: [Silicondust Engineering], numbers: [64225],
+     mostly: [media_player]}
+  - {id: tivo, name: TiVo, says: [TiVo], mac: [TiVo], numbers: [11039], mostly: [media_player]}
+  - {id: vbrick, name: VBrick, says: [VBrick, VBrick Systems], mac: [Vbrick Systems], numbers: [4289], mostly: [encoder]}
+  - {id: yamaha, name: Yamaha, says: [Yamaha, Yamaha Corporation], mac: [YAMAHA], numbers: [1182, 12419]}
 
   # ---- controllers: left alone until a person allows more
 
@@ -634,6 +695,10 @@ makers:
   - {id: verifone, name: Verifone, mac: [Verifone], numbers: [1236], mostly: [pos]}
   - {id: ingenico, name: Ingenico, mac: [INGENICO, INGENICO TERMINALS, Ingenico International], numbers: [25431], mostly: [pos]}
   - {id: pax, name: PAX, says: [PAX Technology], mac: [PAX Computer Technology(Shenzhen)], mostly: [pos]}
+  - {id: hubitat, name: Hubitat, says: [Hubitat], mac: [Hubitat], mostly: [small_thing]}
+  - {id: irobot, name: iRobot, says: [iRobot], mac: [iRobot], numbers: [32397, 50748], mostly: [small_thing]}
+  - {id: nanoleaf, name: Nanoleaf, says: [Nanoleaf], mac: [Nanoleaf], mostly: [light]}
+  - {id: netbotz, name: NetBotz, says: [NetBotz], mac: [NetBotz], numbers: [5528], mostly: [sensor]}
 
   # ---- parts that others build in
 
