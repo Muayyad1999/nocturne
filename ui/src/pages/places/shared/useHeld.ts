@@ -7,6 +7,14 @@
  */
 
 import { useEffect, useRef, useState, type FocusEvent, type PointerEvent } from 'react';
+import { create } from 'zustand';
+
+/**
+ * How often this window wrote something and read it again. What one did
+ * oneself is no surprise: it is shown at once, wherever the pointer is.
+ */
+export const useOwnWrites = create<{ count: number }>(() => ({ count: 0 }));
+export const wroteMyself = () => useOwnWrites.setState(({ count }) => ({ count: count + 1 }));
 
 /** The rows to show now, in the order they were shown before. */
 export function hold<T>(
@@ -38,10 +46,11 @@ export interface Held<T> {
 }
 
 /**
- * `why` is what the list was asked for (search, filter, sort): when that
+ * `asked` is what the list was asked for (search, filter, sort): when that
  * changes the person changed it, and everything is shown at once.
  */
-export function useHeld<T>(rows: readonly T[], keyOf: (row: T) => string, why: string): Held<T> {
+export function useHeld<T>(rows: readonly T[], keyOf: (row: T) => string, asked: string): Held<T> {
+  const why = `${useOwnWrites((state) => state.count)} ${asked}`;
   const [pointed, setPointed] = useState(false);
   const [focused, setFocused] = useState(false);
   const [held, setHeld] = useState<{ why: string; order: readonly string[] | null }>({ why, order: null });

@@ -11,13 +11,23 @@ export interface TakenBack {
 }
 
 /**
- * Those of the steps that are to be taken back: none that was already, nor
- * one that only took back another, for that other one is not in force either.
+ * Those of the steps that are to be taken back, so that everything is as it
+ * was before `from`. A step and the one that took it back are nothing
+ * together; taking back the second would do the first again. So each row of
+ * steps that took back one another counts by its last one, and only where an
+ * odd number of them is not older than `from`.
  */
 export function toTakeBack(rows: readonly HistoryRow[], from: number): HistoryRow[] {
-  return rows
-    .filter((row) => row.step >= from && row.undone_by === undefined)
-    .sort((a, b) => b.step - a.step);
+  const byStep = new Map(rows.map((row) => [row.step, row]));
+  const isInForce = (last: HistoryRow): boolean => {
+    let count = 0;
+    for (let row: HistoryRow | undefined = last; row && row.step >= from; ) {
+      count += 1;
+      row = row.undoes === undefined ? undefined : byStep.get(row.undoes);
+    }
+    return count % 2 === 1;
+  };
+  return rows.filter((row) => row.undone_by === undefined && isInForce(row)).sort((a, b) => b.step - a.step);
 }
 
 export async function undoFrom(rows: readonly HistoryRow[], onDone: (done: number) => void): Promise<TakenBack> {

@@ -7,6 +7,7 @@ export function keyFor(name: string, fields: readonly OwnField[]): string {
   const taken = new Set(fields.map((field) => field.key));
   const plain = name
     .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')

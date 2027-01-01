@@ -260,6 +260,7 @@ export function ThingsTable({ asked, places, placed, empty, children, file }: Th
       {
         id: 'name',
         header: 'Name',
+        width: 180,
         required: true,
         sortValue: (row) => row.name,
         cell: (row) => {
@@ -298,7 +299,7 @@ export function ThingsTable({ asked, places, placed, empty, children, file }: Th
       {
         id: 'state',
         header: 'State',
-        width: 170,
+        width: 130,
         sortValue: (row) => STATE_ORDER.indexOf(row.state.word),
         cell: (row) => <StateText state={row.state} />,
       },
@@ -309,12 +310,12 @@ export function ThingsTable({ asked, places, placed, empty, children, file }: Th
         sortValue: (row) => GEAR_LABELS[row.kind],
         cell: (row) => GEAR_LABELS[row.kind],
       },
-      ...(isDeep || !placed
+      ...(isDeep
         ? [
             {
               id: 'place',
               header: 'Place',
-              width: 220,
+              width: 200,
               sortValue: wayOf,
               cell: (row: ThingRow) => {
                 const at = row.place && places.byRef.get(row.place.ref);
@@ -333,14 +334,13 @@ export function ThingsTable({ asked, places, placed, empty, children, file }: Th
       {
         id: 'at',
         header: 'Where',
-        width: 140,
+        width: 110,
         sortValue: (row) => row.at,
         cell: (row) => (row.at ? <Name>{row.at}</Name> : ''),
       },
       {
         id: 'model',
         header: 'Model',
-        width: 150,
         mono: true,
         sortValue: (row) => row.model,
         cell: (row) => row.model ?? '',

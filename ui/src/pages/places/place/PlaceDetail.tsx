@@ -1,6 +1,6 @@
 /** One place: what matters at its door on top, and below it a tab for each side of it. */
 
-import { Ellipsis, Hand, KeyRound, Megaphone, Phone, Star, StarOff, Zap } from 'lucide-react';
+import { Clock, Ellipsis, Hand, KeyRound, Megaphone, Phone, Star, Zap } from 'lucide-react';
 import { lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { useRpc } from '@/api/hooks';
@@ -84,7 +84,8 @@ export function PlaceDetail({ placed, places }: PlaceTabProps) {
         </div>
         <div className={styles.actions}>
           <IconButton
-            icon={isStar ? StarOff : Star}
+            icon={Star}
+            className={isStar ? styles.star : undefined}
             aria-label={isStar ? 'Take the star away' : 'Give it a star'}
             aria-pressed={isStar}
             onClick={() => star(placed.row.ref)}
@@ -153,7 +154,7 @@ function AtTheDoor({ placed }: { placed: Placed }) {
         <p className={styles.notice} data-tone="bad">
           <Icon icon={Hand} size={14} />
           <span>
-            <strong>Do not touch.</strong> <bdi>{place.keep_off.why}</bdi>
+            <strong>Do not touch:</strong> <bdi>{place.keep_off.why}</bdi>.
             {place.keep_off.whose && (
               <>
                 {' '}
@@ -175,7 +176,7 @@ function AtTheDoor({ placed }: { placed: Placed }) {
       {(access?.key || access?.hours || access?.rules || access?.breaker || toCall.length > 0) && (
         <ul className={styles.door} aria-label="At the door">
           <Fact icon={KeyRound} word="Key" held={access?.key} />
-          <Fact icon={KeyRound} word="When" held={access?.hours} />
+          <Fact icon={Clock} word="When" held={access?.hours} />
           <Fact icon={Hand} word="Mind" held={access?.rules} />
           {toCall.slice(0, 3).map((one) => (
             <li key={`${one.ref} ${one.role}`}>

@@ -88,7 +88,7 @@ export function TreePane({ places, list, opened }: TreePaneProps) {
     toggle(openTo(placed));
     setEditing(placed.row.ref);
   };
-  const backToTree = () => treeRef.current?.focus();
+  const backToTree = (at?: Ref) => treeRef.current?.focus(at);
 
   const menu = (placed: Placed) =>
     placeMenu(about(placed), {
@@ -190,9 +190,9 @@ export function TreePane({ places, list, opened }: TreePaneProps) {
         setMaking(null);
         backToTree();
       }}
-      onMade={() => {
+      onMade={([first]) => {
         setMaking(null);
-        backToTree();
+        backToTree(first);
       }}
     />
   );
@@ -241,6 +241,7 @@ export function TreePane({ places, list, opened }: TreePaneProps) {
             favourites={favourites}
             onCurrent={setCurrent}
             menu={menu}
+            onRename={startRename}
             onNudge={nudge}
             onDrop={drop}
             editing={

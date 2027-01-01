@@ -6,7 +6,7 @@
  * written down. Copying goes past the list of what was copied last.
  */
 
-import { Copy, Eye, EyeOff, KeyRound, Plus, Wifi } from 'lucide-react';
+import { Copy, Eye, EyeOff, KeyRound, PencilLine, Plus, Trash, Wifi } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { rpc } from '@/api/client';
@@ -148,6 +148,9 @@ export function SecretsCard({ of, name, locked = false }: SecretsCardProps) {
                       of <Name>{one.of.name}</Name>
                     </span>
                   )}
+                  <span className={styles.by}>
+                    {apart(one.by.name)}, <When at={one.changed_at} how="day" />
+                  </span>
                 </span>
                 <span className={styles.text}>
                   {isShown && shown ? (
@@ -168,17 +171,10 @@ export function SecretsCard({ of, name, locked = false }: SecretsCardProps) {
                   <IconButton size="sm" icon={Copy} aria-label={`Copy ${one.name}`} onClick={() => void copy(one)} />
                   {!one.of && !locked && (
                     <>
-                      <Button size="sm" variant="ghost" aria-label={`Change ${one.name}`} onClick={() => setWriting(one)}>
-                        Change
-                      </Button>
-                      <Button size="sm" variant="ghost" aria-label={`Remove ${one.name}`} onClick={() => void remove(one)}>
-                        Remove
-                      </Button>
+                      <IconButton size="sm" icon={PencilLine} aria-label={`Change ${one.name}`} onClick={() => setWriting(one)} />
+                      <IconButton size="sm" icon={Trash} aria-label={`Remove ${one.name}`} onClick={() => void remove(one)} />
                     </>
                   )}
-                </span>
-                <span className={styles.by}>
-                  {apart(one.by.name)}, <When at={one.changed_at} how="day" />
                 </span>
               </li>
             );

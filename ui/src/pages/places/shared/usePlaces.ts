@@ -85,11 +85,13 @@ export async function allRows<T>(method: string, params: object): Promise<T[]> {
 export function useAllRows<T>(
   method: string,
   asked: readonly object[],
-  { enabled = true }: { enabled?: boolean } = {},
+  { enabled = true, also }: { enabled?: boolean; /** One more event after which it is read again. */ also?: string } = {},
 ): UseQueryResult<T[], RpcError> {
   const queryClient = useQueryClient();
   const queryKey = [method, { all: asked }];
-  useEvent('places.changed', () => void queryClient.invalidateQueries({ queryKey, exact: true }));
+  const again = () => void queryClient.invalidateQueries({ queryKey, exact: true });
+  useEvent('places.changed', again);
+  useEvent(also ?? 'places.changed', () => also && again());
   return useQuery<T[], RpcError>({
     queryKey,
     queryFn: async () => (await Promise.all(asked.map((params) => allRows<T>(method, params)))).flat(),

@@ -13,3 +13,10 @@ export const GET_DEVICES: { to: string; label: string } = discovery
   : { to: '/devices', label: 'Add devices' };
 
 export const placePath = (id: string, query = '') => `/places/p/${encodeURIComponent(id)}${query}`;
+
+/** The page of a record, where it has one of its own; nothing for the others. */
+export function refPath(ref: string): string | null {
+  if (ref.startsWith('place:')) return placePath(ref.slice('place:'.length));
+  if (ref.startsWith('gear:dev:')) return `/devices/${encodeURIComponent(ref.slice('gear:dev:'.length))}`;
+  return null;
+}

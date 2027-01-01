@@ -14,6 +14,7 @@ import type { Applied, ApplyParams, Op, SetParams, SetResult } from '@/api/types
 import type { KeptRow, Undone } from '@/api/types/places/history';
 import { toast } from '@/design/Toast';
 import { type Choice, NewPlaces } from '../pick/choice';
+import { wroteMyself } from '../shared/useHeld';
 import { apart, listed } from '../shared/text';
 import { withoutStopped } from './answers';
 import { ask, settled } from './question';
@@ -58,6 +59,11 @@ export interface Door {
   undo: (step: number, title: string) => Promise<boolean>;
   /** The last step made in this window; nothing where there is none. */
   undoLast: () => Promise<void>;
+  /**
+   * Another method whose writing ends in the door and answers as `places.apply`
+   * does. Nothing is asked on the way: what stops it is said.
+   */
+  send: (method: string, params: object, words: Words) => Promise<Outcome>;
   /** What was last taken back, done again. */
   redoLast: () => Promise<void>;
 }
@@ -68,7 +74,10 @@ export function useDoor(): Door {
   const queryClient = useQueryClient();
 
   return useMemo(() => {
-    const refresh = () => invalidateMethods(queryClient, ['places.', 'review.', 'devices.']);
+    const refresh = async () => {
+      await invalidateMethods(queryClient, ['places.', 'review.', 'devices.']);
+      wroteMyself();
+    };
 
     const say = <A extends Applied>(applied: A, words: Words<A>) => {
       const step = applied.step;
@@ -230,6 +239,16 @@ export function useDoor(): Door {
         }
         const params: SetParams = { things: refs, to: to.is === 'place' ? to.ref : { nowhere: to.nowhere } };
         return run(() => write<SetResult>('places.set', params), ops, words);
+      },
+
+      async send(method, params, words) {
+        const outcome = await counted(() => write<Applied>(method, params));
+        if (outcome.is === 'done') {
+          await refresh();
+          say(outcome.applied, words);
+        } else if (outcome.is === 'failed') failed(outcome, words);
+        else if (outcome.is !== 'left') toast.error(`Not saved: ${words.title}`, { description: outcome.text });
+        return outcome;
       },
 
       undo: (step, title) => undo(step, title),

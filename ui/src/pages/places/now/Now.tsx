@@ -112,7 +112,7 @@ export function Now({ placed, places }: PlaceTabProps) {
             </ul>
           )}
           {trouble.length > SHOWN && (
-            <Link to={list('&state=silent')} className={styles.more}>
+            <Link to={list(`&state=${trouble[SHOWN]?.state.word}`)} className={styles.more}>
               {`${formatCount(trouble.length - SHOWN)} more`}
             </Link>
           )}

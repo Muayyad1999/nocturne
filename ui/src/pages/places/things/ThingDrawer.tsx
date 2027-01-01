@@ -123,13 +123,13 @@ export function ThingDrawer({ of, places, onClose, onPut }: ThingDrawerProps) {
             <p className={styles.off}>
               <Icon icon={Hand} size={14} />
               <span>
-                <strong>Do not touch.</strong> <bdi>{record.keep_off.why}</bdi>
+                <strong>Do not touch:</strong> <bdi>{record.keep_off.why}</bdi>.
                 {record.keep_off.whose && <> Ask <Name>{record.keep_off.whose}</Name>.</>}
               </span>
             </p>
           )}
           {isAway && <p className={styles.quiet}>It was put aside. Placing it brings it back.</p>}
-          {data.state?.why && <p className={styles.quiet}>{data.state.why}</p>}
+          {data.state?.why && <p className={styles.why}>{data.state.why}</p>}
           <KeyValue items={facts} />
           {deviceId && (
             <Link to={`/devices/${deviceId}`} className={styles.device}>

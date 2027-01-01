@@ -48,7 +48,8 @@ export interface Drop {
 }
 
 export interface TreeHandle {
-  focus: () => void;
+  /** With a place, that one becomes the current row: what was just made. */
+  focus: (at?: Ref) => void;
 }
 
 export interface TreeProps {
@@ -63,6 +64,8 @@ export interface TreeProps {
   /** What the letters and the menu are about. */
   onCurrent: (placed: Placed | undefined) => void;
   menu: (placed: Placed) => readonly MenuEntry[];
+  /** F2, as everywhere else. */
+  onRename: (placed: Placed) => void;
   /** Nudged with Alt and an arrow: before the one above, after the one below, out, or in. */
   onNudge: (placed: Placed, way: 'up' | 'down' | 'in' | 'out') => void;
   onDrop: (dragged: Dragged, drop: Drop) => void;
@@ -88,6 +91,7 @@ export function Tree({
   favourites,
   onCurrent,
   menu,
+  onRename,
   onNudge,
   onDrop,
   editing,
@@ -101,7 +105,12 @@ export function Tree({
   const [drop, setDrop] = useState<Drop | null>(null);
   const anchor = useRef<string | null>(null);
   const openTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useImperativeHandle(ref, () => ({ focus: () => treeRef.current?.focus() }));
+  useImperativeHandle(ref, () => ({
+    focus: (to) => {
+      if (to !== undefined) setCurrent(to);
+      treeRef.current?.focus();
+    },
+  }));
 
   const at = lines.findIndex((line) => line.key === current);
   const line = lines[at];
@@ -221,7 +230,8 @@ export function Tree({
     } else if (key === ' ') {
       if (placed) toggleSelected(line.key);
       else onToggle(line.key, !line.isOpen);
-    } else if (key === 'Escape' && selected.size > 0) onSelect(new Set());
+    } else if (key === 'F2' && placed && !placed.closed) onRename(placed);
+    else if (key === 'Escape' && selected.size > 0) onSelect(new Set());
     else if ((key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) && placed) {
       const row = treeRef.current?.querySelector(`[data-index="${at}"]`)?.getBoundingClientRect();
       if (!row) return;

@@ -24,6 +24,7 @@ test('the shell renders', async ({ page }) => {
   for (const label of [
     'Overview',
     'Devices',
+    'Places',
     'Terminal',
     'Topology',
     'Monitoring',

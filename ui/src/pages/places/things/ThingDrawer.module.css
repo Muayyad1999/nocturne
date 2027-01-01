@@ -47,3 +47,11 @@
   padding: var(--sp-4) 0;
   overflow-wrap: anywhere;
 }
+
+.why {
+  color: var(--text-3);
+}
+
+.why::first-letter {
+  text-transform: uppercase;
+}
