@@ -8,16 +8,39 @@
  * answers that were made up for it.
  */
 
-import { mkdir } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { test, type Page } from '@playwright/test';
 import { openApp, settle, type Theme } from './support/app';
 import { startBackend, type Backend } from './support/backend';
 import { masterRows, radioConsole, radioLab, radioType, readRadios, slaveRows, type RadioConsole } from './support/radioDevice';
 import { rpcFor } from './support/seed';
 
-test.describe.configure({ timeout: 240_000 });
+// One after the other, so that the interface is built once.
+test.describe.configure({ mode: 'serial', timeout: 300_000 });
+
+const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
+/** An interface built beforehand, for going through these quickly. */
+const prebuilt = process.env.NOCTURNE_UI_DIST;
+let uiDir: string;
+
+test.beforeAll(async () => {
+  test.setTimeout(300_000);
+  uiDir = prebuilt ?? (await mkdtemp(join(tmpdir(), 'nocturne-ui-')));
+  if (prebuilt) return;
+  await promisify(execFile)('pnpm', ['exec', 'vite', 'build', '--outDir', uiDir, '--emptyOutDir'], {
+    cwd: UI_DIR,
+    timeout: 180_000,
+  });
+});
+
+test.afterAll(async () => {
+  if (uiDir && !prebuilt) await rm(uiDir, { recursive: true, force: true });
+});
 
 const SHOTS = resolve(fileURLToPath(new URL('./shots', import.meta.url)));
 const FOLDER: Record<Theme, string> = { dark: 'night', light: 'day' };
@@ -32,7 +55,7 @@ async function shoot(page: Page, theme: Theme, name: string, height = 900, width
 
 for (const theme of ['dark', 'light'] as const) {
   test(`the radio links of a real engine, ${theme}`, async ({ page, request }) => {
-    const backend: Backend = await startBackend();
+    const backend: Backend = await startBackend({ uiDir });
     const rpc = rpcFor(request, backend);
     const consoles: RadioConsole[] = [];
     const open = async (route = '/monitoring/radio', until = 'What was read') => {

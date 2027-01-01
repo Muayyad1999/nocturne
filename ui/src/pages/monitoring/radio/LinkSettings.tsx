@@ -5,7 +5,7 @@
  */
 
 import { useState } from 'react';
-import { useRpcMutation } from '@/api/hooks';
+import { useHasMethod, useRpcMutation } from '@/api/hooks';
 import type { LinkSaveParams, RadioLink } from '@/api/types/radio';
 import { Button } from '@/design/Button';
 import { Drawer } from '@/design/Drawer';
@@ -23,6 +23,7 @@ function problemOf(text: string): string | undefined {
 }
 
 export function LinkSettings({ link, names, onClose }: { link: RadioLink; names: Names; onClose: () => void }) {
+  const canEvaluate = useHasMethod('radio.evaluate') !== false;
   const [name, setName] = useState(link.name);
   const [group, setGroup] = useState(link.sync_group ?? '');
   const [form, setForm] = useState(() => policyForm(link.policy));
@@ -87,6 +88,11 @@ export function LinkSettings({ link, names, onClose }: { link: RadioLink; names:
             />
           </Field>
         </div>
+        {!canEvaluate && (
+          <p className={shared.hint}>
+            This copy of Nocturne works out no recommendation. What is set below is kept for a version that does.
+          </p>
+        )}
         <p className={shared.hint}>
           Left empty, what the link must carry is taken from its own traffic.
         </p>

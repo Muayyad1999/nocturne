@@ -52,6 +52,7 @@ import {
   MOST_LINKS,
   useDeviceNames,
   useLastMove,
+  usePlansChanges,
   useRadioLinks,
   useRadioSettings,
   useRadioStatus,
@@ -108,6 +109,7 @@ export function LinksTab() {
   const [pairing, setPairing] = useState<{ from: PairFrom | null } | null>(null);
   const canPair = useHasMethod('radio.link.save') === true;
   const canRead = useHasMethod('radio.links.refresh') === true;
+  const plans = usePlansChanges();
   const readAgain = useReadAgain();
   const status = useRadioStatus();
   const settings = useRadioSettings();
@@ -202,17 +204,19 @@ export function LinksTab() {
                 ...STATES.map((value) => ({ value, label: stateLabel(value) })),
               ]}
             />
-            <Select
-              size="sm"
-              className={styles.filter}
-              aria-label="What Nocturne controls"
-              value={control ?? ''}
-              onChange={(event) => setFilter('control', event.target.value)}
-              options={[
-                { value: '', label: 'Controls anything' },
-                ...CONTROLS.map((value) => ({ value, label: CONTROL[value].short })),
-              ]}
-            />
+            {plans && (
+              <Select
+                size="sm"
+                className={styles.filter}
+                aria-label="What Nocturne controls"
+                value={control ?? ''}
+                onChange={(event) => setFilter('control', event.target.value)}
+                options={[
+                  { value: '', label: 'Controls anything' },
+                  ...CONTROLS.map((value) => ({ value, label: CONTROL[value].short })),
+                ]}
+              />
+            )}
             {sites.length > 0 && (
               <Select
                 size="sm"
@@ -499,20 +503,31 @@ function endText(end: EndBrief): string {
  */
 function End({ role, end }: { role: string; end: EndBrief }) {
   const text = [endText(end), end.interface].filter(Boolean).join(' ');
-  const way = reachShort(end);
+  // Where nobody works out a way, that it is not known is no news of this end.
+  const told = useHasMethod('changes.reach') !== false || end.manageable !== 'yes';
+  const way = told ? reachShort(end) : null;
   const last = end.manageable !== 'not_in_inventory' && isOld(end.read_at) ? `last read ${formatRelative(end.read_at)}` : null;
   return (
     <span className={styles.radio} title={`${role}: ${[text, way, last].filter(Boolean).join(', ')}`}>
       <span className="visually-hidden">{role}: </span>
       <span className={styles.cut}>{text}</span>
-      <span className={cx(styles.way, last && styles.old)}> · {last ?? way}</span>
+      {(last ?? way) && <span className={cx(styles.way, last && styles.old)}> · {last ?? way}</span>}
     </span>
   );
 }
 
 /** What Nocturne can do with the link, and what it knows it from. */
 function Standing({ row }: { row: LinkSummary }) {
+  const plans = usePlansChanges();
   const { short, detail } = CONTROL[row.control];
+  // Nobody controls a link here whose changes cannot be planned.
+  if (!plans) {
+    return (
+      <span className={styles.cut} title={row.one_sided ? ONE_SIDED : undefined}>
+        {row.one_sided ? 'One end seen' : 'Both ends seen'}
+      </span>
+    );
+  }
   return (
     <span className={styles.cut} title={row.one_sided ? `${detail} ${ONE_SIDED}` : detail}>
       {row.one_sided ? `${short} · one end seen` : short}
@@ -576,6 +591,7 @@ function Pair({
 
 function State({ row }: { row: LinkSummary }) {
   const { label, tone } = STATE[row.state];
+  const canEvaluate = useHasMethod('radio.evaluate') !== false;
   const evaluation = row.last_evaluation;
   const pill = (
     <StatusPill tone={tone} title={stateDetail(row)}>
@@ -620,7 +636,11 @@ function State({ row }: { row: LinkSummary }) {
         ? 'Compared with the old channel'
         : evaluation
           ? `Evaluated ${formatRelative(evaluation.at)}: ${evaluation.ok ? DECIDED[evaluation.decision] : 'it failed'}`
-          : 'Not evaluated';
+          : canEvaluate
+            ? 'Not evaluated'
+            : null;
+  // Two lines only where there is something to say on the second.
+  if (second === null) return pill;
   return (
     <Two
       first={pill}

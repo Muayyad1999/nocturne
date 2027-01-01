@@ -35,6 +35,7 @@ export function EvidencePanel({
 }) {
   const [open, setOpen] = useState<Survey | null>(null);
   const taken = useHasMethod('radio.surveys');
+  const recording = useHasMethod('monitor.radio') !== false;
   const rows = surveys.data?.rows ?? [];
   // Which hours a survey is of is worked out against the link's own traffic,
   // by the evaluation that used it.
@@ -109,8 +110,15 @@ export function EvidencePanel({
       <div className={styles.stackWide}>
         <section className={styles.stack}>
           <h4 className={styles.heading}>Hours read in the last seven days</h4>
-          <WeekStrip detail={detail} names={names} surveys={rows} />
-          {lab && (
+          {recording ? (
+            <WeekStrip detail={detail} names={names} surveys={rows} />
+          ) : (
+            <p className={styles.text}>
+              This copy of Nocturne keeps no record of the hours in which a radio was read, so the hours this link was on
+              its channel cannot be told.
+            </p>
+          )}
+          {recording && lab && (
             <p className={styles.quiet}>
               These are hours of this computer’s clock. A lab runs on its own time, and its evaluations count the lab’s
               hours.

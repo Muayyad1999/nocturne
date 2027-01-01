@@ -747,6 +747,18 @@ describe('a build that plans nothing', () => {
       expect(controls(name)).toEqual([]);
     }
     expect([...world.unknown]).toEqual([]);
+    // What could be written, and an end that cannot be surveyed, matter to whoever can ask.
+    expect(text()).not.toContain('read and write');
+    expect(text(panel('Slave: TOWER-B'))).not.toContain('blind end');
+  });
+
+  it('calls no step the next one where no step can be asked for', async () => {
+    for (const method of ['radio.survey.request', 'radio.retune.propose', 'radio.prepare.propose', 'radio.drill.propose', 'radio.guard.remove.propose']) {
+      world.methods.delete(method);
+    }
+    world.find('rl-tower').detail.proofs = [];
+    await open();
+    expect(text()).not.toContain('What has been shown to work');
   });
 });
 
@@ -768,6 +780,9 @@ describe('a build with a part of the feature missing', () => {
     await open();
     expect(text(panel('History of the signal'))).toContain('This copy of Nocturne records no radio figures');
     expect(text(panel('History of the signal'))).not.toContain('The charts fill');
+    // Not that no hour was read: nobody kept the hours.
+    expect(text(panel('Evidence'))).toContain('keeps no record of the hours in which a radio was read');
+    expect(text(panel('Evidence'))).not.toMatch(/of 168 hours/);
     expect([...world.unknown]).toEqual([]);
   });
 });

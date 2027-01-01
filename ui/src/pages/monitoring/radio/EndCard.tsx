@@ -217,6 +217,8 @@ export function EndCard({ detail, side, names, ledger, lab, onAsk }: EndCardProp
 function ReachFacts({ detail, side }: { detail: LinkDetail; side: Side }) {
   const { end } = detail.ends[side];
   const way = detail.reach[side];
+  // Blind is said of an end against one that can be surveyed: without surveys every end is.
+  const canSurvey = useHasMethod('radio.survey.request') !== false;
   if (end.manageable === 'not_in_inventory') return null;
   const test = way.last_test;
 
@@ -226,7 +228,7 @@ function ReachFacts({ detail, side }: { detail: LinkDetail; side: Side }) {
         <StatusPill tone={REACH_TONE[way.reach]}>{REACH_LABEL[way.reach]}</StatusPill>
         {way.reach === 'behind_link' && way.via && <span className={styles.quiet}>across {airText(way.via)}</span>}
         {end.manageable !== 'yes' && <StatusPill tone="warn">{MANAGEABLE[end.manageable]}</StatusPill>}
-        {way.reach !== 'direct' && (
+        {canSurvey && way.reach !== 'direct' && (
           <Badge variant="outline" title="Only an end that is reached directly is surveyed, so what is on other channels here cannot be found out.">
             blind end
           </Badge>

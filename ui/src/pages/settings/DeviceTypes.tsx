@@ -22,7 +22,6 @@ import type {
   ProfileValidation,
   ProfileYamlParams,
 } from '@/api/types/core';
-import { KINDS } from '@/api/types/core';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { CodeBlock } from '@/design/CodeBlock';
@@ -186,7 +185,7 @@ export function DeviceTypes() {
         ) : (
           <Tooltip content={profile.collects.map((kind) => KIND_SHORT[kind] ?? kind).join(', ')}>
             <span className={styles.muted}>
-              {formatCount(profile.collects.length)} of {KINDS.length} kinds
+              {plural(profile.collects.length, 'kind')}
             </span>
           </Tooltip>
         ),

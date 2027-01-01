@@ -10,7 +10,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Ellipsis, SlidersHorizontal, Trash } from 'lucide-react';
 import { useState } from 'react';
-import { invalidateMethods, useEvent, useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
+import { invalidateMethods, useEvent, useHasMethod, useRpcMutation } from '@/api/hooks';
 import type { MonitorRadioUpdatedEvent } from '@/api/types/monitor';
 import type { LinkDetail, LinkSaveParams, RadioLink } from '@/api/types/radio';
 import { Page } from '@/app/Page';
@@ -32,6 +32,7 @@ import {
   useDeviceNames,
   useLedger,
   useMoves,
+  usePlansChanges,
   useRadioLink,
   useRadioSettings,
   useRadioStatus,
@@ -48,15 +49,6 @@ import { HeldBy, Notices, NotRead, ReadButton, Unverified } from './parts';
 import styles from './Radio.module.css';
 import { RecommendationPanel } from './Recommendation';
 import { airText, CONTROL, endName, ONE_SIDED, sentence, STATE, stateDetail } from './words';
-
-/** The five requests: a build without any of them reads links and plans nothing. */
-const REQUESTS = [
-  'radio.survey.request',
-  'radio.retune.propose',
-  'radio.prepare.propose',
-  'radio.drill.propose',
-  'radio.guard.remove.propose',
-];
 
 export interface RadioLinkPageProps {
   id: string;
@@ -148,8 +140,7 @@ function LinkView({
   const canRead = useHasMethod('radio.links.refresh') === true;
   const canSave = useHasMethod('radio.link.save') === true;
   const canDelete = useHasMethod('radio.link.delete') === true;
-  const { data: methods } = useRpc<string[]>('app.methods');
-  const plans = methods === undefined || REQUESTS.some((method) => methods.includes(method));
+  const plans = usePlansChanges();
 
   const names: Names = [endName(link.ends[0], inventory), endName(link.ends[1], inventory)];
   const ours = link.ends.map((end) => end.device_id).filter((device) => device != null);
@@ -225,7 +216,9 @@ function LinkView({
 
         <div className={styles.stackTight}>
           <p className={styles.quiet}>
-            {stateDetail(link)} {CONTROL[link.control].detail}
+            {stateDetail(link)}
+            {/* What could be written matters to whoever can ask for a change. */}
+            {plans && ` ${CONTROL[link.control].detail}`}
           </p>
           <Paired detail={detail} />
         </div>
@@ -271,7 +264,8 @@ function LinkView({
         />
         <LinkCharts detail={detail} names={names} moves={moves.rows} />
         <EvidencePanel detail={detail} names={names} surveys={surveys} lab={lab} />
-        <Ladder detail={detail} names={names} />
+        {/* Its steps are changes: where none can be asked for, no step is the next one. */}
+        {(plans || detail.proofs.length > 0) && <Ladder detail={detail} names={names} />}
         <HistoryPanel moves={moves} />
       </div>
 

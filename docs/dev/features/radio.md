@@ -18,6 +18,20 @@ of the build plan, so `evaluation`, `last_evaluation`, `predicted_gain`,
 `realised_gain` and `outcome` are `null`, `in_probation` is `false`, and a
 link is `observing` or `held` and nothing else.
 
+**In the running application.** The feature is part of the program
+(`nocturne-suite`), and three things about it are true only for now:
+
+* No device type that ships collects `radio`, so every device is
+  `unsupported` and there is no link, until a person writes a type that does.
+  The page says exactly that, and offers no reading then.
+* Nothing reads radios by itself: `monitor.radio` is not there yet. They are
+  read by `radio.links.refresh`, which only a person calls, or by any
+  `collect.run` that includes the two kinds, which a schedule may call. A
+  pair takes `pair_after_reads` of either.
+* Neither a schedule, nor a trigger, nor the assistant reaches a method of
+  this feature, the reads included. The suite's test holds that
+  (`nocturne-suite/tests/radio.rs`).
+
 **What it rests on.** No recording of a real radio exists. This crate reads
 two kinds of rows, `radio` and `radio_peers`, and every row in its tests is
 written by hand. Which device types can produce such rows, and which of them
@@ -44,7 +58,10 @@ collections and no other. The same tests hold that.
 
 A call gets ten seconds. One that is not in the build, that fails or that
 does not come back does not fail the answer it was for: what it would have
-added is missing, and `gaps` says so in a sentence. Three things cannot be
+added is missing, and `gaps` says so in a sentence: for a neighbour that is
+absent what this version of Nocturne does not do, for one that failed the
+method and its error. Where no device has radios that can be read, nothing is
+said of the monitor. Three things cannot be
 done without an answer and are refused: anything at all before the inventory
 has been read once, a refresh whose reading does not begin, and deleting a
 link (below). Nothing is concluded from a silence. In particular a reach is

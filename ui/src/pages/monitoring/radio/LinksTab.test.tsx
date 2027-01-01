@@ -473,6 +473,27 @@ describe('the tab', () => {
     expect(names()).toHaveLength(5);
     expect(world.asked('radio.status')).toEqual([]);
     expect([...world.unknown]).toEqual([]);
+    // Nobody controls a link whose changes cannot be asked for, or evaluates one where nothing does.
+    expect(text()).not.toContain('Controls');
+    expect(text()).not.toContain('Not evaluated');
+    expect(text()).toContain('Both ends seen');
+  });
+
+  it.each([true, false])('says that a way is not known only where ways are worked out (%s)', async (told) => {
+    world.links = [
+      link({
+        id: 'rl-new',
+        master: { name: 'NORTH', device_id: 'd-north', mac: '48:8f:5a:00:00:01' },
+        slave: { name: 'SOUTH', device_id: 'd-south', mac: '48:8f:5a:00:00:02' },
+      }),
+    ];
+    for (const { summary } of world.links) {
+      for (const end of [summary.master, summary.slave]) Object.assign(end, { manageable: 'yes', reach: 'unknown' });
+    }
+    if (!told) world.methods.delete('changes.reach');
+    await open();
+    expect(names()).toHaveLength(1);
+    expect(text().includes('way not known')).toBe(told);
   });
 });
 

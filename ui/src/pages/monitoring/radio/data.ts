@@ -320,6 +320,21 @@ export function useTypesReadRadios(): { known: boolean; any: boolean | undefined
   return { known: enabled === false || !types.isPending, any };
 }
 
+/** The five requests: a build without any of them reads links and plans nothing. */
+const REQUESTS = [
+  'radio.survey.request',
+  'radio.retune.propose',
+  'radio.prepare.propose',
+  'radio.drill.propose',
+  'radio.guard.remove.propose',
+];
+
+/** Whether a change of a link can be asked for at all, in this build. */
+export function usePlansChanges(): boolean {
+  const { data: methods } = useRpc<string[]>('app.methods');
+  return methods === undefined || REQUESTS.some((method) => methods.includes(method));
+}
+
 /** Inventory names by device id. */
 export function useDeviceNames(): { devices: DeviceRow[] | undefined; names: ReadonlyMap<string, string> } {
   const { data } = useDevices();

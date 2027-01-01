@@ -787,6 +787,7 @@ const OTHER_METHODS = [
   'settings.get',
   'profiles.list',
   'changes.guards',
+  'changes.reach',
   'changes.get',
   'changes.list',
 ];
