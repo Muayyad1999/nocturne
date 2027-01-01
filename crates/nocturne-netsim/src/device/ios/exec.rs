@@ -135,8 +135,9 @@ pub(crate) fn table(role: Role, privileged: bool) -> Table {
     if role == Role::Radio {
         // A bridge has no NAT, OSPF, DHCP server, access lists or port
         // security to clear, and its clock is the lab's.
-        // Nor the timed reload IOS arms as a dead-man switch: the radio
-        // platform's own way back is not modelled yet.
+        // Nor the timed reload IOS arms as a dead-man switch: this platform
+        // has no saved configuration to go back to, and its way back is an
+        // entry of its schedule.
         const NOT_ON_A_RADIO: [&str; 9] = [
             "clear ip nat",
             "clear ip ospf",
@@ -150,6 +151,7 @@ pub(crate) fn table(role: Role, privileged: bool) -> Table {
         ];
         t.retain(|cmd| !NOT_ON_A_RADIO.iter().any(|p| cmd.pattern.starts_with(p)));
         t.extend(crate::device::ios::radio::exec_table());
+        t.extend(crate::device::ios::schedule::exec_table());
     }
     t
 }
@@ -283,7 +285,8 @@ fn terminal_width(cx: &mut Cx, a: &Args) {
 /// Store the running configuration as the startup configuration.
 fn save(cx: &mut Cx) {
     cx.say("Building configuration...");
-    cx.n.startup = Some(runcfg::render(cx.n));
+    let text = runcfg::render(cx.n);
+    cx.n.save_config(Some(text));
     if cx.n.model.is_switch() {
         cx.n.vlan_dat = Some(cx.n.cfg.vlans.clone());
     }
@@ -292,7 +295,7 @@ fn save(cx: &mut Cx) {
 }
 
 fn copy_startup_running(cx: &mut Cx, _: &Args) {
-    let Some(text) = cx.n.startup.clone() else {
+    let Some(text) = cx.n.saved_config().map(str::to_string) else {
         return cx.fail("%% Non-volatile configuration memory invalid or not present");
     };
     let mut shell = IosShell::automation(Mode::Config);
@@ -541,7 +544,7 @@ pub(crate) fn answer(
             if !yes(text) {
                 return Reply::default();
             }
-            node.startup = None;
+            node.save_config(None);
             node.log(
                 fx,
                 7,
@@ -680,7 +683,7 @@ pub(crate) fn answer(
                     Reply::default()
                 }
                 "config.text" if node.startup.is_some() => {
-                    node.startup = None;
+                    node.save_config(None);
                     Reply::default()
                 }
                 _ => Reply {

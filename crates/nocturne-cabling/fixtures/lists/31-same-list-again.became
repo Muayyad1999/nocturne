@@ -1,0 +1,22 @@
+about things | cells parted by semicolon | headings in row 1
+column "Name" is name
+column "Building" is building
+column "Ports" is ports
+column "Remarks" is notes
+rows: 2 changed, 1 differs, 1 skipped
+
+1 skipped: The headings
+
+2 changed: Writes notes
+    "ATTIC-A" is gear:attic
+    "Building A" is place:a
+  > gear.save notes="behind the chimney" ref="gear:attic"
+
+3 differs: Something else is written
+    "SW-A1" is gear:a1sw
+    "Building B" is place:b, there "HQ / Building A / Floor 1"
+
+4 changed: Goes to Building B
+    "SW-B2" is gear:b2
+    "Building B" is place:b
+  > gear.put place="place:b" ref="gear:b2"

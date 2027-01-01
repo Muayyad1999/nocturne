@@ -1,0 +1,17 @@
+about things | cells parted by line | no headings
+column "-" is name
+takes [kind] Nothing says what the new things are. What are they? (unmanaged switch | switch | camera | access point | recorder | phone | patch panel | It is not known) rows [1, 2, 3, 5] taken: kind:unknown
+rows: 4 new
+makes 4 x thing
+
+1 new: New thing
+  > gear.save name="UM-1" tmp="g1"
+
+2 new: New thing
+  > gear.save name="UM-2" tmp="g2"
+
+3 new: New thing
+  > gear.save name="UM-3" tmp="g3"
+
+5 new: New thing
+  > gear.save name="UM-4" tmp="g4"

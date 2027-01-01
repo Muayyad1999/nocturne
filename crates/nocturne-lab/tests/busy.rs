@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use nocturne_app::connect::{self, CliOptions, OpenOptions};
-use nocturne_app::{App, AppResult, inventory};
+use nocturne_app::{App, AppResult, Event, inventory};
 use nocturne_transport::{Connection, Output};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
@@ -542,7 +542,11 @@ async fn a_lab_being_started_counts_against_the_limit() {
         other.result
     );
     assert_eq!(refused[0].code, "conflict", "{:?}", refused[0]);
-    assert!(refused[0].message.contains("1 labs"), "{:?}", refused[0]);
+    assert!(
+        refused[0].message.contains("1 lab runs"),
+        "{:?}",
+        refused[0]
+    );
     let list = app.rpc("labs.list", Value::Null).await.unwrap();
     assert_eq!(
         list.as_array()
@@ -552,4 +556,291 @@ async fn a_lab_being_started_counts_against_the_limit() {
             .count(),
         1
     );
+}
+
+/// The names of the nodes and, by name, the ends of the cables that
+/// `labs.get` answers with.
+async fn what_is_in(app: &App, lab: &str) -> (Vec<String>, Vec<(String, String)>) {
+    let view = app.rpc("labs.get", json!({ "id": lab })).await.unwrap();
+    let nodes = view["snapshot"]["nodes"].as_array().unwrap();
+    let name = |id: &Value| {
+        let node = nodes.iter().find(|node| node["id"] == *id);
+        node.expect("a node")["name"].as_str().unwrap().to_string()
+    };
+    (
+        nodes.iter().map(|node| name(&node["id"])).collect(),
+        view["snapshot"]["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|link| (name(&link["a"]), name(&link["b"])))
+            .collect(),
+    )
+}
+
+/// The monitor starts a lab by asking one of its devices for a console, so
+/// this happens to somebody who is drawing a lab and never pressed Start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_drawn_while_a_lab_is_being_started_is_in_the_lab_that_runs() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+    let (_, cables) = what_is_in(&app, &ring).await;
+
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    std::thread::sleep(HEAD_START);
+    let drawn = Instant::now();
+    for name in ["PC1", "PC2"] {
+        app.rpc(
+            "labs.node.add",
+            json!({"lab_id": ring, "model": "pc", "x": 1.0, "y": 1.0, "name": name}),
+        )
+        .await
+        .expect("a device is added while the lab is being started");
+    }
+    app.rpc(
+        "labs.link.add",
+        json!({"lab_id": ring, "a": {"node": "PC1"}, "b": {"node": "PC2"}}),
+    )
+    .await
+    .expect("a cable is drawn while the lab is being started");
+    let start = start.await.unwrap();
+    still_busy(&start, drawn, "labs.node.add");
+    start.result.expect("the lab starts");
+
+    let drawn = ("PC1".to_string(), "PC2".to_string());
+    let (nodes, running) = what_is_in(&app, &ring).await;
+    assert!(
+        nodes.contains(&drawn.0) && nodes.contains(&drawn.1),
+        "{nodes:?}"
+    );
+    assert_eq!(running.len(), cables.len() + 1);
+    assert!(running.contains(&drawn), "{running:?}");
+
+    // And it is what the lab is kept as, not only what it shows.
+    app.rpc("labs.stop", json!({ "id": ring })).await.unwrap();
+    let (_, stored) = what_is_in(&app, &ring).await;
+    assert!(stored.contains(&drawn), "{stored:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lab_deleted_while_it_is_being_started_neither_runs_nor_leaves_a_device() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    until_being_started(&app, &ring).await;
+    app.rpc("labs.delete", json!({ "id": ring }))
+        .await
+        .expect("the lab is deleted");
+    let start = start.await.unwrap();
+    let Err(err) = start.result else {
+        panic!("a deleted lab does not start");
+    };
+    assert_eq!(err.code, "not_found", "{err:?}");
+    let left = app.rpc("devices.list", json!({})).await.unwrap();
+    assert!(!left.to_string().contains("Ring/"), "{left}");
+}
+
+/// Wait until the lab says that it is being started.
+async fn until_being_started(app: &App, lab: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let view = app.rpc("labs.get", json!({ "id": lab })).await.unwrap();
+        assert_eq!(view["running"], false, "it ran before anybody saw it start");
+        if view["starting"] == true {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the lab never began to start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The reasons of the `labs.changed` that were published for a lab.
+fn reasons(events: &mut tokio::sync::broadcast::Receiver<Event>, lab: &str) -> Vec<String> {
+    let mut reasons = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if event.topic == "labs.changed" && event.payload["lab_id"] == lab {
+            reasons.push(event.payload["reason"].as_str().unwrap().to_string());
+        }
+    }
+    reasons
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lab_stopped_while_it_is_being_started_does_not_run() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+    let devices = app.rpc("devices.list", json!({})).await.unwrap();
+    let mut events = app.subscribe();
+
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    until_being_started(&app, &ring).await;
+    let list = app.rpc("labs.list", Value::Null).await.unwrap();
+    assert_eq!(list[0]["starting"], true, "{list}");
+    // Somebody else wants it too (the monitor, a console), and waits.
+    let waiting = ask(&app, "labs.start", json!({ "id": ring }));
+    std::thread::sleep(HEAD_START);
+    let stop = ask(&app, "labs.stop", json!({ "id": ring })).await.unwrap();
+    assert_eq!(
+        stop.result.as_ref().expect("it is stopped")["running"],
+        false
+    );
+
+    let start = start.await.unwrap();
+    for start in [&start, &waiting.await.unwrap()] {
+        // Not `expect_err`, which would print a lab of sixty routers.
+        let Err(err) = &start.result else {
+            panic!("it does not run");
+        };
+        assert_eq!(err.code, "cancelled", "{err:?}");
+        assert_eq!(
+            err.message,
+            "the lab `Ring` was stopped while it was being started"
+        );
+    }
+    let view = app.rpc("labs.get", json!({ "id": ring })).await.unwrap();
+    assert_eq!(view["running"], false);
+    assert_eq!(view["starting"], false);
+    assert_eq!(reasons(&mut events, &ring), ["starting", "not_started"]);
+    let left = app.rpc("devices.list", json!({})).await.unwrap();
+    assert_eq!(
+        left.as_array().unwrap().len(),
+        devices.as_array().unwrap().len()
+    );
+    let audit = app.rpc("audit.list", json!({ "limit": 20 })).await.unwrap();
+    assert!(
+        audit
+            .to_string()
+            .contains("Stopped lab `Ring` while it was being started"),
+        "{audit}"
+    );
+
+    // A stop is for the start there was, not for the next one.
+    let again = ask(&app, "labs.start", json!({ "id": ring }))
+        .await
+        .unwrap();
+    let view = again.result.as_ref().expect("it starts when asked again");
+    assert_eq!(
+        (&view["running"], &view["starting"]),
+        (&json!(true), &json!(false))
+    );
+    // And it gave up rather than loading on for nobody.
+    assert!(
+        (start.at - stop.at) * 2 < again.took(),
+        "the start answered {:?} after the stop; a whole one takes {:?}",
+        start.at - stop.at,
+        again.took()
+    );
+}
+
+/// A client that closes its window ends its request, and nobody is left whom
+/// the start could answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_nobody_waits_for_any_more_is_over_and_says_so() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+    let mut events = app.subscribe();
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    until_being_started(&app, &ring).await;
+    start.abort();
+    assert!(start.await.is_err_and(|err| err.is_cancelled()));
+    let view = app.rpc("labs.get", json!({ "id": ring })).await.unwrap();
+    assert_eq!(view["starting"], false);
+    assert_eq!(reasons(&mut events, &ring), ["starting", "not_started"]);
+}
+
+/// A start that has to load the lab again each time somebody moves a device
+/// would not end while the canvas is being tidied.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lab_tidied_while_it_is_being_started_is_loaded_once_and_keeps_its_places() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    std::thread::sleep(HEAD_START);
+    let moved = Instant::now();
+    app.rpc(
+        "labs.node.move",
+        json!({"lab_id": ring, "positions": {"R0": {"x": 4321.0, "y": 1234.0}}}),
+    )
+    .await
+    .unwrap();
+    app.rpc(
+        "labs.update",
+        json!({"id": ring, "name": "Tidy", "notes": [{"text": "The core", "x": 5.0, "y": 6.0}]}),
+    )
+    .await
+    .unwrap();
+    let start = start.await.unwrap();
+    still_busy(&start, moved, "labs.node.move");
+    let view = start.result.expect("the lab starts");
+    assert_eq!(view["name"], "Tidy");
+    assert_eq!(view["snapshot"]["notes"][0]["text"], "The core");
+    let place = |view: &Value| {
+        let nodes = view["snapshot"]["nodes"].as_array().unwrap();
+        let node = nodes.iter().find(|node| node["name"] == "R0").unwrap();
+        (node["x"].as_f64().unwrap(), node["y"].as_f64().unwrap())
+    };
+    assert_eq!(place(&view), (4321.0, 1234.0));
+    // And they are what the lab is kept with.
+    app.rpc("labs.stop", json!({ "id": ring })).await.unwrap();
+    let stopped = app.rpc("labs.get", json!({ "id": ring })).await.unwrap();
+    assert_eq!(place(&stopped), (4321.0, 1234.0));
+    assert_eq!(stopped["snapshot"]["notes"][0]["text"], "The core");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_ends_although_somebody_goes_on_drawing() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    std::thread::sleep(HEAD_START);
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let mut drawn = 0;
+    while !start.is_finished() {
+        assert!(Instant::now() < deadline, "the start never ended");
+        drawn += 1;
+        // Refused once the lab runs and answers for itself, and not before.
+        app.rpc(
+            "labs.node.add",
+            json!({"lab_id": ring, "model": "pc", "x": 1.0, "y": 1.0, "name": format!("PC{drawn}")}),
+        )
+        .await
+        .expect("a device is added while the lab is being started");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let err = start.await.unwrap().result.expect_err("it gives up");
+    assert_eq!(err.code, "conflict", "{err:?}");
+    assert!(err.message.contains("start it again"), "{err:?}");
+
+    // Nothing that was drawn is lost, and the place it held is free again.
+    let view = app
+        .rpc("labs.start", json!({ "id": ring }))
+        .await
+        .expect("it starts once nobody draws");
+    assert_eq!(
+        view["snapshot"]["nodes"].as_array().unwrap().len(),
+        RING + drawn
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_gives_up_when_the_application_closes() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    std::thread::sleep(HEAD_START);
+    app.shutdown();
+    let answer = start.await.unwrap().result;
+    let err = answer.expect_err("nothing starts while it closes");
+    assert_eq!(err.code, "unavailable", "{err:?}");
+    let view = app.rpc("labs.get", json!({ "id": ring })).await.unwrap();
+    assert_eq!(view["running"], false);
 }

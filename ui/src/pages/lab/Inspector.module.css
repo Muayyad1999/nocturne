@@ -145,3 +145,53 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.login {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+  background: var(--bg-2);
+  border-radius: 6px;
+}
+
+.login svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.login span,
+.copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.copy {
+  padding: 8px 10px;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+  background: var(--bg-2);
+  border-radius: 6px;
+}
+
+.copy p {
+  margin: 0;
+}
+
+.copy ul {
+  margin: 2px 0 6px;
+  padding-left: 16px;
+  color: var(--text-1);
+}
+
+.copy li::marker {
+  color: var(--warn);
+}
+
+.copy button {
+  margin-top: 6px;
+}

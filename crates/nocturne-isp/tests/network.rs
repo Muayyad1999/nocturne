@@ -4,6 +4,7 @@
 mod common;
 
 use common::{DAY_MS, Isp, last_month, list};
+use nocturne_isp::calendar::{Calendar, day_text};
 use serde_json::json;
 
 fn now() -> i64 {
@@ -542,15 +543,31 @@ async fn a_cost_or_a_capacity_written_down_in_error_can_be_taken_off_a_link_agai
         )
         .await;
     assert_eq!(err.code, "invalid");
-    assert!(err.message.contains("clear_cost"), "{}", err.message);
+    assert!(
+        err.message.contains("taken off") && err.message.contains("set on"),
+        "{}",
+        err.message
+    );
 
     // The audit trail says the cost went, rather than repeating the old one.
+    let saves: Vec<String> = isp
+        .audit()
+        .into_iter()
+        .filter(|(action, _)| action == "isp.link.save")
+        .map(|(_, summary)| summary)
+        .collect();
+    assert!(
+        saves
+            .iter()
+            .any(|summary| summary.contains("for each Mbit/s")),
+        "the cost was in the trail while there was one: {saves:?}"
+    );
     let (_, summary) = isp
         .audit()
         .into_iter()
         .find(|(action, _)| action == "isp.link.save")
         .expect("the save is audited");
-    assert!(!summary.contains("per Mbit per"), "{summary}");
+    assert!(!summary.contains("for each Mbit/s"), "{summary}");
 }
 
 #[tokio::test]
@@ -875,4 +892,143 @@ async fn a_usage_report_of_one_page_says_how_many_customers_it_is_a_page_of() {
         .await;
     assert_eq!(one["matching"], json!(1));
     assert!(one["next_cursor"].is_null());
+}
+
+/// A better plan from the first of next month, agreed today: until then the
+/// customer has the plan they had, and the tower carries one plan and not two.
+#[tokio::test]
+async fn new_terms_for_a_day_to_come_are_not_sold_twice_until_it_comes() {
+    let isp = Isp::start(false, &[]).await;
+    let tariff = isp
+        .tariff("Home 10", 10, "flat", 5_000, "USD", "monthly")
+        .await;
+    let customer = isp
+        .customer("Better From Next Month", "USD", json!({"tower": "Tower A"}))
+        .await;
+    isp.ok(
+        "isp.link.save",
+        json!({
+            "name": "Tower A feed",
+            "tower": "Tower A",
+            "capacity_mbit": 100,
+            "cost_per_mbit": {"currency": "USD", "minor": 10},
+            "cost_period": "monthly",
+        }),
+    )
+    .await;
+    let plan = isp.subscribe(&customer, &tariff, None).await;
+    let amend = async |id: &str, mbit: i64, minor: i64, days: i64| {
+        isp.ok(
+            "isp.subscription.amend",
+            json!({
+                "id": id, "mbit": mbit,
+                "first_day": day_text(Calendar::stored(0).day(now()) + days),
+                "price": {"currency": "USD", "minor": minor},
+            }),
+        )
+        .await["subscription"]["id"]
+            .as_str()
+            .expect("an id")
+            .to_string()
+    };
+    // What is sold, how many plans that is, and what comes in for it, by
+    // every method that says so.
+    let sold = async |mbit: i64, plans: u32, minor: i64, when: &str| {
+        let usage = isp.ok("isp.usage", json!({})).await;
+        let row = usage_row(&usage, &customer);
+        assert_eq!(row["sold_mbit"], json!(mbit), "{when}: {row}");
+        assert_eq!(row["subscriptions"], json!(plans), "{when}");
+        let detail = isp.ok("isp.customer.get", json!({"id": customer})).await;
+        assert_eq!(detail["usage"]["sold_mbit"], json!(mbit), "{when}");
+        let capacity = list(&isp.ok("isp.capacity", json!({})).await);
+        assert_eq!(capacity[0]["sold_mbit"], json!(mbit), "{when}");
+        let margin = list(&isp.ok("isp.margin", json!({})).await);
+        assert_eq!(margin[0]["revenue"][0]["minor"], json!(minor), "{when}");
+        let summary = isp.ok("isp.summary", json!({})).await;
+        assert_eq!(summary["subscriptions_active"], json!(plans), "{when}");
+    };
+    sold(10, 1, 5_000, "before the change").await;
+
+    let next = amend(&plan, 50, 9_000, 20).await;
+    sold(10, 1, 5_000, "a change is agreed").await;
+    let listed = isp
+        .ok(
+            "isp.subscriptions",
+            json!({"customer_id": customer, "state": "active"}),
+        )
+        .await;
+    assert_eq!(list(&listed).len(), 2, "both are there to be read");
+
+    // A third set of terms after those, and one that takes the place of the
+    // second before it ever ran: it is still one plan.
+    let later = amend(&next, 80, 12_000, 40).await;
+    sold(10, 1, 5_000, "two changes are agreed").await;
+    isp.ok("isp.subscription.end", json!({"id": later, "undo": false}))
+        .await;
+    amend(&next, 60, 9_500, 20).await;
+    sold(10, 1, 5_000, "the change was changed").await;
+
+    // Another plan, sold for next month, replaces nothing. It is sold.
+    let second = isp
+        .subscribe(&customer, &tariff, Some(now() + 20 * DAY_MS))
+        .await;
+    sold(20, 2, 10_000, "a second plan is sold for later").await;
+    amend(&second, 30, 7_000, 30).await;
+    sold(20, 2, 10_000, "and changed from later still").await;
+}
+
+/// Home 50 from a day to come, and then twenty megabits from today until
+/// that day: three sets of terms and one plan, of which one is in force.
+#[tokio::test]
+async fn terms_put_in_before_a_change_already_agreed_do_not_make_it_a_second_plan() {
+    let isp = Isp::start(false, &[]).await;
+    let tariff = isp
+        .tariff("Home 10", 10, "flat", 5_000, "USD", "monthly")
+        .await;
+    let customer = isp
+        .customer("Changed Their Mind", "USD", json!({"tower": "Tower A"}))
+        .await;
+    isp.ok(
+        "isp.link.save",
+        json!({"name": "Tower A feed", "tower": "Tower A", "capacity_mbit": 100}),
+    )
+    .await;
+    let first = isp
+        .subscribe(&customer, &tariff, Some(now() - 40 * DAY_MS))
+        .await;
+    let day = |days: i64| day_text(Calendar::stored(0).day(now()) + days);
+    let amend = async |mbit: i64, from: String| {
+        isp.ok(
+            "isp.subscription.amend",
+            json!({"id": first, "mbit": mbit, "first_day": from}),
+        )
+        .await["subscription"]["id"]
+            .clone()
+    };
+    let agreed = amend(50, day(20)).await;
+    let between = amend(20, day(0)).await;
+
+    let usage = isp.ok("isp.usage", json!({})).await;
+    let row = usage_row(&usage, &customer);
+    assert_eq!(
+        (&row["sold_mbit"], &row["subscriptions"]),
+        (&json!(20), &json!(1)),
+        "{row}"
+    );
+    let capacity = list(&isp.ok("isp.capacity", json!({})).await);
+    assert_eq!(capacity[0]["sold_mbit"], json!(20));
+    let rows = list(
+        &isp.ok("isp.subscriptions", json!({"customer_id": customer}))
+            .await,
+    );
+    let of = |id: &serde_json::Value| {
+        rows.iter()
+            .find(|row| row["id"] == *id)
+            .expect("the terms")
+            .clone()
+    };
+    assert_eq!(of(&agreed)["amends"], between, "it follows those now");
+    assert_eq!(of(&agreed)["first_day"], json!(day(20)));
+    assert_eq!(of(&between)["last_day"], json!(day(19)));
+    assert_eq!(of(&between)["amends"], json!(first));
 }

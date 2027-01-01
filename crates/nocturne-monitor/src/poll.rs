@@ -68,7 +68,8 @@ pub struct Poll {
     pub error: Option<String>,
     /// Nothing answered, and that says nothing about the device: either what
     /// could have told was not asked, because its login is in a locked
-    /// vault, or nothing was due to be asked. Such a poll writes no `up`,
+    /// vault or this machine did not send the echo requests, or nothing was
+    /// due to be asked. Such a poll writes no `up`,
     /// counts as neither a failure nor a success, and moves no alert.
     pub unknown: bool,
     /// The damped verdict after this poll.
@@ -233,6 +234,7 @@ async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Po
     // ---------------------------------------------------------- reachability
     let timeout = Duration::from_millis(settings.ping_timeout_ms);
     let mut rtt_ms: Option<f64> = None;
+    let mut refused_here = false;
     poll.sources.icmp.enabled = plan.icmp || plan.lab;
     if plan.lab {
         poll.sources.icmp.at = Some(at);
@@ -273,7 +275,8 @@ async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Po
                 // The probe could not even be sent: not a measurement, so no
                 // loss sample is written.
                 poll.sources.icmp.ok = Some(false);
-                poll.sources.icmp.error = Some(error);
+                poll.sources.icmp.error = Some(error.reason);
+                refused_here = error.by_this_machine;
             }
         }
         if !poll.ok {
@@ -437,8 +440,23 @@ async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Po
     // it was: up, or down. In between it is never open for long, because a
     // login that failed is tried again at once ([`in_doubt`]).
     let between_logins = !poll.ok && only_a_login && !want.interfaces && !want.qos;
-    poll.unknown = between_logins || (!poll.ok && locked_out && !echoes_would_tell(&plan, &record));
-    if poll.unknown && locked_out {
+    // An echo that never left says nothing about the device. What answered
+    // otherwise when it was last seen, and was asked now and is silent, does.
+    let echo_unsent = !poll.ok
+        && refused_here
+        && !record
+            .answered
+            .is_some_and(|before| before.port || (before.snmp && !snmp_locked));
+    poll.unknown = between_logins
+        || echo_unsent
+        || (!poll.ok && locked_out && !echoes_would_tell(&plan, &record));
+    if echo_unsent {
+        // A rule of this machine's firewall, and said as that.
+        poll.error = Some(format!(
+            "this machine did not send the echo requests, so whether the device is there is not known: {}",
+            poll.error.as_deref().unwrap_or("no reason was given")
+        ));
+    } else if poll.unknown && locked_out {
         // Not "no reply to ICMP echo", which this device never sends one of.
         poll.error = Some(AppError::vault_locked().message);
     }
@@ -598,6 +616,12 @@ async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Po
         record.last_ok_at = Some(at);
         record.answered = Some(Answered {
             echoes: poll.sources.icmp.ok == Some(true),
+            port: poll
+                .sources
+                .icmp
+                .via
+                .as_deref()
+                .is_some_and(|via| via.starts_with("tcp/")),
             // Not asked, because the vault is locked, it has not fallen
             // silent: what was known of it stands.
             snmp: snmp_answered

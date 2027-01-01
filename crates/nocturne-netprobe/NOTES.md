@@ -24,6 +24,9 @@ Scratch: `/tmp/claude-0/-home-user-netops-ai/862b16f9-1524-5810-bc17-cca256bcf36
 - No `unsafe` anywhere.
 - Ping: datagram path = one socket per echo (Linux: IP_RECVERR + IP_RECVTTL through nix); raw path = one shared
   socket per family with a demultiplexing reader task; system path = `ping` binary, bounded by a semaphore.
+  Windows: `helper.rs` = the system's echo call through `winping-rs`, before the raw socket; `answer.rs` reads what it
+  says and is tested on every system; `route.rs` finds out why an echo did not leave. What echoes cost there:
+  `cargo test -p nocturne-netprobe --test ping_measure -- --ignored`.
 - TLS: the accept-all verifier is private to `tls`; `http` with `verify_tls = true` uses the strict platform verifier.
 - Servers: accept loop task owns a `JoinSet`; `stop()`/drop abort it, which releases every socket.
 
@@ -31,7 +34,7 @@ Scratch: `/tmp/claude-0/-home-user-netops-ai/862b16f9-1524-5810-bc17-cca256bcf36
 ### Done (tests green)
 - `error.rs`, `util.rs`, `process.rs`, `sys/linux.rs` (nix: errqueue, TTL cmsg, BPF filter for raw ICMP, rcvbuf)
 - `dns.rs` (own UDP/TCP exchange on hickory-proto messages; unit + fake-server tests)
-- `ping/` (`icmp.rs` codec, `socket.rs` datagram + raw demux, `system.rs` ping parser) + `tests/ping.rs`
+- `ping/` (`icmp.rs` codec, `socket.rs` datagram + raw demux, `system.rs` ping parser, `helper.rs`/`answer.rs` Windows) + `tests/ping.rs`, `tests/ping_cancel.rs`
 - `local/` (interfaces, neighbours, gateways, WoL; parsers for Linux/macOS/BSD/Windows)
 - `tcp/` (ports, services, scan, banners) + `tests/tcp.rs` (nmap cross-check)
 - `sweep.rs` + `tests/sweep.rs`

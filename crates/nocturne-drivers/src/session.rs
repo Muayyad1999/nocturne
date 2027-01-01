@@ -8,6 +8,11 @@
 //! sent line by line, checking each reply for the platform's error patterns
 //! so a rejected line stops the change where it happened.
 //!
+//! A command is typed exactly as it was given or not at all: what the
+//! console would take for a key, or cut short, is refused before the first
+//! byte of it leaves ([`crate::typed`]). Every command goes through the one
+//! function that asks (`send_line`), whoever wants it typed.
+//!
 //! The session talks to a [`Channel`], not to a socket, so the same driver
 //! runs over SSH, Telnet, a serial console or a simulated lab device — and in
 //! tests, over a scripted fake.
@@ -21,6 +26,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::profile::Platform;
 use crate::term::Screen;
+use crate::typed::Untypable;
 
 /// A duplex byte stream to a device's CLI.
 #[async_trait]
@@ -54,6 +60,14 @@ pub enum DriverError {
     Parse { command: String, reason: String },
     #[error("the device rejected `{command}`: {error}")]
     Rejected { command: String, error: String },
+    /// Nothing was typed: the console would not take the command as the text
+    /// it is. The command is not quoted, it may hold a secret.
+    #[error("nothing was sent{}: {problem}", .index.map(|index| format!(", because of line {}", index + 1)).unwrap_or_default())]
+    Untypable {
+        /// Which of several configuration lines, from 0.
+        index: Option<usize>,
+        problem: Box<Untypable>,
+    },
 }
 
 /// What the device may ask for after the transport is up.
@@ -156,6 +170,8 @@ pub struct CliSession {
     warnings: Vec<String>,
     /// The line most recently sent, to recognise a prompt it renamed.
     last_sent: String,
+    /// The keys it was typed with, which is what some consoles echo.
+    last_keys: String,
     /// What the device showed before its first prompt (banner, message of the day).
     login_screen: String,
     /// What Enter is on this device, when that is known before its type is:
@@ -195,6 +211,7 @@ impl CliSession {
             tap,
             warnings: Vec::new(),
             last_sent: String::new(),
+            last_keys: String::new(),
             login_screen: String::new(),
             enter,
         };
@@ -371,6 +388,17 @@ impl CliSession {
     pub async fn configure(&mut self, lines: &[String]) -> Result<ConfigResult, DriverError> {
         let config = self.platform.profile.config.clone();
         let timeout = self.default_timeout();
+
+        // Every line, before the first is typed: a refusal half way would
+        // leave the device with half of a change.
+        for (index, line) in lines.iter().enumerate() {
+            self.platform
+                .keys_for(line, true)
+                .map_err(|problem| DriverError::Untypable {
+                    index: Some(index),
+                    problem,
+                })?;
+        }
 
         for command in &config.enter {
             let output = self.roundtrip(command, timeout, true).await?;
@@ -607,7 +635,7 @@ impl CliSession {
                             };
                             let username = platform.profile.cli.login.login_name(username);
                             self.screen.clear_current_line();
-                            self.send_line(&username, false).await?;
+                            self.send_username(&username).await?;
                             usernames_sent += 1;
                         }
                         _ => {
@@ -623,7 +651,7 @@ impl CliSession {
                                 ));
                             };
                             self.screen.clear_current_line();
-                            self.send_line(password, true).await?;
+                            self.send_secret(password).await?;
                             passwords_sent += 1;
                         }
                     }
@@ -732,7 +760,7 @@ impl CliSession {
             }
             self.screen.clear_current_line();
             match credentials.enable_secret.as_deref() {
-                Some(secret) if attempt == 0 => self.send_line(secret, true).await?,
+                Some(secret) if attempt == 0 => self.send_secret(secret).await?,
                 // No (or a wrong) secret: answer with empty lines until the device gives up.
                 _ => self.send_line("", false).await?,
             }
@@ -753,7 +781,9 @@ impl CliSession {
     ) -> Result<String, DriverError> {
         self.drain().await;
         self.screen.clear_current_line();
-        self.send_line(command, false).await?;
+        self.send_line(command, config_answers).await?;
+        // Kept: the answer to a question of the device is typed after it.
+        let echo = echo_rows(command, &self.last_keys);
         let prompt = self.prompt_line.clone();
         let mut lines = Vec::new();
         loop {
@@ -774,7 +804,7 @@ impl CliSession {
             // prompt that comes before the command's echo is complete counts
             // only once the device has nothing to add; a session that breaks
             // just then is for the next command to report.
-            if echo_unfinished(&lines, command, &prompt, &self.platform)
+            if echo_unfinished(&lines, &echo, &prompt, &self.platform)
                 && matches!(
                     self.more_arrives(SETTLE, "running a command").await,
                     Ok(true)
@@ -783,7 +813,7 @@ impl CliSession {
                 continue;
             }
             self.adopt_prompt(&seen.line, false);
-            return Ok(strip_echo(lines, command, &prompt, &self.platform));
+            return Ok(strip_echo(lines, &echo, &prompt, &self.platform));
         }
     }
 
@@ -812,7 +842,10 @@ impl CliSession {
                 lines.truncate(at);
                 return Ok(Seen { lines, line, which });
             }
-            if !line.is_empty() {
+            // What was typed asks nothing, whatever it says: answering
+            // `description ask first [confirm]` while it is still being
+            // echoed would type keys nobody approved.
+            if !line.is_empty() && !self.is_echo(&line, lines.is_empty()) {
                 if interactive {
                     if let (Some(pager), Some(spec)) =
                         (&platform.pager, &platform.profile.cli.pager)
@@ -883,6 +916,25 @@ impl CliSession {
                 }
             }
         }
+    }
+
+    /// Whether the line being drawn is still the echo of what was typed. The
+    /// echo comes as the device likes, a letter at a time too, and up to its
+    /// `#` a text such as `Desk#7` looks like a prompt. `first`: the device
+    /// has not ended a line since; only a banner is echoed on several.
+    fn is_echo(&self, line: &str, first: bool) -> bool {
+        let line = line.trim();
+        // RouterOS draws the prompt again in front of what is typed. The
+        // prompt alone is no echo.
+        let line = line
+            .strip_prefix(self.prompt_line.trim())
+            .map(str::trim_start)
+            .filter(|typed| !typed.is_empty())
+            .unwrap_or(line);
+        (first || self.last_sent.contains('\n'))
+            && drawings(&self.last_sent, &self.last_keys)
+                .iter()
+                .any(|text| text.split('\n').any(|row| row.trim().starts_with(line)))
     }
 
     /// A console line prints log messages whenever it likes, also right after
@@ -978,21 +1030,65 @@ impl CliSession {
         };
     }
 
-    async fn send_line(&mut self, text: &str, secret: bool) -> Result<(), DriverError> {
+    /// The one door for everything that is typed and is no secret: the
+    /// console is left with exactly `text`, or nothing is sent. `config`: in
+    /// configuration mode, where a banner may have several lines.
+    async fn send_line(&mut self, text: &str, config: bool) -> Result<(), DriverError> {
+        let keys =
+            self.platform
+                .keys_for(text, config)
+                .map_err(|problem| DriverError::Untypable {
+                    index: None,
+                    problem,
+                })?;
+        self.note_sent(text);
+        self.last_sent = text.to_string();
+        self.last_keys.clone_from(&keys);
+        self.send_keys(&keys).await
+    }
+
+    /// The user name, at the question for it: no command line yet, so there
+    /// is no help key, and everything else is as on one.
+    async fn send_username(&mut self, name: &str) -> Result<(), DriverError> {
+        let mut typing = self.platform.profile.cli.typing.clone();
+        typing.help_key = None;
+        typing.check(name, false).map_err(|problem| {
+            DriverError::AuthFailed(format!("the user name cannot be typed: {problem}"))
+        })?;
+        self.note_sent(name);
+        self.last_sent = name.to_string();
+        self.last_keys = name.to_string();
+        self.send_keys(name).await
+    }
+
+    /// A password, at the question for it. Its letters are its owner's
+    /// business, but what follows a line break in it would be typed at the
+    /// prompt after the login, as a command, in clear.
+    async fn send_secret(&mut self, secret: &str) -> Result<(), DriverError> {
+        let secret = secret.trim_end_matches(['\r', '\n']);
+        if secret.contains(['\r', '\n']) {
+            return Err(DriverError::AuthFailed(
+                "the stored password holds a line break, and what follows it would be run as a command; store the password again without it"
+                    .into(),
+            ));
+        }
+        self.note_sent("********");
+        self.send_keys(secret).await
+    }
+
+    fn note_sent(&self, text: &str) {
         if let Some(tap) = &self.tap {
-            let shown = if secret {
-                "********".to_string()
-            } else {
-                text.to_string()
-            };
-            let _ = tap.send(Transcript::Sent { text: shown });
+            let _ = tap.send(Transcript::Sent {
+                text: text.to_string(),
+            });
         }
-        if !secret {
-            self.last_sent = text.to_string();
-        }
+    }
+
+    /// Keys, and Enter. A command in several lines is sent with the
+    /// platform's own line ending.
+    async fn send_keys(&mut self, keys: &str) -> Result<(), DriverError> {
         let newline = self.newline();
-        // A multi-line command (a banner) is sent with the platform's own line ending.
-        let mut payload = text.replace("\r\n", "\n").replace('\n', &newline);
+        let mut payload = keys.replace('\n', &newline);
         payload.push_str(&newline);
         self.send_raw(payload.as_bytes()).await
     }
@@ -1095,11 +1191,53 @@ fn find_echo(lines: &[String], sent: &str, prompt: &str, platform: &Platform) ->
     Echo::Unfinished
 }
 
+/// How a console may show a command that was typed with these keys. Where
+/// they are more than the command (the key that makes `?` a letter), it shows
+/// the command, the keys, or the keys with that one drawn as `^V`.
+fn drawings(command: &str, keys: &str) -> [String; 3] {
+    [
+        command.to_string(),
+        keys.replace('\u{16}', "^V"),
+        keys.replace('\u{16}', ""),
+    ]
+}
+
+/// Every row of a command that is echoed, each in the ways a console may show it.
+fn echo_rows(command: &str, keys: &str) -> Vec<[String; 3]> {
+    let [command, drawn, silent] = drawings(command, keys);
+    command
+        .split('\n')
+        .zip(drawn.split('\n'))
+        .zip(silent.split('\n'))
+        .map(|((row, drawn), silent)| [row, drawn, silent].map(|text| text.trim().to_string()))
+        .filter(|[row, ..]| !row.is_empty())
+        .collect()
+}
+
+/// [`find_echo`] for a row that may be shown in several ways: the one that is
+/// there counts, and while one of them may still come the echo is unfinished.
+fn find_drawing(lines: &[String], row: &[String; 3], prompt: &str, platform: &Platform) -> Echo {
+    let mut found = Echo::Absent;
+    for sent in row {
+        match find_echo(lines, sent, prompt, platform) {
+            Echo::Complete(rows) => return Echo::Complete(rows),
+            Echo::Unfinished => found = Echo::Unfinished,
+            Echo::Absent => {}
+        }
+    }
+    found
+}
+
 /// Whether the device may still be drawing the command it was sent.
-fn echo_unfinished(lines: &[String], command: &str, prompt: &str, platform: &Platform) -> bool {
+fn echo_unfinished(
+    lines: &[String],
+    echo: &[[String; 3]],
+    prompt: &str,
+    platform: &Platform,
+) -> bool {
     let mut at = 0;
-    for sent in command.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        match find_echo(&lines[at..], sent, prompt, platform) {
+    for row in echo {
+        match find_drawing(&lines[at..], row, prompt, platform) {
             Echo::Complete(rows) => at += rows,
             Echo::Unfinished => return true,
             Echo::Absent => return false,
@@ -1110,15 +1248,15 @@ fn echo_unfinished(lines: &[String], command: &str, prompt: &str, platform: &Pla
 
 /// Remove the device's echo of the command from the head of the output.
 /// `prompt` is the one the command was typed at.
-fn strip_echo(mut lines: Vec<String>, command: &str, prompt: &str, platform: &Platform) -> String {
-    let sent: Vec<&str> = command
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
+fn strip_echo(
+    mut lines: Vec<String>,
+    echo: &[[String; 3]],
+    prompt: &str,
+    platform: &Platform,
+) -> String {
     let mut drop = 0;
-    for expected in &sent {
-        match find_echo(&lines[drop..], expected, prompt, platform) {
+    for row in echo {
+        match find_drawing(&lines[drop..], row, prompt, platform) {
             Echo::Complete(rows) => drop += rows,
             Echo::Unfinished | Echo::Absent => break,
         }
@@ -1546,6 +1684,37 @@ mod tests {
             session.exec("show clock").await.unwrap().output,
             "*12:00:00.000 UTC Mon Mar 1 1993"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_follows_a_line_break_in_a_password_is_not_typed_at_the_prompt_after_it() {
+        async fn login(password: &str, username: &str) -> Result<CliSession, DriverError> {
+            CliSession::start(
+                Box::new(FakeDevice::console("SW1")),
+                platform(),
+                &Credentials {
+                    password: Some(password.into()),
+                    username: Some(username.into()),
+                    ..credentials()
+                },
+                &SessionOptions::default(),
+                None,
+            )
+            .await
+        }
+        // The end of the line a password was copied with is no part of it.
+        assert!(login("pw\r\n", "admin").await.is_ok());
+        // With the right password in front the login would succeed and the
+        // rest would be the first command.
+        let refused = login("pw\nreload", "admin").await.err().unwrap();
+        assert!(
+            matches!(&refused, DriverError::AuthFailed(why) if why.contains("line break")),
+            "{refused}"
+        );
+        assert!(!refused.to_string().contains("reload"), "{refused}");
+        // A user name is shown as it is typed, and is text like a command.
+        let refused = login("pw", "x\u{15}admin").await.err().unwrap();
+        assert!(refused.to_string().contains("`^U` (letter 2)"), "{refused}");
     }
 
     #[tokio::test(start_paused = true)]
@@ -2123,12 +2292,21 @@ mod tests {
         let logged = "show logging | include %LINK-3-UPDOWN: Interface";
         // Its first row is, but for one character, what its end looks like.
         let repeated = format!("!{}", "-".repeat(150));
-        let cases: [(&str, &str, Vec<String>, &str); 10] = [
+        let cases: [(&str, &str, Vec<String>, &str); 9] = [
             (
                 "a command that looks like a log line",
                 logged,
                 vec![format!("{logged}\r\n{log}\r\nSW1#")],
                 log,
+            ),
+            (
+                "two lines in one go, each echoed behind its own prompt",
+                "ntp server 192.0.2.1\nntp server 192.0.2.2",
+                vec![
+                    "ntp server 192.0.2.1\r\nSW1#".into(),
+                    "ntp server 192.0.2.2\r\n% Ambiguous\r\nSW1#".into(),
+                ],
+                "% Ambiguous",
             ),
             (
                 "a command that repeats itself, over two rows",
@@ -2170,21 +2348,6 @@ mod tests {
                     "show clock\r\n12:00\r\nSW1#".into(),
                 ],
                 "12:00",
-            ),
-            (
-                "a password typed at a question",
-                "test login\nhunter2",
-                vec!["test login\r\nPassword: ".into(), "\r\nSW1#".into()],
-                "Password:",
-            ),
-            (
-                "two lines in one go, each echoed behind its own prompt",
-                "ntp server 192.0.2.1\nntp server 192.0.2.2",
-                vec![
-                    "ntp server 192.0.2.1\r\nSW1#".into(),
-                    "ntp server 192.0.2.2\r\n% Ambiguous\r\nSW1#".into(),
-                ],
-                "% Ambiguous",
             ),
             (
                 "a banner of several lines",
@@ -2411,7 +2574,12 @@ mod tests {
             "clock",
         ] {
             assert_eq!(
-                strip_echo(lines(output), "show clock", "SW1#", &platform()),
+                strip_echo(
+                    lines(output),
+                    &echo_rows("show clock", "show clock"),
+                    "SW1#",
+                    &platform()
+                ),
                 output.trim_start_matches('\n'),
             );
         }
@@ -2419,7 +2587,10 @@ mod tests {
         assert_eq!(
             strip_echo(
                 lines("ntp server 192.0.2.1\nSW1#ntp server 192.0.2.2\n% Ambiguous"),
-                "ntp server 192.0.2.1\nntp server 192.0.2.2",
+                &echo_rows(
+                    "ntp server 192.0.2.1\nntp server 192.0.2.2",
+                    "ntp server 192.0.2.1\nntp server 192.0.2.2"
+                ),
                 "SW1#",
                 &platform()
             ),
@@ -2431,17 +2602,59 @@ mod tests {
     fn echo_stripping_and_host_matching() {
         let lines = ["show clock", "*12:00", ""].map(String::from).to_vec();
         assert_eq!(
-            strip_echo(lines, "show clock", "SW1#", &platform()),
+            strip_echo(
+                lines,
+                &echo_rows("show clock", "show clock"),
+                "SW1#",
+                &platform()
+            ),
             "*12:00"
         );
         let wrapped = ["SW1#show clock", "", "12:00"].map(String::from).to_vec();
         assert_eq!(
-            strip_echo(wrapped, "show clock", "SW1#", &platform()),
+            strip_echo(
+                wrapped,
+                &echo_rows("show clock", "show clock"),
+                "SW1#",
+                &platform()
+            ),
             "12:00"
         );
         assert_eq!(
-            strip_echo(vec!["unrelated".into()], "show clock", "SW1#", &platform()),
+            strip_echo(
+                vec!["unrelated".into()],
+                &echo_rows("show clock", "show clock"),
+                "SW1#",
+                &platform()
+            ),
             "unrelated"
+        );
+        // A help key typed as text: shown as itself, as the keys that were
+        // typed for it, or with the key before it drawn.
+        for echo in ["SW1#show users | i who?", "SW1#show users | i who^V?"] {
+            let lines = [echo, "admin"].map(String::from).to_vec();
+            assert_eq!(
+                strip_echo(
+                    lines,
+                    &echo_rows("show users | i who?", "show users | i who\u{16}?"),
+                    "SW1#",
+                    &platform()
+                ),
+                "admin"
+            );
+        }
+        let lines = [r#"> /log print where message~"who\3F""#, "1 who?"].map(String::from);
+        assert_eq!(
+            strip_echo(
+                lines.to_vec(),
+                &echo_rows(
+                    r#"/log print where message~"who?""#,
+                    r#"/log print where message~"who\3F""#
+                ),
+                "> ",
+                &platform()
+            ),
+            "1 who?"
         );
         assert!(same_host("SW1", "SW1"));
         assert!(same_host(

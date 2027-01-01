@@ -58,7 +58,9 @@ async fn real_device_of(app: &App, name: &str, address: &str, profile: &str) -> 
     let device = app
         .rpc(
             "devices.create",
-            json!({"name": name, "address": address, "profile": profile, "site": "HQ"}),
+            // Nobody listens there: a device that is asked anything refuses
+            // at once, also where a documentation address is a silent one.
+            json!({"name": name, "address": address, "port": 1, "profile": profile, "site": "HQ"}),
         )
         .await
         .unwrap();
@@ -152,7 +154,7 @@ async fn a_twin_reports_exactly_how_faithful_it_is() {
     )
     .await;
     // A device nothing has been collected from yet.
-    let bare = real_device(&app, "SW-NEW", "192.0.2.9").await;
+    let bare = real_device(&app, "SW-NEW", "127.0.0.1").await;
 
     let started = app
         .rpc(
@@ -172,7 +174,10 @@ async fn a_twin_reports_exactly_how_faithful_it_is() {
     assert_eq!(refused.len(), 1);
     assert_eq!(refused[0]["device"], "SW-NEW");
     assert!(
-        refused[0]["reason"].as_str().unwrap().contains("collected"),
+        refused[0]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("its interfaces were never read, and could not be read now: "),
         "{refused:?}"
     );
 
@@ -262,13 +267,18 @@ async fn a_twin_reports_exactly_how_faithful_it_is() {
 #[tokio::test]
 async fn a_twin_needs_something_to_work_from() {
     let app = app();
-    let bare = real_device(&app, "NOTHING", "192.0.2.3").await;
-    // Collected data but no backup.
-    nocturne_app::collect::store(
+    let bare = real_device(&app, "NOTHING", "127.0.0.1").await;
+    // Read, but never backed up, and this build has no backups.
+    nocturne_app::collect::store_many(
         &app,
         &bare,
-        Kind::Interfaces,
-        vec![interface("GigabitEthernet0/0", None)],
+        vec![
+            (
+                Kind::Interfaces,
+                vec![interface("GigabitEthernet0/0", None)],
+            ),
+            (Kind::Neighbors, vec![]),
+        ],
         "cli",
     )
     .unwrap();
@@ -282,7 +292,11 @@ async fn a_twin_needs_something_to_work_from() {
         .unwrap();
     assert_eq!(job.state, jobs::JobState::Failed);
     let error = job.error.unwrap();
-    assert!(error.contains("back them up"), "{error}");
+    assert_eq!(
+        error,
+        "NOTHING could not be copied: it was never backed up, and could not be backed up now: \
+         this build of Nocturne makes no backups"
+    );
     assert_eq!(
         app.rpc("labs.twin", json!({"device_ids": []}))
             .await

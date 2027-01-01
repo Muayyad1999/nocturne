@@ -1,0 +1,6 @@
+10.0.2.2 Building A
+00:11:22:33:44:b2 Building C
+SW-41 10.9.9.9 Building B
+SW-CORE Building A
+10.9.9.8 Building B
+ATTIC-C Building C

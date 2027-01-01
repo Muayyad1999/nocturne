@@ -1,0 +1,3 @@
+ATTIC-B, 8 ports, in Building C, hangs on SW-CORE Gi1/0/5
+ATTIC-C 5 ports in Library hangs on SW-CORE Gi1/0/6
+CAM-77 in Building A
