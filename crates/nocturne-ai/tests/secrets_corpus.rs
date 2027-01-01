@@ -64,13 +64,22 @@ fn what_was_hidden_comes_back_byte_for_byte_when_the_model_hands_it_back() {
         }
         let back = redactor.restore(&hidden);
         assert_eq!(back.unresolved, Vec::<String>::new());
-        assert_eq!(back.text, text);
-        assert_eq!(
-            redactor.redact(&hidden),
-            hidden,
-            "a second pass changes nothing"
+        the_same(&back.text, &text, "what comes back is what was there");
+        the_same(
+            &redactor.redact(&hidden),
+            &hidden,
+            "a second pass changes nothing",
         );
     }
+}
+
+/// Names the first line that differs. The whole corpus, printed twice into a
+/// failure, buries it and breaks whatever reads the log.
+fn the_same(is: &str, should_be: &str, what: &str) {
+    for (number, (one, other)) in is.split('\n').zip(should_be.split('\n')).enumerate() {
+        assert_eq!(one, other, "{what}: line {}", number + 1);
+    }
+    assert!(is == should_be, "{what}: one of them goes on");
 }
 
 /// RouterOS breaks a long line of an export where its width runs out, with a

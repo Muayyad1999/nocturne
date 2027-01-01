@@ -176,11 +176,12 @@ fn inside_quotes(text: &str, span: Range<usize>) -> (Range<usize>, bool) {
     // In a script that is itself a quoted value the line may end here, and the
     // next command begin: `password=x\r\n/tool fetch`. Whoever approves the
     // command has to see that one.
-    if text[..start].contains('"') || text[end..].contains('"') {
+    let (before, after) = around(text, start, end);
+    if before.contains('"') || after.contains('"') {
         end = start + end_of_script_line(&text[start..end]);
     }
     // `…?token=x&chat_id=1`: the next word of the address is not the token's.
-    if let Some(name) = text[..start].strip_suffix('=')
+    if let Some(name) = before.strip_suffix('=')
         && name
             .trim_end_matches(|ch: char| ch.is_ascii_alphanumeric() || "_-.".contains(ch))
             .ends_with(['?', '&'])
@@ -195,11 +196,11 @@ fn inside_quotes(text: &str, span: Range<usize>) -> (Range<usize>, bool) {
     }
     // `… added by admin (/snmp community add name=x)`: the log's bracket.
     let value = &text[start..end];
-    if value.ends_with(')') && !value.contains('(') {
-        let line = &text[line_start(text, start)..start];
-        if line.matches('(').count() > line.matches(')').count() {
-            end -= 1;
-        }
+    if value.ends_with(')')
+        && !value.contains('(')
+        && before.matches('(').count() > before.matches(')').count()
+    {
+        end -= 1;
     }
     // `logged command:enable secret 5 $1$…"`, `secret $9$…;`: the last
     // characters belong to what is round the value, unless the value has the
