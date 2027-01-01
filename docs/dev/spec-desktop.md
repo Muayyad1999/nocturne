@@ -231,11 +231,11 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   the end says "3 more alerts need attention". Only an alert worse than all
   that were shown by themselves is shown at once in between, in its own
   words. Testing a screen channel shows a notification that says it is a
-  test, with the window in front too. Each alert announced on a channel also asks the window system for attention
-  while the window is not focused (`src/attention.rs`: the taskbar button
-  flashes, the Dock icon bounces, a Linux window manager gets the urgency
-  hint), and takes it back when it is — and before the shell itself brings
-  the window forward, because on Windows tao passes nothing on for the
+  test, with the window in front too. Each alert announced on a channel also
+  asks the window system for attention while the window is not focused
+  (`src/attention.rs`: the taskbar button flashes, the Dock icon bounces, a
+  Linux window manager gets the urgency hint), and takes it back when it is —
+  and before the shell itself brings the window forward, because on Windows tao passes nothing on for the
   window that is active, and the button would go on flashing in front of the
   person — and once no alert needs attention any more, because somebody
   else has them or they are over. A window hidden in the tray has no taskbar
@@ -256,11 +256,10 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   by waits in the notification centre, and a click on it there does nothing:
   Windows then calls a COM class named in the program's Start menu entry, or
   opens an address whose scheme an installer registered, and the plugin and
-  the installers make neither, on purpose
-  (`docs/dev/spec-local-alerts.md`, Decision 24). The
-  taskbar button, the tray icon and starting Nocturne again are the ways back
-  from there. The shell does not decide what is new: the monitor says on which
-  one event an alert's firing notice went to the channels
+  the installers make neither, on purpose (`docs/dev/spec-local-alerts.md`,
+  Decision 24). The taskbar button, the tray icon and starting Nocturne again
+  are the ways back from there. The shell does not decide what is new: the
+  monitor says on which one event an alert's firing notice went to the channels
   (`docs/dev/features/monitor.md`), so maintenance windows, snoozes and a
   notice held back until a window closes are honoured here by reading that
   field. `count` and `muted_by_maintenance` are not looked at, and `state`
