@@ -58,7 +58,8 @@ the real network — and what is built beside a lab changes nothing in the lab.
   (ARP, and for a MAC address the MAC tables too): a network is not offered that
   could only answer "not found". `lab_id` asks in that lab and is followed.
   Without it a device decides, given by id or by a name: only a network that
-  has every device named can be meant. Among those the real network answers, and also when it does not know an address only a lab has:
+  has every device named can be meant. Among those the real network answers,
+  and also when it does not know an address only a lab has:
   "no collected ARP table of this network has it" stays the answer to a
   question about the real network, with `network` and `also_in` in the error's
   `details`. When only labs exist they are asked directly, the one that knows
@@ -191,9 +192,9 @@ drawing but still has its places in the view. Arranging or moving something
 there takes none of them away, and a lab without a place is put clear of
 them, so that it stands beside the real network when the whole view is shown
 again. With something pinned in the lab, the rest of it is arranged around
-that, on top of nothing. A view whose filter finds nothing keeps every place
-when it is arranged. Arranging a view that has the real network in it arranges all of the
-view: places of what a filter hides are given anew.
+that and on top of no other card. A view whose filter finds nothing keeps
+every place when it is arranged. Arranging a view that has the real network in
+it arranges all of the view: places of what a filter hides are given anew.
 
 ## Other RPC (contract)
 
