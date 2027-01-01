@@ -483,13 +483,18 @@ async fn a_scheduled_collection_reads_the_radios_for_which_nobody_else_asks() {
     let started = rpc(app, "schedules.run_now", json!({"id": schedule["id"]})).await;
     assert_eq!(ended(app, &started).await["state"], "succeeded");
     assert_eq!(covered(app).await, [("ok".to_string(), None)]);
-    // What the type names as its read, and the preparation of any session.
-    let sent = lab.fake("R1").with(|state| state.seen.clone());
-    let others: Vec<&String> = sent
-        .iter()
-        .filter(|line| !line.starts_with("terminal ") && *line != "exit")
-        .collect();
-    assert_eq!(others, ["show version"], "{sent:?}");
+    // Between the preparation of any session and its end stands what the type
+    // names as its read, and nothing else.
+    assert_eq!(
+        lab.fake("R1").with(|state| state.seen.clone()),
+        [
+            "enable",
+            "terminal length 0",
+            "terminal width 511",
+            "show version",
+            "exit"
+        ]
+    );
 }
 
 /// What takes a radio off the air while it runs, as a MikroTik writes it. A
