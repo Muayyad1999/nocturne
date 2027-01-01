@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useRpc } from '@/api/hooks';
-import type { Contact, Ref } from '@/api/types/places/door';
+import type { Contact, Op, Ref } from '@/api/types/places/door';
 import type { HeldContact, PlacePage } from '@/api/types/places/tree';
 import { Button } from '@/design/Button';
 import { Checkbox } from '@/design/Checkbox';
@@ -14,8 +14,10 @@ import { Input } from '@/design/Input';
 import { Skeleton } from '@/design/Skeleton';
 import { plural } from '@/lib/format';
 import { useDoor } from '../door/useDoor';
+import { changed } from '../shared/changes';
 import { placePath } from '../shared/doors';
 import { apart } from '../shared/text';
+import { useAsOpened } from '../shared/useAsOpened';
 import { usePlaces } from '../shared/usePlaces';
 import { Name } from '../shared/Way';
 import styles from './people.module.css';
@@ -29,10 +31,11 @@ export const ROLES: Record<HeldContact['role'], string> = {
 
 export function ContactDialog({ of, onClose }: { of: Ref; onClose: () => void }) {
   const page = useRpc<PlacePage>('places.get', { ref: of });
+  const opened = useAsOpened(page);
   return (
     <Dialog open size="sm" onClose={onClose} title={page.data?.name ?? 'A person'}>
-      {page.data?.record ? (
-        <ContactForm page={page.data} contact={page.data.record as Contact} onClose={onClose} />
+      {opened?.record ? (
+        <ContactForm page={opened} contact={opened.record as Contact} onClose={onClose} />
       ) : page.isError ? (
         <ErrorState title="Not read" error={page.error} onRetry={() => void page.refetch()} />
       ) : (
@@ -62,10 +65,9 @@ function ContactForm({ page, contact, onClose }: { page: PlacePage; contact: Con
             op: 'contact.save',
             ref: contact.ref,
             rev: contact.rev,
-            name: name.trim(),
-            phone: phone.trim() === '' ? null : phone.trim(),
-            private: isPrivate ? true : null,
-          },
+            ...changed({ name: contact.name, phone: contact.phone ?? '' }, { name, phone }),
+            ...(isPrivate === (contact.private === true) ? {} : { private: isPrivate ? true : null }),
+          } as Op,
         ],
       },
       { title: `Change ${apart(contact.name)}`, done: `${apart(name.trim())} is saved` },

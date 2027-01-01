@@ -18,7 +18,7 @@ import type { PlaceTabProps } from '../place/tabs';
 import { placePath } from '../shared/doors';
 import { gearIcon, PLACE_KINDS } from '../shared/kinds';
 import { STATE_ORDER, STATE_WORDS, StateText, ToneSign, toneWords } from '../shared/state';
-import { useAllRows } from '../shared/usePlaces';
+import { HEALTH_MS, useAllRows } from '../shared/usePlaces';
 import { Name, Way } from '../shared/Way';
 import { When } from '../shared/When';
 import { above, isUnder } from '../shared/places';
@@ -31,8 +31,8 @@ const SHOWN = 12;
 
 export function Now({ placed, places }: PlaceTabProps) {
   const [params, setParams] = useSearchParams();
-  const page = useRpc<PlacePage>('places.get', { ref: placed.row.ref }, { invalidateOn: ['places.changed'] });
-  const things = useAllRows<ThingRow>('places.contents', [{ ref: placed.row.ref, deep: true }]);
+  const page = useRpc<PlacePage>('places.get', { ref: placed.row.ref }, { invalidateOn: ['places.changed'], refetchInterval: HEALTH_MS });
+  const things = useAllRows<ThingRow>('places.contents', [{ ref: placed.row.ref, deep: true }], { health: true });
   const history = useRpc<HistoryPage>(
     'places.history',
     { ref: placed.row.ref, limit: 5 },

@@ -16,6 +16,8 @@ export interface SaveBarProps {
   /** How many rows are changed, and how many of them cannot be saved. */
   count: number;
   held: number;
+  /** Waiting here too, and no longer in the inventory: left out. */
+  gone: number;
   /** When what is on the sheet was left here. */
   leftAt: number | null;
   applied: Applied | undefined;
@@ -33,6 +35,7 @@ export interface SaveBarProps {
 export function SaveBar({
   count,
   held,
+  gone,
   leftAt,
   applied,
   fillSite,
@@ -74,6 +77,11 @@ export function SaveBar({
             {held > 0 && <span className={styles.held}> · {held} cannot be saved: see the rows with a red mark</span>}
           </span>
         )}
+        {gone > 0 && (
+          <span className={styles.touches}>
+            {plural(gone, 'thing')} that waited here {gone === 1 ? 'is' : 'are'} not in the list any more, and left out.
+          </span>
+        )}
         {error && count > 0 && <span className={styles.held}>Could not be checked beforehand: {error}</span>}
         {(applied?.touches ?? []).map((text) => (
           <span key={text} className={styles.touches}>
@@ -107,7 +115,7 @@ export function SaveBar({
       )}
 
       <div className={styles.saveButtons}>
-        {count > 0 && (
+        {count + gone > 0 && (
           <Button variant="ghost" onClick={onDiscard} disabled={saving}>
             Throw away
           </Button>

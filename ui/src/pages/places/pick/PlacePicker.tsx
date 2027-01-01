@@ -54,6 +54,11 @@ export interface PlacePickerProps {
   onMove?: (delta: 1 | -1, extend: boolean) => void;
   /** The field was left with a text that names no place without a doubt. */
   onLeave?: (text: string) => void;
+  /**
+   * Hand on a line that is chosen already too: several rows are meant, and
+   * only the one this field stands in has that place.
+   */
+  forSeveral?: boolean;
   /** What Enter takes while nothing is typed: the place of the row above. */
   offer?: Choice | null;
   recent?: readonly Ref[];
@@ -84,6 +89,7 @@ export function PlacePicker({
   onEnter,
   onMove,
   onLeave,
+  forSeveral = false,
   offer = null,
   recent,
   favourites,
@@ -160,7 +166,7 @@ export function PlacePicker({
   }));
 
   const take = (choice: Choice | null) => {
-    if (!sameChoice(choice, value)) onChange(choice);
+    if (forSeveral || !sameChoice(choice, value)) onChange(choice);
     close();
   };
 

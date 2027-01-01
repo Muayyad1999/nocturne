@@ -9,6 +9,7 @@ import type { RpcError } from '@/api/errors';
 import { invalidateMethods, useEvent, useRpc } from '@/api/hooks';
 import type { RefKind } from '@/api/types/places/door';
 import type { HistoryPage, HistoryParams, HistoryRow } from '@/api/types/places/history';
+import type { ThingRow } from '@/api/types/places/tree';
 import { Badge } from '@/design/Badge';
 import { Button, IconButton } from '@/design/Button';
 import { confirm } from '@/design/Dialog';
@@ -32,7 +33,7 @@ import { placePath } from '../shared/doors';
 import type { Placed, Places } from '../shared/places';
 import { apart, listed } from '../shared/text';
 import { useHeld, wroteMyself } from '../shared/useHeld';
-import { allRows } from '../shared/usePlaces';
+import { allRows, useAllRows } from '../shared/usePlaces';
 import { useSettings } from '../shared/useSettings';
 import { Name } from '../shared/Way';
 import styles from './Steps.module.css';
@@ -128,6 +129,10 @@ export function Steps({ places, placed }: StepsProps) {
       return;
     }
     setWorking(null);
+    if (back.length === 0) {
+      toast.info('There is nothing to take back', { description: 'Every step from here on was taken back already.' });
+      return;
+    }
     const where = placed ? ` in ${apart(placed.row.name)}` : '';
     const yes = await confirm({
       title: `Take back ${plural(back.length, 'step')}?`,
@@ -316,7 +321,26 @@ function StepDetail({ row, places }: { row: HistoryRow; places: Places }) {
     for (const one of row.refs) if (!known.has(one.ref)) known.set(one.ref, one.name);
     return known;
   }, [contacts.rows, places, row.refs]);
-  const words: Words = { nameOf: (ref) => names.get(ref), own: settings?.fields ?? [], uses: settings?.uses ?? [] };
+  // A cable names what it hangs on by its `Ref`; that thing is none of the
+  // records of the step. Its name is looked up only where one is missing.
+  const wantsThings = useMemo(
+    () => [...JSON.stringify(detail.data?.changes ?? []).matchAll(/"(?:gear|port):([^|"]+)/g)].some((found) => !names.has(`gear:${found[1]}`)),
+    [detail.data, names],
+  );
+  const things = useAllRows<ThingRow>('places.contents', [{}], { enabled: wantsThings });
+  const thingNames = useMemo(() => new Map(things.data?.map((thing) => [thing.ref, thing.name])), [things.data]);
+  const words: Words = {
+    nameOf: (ref) => {
+      const name = names.get(ref) ?? thingNames.get(ref);
+      if (name !== undefined) return name;
+      // Not read is not gone.
+      const list = ref.startsWith('gear:') ? things : ref.startsWith('contact:') ? contacts : null;
+      if (list?.error) return 'something whose name could not be read';
+      return list && (list === contacts ? !contacts.isReady : things.data === undefined) ? '…' : undefined;
+    },
+    own: settings?.fields ?? [],
+    uses: settings?.uses ?? [],
+  };
 
   if (detail.isError) {
     return (

@@ -200,7 +200,7 @@ export function About({ placed }: PlaceTabProps) {
           <p className={styles.none}>It may be changed by whoever may change the record.</p>
         )}
       </Panel>
-      {isEditing && !placed.closed && <EditPlace place={place} own={own} onClose={() => setEditing(false)} />}
+      {isEditing && !placed.closed && <EditPlace of={placed.row.ref} name={placed.row.name} own={own} onClose={() => setEditing(false)} />}
       {person && <ContactDialog of={person} onClose={() => setPerson(null)} />}
     </div>
   );

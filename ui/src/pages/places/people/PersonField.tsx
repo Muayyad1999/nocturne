@@ -14,9 +14,15 @@ import { plural } from '@/lib/format';
 const NONE: readonly ContactRow[] = [];
 
 /** Everybody who is written down; a form waits for them, or it would make each anew. */
-export function useContacts(): { rows: readonly ContactRow[]; isReady: boolean } {
+export function useContacts() {
   const query = useAllRows<ContactRow>('places.contacts', [{}]);
-  return { rows: query.data ?? NONE, isReady: query.data !== undefined };
+  return {
+    rows: query.data ?? NONE,
+    isReady: query.data !== undefined,
+    /** Why there is nobody to choose from; null while the old list still serves. */
+    error: query.data === undefined ? query.error : null,
+    refetch: () => void query.refetch(),
+  };
 }
 
 /** As it stands in the field: the number stands behind the name of a namesake. */

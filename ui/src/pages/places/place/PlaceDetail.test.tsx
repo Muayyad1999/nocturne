@@ -156,6 +156,18 @@ describe('a place', () => {
   });
 });
 
+describe('how it is, while one looks', () => {
+  it('is read again with the tree, and not only when somebody writes', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await open();
+    const asked = () => backend.rpc.mock.calls.filter(([method]) => method === 'places.contents').length;
+    const before = asked();
+    act(() => void vi.advanceTimersByTime(15_500));
+    await settle();
+    expect(asked()).toBeGreaterThan(before);
+  });
+});
+
 describe('a code', () => {
   it('is fetched only when somebody asks, and hides itself after thirty seconds', async () => {
     await open('?tab=about');
@@ -200,6 +212,27 @@ describe('the tree', () => {
     const ops = applied()[0]?.ops ?? [];
     expect(ops.map((op) => (op as { name?: string }).name)).toEqual(['Floor 0', 'Floor 1', 'Floor 2', 'Floor 3', 'Floor 4']);
     expect(ops.every((op) => (op as { parent?: string }).parent === 'place:c' && (op as { kind?: string }).kind === 'floor')).toBe(true);
+  });
+
+  it('leaves the focus with whoever closed the name field by going somewhere else', async () => {
+    await open();
+    const tree = document.querySelector<HTMLElement>('[role="tree"]');
+    tree?.focus();
+    press(tree, 'F2');
+    await settle();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Name of Closet 2A');
+    const search = byName('input', 'Find a place');
+    act(() => search.focus());
+    await settle();
+    expect(document.querySelector('input[aria-label="Name of Closet 2A"]')).toBeNull();
+    expect(document.activeElement).toBe(search);
+    // With Escape nobody went anywhere: the tree has the keys again.
+    act(() => tree?.focus());
+    press(tree, 'F2');
+    await settle();
+    press(document.activeElement, 'Escape');
+    await settle();
+    expect(document.activeElement).toBe(tree);
   });
 
   it('draws only what is in sight of a thousand places', async () => {

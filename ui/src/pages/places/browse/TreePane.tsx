@@ -89,6 +89,7 @@ export function TreePane({ places, list, opened }: TreePaneProps) {
     setEditing(placed.row.ref);
   };
   const backToTree = (at?: Ref) => treeRef.current?.focus(at);
+  const leaveField = (at?: Ref) => treeRef.current?.focusIfFree(at);
 
   const menu = (placed: Placed) =>
     placeMenu(about(placed), {
@@ -188,11 +189,11 @@ export function TreePane({ places, list, opened }: TreePaneProps) {
       under={under ?? null}
       onClose={() => {
         setMaking(null);
-        backToTree();
+        leaveField();
       }}
       onMade={([first]) => {
         setMaking(null);
-        backToTree(first);
+        leaveField(first);
       }}
     />
   );
@@ -252,7 +253,7 @@ export function TreePane({ places, list, opened }: TreePaneProps) {
                     placed={editingPlace}
                     onClose={() => {
                       setEditing(null);
-                      backToTree();
+                      leaveField();
                     }}
                   />
                 ),

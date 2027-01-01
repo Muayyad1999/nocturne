@@ -16,6 +16,7 @@ import { PlacePicker } from '../pick/PlacePicker';
 import { PLACE_KINDS } from '../shared/kinds';
 import { isUnder, type Placed, wayTo } from '../shared/places';
 import { apart, listed } from '../shared/text';
+import { useAsOpened } from '../shared/useAsOpened';
 import { useMine, usePlaces } from '../shared/usePlaces';
 import { askPlace, usePlaceQuestion } from './usePlaceActions';
 import styles from './PlaceQuestions.module.css';
@@ -209,7 +210,7 @@ function KeepOffDialog({ of, name }: { of: Ref; name: string }) {
   const [why, setWhy] = useState<string | null>(null);
   const [whose, setWhose] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const record = page.data?.record;
+  const record = useAsOpened(page)?.record;
   const now = record && 'keep_off' in record ? record.keep_off : undefined;
   const shown = { why: why ?? now?.why ?? '', whose: whose ?? now?.whose ?? '' };
 
@@ -252,7 +253,7 @@ function KeepOffDialog({ of, name }: { of: Ref; name: string }) {
             type="submit"
             form="keep-off"
             loading={busy}
-            disabled={page.isPending || shown.why.trim() === ''}
+            disabled={(!record && page.isFetching) || shown.why.trim() === ''}
           >
             Save
           </Button>

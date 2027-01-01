@@ -51,7 +51,9 @@ export interface ThingFormProps {
   thing?: { ref: Ref; name: string; record: Gear | undefined };
 }
 
-export function ThingForm({ into, thing, places, onClose }: ThingFormProps) {
+export function ThingForm({ into, thing: given, places, onClose }: ThingFormProps) {
+  // As it was when the form was opened: see `useAsOpened`.
+  const [thing] = useState(given);
   const door = useDoor();
   const settings = useSettings();
   const own = settings?.fields ?? [];
@@ -77,7 +79,10 @@ export function ThingForm({ into, thing, places, onClose }: ThingFormProps) {
   const [spot, setSpot] = useState(spotBefore);
   const [macs, setMacs] = useState((record?.macs ?? []).join('\n'));
   const [on, setOn] = useState('');
-  const [ownValues, setOwnValues] = useState<Record<string, string>>(() => ownTexts(own, record?.fields));
+  // The settings can come later than the form: what stands in a field is taken
+  // from the record until somebody types.
+  const [ownTyped, setOwnTyped] = useState<Record<string, string>>({});
+  const ownValues = { ...ownTexts(own, record?.fields), ...ownTyped };
   const [busy, setBusy] = useState(false);
   const nameWrong = isDevice ? null : nameProblem(fields.name);
   const [tried, setTried] = useState(false);
@@ -206,7 +211,7 @@ export function ThingForm({ into, thing, places, onClose }: ThingFormProps) {
             onChange={(event) => setFields({ ...fields, use: event.target.value })}
           />
         </Field>
-        <OwnFields fields={own} values={ownValues} onChange={setOwnValues} />
+        <OwnFields fields={own} values={ownValues} onChange={setOwnTyped} />
         <Field label="Notes">
           <Textarea
             dir="auto"

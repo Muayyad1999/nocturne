@@ -104,6 +104,18 @@ describe('before and after', () => {
     expect(valueText('fields', { cost: '4200' }, words)).toBe('Cost centre: 4200');
   });
 
+  it('reads a cable by its two ends, as somebody would say them', () => {
+    const named: Words = { ...words, nameOf: (ref) => ({ 'gear:dev:1': 'SW-01', 'gear:x': 'ATTIC', 'gear:pa': 'Panel A', 'place:b2': 'Floor 2' })[ref] };
+    const lines = (...value: object[]) => valueText('lines', value, named);
+    expect(lines({ n: 1, a: { port: 'port:dev:1|f|Gi1/0/5' }, b: { gear: 'gear:x' } })).toBe('SW-01 port Gi1/0/5 to ATTIC');
+    expect(lines({ n: 1, a: { port: 'port:pa|r|3' }, b: { port: 'port:gone|f|1' } })).toBe(
+      'Panel A port 3, at the back to something that is gone port 1',
+    );
+    expect(lines({ n: 1, a: { place: 'place:b2', text: 'behind the wall' } }, { n: 2, state: 'broken' })).toBe(
+      '1: behind the wall, Floor 2 to not known; 2: not known to not known (broken)',
+    );
+  });
+
   it('never has the text of a code, only that there is one', () => {
     const shown = valueText('secrets', [{ name: 'Door code', changed_at: 1_700_000_000_000, text: 'not-a-real-code' }], words);
     expect(shown).toContain('Door code');

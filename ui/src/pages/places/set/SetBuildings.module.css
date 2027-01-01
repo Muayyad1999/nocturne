@@ -44,6 +44,15 @@
 
 /* One line that is always there: what to do, or what is selected. The rows
    below it must not jump when the first one is ticked. */
+.partly {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-8);
+  color: var(--warn);
+  font-size: var(--fs-12);
+}
+
 .bulk {
   display: flex;
   flex: none;

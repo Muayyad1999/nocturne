@@ -72,6 +72,36 @@ export interface Words {
   uses: readonly Use[];
 }
 
+/**
+ * A port as somebody would say it. Its `Ref` has the thing it belongs to and
+ * what stands on it: `port:<gear id>|f|7`, with `r` for the back of a panel.
+ */
+function portText(ref: string, words: Words): string {
+  const [gear = '', side, ...key] = ref.slice('port:'.length).split('|');
+  return `${refText(`gear:${gear}`, words)} port ${key.join('|')}${side === 'r' ? ', at the back' : ''}`;
+}
+
+function refText(ref: string, words: Words): string {
+  if (ref.startsWith('port:')) return portText(ref, words);
+  return words.nameOf(ref) ?? 'something that is gone';
+}
+
+/** Both ends of each line of a cable; an end nobody knows is said to be so. */
+function linesText(value: readonly unknown[], words: Words): string {
+  const end = (one: unknown): string => {
+    const { port, gear, place, text } = (one ?? {}) as Record<string, string | undefined>;
+    const ref = port ?? gear;
+    if (ref) return refText(ref, words);
+    return [text, place && refText(place, words)].filter(Boolean).join(', ') || 'not known';
+  };
+  return value
+    .map((one) => {
+      const { n, a, b, state } = one as { n: number; a?: unknown; b?: unknown; state?: string };
+      return `${value.length > 1 ? `${n}: ` : ''}${end(a)} to ${end(b)}${state ? ` (${state})` : ''}`;
+    })
+    .join('; ');
+}
+
 /** One value as it is read. Nothing there is an empty text: the page says "nothing". */
 export function valueText(field: string, value: unknown, words: Words): string {
   if (value === undefined || value === null) return '';
@@ -82,8 +112,9 @@ export function valueText(field: string, value: unknown, words: Words): string {
       return (PLACE_KINDS as Record<string, { label: string } | undefined>)[value]?.label ?? (GEAR_LABELS as Record<string, string>)[value] ?? value;
     }
     if (field === 'use') return useName(value, words.uses);
-    return isRef(value) ? (words.nameOf(value) ?? 'something that is gone') : value;
+    return isRef(value) ? refText(value, words) : value;
   }
+  if (field === 'lines' && Array.isArray(value)) return linesText(value, words);
   if (Array.isArray(value)) return value.map((one) => valueText(field, one, words)).filter(Boolean).join(', ');
   const entries = Object.entries(value as Record<string, unknown>);
   const get = (key: string) => valueText(key, (value as Record<string, unknown>)[key], words);

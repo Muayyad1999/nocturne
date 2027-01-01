@@ -198,6 +198,23 @@ describe('with the keyboard', () => {
     expect(field().getAttribute('aria-label')).toBe('Place of SW-04');
   });
 
+  it('gives all that are selected the place that only the first of them has already', async () => {
+    await open();
+    type(field(), 'building b');
+    press(field(), 'Enter');
+    press(field(), 'ArrowUp');
+    press(field(), 'ArrowDown', { shiftKey: true });
+    press(field(), 'ArrowDown', { shiftKey: true });
+    press(field(), 'ArrowUp');
+    expect(placeText('SW-02')).toBe('');
+    click(rowOf('SW-01').querySelector('[class*="name"]'));
+    click(rowOf('SW-04').querySelector('[class*="name"]'), { shiftKey: true });
+    click(rowOf('SW-01').querySelector('button[class*="placeText"]'));
+    type(field(), 'building b');
+    press(field(), 'Enter');
+    expect(['SW-01', 'SW-02', 'SW-03', 'SW-04'].map(placeText)).toEqual(Array(4).fill('HQ / Building B'));
+  });
+
   it('takes back with Ctrl+Z what was taken last, but in a text only the typing', async () => {
     await open();
     type(field(), 'building b');
@@ -350,6 +367,41 @@ describe('a switch nobody can read', () => {
 });
 
 describe('what cannot be saved', () => {
+  const noSuchPort: Problem = { level: 'stop', code: 'not_found', text: 'No thing is called NOWHERE.' };
+
+  it('is asked again when it was corrected a moment before saving', async () => {
+    judge = (op) => (op.op === 'gear.put' && 'place' in op && op.place === 'place:c' ? [{ level: 'stop', code: 'lab_in_real', text: 'Not there.' }] : []);
+    await open();
+    type(field(), 'building c');
+    press(field(), 'Enter');
+    await checked();
+    expect(rowOf('SW-01').textContent).toContain('Not there.');
+    press(field(), 'ArrowUp');
+    type(field(), 'building b');
+    press(field(), 'Enter', { ctrlKey: true });
+    await settle();
+    await settle();
+    expect(saves().map((save) => save.ops)).toEqual([[{ op: 'gear.put', ref: 'gear:dev:1', place: 'place:b' }]]);
+  });
+
+  it('does not write half of a switch whose port was just mistyped', async () => {
+    judge = (op) => (op.op === 'cable.connect' ? [noSuchPort] : []);
+    await open();
+    type(field(), 'building b');
+    press(field(), 'Enter');
+    const [name, , , on] = [...box().querySelectorAll('input')] as HTMLInputElement[];
+    type(name as HTMLInputElement, 'ATTIC-B');
+    type(on as HTMLInputElement, 'NOWHERE 5');
+    press(on as HTMLInputElement, 'Enter');
+    press(field(), 'Enter', { ctrlKey: true });
+    await settle();
+    await settle();
+    // The other row is saved; this one waits with all that was typed of it.
+    expect(saves().map((save) => save.ops)).toEqual([[{ op: 'gear.put', ref: 'gear:dev:1', place: 'place:b' }]]);
+    expect(rowOf('ATTIC-B').textContent).toContain('on NOWHERE 5');
+    expect(rowOf('ATTIC-B').textContent).toContain('No thing is called NOWHERE.');
+  });
+
   it('stands beside its row, stays on the sheet, and holds nobody else back', async () => {
     judge = (op) =>
       op.op === 'gear.put' && op.ref === 'gear:dev:2'
@@ -367,6 +419,23 @@ describe('what cannot be saved', () => {
     await settle();
     expect(saves()[0]?.ops?.map((op) => ('ref' in op ? op.ref : ''))).toEqual(['gear:dev:1', 'gear:dev:3']);
     expect(placeText('SW-02')).toBe('HQ / Building B');
+  });
+
+  it('says so when only the list of those without a place could not be read', async () => {
+    const answer = backend.rpc.getMockImplementation();
+    let isBroken = true;
+    backend.rpc.mockImplementation(async (method, params) => {
+      if (isBroken && method === 'places.contents' && (params as { tray?: string }).tray) throw new RpcError('internal', 'the disk is full');
+      return answer?.(method, params);
+    });
+    await open();
+    expect(rows()).toHaveLength(5);
+    expect(byName('[role="alert"]', /Not everything could be read/).textContent).toContain('the disk is full');
+    isBroken = false;
+    click(button('Try again'));
+    await settle();
+    await settle();
+    expect(document.body.textContent).not.toContain('Not everything could be read');
   });
 
   it('says that the list could not be read, and reads it again', async () => {
@@ -390,6 +459,25 @@ describe('what was chosen and not saved', () => {
     await open();
     expect(placeText('SW-01')).toBe('HQ / Building B');
     expect(byName('[role="region"]', 'Save').textContent).toMatch(/1 change not saved yet, left here/);
+  });
+
+  it('is saved without a thing that was removed in the meantime, and says so', async () => {
+    await open();
+    type(field(), 'building b');
+    press(field(), 'Enter');
+    press(field(), 'Enter');
+    unmount();
+    without = without.filter((thing) => thing.ref !== 'gear:dev:1');
+    judge = (op) => ('ref' in op && op.ref === 'gear:dev:1' ? [{ level: 'stop', code: 'not_found', text: 'It is gone.' }] : []);
+    await open();
+    await checked();
+    const bar = byName('[role="region"]', 'Save');
+    expect(bar.textContent).toContain('1 change not saved yet');
+    expect(bar.textContent).toContain('1 thing that waited here is not in the list any more');
+    expect(bar.textContent).not.toContain('red mark');
+    click(button(/^Save/));
+    await settle();
+    expect(saves()[0]?.ops).toEqual([{ op: 'gear.put', ref: 'gear:dev:2', place: 'place:b' }]);
   });
 
   it('comes back on the sheet when the step is taken back', async () => {

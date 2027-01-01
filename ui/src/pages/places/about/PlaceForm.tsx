@@ -1,24 +1,28 @@
 /** Everything one can write about a place, in one form, saved as one step. */
 
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { useRpc } from '@/api/hooks';
 import type { Op, Place, PlaceKind, Ref } from '@/api/types/places/door';
 import { Button } from '@/design/Button';
 import { Drawer } from '@/design/Drawer';
+import { ErrorState } from '@/design/ErrorState';
 import { Field } from '@/design/Field';
 import { IconButton } from '@/design/Button';
 import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
+import { Skeleton } from '@/design/Skeleton';
 import { Textarea } from '@/design/Textarea';
 import { Plus, X } from 'lucide-react';
 import { useDoor } from '../door/useDoor';
 import { NewPeople, nameOf, PersonField, useContacts } from '../people/PersonField';
-import type { ContactRow } from '@/api/types/places/tree';
+import type { ContactRow, PlacePage } from '@/api/types/places/tree';
 import { changed, linesOf, sameList } from '../shared/changes';
 import { dayField, endOfDay } from '../shared/days';
 import { nameProblem } from '../shared/fold';
 import { PLACE_KIND_ORDER, PLACE_KINDS } from '../shared/kinds';
 import { OwnFields, ownChanges, ownTexts } from '../shared/OwnFields';
 import { apart } from '../shared/text';
+import { useAsOpened } from '../shared/useAsOpened';
 import type { OwnField } from '../shared/useSettings';
 import styles from './about.module.css';
 
@@ -49,8 +53,8 @@ export function readGeo(typed: string): { lat: number; lon: number } | null | un
 const furtherNames = (place: Place) =>
   (place.aliases ?? []).filter((alias) => alias.until === undefined).map((alias) => alias.name);
 
-export function PlaceForm({ place, contacts, own, onClose }: PlaceFormProps) {
-  const door = useDoor();
+/** What stands in the form when it is opened: what is sent is what differs from this. */
+function asWritten(place: Place, contacts: readonly ContactRow[]) {
   const access = place.access ?? {};
   const plain = {
     name: place.name,
@@ -73,9 +77,25 @@ export function PlaceForm({ place, contacts, own, onClose }: PlaceFormProps) {
     deputy: nameOf(access.deputy, contacts),
     owner: nameOf(place.owner, contacts),
   };
-  const callBefore = (access.call ?? []).map((ref) => nameOf(ref, contacts));
-  const geoBefore = place.geo ? `${place.geo.lat}, ${place.geo.lon}` : '';
-  const noticesBefore = (place.notices ?? []).map((one): Notice => ({ text: one.text, until: dayField(one.until) }));
+  /** Whom to call, by the text they stand in the form with. */
+  const called = new Map<string, Ref>();
+  /** Those who cannot be named here: they stay in the list whatever is changed. */
+  const unnamed: Ref[] = [];
+  for (const ref of access.call ?? []) {
+    const name = nameOf(ref, contacts);
+    if (name === '' || called.has(name)) unnamed.push(ref);
+    else called.set(name, ref);
+  }
+  const geo = place.geo ? `${place.geo.lat}, ${place.geo.lon}` : '';
+  const notices = (place.notices ?? []).map((one): Notice => ({ text: one.text, until: dayField(one.until) }));
+  return { plain, entry, people, called, unnamed, geo, notices };
+}
+
+export function PlaceForm({ place, contacts, own, onClose }: PlaceFormProps) {
+  const door = useDoor();
+  const [before] = useState(() => asWritten(place, contacts));
+  const { plain, entry, people, geo: geoBefore, notices: noticesBefore } = before;
+  const callBefore = [...before.called.keys()];
 
   const [fields, setFields] = useState(plain);
   const [way, setWay] = useState(entry);
@@ -85,7 +105,10 @@ export function PlaceForm({ place, contacts, own, onClose }: PlaceFormProps) {
   const [call, setCall] = useState<string[]>(callBefore.length > 0 ? callBefore : ['']);
   const [geo, setGeo] = useState(geoBefore);
   const [notices, setNotices] = useState<Notice[]>(noticesBefore);
-  const [ownValues, setOwnValues] = useState<Record<string, string>>(() => ownTexts(own, place.fields));
+  // The fields of one's own can come later than the form: what stands in them
+  // is taken from the record until somebody types.
+  const [ownTyped, setOwnTyped] = useState<Record<string, string>>({});
+  const ownValues = { ...ownTexts(own, place.fields), ...ownTyped };
   const [busy, setBusy] = useState(false);
 
   const nameWrong = nameProblem(fields.name);
@@ -100,7 +123,11 @@ export function PlaceForm({ place, contacts, own, onClose }: PlaceFormProps) {
       if (who[role].trim() !== people[role]) accessNow[role] = fresh.said(who[role]);
     }
     const callNow = call.map((one) => one.trim()).filter((one) => one !== '');
-    if (!sameList(callNow, callBefore)) accessNow.call = callNow.flatMap((one) => fresh.said(one) ?? []);
+    if (!sameList(callNow, callBefore)) {
+      // Whoever stood there stays who they are, also where a namesake was
+      // written down while this was open.
+      accessNow.call = [...callNow.flatMap((one) => before.called.get(one) ?? fresh.said(one) ?? []), ...before.unnamed];
+    }
     const aliasesNow = linesOf(aliases);
     const noticesNow = notices.filter((one) => one.text.trim() !== '');
     const op: Op = {
@@ -296,7 +323,7 @@ export function PlaceForm({ place, contacts, own, onClose }: PlaceFormProps) {
         <fieldset className={styles.group}>
           <legend>Besides</legend>
           {person('owner', 'Owner')}
-          <OwnFields fields={own} values={ownValues} onChange={setOwnValues} />
+          <OwnFields fields={own} values={ownValues} onChange={setOwnTyped} />
           <Field label="Notes">
             <Textarea
               dir="auto"
@@ -312,9 +339,34 @@ export function PlaceForm({ place, contacts, own, onClose }: PlaceFormProps) {
   );
 }
 
+export interface EditPlaceProps {
+  of: Ref;
+  name: string;
+  own: readonly OwnField[];
+  onClose: () => void;
+}
+
 /** With what it needs: names of people are in the list of people only. */
-export function EditPlace({ place, own, onClose }: { place: Place; own: readonly OwnField[]; onClose: () => void }) {
+export function EditPlace({ of, name, own, onClose }: EditPlaceProps) {
+  const page = useRpc<PlacePage>('places.get', { ref: of });
   const contacts = useContacts();
-  if (!contacts.isReady) return null;
-  return <PlaceForm place={place} contacts={contacts.rows} own={own} onClose={onClose} />;
+  const place = useAsOpened(page)?.record as Place | undefined;
+  if (place && contacts.isReady) return <PlaceForm place={place} contacts={contacts.rows} own={own} onClose={onClose} />;
+  const error = contacts.error ?? (page.data ? null : page.error);
+  return (
+    <Drawer open size="lg" onClose={onClose} title={name}>
+      {error ? (
+        <ErrorState
+          title={contacts.error ? 'The list of people could not be read' : 'What is written of it could not be read'}
+          error={error}
+          onRetry={() => {
+            if (contacts.error) contacts.refetch();
+            if (page.error) void page.refetch();
+          }}
+        />
+      ) : (
+        <Skeleton height={320} />
+      )}
+    </Drawer>
+  );
 }

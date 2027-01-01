@@ -66,7 +66,9 @@ export function useThings(places: Places) {
     things,
     /** The first answer is still awaited: which of them are of a lab stands in the inventory. */
     loading: all.isPending || devices.isPending || (refs.length > 0 && words.isPending),
-    error: all.error ?? devices.error,
-    refetch: () => void Promise.all([all.refetch(), none.refetch(), devices.refetch()]),
+    error: all.error ?? none.error ?? words.error ?? devices.error,
+    refetch: () => {
+      for (const query of [all, none, words, devices]) if (query.isError) void query.refetch();
+    },
   };
 }

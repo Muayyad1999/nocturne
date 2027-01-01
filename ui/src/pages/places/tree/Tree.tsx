@@ -50,6 +50,8 @@ export interface Drop {
 export interface TreeHandle {
   /** With a place, that one becomes the current row: what was just made. */
   focus: (at?: Ref) => void;
+  /** After a field in it was closed: only if nobody went somewhere else meanwhile. */
+  focusIfFree: (at?: Ref) => void;
 }
 
 export interface TreeProps {
@@ -109,6 +111,14 @@ export function Tree({
     focus: (to) => {
       if (to !== undefined) setCurrent(to);
       treeRef.current?.focus();
+    },
+    focusIfFree: (to) => {
+      if (to !== undefined) setCurrent(to);
+      // A press elsewhere closes the field too, and the focus arrives there
+      // only after this.
+      setTimeout(() => {
+        if (document.activeElement === null || document.activeElement === document.body) treeRef.current?.focus();
+      });
     },
   }));
 

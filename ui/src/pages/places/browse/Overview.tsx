@@ -21,7 +21,7 @@ import { Start } from './Start';
 export function Overview({ places, list }: { places: Places; list: PlaceList }) {
   const navigate = useNavigate();
   const isEmpty = places.all.length === 0;
-  const summary = useAllRows<SummaryRow>('places.summary', [{ level: 'building' }], { enabled: !isEmpty });
+  const summary = useAllRows<SummaryRow>('places.summary', [{ level: 'building' }], { enabled: !isEmpty, health: true });
   const { mine } = useMine();
   if (isEmpty) return <Start free={list.without_place} />;
 

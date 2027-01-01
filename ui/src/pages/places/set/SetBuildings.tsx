@@ -103,14 +103,24 @@ export function SetBuildings() {
   const { things, loading, error, refetch } = useThings(written);
   const { mine } = useMine();
   const door = useDoor();
-  const { sheet, change, undo, redo, reset, leftAt, canUndo, canRedo } = useSheet();
+  const { sheet: kept, change, undo, redo, reset, leftAt, canUndo, canRedo } = useSheet();
 
   usePageHeader({ title: 'Set buildings', breadcrumbs: [{ label: 'Places', to: '/places' }] });
 
   // ------------------------------------------------------------------- rows
 
-  const places = useMemo(() => withPlanned(written, plannedOf(sheet.chosen.values())), [written, sheet.chosen]);
   const byRef = useMemo(() => new Map(things.map((thing) => [thing.ref, thing])), [things]);
+  // A thing that was taken out of the inventory while it waited here has no
+  // row to be seen in, and its one stopped line would be a riddle: it is left
+  // out. It stays in what is kept, should the thing come back.
+  const isRead = !loading && !error;
+  const gone = useMemo(
+    () => new Set(isRead ? [...kept.chosen.keys()].filter((key) => !isBoxKey(key) && !byRef.has(key)) : []),
+    [isRead, kept, byRef],
+  );
+  const sheet = useMemo(() => (gone.size > 0 ? without(kept, gone) : kept), [kept, gone]);
+
+  const places = useMemo(() => withPlanned(written, plannedOf(sheet.chosen.values())), [written, sheet.chosen]);
   const boxes = useMemo(() => new Map(sheet.boxes.map((box) => [box.key, box])), [sheet.boxes]);
 
   const listed = useMemo(() => {
@@ -221,7 +231,7 @@ export function SetBuildings() {
 
   const [fillSite, setFillSite] = useState<boolean | undefined>(undefined);
   const made = useMemo(() => opsOf(sheet), [sheet]);
-  const { preview, error: previewError } = usePreview(made, fillSite, written);
+  const { preview, error: previewError, check } = usePreview(made, fillSite, written);
   const problems = useMemo(
     () => (preview && preview.of.ops.length > 0 ? problemsOf(preview.applied, preview.of) : new Map<string, never[]>()),
     [preview],
@@ -255,12 +265,21 @@ export function SetBuildings() {
   }, [takenBack, stepsMade, change]);
 
   const save = async () => {
-    if (saving || count - heldBack <= 0) return;
-    const { ops } = opsOf(sheet, stopped);
-    const n = count - heldBack;
-    const [only] = [...sheet.chosen].filter(([key]) => !stopped.has(key));
-    const title = `Set buildings: ${plural(n, 'thing')}`;
+    if (saving || count === 0) return;
     setSaving(true);
+    // A row that was corrected a moment ago is not to stay behind because of
+    // what was wrong with it before, nor one just typed to be written in part.
+    const known = await check();
+    const leave = known ? stoppedRows(problemsOf(known.applied, known.of)) : stopped;
+    const n = countOf(without(sheet, leave));
+    if (n === 0) {
+      setSaving(false);
+      setSaid('Nothing was saved: the rows say why.');
+      return;
+    }
+    const { ops } = opsOf(sheet, leave);
+    const [only] = [...sheet.chosen].filter(([key]) => !leave.has(key));
+    const title = `Set buildings: ${plural(n, 'thing')}`;
     const outcome = await door.apply(
       { ops, title, ...(fillSite === undefined ? {} : { fill_site: fillSite }) },
       {
@@ -391,6 +410,7 @@ export function SetBuildings() {
               picker: {
                 places,
                 value: choice,
+                forSeveral: together(key).length > 1,
                 offer: choice === null && !isChanged ? offerFor(thing) : null,
                 recent,
                 favourites: mine?.favourites,
@@ -443,16 +463,17 @@ export function SetBuildings() {
   // ------------------------------------------------------------------- page
 
   const failure = query.error ?? error;
+  const readAgain = () => {
+    void query.refetch();
+    refetch();
+  };
   if (failure && things.length === 0 && !loading) {
     return (
       <Page>
         <ErrorState
           title="The list of switches could not be read"
           error={failure}
-          onRetry={() => {
-            void query.refetch();
-            refetch();
-          }}
+          onRetry={readAgain}
         />
       </Page>
     );
@@ -518,6 +539,15 @@ export function SetBuildings() {
               : `${formatCount(free)} of ${formatCount(inScope.length)} have no place yet`}
         </span>
       </Toolbar>
+
+      {failure && !loading && (
+        <p className={styles.partly} role="alert">
+          <span>Not everything could be read, so a row can be missing or say less than is known: {failure.message}</span>
+          <Button size="sm" onClick={readAgain}>
+            Try again
+          </Button>
+        </p>
+      )}
 
       <div className={styles.bulk} role="region" aria-label="Several at once" data-on={marked.length > 0 || undefined}>
         {marked.length === 0 ? (
@@ -655,6 +685,7 @@ export function SetBuildings() {
       <SaveBar
         count={count}
         held={heldBack}
+        gone={gone.size}
         leftAt={leftAt}
         applied={count > 0 ? preview?.applied : undefined}
         fillSite={fillSite}

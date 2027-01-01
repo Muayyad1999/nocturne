@@ -11,7 +11,7 @@ import { toast } from '@/design/Toast';
 import { type Places, placesOf } from './places';
 
 /** How things do changes by itself; what somebody writes comes by event. */
-const HEALTH_MS = 15_000;
+export const HEALTH_MS = 15_000;
 
 export interface PlacesQuery {
   places: Places;
@@ -85,7 +85,17 @@ export async function allRows<T>(method: string, params: object): Promise<T[]> {
 export function useAllRows<T>(
   method: string,
   asked: readonly object[],
-  { enabled = true, also }: { enabled?: boolean; /** One more event after which it is read again. */ also?: string } = {},
+  {
+    enabled = true,
+    also,
+    health = false,
+  }: {
+    enabled?: boolean;
+    /** One more event after which it is read again. */
+    also?: string;
+    /** It says how things do: read as often as the tree, so that the two never disagree for long. */
+    health?: boolean;
+  } = {},
 ): UseQueryResult<T[], RpcError> {
   const queryClient = useQueryClient();
   const queryKey = [method, { all: asked }];
@@ -96,5 +106,6 @@ export function useAllRows<T>(
     queryKey,
     queryFn: async () => (await Promise.all(asked.map((params) => allRows<T>(method, params)))).flat(),
     enabled,
+    ...(health ? { refetchInterval: HEALTH_MS } : {}),
   });
 }

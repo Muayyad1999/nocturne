@@ -24,6 +24,7 @@ import { ownShown } from '../shared/OwnFields';
 import { GAP, type Places } from '../shared/places';
 import { StateText } from '../shared/state';
 import { useNarrow } from '../shared/useNarrow';
+import { HEALTH_MS } from '../shared/usePlaces';
 import { useName, useSettings } from '../shared/useSettings';
 import { Name } from '../shared/Way';
 import { When } from '../shared/When';
@@ -40,7 +41,7 @@ export interface ThingDrawerProps {
 }
 
 export function ThingDrawer({ of, places, onClose, onPut }: ThingDrawerProps) {
-  const page = useRpc<PlacePage>('places.get', { ref: of }, { invalidateOn: ['places.changed', 'devices.changed'] });
+  const page = useRpc<PlacePage>('places.get', { ref: of }, { invalidateOn: ['places.changed', 'devices.changed'], refetchInterval: HEALTH_MS });
   const history = useRpc<HistoryPage>('places.history', { ref: of, limit: 8 }, { invalidateOn: ['places.changed'] });
   const settings = useSettings();
   const isNarrow = useNarrow(480);

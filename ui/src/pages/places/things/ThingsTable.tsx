@@ -80,7 +80,7 @@ export function ThingsTable({ asked, places, placed, empty, children, file }: Th
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const door = useDoor();
-  const query = useAllRows<ThingRow>('places.contents', [asked]);
+  const query = useAllRows<ThingRow>('places.contents', [asked], { health: true });
   const backup = useBackup();
   const canBackUp = useHasMethod('config.backup') === true;
   const openTerminal = useTerminal();
