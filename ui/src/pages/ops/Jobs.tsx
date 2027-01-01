@@ -86,7 +86,7 @@ export function JobsTab() {
       width: 132,
       required: true,
       sortValue: (job) => job.state,
-      cell: (job) => <StatusPill tone={jobTone(job.state)}>{job.state}</StatusPill>,
+      cell: (job) => <StatusPill tone={jobTone(job)}>{job.state}</StatusPill>,
     },
     {
       id: 'title',
@@ -223,6 +223,11 @@ export function JobsTab() {
 function Progress({ job }: { job: Job }) {
   const percent = jobProgress(job);
   if (job.state !== 'running') {
+    // "40 of 40" is how far it got. Where some of them failed, that is what
+    // there is to know, and the amber of the state is not the only sign of it.
+    if (job.state === 'succeeded' && job.failed?.length) {
+      return <span title={job.message}>{job.message}</span>;
+    }
     return job.total > 0 ? (
       <span className={opsStyles.muted}>
         {formatCount(job.done)} of {formatCount(job.total)}
@@ -256,7 +261,7 @@ function JobDrawer({
   const items: KeyValueItem[] = record
     ? [
         { label: 'Kind', value: record.kind, mono: true },
-        { label: 'State', value: <StatusPill tone={jobTone(record.state)}>{record.state}</StatusPill> },
+        { label: 'State', value: <StatusPill tone={jobTone(record)}>{record.state}</StatusPill> },
         { label: 'Started by', value: record.origin },
         {
           label: 'Started',

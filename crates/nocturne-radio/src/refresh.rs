@@ -166,14 +166,17 @@ impl OfDevice {
 
     /// Why its radios could not be read, by an attempt that began at `at`.
     fn failure(&self, at: i64) -> Option<Failure> {
-        // Without a session neither of the two was read.
+        // Without a session neither of the two was read, and there is nothing
+        // to say of either. One that let us in says it of each read, also when
+        // none worked: a read its type does not have is not one that failed.
+        let no_session = self.error.clone().filter(|_| self.problems.is_empty());
         let failed = |kind: Kind| {
             let of = |problem: &Problem| problem.code == "failed" && problem.kind == kind.as_str();
-            self.error.is_some() || self.problems.iter().any(of)
+            no_session.is_some() || self.problems.iter().any(of)
         };
         Some(Failure {
             at,
-            message: self.error.clone().or_else(|| self.said("failed"))?,
+            message: no_session.clone().or_else(|| self.said("failed"))?,
             radios: failed(Kind::Radio),
             peers: failed(Kind::RadioPeers),
         })
@@ -198,7 +201,9 @@ async fn read_and_pair(
     let began = now_ms();
     let reading = calls::collect(app, asked, &kinds, origin).await?;
     let read = follow(ctx, &reading).await?;
-    if read.state != JobState::Succeeded {
+    // A reading that failed for every device, or was stopped, still says what
+    // came of each one that was asked. Only one without a result broke down.
+    if read.state != JobState::Succeeded && read.result.is_none() {
         let why = read.error.unwrap_or_else(|| match read.state {
             JobState::Cancelled => "it was cancelled".to_string(),
             _ => "it does not say why".to_string(),

@@ -544,7 +544,7 @@ until the check's own next run, on its own schedule.
 | Method | Params → Result |
 |---|---|
 | `monitor.status` | → `{enabled, devices_monitored, polls_per_min, last_cycle_ms, ping_method, checks: {total, up, warning, down, unknown, cannot_run, disabled}, problems: [..]}` — `problems` has `checks` for what is down and `checks_blind` for what cannot run, counted apart because a blind spot is not a failure; `disabled` is every check that is not being watched (switched off itself, or by its device's or the installation's monitoring switch), and those are in none of the other figures. `vault_locked` comes first when something waits for a locked vault, with the sentence that says how much does and `count` the devices: one problem for the one cause, and none for each device it is the cause for |
-| `monitor.poll_now` | `{device_ids}` → `{job_id}`. The job's result is `{polled, up, down, unknown, failed}`: `unknown` is a device that could not be asked because the vault is locked or this machine sends no echo requests, `failed` one whose poll broke down |
+| `monitor.poll_now` | `{device_ids}` → `{job_id}`. The job's result is `{polled, up, down, unknown, failed}`: `unknown` is a device that could not be asked because the vault is locked or this machine sends no echo requests, `failed` one whose poll broke down. The job did not work for either (`Job.failed`); when the vault kept any of them from being asked, the whole job has failed and names it as the reason |
 | `monitor.device` | `{device_id}` → `{state: DeviceState, health: {cpu_pct?, mem_pct?, temp_c?, uptime_s?, at?}, interfaces: [IfStatus], checks: [ServiceCheckView], sources: {icmp, snmp, cli}}`. A source is `{enabled, ok, at, via, error}`; `at` is when that source was last asked, which for `sources.cli` can be minutes before the last poll; `sources.snmp` can have `ok: true` and an `error`, which then says which health figures the agent's answer could not make (Health over SNMP, above) |
 | `monitor.interfaces` | `{device_id?, filter?, problem_only?, sort?, limit?, cursor?}` → `[IfStatus{device_id, device, name, description, admin_up, oper_up, speed_bps, in_bps, out_bps, util_pct, in_err_ps, out_err_ps, at}]` |
 | `monitor.qos` | `{device_id?, interface?, problem_only?, limit?: 200, cursor?}` → `{rows: [QosStatus], next_cursor, coverage: {devices: [{device_id, state: ok\|unsupported\|failed\|never, at?, unverified, series_capped, error?, classes, series}]}}` — the current QoS table, one row per class, by device and then in the stable class order. `interface` is matched by any spelling of the name (`Gi0/1`), and `""` asks for the classes attached to no interface. `limit` at most 5,000; `next_cursor` is `null` after the last page and is otherwise passed back as `cursor` (`invalid` for anything else); a read that lands between two pages neither repeats nor skips a class that is there before and after it. The coverage is of the device named, or of every device monitoring watches and any other it still holds a read of, and comes with every page. `not_found` for an unknown device. See QoS |
@@ -624,7 +624,13 @@ Evaluation: after each poll for the polled device, and after each service
 check for that device's check rules. An alert is keyed by (rule, device,
 instance): it fires once, counts repeats, resolves itself when the condition
 clears (with `clear_value` hysteresis), and re-fires as a new alert after a
-resolve. When a device is down, its interface/threshold alerts are not raised
+resolve. A metric may be a pattern (`if.*_err_ps`), and then several series
+belong to one instance, errors in and errors out of one port. They are judged
+together before anything fires or clears: the condition holds while it holds
+for one of them, and the alert names the one furthest over; it is over when
+every one is clear; one without a reading decides nothing, so it neither
+raises the alert nor ends it. When the instance itself is gone (a port that
+is no longer reported), its alert and its wait end. When a device is down, its interface/threshold alerts are not raised
 (one cause, one alert). Lab devices alert only when a rule opts in — and
 whoever raises it, an alert about a lab device is announced only when
 `notify_for_lab` says so (see Notifications).
