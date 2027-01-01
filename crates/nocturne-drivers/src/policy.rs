@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 pub use spec::{FilterSpec, LineSpec, Menus, Remark};
 
 use crate::profile::PolicySpec;
-use crate::typed::{self, visible};
+use crate::typed::visible;
 
 /// What a command does, from harmless to worst. The order is what
 /// [`Policy::classify`] goes by: a line is as bad as its worst part.
@@ -294,12 +294,9 @@ impl Policy {
     /// One line. When it is no read, every part of it that a device could run
     /// is tried on the two lists, so that its class is the true one.
     ///
-    /// Read only with what this crate knows a console by ([`typed`]): a tab is
-    /// the blank that was meant, and every other control character a key press.
-    /// What is judged a read here the session still refuses to type where the
-    /// console would not take it as text.
+    /// What is a read here is still typed only where the console takes it as
+    /// text ([`crate::typed`]).
     fn judge(&self, line: &str) -> Classification {
-        let line = &*typed::without_tabs(line);
         let mut worst = match self.reads(line) {
             Ok(()) => {
                 return Classification {
@@ -311,9 +308,12 @@ impl Policy {
         };
         // Either side of a key press can be all that runs, and so can both as
         // one: Ctrl+L only draws the line again, and `re^Lload` is a reload.
-        let without_keys = line.replace(char::is_control, "");
+        // A tab is left to the grammar: it completes the word before it, and
+        // takes back nothing.
+        let acts = |ch: char| ch.is_control() && ch != '\t';
+        let without_keys = line.replace(acts, "");
         let whole = (without_keys.len() < line.len()).then_some(without_keys.as_str());
-        let sides = line.split(char::is_control).chain(whole);
+        let sides = line.split(acts).chain(whole);
         for typed in sides {
             let parts = match &self.grammar {
                 Grammar::Cli(cli) => cli.parts(typed),

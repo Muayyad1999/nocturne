@@ -551,8 +551,7 @@ device does, and every part is on a list: the command on `read_only`, what
 follows each `|` on `line.filters`, what stands in square brackets on
 `line.inside`. Anything else is a change. An unprotected `>` or `<` is never
 part of a read, nor is a control character (a key press to the device: Ctrl+U
-takes back what was typed before it; only a tab is read as the blank that was
-meant), a character that is not ASCII, or a line of more than 1000 characters.
+takes back what was typed before it, a tab completes a word), a character that is not ASCII, or a line of more than 1000 characters.
 What passes here is still typed only where the console takes it as text
 ([Typing](#typing-what-the-console-takes-as-text)).
 

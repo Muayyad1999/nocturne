@@ -70,6 +70,11 @@ fn an_answer_is_no_command() {
     );
     refused(
         "enable: {}",
+        "enable: {}\n  pager: {pattern: '--More--', key: \" \\nno shutdown\"}",
+        &["cli.pager.key", "line break"],
+    );
+    refused(
+        "enable: {}",
         "enable: {}\n  pager: {pattern: '--More--', key: 'reload'}",
         &["cli.pager.key", "`reload`"],
     );
@@ -78,7 +83,7 @@ fn an_answer_is_no_command() {
         "syntax: ios\n  answers: [{prompt: 'x', answer: 'erase flash:'}]",
         &["config.answers[0]", "`erase flash:`"],
     );
-    for harmless in ["'yes'", "''", "\"y\\n\"", "'no'"] {
+    for harmless in ["'yes'", "''", "'y'", "'no'"] {
         load(&TYPE.replacen("enable: {}", &answers(harmless), 1)).expect(harmless);
     }
 }

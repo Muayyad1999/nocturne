@@ -135,6 +135,16 @@ pub(crate) fn check<'a>(profile: &'a Profile, policy: &Policy, problems: &mut Ve
         let key = pager.key.as_str();
         ("cli.pager.key".to_string(), key)
     });
+    // Of an answer that is `cli.typing`'s to say; a key is often Enter itself.
+    if let Some((place, key)) = key.clone().next()
+        && key.trim_end_matches(['\n', '\r']).contains(['\n', '\r'])
+    {
+        problems.push(format!(
+            "{place}: `{}` holds a line break, so what follows it would be a command of its own \
+             that nobody sees; write one key",
+            key.escape_debug()
+        ));
+    }
     for (place, text) in answers("cli.answers", &cli.answers)
         .chain(answers("config.answers", &config.answers))
         .chain(key)
@@ -183,17 +193,8 @@ pub(crate) fn check<'a>(profile: &'a Profile, policy: &Policy, problems: &mut Ve
 
 /// An answer is typed without anybody seeing it, at a question that a pattern
 /// found. `yes` is on no list of commands, so only what no answer is can be
-/// told: a second line, and a command that takes the device down when the
-/// question was none.
+/// told: a command that takes the device down when the question was none.
 fn typed_by_itself(policy: &Policy, problems: &mut Vec<String>, place: &str, text: &str) {
-    if text.trim().contains(['\n', '\r']) {
-        problems.push(format!(
-            "{place}: `{}` holds a line break, so what follows it would be a command of its own \
-             that nobody sees; write the answer alone",
-            text.trim().escape_debug()
-        ));
-        return;
-    }
     let verdict = policy.classify(text);
     if verdict.class > CommandClass::Change {
         problems.push(format!(

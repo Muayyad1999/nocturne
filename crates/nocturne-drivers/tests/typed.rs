@@ -352,7 +352,8 @@ async fn a_question_that_reads_like_the_command_is_answered_or_ends_in_an_error(
     );
     assert_eq!(
         String::from_utf8(typed(&seen).0).unwrap(),
-        format!("configure terminal\n{line}\n")
+        // What a session that is given up still sends: stop.
+        format!("configure terminal\n{line}\n\u{3}")
     );
 }
 

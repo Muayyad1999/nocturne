@@ -345,8 +345,10 @@ fn a_line_with_a_key_press_in_it_is_what_it_lets_run_and_never_a_read() {
         ("\u{3}", Change),
         // It never makes a line better than it is without the key.
         ("reload\u{15}show version", Dangerous),
-        // A tab completes a word and takes nothing back.
-        ("show\tversion", ReadOnly),
+        // A tab completes the word before it. It takes nothing back, but what
+        // comes of it only the device knows.
+        ("show\tversion", Change),
+        ("re\tload", Dangerous),
     ] {
         assert_eq!(shipped("cisco_ios").classify(line).class, class, "{line:?}");
     }
