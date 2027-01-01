@@ -25,6 +25,9 @@ pub fn init(builder: &mut AppBuilder) {
     nocturne_toolbox::init(builder);
     nocturne_topology::init(builder);
     nocturne_monitor::init(builder);
+    // After the topology and monitoring, which it asks by name where a camera
+    // hangs and whether it answers.
+    nocturne_cameras::init(builder);
     // After the map and monitoring, which it asks by name what a device is
     // and what selects by a Site; before the features that ask it where
     // something is.
@@ -119,6 +122,8 @@ mod tests {
             "labs.connectivity",
             "labs.expose",
             "labs.twin",
+            "labs.twin.preview",
+            "labs.node.compare",
             "config.drift",
             // monitoring
             "monitor.status",
@@ -196,6 +201,15 @@ mod tests {
             "topology.export",
             "topology.rates",
             "locate.host",
+            "locate.hosts",
+            // cameras
+            "cameras.list",
+            "cameras.get",
+            "cameras.switches",
+            "cameras.save",
+            "cameras.undo",
+            "cameras.add",
+            "cameras.import.read",
             // places, things, ports and cables
             "places.apply",
             "places.undo",

@@ -47,6 +47,8 @@ export interface LabConsoles {
   open: (node: NodeView) => void;
   close: (sessionId: string) => void;
   opening: string | null;
+  /** Which consoles are open has not been read yet, so one that is could be opened twice. */
+  reading: boolean;
 }
 
 /**
@@ -152,7 +154,7 @@ export function useLabConsoles(lab: LabView | undefined): LabConsoles {
     [tabs, sessions],
   );
 
-  return { tabs, active, setActive, open, close, opening };
+  return { tabs, active, setActive, open, close, opening, reading: sessions.isPending };
 }
 
 export interface ConsoleDockProps {

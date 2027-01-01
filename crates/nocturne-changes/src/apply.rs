@@ -44,6 +44,7 @@ use crate::model::{
 };
 use crate::redact::Hider;
 use crate::settings::Settings;
+use crate::typed;
 use crate::verify;
 
 /// Apply every target of a change, in order, `options.parallel` at a time.
@@ -262,7 +263,8 @@ pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
         // that nobody reads "succeeded" for something they stopped.
         return Err(nocturne_app::jobs::cancelled());
     }
-    Ok(json!({"change_id": change.id, "state": summary.state, "devices": states}))
+    let told = json!({"change_id": change.id, "state": summary.state, "devices": states});
+    end_job(&ctx, &change, told)
 }
 
 /// Write down how an apply ended. What is in hand is the only account of what
@@ -337,6 +339,34 @@ pub(crate) fn outcome(change: &Change) -> ChangeState {
         return ChangeState::RolledBack;
     }
     ChangeState::Failed
+}
+
+/// End the job in step with the change. Whoever reads the list of jobs, or
+/// waits for this one, reads its state and not the change: "succeeded" for
+/// one that was rolled back tells them that it is in force.
+fn end_job(ctx: &JobCtx, change: &Change, result: Value) -> AppResult<Value> {
+    let ended = |target: &crate::model::Target| target.result.as_ref().map(|result| result.state);
+    let wrong: Vec<_> = change
+        .targets
+        .iter()
+        .filter(|target| {
+            !matches!(
+                ended(target),
+                Some(TargetState::Applied | TargetState::Skipped)
+            )
+        })
+        .collect();
+    let held = (change.targets.iter()).any(|target| ended(target) == Some(TargetState::Applied));
+    let reason = wrong.first().filter(|_| !held).map(|first| {
+        let why = first.result.as_ref().and_then(|end| end.error.as_deref());
+        format!(
+            "{}: {}",
+            change.state.as_str().replace('_', " "),
+            why.unwrap_or("no reason given")
+        )
+    });
+    let wrong = wrong.iter().map(|target| target.device_id.clone());
+    ctx.judged(wrong.collect(), reason, result)
 }
 
 // ----------------------------------------------------------------- one device
@@ -1699,7 +1729,14 @@ async fn roll_back(
         }
         // Second try: ask the engine for the difference from here.
         let second = hier::remediate(&now, before, syntax);
-        if !second.supported || second.commands.is_empty() {
+        run.hide.learn_lines(&second.commands);
+        // One line that cannot be typed is no reason to leave the others
+        // undone. What is missing is found when the device is read once more.
+        let (commands, left_out) = typed::way_back(second.commands, &cli.platform, &run.hide);
+        if let Some(warning) = typed::lost_warning(&left_out, &device) {
+            run.step("rollback", false, warning);
+        }
+        if !second.supported || commands.is_empty() {
             let remaining = differences.describe(8, &run.hide);
             run.step(
                 "rollback",
@@ -1712,16 +1749,15 @@ async fn roll_back(
                 "`{device}` is not what it was before the change and no command could be worked out to put it back — {remaining}"
             )));
         }
-        run.hide.learn_lines(&second.commands);
         run.step(
             "rollback",
             true,
             format!(
                 "{} more commands derived from the device to finish undoing the change",
-                second.commands.len()
+                commands.len()
             ),
         );
-        match cli.session().configure(&second.commands).await {
+        match cli.session().configure(&commands).await {
             Ok(result) => run.sent(&result.lines),
             Err(err) => {
                 run.step("rollback", false, err.to_string());

@@ -3762,6 +3762,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "nocturne-cameras"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "csv",
+ "nocturne-app",
+ "nocturne-drivers",
+ "nocturne-tools",
+ "parking_lot",
+ "pretty_assertions",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
 name = "nocturne-changes"
 version = "0.1.0"
 dependencies = [
@@ -3904,6 +3927,7 @@ dependencies = [
  "pretty_assertions",
  "quick-xml 0.42.0",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -3951,6 +3975,7 @@ dependencies = [
 name = "nocturne-ipam"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "csv",
  "nocturne-app",
  "nocturne-drivers",
@@ -4268,6 +4293,7 @@ dependencies = [
  "nocturne-app",
  "nocturne-assistant",
  "nocturne-automation",
+ "nocturne-cameras",
  "nocturne-changes",
  "nocturne-config",
  "nocturne-detect",
