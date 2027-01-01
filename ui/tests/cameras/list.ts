@@ -9,7 +9,7 @@ export const stops: Stop[] = [
     name: 'the list',
     open: async (page) => {
       await goTo(page, '/cameras?by=none');
-      await expect(page.getByRole('grid', { name: 'Cameras' })).toBeVisible();
+      await expect(page.getByRole('table', { name: 'Cameras' })).toBeVisible();
     },
     each: 'tbody tr[aria-selected]',
   },

@@ -54,7 +54,7 @@ test.afterEach(() => {
 });
 
 const open = (page: Page, route: string) => openApp(page, route, { backend });
-const grid = (page: Page) => page.getByRole('grid', { name: 'Cameras' });
+const grid = (page: Page) => page.getByRole('table', { name: 'Cameras' });
 const rowOf = (page: Page, name: string) =>
   grid(page)
     .getByRole('row')
@@ -266,7 +266,7 @@ test('the export is the list as it stands, and no name in it is a program', asyn
   await page.getByRole('menuitem', { name: 'Export' }).click();
   const text = await readFile(await (await file).path(), 'utf8');
   const lines = text.replace('\uFEFF', '').trim().split('\r\n');
-  expect(lines[0]).toBe('Number,Name,State,Building,Switch and port,Address,Make and model');
+  expect(lines[0]).toBe('No.,Name,State,Building,Switch and port,Address,Make and model');
   expect(lines).toHaveLength(2);
   expect(lines[1]).toContain("900,'=1+1,");
   expect(lines[1]).toContain('Not known');

@@ -1,13 +1,18 @@
 /**
  * A network with cameras, for the browser tests of cameras.
  *
- * Nothing here is invented for a screen: the lab simulates two switches that
- * can be asked and two small ones that cannot, forty hosts hang on them and
- * talk, and the switches learn their addresses as switches do. The two small
- * ones are then taken out of the inventory, because that is what they are on
- * the owner's network: boxes nobody can ask and nobody has written down.
+ * The engine is the real one, and it reads two switches as it reads any: it
+ * connects, signs in, sends the commands of their device type and takes the
+ * answer apart. The switches are small consoles served from the test itself
+ * that print their tables the way the recordings under
+ * `crates/nocturne-drivers/tests/profiles/cisco_ios/captures` look. Behind
+ * them are two boxes nobody can ask, and forty cameras nobody signs in to.
+ *
+ * Not a lab: a lab's switches say nothing about cameras outside of it, which
+ * is right, and a list out of a spreadsheet is about the real ones.
  */
 
+import { createServer, type Server, type Socket } from 'node:net';
 import type { Page } from '@playwright/test';
 import { startBackend, type Backend, type BackendOptions } from './backend';
 
@@ -42,7 +47,7 @@ export async function jobDone<T = unknown>(rpc: Rpc, started: { job_id: string }
 export const MARKED = { user: 'marked-user-kq7', password: 'marked-pass-Zq9x' };
 
 const NET = '192.0.2';
-export const ATTIC = 'ATTIC-B';
+const ATTIC = 'ATTIC-B';
 
 /** Names as people write them. */
 const PLACES = [
@@ -97,91 +102,118 @@ export const SHEET = [
   .map((cells) => cells.join('\t'))
   .join('\n');
 
-/** Small switches say nothing of themselves to their neighbours. */
-const SILENT = 'no cdp run\nno lldp run\nno spanning-tree vlan 1-4094\n';
+const LOGIN = { username: 'netops', password: 'nocturne' };
+const DOTTED = (host: number) => `3cef.8c00.01${host.toString(16).padStart(2, '0')}`;
 
-const MANAGED = `ip domain-name cameras.lab
-username admin privilege 15 secret nocturne
-snmp-server community public RO
-line vty 0 4
- login local
- transport input ssh telnet
-`;
+/** Where each address is learnt, by the switch nearest to it. */
+const nearest = (host: number): ['SW-B2' | 'SW-CORE', string] =>
+  host < 120
+    ? ['SW-B2', `Gi1/0/${host - 100}`]
+    : host < 140
+      ? ['SW-B2', 'Gi1/0/20']
+      : ['SW-CORE', 'Gi1/0/8'];
 
-function lab() {
-  const device = (name: string, model: string, config: string, x: number, y: number) => ({
-    name,
-    model,
-    x,
-    y,
-    startup_config: `hostname ${name}\n${config}`,
-    ...(model === 'switch-l3' || config.includes('vty') ? { rsa_key_bits: 2048 } : {}),
+/** The port between the two switches, on either side. */
+const UPLINK = 24;
+const TALKING = FORTY.flatMap((row) => (row.host && row.host < 200 ? [row.host] : []));
+
+function tables(name: 'SW-B2' | 'SW-CORE'): Record<string, string[]> {
+  const other = name === 'SW-B2' ? 'SW-CORE' : 'SW-B2';
+  const learnt = TALKING.map((host) => {
+    const [at, port] = nearest(host);
+    return `   1    ${DOTTED(host)}    DYNAMIC     ${at === name ? port : `Gi1/0/${UPLINK}`}`;
   });
-  const hosts = FORTY.flatMap((row, index) =>
-    row.host && row.host < 200
-      ? [
-          {
-            name: `cam-${row.host}`,
-            model: 'pc',
-            x: 40 * index,
-            y: 600,
-            host: { ip: `${NET}.${row.host}`, mask: '255.255.255.0', gateway: `${NET}.1` },
-          },
-        ]
-      : [],
-  );
-  const link = (a: string, aPort: string, b: string, bPort: string) => ({
-    a: { node: a, interface: aPort },
-    b: { node: b, interface: bPort },
-    cable: 'auto',
-  });
-  const portOf = (host: number): [string, string] => {
-    if (host < 120) return ['SW-B2', `FastEthernet0/${host - 100}`];
-    if (host < 140) return [ATTIC, `FastEthernet0/${host - 120}`];
-    return ['SMALL', `FastEthernet0/${host - 140}`];
-  };
   return {
-    name: 'Cameras',
-    description: 'Cameras behind switches that can be asked and small ones that cannot',
-    seed: 14,
-    nodes: [
-      device(
-        'SW-CORE',
-        'switch-l3',
-        `interface Vlan1\n ip address ${NET}.1 255.255.255.0\n no shutdown\nip routing\n${MANAGED}`,
-        400,
-        100,
-      ),
-      device(
-        'SW-B2',
-        'switch',
-        `interface Vlan1\n ip address ${NET}.2 255.255.255.0\n no shutdown\nip default-gateway ${NET}.1\n${MANAGED}`,
-        200,
-        300,
-      ),
-      device(ATTIC, 'switch', SILENT, 200, 450),
-      device('SMALL', 'switch', SILENT, 700, 300),
-      ...hosts,
+    'show version': [
+      'Cisco IOS Software, C3560E Software (C3560E-UNIVERSALK9-M), Version 12.2(55)SE10, RELEASE SOFTWARE (fc2)',
+      `${name} uptime is 3 weeks, 2 days, 4 hours, 11 minutes`,
     ],
-    links: [
-      link('SW-CORE', 'GigabitEthernet1/0/24', 'SW-B2', 'GigabitEthernet0/1'),
-      link('SW-B2', 'FastEthernet0/20', ATTIC, 'GigabitEthernet0/1'),
-      link('SW-CORE', 'GigabitEthernet1/0/8', 'SMALL', 'GigabitEthernet0/1'),
-      ...hosts.map((host) => {
-        const [node, port] = portOf(Number(host.name.slice(4)));
-        return link(host.name, 'Ethernet0', node, port);
-      }),
+    'show mac address-table': [
+      '          Mac Address Table',
+      '-------------------------------------------',
+      '',
+      'Vlan    Mac Address       Type        Ports',
+      '----    -----------       --------    -----',
+      ' All    0180.c200.000f    STATIC      CPU',
+      ...learnt,
+      `Total Mac Addresses for this criterion: ${learnt.length + 1}`,
     ],
-    notes: [],
-    // Cameras that send nothing are learnt by nobody.
-    flows: hosts.map((host) => ({
-      name: host.name,
-      src: host.name,
-      dst_ip: `${NET}.1`,
-      bps: 2_000_000,
-      enabled: true,
-    })),
+    'show ip arp': [
+      'Protocol  Address          Age (min)  Hardware Addr   Type   Interface',
+      // Only the core routes; the other one knows nobody's address.
+      ...(name === 'SW-CORE'
+        ? TALKING.map((host) => `Internet  ${NET}.${host}            3   ${DOTTED(host)}  ARPA   Vlan1`)
+        : []),
+    ],
+    'show cdp neighbors detail': [
+      '-------------------------',
+      `Device ID: ${other}`,
+      'Entry address(es): ',
+      `  IP address: ${NET}.${other === 'SW-CORE' ? 1 : 2}`,
+      'Platform: cisco WS-C3560X-24P,  Capabilities: Switch IGMP ',
+      `Interface: GigabitEthernet1/0/${UPLINK},  Port ID (outgoing port): GigabitEthernet1/0/${UPLINK}`,
+      'Holdtime : 154 sec',
+      '',
+      'Version :',
+      'Cisco IOS Software, C3560E Software (C3560E-UNIVERSALK9-M), Version 12.2(55)SE10, RELEASE SOFTWARE (fc2)',
+      '',
+      'advertisement version: 2',
+      "VTP Management Domain: ''",
+      'Native VLAN: 1',
+      'Duplex: full',
+    ],
+    'show interfaces': Array.from({ length: UPLINK }, (_, index) => [
+      `GigabitEthernet1/0/${index + 1} is up, line protocol is up (connected)`,
+      '  Hardware is Gigabit Ethernet, address is 0014.1c57.a401 (bia 0014.1c57.a401)',
+      '  MTU 1500 bytes, BW 1000000 Kbit, DLY 10 usec,',
+      '     reliability 255/255, txload 1/255, rxload 1/255',
+      '  Encapsulation ARPA, loopback not set',
+      '  Full-duplex, 1000Mb/s, media type is 10/100/1000BaseTX',
+    ]).flat(),
   };
+}
+
+/** A switch as its console shows it: a login, a prompt, and its tables. */
+function consoleOf(name: 'SW-B2' | 'SW-CORE', sockets: Set<Socket>): Server {
+  const answers = tables(name);
+  return createServer((socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => undefined);
+    let asking: 'user' | 'password' | 'command' = 'user';
+    let typed = '';
+    const prompt = () => socket.write(`${name}#`);
+    socket.write('\r\nUser Access Verification\r\n\r\nUsername: ');
+    const take = (line: string) => {
+      if (asking === 'user') {
+        asking = 'password';
+        socket.write('\r\nPassword: ');
+      } else if (asking === 'password') {
+        if (line === LOGIN.password) {
+          asking = 'command';
+          socket.write('\r\n');
+          prompt();
+        } else {
+          asking = 'user';
+          socket.write('\r\n% Login invalid\r\n\r\nUsername: ');
+        }
+      } else {
+        socket.write(`${line}\r\n`);
+        const command = line.trim();
+        const answer = answers[command] ?? (/^(terminal|$)/.test(command) ? [] : ["% Invalid input detected at '^' marker."]);
+        for (const out of answer) socket.write(`${out}\r\n`);
+        prompt();
+      }
+    };
+    socket.on('data', (bytes) => {
+      for (const sign of bytes.toString('latin1')) {
+        if (sign === '\r') {
+          take(typed);
+          typed = '';
+        } else if (sign >= ' ' && sign <= '~') typed += sign;
+      }
+    });
+  });
 }
 
 export interface World {
@@ -189,48 +221,63 @@ export interface World {
   rpc: Rpc;
   /** Ids of the switches that can be asked. */
   switches: Record<'SW-CORE' | 'SW-B2', string>;
+  stop: () => Promise<void>;
 }
 
 /** The network runs, its two switches are in the inventory, and nothing was read. */
 export async function startNetwork(options: BackendOptions = {}): Promise<World> {
+  const sockets = new Set<Socket>();
+  const servers: Server[] = [];
   const backend = await startBackend(options);
+  const stop = async () => {
+    await backend.stop();
+    for (const socket of sockets) socket.destroy();
+    await Promise.all(servers.map((server) => new Promise((done) => server.close(done))));
+  };
   try {
     const rpc = rpcOf(backend);
-    const { id } = await rpc<{ id: string }>('labs.import', { name: 'Cameras', spec: lab() });
-    await rpc('labs.start', { id });
-    const devices = await rpc<{ id: string; name: string }[]>('devices.list');
-    const byName = (name: string) => {
-      const found = devices.find((device) => device.name === name);
-      if (!found) throw new Error(`no ${name} among ${devices.map((device) => device.name).join(', ')}`);
-      return found.id;
+    const login = await rpc<{ id: string }>('credentials.create', { name: 'Switches', ...LOGIN });
+    const add = async (name: 'SW-B2' | 'SW-CORE', address: string) => {
+      const server = consoleOf(name, sockets);
+      servers.push(server);
+      await new Promise<void>((done, failed) => {
+        server.once('error', failed);
+        server.listen(0, address, done);
+      });
+      const at = server.address();
+      const device = await rpc<{ id: string }>('devices.create', {
+        name,
+        address,
+        port: typeof at === 'object' ? at?.port : undefined,
+        transport: 'telnet',
+        profile: 'cisco_ios',
+        role: 'switch',
+        credential_id: login.id,
+        monitor: { enabled: false },
+      });
+      return device.id;
     };
-    for (const box of [ATTIC, 'SMALL']) await rpc('devices.delete', { id: byName(box) });
-    return { backend, rpc, switches: { 'SW-CORE': byName('SW-CORE'), 'SW-B2': byName('SW-B2') } };
+    return {
+      backend,
+      rpc,
+      switches: { 'SW-CORE': await add('SW-CORE', '127.0.0.1'), 'SW-B2': await add('SW-B2', '127.0.0.2') },
+      stop,
+    };
   } catch (error) {
-    await backend.stop();
+    await stop();
     throw error;
   }
 }
 
-/** Reads the tables until every camera that talks was learnt. */
+/** Reads the tables of both switches, as the button on the first page does. */
 export async function readSwitches({ rpc, switches }: World): Promise<void> {
-  const talking = FORTY.filter((row) => row.host && row.host < 200).length;
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    await jobDone(
-      rpc,
-      await rpc('collect.run', {
-        device_ids: Object.values(switches),
-        kinds: ['mac_table', 'arp', 'neighbors', 'interfaces'],
-      }),
-    );
-    const learnt = await rpc<{ rows: unknown[] } | null>('collect.get', {
-      id: switches['SW-CORE'],
-      kind: 'arp',
-    });
-    if ((learnt?.rows.length ?? 0) >= talking) return;
-    await new Promise((done) => setTimeout(done, 1_000));
-  }
-  throw new Error('the switches did not learn every camera');
+  await jobDone(
+    rpc,
+    await rpc('collect.run', {
+      device_ids: Object.values(switches),
+      kinds: ['mac_table', 'arp', 'neighbors', 'interfaces'],
+    }),
+  );
 }
 
 // ------------------------------------------------------------------ walking

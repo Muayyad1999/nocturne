@@ -96,6 +96,8 @@ export interface Coverage {
   total: number;
   placed: number;
   exact: number;
+  /** The first sentence of `text`, for where the groups stand beside it. */
+  head: string;
   text: string;
   groups: CoverageCount[];
 }

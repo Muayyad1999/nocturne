@@ -46,6 +46,7 @@ function listOf(rows = ROWS): CameraList {
       total: ROWS.length,
       placed: 1,
       exact: 1,
+      head: '1 of 2 cameras have a building.',
       text: '1 of 2 cameras have a building; 1 stands on its own port.',
       groups: [
         { group: 'exact', count: 1, text: '1 stands on its own port' },

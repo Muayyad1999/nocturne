@@ -63,6 +63,16 @@
   cursor: pointer;
 }
 
+/* On a card there is room below, and the port must not be cut off. */
+.place[data-whole] {
+  align-items: baseline;
+}
+
+.place[data-whole] .cut {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .door .cut {
   text-decoration: underline dotted var(--text-3);
   text-underline-offset: 3px;
@@ -90,6 +100,7 @@
 
 .popover {
   max-width: min(380px, calc(100vw - 32px));
+  padding: var(--sp-12);
 }
 
 .doorBody {

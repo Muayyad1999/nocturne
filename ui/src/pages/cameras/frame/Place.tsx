@@ -53,9 +53,10 @@ export function BuildingText({ where }: { where: Where }) {
 
 /**
  * The short line of a place. Where something can be done about it, it is a
- * door: a press shows why it is so and what would settle it.
+ * door: a press shows why it is so and what would settle it. `whole` breaks it
+ * over lines instead of cutting it off.
  */
-export function PlaceLine({ where }: { where: Where }) {
+export function PlaceLine({ where, whole }: { where: Where; whole?: boolean }) {
   const text = (
     <>
       <PlaceMark where={where} />
@@ -64,7 +65,7 @@ export function PlaceLine({ where }: { where: Where }) {
   );
   if (!where.offers?.length && !where.doubt && !where.written) {
     return (
-      <span className={styles.place} title={where.line}>
+      <span className={styles.place} data-whole={whole || undefined} title={where.line}>
         {text}
       </span>
     );
@@ -77,6 +78,7 @@ export function PlaceLine({ where }: { where: Where }) {
         <button
           type="button"
           className={cx(styles.place, styles.door)}
+          data-whole={whole || undefined}
           title={where.line}
           onDoubleClick={(event) => event.stopPropagation()}
         >

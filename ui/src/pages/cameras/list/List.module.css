@@ -11,6 +11,13 @@
   flex: 0 1 280px;
 }
 
+/* A native select stretches to its flex line unless it is told otherwise. */
+.by {
+  width: auto;
+  max-width: 100%;
+  flex: none;
+}
+
 .count {
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
@@ -79,6 +86,7 @@
   display: inline-flex;
   min-width: 0;
   max-width: 100%;
+  flex-wrap: wrap;
   align-items: center;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
@@ -454,6 +462,11 @@
 
   .groups {
     max-height: none;
+    margin-top: var(--sp-8);
+  }
+
+  .by {
+    flex: 1 1 auto;
   }
 }
 

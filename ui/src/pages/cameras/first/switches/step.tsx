@@ -15,6 +15,7 @@ import { TimeAgo } from '@/design/TimeAgo';
 import { toast } from '@/design/Toast';
 import { useSwitches } from '../../frame/data';
 import type { FirstStep } from '../../frame/registry';
+import { useNarrow } from '../../frame/useNarrow';
 import { useOffers } from '../../offers';
 import { errorKey, Sheet } from '../../sheet/Sheet';
 import { cellOf, type SheetValues } from '../../sheet/sheet';
@@ -34,6 +35,7 @@ function Switches() {
     invalidateOn: ['credentials.changed'],
   });
   const offers = useOffers();
+  const narrow = useNarrow();
   // Only what was typed here: what somebody else writes shows through.
   const [typed, setTyped] = useState<SheetValues>({});
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
@@ -239,8 +241,8 @@ function Switches() {
         aria-label={SWITCHES.table}
         lead={[
           { header: SWITCHES.name },
-          { header: SWITCHES.state },
-          { header: SWITCHES.cameras, width: 86 },
+          // On a phone the one thing to fill in must be in sight.
+          ...(narrow ? [] : [{ header: SWITCHES.state }, { header: SWITCHES.cameras, width: 86 }]),
         ]}
         columns={[
           {
@@ -253,7 +255,7 @@ function Switches() {
         rows={rows.map((row) => ({
           key: row.device_id,
           label: row.name,
-          lead: [row.name, stateOf(row), row.cameras],
+          lead: narrow ? [row.name] : [row.name, stateOf(row), row.cameras],
         }))}
         values={values}
         onChange={setTyped}

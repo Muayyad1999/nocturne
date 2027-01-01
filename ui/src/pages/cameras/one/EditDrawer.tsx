@@ -71,6 +71,7 @@ export function EditDrawer({ one, onClose }: { one: CameraOne; onClose: () => vo
     <Field label={label} hint={rest.hint} error={wrong[key]}>
       <Input
         mono={rest.mono}
+        data-autofocus={key === 'name' || undefined}
         inputMode={rest.numeric ? 'decimal' : undefined}
         value={draft[key] as string}
         onChange={(event) => set(key, event.target.value as Draft[Line])}

@@ -335,6 +335,7 @@ export default function CameraListPage() {
         {narrow && <PlaceSelect facets={facets} total={everything ?? 0} filter={filter} onPick={pick} />}
         <Select
           size="sm"
+          className={styles.by}
           aria-label={GROUP.by}
           value={by}
           options={GROUP_BY.map((one) => ({ value: one.value, label: `${GROUP.by}: ${one.label}` }))}

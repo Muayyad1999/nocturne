@@ -52,7 +52,7 @@ export const columns: CameraColumn[] = [
     id: 'number',
     order: 10,
     header: COLUMN.number,
-    width: 78,
+    width: 72,
     align: 'right',
     sortValue: (row) => row.number,
     text: (row) => row.number?.toString() ?? '',
@@ -88,7 +88,7 @@ export const columns: CameraColumn[] = [
     id: 'state',
     order: 30,
     header: COLUMN.state,
-    width: 190,
+    width: 146,
     sortValue: (row) => ({ silent: 0, not_asked: 1, answers: 2, off: 3 })[row.word],
     text: (row) => (row.state === 'in_use' ? row.says : `${STATE[row.state]}. ${row.says}`),
     cell: (row) => <StateText row={row} />,
@@ -97,7 +97,7 @@ export const columns: CameraColumn[] = [
     id: 'building',
     order: 40,
     header: COLUMN.building,
-    width: 150,
+    width: 136,
     sortValue: (row) => row.where.building?.name,
     text: (row) => {
       const { building } = row.where;
@@ -110,6 +110,7 @@ export const columns: CameraColumn[] = [
     id: 'port',
     order: 50,
     header: COLUMN.port,
+    width: 280,
     compare: byPort,
     text: (row) => row.where.line,
     cell: (row) => <PlaceLine where={row.where} />,
@@ -118,7 +119,7 @@ export const columns: CameraColumn[] = [
     id: 'address',
     order: 60,
     header: COLUMN.address,
-    width: 142,
+    width: 130,
     compare: byAddress,
     text: (row) => row.address ?? LIST.noAddress,
     cell: (row) =>
@@ -133,6 +134,7 @@ export const columns: CameraColumn[] = [
     order: 70,
     header: COLUMN.model,
     width: 170,
+    defaultHidden: true,
     sortValue: (row) => modelOf(row) || undefined,
     text: (row) => modelOf(row) || LIST.notRead,
     cell: (row) => (

@@ -85,8 +85,8 @@ function previewOf(rows: readonly NewCamera[], dry: CameraAdded | null, read: Im
 const PREVIEW: TableColumn<PreviewRow>[] = [
   {
     id: 'what',
-    header: ADD.preview,
-    width: 110,
+    header: ADD.becomes,
+    width: 100,
     sortValue: (row) => row.what,
     cell: (row) => (
       <Badge tone={TONE[row.what]} variant="outline">
@@ -94,19 +94,19 @@ const PREVIEW: TableColumn<PreviewRow>[] = [
       </Badge>
     ),
   },
-  { id: 'number', header: FIELD.number, width: 76, align: 'right', sortValue: (row) => row.camera.number, cell: (row) => row.camera.number },
+  { id: 'number', header: ADD.number, width: 64, align: 'right', sortValue: (row) => row.camera.number, cell: (row) => row.camera.number },
   { id: 'name', header: FIELD.name, sortValue: (row) => row.camera.name, cell: (row) => <span title={row.camera.name}>{row.camera.name}</span> },
   { id: 'address', header: FIELD.address, width: 136, mono: true, sortValue: (row) => row.camera.address, cell: (row) => row.camera.address ?? row.camera.mac },
   {
     id: 'place',
-    header: FIELD.hangs_on,
+    header: ADD.hangsOn,
     sortValue: (row) => row.camera.hangs_on,
     cell: (row) => [row.camera.building, row.camera.hangs_on, row.camera.port].filter(Boolean).join(' · '),
   },
   {
     id: 'notes',
-    header: RESULT.remarks(0).replace(/^\S+\s/, ''),
-    width: 250,
+    header: ADD.remarks,
+    width: 210,
     cell: (row) => <span title={row.notes.join('\n')}>{row.notes.join(' · ')}</span>,
   },
 ];

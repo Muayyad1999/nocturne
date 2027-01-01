@@ -56,7 +56,7 @@ export const LIST = {
 };
 
 export const COLUMN = {
-  number: 'Number',
+  number: 'No.',
   name: 'Name',
   state: 'State',
   building: 'Building',
@@ -68,6 +68,10 @@ export const COLUMN = {
   recorder: 'Recorder',
   kind: 'Kind',
   tags: 'Tags',
+};
+
+export const COUNTING = {
+  parts: 'How it is made up',
 };
 
 export function countLine(shown: number, all: number | undefined): string {

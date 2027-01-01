@@ -86,6 +86,8 @@ pub struct Coverage {
     /// Cameras with switch and building, and those with the exact port.
     pub placed: usize,
     pub exact: usize,
+    /// The first sentence alone, for where the groups stand beside it.
+    pub head: String,
     pub text: String,
     pub groups: Vec<Counted>,
 }
@@ -204,6 +206,7 @@ pub fn coverage<'a>(
         .filter(|counted| counted.group != Group::Exact)
         .map(|counted| counted.text.clone())
         .collect();
+    let head = text.clone();
     if !rest.is_empty() {
         text.push_str(&format!(" {}.", listed(&rest)));
     }
@@ -211,6 +214,7 @@ pub fn coverage<'a>(
         total,
         placed,
         exact,
+        head,
         text,
         groups,
     }

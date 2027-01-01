@@ -383,6 +383,9 @@ async fn the_counting_line_adds_up_and_every_number_is_a_filter() {
             assert!(met.insert(name.clone()), "{name} is in two groups");
         }
     }
+    // The screen shows the first sentence and the groups, the assistant all.
+    let text = coverage["text"].as_str().unwrap();
+    assert!(text.starts_with(coverage["head"].as_str().unwrap()));
     assert_eq!(
         coverage["text"],
         "10 cameras: 3 have switch and building, 1 of them the exact port as well. \

@@ -62,13 +62,13 @@ test.beforeAll(async () => {
       rows: read.rows,
       logins: read.logins,
       how: 'import',
-      boxes: [{ name: 'ATTIC-B', building: 'Building B', hangs_on: 'SW-B2 Fa0/20' }],
+      boxes: [{ name: 'ATTIC-B', building: 'Building B', hangs_on: 'SW-B2 Gi1/0/20' }],
     }),
   );
 });
 
 test.afterAll(async () => {
-  await world?.backend.stop();
+  await world?.stop();
   if (uiDir) await rm(uiDir, { recursive: true, force: true });
 });
 

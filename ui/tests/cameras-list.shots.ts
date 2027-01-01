@@ -37,7 +37,7 @@ test.beforeAll(async () => {
   world = await startNetwork({ uiDir });
 });
 test.afterAll(async () => {
-  await world?.backend.stop();
+  await world?.stop();
   if (uiDir) await rm(uiDir, { recursive: true, force: true });
 });
 
@@ -53,6 +53,7 @@ async function shoot(page: Page, theme: Theme, name: string, size: keyof typeof 
 
 const both = async (page: Page, route: string, act: (theme: Theme) => Promise<void>) => {
   for (const theme of ['dark', 'light'] as const) {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await openApp(page, route, { backend: world.backend, theme });
     await act(theme);
   }
@@ -87,12 +88,12 @@ test('the list, a camera and what can be done', async ({ page }) => {
     await rpc('cameras.add', {
       rows: read.rows,
       how: 'import',
-      boxes: [{ name: 'ATTIC-B', building: 'Building B', hangs_on: 'SW-B2 Fa0/20' }],
+      boxes: [{ name: 'ATTIC-B', building: 'Building B', hangs_on: 'SW-B2 Gi1/0/20' }],
     }),
   );
   const { rows } = await rpc<{ rows: { device_id: string }[] }>('cameras.list', { q: 'Hall 1' });
   await both(page, '/cameras', async (theme) => {
-    await expect(page.getByRole('grid', { name: 'Cameras' })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Cameras' })).toBeVisible();
     await shoot(page, theme, 'list');
     await shoot(page, theme, 'list', 'low');
     await shoot(page, theme, 'list', 'phone');
@@ -104,7 +105,7 @@ test('the list, a camera and what can be done', async ({ page }) => {
     await shoot(page, theme, 'names');
   });
   await both(page, '/cameras?q=hall', async (theme) => {
-    await page.getByRole('grid').getByRole('button', { name: /SW-CORE/ }).first().click();
+    await page.getByRole('table').getByRole('button', { name: /SW-CORE/ }).first().click();
     await shoot(page, theme, 'door');
   });
   await both(page, `/cameras?box=${switches['SW-CORE']}&port=Gi1/0/8`, (theme) => shoot(page, theme, 'name-box'));

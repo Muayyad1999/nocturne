@@ -61,7 +61,7 @@ export function Cards({ rows, groups, loading, selected, onSelect, empty }: Card
                     <span className={styles.cut}>{row.name}</span>
                   </Link>
                   <StateText row={row} />
-                  <PlaceLine where={row.where} />
+                  <PlaceLine whole where={row.where} />
                 </div>
               </li>
             ))}

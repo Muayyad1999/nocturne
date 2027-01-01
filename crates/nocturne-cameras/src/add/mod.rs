@@ -382,6 +382,14 @@ impl<'a> Planner<'a> {
         for row in world.cameras() {
             let id = row.device.id.as_str();
             let camera = world.camera(id);
+            if let Some(number) = camera.number {
+                planner.numbers.insert(number, id);
+            }
+            // A lab is often a copy of the network, addresses and serial
+            // numbers and all: what a list says is about the real camera.
+            if row.device.lab.is_some() {
+                continue;
+            }
             for serial in [
                 row.state.facts.as_ref().map(|facts| facts.serial.as_str()),
                 camera
@@ -402,9 +410,6 @@ impl<'a> Planner<'a> {
                 planner
                     .addresses
                     .insert((row.device.address.to_lowercase(), http(camera)), id);
-            }
-            if let Some(number) = camera.number {
-                planner.numbers.insert(number, id);
             }
         }
         planner

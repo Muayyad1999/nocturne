@@ -12,7 +12,9 @@ import { Popover } from '@/design/Popover';
 import { Spinner } from '@/design/Spinner';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Link } from 'react-router';
+import { useNarrow } from '../frame/useNarrow';
 import { useOffers } from '../offers';
+import { COUNTING } from '../words/list';
 import { READING, readingLine } from '../words/place';
 import styles from './List.module.css';
 
@@ -25,25 +27,36 @@ export interface CountingLineProps {
 
 export function CountingLine({ coverage, reading, active, onGroup }: CountingLineProps) {
   const offers = useOffers();
+  const narrow = useNarrow();
+  const groups = (
+    <ul className={styles.groups}>
+      {coverage.groups.map((group) => (
+        <Group
+          key={group.group}
+          group={group}
+          active={active === group.group}
+          busy={offers.busy}
+          onPick={() => onGroup(active === group.group ? null : group.group)}
+          onFix={(offer) => void offers.run(offer)}
+        />
+      ))}
+    </ul>
+  );
   return (
     <section className={styles.counting} aria-live="polite" aria-atomic="false">
       <p className={styles.countingText}>
-        <strong>{coverage.text}</strong> <ReadingLine reading={reading} />
+        <strong>{coverage.groups.length > 1 ? coverage.head : coverage.text}</strong> <ReadingLine reading={reading} />
       </p>
-      {coverage.groups.length > 1 && (
-        <ul className={styles.groups}>
-          {coverage.groups.map((group) => (
-            <Group
-              key={group.group}
-              group={group}
-              active={active === group.group}
-              busy={offers.busy}
-              onPick={() => onGroup(active === group.group ? null : group.group)}
-              onFix={(offer) => void offers.run(offer)}
-            />
-          ))}
-        </ul>
-      )}
+      {coverage.groups.length > 1 &&
+        // On a phone the cameras come first, and the numbers are a press away.
+        (narrow ? (
+          <details open={active !== undefined || undefined}>
+            <summary>{COUNTING.parts}</summary>
+            {groups}
+          </details>
+        ) : (
+          groups
+        ))}
     </section>
   );
 }

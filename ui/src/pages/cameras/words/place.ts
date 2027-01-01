@@ -59,7 +59,7 @@ export function readingLine(reading: Reading): string {
   }
   const count =
     reading.read === reading.of
-      ? `All ${plural(reading.of, 'switch', 'switches')} read`
+      ? `${plural(reading.of, 'switch', 'switches')} read`
       : `${formatCount(reading.read)} of ${plural(reading.of, 'switch', 'switches')} read`;
   return reading.asking ? `${count}; being read again now` : count;
 }

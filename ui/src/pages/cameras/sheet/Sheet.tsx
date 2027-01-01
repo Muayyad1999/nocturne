@@ -91,7 +91,12 @@ export function Sheet({
 
   return (
     <div className={styles.scroll}>
-      <table ref={table} className={styles.sheet} aria-label={rest['aria-label']}>
+      <table
+        ref={table}
+        className={styles.sheet}
+        // Narrower than this it scrolls: a cell one cannot read is no cell.
+        style={{ minWidth: [...lead, ...columns].reduce((sum, one) => sum + (one.width ?? 120), 0) }}
+        aria-label={rest['aria-label']}>
         <thead>
           <tr>
             {lead.map((column) => (
