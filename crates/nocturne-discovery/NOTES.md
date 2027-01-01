@@ -107,7 +107,8 @@ Written in full at the top of `lib.rs`; in short:
 * **A long list of ports goes out in parts** (`identify::try_ports`). Ports may
   be `1-65535`, and all of a host's ports used to be opened at once after
   waiting for all of their permits: one burst at no rate at all, and more
-  sockets than a machine has, so that open ports were reported as closed.
+  sockets than a process may have, where an open port that cannot be tried
+  reads as a closed one.
 * **`discovery.found` is capped at 200 events per scan**; after that the job
   log says so and `discovery.progress {probed, found, streaming: false}`
   carries the counters while the finds stay in `discovery.scan_get`. The
@@ -258,8 +259,9 @@ Written in full at the top of `lib.rs`; in short:
   address on every one, so does a number alone (`5`, where a provider spells
   the address backwards: `5.7.0.10.pool.example`), and `localhost` is not a
   name, nor is it as a sysName (net-snmp on a Linux machine nobody named says
-  `localhost.localdomain`). What a device calls itself (sysName) stays the suggestion as it is; two
-  devices that call themselves the same are told apart when they join.
+  `localhost.localdomain`). What else a device calls itself stays the
+  suggestion as it is; two devices that call themselves the same are told
+  apart when they join.
 * **Only a find that is added takes a name** (`add::Names`, for an import and
   for a crawl that adds). Names in the inventory are unique, so one that
   exists gets the address appended, and so does each of several that would

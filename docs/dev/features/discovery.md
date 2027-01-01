@@ -129,7 +129,8 @@ showed none of the tables asked for was not read, though a login worked.
   generic name): one that several finds of a scan have in reverse DNS gets the
   address appended on each of them, so does a number alone (the first label
   of `5.7.0.10.pool.example`), and `localhost`, which every machine calls
-  itself, is no name at all, in DNS or as a sysName. The evidence says which it was.
+  itself, is no name at all, in DNS or as a sysName. The evidence says which
+  it was.
 * `discovery.add`: creates devices through `inventory::create`, under the
   names above. Names in the inventory are unique: one that a device already
   has gets the address appended, and of several rows that would join under one
