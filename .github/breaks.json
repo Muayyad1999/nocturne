@@ -1,0 +1,79 @@
+[
+ {
+  "name": "a record that says applying is taken for the whole",
+  "file": "ui/src/pages/changes/live.ts",
+  "old": "if (state !== 'pending' && state !== 'applying') return target;",
+  "new": "if (state !== 'pending') return target;",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/live.test.ts"
+ },
+ {
+  "name": "the steps the engine wrote down are dropped",
+  "file": "ui/src/pages/changes/live.ts",
+  "old": "steps: [...written, ...more],",
+  "new": "steps: more,",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/live.test.ts"
+ },
+ {
+  "name": "a step taken twice is lost",
+  "file": "ui/src/pages/changes/live.ts",
+  "old": "if (at >= 0) left.splice(at, 1);",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/live.test.ts"
+ },
+ {
+  "name": "a change is called known without its job",
+  "file": "ui/src/pages/changes/live.ts",
+  "old": "if (job) return { status: 'known' };",
+  "new": "if (job || change.targets.some((target) => target.result?.state === 'applying')) return { status: 'known' };",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/live.test.ts"
+ },
+ {
+  "name": "a save is announced after a switch that would not be cancelled",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "'record', 'arm guard', 'disarm guard')",
+  "new": "'record', 'arm guard')",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/change.test.ts"
+ },
+ {
+  "name": "a rollback is announced after the switch was left armed",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "    names.includes('guard') ||\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/change.test.ts"
+ },
+ {
+  "name": "sending is announced after a failed record",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "'backup', 'record', 'arm guard'",
+  "new": "'backup', 'arm guard'",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/change.test.ts"
+ },
+ {
+  "name": "an interrupted radio change is said to have sent nothing",
+  "file": "ui/src/pages/changes/radio/words.ts",
+  "old": "'guard_remove', 'apply']",
+  "new": "'guard_remove']",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/words.test.ts"
+ },
+ {
+  "name": "a skipped device has no known answer",
+  "file": "ui/src/pages/changes/radio/words.ts",
+  "old": "  if (result.state === 'skipped') return false;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/words.test.ts"
+ },
+ {
+  "name": "the first steps are called all of them",
+  "file": "ui/src/pages/changes/radio/words.ts",
+  "old": "? 'What has been done after these steps could not be read.'",
+  "new": "? undefined",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/words.test.ts"
+ },
+ {
+  "name": "a device nobody can tell of is called applying",
+  "file": "ui/src/pages/changes/radio/words.ts",
+  "old": "if (underWay && how === 'unreadable')",
+  "new": "if (state === 'pending' && how === 'unreadable')",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/words.test.ts"
+ }
+]
