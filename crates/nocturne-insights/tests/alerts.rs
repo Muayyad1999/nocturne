@@ -490,6 +490,16 @@ async fn an_update_raises_nothing_again_that_had_its_alert() {
     app.shutdown();
 }
 
+/// The store as a version left it that raised alerts and kept no list.
+fn never_taken_over(app: &App) {
+    for sql in [
+        "DELETE FROM insight_alerts",
+        "DELETE FROM kv WHERE key = 'insights.alerts_taken_over'",
+    ] {
+        app.store().with(|conn| conn.execute(sql, [])).unwrap();
+    }
+}
+
 /// After an update, somebody decides about one finding before the first scan
 /// has run. That compares the alerts with the findings too, and it must not
 /// ring for all the others.
@@ -514,18 +524,7 @@ async fn a_decision_before_the_first_scan_after_an_update_raises_nothing_again()
             raises(&lab.app) >= 2,
             "the duplex, and SW3 without a backup"
         );
-        let store = lab.app.store();
-        store
-            .with(|conn| conn.execute("DELETE FROM insight_alerts", []))
-            .unwrap();
-        store
-            .with(|conn| {
-                conn.execute(
-                    "DELETE FROM kv WHERE key = 'insights.alerts_taken_over'",
-                    [],
-                )
-            })
-            .unwrap();
+        never_taken_over(&lab.app);
         let id = finding(&lab.app, "no_recent_backup").await["id"].clone();
         lab.app.shutdown();
         id
@@ -533,6 +532,13 @@ async fn a_decision_before_the_first_scan_after_an_update_raises_nothing_again()
 
     // The alert about the duplex was resolved by hand, the other is open.
     let app = builder().build();
+    // The start looks as well, and may be late or fail: the decision does not
+    // count on it.
+    until("the look at the start", || {
+        app.store().kv_get("insights.alerts_taken_over").unwrap() == Some(true)
+    })
+    .await;
+    never_taken_over(&app);
     let key = dismissed.as_str().unwrap();
     app.state::<Board>()
         .put("insight: no_recent_backup", None, key);
