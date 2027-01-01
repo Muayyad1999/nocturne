@@ -635,7 +635,7 @@ async fn a_lab_deleted_while_it_is_being_started_neither_runs_nor_leaves_a_devic
         .await
         .expect("the lab is deleted");
     let start = start.await.unwrap();
-    let err = start.result.expect_err("a deleted lab does not start");
+    let err = start.result.err().expect("a deleted lab does not start");
     assert_eq!(err.code, "not_found", "{err:?}");
     let left = app.rpc("devices.list", json!({})).await.unwrap();
     assert!(!left.to_string().contains("Ring/"), "{left}");
@@ -689,7 +689,8 @@ async fn a_lab_stopped_while_it_is_being_started_does_not_run() {
 
     let start = start.await.unwrap();
     for start in [&start, &waiting.await.unwrap()] {
-        let err = start.result.as_ref().expect_err("a stopped lab runs");
+        // Not `expect_err`, which would print a lab of sixty routers.
+        let err = start.result.as_ref().err().expect("it does not run");
         assert_eq!(err.code, "cancelled", "{err:?}");
         assert_eq!(
             err.message,
