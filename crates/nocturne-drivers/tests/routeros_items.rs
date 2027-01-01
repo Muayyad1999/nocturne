@@ -229,6 +229,17 @@ fn a_removal_that_would_find_another_number_of_items_is_refused() {
         assert!(router.apply(&line).is_err(), "it is gone already");
     }
     assert_eq!(router, Config::read(&wanted), "and nothing else is touched");
+
+    // Somebody made a second one like it since the plan: which of the two is
+    // meant, nobody knows.
+    let rule = "/ip firewall filter add action=drop chain=forward\n";
+    let commands = way(BASE, &BASE.replace(rule, ""));
+    let twice = BASE.replace(rule, &format!("{rule}{rule}"));
+    let mut router = Config::read(&twice);
+    for line in read::read(&commands.join("\n")) {
+        assert!(router.apply(&line).is_err(), "there are two now");
+    }
+    assert_eq!(router, Config::read(&twice), "and both are still there");
 }
 
 #[test]
@@ -354,6 +365,22 @@ fn what_must_be_present_takes_nothing_away_whatever_is_missing() {
         work_out(&after, wanted, Mode::Present).commands,
         Vec::<String>::new(),
         "and the second time there is nothing to do"
+    );
+
+    // What an item has beyond what is asked for stays on it.
+    let more = "/interface bridge add name=b7 comment=core priority=0x4000\n";
+    let out = work_out(
+        more,
+        "/interface bridge add name=b7 vlan-filtering=yes\n",
+        Mode::Present,
+    );
+    assert_eq!(out.commands.len(), 1, "{:#?}", out.commands);
+    assert_eq!(
+        differ(
+            "/interface bridge add name=b7 comment=core priority=0x4000 vlan-filtering=yes",
+            &played(more, &out.commands)
+        ),
+        ""
     );
 }
 

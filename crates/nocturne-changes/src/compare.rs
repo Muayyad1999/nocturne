@@ -208,6 +208,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn on_a_router_the_order_of_rules_is_a_difference_and_the_wording_is_not() {
+        let accept =
+            "/ip firewall filter add action=accept chain=forward dst-address=10.0.0.0/24\n";
+        let drop = "/ip firewall filter add action=drop chain=forward\n";
+        let (a, b) = (format!("{accept}{drop}"), format!("{drop}{accept}"));
+        assert!(!differences_of(&a, &b, Syntax::Routeros).is_empty());
+        let worded = "/ip firewall filter\nadd chain=forward action=accept \\\n    dst-address=10.0.0.0/24\nadd chain=forward action=drop disabled=no\n";
+        assert!(differences_of(&a, worded, Syntax::Routeros).is_empty());
+        let twice = format!("{a}{drop}");
+        assert!(!differences_of(&a, &twice, Syntax::Routeros).is_empty());
+    }
+
+    #[test]
     fn order_is_not_a_difference_but_content_is() {
         let a = "vlan 10\n name Staff\nvlan 20\n name Guests\ninterface Gi0/1\n description x\n";
         let reordered =
