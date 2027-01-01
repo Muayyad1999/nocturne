@@ -354,6 +354,21 @@ pub fn last_month() -> (i64, i64) {
     (now - 31 * DAY_MS, now)
 }
 
+/// Every `isp.*` event published since the last look, oldest first. Nothing
+/// waits on a clock: `publish` happens inside the call, so by the time it has
+/// returned the events are in the channel.
+pub fn drained(
+    events: &mut tokio::sync::broadcast::Receiver<nocturne_app::Event>,
+) -> Vec<(String, Value)> {
+    let mut seen = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if event.topic.starts_with("isp.") {
+            seen.push((event.topic, event.payload));
+        }
+    }
+    seen
+}
+
 pub fn list(value: &Value) -> Vec<Value> {
     value
         .as_array()

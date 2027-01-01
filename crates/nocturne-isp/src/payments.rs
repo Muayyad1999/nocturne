@@ -242,9 +242,11 @@ impl Split {
                 // All of it, to the last dinar that no cent is worth.
                 _ if settled == worth => pool.minor - used,
                 None => takes.minor,
-                Some(conversion) => {
-                    (conversion.apply(settled)?.amount.minor.min(pool.minor) - used).max(0)
-                }
+                // Never nothing while there is money left: a bill smaller than
+                // the smallest coin it is paid in takes that coin.
+                Some(conversion) => (conversion.apply(settled)?.amount.minor.min(pool.minor)
+                    - used)
+                    .max(i64::from(used < pool.minor)),
             };
             used += uses;
             let uses = Money::new(uses, pool.currency);

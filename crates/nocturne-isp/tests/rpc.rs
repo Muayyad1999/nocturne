@@ -3,23 +3,8 @@
 
 mod common;
 
-use common::{DAY_MS, Isp, START_OF_2025, last_month, list};
+use common::{DAY_MS, Isp, START_OF_2025, drained, last_month, list};
 use serde_json::{Value, json};
-
-/// Every `isp.*` event published so far, oldest first. Nothing waits on a
-/// clock: `publish` happens inside the call, so by the time it has returned
-/// the events are in the channel.
-fn drained(
-    events: &mut tokio::sync::broadcast::Receiver<nocturne_app::Event>,
-) -> Vec<(String, Value)> {
-    let mut seen = Vec::new();
-    while let Ok(event) = events.try_recv() {
-        if event.topic.starts_with("isp.") {
-            seen.push((event.topic, event.payload));
-        }
-    }
-    seen
-}
 
 #[tokio::test]
 async fn every_method_in_the_specification_is_registered() {
@@ -53,8 +38,23 @@ async fn every_method_in_the_specification_is_registered() {
         "isp.invoice.void",
         "isp.invoice.reissue",
         "isp.payments",
+        "isp.payments.totals",
         "isp.payment.record",
+        "isp.payment.settle",
+        "isp.payment.take_back",
         "isp.payment.void",
+        "isp.deposits",
+        "isp.deposit.take",
+        "isp.deposit.give_back",
+        "isp.deposit.keep",
+        "isp.deposit.reopen",
+        "isp.deposit.void",
+        "isp.charges",
+        "isp.charge.save",
+        "isp.charge.delete",
+        "isp.next_bill.add",
+        "isp.next_bill.remove",
+        "isp.customer.promise",
         "isp.credits",
         "isp.credit.issue",
         "isp.credit.allocate",
@@ -281,6 +281,15 @@ async fn the_trail_names_a_customer_by_id_and_keeps_what_was_typed_about_them_ou
     const STATE_REASON: &str = "unpaid since March, rang her on 0770 123 4567";
     const LINE: &str = "Router for Jane's flat on Rasheed Street";
     const METHOD: &str = "cash, handed over by her son Ali";
+    const TAKER: &str = "Ali's cousin Omar";
+    const TAKE_BACK: &str = "Jane meant the bill for the shop";
+    const PROMISE: &str = "on Thursday, when Jane is paid";
+    const HELD_FOR: &str = "router for Jane's mother";
+    const GAVE_BACK: &str = "to Jane's brother";
+    const KEPT: &str = "Jane lost the router";
+    const REOPENED: &str = "Jane found it";
+    const DEPOSIT_VOID: &str = "Jane took it with her";
+    const AGREED: &str = "Cable up to Jane's roof";
     const PAYMENT_VOID: &str = "Ali paid it twice, Jane says";
     const CREDIT: &str = "Jane's line was down for a week";
     const ON_ACCOUNT: &str = "goodwill after Jane complained";
@@ -340,9 +349,19 @@ async fn the_trail_names_a_customer_by_id_and_keeps_what_was_typed_about_them_ou
         .ok(
             "isp.payment.record",
             json!({"customer_id": jane, "invoice_id": invoice, "method": METHOD,
-                   "amount": {"currency": "USD", "minor": 500}}),
+                   "taken_by": TAKER, "amount": {"currency": "USD", "minor": 500}}),
         )
         .await;
+    isp.ok(
+        "isp.payment.take_back",
+        json!({"id": payment["payment"]["id"], "reason": TAKE_BACK}),
+    )
+    .await;
+    isp.ok(
+        "isp.payment.settle",
+        json!({"id": payment["payment"]["id"], "settles": [{"invoice_id": invoice}]}),
+    )
+    .await;
     isp.ok(
         "isp.payment.void",
         json!({"id": payment["payment"]["id"], "reason": PAYMENT_VOID}),
@@ -394,6 +413,55 @@ async fn the_trail_names_a_customer_by_id_and_keeps_what_was_typed_about_them_ou
     )
     .await;
 
+    // A promise, a deposit that ends in every way it can, and a charge that
+    // waits for a bill.
+    isp.ok(
+        "isp.customer.promise",
+        json!({"id": jane, "day": "2099-01-08", "note": PROMISE}),
+    )
+    .await;
+    let deposit = isp
+        .ok(
+            "isp.deposit.take",
+            json!({"customer_id": jane, "held_for": HELD_FOR, "method": METHOD,
+                   "taken_by": TAKER, "amount": {"currency": "IQD", "minor": 50_000}}),
+        )
+        .await["id"]
+        .clone();
+    for (method, params) in [
+        (
+            "isp.deposit.give_back",
+            json!({"id": deposit, "by": TAKER, "note": GAVE_BACK}),
+        ),
+        (
+            "isp.deposit.reopen",
+            json!({"id": deposit, "reason": REOPENED}),
+        ),
+        ("isp.deposit.keep", json!({"id": deposit, "reason": KEPT})),
+        (
+            "isp.deposit.reopen",
+            json!({"id": deposit, "reason": REOPENED}),
+        ),
+        (
+            "isp.deposit.void",
+            json!({"id": deposit, "reason": DEPOSIT_VOID}),
+        ),
+    ] {
+        isp.ok(method, params).await;
+    }
+    let agreed = isp
+        .ok(
+            "isp.next_bill.add",
+            json!({"customer_id": jane, "description": AGREED,
+                   "amount": {"currency": "USD", "minor": 900}}),
+        )
+        .await;
+    isp.ok(
+        "isp.next_bill.remove",
+        json!({"customer_id": jane, "id": agreed["charge"]["id"]}),
+    )
+    .await;
+
     // And a customer taken off again before anything was billed.
     let john = isp.customer("John Roe", "USD", json!({})).await;
     isp.ok("isp.customer.delete", json!({"id": john})).await;
@@ -411,6 +479,15 @@ async fn the_trail_names_a_customer_by_id_and_keeps_what_was_typed_about_them_ou
         STATE_REASON,
         LINE,
         METHOD,
+        TAKER,
+        TAKE_BACK,
+        PROMISE,
+        HELD_FOR,
+        GAVE_BACK,
+        KEPT,
+        REOPENED,
+        DEPOSIT_VOID,
+        AGREED,
         PAYMENT_VOID,
         CREDIT,
         ON_ACCOUNT,
@@ -469,6 +546,17 @@ async fn the_trail_names_a_customer_by_id_and_keeps_what_was_typed_about_them_ou
         ("isp.customer.state", "reason", STATE_REASON),
         ("isp.invoice.line.add", "description", LINE),
         ("isp.payment.record", "method", METHOD),
+        ("isp.payment.record", "taken_by", TAKER),
+        ("isp.payment.take_back", "reason", TAKE_BACK),
+        ("isp.customer.promise", "note", PROMISE),
+        ("isp.deposit.take", "held_for", HELD_FOR),
+        ("isp.deposit.give_back", "by", TAKER),
+        ("isp.deposit.give_back", "note", GAVE_BACK),
+        ("isp.deposit.keep", "reason", KEPT),
+        ("isp.deposit.reopen", "reason", REOPENED),
+        ("isp.deposit.void", "reason", DEPOSIT_VOID),
+        ("isp.next_bill.add", "description", AGREED),
+        ("isp.next_bill.remove", "description", AGREED),
         ("isp.payment.void", "reason", PAYMENT_VOID),
         ("isp.credit.issue", "reason", CREDIT),
         ("isp.credit.issue", "reason", ON_ACCOUNT),
