@@ -1,0 +1,121 @@
+[
+ {
+  "name": "a dismissal that ran out is forgotten where the finding only stands",
+  "file": "crates/nocturne-insights/src/db.rs",
+  "old": "&& insight.dismissed_until.is_some_and(|until| until <= now);\n                        if returning",
+  "new": "&& false;\n                        if returning",
+  "test": "cargo test -p nocturne-insights --lib a_dismissal_runs_out"
+ },
+ {
+  "name": "a reading without the thing is remembered for ever",
+  "file": "crates/nocturne-insights/src/db.rs",
+  "old": "SET missing_at = excluded.missing_at",
+  "new": "SET missing_at = COALESCE(missing_at, excluded.missing_at)",
+  "test": "cargo test -p nocturne-insights --lib a_thing_that_is_missing"
+ },
+ {
+  "name": "reopened after a week it ends at the next scan",
+  "file": "crates/nocturne-insights/src/db.rs",
+  "old": "                judged(conn, &insight.id)?;\n                0",
+  "new": "                0",
+  "test": "cargo test -p nocturne-insights --lib a_finding_that_is_opened_again"
+ },
+ {
+  "name": "one short listing is enough to be gone",
+  "file": "crates/nocturne-insights/src/checks/mod.rs",
+  "old": "Some(since) if since < listing.at =>",
+  "new": "Some(since) if since <= listing.at =>",
+  "test": "cargo test -p nocturne-insights --lib a_port_two_listings"
+ },
+ {
+  "name": "hosts behind two gateways of one address are compared",
+  "file": "crates/nocturne-insights/src/checks/l3.rs",
+  "old": "let distinct = on_one_network(&address, distinct, &own);",
+  "new": "let _ = (&own, on_one_network);",
+  "test": "cargo test -p nocturne-insights --lib the_same_private_network"
+ },
+ {
+  "name": "a stale entry makes the two fresh ones a clash",
+  "file": "crates/nocturne-insights/src/checks/l3.rs",
+  "old": "if shared.len() < 2 {\n            if",
+  "new": "if shared.len() < 2 || !unread.is_empty() {\n            if",
+  "test": "cargo test -p nocturne-insights --lib an_entry_nobody_has_read"
+ },
+ {
+  "name": "two with one hardware address are told to renumber",
+  "file": "crates/nocturne-insights/src/checks/l3.rs",
+  "old": "let one_mac = macs.len() == 1 && macs.iter().all(Option::is_some);",
+  "new": "let one_mac = macs.len() == 1 && macs.iter().all(Option::is_some) && false;",
+  "test": "cargo test -p nocturne-insights --lib one_mac_address"
+ },
+ {
+  "name": "a retry long ago counts after a new err-disable",
+  "file": "crates/nocturne-insights/src/checks/physical.rs",
+  "old": "disabled.is_none_or(|disabled| *at > disabled)",
+  "new": "disabled.is_none_or(|disabled| *at > disabled || *at > 0)",
+  "test": "cargo test -p nocturne-insights --lib a_port_that_was_usable"
+ },
+ {
+  "name": "a recovery line is not read",
+  "file": "crates/nocturne-insights/src/logs.rs",
+  "old": "note(device_id, ifname::long(&captures[1]), entry.ts);",
+  "new": "let _ = (device_id, &captures, entry.ts);",
+  "test": "cargo test -p nocturne-insights --lib a_port_that_was_usable"
+ },
+ {
+  "name": "old alerts are read once",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "if pages == 1 || ours.len() == known {",
+  "new": "if pages > 0 || ours.len() == known {",
+  "test": "cargo test -p nocturne-insights --test alerts an_alert_that_ends_while"
+ },
+ {
+  "name": "the alert of somebody's own rule is taken for ours",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "                && !by_a_rule\n",
+  "new": "                && (!by_a_rule || by_a_rule)\n",
+  "test": "cargo test -p nocturne-insights --test alerts alerts_left_by_an_older"
+ },
+ {
+  "name": "a configuration saved before a change is called saved after it",
+  "file": "crates/nocturne-insights/src/checks/config.rs",
+  "old": "Some(Saved::Yes) if from_a_change =>",
+  "new": "Some(Saved::Yes) if from_a_change && false =>",
+  "test": "cargo test -p nocturne-insights --lib config"
+ },
+ {
+  "name": "reopening raises nothing",
+  "file": "crates/nocturne-insights/src/rpc.rs",
+  "old": "json!({\"device_id\": insight.device_id, \"opened\": 1, \"resolved\": 0}),\n        );\n        alerts::settle(&app, After::Decision).await;",
+  "new": "json!({\"device_id\": insight.device_id, \"opened\": 1, \"resolved\": 0}),\n        );",
+  "test": "cargo test -p nocturne-insights --test alerts a_dismissed_finding"
+ },
+ {
+  "name": "the first scan covers only the device an event named",
+  "file": "crates/nocturne-insights/src/scan.rs",
+  "old": "if batch.everything || first {",
+  "new": "if batch.everything || (first && false) {",
+  "test": "cargo test -p nocturne-insights --test rpc"
+ },
+ {
+  "name": "a simulated PC misses its backup",
+  "file": "crates/nocturne-insights/src/world.rs",
+  "old": "no_config_command: config.running.trim().is_empty(),",
+  "new": "no_config_command: false,",
+  "test": "cargo test -p nocturne-insights --test rpc a_simulated_pc"
+ },
+ {
+  "name": "too few samples count as calm",
+  "file": "crates/nocturne-insights/src/metrics.rs",
+  "old": "|| (!long_enough && series.over > 0)",
+  "new": "|| (!long_enough && series.over > 1_000)",
+  "test": "cargo test -p nocturne-insights --lib a_port_that_stopped"
+ },
+ {
+  "name": "the screen calls old answers fresh",
+  "file": "ui/src/pages/insights/insight.ts",
+  "old": "return coverage.oldest_at ?? coverage.full_at ?? coverage.scanned_at;",
+  "new": "return coverage.scanned_at;",
+  "test": "pnpm --dir ui exec vitest run src/pages/insights"
+ }
+]
