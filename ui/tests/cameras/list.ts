@@ -86,4 +86,24 @@ export const tasks: Task[] = [
       await expect(page.getByText(/^Camera 14, Attic 2\b.*ATTIC-B port 2/)).toBeVisible();
     },
   },
+  {
+    // Most small switches that feed cameras cannot be asked, and in every table
+    // a camera on one of them looks like a camera on the port itself.
+    name: 'a small switch between a camera and the port it is seen on',
+    presses: 5,
+    run: async (hands, page) => {
+      await hands.click('Cameras', 'link');
+      await hands.click(/^Gate B\b/, 'link');
+      await hands.click(/^A small switch stands between/);
+      // Which port, and the building of its switch: only the name is missing.
+      const form = page.getByRole('dialog', { name: 'What is on SW-B2 Gi1/0/1?' });
+      await expect(form.getByLabel('Building')).toHaveValue('Building B');
+      await hands.write('GATE-BOX');
+      await hands.key('Enter');
+    },
+    done: async (page) => {
+      const gate = page.getByRole('row').filter({ has: page.getByRole('link', { name: 'Gate B', exact: true }) });
+      await expect(gate).toContainText('On GATE-BOX, port not known · hangs on SW-B2 Gi1/0/1 · Building B');
+    },
+  },
 ];

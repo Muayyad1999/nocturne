@@ -94,3 +94,13 @@ it('a field somebody else wrote meanwhile is named with who wrote it', async () 
   expect(text()).toContain('Gate 3: looks_at was written by night shift meanwhile.');
   expect(text()).toContain('The login in the address was not kept');
 });
+
+it('a password of a list that stays in the vault is named, with the way there', async () => {
+  await save();
+  engine.undo = () => ({ ...NOTHING, removed: ['gate'], logins_kept: ['Cameras out of a list 2'] });
+  await act(() => saving.undo());
+  await settled();
+  expect(text()).toContain('Still in the vault');
+  expect(text()).toContain('Cameras out of a list 2');
+  expect(text()).toContain('Open the vault');
+});
