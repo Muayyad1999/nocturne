@@ -110,7 +110,9 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
     run.reset();
     preview.mutate(
       { month, dry_run: true, suspended_ids: [...suspended] },
-      { onSuccess: setResult },
+      // What was shown for the ticks of before is not what would be written
+      // with these, and the buttons that write stand under it.
+      { onSuccess: setResult, onError: () => setResult(null) },
     );
   };
 
@@ -511,9 +513,15 @@ function LeftOutRow({
   const { invoice_id: invoice, customer_id: customer } = skip;
   // Where it is the plans that cannot be charged, each says so for itself,
   // with the way on beside it: the reason for the customer is those same
-  // sentences in a row.
+  // sentences in a row. Not where a bill is in the way: that one is named by
+  // the customer's own reason.
+  const inTheWay =
+    skip.code === 'billed' && skip.skipped_subscriptions.some((plan) => plan.code !== 'billed');
   const plansSaySo =
-    skip.skipped_subscriptions.length > 0 && skip.code !== 'suspended' && skip.code !== 'refused';
+    skip.skipped_subscriptions.length > 0 &&
+    skip.code !== 'suspended' &&
+    skip.code !== 'refused' &&
+    !inTheWay;
   return (
     <tr>
       <td>
@@ -542,7 +550,22 @@ function LeftOutRow({
             Open {skip.number === null ? 'the draft' : invoiceName(skip)}
           </button>
         )}
-        <NotCharged customerId={customer} skipped={skip.skipped_subscriptions} tools={tools} />
+        {skip.unbilled.map((plan) => (
+          <span key={`${plan.subscription_id} ${plan.first_day}`} className={styles.lineSubtitle}>
+            <button
+              type="button"
+              className={styles.linkButton}
+              onClick={() => tools.onDraft(customer, plan, plan.subscription_id)}
+            >
+              Draft {named(plan.tariff_name)}, {stretchText(plan)}…
+            </button>
+          </span>
+        ))}
+        <NotCharged
+          customerId={customer}
+          skipped={skip.skipped_subscriptions.filter((plan) => !inTheWay || plan.code !== 'billed')}
+          tools={tools}
+        />
       </td>
     </tr>
   );

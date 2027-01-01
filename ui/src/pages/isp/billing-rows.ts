@@ -491,6 +491,10 @@ export interface LeftOutOfRun {
  * plan sold by the year has a bill of its own to draft, and whatever the
  * engine refused needs looking at. Among three hundred bills they would not
  * be found, and a customer who is not found is a customer who is not billed.
+ *
+ * Somebody whose month is on a bill is settled only when all of it is: a plan
+ * sold after that bill was made, or a quarter that is billed apart, is still
+ * to be done, and the reason beside it says what.
  */
 export function leftOutOfRun(skips: readonly RunSkip[]): LeftOutOfRun {
   const order: Record<RunSkipCode, number> = {
@@ -507,7 +511,11 @@ export function leftOutOfRun(skips: readonly RunSkip[]): LeftOutOfRun {
       order[one.code] - order[other.code] ||
       one.customer_name.localeCompare(other.customer_name),
   );
-  const settled = (skip: RunSkip) => skip.code === 'billed' || skip.code === 'nothing';
+  const settled = (skip: RunSkip) =>
+    skip.code === 'nothing' ||
+    (skip.code === 'billed' &&
+      skip.unbilled.length === 0 &&
+      skip.skipped_subscriptions.every((plan) => plan.code === 'billed'));
   return { decide: sorted.filter((skip) => !settled(skip)), settled: sorted.filter(settled) };
 }
 

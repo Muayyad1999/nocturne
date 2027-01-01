@@ -558,3 +558,62 @@ async fn an_invoice_and_its_replacement_know_each_other_by_number() {
     let voided = isp.ok("isp.invoice.get", json!({"id": first["id"]})).await;
     assert_eq!(voided["replaced_by_invoice"]["number"], issued["number"]);
 }
+
+/// A customer whose December is billed is not done with when a second plan of
+/// theirs was written down in January, or when a third is sold by the quarter:
+/// the run that leaves them out says so, and which days.
+#[tokio::test]
+async fn a_customer_whose_month_is_billed_is_told_of_the_plans_it_is_not_billed_for() {
+    let isp = Isp::start(false, &[]).await;
+    let customer = isp.customer("Three Plans", "IQD", json!({})).await;
+    let monthly = isp
+        .tariff("Internet", 50, "flat", 31_000, "IQD", "monthly")
+        .await;
+    let late = isp
+        .tariff("Television", 5, "flat", 9_000, "IQD", "monthly")
+        .await;
+    let quarter = isp
+        .tariff("Office line", 5, "flat", 90_000, "IQD", "quarterly")
+        .await;
+    let sell = |tariff: String, first_day: &str| json!({"customer_id": customer, "tariff_id": tariff, "first_day": first_day});
+    isp.ok("isp.subscription.create", sell(monthly, "2025-12-01"))
+        .await;
+    let december = json!({"month": "2025-12", "dry_run": false});
+    let run = isp.ok("isp.invoice.run", december.clone()).await;
+    adds_up(&run);
+    // Billed to the last day there is: nothing else to say about them.
+    let again = isp.ok("isp.invoice.run", december.clone()).await;
+    let left_out = row(&again, "skipped", &customer);
+    assert_eq!(left_out["code"], json!("billed"));
+    assert_eq!(left_out["unbilled"], json!([]));
+    assert_eq!(left_out["skipped_subscriptions"], json!([]));
+
+    let late = isp
+        .ok("isp.subscription.create", sell(late, "2025-12-15"))
+        .await["subscription"]["id"]
+        .clone();
+    isp.ok("isp.subscription.create", sell(quarter, "2025-11-20"))
+        .await;
+    let again = isp.ok("isp.invoice.run", december).await;
+    let left_out = row(&again, "skipped", &customer);
+    assert_eq!(left_out["code"], json!("billed"));
+    assert_eq!(
+        left_out["unbilled"],
+        json!([{"subscription_id": late, "tariff_name": "Television",
+                "first_day": "2025-12-15", "last_day": "2025-12-31"}])
+    );
+    let apart = &left_out["skipped_subscriptions"];
+    assert_eq!(apart[0]["tariff_name"], json!("Office line"));
+    assert_eq!(apart[0]["code"], json!("own_period"));
+    assert_eq!(
+        apart[0]["own_period"]["first_day"],
+        json!("2025-11-20"),
+        "{left_out:#}"
+    );
+    // The sentence says it too, for whoever reads nothing else.
+    let reason = left_out["reason"].as_str().expect("a reason");
+    assert!(
+        reason.contains("Television, 2025-12-15 to 2025-12-31") && reason.contains("Office line"),
+        "{reason}"
+    );
+}

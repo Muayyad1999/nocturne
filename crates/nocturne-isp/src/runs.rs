@@ -180,9 +180,11 @@ pub struct RunSkip {
     invoice_id: Option<String>,
     number: Option<String>,
     /// The subscriptions that were in force and could not be charged, each
-    /// with its own reason. Empty when nothing of theirs was in force, or
-    /// when they were left out for another reason (already billed).
+    /// with its own reason.
     skipped_subscriptions: Vec<serde_json::Value>,
+    /// When the period is on a bill: the days of their plans in it that are
+    /// on none, because a plan was sold after that bill was made.
+    unbilled: Vec<serde_json::Value>,
 }
 
 impl RunSkip {
@@ -198,6 +200,7 @@ impl RunSkip {
             invoice_id: None,
             number: None,
             skipped_subscriptions: Vec::new(),
+            unbilled: Vec::new(),
         }
     }
 
@@ -210,14 +213,18 @@ impl RunSkip {
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string)
         };
+        let rows = |key: &str| {
+            details
+                .get(key)
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
         RunSkip {
             invoice_id: text("invoice_id"),
             number: text("number"),
-            skipped_subscriptions: details
-                .get("skipped")
-                .and_then(serde_json::Value::as_array)
-                .cloned()
-                .unwrap_or_default(),
+            skipped_subscriptions: rows("skipped"),
+            unbilled: rows("unbilled"),
             ..RunSkip::new(
                 customer,
                 text("reason").as_deref().unwrap_or("refused"),

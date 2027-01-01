@@ -50,7 +50,6 @@ import {
   draftRefusal,
   EMPTY_DRAFT,
   firstChoice,
-  planChoice,
   takesPlans,
   type DraftStart,
 } from './drafting';
@@ -140,15 +139,20 @@ function Draft({
     reset();
   };
 
-  const chooseOwnPeriod = (skipped: Skipped) => {
-    if (!skipped.own_period) return;
-    const own = planChoice(skipped.subscription_id);
-    if (choices.some((entry) => entry.value === own)) {
-      setPicked(own);
-      reset();
+  /** The quarter or year the button names, which need not be the plan's next. */
+  const chooseOwnPeriod = ({ own_period, subscription_id }: Skipped) => {
+    if (!own_period || !billing) return;
+    const { first_day, last_day } = own_period;
+    const own = choiceFor(
+      { firstDay: first_day, lastDay: last_day, plan: subscription_id },
+      billing,
+    );
+    if (own === DAYS) {
+      chooseDays(first_day, last_day, subscription_id);
       return;
     }
-    chooseDays(skipped.own_period.first_day, skipped.own_period.last_day, skipped.subscription_id);
+    setPicked(own);
+    reset();
   };
 
   const openInvoice = (id: string) => {
