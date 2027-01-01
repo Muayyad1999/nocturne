@@ -1567,7 +1567,7 @@ mod tests {
             json!({"port": 2222}),
             json!({"transport": "telnet"}),
             json!({"jump_device_id": other["id"]}),
-            json!({"jump_device_id": null}),
+            json!({"jump_device_id": ""}),
             json!({"lab": {"lab_id": "l", "node": "R1"}}),
             json!({"profile": "cisco_ios"}),
             json!({"profile": ""}),
