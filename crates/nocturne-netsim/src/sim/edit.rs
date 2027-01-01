@@ -63,11 +63,7 @@ impl World {
     }
 
     /// Give a node its options, or say which of them cannot be.
-    pub(crate) fn set_options(
-        &mut self,
-        id: NodeId,
-        options: NodeOptions,
-    ) -> Result<(), LabError> {
+    pub(crate) fn set_options(&mut self, id: NodeId, options: NodeOptions) -> Result<(), LabError> {
         let node = self.nodes.get_mut(&id).ok_or(LabError::UnknownNode(id))?;
         let wrong = |what: String| Err(LabError::InvalidSpec(format!("{}: {what}", node.name)));
         // It is printed inside a line of `show version`, where a comma ends it.

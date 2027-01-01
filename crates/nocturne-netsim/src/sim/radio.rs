@@ -223,10 +223,9 @@ impl Node {
             && old.scan_list != new.scan_list;
         // Only what follows a `set channel` waits; anything else that starts a
         // radio does so at once, and takes a retune that was waiting with it.
-        let retunes =
-            new.role == RadioRole::Root && named.contains(&"channel") && (
-                old.channel != new.channel || same_value
-            );
+        let retunes = new.role == RadioRole::Root
+            && named.contains(&"channel")
+            && (old.channel != new.channel || same_value);
         let wait = u64::from(options.retune_after_ms) * 1000;
         if !(same_value || new_list || retunes) {
             return;
@@ -992,8 +991,8 @@ impl World {
                 if !carrier || run.peers.len() < 2 {
                     run.heard.clear();
                 }
-                let has_ports = node.options.station_ports
-                    && matches!(run.sig, Some(Signature::Root { .. }));
+                let has_ports =
+                    node.options.station_ports && matches!(run.sig, Some(Signature::Root { .. }));
                 let gone = number_stations(run, has_ports);
                 // The next station to take the number has other things behind it.
                 for number in gone {

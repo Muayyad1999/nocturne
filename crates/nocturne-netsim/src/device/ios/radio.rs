@@ -149,6 +149,14 @@ fn take(cx: &mut Cx, port: IfId, mut next: RadioSettings, named: &[&'static str]
     cx.stored = true;
 }
 
+/// Is this a radio's line of a configuration, and not a banner that begins
+/// with the same word?
+fn is_export(line: &str) -> bool {
+    line.strip_prefix("radio ")
+        .and_then(|rest| rest.split_whitespace().nth(1))
+        .is_some_and(|pair| pair.contains('='))
+}
+
 /// Rewrite the radio's and the schedule's lines of the startup configuration
 /// from the running ones, leaving every other line as it was. While a device
 /// boots from its startup configuration the lines it applies are the stored
@@ -173,7 +181,7 @@ pub(crate) fn store(node: &mut Node) {
     let mut out: Vec<String> = Vec::new();
     let mut placed = false;
     for line in text.lines() {
-        let ours = line.starts_with("radio ") || schedule::is_entry(line);
+        let ours = is_export(line) || schedule::is_entry(line);
         // Before `end`: a device stops reading its configuration there.
         if !placed && (ours || line.trim() == "end") {
             out.extend(lines.iter().cloned());

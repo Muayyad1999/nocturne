@@ -80,7 +80,8 @@ impl World {
             | Fault::GuardKeepsEntry { node }
             | Fault::GuardRemoveKeepsEntry { node }
             | Fault::GuardStopsAfterRemove { node } => self.radio_node(*node)?,
-            Fault::SettingNotTaken { node, property } | Fault::SetAlsoChanges { node, property } => {
+            Fault::SettingNotTaken { node, property }
+            | Fault::SetAlsoChanges { node, property } => {
                 self.radio_node(*node)?;
                 if property_named(property).is_none() {
                     return Err(LabError::Unsupported(format!(

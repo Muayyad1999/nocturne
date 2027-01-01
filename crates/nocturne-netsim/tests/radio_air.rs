@@ -418,7 +418,9 @@ fn a_scan_without_rounds_runs_until_its_console_closes() {
     let began = lab.now();
     let printed = exec(&mut lab, station, "radio Dot11Radio0 scan");
     assert_eq!(lab.now(), began + 10 * MINUTE);
-    assert_eq!(rows(&printed).len(), 1, "{printed}");
+    let (table, end) = printed.split_once('%').unwrap();
+    assert_eq!(rows(table).len(), 1, "{printed}");
+    assert!(end.contains("the command was still running"), "{printed}");
     assert_eq!(state(&mut lab, station), "searching");
 }
 
@@ -518,6 +520,7 @@ fn a_scan_is_refused_where_it_could_not_listen() {
     // A root that may not serve on its channel can still listen on others.
     let options = NodeOptions {
         accepts_disallowed: true,
+        ..NodeOptions::default()
     };
     lab.set_node_options(mast, options).unwrap();
     set(&mut lab, mast, &["scan-list 5180,5745", "channel 5500"]);

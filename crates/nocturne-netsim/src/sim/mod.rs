@@ -179,11 +179,35 @@ pub(crate) struct TraceState {
     pub(crate) done: bool,
     /// `seq` of the event that delivered the request to its destination.
     pub(crate) delivered: Option<u32>,
-    /// The most telling drop so far: significance, sequence, node, explanation.
-    pub(crate) worst: Option<(Why, u32, NodeId, String)>,
+    /// The most telling drop so far, lost copies aside.
+    worst: Option<Drop>,
+    /// The latest copy that was lost of a PDU no copy of which has arrived.
+    lost_copy: Option<Drop>,
+    /// The PDUs of the trace that got where they were meant to go.
+    arrived: BTreeSet<u64>,
     /// A negative answer the origin received (refused, unreachable).
     pub(crate) verdict: Option<String>,
     pub(crate) what: String,
+}
+
+/// A frame of a trace that went no further, and why.
+#[derive(Clone, Debug)]
+pub(crate) struct Drop {
+    pub(crate) why: Why,
+    pdu: u64,
+    pub(crate) seq: u32,
+    at: NodeId,
+    text: String,
+}
+
+impl TraceState {
+    /// The drop that says most about why the PDU failed.
+    pub(crate) fn telling(&self) -> Option<&Drop> {
+        self.worst
+            .iter()
+            .chain(&self.lost_copy)
+            .max_by_key(|drop| drop.why)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -369,26 +393,32 @@ impl World {
             && let Some(state) = self.traces.get_mut(&trace)
         {
             match (note.event.kind, note.why) {
+                // Lost, but another copy of it got where it was meant to go.
+                (PacketEventKind::Dropped, Some(Why::CopyLost))
+                    if state.arrived.contains(&note.event.pdu) => {}
                 (PacketEventKind::Dropped, Some(why)) => {
-                    let better = state
-                        .worst
-                        .as_ref()
-                        .is_none_or(|(old, _, _, _)| why >= *old);
-                    if better {
-                        state.worst = Some((
-                            why,
-                            note.event.seq,
-                            note.event.at,
-                            note.event.decision.clone(),
-                        ));
+                    let drop = Drop {
+                        why,
+                        pdu: note.event.pdu,
+                        seq: note.event.seq,
+                        at: note.event.at,
+                        text: note.event.decision.clone(),
+                    };
+                    if why == Why::CopyLost {
+                        state.lost_copy = Some(drop);
+                    } else if state.worst.as_ref().is_none_or(|old| why >= old.why) {
+                        state.worst = Some(drop);
                     }
                 }
-                (PacketEventKind::Delivered, _) if note.event.pdu == state.request_pdu => {
-                    state.delivered = Some(note.event.seq);
-                    // What held it up or cost a copy before did not keep it
-                    // from getting there.
-                    if matches!(&state.worst, Some((why, ..)) if *why < Why::Fatal) {
-                        state.worst = None;
+                (PacketEventKind::Delivered, _) => {
+                    let pdu = note.event.pdu;
+                    state.arrived.insert(pdu);
+                    state.lost_copy.take_if(|copy| copy.pdu == pdu);
+                    if pdu == state.request_pdu {
+                        state.delivered = Some(note.event.seq);
+                        // What held it up before did not keep it from getting
+                        // there.
+                        state.worst.take_if(|old| old.why < Why::Fatal);
                     }
                 }
                 _ => {}
@@ -746,6 +776,8 @@ impl World {
                 done: false,
                 delivered: None,
                 worst: None,
+                lost_copy: None,
+                arrived: BTreeSet::new(),
                 verdict: None,
                 what,
             },
@@ -821,19 +853,15 @@ pub(crate) fn trace_summary(state: &TraceState, nodes: &BTreeMap<NodeId, Node>) 
             micros % 1000
         );
     }
-    match (&state.worst, &state.verdict) {
-        (Some((Why::Fatal, _, node, text)), _) => {
-            let name = nodes.get(node).map_or("?", |n| n.name.as_str());
-            format!("{} failed at {name}: {text}", state.what)
-        }
+    let failed_at = |drop: &Drop| {
+        let name = nodes.get(&drop.at).map_or("?", |n| n.name.as_str());
+        format!("{} failed at {name}: {}", state.what, drop.text)
+    };
+    match (state.telling(), &state.verdict) {
+        (Some(drop), _) if drop.why == Why::Fatal => failed_at(drop),
         (_, Some(verdict)) => format!("{} failed: {verdict}", state.what),
-        (Some((why, _, node, text)), _) if *why >= Why::ArpPending => {
-            let name = nodes.get(node).map_or("?", |n| n.name.as_str());
-            format!("{} failed at {name}: {text}", state.what)
-        }
-        (Some((_, _, node, text)), None) if state.delivered.is_none() => {
-            let name = nodes.get(node).map_or("?", |n| n.name.as_str());
-            format!("{} failed at {name}: {text}", state.what)
+        (Some(drop), None) if drop.why >= Why::ArpPending || state.delivered.is_none() => {
+            failed_at(drop)
         }
         _ if state.delivered.is_some() => {
             format!(

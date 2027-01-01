@@ -14,8 +14,8 @@ mod config_sub;
 mod exec;
 mod help;
 mod radio;
-mod schedule;
 pub(crate) mod runcfg;
+mod schedule;
 pub(crate) mod show;
 
 use std::net::Ipv4Addr;
@@ -972,9 +972,7 @@ fn split_modifier(line: &str) -> (&str, Option<&str>) {
     // A `|` between quotes belongs to the text there.
     let command = split_outside_quotes(line, '|').next().unwrap_or(line);
     match line.get(command.len() + 1..) {
-        Some(modifier) if !command.trim().is_empty() => {
-            (command.trim_end(), Some(modifier.trim()))
-        }
+        Some(modifier) if !command.trim().is_empty() => (command.trim_end(), Some(modifier.trim())),
         _ => (line, None),
     }
 }

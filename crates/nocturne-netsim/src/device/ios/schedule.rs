@@ -20,16 +20,18 @@ pub(crate) fn exec_table() -> Table {
     vec![
         c(
             "schedule add <word:name;Name of the entry> startup interval <1-31536000:interval;Seconds to the first run, and between runs> run <line:text;Exec lines between quotes, separated by ;>",
-            "Run exec lines by the clock",
+            "Add an entry",
             add,
         ),
         c(
             "schedule remove <word:name;Name of the entry>",
-            "Run exec lines by the clock",
+            "Remove an entry",
             remove,
         ),
         c(
-            "log mark <line:text;Text between quotes>",
+            // In brackets, so that the words below describe `log` too, which
+            // the dictionary has for an access list's entries.
+            "log (mark) <line:text;Text between quotes>",
             "Put a mark in the log",
             mark,
         ),
