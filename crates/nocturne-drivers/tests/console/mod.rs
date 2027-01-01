@@ -204,10 +204,11 @@ impl Console {
         self.line.insert(self.cursor, byte);
         self.cursor += 1;
         if self.habits.redraws {
-            self.emit(b"\r");
-            self.prompt();
-            let line = self.line.clone();
-            self.emit(&line);
+            // In one piece: a prompt that came alone would be taken for the end
+            // of the answer.
+            let prompt = self.habits.prompts[usize::from(self.config)];
+            let drawn = [b"\r", prompt.as_bytes(), &self.line].concat();
+            self.emit(&drawn);
         } else {
             self.emit(&[byte]);
         }

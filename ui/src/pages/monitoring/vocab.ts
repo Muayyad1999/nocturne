@@ -17,6 +17,7 @@ import {
   formatRate,
   type Numeric,
 } from '@/lib/format';
+import { formatDateTime } from '@/lib/time';
 
 // ------------------------------------------------------------------ metrics
 
@@ -28,6 +29,12 @@ interface MetricInfo {
   max?: number;
   /** What the instance of this metric is, for a column heading. */
   instance?: string;
+  /**
+   * For a quantity of which zero says nothing (a frequency, a level in dBm):
+   * the axis follows the data, with this much room on either side. Drawn
+   * from zero, a move from 5745 to 5795 MHz is a flat line.
+   */
+  room?: number;
 }
 
 const MILLISECONDS = (value: Numeric) =>
@@ -57,6 +64,17 @@ const UP_DOWN = (value: Numeric) => {
   return '';
 };
 
+/**
+ * A figure read off a radio, in its unit. Without a thousands separator: a
+ * channel is written 5745. The tenth is for what a chart averages over a
+ * bucket; a radio itself prints whole numbers.
+ */
+const inUnit = (unit: string) => (value: Numeric) => {
+  if (value == null || !Number.isFinite(value)) return formatNumber(value);
+  const digits = Math.abs(value - Math.round(value)) < 0.05 ? 0 : 1;
+  return `${formatNumber(value, { digits }).replace(/\s/g, '')}\u00a0${unit}`;
+};
+
 const METRICS: Record<string, MetricInfo> = {
   'icmp.rtt_ms': { label: 'Round-trip time', format: MILLISECONDS },
   'icmp.loss_pct': { label: 'Packet loss', format: (value) => formatPercent(value), max: 100 },
@@ -81,6 +99,25 @@ const METRICS: Record<string, MetricInfo> = {
   'if.in_disc_ps': { label: 'Discards in', format: PER_SECOND, instance: 'Interface' },
   'if.out_disc_ps': { label: 'Discards out', format: PER_SECOND, instance: 'Interface' },
   'if.oper': { label: 'Line protocol', format: UP_DOWN, max: 1, instance: 'Interface' },
+  'radio.freq_mhz': { label: 'Frequency', format: inUnit('MHz'), instance: 'Radio', room: 10 },
+  'radio.width_mhz': { label: 'Channel width', format: inUnit('MHz'), instance: 'Radio' },
+  'radio.noise_dbm': { label: 'Noise floor', format: inUnit('dBm'), instance: 'Radio', room: 3 },
+  'radio.peers': { label: 'Registered peers', format: formatCount, instance: 'Radio' },
+  'radio.clock_ms': { label: 'Lab time at the sample', format: (value) => formatDateTime(value), instance: 'Radio' },
+  'radio.signal_dbm': { label: 'Signal', format: inUnit('dBm'), instance: 'Radio and peer', room: 3 },
+  'radio.remote_signal_dbm': { label: 'Signal at the peer', format: inUnit('dBm'), instance: 'Radio and peer', room: 3 },
+  'radio.snr_db': { label: 'Signal-to-noise', format: inUnit('dB'), instance: 'Radio and peer' },
+  'radio.quality_tx_pct': { label: 'Quality sending', format: (value) => formatPercent(value), max: 100, instance: 'Radio and peer' },
+  'radio.quality_rx_pct': { label: 'Quality receiving', format: (value) => formatPercent(value), max: 100, instance: 'Radio and peer' },
+  'radio.per_pct': { label: 'Packet error rate', format: (value) => formatPercent(value), instance: 'Radio and peer' },
+  'radio.tx_rate_bps': { label: 'Rate sending', format: formatRate, instance: 'Radio and peer' },
+  'radio.rx_rate_bps': { label: 'Rate receiving', format: formatRate, instance: 'Radio and peer' },
+  'radio.retry_pct': { label: 'Retries', format: (value) => formatPercent(value), instance: 'Radio and peer' },
+  'radio.peer_uptime_s': {
+    label: 'Registered for',
+    format: (value) => (value == null ? formatDuration(value) : formatDuration(value * 1000)),
+    instance: 'Radio and peer',
+  },
 };
 
 /** What a metric is called on screen. An unknown metric keeps its own name. */
@@ -98,6 +135,11 @@ export function metricMax(metric: string): number | undefined {
   return METRICS[metric]?.max;
 }
 
+/** Room to leave around the data where zero is no reference; `undefined`: the axis starts at zero. */
+export function metricRoom(metric: string): number | undefined {
+  return METRICS[metric]?.room;
+}
+
 /** What this metric's instance is, when it has one. */
 export function instanceLabel(metric: string): string {
   return METRICS[metric]?.instance ?? 'Instance';
@@ -105,7 +147,9 @@ export function instanceLabel(metric: string): string {
 
 /** A metric and its instance as one name: "Traffic in · Gi1/0/1". */
 export function seriesLabel(metric: string, instance: string): string {
-  return instance ? `${metricLabel(metric)} · ${instance}` : metricLabel(metric);
+  // A radio's peer is written `<interface>|<mac>` in the store.
+  const where = metric.startsWith('radio.') ? instance.replace('|', ' to ') : instance;
+  return where ? `${metricLabel(metric)} · ${where}` : metricLabel(metric);
 }
 
 // --------------------------------------------------------------- severities
