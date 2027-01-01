@@ -710,7 +710,12 @@ impl Reader {
             ));
         }
         let mut entries = placed.entries;
-        entries.sort_by(|a, b| (a.vlan, &a.mac, &a.interface).cmp(&(b.vlan, &b.mac, &b.interface)));
+        entries.sort_by(|a, b| {
+            (a.vlan, &a.mac, &a.interface, &a.kind).cmp(&(b.vlan, &b.mac, &b.interface, &b.kind))
+        });
+        // One address in several VLANs that are not known is several rows that
+        // say the same, and a port is judged by how many addresses it has.
+        entries.dedup();
         entries
     }
 }
@@ -753,17 +758,31 @@ fn ports_of(addresses: &[Learned]) -> BTreeSet<u32> {
 
 /// Which of the database numbers are VLAN numbers, going by the VLANs the
 /// device is known to have.
+///
+/// The other way to number databases is to count them, one for each VLAN, and
+/// then none goes higher than there are VLANs. Where the numbers may have
+/// come about that way too, only those are believed that are the same VLAN
+/// either way: of VLANs 1, 2, 4 and 5, database 2 is VLAN 2's and database 4
+/// is VLAN 4's or VLAN 5's.
 fn numbered_by_vlan(databases: &BTreeSet<u32>, known: &BTreeSet<u32>) -> BTreeSet<u32> {
     let shared: BTreeSet<u32> = databases.intersection(known).copied().collect();
     // One database that has the number of one VLAN of several is as likely to
     // be the one they all share.
     let only = databases.len() == 1 && databases == known;
     let several = shared.len() >= 2 && shared.len() * 2 > databases.len();
-    if only || several {
-        shared
-    } else {
-        BTreeSet::new()
+    if !(only || several) {
+        return BTreeSet::new();
     }
+    let counted = |number: &u32| usize::try_from(*number).is_ok_and(|n| n <= known.len());
+    if !databases.iter().all(counted) {
+        return shared;
+    }
+    known
+        .iter()
+        .zip(1u32..)
+        .filter(|(vlan, count)| *vlan == count && shared.contains(vlan))
+        .map(|(vlan, _)| *vlan)
+        .collect()
 }
 
 /// A few numbers of a list, for a message.

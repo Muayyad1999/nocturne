@@ -19,6 +19,7 @@ mod interfaces;
 mod neighbors;
 mod poe;
 mod routes;
+mod second;
 
 const CAMERA: &str = "3c:ef:8c:10:20:30";
 const PHONE: &str = "00:1b:21:aa:bb:cc";
@@ -199,6 +200,50 @@ async fn a_database_number_is_only_a_vlan_where_the_agent_or_the_vlans_it_has_sa
     one.without(oids::DOT1Q_TP_FDB_TABLE).learned(1, CAMERA, 2);
     setup.host.show(&one);
     assert_eq!(vlans(&setup.mac_table().await), [None]);
+}
+
+#[tokio::test]
+async fn databases_that_are_counted_are_not_taken_for_the_vlans_of_the_same_numbers() {
+    let mut mib = switch();
+    mib.without(oids::DOT1Q_VLAN_CURRENT_TABLE)
+        .without(oids::DOT1Q_TP_FDB_TABLE);
+    for vlan in [1, 2, 4, 5, 6] {
+        mib.cell(oids::DOT1Q_VLAN_STATIC_ROW_STATUS, &[vlan], 1);
+    }
+    // Five VLANs, and databases 2, 4 and 5: counted, 4 is VLAN 5's.
+    mib.learned(2, PHONE, 3)
+        .learned(4, CAMERA, 2)
+        .learned(5, PRINTER, 1);
+    let setup = known_by_snmp(&mib).await;
+    assert_eq!(
+        setup.mac_table().await,
+        [
+            entry(None, PRINTER, "Gi1/0/1"),
+            entry(None, CAMERA, "Gi1/0/2"),
+            entry(Some(2), PHONE, "Gi1/0/3"),
+        ]
+    );
+    // A number there are not so many VLANs for is no count.
+    mib.learned(6, "00:80:77:00:00:09", 1);
+    setup.host.show(&mib);
+    let vlans: Vec<_> = setup.mac_table().await.iter().map(|row| row.0).collect();
+    assert_eq!(vlans, [Some(2), Some(4), Some(5), Some(6)]);
+}
+
+#[tokio::test]
+async fn an_address_in_two_vlans_nobody_can_tell_is_one_address_on_its_port() {
+    let mut mib = switch();
+    mib.without(oids::DOT1Q_VLAN_CURRENT_TABLE)
+        .learned(7, CAMERA, 2)
+        .learned(8, CAMERA, 2);
+    let setup = known_by_snmp(&mib).await;
+    assert_eq!(
+        setup.mac_table().await,
+        [
+            entry(None, PHONE, "Gi1/0/3"),
+            entry(None, CAMERA, "Gi1/0/2"),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -531,6 +576,61 @@ async fn an_arp_entry_says_the_address_the_mac_and_the_interface_by_its_name() {
         .map(|row| row["ip"].as_str().unwrap())
         .collect();
     assert_eq!(ips, ["2001:db8::7", "10.0.30.7", "10.0.30.9"]);
+}
+
+#[tokio::test]
+async fn entries_that_cannot_be_read_are_counted_and_a_table_of_them_is_no_empty_one() {
+    let nonsense = |mib: &mut Mib| {
+        let mac = || Value::OctetString(vec![0x3c, 0xef, 0x8c, 0x10, 0x20, 0x30]);
+        mib.cell(
+            oids::IP_NET_TO_PHYSICAL_PHYS_ADDRESS,
+            &[30, 1, 4, 10, 0],
+            mac(),
+        )
+        .cell(
+            oids::IP_NET_TO_MEDIA_PHYS_ADDRESS,
+            &[30, 10, 0, 300, 1],
+            mac(),
+        );
+    };
+    let mut mib = switch();
+    mib.interface(30, "Vlan30", "Vlan30", 53)
+        .arp(30, "10.0.30.7", CAMERA);
+    nonsense(&mut mib);
+    let setup = known_by_snmp(&mib).await;
+    setup.collect(json!(["arp"])).await;
+    let stored = setup.stored("arp").await;
+    assert_eq!(stored["rows"].as_array().unwrap().len(), 1);
+    let missing = stored["missing"][0].as_str().unwrap();
+    assert!(missing.contains("2 neighbours are left out"), "{missing}");
+
+    // The older spelling of an index, with a word that an address follows,
+    // can be read; and one nobody has answered for is nobody, wherever it is.
+    let mut old = switch();
+    old.cell(
+        oids::IP_NET_TO_MEDIA_PHYS_ADDRESS,
+        &[10101, 1, 10, 0, 30, 8],
+        Value::OctetString(vec![0x3c, 0xef, 0x8c, 0x10, 0x20, 0x30]),
+    )
+    .cell(
+        oids::IP_NET_TO_MEDIA_PHYS_ADDRESS,
+        &[7],
+        Value::OctetString(vec![0xff; 6]),
+    );
+    setup.host.show(&old);
+    setup.collect(json!(["arp"])).await;
+    let stored = setup.stored("arp").await;
+    assert_eq!(stored["rows"][0]["ip"], "10.0.30.8");
+    assert_eq!(stored["rows"][0]["interface"], "Gi1/0/1");
+    assert_eq!(stored.get("missing"), None, "{stored}");
+
+    let mut only = switch();
+    nonsense(&mut only);
+    setup.host.show(&only);
+    let outcome = setup.collect(json!(["arp"])).await;
+    assert_eq!(outcome["collected"], json!([]));
+    assert_eq!(outcome["problems"][0]["code"], "failed", "{outcome}");
+    assert_eq!(setup.stored("arp").await, stored, "what was known stays");
 }
 
 // ------------------------------------------------- not there, and nothing
