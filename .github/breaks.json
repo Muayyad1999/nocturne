@@ -1,0 +1,30 @@
+[
+ {
+  "name": "m a change that holds nowhere is a job that succeeded",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "filter(|_| !held)",
+  "new": "filter(|_| held && !held)",
+  "test": "cargo test -p nocturne-changes --test orchestration"
+ },
+ {
+  "name": "m the job names no device the change does not hold on",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "entry.job.failed = failed;",
+  "new": "let _ = failed;",
+  "test": "cargo test -p nocturne-changes --test orchestration"
+ },
+ {
+  "name": "m a device that gave nothing was read",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "let error = nothing_read(&collected, &snapshot.problems);",
+  "new": "let error = nothing_read(&collected, &snapshot.problems).filter(|_| false);",
+  "test": "cargo test -p nocturne-app --lib -- collect"
+ },
+ {
+  "name": "m a kind the platform does not have is a failure",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": ".find(|problem| problem.code != ProblemCode::Unsupported)?;",
+  "new": ".first()?;",
+  "test": "cargo test -p nocturne-app --lib -- collect"
+ }
+]
