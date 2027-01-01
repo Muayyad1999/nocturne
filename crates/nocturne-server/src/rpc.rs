@@ -90,7 +90,7 @@ async fn dispatch_once(
     method: String,
     params: Value,
 ) -> Response {
-    let waiting = match state.calls.begin(id, asked) {
+    let waiting = match state.calls.begin(&method, id, asked) {
         Ok(Begun::New(ticket, waiting)) => {
             let state = state.clone();
             // Counted from here on, so that a shutdown does not overlook it.

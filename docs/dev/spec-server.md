@@ -60,6 +60,16 @@ name for each.
 * At most 32 MiB of answers are kept, in memory and nowhere else. Beyond that
   the oldest go and their names stay; a repetition is then refused with `409
   conflict`, and not carried out.
+* Keys typed into a terminal are kept apart from everything else, 50,000 names
+  of each: busy typing does not push out the name of a payment.
+* An answer may hold a secret. When the vault is locked every kept answer goes at
+  once, and so does that of a call begun before and ended after, as soon as
+  whoever waits has it. What the methods answer that are there to hand one out (a
+  password made, a configuration in clear, what a device printed; the list is in
+  `calls.rs`) is never kept. Each time the name stays, and a repetition gets the
+  `409`.
+* A call that fails inside Nocturne without an answer is over like any other, and
+  its name is forgotten with the rest.
 * Without the header a call is what it always was. A script that repeats its
   calls after an error is welcome to name them.
 * The names are forgotten when the server ends. A request repeated to a server

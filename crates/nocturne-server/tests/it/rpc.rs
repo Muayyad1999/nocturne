@@ -492,6 +492,74 @@ async fn a_change_the_browser_sends_twice_is_carried_out_once() {
     server.shutdown().await;
 }
 
+/// By the name of the first call nothing is carried out again, and nobody reads
+/// what it answered while the vault was open.
+#[tokio::test]
+async fn once_the_vault_is_locked_no_answer_from_before_is_given_again() {
+    let server = TestServer::start().await;
+    let create = || async {
+        let response = server
+            .http
+            .post(server.url("/api/rpc"))
+            .bearer_auth(&server.token)
+            .header("X-Nocturne-Call", "before")
+            .body(
+                json!({"method": "devices.create", "params": {"name": "sw1", "address": "10.0.0.1"}})
+                    .to_string(),
+            )
+            .send()
+            .await
+            .unwrap();
+        (response.status().as_u16(), json_of(response).await)
+    };
+    let first = create().await;
+    assert_eq!(first.1["ok"], true, "{first:?}");
+    server
+        .call(
+            "vault.set_password",
+            json!({"new": "correct horse battery"}),
+        )
+        .await;
+    assert_eq!(create().await, first, "an open vault changes nothing");
+
+    server.call("vault.lock", Value::Null).await;
+    crate::support::within("the answer to go", async {
+        while create().await.0 == 200 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let (status, body) = create().await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (409, &json!("conflict")),
+        "{body}"
+    );
+    let devices = server.call("devices.list", Value::Null).await;
+    assert_eq!(devices.as_array().unwrap().len(), 1);
+    server.shutdown().await;
+}
+
+/// A name that no method has keeps no secret.
+#[tokio::test]
+async fn the_methods_whose_answers_are_not_kept_exist() {
+    let names: Vec<&str> = include_str!("../../src/calls.rs")
+        .split_once("// The secret answers begin here.")
+        .and_then(|(_, rest)| rest.split_once("// The secret answers end here."))
+        .expect("the list is between its two marks")
+        .0
+        .split('"')
+        .filter(|word| word.contains('.'))
+        .collect();
+    assert!(names.len() > 10, "{names:?}");
+    let methods = crate::support::test_app().methods();
+    let missing: Vec<&&str> = names
+        .iter()
+        .filter(|name| !methods.contains(name))
+        .collect();
+    assert!(missing.is_empty(), "no method has these names: {missing:?}");
+}
+
 async fn json_of(response: reqwest::Response) -> Value {
     serde_json::from_slice(&response.bytes().await.unwrap()).unwrap()
 }

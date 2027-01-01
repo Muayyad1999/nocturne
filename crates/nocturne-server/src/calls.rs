@@ -8,6 +8,10 @@
 //! be applied twice and a payment booked twice. So the page gives each call
 //! that may change something a name of its own, and a name that comes again is
 //! handed the answer of the first.
+//!
+//! An answer may hold a secret: a password just made, a configuration that
+//! somebody asked to see in clear. So none outlasts the locking of the vault,
+//! and those of the methods that are there to hand one out are not kept at all.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -37,9 +41,46 @@ const KEEP: Duration = Duration::from_secs(15 * 60);
 /// names stay: then a repeated call is refused instead of answered.
 const MAX_KEPT_BYTES: usize = 32 * 1024 * 1024;
 
-/// Keys typed into a terminal are calls, too, so this is a busy quarter of an
-/// hour of typing in many windows.
+/// How many names are kept, of keys typed into terminals and of everything else
+/// each: a busy quarter of an hour of typing in many windows.
 const MAX_CALLS: usize = 50_000;
+
+/// Keys typed into a terminal. They are calls like any other, and a thousand
+/// times as many, so their names are kept apart: typing must not push out the
+/// name of a payment. They are kept as long, too, because a browser that
+/// waits on a dead connection for minutes would send the keys again by then,
+/// and a device would take them.
+const KEYS: [&str; 2] = ["terminal.input", "terminal.input_many"];
+
+/// The methods whose answer may be a secret, each by its full name: a password
+/// or a key, a configuration in clear, what a device printed. Whoever waits for
+/// one gets it, and then it is gone from here. (Reads are not in question:
+/// the page gives them no name, `ui/src/api/requestLimits.ts`.) The server's
+/// tests check that each of these exists.
+const SECRET_ANSWERS: &[&str] = &[
+    // The secret answers begin here.
+    "ansible.export_playbook",
+    "config.export",
+    "design.export",
+    "design.generate",
+    "devices.exec",
+    "labs.export",
+    "labs.node.config",
+    "labs.node.config_set",
+    "runner.export",
+    "sftp.read_text",
+    "templates.render",
+    "terminal.snapshot",
+    "terminal.snippets.export",
+    "terminal.snippets.render",
+    "tools.base64",
+    "tools.keys.generate",
+    "tools.password",
+    "tools.secret.decode",
+    "tools.secret.encode",
+    "tools.secret.identify",
+    // The secret answers end here.
+];
 
 /// How often what is too old is looked for.
 const TIDY: Duration = Duration::from_secs(60);
@@ -83,8 +124,12 @@ impl IntoResponse for Answer {
 enum Outcome {
     Running,
     Answered(Answer),
-    /// The call was carried out; its answer had to make room.
+    /// The call was carried out; its answer is not kept (any more).
     Forgotten,
+}
+
+fn forgotten() -> watch::Receiver<Outcome> {
+    watch::channel(Outcome::Forgotten).1
 }
 
 struct Call {
@@ -99,6 +144,12 @@ struct Call {
 /// The calls that carried a name, those of the last quarter of an hour.
 #[derive(Clone, Default)]
 pub(crate) struct Calls {
+    keys: Book,
+    others: Book,
+}
+
+#[derive(Clone, Default)]
+struct Book {
     known: Arc<std::sync::Mutex<Known>>,
 }
 
@@ -108,6 +159,9 @@ struct Known {
     /// The size of all the answers in `calls`.
     bytes: usize,
     tidied: Option<Instant>,
+    /// How often all answers had to go. One that was begun before the last time
+    /// and ends after it is not kept either.
+    purges: u64,
 }
 
 /// What a call with a name turned out to be.
@@ -118,11 +172,16 @@ pub(crate) enum Begun {
     Again(Waiting),
 }
 
-/// The duty to carry a call out.
+/// The duty to carry a call out. Dropped without [`finish`](Ticket::finish), it
+/// ends the call without an answer.
 pub(crate) struct Ticket {
-    calls: Calls,
+    book: Book,
     id: String,
     outcome: watch::Sender<Outcome>,
+    /// Whether the answer may be kept for whoever comes later.
+    keep: bool,
+    purges: u64,
+    is_over: bool,
 }
 
 /// The answer to come.
@@ -150,16 +209,27 @@ pub(crate) fn call_id(headers: &HeaderMap) -> Result<Option<&str>, ApiError> {
 }
 
 impl Calls {
-    /// Take on the call `id` with the request body `asked`.
-    pub(crate) fn begin(&self, id: &str, asked: &[u8]) -> Result<Begun, ApiError> {
+    /// Take on the call `id` of `method` with the request body `asked`.
+    pub(crate) fn begin(&self, method: &str, id: &str, asked: &[u8]) -> Result<Begun, ApiError> {
+        let (book, other) = if KEYS.contains(&method) {
+            (&self.keys, &self.others)
+        } else {
+            (&self.others, &self.keys)
+        };
+        let used = || {
+            ApiError::invalid(format!(
+                "the call name `{id}` has been used for another call already: give every call a \
+                 new one"
+            ))
+        };
+        if other.lock().calls.contains_key(id) {
+            return Err(used());
+        }
         let asked: [u8; 32] = Sha256::digest(asked).into();
-        let mut known = self.lock();
+        let mut known = book.lock();
         if let Some(call) = known.calls.get(id) {
             if call.asked != asked {
-                return Err(ApiError::invalid(format!(
-                    "the call name `{id}` has been used for another call already: give every \
-                     call a new one"
-                )));
+                return Err(used());
             }
             return Ok(Begun::Again(Waiting(call.outcome.clone())));
         }
@@ -174,14 +244,36 @@ impl Calls {
         );
         Ok(Begun::New(
             Ticket {
-                calls: self.clone(),
+                book: book.clone(),
                 id: id.to_owned(),
                 outcome: sender,
+                keep: !SECRET_ANSWERS.contains(&method),
+                purges: known.purges,
+                is_over: false,
             },
             Waiting(receiver),
         ))
     }
 
+    /// Let go of every answer there is, and of those of the calls under way as
+    /// soon as they have been given. The names stay: nothing is carried out
+    /// twice for it.
+    pub(crate) fn forget_answers(&self) {
+        for book in [&self.keys, &self.others] {
+            let mut known = book.lock();
+            known.purges += 1;
+            known.bytes = 0;
+            for call in known.calls.values_mut() {
+                if let Some((_, size)) = &mut call.ended {
+                    *size = 0;
+                    call.outcome = forgotten();
+                }
+            }
+        }
+    }
+}
+
+impl Book {
     fn lock(&self) -> std::sync::MutexGuard<'_, Known> {
         // Nothing in here can leave the map half changed.
         self.known
@@ -226,7 +318,7 @@ impl Calls {
                     continue;
                 };
                 let size = call.ended.replace((*at, 0)).map_or(0, |(_, size)| size);
-                call.outcome = watch::channel(Outcome::Forgotten).1;
+                call.outcome = forgotten();
                 known.bytes -= size;
             } else {
                 break;
@@ -237,17 +329,41 @@ impl Calls {
 
 impl Ticket {
     /// The call has ended with `answer`.
-    pub(crate) fn finish(self, answer: Answer) {
-        let size = answer.body.len();
-        self.outcome.send_replace(Outcome::Answered(answer));
+    pub(crate) fn finish(mut self, answer: Answer) {
+        self.end(Some(answer));
+    }
+
+    fn end(&mut self, answer: Option<Answer>) {
+        self.is_over = true;
+        let size = answer.as_ref().map_or(0, |answer| answer.body.len());
+        let is_answered = answer.is_some();
+        // Whoever waits holds on to this channel, whatever the book says later.
+        if let Some(answer) = answer {
+            self.outcome.send_replace(Outcome::Answered(answer));
+        }
         {
-            let mut known = self.calls.lock();
+            let mut known = self.book.lock();
+            let known = &mut *known;
+            let keep = self.keep && known.purges == self.purges;
             if let Some(call) = known.calls.get_mut(&self.id) {
+                if is_answered && !keep {
+                    call.outcome = forgotten();
+                }
+                let size = if keep { size } else { 0 };
                 call.ended = Some((Instant::now(), size));
                 known.bytes += size;
             }
         }
-        self.calls.tidy();
+        self.book.tidy();
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        // The task that had it panicked. Its name must not stay for ever.
+        if !self.is_over {
+            self.end(None);
+        }
     }
 }
 
@@ -262,8 +378,8 @@ impl Waiting {
         match ended {
             Ok(Outcome::Answered(answer)) => answer.into_response(),
             Ok(Outcome::Forgotten) => ApiError::conflict(
-                "this call was sent twice by the browser and carried out once; its answer is no \
-                 longer kept. Look at what it changed",
+                "this call was sent twice by the browser and carried out once; its answer is not \
+                 kept any more. Look at what it changed, or ask again if it was a question",
             )
             .into_response(),
             Ok(Outcome::Running) | Err(_) => ApiError::internal(
@@ -286,7 +402,7 @@ mod tests {
     }
 
     fn begin(calls: &Calls, id: &str) -> Begun {
-        calls.begin(id, b"body").unwrap()
+        calls.begin("devices.create", id, b"body").unwrap()
     }
 
     async fn read(waiting: Waiting) -> Value {
@@ -329,11 +445,11 @@ mod tests {
         let (slow, _) = first(begin(&calls, "slow"));
         first(begin(&calls, "quick")).0.finish(answer("1").await);
         tokio::time::advance(KEEP - Duration::from_secs(1)).await;
-        calls.tidy();
+        calls.others.tidy();
         again(begin(&calls, "quick"));
         tokio::time::advance(Duration::from_secs(3600)).await;
-        calls.tidy();
-        assert_eq!(calls.lock().calls.len(), 1, "the quick one is gone");
+        calls.others.tidy();
+        assert_eq!(calls.others.lock().calls.len(), 1, "the quick one is gone");
         again(begin(&calls, "slow"));
         slow.finish(answer("2").await);
     }
@@ -360,9 +476,9 @@ mod tests {
         let mut times_tidied = 0;
         for n in 0..200 {
             tokio::time::advance(Duration::from_millis(1)).await;
-            let before = calls.lock().tidied;
+            let before = calls.others.lock().tidied;
             first(begin(&calls, &n.to_string())).0.finish(body.clone());
-            let known = calls.lock();
+            let known = calls.others.lock();
             assert!(known.bytes <= MAX_KEPT_BYTES);
             times_tidied += usize::from(known.tidied != before);
         }
@@ -385,7 +501,7 @@ mod tests {
             }
             first(begin(&calls, &n.to_string())).0.finish(small.clone());
         }
-        assert!(calls.lock().calls.len() <= MAX_CALLS);
+        assert!(calls.others.lock().calls.len() <= MAX_CALLS);
         again(begin(&calls, "running"));
         again(begin(&calls, &MAX_CALLS.to_string()));
         first(begin(&calls, "0"));
@@ -395,8 +511,10 @@ mod tests {
     #[tokio::test]
     async fn a_name_used_for_another_call_is_an_error_and_not_somebody_elses_answer() {
         let calls = Calls::default();
-        first(calls.begin("a", b"one").unwrap());
-        assert!(calls.begin("a", b"two").is_err());
+        let _running = first(calls.begin("x.save", "a", b"one").unwrap());
+        assert!(calls.begin("x.save", "a", b"two").is_err());
+        // Nor across the two books.
+        assert!(calls.begin("terminal.input", "a", b"one").is_err());
     }
 
     #[tokio::test]
@@ -405,6 +523,73 @@ mod tests {
         let (ticket, waiting) = first(begin(&calls, "a"));
         drop(ticket);
         assert_eq!(read(waiting).await["error"]["code"], "internal");
+        assert_eq!(
+            read(again(begin(&calls, "a"))).await["error"]["code"],
+            "internal",
+            "and is not carried out again"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_name_of_a_call_that_panicked_goes_with_the_others() {
+        let calls = Calls::default();
+        drop(first(begin(&calls, "a")).0);
+        tokio::time::advance(KEEP).await;
+        calls.others.tidy();
+        assert!(calls.others.lock().calls.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_answer_outlasts_the_locking_of_the_vault_and_every_name_does() {
+        let calls = Calls::default();
+        first(begin(&calls, "ended")).0.finish(answer("1").await);
+        let (running, waiting) = first(begin(&calls, "running"));
+
+        calls.forget_answers();
+        running.finish(answer("2").await);
+        assert_eq!(read(waiting).await["result"], "2", "who waits gets it");
+        for id in ["ended", "running"] {
+            let code = read(again(begin(&calls, id))).await["error"]["code"].clone();
+            assert_eq!(code, "conflict", "{id}");
+        }
+        assert_eq!(calls.others.lock().bytes, 0);
+
+        // What is begun afterwards is kept as ever.
+        first(begin(&calls, "later")).0.finish(answer("3").await);
+        assert_eq!(read(again(begin(&calls, "later"))).await["result"], "3");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_secret_is_given_to_whoever_waits_for_it_and_kept_for_nobody() {
+        let calls = Calls::default();
+        let ask = || calls.begin("tools.password", "a", b"body").unwrap();
+        let (ticket, waiting) = first(ask());
+        let during = again(ask());
+        ticket.finish(answer("hunter2").await);
+        for waiting in [waiting, during] {
+            assert_eq!(read(waiting).await["result"], "hunter2");
+        }
+        assert_eq!(read(again(ask())).await["error"]["code"], "conflict");
+        assert_eq!(calls.others.lock().bytes, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn busy_typing_does_not_push_out_the_name_of_a_payment() {
+        let calls = Calls::default();
+        let small = answer("1").await;
+        first(begin(&calls, "payment")).0.finish(small.clone());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        for n in 0..=MAX_CALLS {
+            first(
+                calls
+                    .begin("terminal.input", &format!("k{n}"), b"x")
+                    .unwrap(),
+            )
+            .0
+            .finish(small.clone());
+        }
+        again(begin(&calls, "payment"));
+        assert!(calls.keys.lock().calls.len() <= MAX_CALLS);
     }
 
     #[test]

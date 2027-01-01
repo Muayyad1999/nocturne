@@ -17,9 +17,10 @@ use axum::response::Response;
 use hyper::body::Incoming;
 use hyper::server::conn::{http1, http2};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
-use nocturne_suite::App;
+use nocturne_suite::{App, Event};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_rustls::TlsAcceptor;
@@ -27,6 +28,7 @@ use tokio_rustls::server::TlsStream;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 
+use crate::calls::Calls;
 use crate::guard::{OriginPolicy, Scheme};
 use crate::options::{ServerOptions, Timing, is_loopback};
 use crate::state::{InFlight, ServerState};
@@ -171,6 +173,11 @@ pub async fn serve_with_timing(
             .watch(app, timing.heartbeat_interval, stop_asking)
             .await;
     });
+    tokio::spawn(forget_when_locked(
+        state.app.subscribe(),
+        state.calls.clone(),
+        shutdown.clone(),
+    ));
     let connections = Arc::new(Connections {
         router: router::build(state),
         tls: tls_config.map(TlsAcceptor::from),
@@ -212,6 +219,30 @@ struct Connections {
     tls: Option<TlsAcceptor>,
     timing: Timing,
     shutdown: CancellationToken,
+}
+
+/// The answers kept for calls that are sent twice may hold what was read while
+/// the vault was open. Once it is locked, by whatever way, none of them stays.
+async fn forget_when_locked(
+    mut events: broadcast::Receiver<Event>,
+    calls: Calls,
+    shutdown: CancellationToken,
+) {
+    loop {
+        let event = tokio::select! {
+            _ = shutdown.cancelled() => return,
+            event = events.recv() => event,
+        };
+        match event {
+            Ok(event) if event.topic == "vault.changed" && event.payload["state"] == "locked" => {
+                calls.forget_answers();
+            }
+            Ok(_) => {}
+            // It may have been among them.
+            Err(RecvError::Lagged(_)) => calls.forget_answers(),
+            Err(RecvError::Closed) => return,
+        }
+    }
 }
 
 async fn accept_loop(listener: TcpListener, connections: Arc<Connections>, in_flight: InFlight) {
