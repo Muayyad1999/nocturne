@@ -1,0 +1,135 @@
+[
+ {
+  "name": "a step is written although somebody was quicker",
+  "file": "crates/nocturne-places/src/door/mod.rs",
+  "old": "if now.records.step != prepared.base.records.step",
+  "new": "if false",
+  "test": "cargo test -p nocturne-places --test places door::"
+ },
+ {
+  "name": "a Site typed meanwhile is written over",
+  "file": "crates/nocturne-places/src/door/mod.rs",
+  "old": "|| !sites::read_as_before(&now, &prepared.sites.writes)",
+  "new": "|| false",
+  "test": "cargo test -p nocturne-places --test places site::"
+ },
+ {
+  "name": "the same once writes twice after a restart",
+  "file": "crates/nocturne-places/src/door/mod.rs",
+  "old": "Some(once) => step::answered(app.store(), once, step.ops_hash()),",
+  "new": "Some(_) => Ok(None),",
+  "test": "cargo test -p nocturne-places --test places sent_twice"
+ },
+ {
+  "name": "a preview is written although its rows moved",
+  "file": "crates/nocturne-places/src/door/hash.rs",
+  "old": "if rows == own_rows {",
+  "new": "if rows.len() == own_rows.len() {",
+  "test": "cargo test -p nocturne-places --test places door::a_preview"
+ },
+ {
+  "name": "names are not cleared before they are exchanged",
+  "file": "crates/nocturne-places/src/door/write.rs",
+  "old": "clear.execute(params![record.kind, record.id])?;",
+  "new": "",
+  "test": "cargo test -p nocturne-places --test places two_closets_exchange"
+ },
+ {
+  "name": "a row that cannot be read is written over",
+  "file": "crates/nocturne-places/src/door/write.rs",
+  "old": "if there != record.before {",
+  "new": "if record.before.is_some() && there != record.before {",
+  "test": "cargo test -p nocturne-places --test places unreadable"
+ },
+ {
+  "name": "a typed Site is taken for an empty one",
+  "file": "crates/nocturne-places/src/door/sites.rs",
+  "old": "if now.is_empty()\n",
+  "new": "if !now.is_empty() | now.is_empty()\n",
+  "test": "cargo test -p nocturne-places --test places site::"
+ },
+ {
+  "name": "a Site is filled although a rule selects by it",
+  "file": "crates/nocturne-places/src/door/sites.rs",
+  "old": "fill.ticked && others.is_empty()",
+  "new": "fill.ticked",
+  "test": "cargo test -p nocturne-places --test places site::"
+ },
+ {
+  "name": "a text leaves the vault with the names",
+  "file": "crates/nocturne-places/src/secret/mod.rs",
+  "old": "title: format!(\"{did} “{name}” of {holder}\"),",
+  "new": "title: format!(\"{did} “{name}” of {holder}: {}\", params.text.as_deref().map_or(\"\", |text| text.as_str())),",
+  "test": "cargo test -p nocturne-places --test places secret::"
+ },
+ {
+  "name": "showing a code is not written down",
+  "file": "crates/nocturne-places/src/secret/mod.rs",
+  "old": "\"places.secret.show\",\n        at.device_id(),",
+  "new": "\"places.secret.other\",\n        at.device_id(),",
+  "test": "cargo test -p nocturne-places --test places secret::a_secret_is_shown"
+ },
+ {
+  "name": "a closet does not look above itself",
+  "file": "crates/nocturne-places/src/secret/mod.rs",
+  "old": "if of.is(RefKind::Place) {\n        chain",
+  "new": "if of.is(RefKind::Cable) {\n        chain",
+  "test": "cargo test -p nocturne-places --test places secret::"
+ },
+ {
+  "name": "an undo takes away what hangs on something",
+  "file": "crates/nocturne-places/src/door/undo.rs",
+  "old": "if before.is_none()\n                && let",
+  "new": "if before.is_some()\n                && let",
+  "test": "cargo test -p nocturne-places --test places undo::"
+ },
+ {
+  "name": "an undo puts back over what a colleague changed",
+  "file": "crates/nocturne-places/src/door/undo.rs",
+  "old": "if is(&after) {\n",
+  "new": "if is(&after) || now.is_some() {\n",
+  "test": "cargo test -p nocturne-places --test places undo::"
+ },
+ {
+  "name": "a broken operation leaves half of itself in the draft",
+  "file": "crates/nocturne-places/src/ops/mod.rs",
+  "old": "pass.draft.back_to(mark);",
+  "new": "",
+  "test": "cargo test -p nocturne-places --test places door::"
+ },
+ {
+  "name": "a field nobody knows is passed over",
+  "file": "crates/nocturne-places/src/settings/mod.rs",
+  "old": "#[serde(default, deny_unknown_fields)]\npub struct PlacesSettings",
+  "new": "#[serde(default)]\npub struct PlacesSettings",
+  "test": "cargo test -p nocturne-places --test places settings::"
+ },
+ {
+  "name": "lab and real are one network",
+  "file": "crates/nocturne-places/src/ops/end.rs",
+  "old": "self.no(vec![of.clone()], Problem::new(Code::LabInReal, text));",
+  "new": "let _ = (of, text);",
+  "test": "cargo test -p nocturne-places --test places labs::"
+ },
+ {
+  "name": "people are not taken out",
+  "file": "crates/nocturne-places/src/out/take_out.rs",
+  "old": "walk(answer, people, &mut counted);",
+  "new": "",
+  "test": "cargo test -p nocturne-places --test places marks::"
+ },
+ {
+  "name": "a Wi-Fi is not escaped",
+  "file": "crates/nocturne-cabling/src/escape/formats.rs",
+  "old": "if matches!(ch, '\\\\' | ';' | ',' | ':' | '\"') {\n                out.push('\\\\');",
+  "new": "if matches!(ch, '\\\\' | ';' | ',' | ':' | '\"') {",
+  "test": "cargo test -p nocturne-cabling escape"
+ },
+ {
+  "name": "the later of two is not the one that is blamed",
+  "file": "crates/nocturne-places/src/ops/mod.rs",
+  "old": "ran.by.get(of)).max()",
+  "new": "ran.by.get(of)).min()",
+  "test": "cargo test -p nocturne-places --test places "
+ }
+]
