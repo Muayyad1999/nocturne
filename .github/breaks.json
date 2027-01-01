@@ -1,0 +1,51 @@
+[
+ {
+  "name": "apply: a line is typed at a device that is still busy",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "if wanted && let Err(err) = cli.session().sync().await {",
+  "new": "if false && let Err(err) = cli.session().sync().await {",
+  "test": "cargo test -p nocturne-changes --test by_hand a_device_still_busy"
+ },
+ {
+  "name": "profile: the pager is answered with dump",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "    key: ' '\n",
+  "new": "    key: 'd'\n",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "profile: the sideways pager is not known",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "(?:(?:left|right|up|down)\\|?)+",
+  "new": "(?:down|up)",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "profile: a ping without an end",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "ping: /ping {address} count=4",
+  "new": "ping: /ping {address}",
+  "test": "cargo test -p nocturne-drivers --lib every_type_asks"
+ },
+ {
+  "name": "verify: the ping of every device is Cisco's",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "cli.platform.profile.cli.ping_command(address)",
+  "new": "format!(\"ping {address}\")",
+  "test": "cargo test -p nocturne-changes --test by_hand a_check_that_fails"
+ },
+ {
+  "name": "verify: RouterOS's summary of a ping is not read",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "|packet-loss=(\\d+)%",
+  "new": "|packet-loss:(\\d+)%",
+  "test": "cargo test -p nocturne-changes --lib a_ping_is_read"
+ },
+ {
+  "name": "verify: a look that failed is blamed on the device type",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "    if before {\n        return format!(",
+  "new": "    if before && baseline.notes.len() > 99 {\n        return format!(",
+  "test": "cargo test -p nocturne-changes --lib verify"
+ }
+]
