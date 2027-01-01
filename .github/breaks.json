@@ -1,0 +1,37 @@
+[
+ {
+  "name": "giving a handover back leaves no trace",
+  "file": "crates/nocturne-ops/src/handover.rs",
+  "old": "        announce(app, &saved);\n        app.audit(\n            \"handover.give_back\",",
+  "new": "        announce(app, &saved);\n        app.audit(\n            \"handover.read\",",
+  "test": "cargo test -p nocturne-ops --test handover -- i_have_taken_over_keeps_the_name_and_the_time"
+ },
+ {
+  "name": "eleven switches behind one fibre are eleven events",
+  "file": "crates/nocturne-ops/src/happened.rs",
+  "old": "pub const SAME_MINUTES_MS: i64 = 180_000;",
+  "new": "pub const SAME_MINUTES_MS: i64 = 0;",
+  "test": "cargo test -p nocturne-ops --lib -- happened::"
+ },
+ {
+  "name": "the shift log's key is on no page",
+  "file": "ui/src/app/AppShell.tsx",
+  "old": "        <ShiftLogKey />\n",
+  "new": "",
+  "test": "pnpm --dir ui build && NOCTURNE_SERVER_BIN=$PWD/target/debug/nocturne-server NOCTURNE_UI_DIST=$PWD/ui/dist pnpm --dir ui exec playwright test tests/ops-handover.spec.ts --project=e2e --retries 0 --trace off"
+ },
+ {
+  "name": "a simulated PC is a device that was never backed up",
+  "file": "crates/nocturne-ops/src/overview.rs",
+  "old": ".is_ok_and(|platform| platform.profile.config.running.trim().is_empty());",
+  "new": ".is_ok_and(|platform| platform.profile.id.is_empty());",
+  "test": "cargo test -p nocturne-ops --test overview"
+ },
+ {
+  "name": "devices with nothing to back up are not mentioned",
+  "file": "ui/src/pages/overview/overview.ts",
+  "old": "  if (backups.nothing_to_back_up > 0) {",
+  "new": "  if (backups.nothing_to_back_up < 0) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/overview/overview.test.ts"
+ }
+]
