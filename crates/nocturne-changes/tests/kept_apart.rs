@@ -13,7 +13,6 @@
 
 mod common;
 
-use common::answering::*;
 use common::simulator::*;
 use common::*;
 use nocturne_app::App;
@@ -469,7 +468,7 @@ async fn an_answer_that_is_not_the_list_of_vlans_is_not_an_empty_list() {
         &broken_off,
         "Command authorization failed.",
     ] {
-        answer_instead(&lab, "show vlan", 0, answer);
+        answering::answer_instead(&lab, "show vlan", 0, answer);
         says(
             &plan_job(lab.app(), &lab.id("SW1"), &typed).await,
             &[
@@ -481,9 +480,9 @@ async fn an_answer_that_is_not_the_list_of_vlans_is_not_an_empty_list() {
 
     // The same in the middle: read for the plan and before the change, not
     // after it, and again once the change is undone.
-    answer_as_usual(&lab);
+    answering::answer_as_usual(&lab);
     let change = planned_lines(&lab, &["vlan 40"], json!({})).await;
-    answer_instead(&lab, "show vlan", 1, "");
+    answering::answer_instead(&lab, "show vlan", 1, "");
     let after = apply(lab.app(), &change).await;
     assert_eq!(target_state(&after), "rollback_failed", "{}", story(&after));
     says(

@@ -1249,20 +1249,22 @@ undone, and a change made in between needs no second read; a VLAN made by hand
 after the plan stops the change before anything is sent, and so does a plan
 from before VLANs were read, whose undo says that it leaves them; VLANs that
 cannot be read refuse the plan, and so does a line `show vlan` says nothing
-about; a VLAN is suspended and made active again. An answer to `show vlan` that
-is no list of VLANs (nothing, a sentence, a table that broke off) refuses the
-plan, and in the middle of a change leaves it `rollback_failed` rather than
-"back as it was"; VLAN 1 and its like are refused alone, in a list, and on a
-switch that prints the others; a VLAN named `VLAN40` is made and put back with
-that name, and the default name typed is applied; a line with a blank too many
-is about its VLAN; `vtp mode server` is applied; the undo of a change to a time
-server leaves the VLANs of a switch since set to print them; an additive
-configuration does not wake a suspended VLAN and does when it says so; to
-suspend a VLAN in use is a protected hit; a name that moved from one VLAN to
-another is back where it was; and a VLAN is said to outlive the reload of the
-guard, and does. In `profile.rs`: the lines IOS would have for what `show vlan`
-says, and what can be wrong with `config.apart`. In `hier.rs`: a line of several
-VLANs is a section for each, compared, typed and undone.
+about; a VLAN is suspended and made active again; and a VLAN is said to
+outlive the reload of the guard, and does. In `profile.rs`: the lines IOS would have for what `show
+vlan` says, and what can be wrong with `config.apart`. In `hier.rs`: a line of
+several VLANs is a section for each, compared, typed and undone.
+
+Of the same, what a switch says or is told that is easily misread: an answer to
+`show vlan` that is no list of VLANs (nothing, a sentence, a table that broke
+off) refuses the plan, and in the middle of a change leaves it
+`rollback_failed` rather than "back as it was"; VLAN 1 and its like are refused
+alone, in a list, and on a switch that prints the others; a VLAN named `VLAN40`
+is made and put back with that name, and the default name typed is applied; a
+line with a blank too many is about its VLAN; `vtp mode server` is applied; the
+undo of a change to a time server leaves the VLANs of a switch since set to
+print them; an additive configuration does not wake a suspended VLAN and does
+when it says so; to suspend a VLAN in use is a protected hit; and a name that
+moved from one VLAN to another is back where it was.
 
 Secrets (`tests/secrets.rs`, synthetic configurations): a device whose
 configuration holds an enable secret, a type 7 password, a community, a
