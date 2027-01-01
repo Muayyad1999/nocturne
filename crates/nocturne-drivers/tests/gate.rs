@@ -1066,7 +1066,7 @@ fn what_the_application_sends_and_offers_is_a_read() {
         let types = !platform.is_abstract() && platform.profile.web.is_none();
         if types && platform.id() != "generic" {
             let ping =
-                nocturne_drivers::ping::ping_line(&platform, "10.0.0.9", 5).expect("an address");
+                nocturne_drivers::ping::ping_line(platform, "10.0.0.9", 5).expect("an address");
             let verdict = platform.policy().classify(&ping);
             assert_eq!(
                 verdict.class,

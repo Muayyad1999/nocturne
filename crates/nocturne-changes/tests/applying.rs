@@ -882,7 +882,9 @@ async fn after_a_second_check_that_hangs_the_rest_is_not_made() {
     let checks = checks(&applied);
     let ping = checks.last().expect("the ping");
     assert!(
-        !ping.1 && ping.3.contains("the ping was not made") && ping.3.contains("show ip interface brief"),
+        !ping.1
+            && ping.3.contains("the ping was not made")
+            && ping.3.contains("show ip interface brief"),
         "{checks:?}"
     );
     assert!(checks[2].2, "the interfaces hung: {checks:?}");
