@@ -597,6 +597,24 @@ async fn a_change_that_has_not_begun_is_taken_back_and_the_old_terms_go_on() {
         plans(&isp, &customer).await,
         [ended(&in_days(8), None), active(&first, None)]
     );
+    // Asked for the plans in force, the list leaves the one out that never
+    // was, although the day it was to begin is still to come.
+    for (state, expected) in [("active", json!(plan)), ("ended", pending.clone())] {
+        let listed = isp
+            .ok(
+                "isp.subscriptions",
+                json!({"customer_id": customer, "state": state}),
+            )
+            .await;
+        assert_eq!(
+            list(&listed)
+                .iter()
+                .map(|row| row["id"].clone())
+                .collect::<Vec<_>>(),
+            [expected],
+            "{state}"
+        );
+    }
     // The change that was taken back is not in force again beside them.
     let err = isp
         .err("isp.subscription.end", json!({"id": pending, "undo": true}))

@@ -360,6 +360,22 @@ mod tests {
         .expect("an offset in range")
     }
 
+    /// Bills made by an older version can lie inside one another. The days
+    /// after the shorter of the two are still on the longer.
+    #[test]
+    fn a_stretch_inside_another_gives_no_days_back() {
+        let month = Days::new(0, 30);
+        let whole = Days::new(0, 20);
+        let inside = Days::new(5, 10);
+        for taken in [[whole, inside], [inside, whole]] {
+            assert_eq!(month.without(&taken), [Days::new(20, 30)]);
+        }
+        assert_eq!(
+            month.without(&[inside, Days::new(25, 40)]),
+            [Days::new(0, 5), Days::new(10, 25)]
+        );
+    }
+
     #[test]
     fn a_month_begins_at_the_business_s_midnight_wherever_that_is() {
         assert_eq!(

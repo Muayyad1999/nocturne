@@ -154,9 +154,10 @@ is `SettingsTab.tsx` and not `Calendar.tsx`.
 * **A run shows first what somebody has to decide.** Whom it left out is two
   lists (`billing-rows.ts: leftOutOfRun`): suspended customers with the sum a
   tick would bill, quarterly and yearly plans whose own period is on no bill,
-  closed accounts with a plan that has no last day — and, below what is
-  billed, those with nothing to do about them. A tick asks for the preview
-  again, because it changes what the run comes to.
+  closed accounts with a plan that has no last day, somebody whose month is
+  billed but not every plan they have — and, below what is billed, those
+  with nothing to do about them. A tick asks for the preview again, because
+  it changes what the run comes to.
 * **The book and the network are two things, and a page that speaks of the
   port says both.** Marking somebody active, ending a plan and changing its
   megabits each say what the router goes on doing, with the way to the device
@@ -269,10 +270,12 @@ credit note, what a link save sends when a field is emptied, and the words
 that must not promise to disconnect anybody; what a bill is proposed for and
 what is sent for it, what a last day leaves to settle, which list a customer
 left out of a run belongs in, and which stretch of a sentence is written from
-right to left. Three render something: `opening.test.tsx` (a dialog's form is
+right to left. Four render something: `opening.test.tsx` (a dialog's form is
 prepared when it opens and is left alone when what the dialog was given
-changes under it), `settled.test.tsx` (half a word is never asked about) and
-`RoundOffer.test.tsx` (what one press on the offer writes, and in what order).
+changes under it), `settled.test.tsx` (half a word is never asked about),
+`RoundOffer.test.tsx` (what one press on the offer writes, and in what order)
+and `choices.test.tsx` (that what a dialog offers and shows is about the plan,
+the period and the ticks in front of somebody, and not the ones before).
 
 `pnpm --dir ui e2e tests/isp.spec.ts` runs against a real
 `nocturne-server --features isp` on a fresh data directory, seeded through

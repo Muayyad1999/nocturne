@@ -192,7 +192,7 @@ nothing here touches a device.
 | `isp.invoices` | `{customer_id?, state?, currency?, since?, until?, limit?, cursor?}` | invoices with their derived settlement, newest period first. `since`/`until` select invoices whose period overlaps `[since, until)`: a period is half-open, so one month's bounds list that month and not the one before. `cursor` is the `id` of the last invoice of the page before (decision 20) |
 | `isp.invoice.get` | `{id}` | the invoice, its status, what is paid, what is outstanding, its payments |
 | `isp.invoice.draft` | `{customer_id, month \| first_day + last_day \| period_start + period_end, subscription_id?, charge?, allow_empty?, dry_run?}` | `{invoice, skipped, warnings, earlier, dry_run}`. `month` is `"2025-10"`, a month of the business's calendar (decision 13); `first_day` and `last_day` are both charged. `subscription_id` bills one plan alone, and with no period its next one (decision 21). `charge {description, amount}` is one line beside the plans or, with no period and no plan, a bill of its own for no period; `allow_empty` a draft with no lines. `dry_run` writes nothing and is what the draft would say. A plan that is not charged is in `skipped` with a `code` (`billed`, `own_period`, `currency`), its reason, the quarter or year of its own that would charge it (`own_period`) and the bill its days are on (`on`); `earlier` is the days before the period that are on no bill either. A refusal carries `details {reason, invoice_id, number, skipped, unbilled}`, so that a screen can offer the way on beside it |
-| `isp.invoice.run` | `{month \| first_day + last_day \| period_start + period_end, customer_ids?, suspended_ids?, dry_run?, issue?}` | `{period_start, period_end, first_day, last_day, utc_offset_minutes, dry_run, considered, not_reached, drafted, issued, invoices, skipped, totals, warnings, note}`: a per-customer preview (default) or the invoices it wrote, with what each plan is charged and for which days; everyone left out, by name, with a `code` and why; and the totals per currency. Everybody who had a plan in the period, and whom a shutdown kept it from (decision 16) |
+| `isp.invoice.run` | `{month \| first_day + last_day \| period_start + period_end, customer_ids?, suspended_ids?, dry_run?, issue?}` | `{period_start, period_end, first_day, last_day, utc_offset_minutes, dry_run, considered, not_reached, drafted, issued, invoices, skipped, totals, warnings, note}`: a per-customer preview (default) or the invoices it wrote, with what each plan is charged and for which days; everyone left out, by name, with a `code` and why, the plans passed over (`skipped_subscriptions`) and the days no bill has (`unbilled`); and the totals per currency. Everybody who had a plan in the period, and whom a shutdown kept it from (decision 16) |
 | `isp.invoice.line.add` | `{invoice_id, description, amount}` or `{invoice_id, round_to}` | drafts only. `round_to` is the line that rounds this draft, to so many minor units (1 to 10,000), whatever the setting says; it replaces the rounding the draft had (decision 25) |
 | `isp.invoice.line.remove` | `{invoice_id, line_id}` | drafts only |
 | `isp.invoice.issue` | `{id, due_at?, issued_at?}` or `{ids, dry_run?, due_at?, issued_at?}` | the frozen invoice, with its number. `due_at` is read as a day and may be the day of issue (decision 15). Refused (`invalid`) when the lines come to less than nothing (decision 18). With `ids`, several drafts in one go, a preview unless `dry_run` is `false`: `{dry_run, considered, not_reached, issued, invoices, not_issued, totals, warnings, note}` (decision 24) |
@@ -792,8 +792,13 @@ for what a period charges, `tests/plans.rs` for the life of a plan and an
 account, `tests/runs.rs` for the billing run and issuing many,
 `tests/words.rs` for what refusals and audit lines may not say,
 `tests/concurrency.rs`, `tests/network.rs`, `tests/rpc.rs`,
-`tests/boundaries.rs`). They build real state through the RPC surface, never
-by writing to the store. `tests/concurrency.rs` makes two calls at the same
+`tests/boundaries.rs`, `tests/histories.rs`). They build real state through
+the RPC surface, never by writing to the store. `tests/histories.rs` lives
+random lives of customers beside a book of its own, kept in dates and sharing
+nothing with the engine: no day is on two bills, none is passed over without
+being named, a whole month is its price, and what was issued never changes.
+`NOCTURNE_ISP_HISTORIES=10000` lives that many; change what a period charges
+only with that run. `tests/concurrency.rs` makes two calls at the same
 instant from two OS threads released by a barrier — which is what two HTTP
 requests are; two tasks on one runtime worker take turns and prove nothing —
 and runs each race forty times, because a losing interleaving is not certain

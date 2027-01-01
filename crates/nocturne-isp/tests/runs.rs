@@ -617,3 +617,51 @@ async fn a_customer_whose_month_is_billed_is_told_of_the_plans_it_is_not_billed_
         "{reason}"
     );
 }
+
+/// A plan sold by the year that began and ended within the month is charged
+/// by a bill for that month, so a month that was billed before the plan was
+/// written down has to name it like one sold by the month.
+#[tokio::test]
+async fn a_year_that_lies_within_a_billed_month_is_named_by_its_days() {
+    let isp = Isp::start(false, &[]).await;
+    let customer = isp.customer("Ten Days of a Year", "IQD", json!({})).await;
+    let monthly = isp
+        .tariff("Internet", 50, "flat", 31_000, "IQD", "monthly")
+        .await;
+    let yearly = isp
+        .tariff("Mast", 5, "flat", 365_000, "IQD", "yearly")
+        .await;
+    isp.ok(
+        "isp.subscription.create",
+        json!({"customer_id": customer, "tariff_id": monthly, "first_day": "2025-12-01"}),
+    )
+    .await;
+    let december = json!({"month": "2025-12", "dry_run": false});
+    isp.ok("isp.invoice.run", december.clone()).await;
+    let mast = isp
+        .ok(
+            "isp.subscription.create",
+            json!({"customer_id": customer, "tariff_id": yearly, "first_day": "2025-12-10"}),
+        )
+        .await["subscription"]["id"]
+        .clone();
+    isp.ok(
+        "isp.subscription.end",
+        json!({"id": mast, "last_day": "2025-12-19"}),
+    )
+    .await;
+    let run = isp.ok("isp.invoice.run", december).await;
+    assert_eq!(
+        row(&run, "skipped", &customer)["unbilled"],
+        json!([{"subscription_id": mast, "tariff_name": "Mast",
+                "first_day": "2025-12-10", "last_day": "2025-12-19"}])
+    );
+    // What is named can be drafted: ten days of the 365 the price is for.
+    let bill = isp
+        .ok(
+            "isp.invoice.draft",
+            json!({"customer_id": customer, "subscription_id": mast, "month": "2025-12"}),
+        )
+        .await;
+    assert_eq!(bill["invoice"]["total"]["minor"], json!(10_000));
+}
