@@ -32,6 +32,11 @@ pub struct Habits {
     /// it is not, such a line is an error, and the lines after it are
     /// commands.
     pub bare_banner: bool,
+    /// A blank completes the word before it, until `set cli complete-on-space
+    /// off` (Junos).
+    pub blank_completes: bool,
+    /// The prompt, outside configuration mode and in it.
+    pub prompts: [&'static str; 2],
     /// The letters a line holds; what is typed beyond them is dropped.
     pub longest: usize,
 }
@@ -46,6 +51,8 @@ impl Habits {
             escape: None,
             banners: &["motd", "login", "exec", "incoming"],
             bare_banner: true,
+            blank_completes: false,
+            prompts: ["SW1#", "SW1(config)#"],
             longest: 253,
         }
     }
@@ -68,6 +75,19 @@ impl Habits {
             banners: &["motd"],
             bare_banner: false,
             longest: 4096,
+            ..Habits::worst()
+        }
+    }
+
+    /// Junos: nothing makes `?` text, and a blank is a key as well.
+    pub fn junos() -> Habits {
+        Habits {
+            banners: &[],
+            bare_banner: false,
+            blank_completes: true,
+            prompts: ["admin@edge>", "admin@edge#"],
+            longest: 1024,
+            ..Habits::worst()
         }
     }
 }
@@ -150,12 +170,8 @@ impl Console {
     }
 
     fn prompt(&mut self) {
-        let prompt: &[u8] = if self.config {
-            b"SW1(config)#"
-        } else {
-            b"SW1#"
-        };
-        self.emit(prompt);
+        let prompt = self.habits.prompts[usize::from(self.config)];
+        self.emit(prompt.as_bytes());
     }
 
     fn redraw(&mut self) {
@@ -226,8 +242,9 @@ impl Console {
         self.recalled = self.history.len();
         self.seen.lock().unwrap().ran.push(text.clone());
         match text.trim() {
-            "configure terminal" => self.config = true,
-            "end" => self.config = false,
+            "configure terminal" | "configure exclusive" => self.config = true,
+            "end" | "exit" => self.config = false,
+            "set cli complete-on-space off" => self.habits.blank_completes = false,
             _ => {
                 if self.config
                     && let Some(rest) = self.banner_text(text.trim())
@@ -324,6 +341,26 @@ impl Console {
             self.escaped = !escaped;
         }
         match byte {
+            b' ' if self.habits.blank_completes => {
+                let word = self.line[self.word_start()..self.cursor].to_vec();
+                let choices: Vec<&[u8]> = [&b"description"[..], b"host-name", b"host-based"]
+                    .into_iter()
+                    .filter(|known| !word.is_empty() && known.starts_with(&word))
+                    .collect();
+                match choices[..] {
+                    // Two ways to go on: it lists them, and the blank is lost.
+                    [_, _, ..] => {
+                        self.emit(b"\r\nPossible completions:\r\n  host-based\r\n  host-name");
+                        self.redraw();
+                    }
+                    _ => {
+                        for letter in choices.first().map_or(&[][..], |full| &full[word.len()..]) {
+                            self.insert(*letter);
+                        }
+                        self.insert(b' ');
+                    }
+                }
+            }
             b'\r' | b'\n' => self.enter(),
             0x01 => self.cursor = 0,
             0x02 => self.cursor = self.cursor.saturating_sub(1),

@@ -331,13 +331,10 @@ impl Typing {
     /// `line` with every letter that cannot be typed written the way the
     /// refusal of it says, if that makes a line that can be.
     pub fn written(&self, line: &str) -> Option<String> {
-        // Nothing gets shorter by it, and a long line is looked at again for
-        // every letter in it.
-        if line.chars().count() > self.longest_line {
-            return None;
-        }
         let mut line = line.to_string();
-        for _ in 0..self.longest_line {
+        // Nothing gets shorter by it, and a line is looked at again for every
+        // letter in it: one that has outgrown the console is given up.
+        while line.chars().count() <= self.longest_line {
             let problem = match self.keys(&line, false) {
                 Ok(_) => return Some(line),
                 Err(problem) => problem,

@@ -240,6 +240,42 @@ async fn the_echo_of_a_text_is_not_taken_for_the_prompt_of_the_device() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_text_that_looks_like_a_question_of_the_device_is_not_answered() {
+    let (mut session, seen) = session("cisco_ios", Habits::ios()).await;
+    // Each of them is, for a moment of its echo, what the device asks with.
+    for line in [
+        "description ask first [confirm] then pull",
+        "description ask first [confirm]",
+        "description Destination filename [x]?",
+        "banner motd %\nReally? [confirm]\n%",
+    ] {
+        let result = session.configure(&lines(&[line])).await.unwrap();
+        assert!(result.ok(), "{result:?}");
+        let keys = line.replace('?', "\u{16}?");
+        assert_eq!(
+            String::from_utf8(typed(&seen).0).unwrap(),
+            format!("configure terminal\n{keys}\nend\n"),
+            "nothing was typed that nobody asked for"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_blank_completes_nothing_on_a_console_where_it_is_a_key() {
+    let (mut session, seen) = session("juniper_junos", Habits::junos()).await;
+    // Cut short: one the console would complete, and one of which it would
+    // take the blank away and make `hostedge`.
+    for line in ["set interfaces ge-0/0/1 desc spare", "set system host edge"] {
+        let result = session.configure(&lines(&[line])).await.unwrap();
+        assert!(result.ok(), "{result:?}");
+        assert_eq!(
+            typed(&seen).1,
+            ["configure exclusive", line, "commit", "exit"]
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_answer_to_a_command_with_a_help_key_does_not_begin_with_its_echo() {
     for dribbling in [false, true] {
         let (console, _) = console(Habits::ios());

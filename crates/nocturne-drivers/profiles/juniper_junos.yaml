@@ -108,7 +108,15 @@ cli:
     failure: '(?i)(?:login incorrect|permission denied|too many authentication failures)'
   # Junos's `terminal length 0`. Both are CLI settings of this session only and
   # change nothing on the device.
+  #
+  # The blank is a key here too: "By default, you can press Tab or the spacebar
+  # to have the CLI complete a command" (CLI User Guide, "Using the Keyboard to
+  # Complete Commands"). One that could be completed in two ways is answered
+  # with the choices and is not put into the line, so the words around it run
+  # together. `set cli complete-on-space off` makes it a letter; Netmiko's
+  # driver for Junos sends the same.
   init:
+    - set cli complete-on-space off
     - set cli screen-length 0
     - set cli screen-width 0
   pager:

@@ -780,7 +780,10 @@ impl CliSession {
                 lines.truncate(at);
                 return Ok(Seen { lines, line, which });
             }
-            if !line.is_empty() {
+            // What was typed asks nothing, whatever it says: answering
+            // `description ask first [confirm]` while it is still being
+            // echoed would type keys nobody approved.
+            if !line.is_empty() && !self.is_echo(&line, lines.is_empty()) {
                 if interactive {
                     if let (Some(pager), Some(spec)) =
                         (&platform.pager, &platform.profile.cli.pager)
@@ -808,9 +811,7 @@ impl CliSession {
                 }
                 for (which, target) in targets.iter().enumerate() {
                     let hit = match target {
-                        Target::Prompt => {
-                            self.is_prompt(&line) && !self.is_echo(&line, lines.is_empty())
-                        }
+                        Target::Prompt => self.is_prompt(&line),
                         Target::Pattern(pattern) => pattern.is_match(&line),
                     };
                     if hit {
