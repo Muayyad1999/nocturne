@@ -1,0 +1,114 @@
+[
+ {
+  "name": "a value one device printed is not looked for on the others",
+  "file": "crates/nocturne-automation/src/redact.rs",
+  "old": "            of_all.marks.replace(&mut output.output);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "the commands are not read again with what the answers held",
+  "file": "crates/nocturne-automation/src/redact.rs",
+  "old": "        for text in std::iter::once(&mut run.name).chain(&mut run.commands) {\n            self.without(text, &of_all);\n        }\n",
+  "new": "        let _ = of_all;\n",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "the type a device was driven as is not asked",
+  "file": "crates/nocturne-automation/src/redact.rs",
+  "old": "            for id in std::iter::once(then.clone()).chain(now) {",
+  "new": "            for id in now.or(Some(then.clone())) {",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "a result that does not say its type is read with today's",
+  "file": "crates/nocturne-automation/src/redact.rs",
+  "old": "            let Some(then) = &result.device_type else {\n                return Hidden::everywhere(app);\n            };",
+  "new": "            let Some(then) = &result.device_type else {\n                continue;\n            };",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "a run does not write down the type",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "        device_type: Some(platform.profile.id.clone()),\n",
+  "new": "        device_type: Some(String::new()),\n",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "a secret in the head of a run leaves no entry",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "        } else if self.run != shown.run {",
+  "new": "        } else if false {",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "one bad pattern costs all of them",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "        for pattern in patterns.iter().map(AsRef::as_ref) {\n            match per_line(pattern) {",
+  "new": "        for pattern in patterns.iter().map(AsRef::as_ref) {\n            if per_line(pattern).is_err() {\n                return Redactor::new();\n            }\n            match per_line(pattern) {",
+  "test": "cargo test -p nocturne-ai --lib redact"
+ },
+ {
+  "name": "values over the limit are not looked for",
+  "file": "crates/nocturne-automation/src/redact.rs",
+  "old": "                for value in &self.values {\n                    if text.contains(value.as_str()) {",
+  "new": "                for value in self.values.iter().take(0) {\n                    if text.contains(value.as_str()) {",
+  "test": "cargo test -p nocturne-automation --lib redact"
+ },
+ {
+  "name": "a community in a table of its own is shown",
+  "file": "crates/nocturne-automation/src/redact.rs",
+  "old": "        || (COMMUNITY_COLUMN.is_match(column) && !OF_A_ROUTE.is_match(text))",
+  "new": "        || (false && COMMUNITY_COLUMN.is_match(column) && !OF_A_ROUTE.is_match(text))",
+  "test": "cargo test -p nocturne-automation --lib redact"
+ },
+ {
+  "name": "every device of a run is a view",
+  "file": "crates/nocturne-detect/src/checks/audit.rs",
+  "old": "    view.body.as_ref()?[\"run_id\"].as_str()",
+  "new": "    view.body.as_ref()?[\"no such\"].as_str()",
+  "test": "cargo test -p nocturne-detect --lib audit_trail"
+ },
+ {
+  "name": "a second look at the same run is never counted",
+  "file": "crates/nocturne-detect/src/lib.rs",
+  "old": ".is_some_and(|began| (0..checks::audit::ONE_LOOK_MS).contains(&(at - began)))",
+  "new": ".is_some_and(|began| at >= *began)",
+  "test": "cargo test -p nocturne-detect --lib audit_trail"
+ },
+ {
+  "name": "only one page of the trail is read",
+  "file": "crates/nocturne-detect/src/checks/audit.rs",
+  "old": "const PAGES: usize = 10;",
+  "new": "const PAGES: usize = 1;",
+  "test": "cargo test -p nocturne-detect --lib audit_trail"
+ },
+ {
+  "name": "a new session log has the mode of the umask",
+  "file": "crates/nocturne-terminal/src/sessionlog.rs",
+  "old": "        options.mode(0o600);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-terminal --test logs"
+ },
+ {
+  "name": "the session logs of earlier versions stay as they are",
+  "file": "crates/nocturne-terminal/src/logs.rs",
+  "old": "                nocturne_app::store::only_its_owner(&name);",
+  "new": "                let _ = &name;",
+  "test": "cargo test -p nocturne-terminal --test logs"
+ },
+ {
+  "name": "a device without a type is read as if nothing had rules",
+  "file": "crates/nocturne-config/src/redact.rs",
+  "old": "                None => platforms.extend(registry.platforms().cloned()),",
+  "new": "                None => {}",
+  "test": "cargo test -p nocturne-config --test redaction"
+ },
+ {
+  "name": "the note does not say what it cannot know",
+  "file": "ui/src/pages/automation/Secrets.tsx",
+  "old": " A value Nocturne does not recognise stays visible.`",
+  "new": "`",
+  "test": "pnpm --dir ui exec vitest run src/pages/automation"
+ }
+]
