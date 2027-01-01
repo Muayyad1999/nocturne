@@ -690,7 +690,7 @@ fn ties_go_to_the_channel_that_harms_less_and_stands_farther_from_the_operators_
     );
     // Between the two it is nearer to one of them, whichever side of it they
     // lie on: 5765/20 ends at 5775 and 5825/20 begins at 5815.
-    for (centre, farther) in [(5793, ch(5825, 20)), (5798, ch(5765, 20))] {
+    for (centre, farther) in [(5793, ch(5825, 20)), (5797, ch(5765, 20))] {
         beside_own.link.master.own = radio_on(Channel::new(centre, 5, 0));
         assert_eq!(order(&evaluate(&beside_own))[0], farther, "{centre}");
     }
@@ -1381,6 +1381,79 @@ fn the_answer_does_not_depend_on_the_order_of_surveys_radios_links_or_samples() 
             .reverse();
     }
     same(&changed, "the devices' lists in another order");
+}
+
+#[test]
+fn radios_told_apart_by_one_thing_alone_are_still_taken_in_one_order() {
+    // Names are what a person typed and may be the same twice, and a level may
+    // be the same figure: whatever it is that two radios differ in, the order
+    // they were listed in is not what decides. Six radios that share all but
+    // one thing, at the site's own master and as this link's own are heard at
+    // another link.
+    let levels = [-60.2, -71.3, -59.4, -66.6, -63.7, -58.1];
+    let centres = [5725, 5745, 5765, 5785, 5805, 5825];
+    let radio = |name: usize, centre: u32, coupled_dbm: Option<f64>, address: usize| OwnRadio {
+        name: format!("MAST/{name}"),
+        addresses: vec![format!("00:0C:42:DD:00:{address:02X}")],
+        channel: ch(centre, 20),
+        coupled_dbm,
+        synchronised: false,
+    };
+    let alike: [Vec<OwnRadio>; 4] = [
+        (0..6).map(|n| radio(n, 5765, None, 0)).collect(),
+        centres.map(|c| radio(0, c, Some(-60.2), 0)).to_vec(),
+        levels.map(|dbm| radio(0, 5765, Some(dbm), 0)).to_vec(),
+        // Each is heard by a survey at a level of its own.
+        (0..6).map(|n| radio(0, 5765, None, n)).collect(),
+    ];
+    let heard: Vec<_> = (0..6)
+        .map(|n| network(&format!("00:0C:42:DD:00:{n:02X}"), 5765, 20, -61 - 3 * n))
+        .collect();
+    let hearing = |id: &str, here: Channel| {
+        let walked = [5745, 5765, 5785, 5805, 5825];
+        scan(id, End::Master, &walked, -95, here, heard.clone())
+    };
+    for (which, radios) in alike.iter().enumerate() {
+        let listed = |radios: &[OwnRadio]| {
+            let mut other = link(
+                ch(5785, 20),
+                vec![hearing("l2-m", ch(5785, 20))],
+                vec![usage("l2-s", End::Slave, &[])],
+            )
+            .link;
+            other.id = "link-2".to_string();
+            let mut input = link(
+                ch(5745, 20),
+                vec![hearing("m", ch(5745, 20))],
+                vec![usage("s", End::Slave, &[])],
+            );
+            input.candidates = candidates(&[ch(5765, 20), ch(5805, 20)]);
+            input.link.master.own = radios.to_vec();
+            input.others = vec![OtherLink {
+                link: other,
+                couplings: radios
+                    .iter()
+                    .map(|radio| Coupling {
+                        end: End::Master,
+                        name: radio.name.clone(),
+                        addresses: radio.addresses.clone(),
+                        coupled_dbm: radio.coupled_dbm,
+                        synchronised: false,
+                    })
+                    .collect(),
+            }];
+            evaluate(&input)
+        };
+        let first = listed(radios);
+        assert!(first.current.is_some(), "{first:?}");
+        for turned in 0..6 {
+            let mut order = radios.clone();
+            order.rotate_left(turned);
+            assert_eq!(listed(&order), first, "{which}, turned by {turned}");
+            order.reverse();
+            assert_eq!(listed(&order), first, "{which}, reversed");
+        }
+    }
 }
 
 #[test]

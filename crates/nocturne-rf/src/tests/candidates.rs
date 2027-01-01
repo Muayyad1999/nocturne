@@ -64,7 +64,7 @@ fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
         &input,
         "a present figure at the slave is not a finite figure",
     );
-    for busy in [1.5, -0.1] {
+    for busy in [1.5, 1.005, -0.1] {
         input.link.slave.present = Some(Present {
             busy,
             ..clean_now()
