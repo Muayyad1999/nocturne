@@ -1197,6 +1197,61 @@ async fn a_crawl_probes_as_many_at_once_as_the_settings_allow_and_reports_them_i
     );
 }
 
+#[tokio::test]
+async fn a_crawl_from_a_machine_that_can_send_no_echo_says_so_once_and_claims_no_silence() {
+    for (ports, probed, evidence) in [
+        (
+            "22",
+            12,
+            "neighbor: no echo request could be sent to it, and it ignored every other probe; `SW1` has it in its arp table",
+        ),
+        (
+            "",
+            0,
+            "neighbor: nothing could be sent to it; `SW1` has it in its arp table",
+        ),
+    ] {
+        let (lab, probes) = support::lab(&[]).await;
+        let fake = FakeDevice::new("SW1");
+        arp_table(&fake, 12);
+        let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+        probes.without_echo("no way is left to send one");
+        lab.app
+            .rpc(
+                "settings.set",
+                json!({"section": "discovery", "value": {"ports": ports}}),
+            )
+            .await
+            .unwrap();
+
+        let (scan_id, job) = crawl(
+            &lab,
+            json!({"seed_device_ids": [sw1], "depth": 1, "use_arp": true}),
+        )
+        .await;
+        assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+        let told = job
+            .log
+            .iter()
+            .filter(|line| line.message.contains("no way is left to send one"))
+            .count();
+        assert_eq!(told, 1, "{:?}", job.log);
+        let read = lab
+            .app
+            .rpc("discovery.scan_get", json!({"scan_id": scan_id}))
+            .await
+            .unwrap();
+        assert_eq!(read["scan"]["no_echo"], "no way is left to send one");
+        assert_eq!(read["scan"]["probed"], probed, "with ports `{ports}`");
+        assert_eq!(read["scan"]["probes_sent"], probed);
+        assert_eq!(read["scan"]["found"], 12);
+        assert_eq!(
+            support::evidence_for(&read["hosts"][0], "alive"),
+            [evidence]
+        );
+    }
+}
+
 // ------------------------------------------------------------------- labs
 
 /// The same chain inside a lab: SW1, SW2 and SW3 are lab devices, reached

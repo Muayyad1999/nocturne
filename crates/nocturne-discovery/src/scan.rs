@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use crate::db;
 use crate::identify::{self, Consoles, Context, Known, Neighbours};
 use crate::model::{Found, Scan, ScanRequest};
-use crate::probe::Rate;
+use crate::probe::{NoEcho, Rate};
 use crate::settings::{self, DiscoverySettings};
 use crate::targets;
 
@@ -34,6 +34,10 @@ pub(crate) const FOUND_EVENTS: u64 = 200;
 /// How often a scan writes what it has found so far, and how often it
 /// publishes progress once it has stopped streaming finds.
 pub(crate) const FLUSH_EVERY: Duration = Duration::from_millis(750);
+/// How many names are asked of the resolver at once for hosts that only the
+/// neighbour table knows. No rate holds these back, and a resolver is one
+/// machine, however many a scan may probe together.
+const LOOKUPS: usize = 64;
 /// The UDP port SNMP is asked on unless a scan says otherwise.
 pub(crate) const SNMP_PORT: u16 = 161;
 
@@ -127,6 +131,7 @@ pub async fn start(app: &App, request: ScanRequest) -> AppResult<Value> {
         timeout: Duration::from_millis(limits.timeout_ms),
         ports,
         icmp: request.icmp,
+        no_echo: NoEcho::default(),
         identify_ssh: request.identify_ssh,
         resolve_names: request.resolve_names,
         snmp: credentials,
@@ -257,6 +262,7 @@ async fn run(
                 let _ = db::update_scan(&app, &scan_id, |record| {
                     record.probed = probed.load(Ordering::Relaxed) as u32;
                     record.probes_sent = context.rate.sent();
+                    record.no_echo = context.no_echo.reasons();
                     record.count(&hosts);
                 });
                 if streamed.load(Ordering::Relaxed) >= FOUND_EVENTS {
@@ -288,7 +294,10 @@ async fn run(
             async move {
                 ctx.check()?;
                 let mut found = identify::probe_address(&context, address).await;
-                probed.fetch_add(1, Ordering::Relaxed);
+                tell_no_echo(&ctx, &context);
+                if context.asks(address) {
+                    probed.fetch_add(1, Ordering::Relaxed);
+                }
                 if !found.alive {
                     return Ok(false);
                 }
@@ -331,6 +340,20 @@ async fn run(
             Err(error) => return Err(error),
         };
     }
+    // Nothing was sent to anybody: that is no search that found little. What
+    // the neighbour table had is kept with the failed scan.
+    if !cancelled && !addresses.iter().any(|address| context.asks(*address)) {
+        let reasons = context.no_echo.reasons();
+        db::update_scan(&app, &scan.id, |record| {
+            record.probed = 0;
+            record.probes_sent = context.rate.sent();
+            record.no_echo = reasons.clone();
+        })?;
+        return Err(AppError::unavailable(format!(
+            "no echo request can be sent from this computer, and this scan was given no other way to find a host: {}",
+            reasons.unwrap_or_default()
+        )));
+    }
     let mut hosts = state.live(&scan.id).unwrap_or_default();
     hosts.sort_by_key(|host| host.address.parse::<IpAddr>().ok());
     db::put_hosts(&app, &scan.id, &hosts)?;
@@ -339,6 +362,7 @@ async fn run(
 
     scan.probed = probed.load(Ordering::Relaxed) as u32;
     scan.probes_sent = context.rate.sent();
+    scan.no_echo = context.no_echo.reasons();
     scan.finished_at = Some(util::now_ms());
     scan.state = if cancelled { "cancelled" } else { "finished" }.into();
     // The record is updated in place rather than overwritten, because the
@@ -348,6 +372,7 @@ async fn run(
     let stored = db::update_scan(&app, &scan.id, |record| {
         record.probed = summarised.probed;
         record.probes_sent = summarised.probes_sent;
+        record.no_echo = summarised.no_echo.clone();
         record.finished_at = summarised.finished_at;
         record.state = summarised.state.clone();
         record.found = summarised.found;
@@ -386,6 +411,16 @@ async fn run(
         return Err(jobs::cancelled());
     }
     Ok(summary)
+}
+
+/// Say once in the job log why no echo request can be sent, as soon as that is
+/// known: the scan goes on with what else it may send.
+pub(crate) fn tell_no_echo(ctx: &JobCtx, context: &Context) {
+    while let Some(reason) = context.no_echo.untold() {
+        ctx.warn(format!(
+            "echo requests could not be sent, so a host that answers nothing else is not found: {reason}"
+        ));
+    }
 }
 
 /// What the steps of a sweep share.
@@ -439,9 +474,9 @@ async fn read_neighbours(
     });
 
     // Every probe, SNMP included, was already sent to them in the sweep and
-    // went unanswered; only their names are left to ask, of the resolver. As
-    // many at a time as the sweep probed: a resolver that does not know an
-    // address may say so only by letting the time run out.
+    // went unanswered; only their names are left to ask, of the resolver.
+    // Many at a time: a resolver that does not know an address may say so only
+    // by letting the time run out.
     let (silent, answered_for): (Vec<_>, Vec<_>) = addresses
         .iter()
         .filter(|address| !answered.contains(&address.to_string()))
@@ -455,7 +490,7 @@ async fn read_neighbours(
     }
     let mut named = futures::stream::iter(silent)
         .map(|(address, neighbour)| silent_host(context, &neighbours, address, neighbour))
-        .buffered(concurrency.max(1));
+        .buffered(concurrency.clamp(1, LOOKUPS));
     while let Some(mut found) = ctx.race(async { Ok(named.next().await) }).await? {
         let (known, ignored) = (sweep.known, sweep.ignored);
         finish_find(
@@ -490,8 +525,8 @@ async fn silent_host(
         "alive",
         "arp",
         format!(
-            "it ignored every probe, but has answered for its address on {}: this machine's neighbour table has it as `{}`",
-            neighbour.interface, neighbour.state
+            "{}, but has answered for its address on {}: this machine's neighbour table has it as `{}`",
+            context.silence(address), neighbour.interface, neighbour.state
         ),
     );
     identify::attach_mac(&mut found, neighbours);
