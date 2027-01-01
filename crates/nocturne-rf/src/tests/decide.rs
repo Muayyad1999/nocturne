@@ -1458,6 +1458,51 @@ fn radios_told_apart_by_one_thing_alone_are_still_taken_in_one_order() {
 }
 
 #[test]
+fn no_last_digit_of_a_signal_to_noise_follows_the_order_radios_were_listed_in() {
+    // Most sums of five powers that differ in their last digit are one figure
+    // again in decibels, so one list of radios shows nothing: eighty are
+    // tried, each told apart by its channels, its levels, or the addresses a
+    // survey hears them by.
+    let radio = |centre: u32, coupled_dbm: Option<f64>, address: i32| OwnRadio {
+        name: "MAST/wlan1".to_string(),
+        addresses: vec![format!("00:0C:42:DD:00:{address:02X}")],
+        channel: ch(centre, 20),
+        coupled_dbm,
+        synchronised: false,
+    };
+    for n in 0..80 {
+        let level = f64::from(-550 - n) / 10.0;
+        let spread = |k: i32| level - f64::from((k * 37 + n * 11) % 97) / 10.0;
+        let centres = [5745, 5755, 5765, 5775, 5785];
+        let alike: [Vec<OwnRadio>; 3] = [
+            centres.map(|c| radio(c, Some(level), 99)).to_vec(),
+            (0..5).map(|k| radio(5765, Some(spread(k)), 99)).collect(),
+            (0..5).map(|k| radio(5765, None, k)).collect(),
+        ];
+        let heard = (0..5).map(|k| {
+            let signal = -55 - (k * 7 + n * 3) % 23;
+            network(&format!("00:0C:42:DD:00:{k:02X}"), 5765, 20, signal)
+        });
+        let walked = [5745, 5765, 5785];
+        let here = ch(5745, 20);
+        let master = scan("m", End::Master, &walked, -95, here, heard.collect());
+        let mut input = link(here, vec![master], vec![usage("s", End::Slave, &[])]);
+        input.candidates = candidates(&[ch(5765, 20), ch(5785, 20)]);
+        for (which, mut radios) in alike.into_iter().enumerate() {
+            input.link.master.own = radios.clone();
+            let first = evaluate(&input);
+            radios.reverse();
+            input.link.master.own = radios.clone();
+            assert_eq!(evaluate(&input), first, "{n}, {which}: reversed");
+            radios.swap(0, 2);
+            radios.swap(1, 4);
+            input.link.master.own = radios;
+            assert_eq!(evaluate(&input), first, "{n}, {which}: shuffled");
+        }
+    }
+}
+
+#[test]
 fn a_figure_that_rounds_to_nothing_loses_its_minus_and_any_other_keeps_it() {
     // The best other channel gives 0.925 of the need, and the link achieves
     // 0.925 in its busy hours: the same on paper, and in binary the baseline
