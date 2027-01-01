@@ -79,7 +79,7 @@ import {
   riskTone,
   rollbackCandidates,
   STATE_LABEL,
-  STATE_SENTENCE,
+  stateSentence,
   stateTone,
   undoNotices,
 } from './change';
@@ -408,7 +408,7 @@ export default function ChangePage({ id }: ChangePageProps) {
             )}
             {data.ticket && <span className={styles.ticket}>{data.ticket}</span>}
           </div>
-          <p className={styles.sentence}>{STATE_SENTENCE[data.state]}</p>
+          <p className={styles.sentence}>{stateSentence(data)}</p>
           {data.description !== '' && <p className={styles.description}>{data.description}</p>}
           <p className={styles.meta}>
             {data.origin !== 'user' && <>{ORIGIN_LABEL[data.origin]} · </>}
