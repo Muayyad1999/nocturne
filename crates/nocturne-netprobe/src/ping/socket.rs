@@ -545,7 +545,11 @@ mod tests {
     #[test]
     fn a_chosen_time_to_live_and_source_are_those_of_the_socket() {
         let source: IpAddr = "127.0.0.1".parse().unwrap();
-        for kind in allowed() {
+        let kinds = allowed();
+        if kinds.is_empty() {
+            eprintln!("skipping: this process may open no ICMP socket");
+        }
+        for kind in kinds {
             let chosen = open_for_echo(kind, Family::V4, Some(3), Some(source)).unwrap();
             assert_eq!(chosen.ttl_v4().unwrap(), 3, "{kind:?}");
             let from = chosen.local_addr().unwrap().as_socket().unwrap().ip();

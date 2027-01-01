@@ -3,7 +3,8 @@
 //!
 //! One thread, started with the first echo and shared by all of them, hands the requests over and
 //! is told of the answers, so hundreds can wait at the same time. An echo whose future is dropped
-//! wakes nobody and is told to nobody. What stays until the time it was given is over (see
+//! is told to nobody; a task that gave up waiting and lives on may be woken once more, for
+//! nothing. What stays until the time it was given is over (see
 //! [`answer::system_wait`]) is inside Windows, which has no way to take one request back: a
 //! handle and the buffer for its reply.
 //!
