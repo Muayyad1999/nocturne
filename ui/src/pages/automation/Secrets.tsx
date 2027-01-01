@@ -54,7 +54,8 @@ export function SecretsNote({
 }: {
   redacted: boolean;
   hidden: number;
-  onToggle: () => void;
+  /** Left out while there is nothing final to show. */
+  onToggle?: () => void;
   busy?: boolean;
 }) {
   if (hidden === 0) return null;

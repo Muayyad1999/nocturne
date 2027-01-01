@@ -264,10 +264,16 @@ export function RunView({ runId }: RunViewProps) {
         redacted={redacted}
         hidden={hidden}
         busy={inClear === redacted}
-        onToggle={async () => {
-          if (inClear) setInClear(false);
-          else if (await askToShowAnswers()) setInClear(true);
-        }}
+        // Read in clear once, so only when it is over: a run that is going
+        // would stand still on the screen.
+        onToggle={
+          running
+            ? undefined
+            : async () => {
+                if (inClear) setInClear(false);
+                else if (await askToShowAnswers()) setInClear(true);
+              }
+        }
       />
 
       {running && <Live run={detail.data} />}
@@ -300,7 +306,9 @@ export function RunView({ runId }: RunViewProps) {
                 // `download` says what became of it, a failure included.
                 onClick={() =>
                   download(
-                    `${run.name || 'run'}${exported.redacted ? '' : ' with secrets'}.${exported.format === 'text' ? 'txt' : exported.format}`,
+                    // A file's name is seen by more people than its text, and
+                    // shown in clear a run's name has its commands' secrets.
+                    `${(redacted && run.name) || 'run'}${exported.redacted ? '' : ' with secrets'}.${exported.format === 'text' ? 'txt' : exported.format}`,
                     exported.text,
                   )
                 }

@@ -51,7 +51,7 @@ function detail(redact: boolean, command: string): RunDetail {
       job_id: 'j1',
       commands: [command],
       started_at: 1,
-      finished_at: 2,
+      finished_at: finished ? 2 : undefined,
       devices: 1,
       ok: 1,
       failed: 0,
@@ -101,6 +101,7 @@ function compared(redact: boolean, command: string): Comparison {
 }
 
 let command = 'show running-config';
+let finished = true;
 let host: HTMLElement;
 let root: Root;
 let client: QueryClient;
@@ -128,6 +129,7 @@ const say = async (topic: string) => {
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   command = 'show running-config';
+  finished = true;
   engine.calls.length = 0;
   engine.listeners.clear();
   useReveal.setState({ allowed: false });
@@ -207,6 +209,16 @@ describe('a run with a secret in its answers', () => {
     await press(/^Show secrets/);
     await press(/^Cancel/);
     expect(engine.calls.some((call) => call.params.redact === false)).toBe(false);
+  });
+
+  it('offers its secrets when it is over, because what is read in clear is not read again', async () => {
+    finished = false;
+    await open();
+    expect(host.textContent).toContain('1 password, key or community');
+    expect(host.textContent).not.toContain('Show secrets');
+    finished = true;
+    await say('automation.runs.changed');
+    expect(host.textContent).toContain('Show secrets');
   });
 
   it('cannot be sent again with a marker where its password was', async () => {
