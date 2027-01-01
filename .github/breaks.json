@@ -1,0 +1,156 @@
+[
+ {
+  "name": "a question that writes may go out",
+  "file": "crates/nocturne-drivers/src/web/fill.rs",
+  "old": "Class::Read => read && !writes(rendered),",
+  "new": "Class::Read => read,",
+  "test": "cargo test -p nocturne-drivers --lib -- web::"
+ },
+ {
+  "name": "a file with an order called read loads",
+  "file": "crates/nocturne-drivers/src/web/check.rs",
+  "old": "if request.class == Class::Read && fill::writes(&rendered) {",
+  "new": "if false && fill::writes(&rendered) {",
+  "test": "cargo test -p nocturne-drivers --lib -- a_request_called_read_that_writes_does_not_load"
+ },
+ {
+  "name": "the class of a request is not looked at",
+  "file": "crates/nocturne-drivers/src/web/fill.rs",
+  "old": "if !purpose.allows(request.class) {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-drivers --lib -- an_order_goes_out_by_its_own_door_and_no_other"
+ },
+ {
+  "name": "an error inside a good answer is a success",
+  "file": "crates/nocturne-drivers/src/web/answer.rs",
+  "old": "if failed {\n            return Heard::of(Outcome::Failed, look.words(reply));",
+  "new": "if false {\n            return Heard::of(Outcome::Failed, look.words(reply));",
+  "test": "cargo test -p nocturne-drivers --lib -- an_error_inside_a_good_answer_is_an_error"
+ },
+ {
+  "name": "a secret in an answer is kept",
+  "file": "crates/nocturne-drivers/src/web/mod.rs",
+  "old": "tree.without(&|name| self.is_secret(name))",
+  "new": "tree.without(&|_| false)",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests::behaviour::a_secret_of_the_list_never_reaches_a_value"
+ },
+ {
+  "name": "a refusal repeats a password",
+  "file": "crates/nocturne-drivers/src/web/answer.rs",
+  "old": "if self.make.is_secret(name) {\n                        return false;",
+  "new": "if false {\n                        return false;",
+  "test": "cargo test -p nocturne-drivers --lib -- a_device_that_repeats_a_password"
+ },
+ {
+  "name": "a field that was not in the answer is written",
+  "file": "crates/nocturne-drivers/src/web/setting.rs",
+  "old": "Put::One(path, value) => tree.put(path, value.clone()),",
+  "new": "Put::One(path, value) => tree.put(path, value.clone()) || tree.add(path, value.clone()) || true,",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests::behaviour::a_field_the_device"
+ },
+ {
+  "name": "a channel is always counted from one",
+  "file": "crates/nocturne-drivers/src/web/ask.rs",
+  "old": "spot.tells_from = self.make.api.tells_from;",
+  "new": "spot.tells_from = 1;",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "the next way is tried after a refusal",
+  "file": "crates/nocturne-drivers/src/web/setting.rs",
+  "old": "            if !matches!(\n                heard.outcome,\n                Outcome::Done | Outcome::Absent | Outcome::NotAsked\n            ) {",
+  "new": "            if false {",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "a search is not closed",
+  "file": "crates/nocturne-drivers/src/web/ask.rs",
+  "old": "        self.close(close, &ask).await;\n        (last, all, cut)",
+  "new": "        (last, all, cut)",
+  "test": "cargo test -p nocturne-drivers --lib -- a_search_is_read_to_its_end_and_always_closed"
+ },
+ {
+  "name": "the first page for ever",
+  "file": "crates/nocturne-drivers/src/web/ask.rs",
+  "old": "let again = page > 0 && !found",
+  "new": "let again = false && page > 0 && !found",
+  "test": "cargo test -p nocturne-drivers --lib -- a_recorder_that_gives_its_first_page_for_ever"
+ },
+ {
+  "name": "nothing of the standard is shut",
+  "file": "crates/nocturne-drivers/src/web/ask.rs",
+  "old": "(self.make.api.login.own_onvif_accounts && !self.standard_login)",
+  "new": "(false)",
+  "test": "cargo test -p nocturne-drivers --lib -- where_the_standard_has_its_own_accounts"
+ },
+ {
+  "name": "an order that was lost is a failure",
+  "file": "crates/nocturne-drivers/src/web/setting.rs",
+  "old": "Outcome::Silent | Outcome::Broken | Outcome::Empty => Outcome::Unknown,",
+  "new": "Outcome::Silent | Outcome::Broken | Outcome::Empty => Outcome::Failed,",
+  "test": "cargo test -p nocturne-drivers --lib -- an_answer_that_was_lost_is_not_called_failed"
+ },
+ {
+  "name": "summer time is forgotten",
+  "file": "crates/nocturne-drivers/src/web/time.rs",
+  "old": "if self.is_summer(summer, early) {",
+  "new": "if false && self.is_summer(summer, early) {",
+  "test": "cargo test -p nocturne-drivers --lib -- a_local_time_and_utc"
+ },
+ {
+  "name": "a login stays in an address of a stream",
+  "file": "crates/nocturne-drivers/src/web/deed.rs",
+  "old": "        .and_then(without_login)\n        .ok_or_else(|| no(place, Word::Broken, \"it named an address that is none\"))?;",
+  "new": "        .map(|text| (text.to_string(), false))\n        .ok_or_else(|| no(place, Word::Broken, \"it named an address that is none\"))?;",
+  "test": "cargo test -p nocturne-drivers --lib -- the_login_never_stands_in_the_address_of_a_stream"
+ },
+ {
+  "name": "a table that cannot be read back loads",
+  "file": "crates/nocturne-drivers/src/web/check.rs",
+  "old": "                    && other != ours\n                {",
+  "new": "                    && other != ours\n                    && false\n                {",
+  "test": "cargo test -p nocturne-drivers --lib -- rule_6_a_table_that_cannot_be_read_back"
+ },
+ {
+  "name": "a childs ways stand behind its parents",
+  "file": "crates/nocturne-drivers/src/web/merge.rs",
+  "old": "                let mut ways = first;\n                if !alone {\n                    ways.extend(behind);\n                }",
+  "new": "                let mut ways = if alone { Vec::new() } else { behind };\n                ways.extend(first);",
+  "test": "cargo test -p nocturne-drivers --lib -- web::merge"
+ },
+ {
+  "name": "a code of the makers table is wrong",
+  "file": "crates/nocturne-drivers/profiles/uniview_recorder.yaml",
+  "old": "has_it: [6, 7]",
+  "new": "has_it: [6]",
+  "test": "cargo test -p nocturne-drivers --lib -- every_table_agrees_with_the_makers_number_by_number"
+ },
+ {
+  "name": "a list of the guide is not translated",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "Value::from(ours_of(field, &text).unwrap_or(&text))",
+  "new": "Value::from(text)",
+  "test": "cargo test -p nocturne-drivers --lib -- every_example_in_the_guide_loads"
+ },
+ {
+  "name": "a password of digits becomes a number",
+  "file": "crates/nocturne-drivers/src/web/fill.rs",
+  "old": "return Ok(Value::String(self.maybe_sealed(name, filled.text)?));",
+  "new": "let text = self.maybe_sealed(name, filled.text)?;\n            return Ok(text.parse::<i64>().map_or(Value::String(text.clone()), Value::from));",
+  "test": "cargo test -p nocturne-drivers --lib -- a_password_of_digits_stays_a_text"
+ },
+ {
+  "name": "a key of the guide is not explained",
+  "file": "docs/profiles.md",
+  "old": "`beat_s`.",
+  "new": "that.",
+  "test": "cargo test -p nocturne-drivers --lib -- the_guide_explains_every_key_and_every_word"
+ },
+ {
+  "name": "after a loss a boundary is lost too",
+  "file": "crates/nocturne-drivers/src/web/events.rs",
+  "old": "                self.drop_to(begin);\n                self.lost = false;",
+  "new": "                self.drop_to(begin);",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests::events"
+ }
+]
