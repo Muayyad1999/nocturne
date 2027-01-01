@@ -3952,6 +3952,7 @@ dependencies = [
 name = "nocturne-ipam"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "csv",
  "nocturne-app",
  "nocturne-drivers",

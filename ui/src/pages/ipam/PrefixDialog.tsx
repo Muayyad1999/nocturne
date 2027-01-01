@@ -22,6 +22,8 @@ import { Select } from '@/design/Select';
 import { TagInput } from '@/design/TagInput';
 import { Textarea } from '@/design/Textarea';
 import styles from './Dialogs.module.css';
+import { SiteField } from './SiteField';
+import type { LabNames } from './tree';
 
 const ROLES: readonly Role[] = [
   'lan',
@@ -41,8 +43,9 @@ export interface PrefixDialogProps {
   prefix: PrefixRow | null;
   /** Pre-filled CIDR when it comes from a split or a free-space answer. */
   suggestedCidr?: string;
-  /** The site a new block inherits from the current filter. */
+  /** The site or the lab a new block goes to: that of the filter, or of its parent. */
   defaultSite?: string;
+  labNames: LabNames;
   saving: boolean;
   error: RpcError | null;
   saved: SavedPrefix | null;
@@ -92,6 +95,7 @@ export function PrefixDialog({
   prefix,
   suggestedCidr,
   defaultSite,
+  labNames,
   saving,
   error,
   saved,
@@ -193,14 +197,11 @@ export function PrefixDialog({
               placeholder="Staff wired"
             />
           </Field>
-          <Field label="Site" hint="A label in production. Lab blocks carry their lab’s namespace.">
-            <Input
-              value={draft.site}
-              onChange={(event) => setDraft({ ...draft, site: event.target.value })}
-              placeholder="HQ"
-              disabled={editing && (prefix.site?.startsWith('lab:') ?? false)}
-            />
-          </Field>
+          <SiteField
+            value={draft.site}
+            onChange={(site) => setDraft({ ...draft, site })}
+            labNames={labNames}
+          />
         </div>
 
         <div className={styles.pair}>
