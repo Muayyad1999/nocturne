@@ -1,0 +1,107 @@
+[
+ {
+  "name": "the end of a finding tells nobody",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "        match clear(app, id, &why).await {",
+  "new": "        let _ = (clear(app, id, &why), &why);\n        match Ok::<(), AppError>(()) {",
+  "test": "cargo test -p nocturne-insights --test alerts an_alert_about_a_finding_ends_with_it"
+ },
+ {
+  "name": "the real monitor is asked with the wrong key",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "json!({\"dedup_key\": id, \"note\": why})",
+  "new": "json!({\"dedup_key\": format!(\"{id}-\"), \"note\": why})",
+  "test": "cargo test -p nocturne-suite --test findings"
+ },
+ {
+  "name": "a clear that failed is forgotten",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "        Err(err) => Err(err),",
+  "new": "        Err(_) => Ok(()),",
+  "test": "cargo test -p nocturne-insights --test alerts a_raise_or_a_clear_that_fails"
+ },
+ {
+  "name": "only the first page of old alerts is read",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "        if page.len() < PAGE {",
+  "new": "        if page.len() <= PAGE {",
+  "test": "cargo test -p nocturne-insights --test alerts alerts_left_by_an_older_version"
+ },
+ {
+  "name": "an update rings for what was open before it",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "    for insight in db::open_from(app.store(), settings.raise_alerts_from)? {",
+  "new": "    for insight in db::open_from(app.store(), settings.raise_alerts_from)?.into_iter().take(0) {",
+  "test": "cargo test -p nocturne-insights --test alerts an_update_raises_nothing"
+ },
+ {
+  "name": "one less severe scan ends the alert",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "const SCANS_BELOW: u32 = 2;",
+  "new": "const SCANS_BELOW: u32 = 1;",
+  "test": "cargo test -p nocturne-insights --test alerts a_finding_that_became_less_severe"
+ },
+ {
+  "name": "a switched-off check keeps its findings until a scan",
+  "file": "crates/nocturne-insights/src/scan.rs",
+  "old": "let ended = end_switched_off(app, &settings, i64::MAX, now)?;",
+  "new": "let ended = end_switched_off(app, &settings, i64::MIN, now)?;",
+  "test": "cargo test -p nocturne-insights --test alerts a_check_that_is_switched_off"
+ },
+ {
+  "name": "a QoS read that left a class out counts as the whole list",
+  "file": "crates/nocturne-insights/src/scan.rs",
+  "old": "            if !device[\"error\"].is_null() {",
+  "new": "            if device[\"error\"] == true {",
+  "test": "cargo test -p nocturne-insights --test qos a_finding_about_a_class"
+ },
+ {
+  "name": "the scan waits for a pause that never comes",
+  "file": "crates/nocturne-insights/src/scan.rs",
+  "old": "        Some((last + delay).min(first + patience))",
+  "new": "        let _ = first + patience;\n        Some(last + delay)",
+  "test": "cargo test -p nocturne-insights --test rpc a_steady_stream"
+ },
+ {
+  "name": "a device nobody has looked at is not mentioned",
+  "file": "crates/nocturne-insights/src/scan.rs",
+  "old": ".filter(|n| *n > 0)",
+  "new": ".filter(|n| *n > 99)",
+  "test": "cargo test -p nocturne-insights --test rpc a_scan_of_one_device"
+ },
+ {
+  "name": "a holder that cannot be read is passed over",
+  "file": "crates/nocturne-insights/src/checks/l3.rs",
+  "old": "            Syntax::Ios => Some(\"no configuration of it is stored\"),",
+  "new": "            Syntax::Ios => None,",
+  "test": "cargo test -p nocturne-insights --lib where_a_redundancy_group"
+ },
+ {
+  "name": "a serial number is enough to be one device",
+  "file": "crates/nocturne-insights/src/checks/l3.rs",
+  "old": "!held.is_disjoint(theirs)",
+  "new": "(held.is_empty() || !theirs.is_empty())",
+  "test": "cargo test -p nocturne-insights --lib one_device_entered_twice"
+ },
+ {
+  "name": "three packets make a rate",
+  "file": "crates/nocturne-insights/src/checks/physical.rs",
+  "old": "const RATE_FROM_PACKETS: u64 = 1_000;",
+  "new": "const RATE_FROM_PACKETS: u64 = 1;",
+  "test": "cargo test -p nocturne-insights --lib a_rate_over_a_handful"
+ },
+ {
+  "name": "an old sample says something about now",
+  "file": "crates/nocturne-insights/src/metrics.rs",
+  "old": "        at >= self.fresh_from",
+  "new": "        at >= self.fresh_from - 1_000_000_000",
+  "test": "cargo test -p nocturne-insights --lib a_port_that_stopped_answering"
+ },
+ {
+  "name": "a finding nothing can judge is held for ever",
+  "file": "crates/nocturne-insights/src/db.rs",
+  "old": "UNJUDGED_FOR_MS: i64 = 7 *",
+  "new": "UNJUDGED_FOR_MS: i64 = 7_000 *",
+  "test": "cargo test -p nocturne-insights --lib db::"
+ }
+]
