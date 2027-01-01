@@ -410,11 +410,27 @@ interface StoppedProps {
   onBasic: () => void;
 }
 
+/** Nothing that holds the login left Nocturne. After anything else it may have arrived. */
+const NOT_SENT = [
+  'login_count',
+  'login_locked',
+  'login_stopped',
+  'other_device',
+  'certificate',
+  'no_https',
+  'only_basic',
+  'full',
+  'jump_host',
+  'no_way_to_sign_in',
+];
+
 /** Nothing was decided about the login: what stood in the way, and what can be done about it here. */
 function Stopped({ error, device, port, onHttp, onThisOne, onBasic }: StoppedProps) {
   const details = (error.details ?? {}) as { reason?: string; port?: number };
+  const locked = isBehindTheVault(error);
+  const unsent = locked || error.code === 'invalid' || NOT_SENT.includes(details.reason ?? '');
   let act: ReactNode = null;
-  if (isBehindTheVault(error)) {
+  if (locked) {
     act = <Button onClick={openVaultGate}>Unlock the vault…</Button>;
   } else if (details.reason === 'no_https') {
     act = (
@@ -436,7 +452,7 @@ function Stopped({ error, device, port, onHttp, onThisOne, onBasic }: StoppedPro
     );
   }
   return (
-    <Note tone="warn" title="The login was not decided">
+    <Note tone="warn" title={unsent ? 'The login was not sent' : 'Whether the login works is not known'}>
       <p>{error.message}</p>
       {act && <div className={styles.buttons}>{act}</div>}
     </Note>

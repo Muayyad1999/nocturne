@@ -190,11 +190,21 @@ it('asks over HTTP only when somebody says so', async () => {
   await open();
   await press('Look at it… Gate');
   await press('Try it');
+  expect(drawer()?.textContent).toContain('The login was not sent');
   expect(drawer()?.textContent).toContain('It does not answer over HTTPS.');
   expect(tried()).toHaveLength(1);
   await press('Ask over HTTP');
   expect(tried()[1]).toEqual({ device_id: 'd1', credential_id: 'c1', http: true });
   expect(drawer()?.textContent).toContain('HTTP in clear, port 80');
+});
+
+it('does not say that nothing was sent when that is not known', async () => {
+  engine.answers['logins.try'] = stop('no_answer', 'It said nothing.');
+  await open();
+  await press('Look at it… Gate');
+  await press('Try it');
+  expect(drawer()?.textContent).toContain('Whether the login works is not known');
+  expect(drawer()?.textContent).not.toContain('not sent');
 });
 
 it('sends the password itself only after a yes for this device, which keeps what was agreed before', async () => {

@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openApp, watchConsole } from './support/app';
 import { startBackend, type Backend } from './support/backend';
 import { CAMERA_LOGIN, startCamera, type Camera } from './support/camera';
@@ -21,6 +21,7 @@ const run = promisify(execFile);
 const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 test.describe.configure({ mode: 'serial', timeout: 300_000 });
+test.use({ actionTimeout: 30_000 });
 
 let backend: Backend;
 let uiDir: string;
@@ -78,25 +79,27 @@ test('a first login, a wrong one, and no third one before the lock', async ({ pa
   await expect(drawer.getByText('Its certificate is remembered from now on')).toBeVisible();
   expect([gate.signed(), gate.wrong()]).toEqual([1, 0]);
 
-  // Somebody believes the password was changed. Two wrong ones are as many as
-  // may be tried while nobody knows after how many it locks.
-  await drawer.getByLabel('Login', { exact: true }).selectOption({ label: 'Another one, typed here and kept nowhere' });
-  await drawer.getByRole('textbox', { name: 'User name' }).fill(CAMERA_LOGIN.username);
-  const password = drawer.getByLabel('Password', { exact: true });
-  await password.fill('perhaps this');
-  await password.press('Enter');
+  // Somebody believes the password was changed. One wrong try may be made
+  // beside a login that works; the next that is safe is kept for that one.
+  await type(drawer, 'perhaps this');
   await expect(drawer.getByText('The login was refused')).toBeVisible();
-  await password.fill('or this one');
-  await password.press('Enter');
-  await expect(drawer.getByText('One more wrong try could lock this login for everybody.')).toBeVisible();
-  await expect(drawer.getByRole('button', { name: 'Try it' })).toBeDisabled();
-  await password.press('Enter');
-  expect(gate.wrong()).toBe(2);
+  await type(drawer, 'or this one');
+  await expect(drawer.getByText('The login was not sent')).toBeVisible();
+  expect(gate.wrong()).toBe(1);
 
   await drawer.getByRole('button', { name: 'Close' }).click();
-  await expect(logins(page).getByText('2 of 3 assumed').first()).toBeVisible();
+  await expect(logins(page).getByText('1 of 3 assumed').first()).toBeVisible();
   expect(console.messages).toEqual([]);
 });
+
+/** A login for one try, typed and sent off with Enter. */
+async function type(drawer: Locator, password: string): Promise<void> {
+  await drawer.getByLabel('Login', { exact: true }).selectOption({ label: 'Another one, typed here and kept nowhere' });
+  await drawer.getByRole('textbox', { name: 'User name' }).fill(CAMERA_LOGIN.username);
+  const field = drawer.getByLabel(/^Password/);
+  await field.fill(password);
+  await field.press('Enter');
+}
 
 test('another certificate is asked about before anything is sent', async ({ page, request }) => {
   const console = watchConsole(page);
@@ -143,4 +146,21 @@ test('a camera that speaks HTTP only is asked over it when somebody says so', as
   await drawer.getByRole('button', { name: `Ask over HTTP at port ${barn.port}` }).click();
   await expect(drawer.getByText('The login works')).toBeVisible();
   await expect(drawer.getByText(`HTTP in clear, port ${barn.port}`).first()).toBeVisible();
+});
+
+// The last one: what was tried at an address counts for every device at it that
+// nothing tells apart yet, and all of these are at one.
+test('two wrong ones are as many as may be tried where nobody knows after how many it locks', async ({ page, request }) => {
+  const shed = await camera(rpcFor(request, backend), 'Shed');
+  await openApp(page, '/settings/security', { backend });
+  await look(page, 'Shed', shed.port);
+  const drawer = drawerOf(page, 'Shed');
+  await type(drawer, 'perhaps this');
+  await expect(drawer.getByText('The login was refused')).toBeVisible();
+  await type(drawer, 'or this one');
+  await expect(drawer.getByText('One more wrong try could lock this login for everybody.')).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'Try it' })).toBeDisabled();
+  await type(drawer, 'and a third');
+  await page.waitForTimeout(500);
+  expect(shed.wrong()).toBe(2);
 });

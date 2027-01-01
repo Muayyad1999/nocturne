@@ -828,10 +828,15 @@ fn refusal(device: &Device, why: &Why, now: i64) -> AppError {
             } else {
                 format!("its own limit is not known, so {limit} are assumed")
             };
-            let kept = if *kept {
-                " The try that is left is kept for the login that works there."
+            let tries = if *ours == 1 {
+                "1 wrong or unanswered try of ours counts".to_string()
             } else {
-                ""
+                format!("{ours} wrong or unanswered tries of ours count")
+            };
+            let stake = if *kept {
+                "The one that can still go wrong without a lock is kept for the login that works there."
+            } else {
+                "One more could lock it for everybody."
             };
             let again = match until {
                 Some(until) => format!("The next one can be made {}.", minutes(*until)),
@@ -843,7 +848,7 @@ fn refusal(device: &Device, why: &Why, now: i64) -> AppError {
             (
                 "count",
                 format!(
-                    "`{name}` is not signed in to now: {ours} wrong or unanswered tries of ours count there, and {number}. One more could lock it for everybody.{kept} {again}"
+                    "`{name}` is not signed in to now: {tries} there, and {number}. {stake} {again}"
                 ),
                 *until,
             )

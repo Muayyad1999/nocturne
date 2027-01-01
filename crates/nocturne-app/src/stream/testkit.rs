@@ -319,7 +319,7 @@ impl Fake {
                     base64::engine::general_purpose::STANDARD.encode(format!("{NAME}:{PASSWORD}"));
                 (
                     500,
-                    String::new(),
+                    format!("Location: /again?as={coded}\r\n"),
                     format!(
                         "could not answer {} {all} for {NAME}:{PASSWORD} ({coded}) ({})",
                         request.path,

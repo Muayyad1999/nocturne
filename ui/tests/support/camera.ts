@@ -65,6 +65,8 @@ export interface Camera {
 /** Starts one on this machine. `locksAfter` wrong logins it takes none for the rest of the test. */
 export async function startCamera({ tls = true, locksAfter = 5 } = {}): Promise<Camera> {
   const nonces = new Set<string>();
+  // With a serial number in it, as makers do: by this two at one address are told apart.
+  const realm = `Login to ${randomBytes(8).toString('hex').replace(/^..../, '4F0A')}`;
   let wrong = 0;
   let signed = 0;
 
@@ -76,13 +78,13 @@ export async function startCamera({ tls = true, locksAfter = 5 } = {}): Promise<
     const refuse = () => {
       const nonce = randomBytes(12).toString('hex');
       nonces.add(nonce);
-      response.writeHead(401, { 'WWW-Authenticate': `Digest realm="Gate camera", qop="auth", nonce="${nonce}"` });
+      response.writeHead(401, { 'WWW-Authenticate': `Digest realm="${realm}", qop="auth", nonce="${nonce}"` });
       response.end();
     };
     if (!given.response || !nonces.has(given.nonce ?? '')) return refuse();
     signed += 1;
     const { username, password } = CAMERA_LOGIN;
-    const key = md5(`${username}:Gate camera:${password}`);
+    const key = md5(`${username}:${realm}:${password}`);
     const question = md5(`${request.method}:${request.url}`);
     const right = md5([key, given.nonce, given.nc, given.cnonce, given.qop, question].join(':'));
     if (wrong >= locksAfter || given.username !== username || given.response !== right) {

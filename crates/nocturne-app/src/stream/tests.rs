@@ -2,16 +2,19 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use nocturne_onvif::Secrets;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use tokio::time::{Instant, timeout};
+use zeroize::Zeroizing;
 
 use super::testkit::*;
-use super::{ByteStream, Lane, stream};
+use super::wire::Request;
+use super::{ByteStream, Lane, http, stream};
 use crate::app::App;
 use crate::connect::{AskTo, ConnectState, SimConnector};
 use crate::error::{AppError, AppResult};
-use crate::logins::{self, By};
+use crate::logins::{self, By, Reach, Visitor, Way};
 use crate::model::{Device, LabRef};
 use crate::testing::FakeSim;
 
@@ -357,6 +360,69 @@ async fn what_a_device_repeats_of_our_secret_is_taken_out() {
         !everything.contains("response=\"") || everything.contains("response=\"***"),
         "{everything}"
     );
+}
+
+/// What is shown of an answer is cut short, and could hide that a secret stood
+/// further on in it: here the whole answer is looked at, as the next reader of
+/// it gets it.
+#[tokio::test]
+async fn a_whole_answer_is_handed_on_without_our_secrets() {
+    let (app, fake, device, login) = met(Ways::default(), "uniview_camera").await;
+    fake.does(Does::Repeats);
+    let make = logins::make_of(&app, &device);
+    let login = logins::from_vault(&app, &login, Way::Web.list(make.as_deref())).unwrap();
+    let visitor = Visitor {
+        device,
+        make,
+        way: Way::Web,
+        by: By::Itself,
+        lane: Lane::Question,
+        this_one: false,
+    };
+    let question = http::Ask {
+        request: Request {
+            name: "who".into(),
+            verb: "GET",
+            line: Zeroizing::new("/who?key=Another-0ne".into()),
+            kind: None,
+            body: Zeroizing::default(),
+            say_empty: false,
+        },
+        login: Some(login),
+        open: false,
+        inside: None,
+        patience: Duration::from_secs(5),
+        most: 64 * 1024,
+        secrets: Secrets::none().with("Another-0ne"),
+        judge: Arc::new(|_| http::Verdict::Unclear),
+        reach: Some(Reach {
+            tls: fake.speaks_tls(),
+            port: fake.port(),
+        }),
+    };
+    let Ok(answered) = http::ask(&app, &visitor, question).await else {
+        panic!("it answered");
+    };
+    assert!(answered.signed);
+    let body = String::from_utf8(answered.reply.body).unwrap();
+    let location = answered.reply.location.unwrap();
+    assert!(body.contains("could not answer"), "{body}");
+    assert!(location.starts_with("/again?as="), "{location}");
+    let coded = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(format!("{NAME}:{PASSWORD}"))
+    };
+    for said in [&body, &location] {
+        for secret in [
+            PASSWORD,
+            "S3cret%26%2F%2Bp%20ss%2541",
+            &coded,
+            "Another-0ne",
+        ] {
+            assert!(!said.contains(secret), "{secret} in {said}");
+        }
+    }
+    assert!(body.contains("response=\"***"), "{body}");
 }
 
 #[tokio::test]
