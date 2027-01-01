@@ -76,6 +76,8 @@ export const KIND_LABEL: Record<Kind, string> = {
   routes: 'Routes',
   health: 'Health',
   inventory: 'Hardware',
+  leases: 'DHCP leases',
+  address_pools: 'Address pools',
 };
 
 /** Whether the kind's name takes a plural verb: "facts have", "health has". */
@@ -89,6 +91,8 @@ export const KIND_PLURAL: Record<Kind, boolean> = {
   routes: true,
   health: false,
   inventory: false,
+  leases: true,
+  address_pools: true,
 };
 
 /** One sentence per kind, for the state that says it was never collected. */
@@ -102,6 +106,8 @@ export const KIND_DESCRIPTION: Record<Kind, string> = {
   routes: 'The routing table, with protocol, next hop and metric.',
   health: 'Processor, memory and temperature as the device reports them.',
   inventory: 'Chassis, modules, power supplies and transceivers with their serial numbers.',
+  leases: 'The addresses its DHCP server gave out or keeps for somebody, and to whom.',
+  address_pools: 'The ranges it hands addresses out from.',
 };
 
 /**

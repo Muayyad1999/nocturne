@@ -1,0 +1,17 @@
+Flags: X - disabled, I - invalid, D - dynamic 
+ 0   address=10.213.3.2/24 network=10.213.3.0 interface=ether1 actual-interface=ether1 
+
+ 1   address=10.30.0.1/24 network=10.30.0.0 interface=vlan30-students actual-interface=vlan30-students 
+
+ 2   address=10.30.1.1/24 network=10.30.1.0 interface=vlan30-students actual-interface=vlan30-students 
+
+ 3 X ;;; kept for the move
+     address=10.30.2.1/24 network=10.30.2.0 interface=vlan30-students actual-interface=vlan30-students 
+
+ 4   address=10.40.0.1/24 network=10.40.0.0 interface=vlan 40 staff actual-interface=vlan 40 staff 
+
+ 5 I address=10.50.0.1/24 network=10.50.0.0 interface=vlan50-off actual-interface=vlan50-off 
+
+ 6   address=10.60.0.1/24 network=10.60.0.0 interface=jisr-\D8\AC\D8\B3\D8\B1 actual-interface=jisr-\D8\AC\D8\B3\D8\B1 
+
+ 7   address=10.99.0.1/30 network=10.99.0.0 interface=link-r5 actual-interface=link-r5 

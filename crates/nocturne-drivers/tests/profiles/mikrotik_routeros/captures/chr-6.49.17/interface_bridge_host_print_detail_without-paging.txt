@@ -1,0 +1,46 @@
+Flags: X - disabled, I - invalid, D - dynamic, L - local, E - external 
+ 0   DL  mac-address=FE:BC:17:E4:76:56 interface=br-campus bridge=br-campus on-interface=br-campus 
+
+ 1   DL  mac-address=FE:BC:17:E4:76:56 vid=1 interface=br-campus bridge=br-campus on-interface=br-campus 
+
+ 2  I    mac-address=02:AA:30:00:00:80 vid=30 interface=trunk-b1 bridge=br-campus 
+
+ 3   DL  mac-address=FE:BC:17:E4:76:56 vid=30 interface=br-campus bridge=br-campus on-interface=br-campus 
+
+ 4 XI    mac-address=02:AA:30:00:00:81 vid=40 interface=trunk-b1 bridge=br-campus 
+
+ 5   DL  mac-address=FE:BC:17:E4:76:56 vid=40 interface=br-campus bridge=br-campus on-interface=br-campus 
+
+ 6   DL  mac-address=DA:B0:C5:E2:00:B9 interface=jisr-\D8\AC\D8\B3\D8\B1 bridge=jisr-\D8\AC\D8\B3\D8\B1 on-interface=jisr-\D8\AC\D8\B3\D8\B1 
+
+ 7   DL  mac-address=FA:F9:D3:A7:12:64 interface=c-words bridge=c-words on-interface=c-words 
+
+ 8   DL  mac-address=62:83:40:FB:B4:D0 interface=c-solid bridge=c-solid on-interface=c-solid 
+
+ 9   DL  mac-address=A6:2F:89:55:8A:A4 interface=c-arabic bridge=c-arabic on-interface=c-arabic 
+
+10   DL  mac-address=6E:42:E8:66:85:C7 interface=c-lines bridge=c-lines on-interface=c-lines 
+
+11   DL  mac-address=8A:22:77:A2:04:78 interface=c-back bridge=c-back on-interface=c-back 
+
+12   DL  mac-address=02:1F:71:2F:C6:84 interface=b\D9\83$x "q" = y bridge=b\D9\83$x "q" = y on-interface=b\D9\83$x "q" = y 
+
+13   DL  mac-address=2A:E0:07:D3:DC:BC interface=c-key bridge=c-key on-interface=c-key 
+
+14   DL  mac-address=86:1F:EB:2D:75:76 interface=c-semi bridge=c-semi on-interface=c-semi 
+
+15   DL  mac-address=4E:8B:B8:BB:F2:3E interface=c-hash bridge=c-hash on-interface=c-hash 
+
+16   DL  mac-address=EE:CE:60:F9:70:64 interface=c-empty bridge=c-empty on-interface=c-empty 
+
+17   DL  mac-address=2E:CC:84:E3:FB:4B interface=c-tab bridge=c-tab on-interface=c-tab 
+
+18   DL  mac-address=06:8E:2C:6F:62:08 interface=d-letters bridge=d-letters on-interface=d-letters 
+
+19   DL  mac-address=5E:06:28:17:34:9D interface=d-letters1 bridge=d-letters1 on-interface=d-letters1 
+
+20   DL  mac-address=B2:06:29:46:C2:1B interface=d-space0 bridge=d-space0 on-interface=d-space0 
+
+21   DL  mac-address=66:44:E9:E4:3E:5A interface=d-space1 bridge=d-space1 on-interface=d-space1 
+
+22   DL  mac-address=CE:B0:26:CE:93:21 interface=d-space2 bridge=d-space2 on-interface=d-space2 

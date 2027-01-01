@@ -1,0 +1,196 @@
+Flags: D - dynamic; X - disabled; I - inactive, R - running; S - slave; P - passthrough 
+ 0   R   name="ether1" default-name="ether1" type="ether" mtu=1500 actual-mtu=1500 mac-address=52:54:00:D5:01:02 last-link-up-time=2027-01-01 06:37:43 link-downs=0 
+
+ 1    S  name="access-b2" type="eoip" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:BB:15:BD:B8:E3 link-downs=0 
+
+ 2   R   ;;; a real backslash in the name
+         name="b\D9\83$x "q" = y" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=1A:13:7B:E4:73:67 last-link-up-time=2027-01-01 06:40:15 link-downs=0 
+
+ 3   R   ;;; main bridge
+         name="br-campus" type="bridge" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:E9:34:C8:86:32 last-link-up-time=2027-01-01 06:38:08 link-downs=0 
+
+ 4   R   ;;; ططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططط\xd8
+\xb7طططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططط\xd8
+\xb7ططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططط
+         name="d-letters" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=F6:AD:0C:F7:AB:08 last-link-up-time=2027-01-01 06:42:24 link-downs=0 
+
+ 5   R   ;;; xططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططط
+ططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططط
+طططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططططط
+         name="d-letters1" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=82:A6:68:64:ED:CB last-link-up-time=2027-01-01 06:42:26 link-downs=0 
+
+ 6   R   ;;; ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd a
+b cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd a
+b cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd end
+         name="d-space0" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=AA:FE:F3:2E:AD:30 last-link-up-time=2027-01-01 06:42:28 link-downs=0 
+
+ 7   R   ;;; zab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd 
+ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd 
+ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd end
+         name="d-space1" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=52:58:F8:08:0D:82 last-link-up-time=2027-01-01 06:42:30 link-downs=0 
+
+ 8   R   ;;; zzab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd
+ ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd
+ ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd end
+         name="d-space2" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=B6:43:02:2C:93:91 last-link-up-time=2027-01-01 06:42:32 link-downs=0 
+
+ 9   R   ;;; zzzab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab c
+d ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab c
+d ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd ab cd end
+         name="d-space3" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=9A:0D:74:A0:78:02 last-link-up-time=2027-01-01 06:42:33 link-downs=0 
+
+10   R   ;;; a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a   
+ a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    a    end
+         name="d-two" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=3E:23:27:6A:2D:5E last-link-up-time=2027-01-01 06:42:35 link-downs=0 
+
+11   R   ;;; 0 R name=looks like an item
+         name="jisr-\D8\AC\D8\B3\D8\B1" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=52:DD:5E:B2:9F:DA last-link-up-time=2027-01-01 06:38:10 link-downs=0 
+
+12  X    name="l2tp-x" type="l2tp-out" link-downs=0 
+
+13       name="link-r5" type="gre-tunnel" mtu=auto actual-mtu=1476 l2mtu=65535 link-downs=0 
+
+14   R   name="lo" type="loopback" mtu=65536 actual-mtu=65536 mac-address=00:00:00:00:00:00 last-link-up-time=2027-01-01 06:37:41 link-downs=0 
+
+15  X    name="macsec1" type="macsec" mtu=1468 mac-address=(invalid) link-downs=0 
+
+16   R   name="odd,name w, commas" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=D2:F2:54:F0:B2:40 last-link-up-time=2027-01-01 07:01:07 link-downs=0 
+
+17  X    ;;; my own words
+         ;;; PPTP connections are considered unsafe, it is suggested to use a more modern VPN protocol instead
+         name="pptp-hq" type="pptp-out" link-downs=0 
+
+18    S  name="trunk-b1" type="eoip" mtu=auto actual-mtu=1458 l2mtu=65535 mac-address=FE:E9:34:C8:86:32 link-downs=0 
+
+19  X    name="v,lan=5 x="0" \ab" type="vlan" mtu=1500 mac-address=00:00:00:00:00:00 link-downs=0 
+
+20   R   name="vlan 40 staff" type="vlan" mtu=1500 actual-mtu=1500 l2mtu=65531 mac-address=FE:E9:34:C8:86:32 last-link-up-time=2027-01-01 06:38:13 link-downs=0 
+
+21   R   name="vlan30-students" type="vlan" mtu=1500 actual-mtu=1500 l2mtu=65531 mac-address=FE:E9:34:C8:86:32 last-link-up-time=2027-01-01 06:38:12 link-downs=0 
+
+22   I   ;;; vip
+         ;;; No IPv4 address!
+         name="vrrp7" type="vrrp" mtu=1500 mac-address=00:00:5E:00:01:4D link-downs=0 
+
+23   I   ;;; No IPv4 address!
+         name="vrrp30" type="vrrp" mtu=1500 mac-address=00:00:5E:00:01:1E link-downs=0 
+
+24   R   name="vx0-of-the-building-0" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=C2:33:1B:9A:3E:CD last-link-up-time=2027-01-01 06:42:37 link-downs=0 
+
+25   R   name="vx1-of-the-building-1" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=9E:BF:D2:E5:60:C4 last-link-up-time=2027-01-01 06:42:39 link-downs=0 
+
+26   R   name="vx2-of-the-building-2" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=22:E1:78:1A:7D:D4 last-link-up-time=2027-01-01 06:42:41 link-downs=0 
+
+27   R   name="vx3-of-the-building-3" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=7E:1F:71:86:A1:5B last-link-up-time=2027-01-01 06:42:43 link-downs=0 
+
+28   R   name="vx4-of-the-building-4" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=36:24:6B:EF:C2:C4 last-link-up-time=2027-01-01 06:42:44 link-downs=0 
+
+29   R   name="vx5-of-the-building-5" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=9E:44:96:BB:EF:E5 last-link-up-time=2027-01-01 06:42:46 link-downs=0 
+
+30   R   name="vx6-of-the-building-6" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=BA:68:7F:0C:68:DD last-link-up-time=2027-01-01 06:42:48 link-downs=0 
+
+31   R   name="vx7-of-the-building-0" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=76:D1:F0:29:C6:CE last-link-up-time=2027-01-01 06:42:50 link-downs=0 
+
+32   R   name="vx8-of-the-building-1" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=AE:AF:06:B3:10:19 last-link-up-time=2027-01-01 06:42:52 link-downs=0 
+
+33   R   name="vx9-of-the-building-2" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=7A:1D:6B:9F:81:75 last-link-up-time=2027-01-01 06:42:54 link-downs=0 
+
+34   R   name="vx10-of-the-building-3" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=FA:C5:97:12:AB:7C last-link-up-time=2027-01-01 06:42:56 link-downs=0 
+
+35   R   name="vx11-of-the-building-4" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=CA:25:C9:36:A0:2B last-link-up-time=2027-01-01 06:42:57 link-downs=0 
+
+36   R   name="vx12-of-the-building-5" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=9A:2D:71:C0:D3:EA last-link-up-time=2027-01-01 06:42:59 link-downs=0 
+
+37   R   name="vx13-of-the-building-6" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=1A:1F:69:BF:26:67 last-link-up-time=2027-01-01 06:43:01 link-downs=0 
+
+38   R   name="vx14-of-the-building-0" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=AA:08:9A:36:25:94 last-link-up-time=2027-01-01 06:43:03 link-downs=0 
+
+39   R   name="vx15-of-the-building-1" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=02:FA:FC:F7:A4:03 last-link-up-time=2027-01-01 06:43:05 link-downs=0 
+
+40   R   name="vx16-of-the-building-2" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=F2:B1:EB:B3:A0:9B last-link-up-time=2027-01-01 06:43:07 link-downs=0 
+
+41   R   name="vx17-of-the-building-3" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=8A:51:12:00:20:7B last-link-up-time=2027-01-01 06:43:08 link-downs=0 
+
+42   R   name="vx18-of-the-building-4" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=3E:D3:AF:8D:15:A9 last-link-up-time=2027-01-01 06:43:10 link-downs=0 
+
+43   R   name="vx19-of-the-building-5" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=B6:2C:DF:98:F3:F7 last-link-up-time=2027-01-01 06:43:12 link-downs=0 
+
+44   R   name="vx20-of-the-building-6" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=9E:D5:7E:20:F8:E4 last-link-up-time=2027-01-01 06:43:14 link-downs=0 
+
+45   R   name="vx21-of-the-building-0" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=CE:B6:58:5F:A9:9C last-link-up-time=2027-01-01 06:43:16 link-downs=0 
+
+46   R   name="vx22-of-the-building-1" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=D2:DB:F2:26:0D:7D last-link-up-time=2027-01-01 06:43:18 link-downs=0 
+
+47   R   name="vx23-of-the-building-2" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=C6:98:F0:B9:39:6A last-link-up-time=2027-01-01 06:43:20 link-downs=0 
+
+48   R   name="vx24-of-the-building-3" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=AE:8A:32:14:02:4B last-link-up-time=2027-01-01 06:43:22 link-downs=0 
+
+49   R   name="vx25-of-the-building-4" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=3E:ED:8F:1D:0A:D5 last-link-up-time=2027-01-01 06:43:24 link-downs=0 
+
+50   R   name="vx26-of-the-building-5" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=4E:BC:B9:87:1A:3F last-link-up-time=2027-01-01 06:43:26 link-downs=0 
+
+51   R   name="vx27-of-the-building-6" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=72:9E:FF:21:5B:DF last-link-up-time=2027-01-01 06:43:28 link-downs=0 
+
+52   R   name="vx28-of-the-building-0" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=02:E9:9C:33:AB:54 last-link-up-time=2027-01-01 06:43:30 link-downs=0 
+
+53   R   name="vx29-of-the-building-1" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=F2:A8:AF:92:32:CB last-link-up-time=2027-01-01 06:43:31 link-downs=0 
+
+54   R   name="vx30-of-the-building-2" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=26:76:EE:89:34:B3 last-link-up-time=2027-01-01 06:43:33 link-downs=0 
+
+55   R   name="vx31-of-the-building-3" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=AE:BE:C0:E9:C1:5C last-link-up-time=2027-01-01 06:43:35 link-downs=0 
+
+56   R   name="vx32-of-the-building-4" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=CE:75:D1:C7:1B:B9 last-link-up-time=2027-01-01 06:43:37 link-downs=0 
+
+57   R   name="vx33-of-the-building-5" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=92:49:C6:06:59:CA last-link-up-time=2027-01-01 06:43:39 link-downs=0 
+
+58   R   name="vx34-of-the-building-6" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=3A:B8:23:0B:86:40 last-link-up-time=2027-01-01 06:43:41 link-downs=0 
+
+59   R   name="vx35-of-the-building-0" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=22:4C:7B:9A:60:AB last-link-up-time=2027-01-01 06:43:43 link-downs=0 
+
+60   R   name="vx36-of-the-building-1" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=7A:C6:CB:D0:89:88 last-link-up-time=2027-01-01 06:43:45 link-downs=0 
+
+61   R   name="vx37-of-the-building-2" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=2A:D6:E0:F3:47:87 last-link-up-time=2027-01-01 06:43:47 link-downs=0 
+
+62   R   name="vx38-of-the-building-3" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=56:88:77:72:F1:BC last-link-up-time=2027-01-01 06:43:49 link-downs=0 
+
+63   R   name="vx39-of-the-building-4" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=7A:E1:F9:53:16:2C last-link-up-time=2027-01-01 06:43:51 link-downs=0 
+
+64   R   name="vx40-of-the-building-5" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=52:87:A4:14:6D:B3 last-link-up-time=2027-01-01 06:43:53 link-downs=0 
+
+65   R   name="vx41-of-the-building-6" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=9E:6B:74:CE:F0:58 last-link-up-time=2027-01-01 06:43:55 link-downs=0 
+
+66   R   name="vx42-of-the-building-0" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=CE:34:D8:BE:52:C0 last-link-up-time=2027-01-01 06:43:57 link-downs=0 
+
+67   R   name="vx43-of-the-building-1" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=66:06:C4:01:2C:0B last-link-up-time=2027-01-01 06:43:59 link-downs=0 
+
+68   R   name="vx44-of-the-building-2" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=B2:D9:2A:1F:1A:A6 last-link-up-time=2027-01-01 06:44:01 link-downs=0 
+
+69   R   name="vx45-of-the-building-3" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=D6:A1:1B:5C:11:39 last-link-up-time=2027-01-01 06:44:03 link-downs=0 
+
+70   R   name="vx46-of-the-building-4" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=AE:83:DF:91:D2:FD last-link-up-time=2027-01-01 06:44:05 link-downs=0 
+
+71   R   name="vx47-of-the-building-5" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=EA:E6:69:91:F0:35 last-link-up-time=2027-01-01 06:44:06 link-downs=0 
+
+72   R   name="vx48-of-the-building-6" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=F2:B4:0B:07:78:BB last-link-up-time=2027-01-01 06:44:08 link-downs=0 
+
+73   R   name="vx49-of-the-building-0" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=BE:0B:71:78:56:3F last-link-up-time=2027-01-01 06:44:10 link-downs=0 
+
+74   R   name="vx50-of-the-building-1" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=26:EB:5D:37:67:63 last-link-up-time=2027-01-01 06:44:12 link-downs=0 
+
+75   R   name="vx51-of-the-building-2" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=56:2F:DD:E3:7E:CF last-link-up-time=2027-01-01 06:44:14 link-downs=0 
+
+76   R   name="vx52-of-the-building-3" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=B6:66:5B:E2:85:0D last-link-up-time=2027-01-01 06:44:16 link-downs=0 
+
+77   R   name="vx53-of-the-building-4" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=FA:9D:02:2C:49:32 last-link-up-time=2027-01-01 06:44:18 link-downs=0 
+
+78   R   name="vx54-of-the-building-5" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=66:49:B6:AD:53:3D last-link-up-time=2027-01-01 06:44:20 link-downs=0 
+
+79   R   name="vx55-of-the-building-6" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=86:2B:F9:4C:B2:51 last-link-up-time=2027-01-01 06:44:21 link-downs=0 
+
+80   R   name="vx56-of-the-building-0" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=3E:B2:1A:B7:A6:E5 last-link-up-time=2027-01-01 06:44:23 link-downs=0 
+
+81   R   name="vx57-of-the-building-1" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=3A:3D:9C:E0:22:D9 last-link-up-time=2027-01-01 06:44:25 link-downs=0 
+
+82   R   name="vx58-of-the-building-2" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=BE:EB:33:22:0F:58 last-link-up-time=2027-01-01 06:44:27 link-downs=0 
+
+83   R   name="vx59-of-the-building-3" type="bridge" mtu=auto actual-mtu=1500 l2mtu=65535 mac-address=F6:12:BC:56:40:42 last-link-up-time=2027-01-01 06:44:29 link-downs=0 

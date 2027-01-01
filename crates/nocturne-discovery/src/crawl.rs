@@ -953,7 +953,10 @@ async fn read_tables(
     }
     if use_routes {
         let mut hops = HashSet::new();
-        for route in snapshot.routes.clone().unwrap_or_default() {
+        // One that stands by has a next hop that is there all the same; one that
+        // somebody switched off names a router that may be long gone.
+        let routes = snapshot.routes.clone().unwrap_or_default();
+        for route in routes.into_iter().filter(|route| !route.disabled) {
             let Some(address) = parse_address(&route.next_hop) else {
                 continue;
             };

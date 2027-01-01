@@ -442,7 +442,9 @@ export type Kind =
   | 'arp'
   | 'routes'
   | 'health'
-  | 'inventory';
+  | 'inventory'
+  | 'leases'
+  | 'address_pools';
 
 /** Every kind, in the backend's order. */
 export const KINDS: readonly Kind[] = [
@@ -455,6 +457,8 @@ export const KINDS: readonly Kind[] = [
   'routes',
   'health',
   'inventory',
+  'leases',
+  'address_pools',
 ];
 
 /** Interface counters, exactly as the device reports them. */
@@ -486,6 +490,11 @@ export interface Interface {
   /** Addresses in CIDR form, e.g. `10.0.0.1/24`. */
   ipv4: string[];
   ipv6: string[];
+  /**
+   * Addresses of either family that are configured here and not in use: switched
+   * off, or on an interface that is. Absent in data of before 2027.
+   */
+  addresses_off?: string[];
   /** `access`, `trunk`, `routed`, or empty when unknown. */
   mode: string;
   /** Access VLAN, or the native VLAN on a trunk. */
@@ -502,9 +511,13 @@ export interface Neighbor {
   remote_interface: string;
   platform: string;
   address: string;
-  /** `cdp`, `lldp`, `mndp`, … */
+  /** `cdp`, `lldp`, `mndp`, …, or several with a comma between them; empty when the device does not say. */
   protocol: string;
   capabilities: string;
+  /** The version of its software, as it tells it. */
+  version?: string | null;
+  /** How long it had been running when it was last heard. */
+  uptime_s?: number | null;
 }
 
 /** A row of `vlans`. */
@@ -512,7 +525,13 @@ export interface Vlan {
   id?: number | null;
   name: string;
   status: string;
+  /** Every interface the VLAN is on, as far as the listing says. */
   interfaces: string[];
+  /** The bridge or interface whose tags these are, where there can be several. */
+  parent?: string | null;
+  /** Those of `interfaces` it is on with its tag, and those without, where the listing tells. */
+  tagged?: string[] | null;
+  untagged?: string[] | null;
 }
 
 /** A row of `mac_table`. */
@@ -543,6 +562,49 @@ export interface Route {
   distance?: number | null;
   metric?: number | null;
   vrf: string;
+  /** Whether the device forwards by it now; absent when that was not read. */
+  active?: boolean | null;
+  /** What it does with what it matches. Absent in data of before 2027: `forward`. */
+  action?: RouteAction;
+  /** Somebody switched it off. */
+  disabled?: boolean;
+}
+
+/** `forward` sends it on; the others throw it away, each with another answer to the sender. */
+export type RouteAction = 'forward' | 'blackhole' | 'unreachable' | 'prohibit';
+
+/** What a DHCP server on the device knows of one client (kind `leases`). */
+export interface Lease {
+  /** Empty for a reservation that gives any address of `pool`. */
+  address: string;
+  mac: string;
+  client_id?: string | null;
+  /** What the client calls itself. */
+  name?: string | null;
+  comment?: string | null;
+  /** `reserved`: kept for the client, which does not have it now. `busy`: somebody else uses it. */
+  state: 'active' | 'offered' | 'reserved' | 'expired' | 'busy';
+  /** Somebody wrote down that this client gets this address, whether it has it now or not. */
+  reserved: boolean;
+  disabled: boolean;
+  blocked: boolean;
+  /** Seconds left, counted from when it was read. */
+  expires_in_s?: number | null;
+  /** Until when, as the device prints it, by its own clock. */
+  expires?: string | null;
+  interface: string;
+  server?: string | null;
+  pool?: string | null;
+}
+
+/** What a device hands addresses out from (kind `address_pools`). */
+export interface AddressPool {
+  name: string;
+  /** `10.0.0.100-10.0.0.200`, or a network in CIDR form. */
+  ranges: string[];
+  next_pool?: string | null;
+  /** The interfaces a DHCP server hands them out on. */
+  interfaces: string[];
 }
 
 /** The single row of `health`. */
@@ -573,6 +635,8 @@ export interface KindRow {
   routes: Route;
   health: Health;
   inventory: InventoryItem;
+  leases: Lease;
+  address_pools: AddressPool;
 }
 
 /** One kind of data as last read from one device. */

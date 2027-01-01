@@ -141,6 +141,8 @@ export default function DeviceDetail({ id }: { id: string }) {
 
   /** The kinds this device type knows how to collect at all. */
   const collectable = useMemo(() => new Set(profile?.collects ?? []), [profile]);
+  // A device type also reads kinds that have screens of their own (queues, radios).
+  const readable = KINDS.filter((kind) => collectable.has(kind)).length;
   const collected = useMemo(
     () => new Map((status.data ?? []).map((entry) => [entry.kind, entry])),
     [status.data],
@@ -428,9 +430,9 @@ export default function DeviceDetail({ id }: { id: string }) {
               Everything Nocturne has read from this device.
               {profile
                 ? ` ${profile.name} can read ${
-                    collectable.size === KINDS.length
+                    readable === KINDS.length
                       ? `all ${KINDS.length} kinds`
-                      : `${formatCount(collectable.size)} of the ${KINDS.length} kinds`
+                      : `${formatCount(readable)} of the ${KINDS.length} kinds`
                   }.`
                 : missingProfile
                   ? ` Its device type “${profileId}” is not installed, so what it can read is unknown.`

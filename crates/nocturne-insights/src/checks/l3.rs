@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, HashSet};
 use std::net::Ipv4Addr;
 
+use nocturne_drivers::model::Route;
+
 use crate::checks::{NO_LINK, link_ends, owner, skip_link, skip_rest};
 use crate::model::{Finding, Severity, Suggestion};
 use crate::net::{self, Cidr};
@@ -488,11 +490,15 @@ pub fn no_default_route(world: &World, _settings: &Settings, report: &mut CheckR
             continue;
         }
         report.ok(data.id());
-        let has_default = routes.rows.iter().any(|route| {
-            let prefix = route.prefix.trim();
-            prefix == "0.0.0.0/0" || prefix == "default" || prefix == "0.0.0.0 0.0.0.0"
-        });
-        if has_default {
+        let defaults: Vec<&Route> = routes
+            .rows
+            .iter()
+            .filter(|route| {
+                let prefix = route.prefix.trim();
+                prefix == "0.0.0.0/0" || prefix == "default" || prefix == "0.0.0.0 0.0.0.0"
+            })
+            .collect();
+        if defaults.iter().any(|route| route.in_use()) {
             continue;
         }
         let core = data.device.role.eq_ignore_ascii_case("core");
@@ -501,7 +507,11 @@ pub fn no_default_route(world: &World, _settings: &Settings, report: &mut CheckR
                 "no_default_route",
                 data.id(),
                 "0.0.0.0/0",
-                format!("{} has no default route", data.name()),
+                if defaults.is_empty() {
+                    format!("{} has no default route", data.name())
+                } else {
+                    format!("{} does not use its default route", data.name())
+                },
             )
             .severity(if core { Severity::Info } else { Severity::Low })
             .detail(if core {
@@ -513,6 +523,30 @@ pub fn no_default_route(world: &World, _settings: &Settings, report: &mut CheckR
                  not in a default-free core that usually means the static default was lost, or \
                  the protocol that should advertise it is not."
             })
+            .evidence(
+                "Default routes not in use",
+                if defaults.is_empty() {
+                    "none".to_string()
+                } else {
+                    defaults
+                        .iter()
+                        .map(|route| {
+                            let by = [&route.next_hop, &route.interface]
+                                .into_iter()
+                                .map(|by| by.trim())
+                                .find(|by| !by.is_empty())
+                                .unwrap_or("?");
+                            let state = if route.disabled {
+                                "switched off"
+                            } else {
+                                "standing by or its next hop does not answer"
+                            };
+                            format!("by {by}: {state}")
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                },
+            )
             .evidence("Routes collected", routes.rows.len().to_string())
             .evidence(
                 "Protocols seen",

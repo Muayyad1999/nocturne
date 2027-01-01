@@ -115,8 +115,8 @@ use serde_json::Value;
 use crate::expr::{Context, Expressions};
 use crate::ifname;
 use crate::model::{
-    ArpEntry, Facts, Health, Interface, InventoryItem, Kind, MacEntry, Neighbor, QosClass, Radio,
-    RadioPeer, Route, Vlan,
+    AddressPool, ArpEntry, Facts, Health, Interface, InventoryItem, Kind, Lease, MacEntry,
+    Neighbor, QosClass, Radio, RadioPeer, Route, Vlan,
 };
 use crate::parse::{self, Row};
 use crate::policy::CommandClass;
@@ -132,12 +132,12 @@ pub trait Runner: Send {
 
 #[async_trait]
 impl Runner for CliSession {
-    /// Runs the command with [`CliSession::exec`]. Output that matches one of
+    /// Runs the command with [`CliSession::exec_verbatim`]. Output that matches one of
     /// the platform's error patterns becomes [`DriverError::Rejected`], whose
     /// error is the output from that line on: a listing that holds such a line
     /// in a comment goes on after it, and a refusal does not.
     async fn run(&mut self, command: &str) -> Result<String, DriverError> {
-        let output = self.exec(command).await?;
+        let output = self.exec_verbatim(command).await?;
         match output.error {
             Some(error) => {
                 let from = output
@@ -276,7 +276,20 @@ pub fn recorded_command(platform: &Platform, name: &str) -> Result<String, Strin
         .find(|step| {
             step.per.is_some() == interface.is_some() && command_slug(&step.command) == slug
         })
-        .ok_or("no collector of this profile runs a command with this file name")?;
+        .ok_or("no collector of this profile runs a command with this file name");
+    let step = match step {
+        Ok(step) => step,
+        Err(nobody) => {
+            let mut lookups = platform.profile.collect.values().flatten();
+            return lookups
+                .find_map(|step| {
+                    let mut commands = step.with.values().map(|lookup| lookup.command.trim());
+                    commands.find(|command| interface.is_none() && command_slug(command) == slug)
+                })
+                .map(str::to_string)
+                .ok_or(nobody.into());
+        }
+    };
     let Some(interface) = interface else {
         return Ok(step.command.trim().to_string());
     };
@@ -336,6 +349,11 @@ pub struct Snapshot {
     /// `Some(vec![])` is no peer registered on any radio.
     #[serde(default)]
     pub radio_peers: Option<Vec<RadioPeer>>,
+    /// `Some(vec![])` is a DHCP server nobody has an address from, or none.
+    #[serde(default)]
+    pub leases: Option<Vec<Lease>>,
+    #[serde(default)]
+    pub address_pools: Option<Vec<AddressPool>>,
     pub problems: Vec<Problem>,
     pub steps: Vec<StepReport>,
 }
@@ -350,7 +368,9 @@ pub struct Problem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProblemCode {
-    /// The profile defines no steps for this kind.
+    /// The profile defines no steps for this kind, or the device says that it
+    /// has no such list (`none_if`): nothing went wrong, and there is nothing
+    /// to read.
     Unsupported,
     /// No step that creates rows succeeded, or one that lists a radio stack
     /// did not: nothing is stored.
@@ -375,6 +395,8 @@ impl Snapshot {
             Kind::Qos => self.qos.is_some(),
             Kind::Radio => self.radio.is_some(),
             Kind::RadioPeers => self.radio_peers.is_some(),
+            Kind::Leases => self.leases.is_some(),
+            Kind::AddressPools => self.address_pools.is_some(),
         }
     }
 
@@ -404,6 +426,8 @@ impl Snapshot {
             Kind::Qos => many(&self.qos),
             Kind::Radio => many(&self.radio),
             Kind::RadioPeers => many(&self.radio_peers),
+            Kind::Leases => many(&self.leases),
+            Kind::AddressPools => many(&self.address_pools),
         }
     }
 
@@ -429,6 +453,11 @@ struct Mapped {
     first_field_error: Option<String>,
     /// `when` was not true of a row.
     left_out: bool,
+    /// Lines of the output that are part of no row: how many, and the first.
+    unread: usize,
+    first_unread: Option<String>,
+    /// The device said that it has no such list (`none_if`), in these words.
+    none: Option<String>,
 }
 
 /// The most radios a `per: row` step is run for in one collection. Each is a
@@ -532,8 +561,14 @@ impl Collector {
         step: &CollectStep,
         output: &str,
     ) -> Result<Vec<Row>, String> {
+        if let Some(lookup) = step.with.values().next() {
+            return Err(format!(
+                "this step also looks things up in `{}`, which the output of one command does not have",
+                lookup.command.trim()
+            ));
+        }
         let result = self
-            .read(platform, step, Ok(output.to_string()), None)
+            .read(platform, step, Ok(output.to_string()), None, &Row::new())
             .and_then(|mapped| match mapped.first_field_error {
                 Some(error) => Err(error),
                 None => Ok(mapped.rows),
@@ -548,10 +583,11 @@ impl Collector {
         step: &CollectStep,
         answer: Result<String, Failure>,
         facts: Option<&Value>,
+        lookups: &Row,
     ) -> Result<Mapped, String> {
         let (said, outcome) = match answer {
             Ok(output) => {
-                let outcome = self.map_rows(platform, step, &output, facts);
+                let outcome = self.map_rows(platform, step, &output, facts, lookups);
                 (Some(output), outcome)
             }
             Err(failure) => (failure.refusal, Err(failure.message)),
@@ -564,6 +600,10 @@ impl Collector {
             .map_or(true, |mapped| mapped.rows.iter().all(Row::is_empty));
         match said {
             Some(said) if nothing && radio::says_absent(step, &said) => Ok(Mapped::default()),
+            Some(said) if nothing && step.says_none(&said) => Ok(Mapped {
+                none: Some(said.trim().to_string()),
+                ..Mapped::default()
+            }),
             _ => outcome,
         }
     }
@@ -574,8 +614,15 @@ impl Collector {
         step: &CollectStep,
         output: &str,
         facts: Option<&Value>,
+        lookups: &Row,
     ) -> Result<Mapped, String> {
-        let parsed = parse_output(platform, step, output)?;
+        let (parsed, unread) = parse_output(
+            platform,
+            &step.command,
+            &step.parser,
+            step.lists_stack().is_some(),
+            output,
+        )?;
         // TextFSM names its values in capitals; let expressions use either spelling.
         let lower_case_aliases = matches!(step.parser, Parser::Ntc(_) | Parser::Textfsm(_));
         let when = step
@@ -584,6 +631,12 @@ impl Collector {
             .map(|condition| self.expressions.compile(condition))
             .transpose()
             .map_err(|err| format!("when: {err}"))?;
+        let each = step
+            .each
+            .as_deref()
+            .map(|list| self.expressions.compile(list))
+            .transpose()
+            .map_err(|err| format!("each: {err}"))?;
         let fields = step
             .map
             .iter()
@@ -597,10 +650,48 @@ impl Collector {
 
         let mut mapped = Mapped {
             rows: Vec::with_capacity(parsed.len()),
+            unread: unread.len(),
+            first_unread: unread.into_iter().next(),
             ..Mapped::default()
         };
+        let mut items = Vec::with_capacity(parsed.len());
         for (number, parsed_row) in parsed.into_iter().enumerate() {
-            let variables = variables(parsed_row, lower_case_aliases, facts);
+            let mut variables = variables(parsed_row, lower_case_aliases, facts);
+            if let Value::Object(variables) = &mut variables {
+                for (name, listing) in lookups {
+                    variables.insert(name.clone(), listing.clone());
+                }
+            }
+            let Some(each) = &each else {
+                items.push((number, variables));
+                continue;
+            };
+            let list = each
+                .eval(&Context::new(&variables))
+                .map_err(|err| format!("each: {err} (row {})", number + 1))?;
+            let list = match meaningful(list) {
+                None => {
+                    items.push((number, variables));
+                    continue;
+                }
+                Some(Value::Array(list)) => list,
+                Some(other) => {
+                    return Err(format!(
+                        "each: this is no list: {other} (row {})",
+                        number + 1
+                    ));
+                }
+            };
+            for (at, item) in list.into_iter().enumerate() {
+                let mut variables = variables.clone();
+                if let Value::Object(variables) = &mut variables {
+                    variables.insert("item".into(), item);
+                    variables.insert("at".into(), at.into());
+                }
+                items.push((number, variables));
+            }
+        }
+        for (number, variables) in items {
             let context = Context::new(&variables);
             if let Some(when) = &when
                 && !when
@@ -615,7 +706,9 @@ impl Collector {
                 && let Value::Object(variables) = variables
             {
                 row.extend(variables.into_iter().filter(|(name, value)| {
-                    !matches!(name.as_str(), "row" | "facts") && !is_blank(value)
+                    !matches!(name.as_str(), "row" | "facts")
+                        && !lookups.contains_key(name)
+                        && !is_blank(value)
                 }));
             }
             for (field, expression) in &fields {
@@ -683,6 +776,12 @@ impl Collector {
         let mut first_field_error: Option<String> = None;
         // Steps that read rows and placed none of them.
         let mut unmerged: Vec<String> = Vec::new();
+        // Steps that left lines of their output out of every row.
+        let mut skipped_lines: Vec<String> = Vec::new();
+        // What the device said to steps whose list it does not have, and
+        // whether a step that creates rows got another answer.
+        let mut none: Vec<String> = Vec::new();
+        let mut lists = false;
         // Radio stacks that could not be listed.
         let mut unread: Vec<&str> = Vec::new();
         // Radios a `per: row` step is for and was not run for: name → why.
@@ -796,10 +895,25 @@ impl Collector {
 
             let started = Instant::now();
             let answer = outputs.get(platform, command).await;
-            let outcome = self.read(platform, step, answer, facts);
+            let outcome = match outputs.lookups(platform, step, &answer).await {
+                Ok(lookups) => self.read(platform, step, answer, facts, &lookups),
+                Err(error) => Err(error),
+            };
             report.elapsed_ms = started.elapsed().as_millis() as u64;
             match outcome {
                 Ok(mut mapped) => {
+                    if let Some(said) = mapped.none.take() {
+                        none.push(format!("`{command}`: {said}"));
+                    } else if step.merge_on.is_none() || step.or_add {
+                        lists = true;
+                    }
+                    if let Some(first) = mapped.first_unread.take() {
+                        skipped_lines.push(format!(
+                            "`{command}`: {}, the first `{}`",
+                            plural(mapped.unread, "line"),
+                            beginning(&first, LINE_LIMIT)
+                        ));
+                    }
                     for row in &mut mapped.rows {
                         names.canonicalise(row);
                         if let Some(stack) = step.lists_stack()
@@ -848,20 +962,29 @@ impl Collector {
                         }
                         count
                     } else if let Some(key) = step.merge_on.as_deref() {
+                        let keys = step.merge_keys();
                         let mut own: Vec<&mut Row> = rows
                             .iter_mut()
                             .zip(&stacks)
                             .filter(|(_, stack)| **stack == step.stack.as_deref())
                             .map(|(row, _)| row)
                             .collect();
-                        let (merged, offered) = merge(&mut own, mapped.rows, key, &names, &model);
-                        if merged == 0 && offered > 0 {
+                        let Merged {
+                            merged,
+                            offered,
+                            unmatched,
+                        } = merge(&mut own, mapped.rows, &keys, &names, &model);
+                        if step.or_add {
+                            rows.extend(unmatched);
+                            stacks.resize(rows.len(), step.stack.as_deref());
+                            created = true;
+                        } else if merged == 0 && offered > 0 {
                             unmerged.push(format!(
                                 "`{command}` read {} but none of them matched an existing row on `{key}`",
                                 plural(offered, "row")
                             ));
                         }
-                        merged
+                        if step.or_add { offered } else { merged }
                     } else {
                         let count = mapped.rows.len();
                         rows.extend(mapped.rows);
@@ -879,6 +1002,9 @@ impl Collector {
                 Err(error) => {
                     let described = format!("`{command}`: {error}");
                     failures.push(described.clone());
+                    if step.merge_on.is_none() || step.or_add {
+                        lists = true;
+                    }
                     if let Some(stack) = step.lists_stack() {
                         unread.push(stack);
                     } else if step.optional {
@@ -926,6 +1052,16 @@ impl Collector {
             });
             return None;
         }
+        // Every list it might have been in is one the device does not know.
+        // That is no table without rows: it is said, once and in its words.
+        if !single && !lists && !none.is_empty() {
+            snapshot.problems.push(Problem {
+                kind,
+                code: ProblemCode::Unsupported,
+                message: format!("the device has no such list: {}", none.join("; ")),
+            });
+            return None;
+        }
         if single && rows.first().is_none_or(Row::is_empty) {
             snapshot.problems.push(Problem {
                 kind,
@@ -948,6 +1084,16 @@ impl Collector {
                     "{} added nothing: {}",
                     plural(unmerged.len(), "step"),
                     unmerged.join("; ")
+                ),
+            });
+        }
+        if !skipped_lines.is_empty() {
+            snapshot.problems.push(Problem {
+                kind,
+                code: ProblemCode::Partial,
+                message: format!(
+                    "not everything the device printed could be read, and what these lines say is missing: {}",
+                    skipped_lines.join("; ")
                 ),
             });
         }
@@ -1049,6 +1195,9 @@ impl Collector {
 /// are kept.
 const MESSAGE_LIMIT: usize = 2_000;
 
+/// The most characters of a line that is quoted because nothing could read it.
+const LINE_LIMIT: usize = 200;
+
 /// The first `limit` characters of a text, or all of it.
 fn beginning(text: &str, limit: usize) -> &str {
     text.char_indices()
@@ -1100,7 +1249,10 @@ impl Secrets {
             .collect
             .values()
             .flatten()
-            .map(|step| step.command.as_str())
+            .flat_map(|step| {
+                let others = step.with.values().map(|lookup| lookup.command.as_str());
+                std::iter::once(step.command.as_str()).chain(others)
+            })
             .collect();
         let mut spelled: Vec<(String, usize)> = Vec::new();
         let found = outputs
@@ -1321,6 +1473,42 @@ impl Outputs<'_> {
         output.lines().map(str::trim).find(|line| !line.is_empty())
     }
 
+    /// The listings a step looks things up in, by the name it knows them by:
+    /// each a map of rows by their `by` field, the first of two that have the
+    /// same. Not asked for where there is nothing to look up for.
+    async fn lookups(
+        &mut self,
+        platform: &Platform,
+        step: &CollectStep,
+        answer: &Result<String, Failure>,
+    ) -> Result<Row, String> {
+        let mut lookups = Row::new();
+        if answer
+            .as_ref()
+            .map_or(true, |output| output.trim().is_empty())
+        {
+            return Ok(lookups);
+        }
+        for (name, lookup) in &step.with {
+            let command = lookup.command.trim();
+            let described = |error: String| format!("`{command}`, which it needs: {error}");
+            let output = self
+                .get(platform, command)
+                .await
+                .map_err(|failure| described(failure.message))?;
+            let (rows, _) = parse_output(platform, command, &lookup.parser, false, &output)
+                .map_err(described)?;
+            let mut listing = Row::new();
+            for row in rows {
+                if let Some(key) = row.get(&lookup.by).map(key_text) {
+                    listing.entry(key).or_insert(Value::Object(row));
+                }
+            }
+            lookups.insert(name.clone(), Value::Object(listing));
+        }
+        Ok(lookups)
+    }
+
     async fn get(&mut self, platform: &Platform, command: &str) -> Result<String, Failure> {
         let verdict = platform.policy.classify(command);
         if verdict.class != CommandClass::ReadOnly {
@@ -1378,11 +1566,19 @@ impl Outputs<'_> {
     }
 }
 
-fn parse_output(platform: &Platform, step: &CollectStep, output: &str) -> Result<Vec<Row>, String> {
-    match &step.parser {
+/// The rows a parser reads from what a command printed, and the lines it could
+/// place in none of them. `lists_radios`: no rows mean that there is no radio.
+fn parse_output(
+    platform: &Platform,
+    command: &str,
+    parser: &Parser,
+    lists_radios: bool,
+    output: &str,
+) -> Result<(Vec<Row>, Vec<String>), String> {
+    let rows = match parser {
         Parser::Ntc(name) => parse::parse_ntc(
             platform.profile.ntc_platform.as_deref(),
-            step.command.trim(),
+            command.trim(),
             name,
             output,
         ),
@@ -1391,11 +1587,14 @@ fn parse_output(platform: &Platform, step: &CollectStep, output: &str) -> Result
             .map(|pattern| parse::parse_regex(&pattern, output))
             .map_err(|err| format!("invalid regular expression: {err}")),
         Parser::Kv => {
-            let rows = parse::parse_kv(output);
+            let listing = parse::read_kv(output);
+            if !listing.rows.is_empty() {
+                return Ok((listing.rows, listing.unread));
+            }
             // No rows from a listing that does list something: it is printed
             // in a form this parser does not read (a table). That is a read
             // that failed, and it must not pass for "the device has none".
-            if let Some(line) = parse::kv_unread_item(output).filter(|_| rows.is_empty()) {
+            if let Some(line) = parse::kv_unread_item(output) {
                 return Err(format!(
                     "the listing has items, but not in the `key=value` form this parser reads (is it printed as a table?); first: {line}"
                 ));
@@ -1403,16 +1602,17 @@ fn parse_output(platform: &Platform, step: &CollectStep, output: &str) -> Result
             // Nor may an answer nobody has declared, where an empty listing
             // means that the device has no radio.
             match parse::kv_other_text(output) {
-                Some(line) if rows.is_empty() && step.lists_stack().is_some() => Err(format!(
+                Some(line) if lists_radios => Err(format!(
                     "the device answered something that is neither a listing nor one of the step's `absent` answers: {line}"
                 )),
-                _ => Ok(rows),
+                _ => return Ok((listing.rows, listing.unread)),
             }
         }
         Parser::Colon => Ok(parse::parse_colon(output)),
         Parser::Json(path) => parse::parse_json(output, path),
         Parser::Raw => Ok(parse::parse_raw(output)),
-    }
+    };
+    rows.map(|rows| (rows, Vec::new()))
 }
 
 /// The variables a step's expressions see for one parsed row.
@@ -1511,7 +1711,11 @@ fn fill(existing: &mut Row, new: Row, model: &Row) {
     for (field, value) in new {
         let is_list = matches!(model.get(&field), Some(Value::Array(_)));
         match existing.get_mut(&field) {
-            Some(current) if is_list => extend_list(current, value),
+            // A list that may be unread is null in the model's empty row; that
+            // it is one is seen by what is in it.
+            Some(current) if is_list || (current.is_array() && value.is_array()) => {
+                extend_list(current, value);
+            }
             Some(Value::Object(current)) => {
                 if let Value::Object(incoming) = value {
                     let nested = match model.get(&field) {
@@ -1550,50 +1754,66 @@ fn extend_list(current: &mut Value, incoming: Value) {
     }
 }
 
-/// Merge each of `new` into the rows that have the same value in `key`.
-/// Returns how many of the new rows found a row to merge into.
+/// What [`merge`] did with the rows it was given.
+struct Merged {
+    /// How many found a row to go into.
+    merged: usize,
+    /// How many there were. The number that matters when the first is zero: a
+    /// step whose rows match nothing would otherwise look fine for months
+    /// while it contributes nothing.
+    offered: usize,
+    /// Those that found none, with the rows of the same key made one.
+    unmatched: Vec<Row>,
+}
+
+/// Merge each of `new` into the rows that have the same values in `keys`.
 ///
 /// Usually one row carries a key, and every new row with that key goes into
 /// it (several addresses for one interface). When the key occurs several
 /// times on both sides and equally often — the same listing parsed twice —
 /// the rows are paired in order instead, so that each keeps its own values.
-/// Enrich existing rows from `new`, matching on `key`.
-///
-/// Returns how many of `new`'s rows landed somewhere and how many were
-/// offered. The second number is the one that matters when the first is zero:
-/// a step whose rows match nothing is a silent no-op today, and that is
-/// exactly how a step can look fine for months while contributing nothing —
-/// the key is wrong, or the names normalise differently, or the output came
-/// from a different device than the rows it was meant to enrich.
 fn merge(
     rows: &mut [&mut Row],
     new: Vec<Row>,
-    key: &str,
+    keys: &[&str],
     names: &Names,
     model: &Row,
-) -> (usize, usize) {
-    let mut targets: HashMap<String, Vec<usize>> = HashMap::new();
+) -> Merged {
+    // `None` for a row that lacks one of them: it is like no other.
+    let key_of = |row: &Row| -> Option<Vec<String>> {
+        keys.iter()
+            .map(|key| {
+                row.get(*key)
+                    .filter(|value| !is_blank(value))
+                    .map(|value| names.match_key(key, value))
+            })
+            .collect()
+    };
+    let mut targets: HashMap<Vec<String>, Vec<usize>> = HashMap::new();
     for (position, row) in rows.iter().enumerate() {
-        if let Some(value) = row.get(key).filter(|value| !is_blank(value)) {
-            targets
-                .entry(names.match_key(key, value))
-                .or_default()
-                .push(position);
+        if let Some(key) = key_of(row) {
+            targets.entry(key).or_default().push(position);
         }
     }
     let offered = new.len();
-    let mut incoming: IndexMap<String, Vec<Row>> = IndexMap::new();
+    let mut incoming: IndexMap<Vec<String>, Vec<Row>> = IndexMap::new();
+    let mut unmatched = Vec::new();
     for row in new {
-        if let Some(value) = row.get(key).filter(|value| !is_blank(value)) {
-            incoming
-                .entry(names.match_key(key, value))
-                .or_default()
-                .push(row);
+        match key_of(&row) {
+            Some(key) => incoming.entry(key).or_default().push(row),
+            None => unmatched.push(row),
         }
     }
     let mut merged = 0;
-    for (value, group) in incoming {
-        let Some(positions) = targets.get(&value) else {
+    for (key, group) in incoming {
+        let Some(positions) = targets.get(&key) else {
+            let mut group = group.into_iter();
+            if let Some(mut first) = group.next() {
+                for row in group {
+                    fill(&mut first, row, model);
+                }
+                unmatched.push(first);
+            }
             continue;
         };
         merged += group.len();
@@ -1609,7 +1829,11 @@ fn merge(
             }
         }
     }
-    (merged, offered)
+    Merged {
+        merged,
+        offered,
+        unmatched,
+    }
 }
 
 /// How interface names are treated for one kind of row.
@@ -1752,6 +1976,8 @@ fn store(
         Kind::Qos => many!(qos),
         Kind::Radio => many!(radio),
         Kind::RadioPeers => many!(radio_peers),
+        Kind::Leases => many!(leases),
+        Kind::AddressPools => many!(address_pools),
     };
     let lost = judged
         .iter()

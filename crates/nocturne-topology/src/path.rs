@@ -14,7 +14,7 @@ use nocturne_app::App;
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::settings;
 use nocturne_drivers::ifname;
-use nocturne_drivers::model::Route;
+use nocturne_drivers::model::{Route, RouteAction};
 use serde::{Deserialize, Serialize};
 
 use crate::ask::{self, Asked, Named, called};
@@ -157,7 +157,9 @@ fn is_default_vrf(route: &Route) -> bool {
     route.vrf.is_empty() || route.vrf.eq_ignore_ascii_case("default")
 }
 
-/// The routes of a device that match an address, longest prefix first.
+/// The routes of a device that match an address, longest prefix first. One that
+/// is switched off, or stands by while another is used, carries nothing and is
+/// not among them.
 ///
 /// The default VRF is looked at first; another one is only used when nothing
 /// in the default table matches, and the caller says so in a note.
@@ -178,7 +180,7 @@ fn best_routes(routes: &[Route], destination: &str) -> (Vec<Route>, Option<u8>) 
 
 fn matching(routes: &[Route], destination: &str) -> (Vec<Route>, Option<u8>) {
     let mut matches: Vec<(u8, Route)> = Vec::new();
-    for route in routes {
+    for route in routes.iter().filter(|route| route.in_use()) {
         let Ok(info) = nocturne_tools::subnet::info(&route.prefix) else {
             continue;
         };
@@ -209,6 +211,45 @@ fn matching(routes: &[Route], destination: &str) -> (Vec<Route>, Option<u8>) {
     (best, Some(longest))
 }
 
+/// The routes to an address the device has and does not use, each as it would
+/// be said: what to look at when there is no other.
+fn unused_routes(routes: &[Route], destination: &str) -> Vec<String> {
+    routes
+        .iter()
+        .filter(|route| !route.in_use())
+        .filter_map(|route| {
+            let info = nocturne_tools::subnet::info(&route.prefix).ok()?;
+            nocturne_tools::subnet::contains(&info.cidr, destination)
+                .unwrap_or(false)
+                .then(|| {
+                    let state = if route.disabled {
+                        "switched off"
+                    } else {
+                        "not in use"
+                    };
+                    match route.next_hop.trim() {
+                        "" => format!("{} is {state}", route.prefix),
+                        hop => format!("{} by {hop} is {state}", route.prefix),
+                    }
+                })
+        })
+        .collect()
+}
+
+/// What a route that leads nowhere does with a packet, `None` for any other.
+fn discarding(action: RouteAction) -> Option<&'static str> {
+    match action {
+        RouteAction::Forward => None,
+        RouteAction::Blackhole => Some("throws it away without a word (blackhole)"),
+        RouteAction::Unreachable => {
+            Some("throws it away and answers that there is no way there (unreachable)")
+        }
+        RouteAction::Prohibit => {
+            Some("throws it away and answers that it is not allowed (prohibit)")
+        }
+    }
+}
+
 fn is_connected(route: &Route) -> bool {
     let protocol = route.protocol.to_ascii_lowercase();
     route.next_hop.trim().is_empty()
@@ -224,6 +265,9 @@ fn describe(route: &Route, prefix: Option<u8>) -> String {
     };
     if !route.protocol.is_empty() {
         detail.push_str(&format!(" ({})", route.protocol));
+    }
+    if route.action.discards() {
+        detail.push_str(&format!(", {}", route.action.as_str()));
     }
     if !route.next_hop.trim().is_empty() {
         detail.push_str(&format!(", next hop {}", route.next_hop.trim()));
@@ -462,7 +506,19 @@ fn walk(
                     routes.rows.len()
                 ),
             });
-            trace.stopped_because = Some(format!("{name} has no route to {destination}"));
+            let unused = unused_routes(&routes.rows, &destination);
+            trace.stopped_because = Some(if unused.is_empty() {
+                format!("{name} has no route to {destination}")
+            } else {
+                format!(
+                    "{name} has no route to {destination} in use: {}{}",
+                    unused[..unused.len().min(3)].join("; "),
+                    match unused.len().saturating_sub(3) {
+                        0 => String::new(),
+                        more => format!("; and {more} more"),
+                    }
+                )
+            });
             return trace;
         };
         if best.len() > 1 {
@@ -489,6 +545,25 @@ fn walk(
                  used is in VRF {}",
                 route.vrf
             ));
+        }
+
+        // Among routes of equal cost the first is followed; one that leads
+        // nowhere is the only one of its prefix.
+        if let Some(what) = discarding(route.action) {
+            trace.hops.push(Hop {
+                node: name.clone(),
+                device_id: Some(current.clone()),
+                in_interface: in_interface.clone(),
+                out_interface: None,
+                via: "route".to_string(),
+                detail: describe(&route, prefix),
+            });
+            trace.stopped_because = Some(format!(
+                "{name} has a route for {} that leads nowhere: whatever matches it, {destination} \
+                 too, it {what}",
+                route.prefix
+            ));
+            return trace;
         }
 
         if !is_connected(&route) {
@@ -720,6 +795,34 @@ mod tests {
         let (best, _) = best_routes(&routes, "10.1.2.3");
         assert_eq!(best.len(), 2, "the metric-30 path is not equal cost");
         assert_eq!(best[0].next_hop, "10.0.0.13".replace("13", "5"));
+    }
+
+    #[test]
+    fn a_route_that_is_switched_off_or_stands_by_is_never_the_best_one() {
+        let routes = vec![
+            Route {
+                disabled: true,
+                ..route("10.1.10.0/24", "static", "10.0.0.66", 1)
+            },
+            Route {
+                active: Some(false),
+                ..route("10.1.0.0/16", "static", "10.0.0.67", 1)
+            },
+            Route {
+                active: Some(true),
+                ..route("0.0.0.0/0", "static", "10.0.0.1", 1)
+            },
+        ];
+        let (best, prefix) = best_routes(&routes, "10.1.10.55");
+        assert_eq!((best.len(), prefix), (1, Some(0)));
+        assert_eq!(best[0].next_hop, "10.0.0.1");
+        assert_eq!(
+            unused_routes(&routes, "10.1.10.55"),
+            [
+                "10.1.10.0/24 by 10.0.0.66 is switched off",
+                "10.1.0.0/16 by 10.0.0.67 is not in use"
+            ]
+        );
     }
 
     #[test]

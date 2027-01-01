@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::profile::Platform;
-use crate::term::Screen;
+use crate::term::{Screen, Utf8Pieces};
 
 /// A duplex byte stream to a device's CLI.
 #[async_trait]
@@ -148,6 +148,10 @@ pub struct CliSession {
     channel: Box<dyn Channel>,
     platform: Arc<Platform>,
     screen: Screen,
+    /// The same bytes as text, for the transcript.
+    received: Utf8Pieces,
+    /// Keep the blanks at the ends of lines. See [`CliSession::exec_verbatim`].
+    verbatim: bool,
     /// Hostname part of the prompt, learned at login.
     host: String,
     prompt_line: String,
@@ -189,6 +193,8 @@ impl CliSession {
             channel,
             platform,
             screen: Screen::new(),
+            received: Utf8Pieces::new(),
+            verbatim: false,
             host: String::new(),
             prompt_line: String::new(),
             mode: Mode::Privileged,
@@ -346,6 +352,17 @@ impl CliSession {
     pub async fn exec(&mut self, command: &str) -> Result<CommandOutput, DriverError> {
         self.exec_with_timeout(command, self.default_timeout())
             .await
+    }
+
+    /// As [`CliSession::exec`], and where the platform's console breaks long
+    /// lines itself (`cli.wraps_lines`) the output keeps the blanks at the end
+    /// of each line. They tell a line broken between two words from one broken
+    /// inside a word, which whoever puts the line together again has to know.
+    pub async fn exec_verbatim(&mut self, command: &str) -> Result<CommandOutput, DriverError> {
+        self.verbatim = self.platform.profile.cli.wraps_lines;
+        let output = self.exec(command).await;
+        self.verbatim = false;
+        output
     }
 
     /// Run one exec-mode command; `idle` is how long the device may stay silent.
@@ -787,7 +804,11 @@ impl CliSession {
         let mut lines: Vec<String> = Vec::new();
         let mut answered: Option<String> = None;
         loop {
-            lines.extend(self.screen.take_lines());
+            lines.extend(if self.verbatim {
+                self.screen.take_lines_verbatim()
+            } else {
+                self.screen.take_lines()
+            });
             let line = self.screen.current_line();
             if line.is_empty()
                 && let Some(which) = targets
@@ -861,12 +882,7 @@ impl CliSession {
                     });
                 }
                 Ok(Ok(Some(data))) => {
-                    if let Some(tap) = &self.tap {
-                        let _ = tap.send(Transcript::Received {
-                            text: String::from_utf8_lossy(&data).into_owned(),
-                        });
-                    }
-                    self.screen.feed(&data);
+                    self.take_in(&data);
                 }
             }
         }
@@ -901,15 +917,20 @@ impl CliSession {
                 partial: self.screen.current_line(),
             }),
             Ok(Ok(Some(data))) => {
-                if let Some(tap) = &self.tap {
-                    let _ = tap.send(Transcript::Received {
-                        text: String::from_utf8_lossy(&data).into_owned(),
-                    });
-                }
-                self.screen.feed(&data);
+                self.take_in(&data);
                 Ok(true)
             }
         }
+    }
+
+    /// Hand what the device sent to the transcript and to the screen.
+    fn take_in(&mut self, data: &[u8]) {
+        let text = self.received.push(data);
+        // Empty when the piece was only the start of a letter.
+        if let Some(tap) = self.tap.as_ref().filter(|_| !text.is_empty()) {
+            let _ = tap.send(Transcript::Received { text });
+        }
+        self.screen.feed(data);
     }
 
     /// Swallow output that arrived between commands (log messages, redrawn prompts).
@@ -917,12 +938,7 @@ impl CliSession {
         while let Ok(Ok(Some(data))) =
             tokio::time::timeout(Duration::from_millis(2), self.channel.recv()).await
         {
-            if let Some(tap) = &self.tap {
-                let _ = tap.send(Transcript::Received {
-                    text: String::from_utf8_lossy(&data).into_owned(),
-                });
-            }
-            self.screen.feed(&data);
+            self.take_in(&data);
         }
         self.screen.take_lines();
     }

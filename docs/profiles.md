@@ -448,6 +448,7 @@ go on showing that name.
 | `save` | Commands that persist the running configuration. Empty means nothing needs saving — say so in a comment, so the next reader knows it is not an oversight. |
 | `running`, `startup` | Commands that print each configuration. Leave `running` empty for a platform that has no such thing. |
 | `ignore` | Patterns for lines to drop from a fetched configuration. **This is what makes two fetches of an unchanged device compare equal**: timestamps, byte counts, "Last configuration change at …", RouterOS's dated export header, log lines a console printed into the listing. |
+| `grouped` | For a notation of one command to a line that sometimes prints an item over several: `menu` matches a line that names the menu alone, `remark` the lines between, `command` the command that belongs to the menu. The command is put behind its menu and the remarks are left out. RouterOS does this while it has something to say about an item (`# inactive time` for a firewall rule outside its hours), so without it the configuration would change twice a day by itself. |
 | `errors` | Patterns for a rejected configuration line, when they differ from `cli.errors`. |
 | `answers` | Questions asked while configuring. |
 | `guard` | The platform's dead-man switch: `name`, `arm` (with `{minutes}`), `disarm`, `effect`. `reload in 5` on IOS, `commit confirmed` on Junos. If the platform has none that can be armed by sending a command, leave it out and say why — do not invent one. |

@@ -1,0 +1,152 @@
+Flags: X - disabled; I - invalid; D - dynamic; L - local; E - external 
+ 0   DL  mac-address=FE:E9:34:C8:86:32 interface=br-campus bridge=br-campus on-interface=br-campus 
+
+ 1   DL  mac-address=FE:E9:34:C8:86:32 vid=1 interface=br-campus bridge=br-campus on-interface=br-campus 
+
+ 2  I    mac-address=02:AA:30:00:00:80 vid=30 interface=trunk-b1 bridge=br-campus 
+
+ 3   DL  mac-address=FE:E9:34:C8:86:32 vid=30 interface=br-campus bridge=br-campus on-interface=br-campus 
+
+ 4 XI    mac-address=02:AA:30:00:00:81 vid=40 interface=trunk-b1 bridge=br-campus 
+
+ 5   DL  mac-address=FE:E9:34:C8:86:32 vid=40 interface=br-campus bridge=br-campus on-interface=br-campus 
+
+ 6   DL  mac-address=52:DD:5E:B2:9F:DA interface=jisr-\D8\AC\D8\B3\D8\B1 bridge=jisr-\D8\AC\D8\B3\D8\B1 on-interface=jisr-\D8\AC\D8\B3\D8\B1 
+
+ 7   DL  mac-address=1A:13:7B:E4:73:67 interface=b\D9\83$x "q" = y bridge=b\D9\83$x "q" = y on-interface=b\D9\83$x "q" = y 
+
+ 8   DL  mac-address=F6:AD:0C:F7:AB:08 interface=d-letters bridge=d-letters on-interface=d-letters 
+
+ 9   DL  mac-address=82:A6:68:64:ED:CB interface=d-letters1 bridge=d-letters1 on-interface=d-letters1 
+
+10   DL  mac-address=AA:FE:F3:2E:AD:30 interface=d-space0 bridge=d-space0 on-interface=d-space0 
+
+11   DL  mac-address=52:58:F8:08:0D:82 interface=d-space1 bridge=d-space1 on-interface=d-space1 
+
+12   DL  mac-address=B6:43:02:2C:93:91 interface=d-space2 bridge=d-space2 on-interface=d-space2 
+
+13   DL  mac-address=9A:0D:74:A0:78:02 interface=d-space3 bridge=d-space3 on-interface=d-space3 
+
+14   DL  mac-address=3E:23:27:6A:2D:5E interface=d-two bridge=d-two on-interface=d-two 
+
+15   DL  mac-address=C2:33:1B:9A:3E:CD interface=vx0-of-the-building-0 bridge=vx0-of-the-building-0 on-interface=vx0-of-the-building-0 
+
+16   DL  mac-address=9E:BF:D2:E5:60:C4 interface=vx1-of-the-building-1 bridge=vx1-of-the-building-1 on-interface=vx1-of-the-building-1 
+
+17   DL  mac-address=22:E1:78:1A:7D:D4 interface=vx2-of-the-building-2 bridge=vx2-of-the-building-2 on-interface=vx2-of-the-building-2 
+
+18   DL  mac-address=7E:1F:71:86:A1:5B interface=vx3-of-the-building-3 bridge=vx3-of-the-building-3 on-interface=vx3-of-the-building-3 
+
+19   DL  mac-address=36:24:6B:EF:C2:C4 interface=vx4-of-the-building-4 bridge=vx4-of-the-building-4 on-interface=vx4-of-the-building-4 
+
+20   DL  mac-address=9E:44:96:BB:EF:E5 interface=vx5-of-the-building-5 bridge=vx5-of-the-building-5 on-interface=vx5-of-the-building-5 
+
+21   DL  mac-address=BA:68:7F:0C:68:DD interface=vx6-of-the-building-6 bridge=vx6-of-the-building-6 on-interface=vx6-of-the-building-6 
+
+22   DL  mac-address=76:D1:F0:29:C6:CE interface=vx7-of-the-building-0 bridge=vx7-of-the-building-0 on-interface=vx7-of-the-building-0 
+
+23   DL  mac-address=AE:AF:06:B3:10:19 interface=vx8-of-the-building-1 bridge=vx8-of-the-building-1 on-interface=vx8-of-the-building-1 
+
+24   DL  mac-address=7A:1D:6B:9F:81:75 interface=vx9-of-the-building-2 bridge=vx9-of-the-building-2 on-interface=vx9-of-the-building-2 
+
+25   DL  mac-address=FA:C5:97:12:AB:7C interface=vx10-of-the-building-3 bridge=vx10-of-the-building-3 on-interface=vx10-of-the-building-3 
+
+26   DL  mac-address=CA:25:C9:36:A0:2B interface=vx11-of-the-building-4 bridge=vx11-of-the-building-4 on-interface=vx11-of-the-building-4 
+
+27   DL  mac-address=9A:2D:71:C0:D3:EA interface=vx12-of-the-building-5 bridge=vx12-of-the-building-5 on-interface=vx12-of-the-building-5 
+
+28   DL  mac-address=1A:1F:69:BF:26:67 interface=vx13-of-the-building-6 bridge=vx13-of-the-building-6 on-interface=vx13-of-the-building-6 
+
+29   DL  mac-address=AA:08:9A:36:25:94 interface=vx14-of-the-building-0 bridge=vx14-of-the-building-0 on-interface=vx14-of-the-building-0 
+
+30   DL  mac-address=02:FA:FC:F7:A4:03 interface=vx15-of-the-building-1 bridge=vx15-of-the-building-1 on-interface=vx15-of-the-building-1 
+
+31   DL  mac-address=F2:B1:EB:B3:A0:9B interface=vx16-of-the-building-2 bridge=vx16-of-the-building-2 on-interface=vx16-of-the-building-2 
+
+32   DL  mac-address=8A:51:12:00:20:7B interface=vx17-of-the-building-3 bridge=vx17-of-the-building-3 on-interface=vx17-of-the-building-3 
+
+33   DL  mac-address=3E:D3:AF:8D:15:A9 interface=vx18-of-the-building-4 bridge=vx18-of-the-building-4 on-interface=vx18-of-the-building-4 
+
+34   DL  mac-address=B6:2C:DF:98:F3:F7 interface=vx19-of-the-building-5 bridge=vx19-of-the-building-5 on-interface=vx19-of-the-building-5 
+
+35   DL  mac-address=9E:D5:7E:20:F8:E4 interface=vx20-of-the-building-6 bridge=vx20-of-the-building-6 on-interface=vx20-of-the-building-6 
+
+36   DL  mac-address=CE:B6:58:5F:A9:9C interface=vx21-of-the-building-0 bridge=vx21-of-the-building-0 on-interface=vx21-of-the-building-0 
+
+37   DL  mac-address=D2:DB:F2:26:0D:7D interface=vx22-of-the-building-1 bridge=vx22-of-the-building-1 on-interface=vx22-of-the-building-1 
+
+38   DL  mac-address=C6:98:F0:B9:39:6A interface=vx23-of-the-building-2 bridge=vx23-of-the-building-2 on-interface=vx23-of-the-building-2 
+
+39   DL  mac-address=AE:8A:32:14:02:4B interface=vx24-of-the-building-3 bridge=vx24-of-the-building-3 on-interface=vx24-of-the-building-3 
+
+40   DL  mac-address=3E:ED:8F:1D:0A:D5 interface=vx25-of-the-building-4 bridge=vx25-of-the-building-4 on-interface=vx25-of-the-building-4 
+
+41   DL  mac-address=4E:BC:B9:87:1A:3F interface=vx26-of-the-building-5 bridge=vx26-of-the-building-5 on-interface=vx26-of-the-building-5 
+
+42   DL  mac-address=72:9E:FF:21:5B:DF interface=vx27-of-the-building-6 bridge=vx27-of-the-building-6 on-interface=vx27-of-the-building-6 
+
+43   DL  mac-address=02:E9:9C:33:AB:54 interface=vx28-of-the-building-0 bridge=vx28-of-the-building-0 on-interface=vx28-of-the-building-0 
+
+44   DL  mac-address=F2:A8:AF:92:32:CB interface=vx29-of-the-building-1 bridge=vx29-of-the-building-1 on-interface=vx29-of-the-building-1 
+
+45   DL  mac-address=26:76:EE:89:34:B3 interface=vx30-of-the-building-2 bridge=vx30-of-the-building-2 on-interface=vx30-of-the-building-2 
+
+46   DL  mac-address=AE:BE:C0:E9:C1:5C interface=vx31-of-the-building-3 bridge=vx31-of-the-building-3 on-interface=vx31-of-the-building-3 
+
+47   DL  mac-address=CE:75:D1:C7:1B:B9 interface=vx32-of-the-building-4 bridge=vx32-of-the-building-4 on-interface=vx32-of-the-building-4 
+
+48   DL  mac-address=92:49:C6:06:59:CA interface=vx33-of-the-building-5 bridge=vx33-of-the-building-5 on-interface=vx33-of-the-building-5 
+
+49   DL  mac-address=3A:B8:23:0B:86:40 interface=vx34-of-the-building-6 bridge=vx34-of-the-building-6 on-interface=vx34-of-the-building-6 
+
+50   DL  mac-address=22:4C:7B:9A:60:AB interface=vx35-of-the-building-0 bridge=vx35-of-the-building-0 on-interface=vx35-of-the-building-0 
+
+51   DL  mac-address=7A:C6:CB:D0:89:88 interface=vx36-of-the-building-1 bridge=vx36-of-the-building-1 on-interface=vx36-of-the-building-1 
+
+52   DL  mac-address=2A:D6:E0:F3:47:87 interface=vx37-of-the-building-2 bridge=vx37-of-the-building-2 on-interface=vx37-of-the-building-2 
+
+53   DL  mac-address=56:88:77:72:F1:BC interface=vx38-of-the-building-3 bridge=vx38-of-the-building-3 on-interface=vx38-of-the-building-3 
+
+54   DL  mac-address=7A:E1:F9:53:16:2C interface=vx39-of-the-building-4 bridge=vx39-of-the-building-4 on-interface=vx39-of-the-building-4 
+
+55   DL  mac-address=52:87:A4:14:6D:B3 interface=vx40-of-the-building-5 bridge=vx40-of-the-building-5 on-interface=vx40-of-the-building-5 
+
+56   DL  mac-address=9E:6B:74:CE:F0:58 interface=vx41-of-the-building-6 bridge=vx41-of-the-building-6 on-interface=vx41-of-the-building-6 
+
+57   DL  mac-address=CE:34:D8:BE:52:C0 interface=vx42-of-the-building-0 bridge=vx42-of-the-building-0 on-interface=vx42-of-the-building-0 
+
+58   DL  mac-address=66:06:C4:01:2C:0B interface=vx43-of-the-building-1 bridge=vx43-of-the-building-1 on-interface=vx43-of-the-building-1 
+
+59   DL  mac-address=B2:D9:2A:1F:1A:A6 interface=vx44-of-the-building-2 bridge=vx44-of-the-building-2 on-interface=vx44-of-the-building-2 
+
+60   DL  mac-address=D6:A1:1B:5C:11:39 interface=vx45-of-the-building-3 bridge=vx45-of-the-building-3 on-interface=vx45-of-the-building-3 
+
+61   DL  mac-address=AE:83:DF:91:D2:FD interface=vx46-of-the-building-4 bridge=vx46-of-the-building-4 on-interface=vx46-of-the-building-4 
+
+62   DL  mac-address=EA:E6:69:91:F0:35 interface=vx47-of-the-building-5 bridge=vx47-of-the-building-5 on-interface=vx47-of-the-building-5 
+
+63   DL  mac-address=F2:B4:0B:07:78:BB interface=vx48-of-the-building-6 bridge=vx48-of-the-building-6 on-interface=vx48-of-the-building-6 
+
+64   DL  mac-address=BE:0B:71:78:56:3F interface=vx49-of-the-building-0 bridge=vx49-of-the-building-0 on-interface=vx49-of-the-building-0 
+
+65   DL  mac-address=26:EB:5D:37:67:63 interface=vx50-of-the-building-1 bridge=vx50-of-the-building-1 on-interface=vx50-of-the-building-1 
+
+66   DL  mac-address=56:2F:DD:E3:7E:CF interface=vx51-of-the-building-2 bridge=vx51-of-the-building-2 on-interface=vx51-of-the-building-2 
+
+67   DL  mac-address=B6:66:5B:E2:85:0D interface=vx52-of-the-building-3 bridge=vx52-of-the-building-3 on-interface=vx52-of-the-building-3 
+
+68   DL  mac-address=FA:9D:02:2C:49:32 interface=vx53-of-the-building-4 bridge=vx53-of-the-building-4 on-interface=vx53-of-the-building-4 
+
+69   DL  mac-address=66:49:B6:AD:53:3D interface=vx54-of-the-building-5 bridge=vx54-of-the-building-5 on-interface=vx54-of-the-building-5 
+
+70   DL  mac-address=86:2B:F9:4C:B2:51 interface=vx55-of-the-building-6 bridge=vx55-of-the-building-6 on-interface=vx55-of-the-building-6 
+
+71   DL  mac-address=3E:B2:1A:B7:A6:E5 interface=vx56-of-the-building-0 bridge=vx56-of-the-building-0 on-interface=vx56-of-the-building-0 
+
+72   DL  mac-address=3A:3D:9C:E0:22:D9 interface=vx57-of-the-building-1 bridge=vx57-of-the-building-1 on-interface=vx57-of-the-building-1 
+
+73   DL  mac-address=BE:EB:33:22:0F:58 interface=vx58-of-the-building-2 bridge=vx58-of-the-building-2 on-interface=vx58-of-the-building-2 
+
+74   DL  mac-address=F6:12:BC:56:40:42 interface=vx59-of-the-building-3 bridge=vx59-of-the-building-3 on-interface=vx59-of-the-building-3 
+
+75   DL  mac-address=D2:F2:54:F0:B2:40 interface=odd,name w, commas bridge=odd,name w, commas on-interface=odd,name w, commas 

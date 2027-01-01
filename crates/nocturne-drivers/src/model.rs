@@ -31,10 +31,15 @@ pub enum Kind {
     // nests one level only, a master can hold several peers, and the two
     // reads fail independently.
     RadioPeers,
+    /// Addresses a DHCP server on the device handed out or keeps for somebody,
+    /// one row per client ([`Lease`]).
+    Leases,
+    /// Ranges the device hands addresses out from ([`AddressPool`]).
+    AddressPools,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 14] = [
         Kind::Facts,
         Kind::Interfaces,
         Kind::Neighbors,
@@ -47,6 +52,8 @@ impl Kind {
         Kind::Qos,
         Kind::Radio,
         Kind::RadioPeers,
+        Kind::Leases,
+        Kind::AddressPools,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -63,6 +70,8 @@ impl Kind {
             Kind::Qos => "qos",
             Kind::Radio => "radio",
             Kind::RadioPeers => "radio_peers",
+            Kind::Leases => "leases",
+            Kind::AddressPools => "address_pools",
         }
     }
 
@@ -88,6 +97,8 @@ impl Kind {
             Kind::Qos => serde_json::to_value(QosClass::default()),
             Kind::Radio => serde_json::to_value(Radio::default()),
             Kind::RadioPeers => serde_json::to_value(RadioPeer::default()),
+            Kind::Leases => serde_json::to_value(Lease::default()),
+            Kind::AddressPools => serde_json::to_value(AddressPool::default()),
         };
         match row {
             Ok(serde_json::Value::Object(row)) => row,
@@ -106,10 +117,13 @@ impl Kind {
         match self {
             Kind::Interfaces => &["name", "parent", "members"],
             Kind::Neighbors => &["local_interface"],
-            Kind::Vlans => &["interfaces"],
+            Kind::Vlans => &["interfaces", "parent", "tagged", "untagged"],
             Kind::MacTable => &["interface", "bridge"],
             Kind::Radio => &["interface", "virtual_of"],
-            Kind::Arp | Kind::Routes | Kind::Qos | Kind::RadioPeers => &["interface"],
+            Kind::AddressPools => &["interfaces"],
+            Kind::Arp | Kind::Routes | Kind::Qos | Kind::RadioPeers | Kind::Leases => {
+                &["interface"]
+            }
             Kind::Facts | Kind::Health | Kind::Inventory => &[],
         }
     }
@@ -167,6 +181,13 @@ pub struct Interface {
     pub ipv4: Vec<String>,
     #[serde(deserialize_with = "lenient::strings")]
     pub ipv6: Vec<String>,
+    /// Addresses of either family that are configured here and not in use,
+    /// where the profile reads them: switched off themselves, or on an
+    /// interface that is. The device does not answer on them, so they are in
+    /// neither of the two lists above; and nobody else may be given one. In
+    /// CIDR form.
+    #[serde(deserialize_with = "lenient::strings")]
+    pub addresses_off: Vec<String>,
     /// "access", "trunk", "routed" or empty when unknown.
     #[serde(deserialize_with = "lenient::string")]
     pub mode: String,
@@ -232,11 +253,18 @@ pub struct Neighbor {
     pub platform: String,
     #[serde(deserialize_with = "lenient::string")]
     pub address: String,
-    /// "cdp", "lldp", "mndp", …
+    /// What it was heard by: "cdp", "lldp", "mndp", …, several with a comma
+    /// between them. Empty when the listing does not say.
     #[serde(deserialize_with = "lenient::string")]
     pub protocol: String,
     #[serde(deserialize_with = "lenient::string")]
     pub capabilities: String,
+    /// The version of its software, as it tells it.
+    #[serde(deserialize_with = "lenient::opt_string")]
+    pub version: Option<String>,
+    /// How long it had been running when it was last heard, where it tells.
+    #[serde(deserialize_with = "lenient::opt_u64")]
+    pub uptime_s: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -248,8 +276,20 @@ pub struct Vlan {
     pub name: String,
     #[serde(deserialize_with = "lenient::string")]
     pub status: String,
+    /// Every interface the VLAN is on, as far as the listing says.
     #[serde(deserialize_with = "lenient::strings")]
     pub interfaces: Vec<String>,
+    /// The bridge or interface whose tags these are, where a device keeps
+    /// several sets of VLANs apart (RouterOS: VLAN 30 of one bridge has nothing
+    /// to do with VLAN 30 of another). Absent means the listing did not say.
+    #[serde(deserialize_with = "lenient::opt_string")]
+    pub parent: Option<String>,
+    /// Those of `interfaces` the VLAN is on with its tag, and those it is on
+    /// without, where the listing tells them apart.
+    #[serde(deserialize_with = "lenient::opt_strings")]
+    pub tagged: Option<Vec<String>>,
+    #[serde(deserialize_with = "lenient::opt_strings")]
+    pub untagged: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -310,6 +350,143 @@ pub struct Route {
     /// counts.
     #[serde(deserialize_with = "lenient::opt_bool")]
     pub active: Option<bool>,
+    /// What the device does with what it matches. Most send it on, and a
+    /// listing that says nothing else means that.
+    pub action: RouteAction,
+    /// Somebody switched it off: it is configured and does nothing.
+    pub disabled: bool,
+}
+
+impl Route {
+    /// Whether traffic may follow this route now, or end at it: not one that is
+    /// switched off, and not one that stands by while another is used.
+    ///
+    /// Whoever reasons about where traffic goes asks this first. A route the
+    /// listing says nothing about counts.
+    pub fn in_use(&self) -> bool {
+        !self.disabled && self.active != Some(false)
+    }
+}
+
+/// What a device does with what a route matches.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteAction {
+    /// Sends it to the next hop, or out of the interface.
+    #[default]
+    Forward,
+    /// Throws it away and tells nobody (`blackhole`, a route to `Null0`).
+    Blackhole,
+    /// Throws it away and tells the sender that there is no way there.
+    Unreachable,
+    /// Throws it away and tells the sender that it is not allowed.
+    Prohibit,
+}
+
+impl RouteAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RouteAction::Forward => "forward",
+            RouteAction::Blackhole => "blackhole",
+            RouteAction::Unreachable => "unreachable",
+            RouteAction::Prohibit => "prohibit",
+        }
+    }
+
+    /// Nothing that matches the route gets any further.
+    pub fn discards(self) -> bool {
+        self != RouteAction::Forward
+    }
+}
+
+/// What a DHCP server on the device knows of one client.
+// No struct-level `#[serde(default)]`: nothing may be assumed of a row that
+// does not say how things stand, so it is refused.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Lease {
+    /// Empty where the client is kept no address in particular: a reservation
+    /// that gives it any one of a `pool`.
+    #[serde(default, deserialize_with = "lenient::string")]
+    pub address: String,
+    /// Empty where the client tells itself by something else (`client_id`).
+    #[serde(default, deserialize_with = "lenient::string")]
+    pub mac: String,
+    #[serde(default, deserialize_with = "lenient::opt_string")]
+    pub client_id: Option<String>,
+    /// What the client calls itself. It may say anything.
+    #[serde(default, deserialize_with = "lenient::opt_string")]
+    pub name: Option<String>,
+    /// What somebody wrote beside it on the device.
+    #[serde(default, deserialize_with = "lenient::opt_string")]
+    pub comment: Option<String>,
+    pub state: LeaseState,
+    /// Somebody wrote down that this client gets this address, whether it has
+    /// it just now (`active`) or not (`reserved`).
+    #[serde(default)]
+    pub reserved: bool,
+    /// Written down and switched off: the server acts as if it were not there.
+    #[serde(default)]
+    pub disabled: bool,
+    /// The server is told to give this client nothing.
+    #[serde(default)]
+    pub blocked: bool,
+    /// For how many seconds more the client has it, counted from the moment of
+    /// the reading, where the listing says it so (RouterOS).
+    #[serde(default, deserialize_with = "lenient::opt_u64")]
+    pub expires_in_s: Option<u64>,
+    /// Until when, as the listing prints it, where it prints a date: by the
+    /// device's own clock, which no listing says the time zone of (IOS).
+    #[serde(default, deserialize_with = "lenient::opt_string")]
+    pub expires: Option<String>,
+    /// The interface the client is behind.
+    #[serde(default, deserialize_with = "lenient::string")]
+    pub interface: String,
+    /// The server on the device, where it can have several with a name.
+    #[serde(default, deserialize_with = "lenient::opt_string")]
+    pub server: Option<String>,
+    /// The pool the address is taken from, where the listing says.
+    #[serde(default, deserialize_with = "lenient::opt_string")]
+    pub pool: Option<String>,
+}
+
+/// How things stand between a DHCP server and a client.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LeaseState {
+    /// The client has the address.
+    Active,
+    /// It was offered the address and has not taken it yet.
+    Offered,
+    /// The address is kept for it, and it does not have it now.
+    #[default]
+    Reserved,
+    /// Its time is over.
+    Expired,
+    /// The server found the address in use by somebody it did not give it to.
+    Busy,
+}
+
+/// A range, or several, that a device hands addresses out from: to the clients
+/// of a DHCP server, or to whoever signs in from outside.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AddressPool {
+    #[serde(deserialize_with = "lenient::string")]
+    pub name: String,
+    /// `10.0.0.100-10.0.0.200`, or a network in CIDR form.
+    #[serde(deserialize_with = "lenient::strings")]
+    pub ranges: Vec<String>,
+    /// Where it goes on when this one is used up.
+    #[serde(deserialize_with = "lenient::opt_string")]
+    pub next_pool: Option<String>,
+    /// The interfaces a DHCP server hands them out on. Empty where none that is
+    /// switched on does.
+    #[serde(deserialize_with = "lenient::strings")]
+    pub interfaces: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

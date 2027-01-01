@@ -62,7 +62,7 @@ use nocturne_app::model::{Device, Transport};
 use nocturne_app::{App, AppBuilder, NoParams, credentials};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 
 use crate::model::{AnsibleStatus, DeviceResult, DeviceState, Run, RunKind, Selector, StepResult};
 use crate::runner::Fanout;
@@ -117,6 +117,21 @@ fn find_executable(settings: &Settings) -> Option<PathBuf> {
                 .find(|candidate| candidate.is_file())
         })
     })
+}
+
+/// The next line a program wrote, `None` at the end. Bytes that are not UTF-8
+/// are shown as the damage they are: read as text, one of them would end the
+/// output there, and what the play did after it would be missing.
+async fn next_line(stream: &mut (impl AsyncBufRead + Unpin)) -> Option<String> {
+    let mut line = Vec::new();
+    match stream.read_until(b'\n', &mut line).await {
+        Ok(0) | Err(_) => None,
+        Ok(_) => {
+            let text = String::from_utf8_lossy(&line);
+            let text = text.strip_suffix('\n').unwrap_or(&text);
+            Some(text.strip_suffix('\r').unwrap_or(text).to_string())
+        }
+    }
 }
 
 async fn first_line(path: &Path, args: &[&str]) -> Option<String> {
@@ -1017,16 +1032,16 @@ async fn execute(
         };
         let out = async {
             if let Some(stream) = stream {
-                let mut lines = BufReader::new(stream).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
+                let mut stream = BufReader::new(stream);
+                while let Some(line) = next_line(&mut stream).await {
                     handle(line, "info", &ctx, &transcript);
                 }
             }
         };
         let errs = async {
             if let Some(stream) = err_stream {
-                let mut lines = BufReader::new(stream).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
+                let mut stream = BufReader::new(stream);
+                while let Some(line) = next_line(&mut stream).await {
                     handle(line, "error", &ctx, &transcript);
                 }
             }
@@ -1293,5 +1308,15 @@ mod tests {
         assert!(refuse_argument("--limit").is_some());
         assert!(refuse_argument("--diff").is_none());
         assert!(refuse_argument("-vv").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_byte_that_is_no_text_does_not_end_the_output() {
+        let mut out: &[u8] = b"PLAY [b\xc3\xbcro]\r\nlatin b\xfcro\n\nlast";
+        let mut lines = Vec::new();
+        while let Some(line) = next_line(&mut out).await {
+            lines.push(line);
+        }
+        assert_eq!(lines, ["PLAY [b\u{fc}ro]", "latin b\u{fffd}ro", "", "last"]);
     }
 }

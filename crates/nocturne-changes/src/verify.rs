@@ -656,10 +656,18 @@ fn route_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check {
             not_run: true,
         };
     };
+    // A route that is switched off or stands by was carrying nothing, and one
+    // that is now has gone for whoever used it.
+    let used = |routes: &[Route]| -> Vec<Route> {
+        let used = routes.iter().filter(|route| route.in_use());
+        used.cloned().collect()
+    };
+    let (before, after) = (used(before), used(after));
     let key = |route: &Route| {
         (
             route.prefix.trim().to_ascii_lowercase(),
             route.next_hop.trim().to_ascii_lowercase(),
+            route.action,
         )
     };
     let after_keys: BTreeSet<_> = after.iter().map(key).collect();

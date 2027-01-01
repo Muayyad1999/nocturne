@@ -72,6 +72,8 @@ const KIND_SHORT: Record<Kind, string> = {
   routes: 'routes',
   health: 'health',
   inventory: 'hardware',
+  leases: 'DHCP leases',
+  address_pools: 'address pools',
 };
 
 /** The skeleton a new profile starts from. */

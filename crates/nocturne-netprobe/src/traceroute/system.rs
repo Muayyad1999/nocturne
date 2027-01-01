@@ -100,17 +100,22 @@ async fn attempt(
         * u32::from(options.probes.max(3))
         + Duration::from_secs(5);
     let reading = async {
-        let mut lines = BufReader::new(stdout).lines();
-        while let Some(line) = lines.next_line().await? {
-            for hop in parser.feed(&line) {
+        // By bytes: a Windows in another language writes its own code page, and
+        // one such letter must not end the trace.
+        let mut stdout = BufReader::new(stdout);
+        let mut line = Vec::new();
+        while stdout.read_until(b'\n', &mut line).await? > 0 {
+            let text = String::from_utf8_lossy(&std::mem::take(&mut line)).into_owned();
+            for hop in parser.feed(text.trim_end_matches(['\r', '\n'])) {
                 record(trace, hop, options.resolve_names).await;
             }
         }
         if let Some(hop) = parser.finish() {
             record(trace, hop, options.resolve_names).await;
         }
-        let mut said = String::new();
-        stderr.read_to_string(&mut said).await?;
+        let mut said = Vec::new();
+        stderr.read_to_end(&mut said).await?;
+        let said = String::from_utf8_lossy(&said).into_owned();
         let status = child.wait().await?;
         Ok::<_, std::io::Error>((status.success(), said))
     };

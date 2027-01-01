@@ -1,0 +1,16 @@
+                   uptime: 26m16s
+                  version: 6.49.17 (stable)
+               build-time: Aug/07/2024 11:47:14
+              free-memory: 199.2MiB
+             total-memory: 224.0MiB
+                      cpu: QEMU
+                cpu-count: 1
+            cpu-frequency: 2700MHz
+                 cpu-load: 27%
+           free-hdd-space: 31.0MiB
+          total-hdd-space: 63.5MiB
+  write-sect-since-reboot: 9592
+         write-sect-total: 9593
+        architecture-name: x86_64
+               board-name: CHR
+                 platform: MikroTik

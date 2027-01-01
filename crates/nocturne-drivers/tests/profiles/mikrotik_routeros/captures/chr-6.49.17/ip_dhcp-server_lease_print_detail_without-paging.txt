@@ -1,0 +1,29 @@
+Flags: X - disabled, R - radius, D - dynamic, B - blocked 
+ 0   ;;; printer طابعة
+     address=10.30.0.50 mac-address=02:AA:30:00:00:50 address-lists="" server=dhcp30 dhcp-option="" status=waiting last-seen=never 
+
+ 1 X ;;; left the building
+     address=10.30.0.51 mac-address=02:AA:30:00:00:51 address-lists="" server=dhcp30 dhcp-option="" status=waiting last-seen=never 
+
+ 2 B address=10.30.0.52 mac-address=02:AA:30:00:00:52 address-lists="" server=dhcp30 block-access=yes dhcp-option="" status=waiting last-seen=never 
+
+ 3   ;;; any address
+     address=pool30 mac-address=02:AA:30:00:00:53 address-lists="" dhcp-option="" status=waiting last-seen=never 
+
+ 4   address=10.40.0.60 client-id="1:2:aa:30:0:0:60" address-lists="" server=dhcp40 dhcp-option="" status=waiting last-seen=never 
+
+ 5 D address=10.213.3.110 mac-address=02:AA:30:00:01:01 address-lists="" server=dhcp3 dhcp-option="" status=bound expires-after=1h55m19s last-seen=4m41s active-address=10.213.3.110 active-mac-address=02:AA:30:00:01:01 active-server=dhcp3 host-name="lab "A" pc" 
+
+ 6 D address=10.213.3.109 mac-address=02:AA:30:00:01:02 address-lists="" server=dhcp3 dhcp-option="" status=bound expires-after=1h55m20s last-seen=4m40s active-address=10.213.3.109 active-mac-address=02:AA:30:00:01:02 active-server=dhcp3 host-name="\D8\B7\D8\A7\D9\84\D8\A8-2" 
+
+ 7 D address=10.213.3.108 mac-address=02:AA:30:00:01:03 address-lists="" server=dhcp3 dhcp-option="" status=bound expires-after=1h55m20s last-seen=4m40s active-address=10.213.3.108 active-mac-address=02:AA:30:00:01:03 active-server=dhcp3 host-name="pc address=10.9.9.9 status=bound x="y"" 
+
+ 8 D address=10.213.3.107 mac-address=02:AA:30:00:01:04 address-lists="" server=dhcp3 dhcp-option="" status=bound expires-after=1h55m21s last-seen=4m39s active-address=10.213.3.107 active-mac-address=02:AA:30:00:01:04 active-server=dhcp3 host-name="back\slash\D9\83" 
+
+ 9 D address=10.213.3.106 mac-address=02:AA:30:00:01:05 address-lists="" server=dhcp3 dhcp-option="" status=bound expires-after=1h55m21s last-seen=4m39s active-address=10.213.3.106 active-mac-address=02:AA:30:00:01:05 active-server=dhcp3 host-name="two\nlines\n 7 D address=10.8.8.8" 
+
+10 D address=10.213.3.105 mac-address=02:AA:30:00:01:06 address-lists="" server=dhcp3 dhcp-option="" status=bound expires-after=1h55m22s last-seen=4m38s active-address=10.213.3.105 active-mac-address=02:AA:30:00:01:06 active-server=dhcp3 host-name="caf\E9" 
+
+11 D address=10.213.3.104 mac-address=02:AA:30:00:01:07 address-lists="" server=dhcp3 dhcp-option="" status=bound expires-after=1h55m22s last-seen=4m38s active-address=10.213.3.104 active-mac-address=02:AA:30:00:01:07 active-server=dhcp3 host-name="nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn" 
+
+12 D address=10.213.3.103 mac-address=02:AA:30:00:01:08 address-lists="" server=dhcp3 dhcp-option="" status=bound expires-after=1h55m23s last-seen=4m37s active-address=10.213.3.103 active-mac-address=02:AA:30:00:01:08 active-server=dhcp3 

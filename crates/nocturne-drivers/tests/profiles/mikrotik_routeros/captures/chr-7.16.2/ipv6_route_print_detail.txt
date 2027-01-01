@@ -1,0 +1,162 @@
+Flags: D - dynamic; X - disabled, I - inactive, A - active; c - connect, s - static, r - rip, b - bgp, o - ospf, d - dhcp, v - vpn, m - modem, g - slaac, y - bgp-mpls-vpn; H - hw-offloaded; + - ecmp 
+ 0  Xs   dst-address=2001:db8:96::/48 gateway=2001:db8:30::3 
+
+   DAc   dst-address=::1/128 routing-table=main gateway=lo immediate-gw=lo distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=2001:db8:30::/64 routing-table=main gateway=vlan30-students immediate-gw=vlan30-students distance=0 scope=10 target-scope=5 
+
+ 1  As   dst-address=2001:db8:97::/48 routing-table=main gateway=fe80::1%vlan30-students immediate-gw=fe80::1%vlan30-students distance=1 scope=30 target-scope=10 
+
+ 2  As   dst-address=2001:db8:98::/48 routing-table=main blackhole immediate-gw="" distance=1 scope=30 
+
+ 3  As   dst-address=2001:db8:99::/48 routing-table=main gateway=2001:db8:30::2 immediate-gw=2001:db8:30::2%vlan30-students distance=1 scope=30 target-scope=10 
+
+   DAc   dst-address=fe80::%ether1/64 routing-table=main gateway=ether1 immediate-gw=ether1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%br-campus/64 routing-table=main gateway=br-campus immediate-gw=br-campus distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%jisr-\D8\AC\D8\B3\D8\B1/64 routing-table=main gateway=jisr-\D8\AC\D8\B3\D8\B1 immediate-gw=jisr-\D8\AC\D8\B3\D8\B1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vlan30-students/64 routing-table=main gateway=vlan30-students immediate-gw=vlan30-students distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vlan 40 staff/64 routing-table=main gateway=vlan 40 staff immediate-gw=vlan 40 staff distance=0 scope=10 target-scope=5 
+
+   DIcH  dst-address=fe80::%link-r5/64 routing-table=main gateway=link-r5 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%b\D9\83$x "q" = y/64 routing-table=main gateway=b\D9\83$x "q" = y immediate-gw=b\D9\83$x "q" = y distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%d-letters/64 routing-table=main gateway=d-letters immediate-gw=d-letters distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%d-letters1/64 routing-table=main gateway=d-letters1 immediate-gw=d-letters1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%d-space0/64 routing-table=main gateway=d-space0 immediate-gw=d-space0 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%d-space1/64 routing-table=main gateway=d-space1 immediate-gw=d-space1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%d-space2/64 routing-table=main gateway=d-space2 immediate-gw=d-space2 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%d-space3/64 routing-table=main gateway=d-space3 immediate-gw=d-space3 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%d-two/64 routing-table=main gateway=d-two immediate-gw=d-two distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx0-of-the-building-0/64 routing-table=main gateway=vx0-of-the-building-0 immediate-gw=vx0-of-the-building-0 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx1-of-the-building-1/64 routing-table=main gateway=vx1-of-the-building-1 immediate-gw=vx1-of-the-building-1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx2-of-the-building-2/64 routing-table=main gateway=vx2-of-the-building-2 immediate-gw=vx2-of-the-building-2 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx3-of-the-building-3/64 routing-table=main gateway=vx3-of-the-building-3 immediate-gw=vx3-of-the-building-3 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx4-of-the-building-4/64 routing-table=main gateway=vx4-of-the-building-4 immediate-gw=vx4-of-the-building-4 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx5-of-the-building-5/64 routing-table=main gateway=vx5-of-the-building-5 immediate-gw=vx5-of-the-building-5 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx6-of-the-building-6/64 routing-table=main gateway=vx6-of-the-building-6 immediate-gw=vx6-of-the-building-6 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx7-of-the-building-0/64 routing-table=main gateway=vx7-of-the-building-0 immediate-gw=vx7-of-the-building-0 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx8-of-the-building-1/64 routing-table=main gateway=vx8-of-the-building-1 immediate-gw=vx8-of-the-building-1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx9-of-the-building-2/64 routing-table=main gateway=vx9-of-the-building-2 immediate-gw=vx9-of-the-building-2 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx10-of-the-building-3/64 routing-table=main gateway=vx10-of-the-building-3 immediate-gw=vx10-of-the-building-3 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx11-of-the-building-4/64 routing-table=main gateway=vx11-of-the-building-4 immediate-gw=vx11-of-the-building-4 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx12-of-the-building-5/64 routing-table=main gateway=vx12-of-the-building-5 immediate-gw=vx12-of-the-building-5 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx13-of-the-building-6/64 routing-table=main gateway=vx13-of-the-building-6 immediate-gw=vx13-of-the-building-6 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx14-of-the-building-0/64 routing-table=main gateway=vx14-of-the-building-0 immediate-gw=vx14-of-the-building-0 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx15-of-the-building-1/64 routing-table=main gateway=vx15-of-the-building-1 immediate-gw=vx15-of-the-building-1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx16-of-the-building-2/64 routing-table=main gateway=vx16-of-the-building-2 immediate-gw=vx16-of-the-building-2 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx17-of-the-building-3/64 routing-table=main gateway=vx17-of-the-building-3 immediate-gw=vx17-of-the-building-3 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx18-of-the-building-4/64 routing-table=main gateway=vx18-of-the-building-4 immediate-gw=vx18-of-the-building-4 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx19-of-the-building-5/64 routing-table=main gateway=vx19-of-the-building-5 immediate-gw=vx19-of-the-building-5 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx20-of-the-building-6/64 routing-table=main gateway=vx20-of-the-building-6 immediate-gw=vx20-of-the-building-6 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx21-of-the-building-0/64 routing-table=main gateway=vx21-of-the-building-0 immediate-gw=vx21-of-the-building-0 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx22-of-the-building-1/64 routing-table=main gateway=vx22-of-the-building-1 immediate-gw=vx22-of-the-building-1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx23-of-the-building-2/64 routing-table=main gateway=vx23-of-the-building-2 immediate-gw=vx23-of-the-building-2 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx24-of-the-building-3/64 routing-table=main gateway=vx24-of-the-building-3 immediate-gw=vx24-of-the-building-3 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx25-of-the-building-4/64 routing-table=main gateway=vx25-of-the-building-4 immediate-gw=vx25-of-the-building-4 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx26-of-the-building-5/64 routing-table=main gateway=vx26-of-the-building-5 immediate-gw=vx26-of-the-building-5 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx27-of-the-building-6/64 routing-table=main gateway=vx27-of-the-building-6 immediate-gw=vx27-of-the-building-6 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx28-of-the-building-0/64 routing-table=main gateway=vx28-of-the-building-0 immediate-gw=vx28-of-the-building-0 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx29-of-the-building-1/64 routing-table=main gateway=vx29-of-the-building-1 immediate-gw=vx29-of-the-building-1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx30-of-the-building-2/64 routing-table=main gateway=vx30-of-the-building-2 immediate-gw=vx30-of-the-building-2 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx31-of-the-building-3/64 routing-table=main gateway=vx31-of-the-building-3 immediate-gw=vx31-of-the-building-3 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx32-of-the-building-4/64 routing-table=main gateway=vx32-of-the-building-4 immediate-gw=vx32-of-the-building-4 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx33-of-the-building-5/64 routing-table=main gateway=vx33-of-the-building-5 immediate-gw=vx33-of-the-building-5 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx34-of-the-building-6/64 routing-table=main gateway=vx34-of-the-building-6 immediate-gw=vx34-of-the-building-6 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx35-of-the-building-0/64 routing-table=main gateway=vx35-of-the-building-0 immediate-gw=vx35-of-the-building-0 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx36-of-the-building-1/64 routing-table=main gateway=vx36-of-the-building-1 immediate-gw=vx36-of-the-building-1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx37-of-the-building-2/64 routing-table=main gateway=vx37-of-the-building-2 immediate-gw=vx37-of-the-building-2 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx38-of-the-building-3/64 routing-table=main gateway=vx38-of-the-building-3 immediate-gw=vx38-of-the-building-3 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx39-of-the-building-4/64 routing-table=main gateway=vx39-of-the-building-4 immediate-gw=vx39-of-the-building-4 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx40-of-the-building-5/64 routing-table=main gateway=vx40-of-the-building-5 immediate-gw=vx40-of-the-building-5 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx41-of-the-building-6/64 routing-table=main gateway=vx41-of-the-building-6 immediate-gw=vx41-of-the-building-6 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx42-of-the-building-0/64 routing-table=main gateway=vx42-of-the-building-0 immediate-gw=vx42-of-the-building-0 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx43-of-the-building-1/64 routing-table=main gateway=vx43-of-the-building-1 immediate-gw=vx43-of-the-building-1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx44-of-the-building-2/64 routing-table=main gateway=vx44-of-the-building-2 immediate-gw=vx44-of-the-building-2 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx45-of-the-building-3/64 routing-table=main gateway=vx45-of-the-building-3 immediate-gw=vx45-of-the-building-3 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx46-of-the-building-4/64 routing-table=main gateway=vx46-of-the-building-4 immediate-gw=vx46-of-the-building-4 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx47-of-the-building-5/64 routing-table=main gateway=vx47-of-the-building-5 immediate-gw=vx47-of-the-building-5 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx48-of-the-building-6/64 routing-table=main gateway=vx48-of-the-building-6 immediate-gw=vx48-of-the-building-6 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx49-of-the-building-0/64 routing-table=main gateway=vx49-of-the-building-0 immediate-gw=vx49-of-the-building-0 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx50-of-the-building-1/64 routing-table=main gateway=vx50-of-the-building-1 immediate-gw=vx50-of-the-building-1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx51-of-the-building-2/64 routing-table=main gateway=vx51-of-the-building-2 immediate-gw=vx51-of-the-building-2 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx52-of-the-building-3/64 routing-table=main gateway=vx52-of-the-building-3 immediate-gw=vx52-of-the-building-3 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx53-of-the-building-4/64 routing-table=main gateway=vx53-of-the-building-4 immediate-gw=vx53-of-the-building-4 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx54-of-the-building-5/64 routing-table=main gateway=vx54-of-the-building-5 immediate-gw=vx54-of-the-building-5 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx55-of-the-building-6/64 routing-table=main gateway=vx55-of-the-building-6 immediate-gw=vx55-of-the-building-6 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx56-of-the-building-0/64 routing-table=main gateway=vx56-of-the-building-0 immediate-gw=vx56-of-the-building-0 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx57-of-the-building-1/64 routing-table=main gateway=vx57-of-the-building-1 immediate-gw=vx57-of-the-building-1 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx58-of-the-building-2/64 routing-table=main gateway=vx58-of-the-building-2 immediate-gw=vx58-of-the-building-2 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%vx59-of-the-building-3/64 routing-table=main gateway=vx59-of-the-building-3 immediate-gw=vx59-of-the-building-3 distance=0 scope=10 target-scope=5 
+
+   DAc   dst-address=fe80::%odd,name w, commas/64 routing-table=main gateway=odd,name w, commas immediate-gw=odd,name w, commas distance=0 scope=10 target-scope=5 

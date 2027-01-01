@@ -1,0 +1,17 @@
+                   uptime: 29m54s
+                  version: 7.16.2 (stable)
+               build-time: 2024-11-26 12:09:40
+         factory-software: 7.1
+              free-memory: 45.1MiB
+             total-memory: 256.0MiB
+                      cpu: QEMU
+                cpu-count: 1
+            cpu-frequency: 2697MHz
+                 cpu-load: 16%
+           free-hdd-space: 71.2MiB
+          total-hdd-space: 89.2MiB
+  write-sect-since-reboot: 15248
+         write-sect-total: 15248
+        architecture-name: x86_64
+               board-name: CHR QEMU Ubuntu 24.04 PC v2 (i440FX + PIIX, arch_caps fix, 1996)
+                 platform: MikroTik
