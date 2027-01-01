@@ -1485,3 +1485,180 @@ async fn a_line_with_a_number_no_device_has_is_planned_as_it_stands() {
     .await;
     assert_eq!(commands(&change)[0], "line vty 0 4294967295");
 }
+
+/// A switch that prints a blank in front of the number (`interface ethernet
+/// 1/1/2`) means it: written together, its own port was a section it does not
+/// have, and the way back reset the port.
+#[tokio::test]
+async fn a_switch_that_prints_a_blank_in_its_names_has_them_with_the_blank() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    let config = "\
+hostname SW1
+interface ethernet 1/1/1
+ description uplink
+interface ethernet 1/1/2
+ description desk 12
+interface ethernet 1/1/3
+interface vlan 99
+ ip address 10.0.0.2 255.255.255.0
+router ospf 1
+ passive-interface ethernet 1/1/2
+";
+    prints(&lab, config);
+    for header in [
+        "interface ethernet 1/1/2",
+        "interface ethernet1/1/2",
+        "interface eth 1/1/2",
+        "INTERFACE Ethernet 1/1/2",
+    ] {
+        // Capitals in the word `interface` itself are refused, by their own
+        // rule.
+        let header = header.replace("INTERFACE", "interface");
+        let change = typed(app, &id, &[&header, "description desk 14"]).await;
+        assert_eq!(
+            commands(&change),
+            ["interface ethernet 1/1/2", "description desk 14"],
+            "{header}"
+        );
+        assert_eq!(
+            rollback(&change),
+            ["interface ethernet 1/1/2", "description desk 12", "exit"],
+            "{header}"
+        );
+    }
+    let change = typed(
+        app,
+        &id,
+        &[
+            "interface range eth1/1/2 - 3",
+            "shutdown",
+            "exit",
+            "interface vlan100",
+            "description new",
+            "exit",
+            "router ospf 1",
+            "passive-interface eth1/1/3",
+            "no passive-interface eth1/1/2",
+        ],
+    )
+    .await;
+    assert_eq!(
+        commands(&change),
+        [
+            "interface ethernet 1/1/2",
+            "shutdown",
+            "interface ethernet 1/1/3",
+            "shutdown",
+            "exit",
+            "interface vlan 100",
+            "description new",
+            "exit",
+            "router ospf 1",
+            "passive-interface ethernet 1/1/3",
+            "no passive-interface ethernet 1/1/2",
+        ]
+    );
+    let back = rollback(&change);
+    assert_eq!(takes_away(&back, config), None, "{back:?}");
+    assert!(
+        back.contains(&"no interface vlan 100".to_string()),
+        "what the change makes, its way back removes: {back:?}"
+    );
+}
+
+/// On a platform with a candidate configuration `commit` in the middle puts
+/// half of a change into force before anything of it is checked, and `abort`
+/// throws that half away.
+#[tokio::test]
+async fn a_commit_in_the_middle_of_a_change_is_no_configuration() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    for (profile, config, first, pasted) in [
+        (
+            "cisco_xr",
+            "hostname R1\n",
+            "hostname R2",
+            &[
+                "commit",
+                "commit confirmed 30",
+                "commit label mine",
+                "abort",
+                "conf t",
+            ][..],
+        ),
+        (
+            "juniper_junos",
+            "set system host-name R1\n",
+            "set system host-name R2",
+            &["commit", "commit and-quit", "configure exclusive"],
+        ),
+        (
+            "cisco_nxos",
+            "hostname R1\n",
+            "hostname R2",
+            &["copy running-config startup-config vdc-all", "copy r s"],
+        ),
+    ] {
+        app.rpc("devices.update", json!({"id": id, "profile": profile}))
+            .await
+            .expect("profile");
+        prints(&lab, config);
+        for line in pasted {
+            let error = refused(app, &id, &[first, line]).await;
+            assert!(
+                error.message.contains(line) && error.message.contains("leave it out"),
+                "{profile}, {line}: {}",
+                error.message
+            );
+        }
+    }
+}
+
+/// What the way back is worked out from can hold a line no console takes: a
+/// description a colleague gave the port over SNMP. It is said, and the rest
+/// of the way back is sent all the same.
+#[tokio::test]
+async fn a_line_that_cannot_be_typed_does_not_keep_the_others_from_going_back() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    let config = BASE_CONFIG.replace("desk 12", "caf\u{e9}");
+    load(&lab, "SW1", &config);
+    let change = typed(
+        app,
+        &id,
+        &[
+            "interface gi0/2",
+            "description desk 14",
+            "exit",
+            "ntp server 192.0.2.1",
+        ],
+    )
+    .await;
+    let fake = lab.fake("SW1").clone();
+    when_step(app, "apply", move || {
+        // Not what was planned, so that the way back is worked out here.
+        fake.with(|state| state.apply(&["ntp server 192.0.2.7"]).unwrap());
+    });
+    let change = apply(app, &change).await;
+    assert_eq!(
+        target_state(&change),
+        "rollback_failed",
+        "{}",
+        story(&change)
+    );
+    let now = lab.fake("SW1").running_config();
+    assert!(!now.contains("ntp server"), "{now}");
+    says(
+        &story(&change),
+        &["cannot put this back on `SW1`", "description caf\u{e9}"],
+    );
+    assert!(
+        error_of(&change).contains("caf\u{e9}"),
+        "{}",
+        error_of(&change)
+    );
+}

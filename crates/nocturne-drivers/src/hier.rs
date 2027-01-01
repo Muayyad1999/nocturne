@@ -473,10 +473,8 @@ impl Grammar {
         // What configuration made, configuration removes; a port of the
         // hardware stays and is emptied.
         if self.syntax == Syntax::Ios
-            && let Some(name) = line
-                .strip_prefix("interface ")
-                .and_then(|header| header.split_whitespace().next())
-                .filter(|name| name.contains(|c: char| c.is_ascii_digit()))
+            && let Some(name) =
+                ifname::name_of(line).filter(|name| name.contains(|c: char| c.is_ascii_digit()))
         {
             return Negation::Command(if ifname::is_made(name) {
                 format!("no interface {name}")

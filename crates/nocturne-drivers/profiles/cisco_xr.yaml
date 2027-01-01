@@ -59,6 +59,22 @@ detect:
   priority: 60
 
 cli:
+  # XR's console is its own, but nothing that differs was found written down:
+  # the strict reading of `_cli_ios_like` stands. The Getting Started Guide
+  # (chapter "CLI Tips, Techniques, and Shortcuts") has the `?` help key and,
+  # for keys used as command aliases only, "use the Ctrl-V or Esc, Q key
+  # combinations". That it makes a letter of `?` is not said, so a line with
+  # `?` in it is refused.
+  typing:
+    help_as: null
+    # ASR 9000 Getting Started Guide, "Multipipe Support"
+    # (https://www.manualslib.com/manual/27893/Cisco-Asr-9000.html?page=113):
+    # "the limit of characters that can be typed on the single line (1024)".
+    longest_line: 1024
+    # System Management Command Reference, "Terminal Services Commands"
+    # (https://www.cisco.com/en/US/docs/ios_xr_sw/iosxr_r3.7/system_management/command/reference/yr37term.html):
+    # "banner motd delimiter message delimiter", and the same for the others.
+    banners: [motd, login, exec, incoming]
   # RP/0/RSP0/CPU0:core-rtr#            the usual prompt
   # RP/0/RSP0/CPU0:core-rtr(config)#    configuration mode
   # RP/0/RP0/CPU0:ncs(config-if)#       a submode

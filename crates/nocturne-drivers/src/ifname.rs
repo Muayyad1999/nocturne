@@ -171,6 +171,26 @@ pub fn header(line: &str) -> Option<Header> {
     })
 }
 
+/// The name in the header of a section, as it stands there: `Vlan99`, and the
+/// `ethernet 1/1/1` of a switch that prints a blank in front of the number.
+pub fn name_of(header: &str) -> Option<&str> {
+    let text = header.strip_prefix("interface ")?.trim_start();
+    let word = |from: usize| {
+        let rest = text[from..].trim_start();
+        let start = text.len() - rest.len();
+        start..start + rest.find(char::is_whitespace).unwrap_or(rest.len())
+    };
+    let first = word(0);
+    let second = word(first.end);
+    let digit = |c: char| c.is_ascii_digit();
+    let end = if !text[first.clone()].contains(digit) && text[second.clone()].starts_with(digit) {
+        second.end
+    } else {
+        first.end
+    };
+    Some(&text[..end]).filter(|name| !name.is_empty())
+}
+
 /// What every spelling of a configuration line has in common: its words, one
 /// blank between them, and every interface it names by its [`key`]. `None` for
 /// a line that names none.
@@ -733,6 +753,25 @@ mod tests {
                     other.is_some_and(|other| format!("{other} ").starts_with(&format!("{key} ")));
                 assert_eq!(meant.begins(line), more, "{wanted} / {line}");
             }
+        }
+    }
+
+    #[test]
+    fn the_name_in_a_header_is_told_as_it_stands() {
+        for (header, name) in [
+            ("interface Vlan99", Some("Vlan99")),
+            ("interface ethernet 1/1/1", Some("ethernet 1/1/1")),
+            ("interface 7", Some("7")),
+            (
+                "interface Serial0/0/0.1 point-to-point",
+                Some("Serial0/0/0.1"),
+            ),
+            ("interface port-channel 1 mode x", Some("port-channel 1")),
+            ("interface range", Some("range")),
+            ("interface ", None),
+            ("vlan 99", None),
+        ] {
+            assert_eq!(name_of(header), name, "{header}");
         }
     }
 

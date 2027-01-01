@@ -46,6 +46,7 @@ use crate::names;
 use crate::plan::predict;
 use crate::redact::Hider;
 use crate::settings::Settings;
+use crate::typed;
 use crate::verify;
 
 /// Apply every target of a change, in order, `options.parallel` at a time.
@@ -1694,8 +1695,16 @@ async fn roll_back(
             Some(now) if !fits => {
                 let to = names::with_the_ports_of(&ConfigTree::parse(now, syntax), before);
                 let way = hier::remediate(now, &to, syntax);
+                run.hide.learn_lines(&way.commands);
+                // The session types all of a list or nothing. One line of it
+                // that the console does not take as text must not keep the
+                // others from putting back what they can.
+                let (commands, cannot) = typed::way_back(way.commands, &cli.platform, &run.hide);
+                if let Some(said) = typed::lost_warning(&cannot, &device) {
+                    run.step("rollback", false, said);
+                }
                 // The same lines again would do the same again.
-                if !way.supported || way.commands.is_empty() || way.commands == sent {
+                if !way.supported || commands.is_empty() || commands == sent {
                     run.step(
                         "rollback",
                         false,
@@ -1707,28 +1716,27 @@ async fn roll_back(
                         "`{device}` is not what it was before the change and no command could be worked out to put it back — {remaining}"
                     )));
                 }
-                run.hide.learn_lines(&way.commands);
                 run.step(
                     "rollback",
                     true,
                     if pass == 0 && plan.rollback.is_empty() {
                         format!(
                             "{} commands worked out from what the device holds now, because the plan carries none",
-                            way.commands.len()
+                            commands.len()
                         )
                     } else if pass == 0 && !sent_before {
                         format!(
                             "{} commands worked out from what the device holds now, which is not what the change was to make of it",
-                            way.commands.len()
+                            commands.len()
                         )
                     } else {
                         format!(
                             "{} more commands derived from the device to finish undoing the change",
-                            way.commands.len()
+                            commands.len()
                         )
                     },
                 );
-                way.commands
+                commands
             }
             _ => plan.rollback.clone(),
         };

@@ -16,12 +16,14 @@
 //! * what the device **may not take** as it stands is sent as it is, and the
 //!   plan says so, is never called low risk and arms the dead-man switch.
 
+use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_drivers::hier::{self, ConfigTree, Node, Place, Syntax};
 use nocturne_drivers::ifname;
 use nocturne_drivers::profile::Platform;
+use nocturne_drivers::typed::Typing;
 use serde::Serialize;
 use serde_json::json;
 
@@ -31,6 +33,7 @@ use crate::names::{Names, quoted};
 use crate::phrases::{self, Mode};
 use crate::redact::{HIDDEN, Hider};
 use crate::sections::Sections;
+use crate::typed;
 
 /// Sub-commands that only mean something inside a section. Typing one at the
 /// top level is a mistake, not a command to guess at.
@@ -192,35 +195,64 @@ impl<'a> Device<'a> {
 
     /// Why a line is no configuration: it is a command of the session the
     /// configuration is typed in, which people copy along with it (`conf t`,
-    /// `wr`, `do show run`). Saved by hand, a change would be what the device
-    /// comes back with when its dead-man switch restarts it.
+    /// `wr`, `commit`, `do show run`). Saved by hand, a change would be what the
+    /// device comes back with when its dead-man switch restarts it; committed
+    /// by hand, half of one would be in force before it was checked.
     fn is_for_the_session(&self, line: &str, mode: Option<Mode>) -> Option<&'static str> {
-        let platform = self.platform.filter(|_| self.syntax() == Syntax::Ios)?;
+        let platform = self.platform?;
+        let is_ios = self.syntax() == Syntax::Ios;
         let words = words_of(line.strip_prefix("no ").unwrap_or(line));
-        if words.len() > 1 && words[0].eq_ignore_ascii_case("do") {
+        if is_ios && words.len() > 1 && words[0].eq_ignore_ascii_case("do") {
             return Some(
                 "runs a command of the session from inside the configuration; leave it out",
             );
         }
-        // However short: `conf t`, `wr`.
-        let is = |command: &str, whole: bool| {
+        // However short: `conf t`, `wr`. And with more behind it: `commit
+        // confirmed 5`, `copy running-config startup-config vdc-all`.
+        let is = |command: &str, may_end_early: bool| {
             let command = words_of(command);
-            (words.len() == command.len() || !whole && words.len() < command.len())
-                && words
-                    .iter()
-                    .zip(&command)
-                    .all(|(word, full)| full.starts_with(&word.to_ascii_lowercase()))
+            let begins = words
+                .iter()
+                .zip(&command)
+                .all(|(word, full)| full.starts_with(&word.to_ascii_lowercase()));
+            begins
+                && match words.len().cmp(&command.len()) {
+                    Ordering::Less => may_end_early,
+                    Ordering::Equal => true,
+                    Ordering::Greater => {
+                        command.len() > 1 || words[0].eq_ignore_ascii_case(command[0])
+                    }
+                }
         };
+        let is_leave =
+            |word: &str| ["exit", "end", "quit"].contains(&word.to_ascii_lowercase().as_str());
+        let leaves = is_leave(words[0]);
         let config = &platform.profile.config;
-        if config.enter.iter().any(|enter| is(enter, true)) {
+        if config.enter.iter().any(|enter| is(enter, false)) {
             return Some(
                 "is how a session enters the configuration, which Nocturne does itself; leave it out",
             );
         }
-        if config.save.iter().any(|save| is(save, false)) || is(ALSO_SAVES, true) {
+        if config.commit.iter().any(|commit| is(commit, false)) {
+            return Some(
+                "puts the lines in front of it into force, which Nocturne does itself once all of them are typed; leave it out",
+            );
+        }
+        // `end` only leaves, `abort` leaves with nothing done.
+        if [&config.abort, &config.exit]
+            .into_iter()
+            .flatten()
+            .any(|abort| !is_leave(abort) && is(abort, false))
+        {
+            return Some("throws the lines in front of it away; leave it out");
+        }
+        if config.save.iter().any(|save| is(save, true)) || is_ios && is(ALSO_SAVES, false) {
             return Some(
                 "saves the configuration, which Nocturne does itself once the change has passed its check; leave it out",
             );
+        }
+        if !is_ios || leaves {
+            return None;
         }
         // What a section has under the same first word is meant there.
         let known = mode
@@ -228,8 +260,7 @@ impl<'a> Device<'a> {
             .unwrap_or_default()
             .iter()
             .any(|reading| reading.words.len() > 1);
-        let leaves = ["exit", "end", "quit"].contains(&words[0].to_ascii_lowercase().as_str());
-        (!known && !leaves && platform.policy().is_read_only(line))
+        (!known && platform.policy().is_read_only(line))
             .then_some("is a command of the session and configures nothing; leave it out")
     }
 
@@ -328,7 +359,15 @@ impl<'a> Device<'a> {
 /// error with all of them in its details. It names each line with its secret
 /// value hidden (`hide`), like everything else that is said about a change:
 /// an error goes to the caller, into a job's record and its log.
-pub(crate) fn lines(given: &[String], device: &mut Device, hide: &Hider) -> AppResult<Typed> {
+///
+/// Whether the device's console takes their letters is another question
+/// ([`typed`]); `typing` says here which lines are the text of a banner.
+pub(crate) fn lines(
+    given: &[String],
+    typing: &Typing,
+    device: &mut Device,
+    hide: &Hider,
+) -> AppResult<Typed> {
     let mut reader = Reader {
         device,
         hide,
@@ -339,16 +378,21 @@ pub(crate) fn lines(given: &[String], device: &mut Device, hide: &Hider) -> AppR
         out: Typed::default(),
         refused: Vec::new(),
     };
-    for (index, raw) in given.iter().enumerate() {
-        let line = raw.trim();
+    for typed::Written {
+        index,
+        text,
+        banner,
+    } in typed::commands_of(given, reader.device.syntax(), typing)
+    {
+        let line = text.trim();
         if line.is_empty() || line.starts_with(['!', '#']) {
             continue;
         }
         // A section is recognised by the one blank after its first word.
         if reader.device.is_read() && !line.contains(['\n', '\r']) {
-            reader.read(index, &ifname::tidy(line));
+            reader.read(index, &ifname::tidy(line), banner);
         } else {
-            reader.read(index, line);
+            reader.read(index, line, banner);
         }
     }
     reader.set_apart();
@@ -369,9 +413,10 @@ fn words_of(line: &str) -> Vec<&str> {
 }
 
 impl Reader<'_, '_> {
-    fn read(&mut self, index: usize, line: &str) {
+    /// `banner`: the line is one with its text, which has lines of its own.
+    fn read(&mut self, index: usize, line: &str, banner: bool) {
         let section = self.place.open().first().map(|open| self.hide.line(open));
-        if line.contains(['\n', '\r']) {
+        if !banner && line.contains(['\n', '\r']) {
             let given = self.hide.text(line);
             self.refused.push(Refused {
                 index,
@@ -1154,7 +1199,8 @@ mod tests {
             syntax: Some(syntax),
             ..Device::default()
         };
-        super::lines(lines, &mut device, &hide).map(|typed| (typed.commands, typed.unknown))
+        super::lines(lines, &Typing::default(), &mut device, &hide)
+            .map(|typed| (typed.commands, typed.unknown))
     }
 
     #[test]
@@ -1261,7 +1307,7 @@ mod tests {
             syntax: Some(Syntax::Ios),
             ..Device::default()
         };
-        if let Err(refused) = super::lines(&printed, &mut device, &hide) {
+        if let Err(refused) = super::lines(&printed, &Typing::default(), &mut device, &hide) {
             panic!("{:#}", refused.details.unwrap()["lines"]);
         }
     }

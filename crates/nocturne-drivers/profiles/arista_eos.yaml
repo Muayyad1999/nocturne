@@ -35,6 +35,22 @@ detect:
   priority: 55
 
 cli:
+  # Letters as in `_cli_ios_like`: EOS's manual says nothing of them, so the
+  # strict reading stands.
+  typing:
+    # Not known either, but an SSH public key is typed on one line (`username …
+    # ssh-key ssh-rsa …`), up to 800 letters, so it is more than IOS's.
+    longest_line: 1024
+    # EOS User Manual, "Command-Line Interface (CLI)"
+    # (https://www.arista.com/en/um-eos/eos-command-line-interface-cli): to
+    # type a question mark that is not a request for help, Ctrl+V goes before
+    # it.
+    help_as: "\x16?"
+    # EOS reads no sign: `banner motd` stands alone and is answered with
+    # "Enter TEXT message. Type 'EOF' on its own line to end."
+    # (https://www.arista.com/en/um-eos/eos-managing-display-attributes). Typed the way of IOS the first line is an
+    # error and the text is run as commands, so a banner is not typed at all.
+    banners: []
   # EOS takes a terminal width up to 32767, which keeps `show running-config`
   # off a second line on wide output.
   init:
