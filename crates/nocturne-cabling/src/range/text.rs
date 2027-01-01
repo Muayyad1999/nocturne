@@ -227,6 +227,20 @@ fn count_pieces(pieces: &[Piece<'_>]) -> Result<u64, TooMany> {
     }
 }
 
+/// The longest text a range may stand in. What is counted is how many there
+/// will be, and twenty thousand times a book is more than any memory holds.
+const LONGEST: usize = 1_000;
+
+fn short_enough(text: &str, count: u64) -> Result<(), TooMany> {
+    if count > 1 && text.len() > LONGEST {
+        return Err(TooMany::Not(format!(
+            "a range of {count} in a text of {} characters: {LONGEST} is the most",
+            text.chars().count()
+        )));
+    }
+    Ok(())
+}
+
 /// How many names a text stands for, without making any of them.
 pub fn count_names(text: &str) -> Result<u64, TooMany> {
     count_pieces(&pieces(text))
@@ -235,7 +249,8 @@ pub fn count_names(text: &str) -> Result<u64, TooMany> {
 /// `Floor [0-4]` makes five. A text without a range is itself, once.
 pub fn names(text: &str) -> Result<Vec<String>, TooMany> {
     let pieces = pieces(text);
-    let count = count_pieces(&pieces)? as usize;
+    let count = count_pieces(&pieces)?;
+    short_enough(text, count)?;
     let mut made = vec![String::new()];
     for piece in &pieces {
         match piece {
@@ -250,7 +265,7 @@ pub fn names(text: &str) -> Result<Vec<String>, TooMany> {
             }
         }
     }
-    debug_assert_eq!(made.len(), count);
+    debug_assert_eq!(made.len() as u64, count);
     if made.is_empty() {
         return Err(TooMany::Not(format!("`{text}` names nothing")));
     }
@@ -259,12 +274,10 @@ pub fn names(text: &str) -> Result<Vec<String>, TooMany> {
 
 /// The ports a text names, one after the other: `1-24`, `24-1`, `1-47/2`,
 /// `odd 1-24`, `1,3,7-12`, `Gi1/0/[1-24]`, `Gi1/0/1-24`,
-/// `Gi1/0/1-Gi1/0/24`, `ether1-5`. A text without a range is itself, once.
+/// `Gi1/0/1-Gi1/0/24`, `ether1-5`, and lists of them. A text without a range
+/// is itself, once.
 pub fn ports(text: &str) -> Result<Vec<String>, TooMany> {
     let text = text.trim();
-    if text.contains('[') {
-        return names(text);
-    }
     // Numbers alone.
     if let Some(runs) = runs(text) {
         // A letter alone is a port called A, a run of them is a range.
@@ -281,12 +294,12 @@ pub fn ports(text: &str) -> Result<Vec<String>, TooMany> {
     }
     // Names that end in a number, with a run at the end, and lists of them.
     let mut made = Vec::new();
-    for part in text
-        .split([',', ';'])
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-    {
-        let more = named_run(part)?.unwrap_or_else(|| vec![part.to_owned()]);
+    for part in list(text) {
+        let more = if part.contains('[') {
+            names(part)?
+        } else {
+            named_run(part)?.unwrap_or_else(|| vec![part.to_owned()])
+        };
         if made.len() + more.len() > MOST {
             return Err(TooMany::Count(Some((made.len() + more.len()) as u64)));
         }
@@ -296,6 +309,22 @@ pub fn ports(text: &str) -> Result<Vec<String>, TooMany> {
         return Err(TooMany::Not("no port is named".into()));
     }
     Ok(made)
+}
+
+/// The parts of `Gi1/0/[1,3], Gi2/0/[1-4]`: a comma between brackets is the
+/// range's own.
+fn list(text: &str) -> impl Iterator<Item = &str> {
+    let mut inside = false;
+    text.split(move |ch| {
+        match ch {
+            '[' => inside = true,
+            ']' => inside = false,
+            _ => {}
+        }
+        !inside && matches!(ch, ',' | ';')
+    })
+    .map(str::trim)
+    .filter(|part| !part.is_empty())
 }
 
 /// `Gi1/0/1-24` and `Gi1/0/1-Gi1/0/24`: the same name with a number that
@@ -328,6 +357,7 @@ fn named_run(text: &str) -> Result<Option<Vec<String>>, TooMany> {
     if run.count() > MOST as u64 {
         return Err(TooMany::Count(Some(run.count())));
     }
+    short_enough(text, run.count())?;
     let mut parts = Vec::new();
     run.spell(&mut parts);
     Ok(Some(
@@ -367,6 +397,11 @@ mod tests {
             "ether1 ether2 ether3 sfp-sfpplus1"
         );
         assert_eq!(spelled("sfp-sfpplus1-2"), "sfp-sfpplus1 sfp-sfpplus2");
+        // A comma between brackets is the range's, every other one the list's.
+        assert_eq!(
+            spelled("Gi1/0/[1,3], Gi2/0/[1-2]; Te1/1/1"),
+            "Gi1/0/1 Gi1/0/3 Gi2/0/1 Gi2/0/2 Te1/1/1"
+        );
     }
 
     #[test]
@@ -408,6 +443,21 @@ mod tests {
         assert_eq!(names("Room [").unwrap(), ["Room ["]);
         assert_eq!(names("[x] [1-2]").unwrap(), ["x 1", "x 2"]);
         assert_eq!(count_names("Floor [0-4]").unwrap(), 5);
+    }
+
+    /// Few enough, and each of them as long as a book.
+    #[test]
+    fn a_range_in_a_very_long_text_is_refused_and_not_tried() {
+        let book = "x".repeat(4 << 20);
+        for bomb in [format!("{book}[1-20000]"), format!("[1-20000]{book}")] {
+            assert!(matches!(names(&bomb), Err(TooMany::Not(_))));
+            assert!(matches!(ports(&bomb), Err(TooMany::Not(_))));
+        }
+        assert!(matches!(
+            ports(&format!("{book}1-20000")),
+            Err(TooMany::Not(_))
+        ));
+        assert_eq!(names(&book).unwrap(), [book.as_str()], "no range");
     }
 
     #[test]

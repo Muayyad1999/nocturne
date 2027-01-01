@@ -86,10 +86,12 @@ pub(super) fn catch_up(app: &App, pictures: &Pictures) -> AppResult<()> {
             ..Heard::default()
         };
     } else if !heard.inventory.is_empty() {
-        let ids = std::mem::take(&mut heard.inventory);
+        // Forgotten only when it was read: a device that could not be would
+        // else go by its old name until somebody touches it again.
         let mut readings = Readings::clone(&pictures.readings.read());
-        readings.again(app, ids.iter().map(String::as_str))?;
+        readings.again(app, heard.inventory.iter().map(String::as_str))?;
         *pictures.readings.write() = readings.into();
+        heard.inventory.clear();
     }
     Ok(())
 }
@@ -105,7 +107,12 @@ fn take_in(app: &App, pictures: &Pictures) -> AppResult<()> {
         return Ok(());
     }
     let mut readings = Readings::clone(&pictures.readings.read());
-    readings.again(app, said.iter().map(String::as_str))?;
+    if let Err(err) = readings.again(app, said.iter().map(String::as_str)) {
+        // It changed and nobody can say to what, so the next question reads it
+        // or is refused, and is not answered with what was so before.
+        pictures.heard.lock().inventory.extend(said);
+        return Err(err);
+    }
     *pictures.readings.write() = readings.into();
     Ok(())
 }

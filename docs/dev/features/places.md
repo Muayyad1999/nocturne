@@ -100,7 +100,10 @@ by kind and by time; with `step` it says what each row was before and after.
 the record **and out of every step of the history**, for good; "removed on 25
 Dec 2026" stands there instead. The audit trail is never rewritten: where the
 text still stands is in the answer (`kept_in`). A place's name also goes from the
-Sites that were filled with it, in the history and in the inventory. The database
+Sites that were filled with it, in the history and in the inventory, and a
+thing's name from the loose ends of the cables that were plugged into it. What
+somebody typed themselves, in a note or at the end of a cable of another record,
+is theirs and stays. The database
 does not scrub the pages it frees, so a file that is copied away at once can
 still hold the bytes.
 

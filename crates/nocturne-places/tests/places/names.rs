@@ -243,3 +243,70 @@ async fn a_thing_that_turns_out_to_be_a_device_is_found_by_both_names() {
         .await;
     assert_eq!(problems(&shown, 0)[0].1, "device_taken", "{shown}");
 }
+
+/// The inventory said that a device is another now, and it could not be read
+/// just then. It is read with the next question, and not forgotten.
+#[tokio::test]
+async fn a_device_that_could_not_be_read_once_is_read_again() {
+    let world = World::new();
+    let id = world.device("SW-OLD").await;
+    world.get("SW-OLD").await;
+    world
+        .ask("devices.update", json!({"id": id, "name": "SW-NEW"}))
+        .await;
+    let store = world.app.store();
+    let swap = |body: &str| -> String {
+        store
+            .with(|conn| {
+                let was = conn.query_row(
+                    "SELECT body FROM docs WHERE collection = 'devices' AND id = ?1",
+                    [&id],
+                    |row| row.get(0),
+                )?;
+                conn.execute(
+                    "UPDATE docs SET body = ?2 WHERE collection = 'devices' AND id = ?1",
+                    [id.as_str(), body],
+                )?;
+                Ok(was)
+            })
+            .unwrap()
+    };
+    let good = swap("[]");
+    for _ in 0..2 {
+        // Refused, and not answered with what was so before.
+        let err = world.refused("places.get", json!({"ref": "SW-OLD"})).await;
+        assert_ne!(err.code, "not_found", "{err}");
+    }
+    swap(&good);
+    assert_eq!(world.get("SW-NEW").await["name"], "SW-NEW");
+}
+
+/// One range is counted before it is spelled out, and so is a list of them.
+#[tokio::test]
+async fn a_hundred_ranges_in_one_operation_are_refused_and_not_tried() {
+    let world = World::new();
+    world.campus().await;
+    world.device("SW-1").await;
+    let many: Vec<String> = (0..100).map(|n| format!("SW-1 p{n}/[1-20000]")).collect();
+    let began = std::time::Instant::now();
+    let shown = world
+        .preview(json!([{"op": "port.write", "ports": many, "set": {"label": "x"}}]))
+        .await;
+    let (_, code, why) = problems(&shown, 0)[0].clone();
+    assert_eq!(code, "range", "{why}");
+    assert!(why.contains("20000 is the most at once"), "{why}");
+    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+
+    // As many as one range may have are written down in one go.
+    let shown = world
+        .preview(json!([
+            {"op": "port.write", "ports": ["SW-1 p[1-10000]", "SW-1 q[1-9999]", "SW-1 p[1-1]"], "set": {"label": "x"}},
+        ]))
+        .await;
+    assert_eq!(
+        shown["counts"]["stopped"],
+        0,
+        "{}",
+        problems(&shown, 0)[0].2
+    );
+}
