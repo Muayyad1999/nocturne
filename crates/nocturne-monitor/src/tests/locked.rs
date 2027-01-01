@@ -98,6 +98,12 @@ async fn a_device_only_snmp_can_prove_is_not_down_because_the_vault_is_locked() 
     assert_eq!(record(&harness, &id).failures, 0);
     assert_eq!(reachable(&harness, &id), None, "not known, and shown so");
     assert!(harness.all_alerts().is_empty(), "nobody is woken for it");
+    let state = harness.app.state::<MonitorState>();
+    assert_eq!(
+        state.device(&id, |runtime| runtime.agent_silent),
+        0,
+        "its agent has not been silent: nobody asked it"
+    );
 
     open(&harness).await;
     tokio::time::sleep(MINUTES).await;

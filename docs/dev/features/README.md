@@ -116,6 +116,8 @@ collect::absences(app, device_id?, Kind?) -> AppResult<Vec<Absence{device_id, ki
 collect::unverified(app, device_id, Kind) -> AppResult<bool>       // the same, of the device's profile, for a device with nothing stored yet
 collect::previous(app, device_id, Kind)                            // the generation before `latest` — for "what changed since last time"
 collect::latest_all(app, Kind) -> AppResult<Vec<Stored>>;  stored.typed::<T>() -> Vec<T>            // T = nocturne_drivers::model::{Interface, Neighbor, …}
+stored.read_of(field, interface) -> (source, at)                   // of one column, which can be of an earlier read than the document (`kept`); facts have no interface: "".
+                                                                   // For whoever dates a value, or compares it with another device's
 collect::store(app, device_id, Kind, rows, source) / store_many(..) // for feeders other than the CLI (SNMP, the lab); tests use it to hand-build data
 RPC: collect.get {id, kind, previous?} -> Stored | null (`kept?: [{field, source, at, rows?}]`: columns of interfaces and facts this read does not say and the one before, made another way, did) / collect.status {id} -> [{kind, collected_at, source, rows, unverified?: true, missing?: [text]}] / collect.run {device_ids, kinds?} -> {job_id}
      collect.failures {id?, kind?} -> [Failure] / collect.absent {id?, kind?} -> [Absence];  events collect.updated, collect.failed and collect.absent (when that is news), each {device_id, kinds, at, source}

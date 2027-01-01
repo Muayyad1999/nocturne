@@ -1162,7 +1162,7 @@ async fn a_device_without_a_policy_is_signed_in_to_for_qos_once_an_hour_or_when_
     shown(&lab);
     due_after(5);
     lab.app
-        .rpc("monitor.poll", json!({"id": id}))
+        .rpc("monitor.poll_now", json!({"device_ids": [id]}))
         .await
         .unwrap();
     after(5).await;
@@ -1175,7 +1175,7 @@ async fn a_device_without_a_policy_is_signed_in_to_for_qos_once_an_hour_or_when_
         &listing((1_000, 0), (50_000, 400), (9_000, 3_000)),
     );
     lab.app
-        .rpc("monitor.poll", json!({"id": id}))
+        .rpc("monitor.poll_now", json!({"device_ids": [id]}))
         .await
         .unwrap();
     after(5).await;
@@ -1184,7 +1184,7 @@ async fn a_device_without_a_policy_is_signed_in_to_for_qos_once_an_hour_or_when_
     // Which a person asking does not change.
     due_after(5);
     lab.app
-        .rpc("monitor.poll", json!({"id": id}))
+        .rpc("monitor.poll_now", json!({"device_ids": [id]}))
         .await
         .unwrap();
     after(5).await;

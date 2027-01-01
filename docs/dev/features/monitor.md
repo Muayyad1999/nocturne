@@ -108,10 +108,12 @@ rather than lasting for the size of the step.)
   times in a row is asked for at the slower pace until it works, or until
   there is reason to think that it does: the agent answers a poll again after
   it left as many in a row unanswered as make a device down (`down_after`, two
-  at least; one that misses every other poll has not come back), or somebody has changed a device or a credential or unlocked the
-  vault. Then the next round asks for everything. Nothing is read, and no
-  device has failed, while the vault is locked; and a device that waits behind
-  others for its turn is looked at again before it is read.
+  at least; one that misses every other poll has not come back), or somebody
+  has changed a device or a credential or unlocked the vault. Then the next
+  round asks for everything. While the vault is locked, a device whose SNMP
+  access is in it is not asked and has not failed: its turn waits for the
+  opening, by the rule of the polls below. A device that waits behind others
+  for its turn is looked at again before it is read.
   Nobody is logged in to for the tables unless somebody asks for it
   (`tables_over_cli`, off by default): it signs in to each device every five
   minutes, which stands in the devices' logs and in those of a RADIUS or
@@ -270,8 +272,11 @@ interfaces, health and QoS in one login, not three. It has its own cadence
 (`qos_interval_s`, default 300; lab devices 30), counted like every other
 cadence here on the clock that is never set back, and it does not look at
 whether SNMP answered: SNMP carries no QoS, so a device whose interfaces are
-polled over SNMP every minute is still logged in to every five. A device is
-asked only if its profile defines the kind and it has a command line
+polled over SNMP every minute is still logged in to every five. Where the
+last read that worked found no policy at all, which is so on most switches
+and stays so, the next one is `tables_slow_interval_s` later (a lab device
+keeps its 30 s, where nobody counts the logins), or when somebody asks with
+`monitor.poll_now`. A device is asked only if its profile defines the kind and it has a command line
 (`transport` other than `none`); and, like the CLI fallback, not while it
 does not answer the poll's reachability probe. A session that is only for
 QoS waits at most five seconds for another automated session on the device

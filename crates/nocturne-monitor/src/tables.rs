@@ -635,11 +635,16 @@ mod tests {
         let refusal = |code: &'static str| Some(AppError::new(code, "not today"));
 
         // A switch that is not there, and one that is busy with something of
-        // Nocturne's own, say nothing about the password.
+        // Nocturne's own, say nothing about the password. Nor does one that
+        // waits for the vault.
         note_login(app, &state, &ids[0], refusal("connect_timeout"));
         note_login(app, &state, &ids[1], refusal("refused"));
         let busy = AppError::unavailable("busy").with_details(json!({"busy": true}));
         note_login(app, &state, &ids[2], Some(busy));
+        for id in &ids[..3] {
+            note_login(app, &state, id, Some(AppError::vault_locked()));
+        }
+        assert!(!left_alone(&ids[3]));
         assert!(
             state.device(&ids[2], |runtime| runtime.tables.failed == 0),
             "and the busy one is asked again in the next round"
