@@ -187,6 +187,63 @@ async fn the_ports_of_a_device_without_a_command_line_come_round_with_its_tables
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_changes_by_hand_alone_is_read_by_itself_too_and_once_an_hour() {
+    let harness = harness().await;
+    let mut agent = switch(&[CAMERA]);
+    agent.scalars.extend([
+        (
+            format!("{}.30", oids::DOT1Q_VLAN_STATIC_NAME),
+            "cameras".into(),
+        ),
+        (format!("{}.1", oids::ENT_PHYSICAL_CLASS), 3i32.into()),
+        (
+            format!("{}.1", oids::ENT_PHYSICAL_MODEL_NAME),
+            "SW-8".into(),
+        ),
+        // 10.9.0.0/16 by way of 10.0.0.2.
+        (
+            format!(
+                "{}.1.4.10.9.0.0.16.2.0.0.1.4.10.0.0.2",
+                oids::INET_CIDR_ROUTE_IF_INDEX
+            ),
+            1i32.into(),
+        ),
+    ]);
+    let id = harness.snmp_device("SW1", "10.0.0.1", agent).await;
+    let said = |kind: Kind, field: &str| {
+        let stored = collect::latest(&harness.app, &id, kind).unwrap();
+        stored.map(|stored| stored.rows[0][field].clone())
+    };
+    let all = || {
+        [
+            said(Kind::Vlans, "name"),
+            said(Kind::Facts, "model"),
+            said(Kind::Inventory, "part_id"),
+            said(Kind::Routes, "prefix"),
+        ]
+        .map(|word| word.map(|word| word.as_str().unwrap_or_default().to_string()))
+    };
+    let expected = |vlan: &str| [vlan, "SW-8", "SW-8", "10.9.0.0/16"].map(|it| Some(it.into()));
+    crate::scheduler::spawn(&harness.app);
+    run_for(110).await;
+    assert_eq!(all(), expected("cameras"));
+
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        let name = format!("{}.30", oids::DOT1Q_VLAN_STATIC_NAME);
+        for (oid, value) in &mut agent.scalars {
+            if *oid == name {
+                *value = "gates".into();
+            }
+        }
+    });
+    run_for(3_000).await;
+    assert_eq!(all(), expected("cameras"), "ten rounds on");
+    run_for(900).await;
+    assert_eq!(all(), expected("gates"));
+    harness.app.shutdown();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_device_that_is_down_is_left_alone_and_read_as_soon_as_it_is_back() {
     let harness = harness().await;
     let mut agent = switch(&[CAMERA]);

@@ -415,8 +415,11 @@ fn kinds_of_the_agent(app: &App, device: &Device) -> AppResult<Vec<Kind>> {
 fn good_for(kind: Kind) -> Duration {
     const MINUTE: Duration = Duration::from_secs(60);
     match kind {
-        // What changes when somebody configures the device or moves a cable.
-        Kind::Facts | Kind::Neighbors | Kind::Vlans | Kind::Inventory => 180 * MINUTE,
+        // What changes when somebody configures the device or moves a cable,
+        // and the routes, which the monitor reads as seldom.
+        Kind::Facts | Kind::Neighbors | Kind::Vlans | Kind::Inventory | Kind::Routes => {
+            180 * MINUTE
+        }
         _ => 15 * MINUTE,
     }
 }

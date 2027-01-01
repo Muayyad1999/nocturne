@@ -447,7 +447,7 @@ async fn a_read_that_may_not_log_in_leaves_what_the_command_line_has_read() {
 
 #[tokio::test]
 async fn a_read_nobody_asked_for_leaves_the_routing_table_and_a_strange_device_alone() {
-    let both = Both::new().await;
+    let mut both = Both::new().await;
     let routes = r#"  routes:
     - command: show ip route
       parser: {regex: '(?m)^S\s+(?P<prefix>\S+)'}
@@ -473,6 +473,32 @@ async fn a_read_nobody_asked_for_leaves_the_routing_table_and_a_strange_device_a
         .filter(|command| !command.starts_with("snmpwalk"))
         .collect();
     assert_eq!(commands, ["show mac address-table"]);
+
+    // Somebody looked at the routes on the command line, and the monitor's
+    // next round does not put the agent's word for them in its place.
+    both.fake.with(|state| {
+        let printed = "S 10.9.0.0/16 via 10.0.0.2";
+        state.outputs.insert("show ip route".into(), printed.into());
+    });
+    both.mib.route("10.8.0.0/16", "10.0.0.2", 1, 4, 3);
+    both.host.show(&both.mib);
+    both.collect(json!(["routes"])).await;
+    let looked_at = both.age(Kind::Routes, 170);
+    assert_eq!(looked_at.source, "cli");
+    let routes = [Kind::Routes];
+    run_within(&both.app, &both.id, &routes, unattended)
+        .await
+        .unwrap();
+    assert_eq!(both.stored(Kind::Routes), Some(looked_at));
+    both.age(Kind::Routes, 10);
+    run_within(&both.app, &both.id, &routes, unattended)
+        .await
+        .unwrap();
+    let of_today = both.stored(Kind::Routes).unwrap();
+    assert_eq!(
+        (of_today.source.as_str(), &of_today.rows[0]["prefix"]),
+        ("snmp", &json!("10.8.0.0/16"))
+    );
 
     // A device that has yet to be found out is not logged in to for that.
     both.app
