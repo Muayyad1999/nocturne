@@ -428,6 +428,23 @@ fn no_default_route_table() {
     assert!(switch.findings.is_empty());
     assert_eq!(switch.skips().count(), 1);
 
+    // And one that nothing but its agent is known of, which has its own
+    // network in the table and its gateway nowhere.
+    let agents = |routes| {
+        let mut world = world(vec![device("a", "SW1").routes(routes)]);
+        world.devices[0].routes.as_mut().unwrap().source = "snmp".into();
+        run("no_default_route", &world)
+    };
+    let switch = agents(vec![route("10.0.0.0/24", "connected")]);
+    assert!(switch.findings.is_empty());
+    assert_eq!(switch.skips().count(), 1);
+    // A route it was told of shows that it does route.
+    let router = agents(vec![
+        route("10.0.0.0/24", "connected"),
+        route("10.1.0.0/16", "ospf"),
+    ]);
+    assert_eq!(subjects(&router), ["a:0.0.0.0/0"]);
+
     // Look-alike 2: a core device in a default-free core. Reported, but as
     // information: the design is deliberate.
     let core = run(

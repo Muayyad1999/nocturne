@@ -16,19 +16,33 @@ use crate::world::{DeviceData, World};
 /// Look-alike: **a group too small to have a majority.** With two devices on
 /// two versions there is no way to say which is the odd one out, so the check
 /// does not run until the group reaches the threshold (three by default).
+///
+/// Look-alike: **one version in two spellings.** `16.6.7` on the command line
+/// is `Everest 16.6.7` to the agent of the same switch, so what was read in
+/// the one way is not compared with what was read in the other.
 pub fn software_inconsistent(world: &World, settings: &Settings, report: &mut CheckReport) {
     let minimum = settings.thresholds.software_min_group.max(3) as usize;
-    // model → version → devices
-    let mut models: BTreeMap<String, BTreeMap<String, Vec<&DeviceData>>> = BTreeMap::new();
+    let group = |data: &DeviceData| -> Option<(String, bool)> {
+        let facts = data.facts.as_ref()?;
+        Some((
+            facts.one()?.model.trim().to_string(),
+            facts.source == "snmp",
+        ))
+    };
+    // (model, whether an agent said so) → version → devices
+    let mut models: BTreeMap<(String, bool), BTreeMap<String, Vec<&DeviceData>>> = BTreeMap::new();
     for data in &world.devices {
-        let Some(facts) = data.facts.as_ref().and_then(|facts| facts.one()) else {
+        let (Some(group), Some(facts)) = (
+            group(data),
+            data.facts.as_ref().and_then(|facts| facts.one()),
+        ) else {
             continue;
         };
         if facts.model.trim().is_empty() || facts.os_version.trim().is_empty() {
             continue;
         }
         models
-            .entry(facts.model.trim().to_string())
+            .entry(group)
             .or_default()
             .entry(facts.os_version.trim().to_string())
             .or_default()
@@ -36,9 +50,8 @@ pub fn software_inconsistent(world: &World, settings: &Settings, report: &mut Ch
     }
 
     let group_of = |data: &DeviceData| -> Option<usize> {
-        let facts = data.facts.as_ref().and_then(|facts| facts.one())?;
         models
-            .get(facts.model.trim())
+            .get(&group(data)?)
             .map(|versions| versions.values().map(Vec::len).sum())
     };
     for data in world.targets() {
@@ -56,7 +69,7 @@ pub fn software_inconsistent(world: &World, settings: &Settings, report: &mut Ch
         }
     }
 
-    for (model, versions) in &models {
+    for ((model, _), versions) in &models {
         let total: usize = versions.values().map(Vec::len).sum();
         if total < minimum || versions.len() < 2 {
             continue;

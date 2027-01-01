@@ -149,7 +149,7 @@ fn pointed_length(pointer: &Oid, prefixes: &Oid, address: IpAddr) -> Option<u8> 
 }
 
 /// A mask as agents give one: an `IpAddress`, or its four octets.
-fn mask(value: &Value) -> Option<Ipv4Addr> {
+pub fn mask(value: &Value) -> Option<Ipv4Addr> {
     match value {
         Value::IpAddress(octets) => Some(Ipv4Addr::from(*octets)),
         _ => <[u8; 4]>::try_from(value.as_bytes()?)
@@ -161,7 +161,7 @@ fn mask(value: &Value) -> Option<Ipv4Addr> {
 /// `255.255.255.0` as 24. `None` for a mask with a hole in it, and for one
 /// that takes in every address there is, which is what an agent has that
 /// does not know.
-fn length_of(mask: Ipv4Addr) -> Option<u8> {
+pub fn length_of(mask: Ipv4Addr) -> Option<u8> {
     let mask = u32::from(mask);
     (mask != 0 && mask.leading_ones() + mask.trailing_zeros() == 32)
         .then(|| u8::try_from(mask.leading_ones()).ok())

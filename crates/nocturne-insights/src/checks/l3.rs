@@ -468,6 +468,20 @@ pub fn no_default_route(world: &World, _settings: &Settings, report: &mut CheckR
             );
             continue;
         }
+        // Without a configuration it is not known whether the device routes at
+        // all. An SNMP agent lists the network a switch is managed in, and
+        // has no word for the gateway it answers by.
+        let is_told_of_others = routes.rows.iter().any(|route| {
+            !route.next_hop.trim().is_empty()
+                || !matches!(route.protocol.trim(), "" | "connected" | "local")
+        });
+        if routes.source == "snmp" && !is_told_of_others {
+            report.skip(
+                data.id(),
+                "the agent lists the device's own networks and no others, as it does on a switch that does not route",
+            );
+            continue;
+        }
         report.ok(data.id());
         let has_default = routes.rows.iter().any(|route| {
             let prefix = route.prefix.trim();

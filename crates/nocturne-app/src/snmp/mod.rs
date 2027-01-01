@@ -29,9 +29,11 @@ mod arp;
 mod ask;
 mod bridge;
 mod details;
+mod entities;
 pub mod interfaces;
 mod neighbors;
 mod poe;
+mod routes;
 pub mod session;
 mod text;
 mod vlans;
@@ -49,6 +51,7 @@ use tokio::time::Instant;
 
 use ask::{Agent, Asked, Trouble};
 use bridge::Ports;
+use entities::{Make, Part};
 use interfaces::Interfaces;
 use vlans::Vlans;
 
@@ -59,7 +62,7 @@ use crate::{inventory, profiles};
 pub use session::SnmpState;
 
 /// The kinds an agent can be asked for, in the order it is asked.
-pub const KINDS: [Kind; 7] = [
+pub const KINDS: [Kind; 10] = [
     Kind::MacTable,
     Kind::Arp,
     Kind::Interfaces,
@@ -67,6 +70,9 @@ pub const KINDS: [Kind; 7] = [
     Kind::Poe,
     Kind::PoeBudget,
     Kind::Vlans,
+    Kind::Facts,
+    Kind::Inventory,
+    Kind::Routes,
 ];
 
 /// What an agent answered: the rows, or that it has no such table — which is
@@ -85,6 +91,10 @@ struct Reader {
     /// for.
     ports: Option<Asked<Ports>>,
     vlans: Option<Answer<Arc<Vlans>>>,
+    /// The make of the device, and what it lists as its parts, once asked
+    /// for.
+    make: Make,
+    parts: Option<Asked<Arc<Vec<Part>>>>,
     /// What is known to be missing from the rows of the kind being read.
     missing: Vec<String>,
 }
@@ -123,7 +133,7 @@ pub async fn read(
         // that names none is asked for all that are known.
         spec.poe = unknown.poe;
     }
-    read_from(agent, spec, long, kinds).await
+    read_from(agent, spec, Make::of(platform), long, kinds).await
 }
 
 /// Which platform the device's agent says it is, remembered the way what a
@@ -166,6 +176,7 @@ pub fn recognise(
 async fn read_from(
     mut agent: Agent,
     spec: SnmpSpec,
+    make: Make,
     long: bool,
     kinds: &[Kind],
 ) -> AppResult<Snapshot> {
@@ -191,19 +202,23 @@ async fn read_from(
         announced: None,
         ports: None,
         vlans: None,
+        make,
+        parts: None,
         missing: Vec::new(),
     };
-    // Why nothing more is asked: the interface table every other table is
-    // read by could not be read, or the agent has stopped answering.
-    let mut over = match interfaces {
-        Ok(interfaces) => {
-            reader.interfaces = interfaces;
-            None
-        }
-        Err(trouble) => Some(trouble.to_string()),
-    };
+    // Why nothing more is asked: the agent has stopped answering. And why
+    // nothing that is read by the interface table is, when that could not be.
+    let (mut over, mut unusable) = (None, None);
+    match interfaces {
+        Ok(interfaces) => reader.interfaces = interfaces,
+        Err(Trouble::Silent(reason)) => over = Some(reason),
+        Err(Trouble::Bad(reason)) => unusable = Some(reason),
+    }
     for kind in kinds {
-        if let Some(reason) = &over {
+        let without = unusable
+            .as_ref()
+            .filter(|_| !matches!(kind, Kind::Facts | Kind::Inventory));
+        if let Some(reason) = over.as_ref().or(without) {
             snapshot.problems.push(Problem {
                 kind,
                 code: ProblemCode::Failed,
@@ -245,6 +260,20 @@ async fn read_from(
             Kind::PoeBudget => {
                 let answer = reader.poe_budget().await;
                 snapshot.poe_budget = settle.answer(answer, &mut reader.missing);
+            }
+            Kind::Facts => {
+                let answer = reader.facts().await;
+                snapshot.facts = settle
+                    .answer(answer, &mut reader.missing)
+                    .and_then(|facts| facts.into_iter().next());
+            }
+            Kind::Inventory => {
+                let answer = reader.inventory().await;
+                snapshot.inventory = settle.answer(answer, &mut reader.missing);
+            }
+            Kind::Routes => {
+                let answer = reader.routes().await;
+                snapshot.routes = settle.answer(answer, &mut reader.missing);
             }
             _ => {}
         }
@@ -315,6 +344,13 @@ fn unsupported(kind: Kind) -> &'static str {
         }
         Kind::PoeBudget => {
             "the agent says of no supply for Power over Ethernet what it can give or what is drawn from it"
+        }
+        Kind::Facts => "the agent says nothing of the device",
+        Kind::Inventory => {
+            "the agent has no list of the device's parts: it does not serve ENTITY-MIB"
+        }
+        Kind::Routes => {
+            "the agent has no routing table: it serves neither IP-FORWARD-MIB nor the table before it"
         }
         _ => "this is not read over SNMP",
     }

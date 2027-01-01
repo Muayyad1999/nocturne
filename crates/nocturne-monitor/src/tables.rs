@@ -46,8 +46,16 @@ const OFTEN: [Kind; 5] = [
     Kind::PoeBudget,
 ];
 /// Read once every `tables_slow_interval_s`: what changes when somebody
-/// configures the device or puts a cable elsewhere.
-const SELDOM: [Kind; 2] = [Kind::Neighbors, Kind::Vlans];
+/// configures the device, puts a cable elsewhere or puts another part in.
+/// Routes change by themselves, but nobody looks for a host by them, and a
+/// table of ten thousand is a minute's work for a small agent.
+const SELDOM: [Kind; 5] = [
+    Kind::Neighbors,
+    Kind::Vlans,
+    Kind::Facts,
+    Kind::Inventory,
+    Kind::Routes,
+];
 
 /// The most devices whose tables are read at the same time. A read is mostly
 /// waiting for the device, some seconds of it; eight at a time get through

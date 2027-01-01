@@ -14,9 +14,11 @@ use super::*;
 use crate::testing::builder;
 use crate::testing::snmp::{COMMUNITY, Host, Mib, Network, collect as collect_from, device};
 
+mod entities;
 mod interfaces;
 mod neighbors;
 mod poe;
+mod routes;
 
 const CAMERA: &str = "3c:ef:8c:10:20:30";
 const PHONE: &str = "00:1b:21:aa:bb:cc";
@@ -541,10 +543,11 @@ async fn an_agent_without_a_table_and_a_table_with_nothing_in_it_are_two_answers
     let setup = known_by_snmp(&printer).await;
     let outcome = setup.collect(json!([])).await;
     assert_eq!(outcome["error"], Json::Null);
-    assert_eq!(outcome["collected"], json!(["interfaces"]));
+    assert_eq!(outcome["collected"], json!(["facts", "interfaces"]));
     for problem in outcome["problems"].as_array().unwrap() {
-        let known = if problem["kind"] == "interfaces" {
-            // It has an address, or it could not have been asked.
+        let known = if problem["kind"] == "interfaces" || problem["kind"] == "facts" {
+            // It has an address, or it could not have been asked, and it is
+            // of some model or other.
             "partial"
         } else {
             "unsupported"

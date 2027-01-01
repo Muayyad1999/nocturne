@@ -64,6 +64,18 @@ fn software_inconsistent_table() {
         .is_empty()
     );
 
+    // Look-alike: one version, as the command line and as the agent has it.
+    let mut two_ways = fleet(&[
+        ("a", "C9300-48P", "16.6.7"),
+        ("b", "C9300-48P", "16.6.7"),
+        ("c", "C9300-48P", "16.6.7"),
+        ("d", "C9300-48P", "Everest 16.6.7"),
+    ]);
+    two_ways.devices[3].facts.as_mut().unwrap().source = "snmp".into();
+    let two_ways = run("software_inconsistent", &two_ways);
+    assert!(two_ways.findings.is_empty());
+    assert_eq!(two_ways.skips().count(), 1);
+
     // Not enough data: two devices on two versions. There is no majority, so
     // there is no way to say which is the odd one out.
     let two = run(

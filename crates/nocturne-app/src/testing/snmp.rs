@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use nocturne_snmp::{Agent, Auth, Oid, Value, oids};
+/// The names of the objects, for what a test serves beside the tables below.
+pub use nocturne_snmp::oids;
+use nocturne_snmp::{Agent, Auth, Oid, Value};
 use parking_lot::Mutex;
 use serde_json::{Value as Json, json};
 use tokio::net::UdpSocket;
@@ -318,6 +320,53 @@ impl Mib {
             Value::OctetString(octets(mac)),
         )
         .cell(oids::IP_NET_TO_MEDIA_TYPE, &at, 3)
+    }
+
+    /// A route (`inetCidrRouteTable`), to `10.9.0.0/24` by way of `next_hop`
+    /// or, where that is `0.0.0.0`, straight out of the interface. `kind` is
+    /// its type, 3 local and 4 remote, and `learned` where it is from: 2
+    /// local, 3 static, 13 OSPF.
+    pub fn route(
+        &mut self,
+        to: &str,
+        next_hop: &str,
+        index: u32,
+        kind: i32,
+        learned: i32,
+    ) -> &mut Mib {
+        let (to, length) = to.split_once('/').expect("address/length");
+        let address = |text: &str| -> Vec<u32> {
+            match text.parse().expect("an IP address") {
+                std::net::IpAddr::V4(v4) => [&[1, 4][..], &arcs(&v4.octets())].concat(),
+                std::net::IpAddr::V6(v6) => [&[2, 16][..], &arcs(&v6.octets())].concat(),
+            }
+        };
+        let mut at = address(to);
+        // The policy is the object identifier 0.0, which most agents have.
+        at.extend([length.parse().expect("a length"), 2, 0, 0]);
+        at.extend(address(next_hop));
+        self.cell(oids::INET_CIDR_ROUTE_IF_INDEX, &at, number(index))
+            .cell(oids::INET_CIDR_ROUTE_TYPE, &at, kind)
+            .cell(oids::INET_CIDR_ROUTE_PROTO, &at, learned)
+            .cell(oids::INET_CIDR_ROUTE_METRIC1, &at, 0)
+    }
+
+    /// A row of `entPhysicalTable`: what it is (3 a chassis, 6 a power
+    /// supply, 9 a module, 11 a stack), what it is in, its name, model and
+    /// serial number. An empty text is sent empty, as agents do.
+    pub fn part(
+        &mut self,
+        index: u32,
+        class: i32,
+        within: u32,
+        [name, model, serial]: [&str; 3],
+    ) -> &mut Mib {
+        let at = &[index];
+        self.cell(oids::ENT_PHYSICAL_CLASS, at, class)
+            .cell(oids::ENT_PHYSICAL_CONTAINED_IN, at, number(within))
+            .cell(oids::ENT_PHYSICAL_NAME, at, name)
+            .cell(oids::ENT_PHYSICAL_MODEL_NAME, at, model)
+            .cell(oids::ENT_PHYSICAL_SERIAL_NUM, at, serial)
     }
 
     pub fn objects(&self) -> BTreeMap<Oid, Value> {

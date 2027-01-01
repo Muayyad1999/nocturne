@@ -169,6 +169,14 @@ objects! {
         INET_CIDR_ROUTE_PROTO = "inetCidrRouteProto" "1.3.6.1.2.1.4.24.7.1.9";
         INET_CIDR_ROUTE_METRIC1 = "inetCidrRouteMetric1" "1.3.6.1.2.1.4.24.7.1.12";
     }
+    "RFC1213-MIB" {
+        IP_ROUTE_IF_INDEX = "ipRouteIfIndex" "1.3.6.1.2.1.4.21.1.2";
+        IP_ROUTE_METRIC1 = "ipRouteMetric1" "1.3.6.1.2.1.4.21.1.3";
+        IP_ROUTE_NEXT_HOP = "ipRouteNextHop" "1.3.6.1.2.1.4.21.1.7";
+        IP_ROUTE_TYPE = "ipRouteType" "1.3.6.1.2.1.4.21.1.8";
+        IP_ROUTE_PROTO = "ipRouteProto" "1.3.6.1.2.1.4.21.1.9";
+        IP_ROUTE_MASK = "ipRouteMask" "1.3.6.1.2.1.4.21.1.11";
+    }
     "EtherLike-MIB" {
         DOT3_STATS_FCS_ERRORS = "dot3StatsFCSErrors" "1.3.6.1.2.1.10.7.2.1.3";
         DOT3_STATS_DUPLEX_STATUS = "dot3StatsDuplexStatus" "1.3.6.1.2.1.10.7.2.1.19";
