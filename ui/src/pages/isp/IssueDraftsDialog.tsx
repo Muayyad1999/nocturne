@@ -159,7 +159,6 @@ function IssueDrafts({
                   <tr>
                     <th>Invoice</th>
                     <th>Customer</th>
-                    <th>Due</th>
                     <th>Total</th>
                   </tr>
                 </thead>
@@ -175,10 +174,10 @@ function IssueDrafts({
                           <span className={styles.amount}>{row.number}</span>
                         </button>
                       </td>
-                      <td>{row.customer_name}</td>
                       <td>
-                        <span className={styles.amount}>
-                          {dayText(row.due_at, row.utc_offset_minutes)}
+                        {row.customer_name}
+                        <span className={styles.lineSubtitle}>
+                          <Dated>{`due ${dayText(row.due_at, row.utc_offset_minutes)}`}</Dated>
                         </span>
                       </td>
                       <td>
@@ -275,7 +274,6 @@ function IssueDrafts({
                         />
                       </th>
                       <th>Customer</th>
-                      <th>Period</th>
                       <th>Total</th>
                     </tr>
                   </thead>
@@ -297,9 +295,11 @@ function IssueDrafts({
                           >
                             {row.customer_name}
                           </button>
-                        </td>
-                        <td>
-                          <span className={styles.amount}>{invoicePeriod(row)}</span>
+                          {/* Under the name, not beside it: on a phone a
+                              column of dates pushed the sums out of sight. */}
+                          <span className={styles.lineSubtitle}>
+                            <Dated>{invoicePeriod(row)}</Dated>
+                          </span>
                         </td>
                         <td>
                           <Amount money={row.total} />

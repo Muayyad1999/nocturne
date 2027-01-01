@@ -1601,7 +1601,10 @@ test('an account is closed with the last day they had the service, and its plan 
   await page.getByRole('button', { name: 'Mark cancelled…' }).click();
   const closing = page.getByRole('dialog', { name: `Mark ${name} cancelled?` });
   await closing.getByLabel('The last day they had the service').fill(last.last);
-  await expect(closing).toContainText(/Home 10 ends/);
+  // Which days nobody was billed for is said before the account is closed.
+  await expect(closing).toContainText(
+    `Home 10 ends on ${last.last}. ${last.first} → ${last.last} is on no bill here`,
+  );
   await closing.getByLabel('Reason').fill('Moved away');
   await closing.getByRole('button', { name: 'Mark cancelled' }).click();
 
@@ -1721,6 +1724,13 @@ test('a run names a suspended customer and bills them when they are ticked, and 
   const issuing = page.getByRole('dialog', { name: `Issue these ${bills} drafts` });
   await expect(issuing).toContainText(`${bills} ticked, together`);
   await expect(issuing).toContainText(/250\.00\s*USD/);
+  // On a phone too, each sum is in sight beside the tick that is about it.
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(
+    issuing.getByRole('row').filter({ hasText: 'Dohuk Dates' }).getByText(/150\s*000\s*IQD/),
+  ).toBeInViewport({ ratio: 1 });
+  if (size) await page.setViewportSize(size);
   await issuing.getByRole('checkbox', { name: 'Issue the draft for Dohuk Dates' }).click();
   await expect(issuing).toContainText(`${bills - 1} ticked, together`);
   await issuing.getByRole('button', { name: `Issue ${bills - 1}…` }).click();

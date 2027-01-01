@@ -28,7 +28,7 @@ import { Skeleton } from '@/design/Skeleton';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { dayStart, dayText } from './calendar';
-import { billedText, leftToSettle, sentence } from './closing';
+import { endingNote, leftToSettle, sentence } from './closing';
 import { useCalendar, useCustomer, useSetCustomerState } from './data';
 import { PortNote } from './PortNote';
 import { STATE_WORDS } from './records';
@@ -225,7 +225,7 @@ function ChangeState({
   );
 }
 
-/** Which plans end with the account, and how far each of them is billed. */
+/** Which plans end with the account, and which days of each are on no bill. */
 function PlansThatEnd({ plans, lastDay }: { plans: readonly PlanStanding[]; lastDay: string }) {
   const ending = plans.filter((plan) => plan.last_day === null || plan.last_day > lastDay);
   if (ending.length === 0) {
@@ -238,7 +238,7 @@ function PlansThatEnd({ plans, lastDay }: { plans: readonly PlanStanding[]; last
           <strong>{plan.tariff_name}</strong>{' '}
           {plan.first_day > lastDay
             ? `was to begin ${plan.first_day} and is taken back`
-            : `ends, ${billedText(plan) ?? ''}`}
+            : `ends on ${lastDay}. ${endingNote(plan, lastDay)}`}
         </li>
       ))}
     </ul>
