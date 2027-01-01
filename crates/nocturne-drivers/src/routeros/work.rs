@@ -585,6 +585,7 @@ pub fn work_out(running: &str, wanted: &str, mode: Mode) -> Way {
         settled: BTreeSet::new(),
         going: BTreeSet::new(),
     };
+    work.say_what_neither_shows();
     work.rename();
     let (doing, removing) = work.steps();
     work.going = removing
@@ -599,6 +600,51 @@ pub fn work_out(running: &str, wanted: &str, mode: Mode) -> Way {
 }
 
 impl Work<'_> {
+    /// Version 7 leaves passwords and keys out of what it exports. Where that
+    /// is so on both sides, two accounts look the same that are not, and
+    /// whoever reads that nothing differs has to know it.
+    fn say_what_neither_shows(&mut self) {
+        if self.have_secrets || shows_secrets(self.wanted) {
+            return;
+        }
+        let silent = |config: &Config| -> Vec<(String, String)> {
+            config
+                .entries
+                .iter()
+                .filter_map(|entry| {
+                    let (menu, item) = (&known().menu(&entry.menu), entry.item()?);
+                    let missing = menu.secrets.iter().any(|(name, when)| {
+                        item.get(name).is_none()
+                            && match when.as_str() {
+                                "always" => true,
+                                "optional" | "harmless" | "generated" => false,
+                                condition => holds(menu, item, condition),
+                            }
+                    });
+                    let key = missing.then(|| item.key(menu)).flatten()?;
+                    Some((format!("{} {key}", entry.menu), label(menu, item)))
+                })
+                .collect()
+        };
+        let wanted = silent(self.wanted);
+        let both: Vec<String> = silent(&self.state)
+            .into_iter()
+            .filter(|(key, _)| wanted.iter().any(|(other, _)| other == key))
+            .map(|(_, what)| what)
+            .collect();
+        let Some(first) = both.first() else {
+            return;
+        };
+        let rest = match both.len() - 1 {
+            0 => String::new(),
+            1 => " and of 1 other entry".to_string(),
+            more => format!(" and of {more} other entries"),
+        };
+        self.note(format!(
+            "RouterOS 7 leaves passwords and keys out of what it exports: whether those of `{first}`{rest} are the same is not known."
+        ));
+    }
+
     fn leave(&mut self, text: String) {
         if !self.way.left.contains(&text) {
             self.way.left.push(text);

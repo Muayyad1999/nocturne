@@ -588,7 +588,9 @@ of its own, and where its other properties say that there is none (a VRRP
 without authentication). Which is which stands in `menus.yaml`.
 `password=""`, written out, is an empty password. A secret that is given for an
 item that is there is set again, since nobody can see whether it is another one,
-and the plan says so.
+and the plan says so. Where neither configuration shows any, that the passwords
+are the same is not known, and a plan and a drift without any command say that
+too.
 
 **Not covered:** what an export does not show, `/user` and files among it. Typed
 lines are predicted where they are of a form above (`add`, `set`, `remove`,

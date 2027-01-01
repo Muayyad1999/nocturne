@@ -556,6 +556,22 @@ async fn on_a_router_drift_is_about_items_and_their_order() {
     .await;
     assert_eq!(same["in_sync"], true, "{same:#}");
 
+    // An account whose password no side shows is the same as far as it can be
+    // told, and that is said.
+    let account = "/ppp secret add name=u1 service=pppoe\n";
+    lab.app
+        .store()
+        .config_insert(&id, "running", &router(account), "import", "")
+        .expect("a stored configuration");
+    let quiet = drift(router(account), true).await;
+    assert_eq!(quiet["in_sync"], true, "{quiet:#}");
+    assert_eq!(quiet["commands"], json!([]));
+    let said = quiet["warnings"].to_string();
+    assert!(
+        said.contains("u1") && said.contains("is not known"),
+        "{said}"
+    );
+
     // What only has to be there takes nothing away, and a fix hands the
     // wanted text on as it was written.
     let text = "/interface bridge\nadd name=bridge2\n";

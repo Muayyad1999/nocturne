@@ -531,6 +531,35 @@ fn a_network_of_ospf_goes_to_another_area_and_is_not_made_twice() {
 }
 
 #[test]
+fn accounts_whose_passwords_neither_side_shows_are_not_called_the_same_without_a_word() {
+    let hidden = "/ppp secret add name=u1 service=pppoe\n/ppp secret add name=u2\n";
+    let shown = hidden.replace("name=u1", "name=u1 password=old");
+    for (running, wanted, said) in [
+        (hidden, hidden, true),
+        // An account that is only on one side is spoken of by itself.
+        (hidden, "", false),
+        // This one shows what there is: nothing shown is nothing there.
+        (&shown, &shown, false),
+        (
+            "/ip dns set servers=1.1.1.1\n",
+            "/ip dns set servers=1.1.1.1\n",
+            false,
+        ),
+    ] {
+        let way = work_out(running, wanted, Mode::Exact);
+        let notes = way.notes.join("\n");
+        assert_eq!(notes.contains("is not known"), said, "{running}{notes}");
+        if said {
+            assert!(way.commands.is_empty(), "{:?}", way.commands);
+            assert!(
+                notes.contains("u1") && notes.contains("1 other entry"),
+                "{notes}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_export_that_is_broken_off_or_damaged_anywhere_is_still_read_and_kept() {
     for text in [PLAIN_7, TERSE_6] {
         for (at, letter) in text.char_indices().step_by(397) {

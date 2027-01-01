@@ -125,7 +125,10 @@ Events: `compliance.finished {run_id, summary}`.
   changed places are a difference, a value written another way is none, `diff`
   shows the running configuration and what the commands make of it, and an item
   that is there twice is there twice. A secret the router does not show is no
-  drift: the commands set it again and `warnings` says why. `config.drift.fix {device_id}` →
+  drift: the commands set it again and `warnings` says why. Where neither side
+  shows one (version 7 leaves them out of its export), `warnings` says that
+  whether they are the same is not known, also when `in_sync` is true.
+  `config.drift.fix {device_id}` →
   `{change_id}` via `changes.create` (intent `intended`).
 * Lines of a list the device type calls ordered (`config.ordered`: firewall
   rules) that are all there in another order are **not** `in_sync`: a warning
@@ -133,8 +136,9 @@ Events: `compliance.finished {run_id, summary}`.
 * `config.restore {version_id}` → `{change_id}`: a change whose intent is
   "make the running-config equal to this stored version" — computed by diff,
   reviewed and applied by the change pipeline; never a blind overwrite.
-* A device type Nocturne works nothing out for (`config.computed: false`) has `supported: false`, no `commands` and the reason as a warning
-  in `config.drift`, and `config.drift.fix` and `config.restore` are
+* A device type Nocturne works nothing out for (`config.computed: false`) has
+  `supported: false`, no `commands` and the reason as a warning in
+  `config.drift`, and `config.drift.fix` and `config.restore` are
   `unsupported` with the same sentence. No change is created.
 
 ## Tests

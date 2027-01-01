@@ -246,8 +246,10 @@ function Drift({
         <div className={styles.inSync}>
           <Icon icon={Target} size={16} />
           <p>
-            The last capture of this device contains everything the intended configuration asks for, and
-            nothing is left unexplained.
+            The last capture of this device contains everything the intended configuration asks for
+            {drift.warnings.length === 0
+              ? ', and nothing is left unexplained.'
+              : ', as far as it can be told: read what stands above.'}
           </p>
         </div>
       ) : (
