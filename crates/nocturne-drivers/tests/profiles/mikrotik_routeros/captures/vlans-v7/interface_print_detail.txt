@@ -1,0 +1,8 @@
+Flags: D - dynamic; X - disabled, R - running; S - slave 
+ 0  R   name="sfp-sfpplus1" type="ether" 
+
+ 1  R   name="bond1" type="bond" 
+
+ 2  R   name="vlan602@interface" type="vlan" 
+
+ 3  R   name="vlan975@interface" type="vlan" 
