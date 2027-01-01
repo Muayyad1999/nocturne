@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { requestKind } from './requestLimits';
+
+describe('requestKind', () => {
+  it('knows the reads of stored data', () => {
+    for (const method of ['devices.list', 'app.methods', 'ai.chats.get', 'alerts.summary', 'logs.query', 'terminal.attach', 'vault.state']) {
+      expect(requestKind(method), method).toBe('quick read');
+    }
+  });
+
+  it('knows reads that may take their time', () => {
+    for (const method of ['sftp.list', 'ipam.prefixes', 'config.search', 'topology.path', 'ipam.export']) {
+      const expected = method === 'ipam.export' ? 'change' : 'read';
+      expect(requestKind(method), method).toBe(expected);
+    }
+  });
+
+  it('takes everything else for a change, a method nobody has heard of among them', () => {
+    for (const method of [
+      'changes.apply',
+      'terminal.input',
+      'devices.delete',
+      'settings.set',
+      'config.backup',
+      'isp.customer.state',
+      'labs.start',
+      'ai.send',
+      'something.new',
+      '',
+    ]) {
+      expect(requestKind(method), method).toBe('change');
+    }
+  });
+});

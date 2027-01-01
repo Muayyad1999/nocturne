@@ -12,7 +12,17 @@ export type TransportKind = 'tauri' | 'http' | 'mock';
 
 export interface TransportHandlers {
   onEvent(event: AppEvent): void;
-  onState(state: ConnectionState): void;
+  /**
+   * `since`, in milliseconds since the epoch, is for a state that began before
+   * it was noticed: a connection that died without a word.
+   */
+  onState(state: ConnectionState, since?: number): void;
+  /**
+   * The engine at the other end sends signs of life, so a connection that dies
+   * without a word will be noticed within seconds. Called after each `online`
+   * of a connection that could die that way, and never for one that cannot.
+   */
+  onWatched?(watched: boolean): void;
 }
 
 export interface Transport {

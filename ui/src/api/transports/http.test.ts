@@ -1,7 +1,17 @@
+// @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppEvent } from '../events';
-import type { ConnectionState } from '../transport';
-import { RECONNECT_MAX_MS, RECONNECT_MIN_MS, createHttpTransport, reconnectDelay } from './http';
+import type { RpcError } from '../errors';
+import type { ConnectionState, Transport } from '../transport';
+import { CHANGE_AFTER_LOSS_MS, CHANGE_WHILE_LOST_MS, READ_MS, READ_WHILE_LOST_MS } from '../requestLimits';
+import {
+  CONNECT_MAX_MS,
+  CONNECT_MIN_MS,
+  RECONNECT_MAX_MS,
+  RECONNECT_MIN_MS,
+  createHttpTransport,
+  reconnectDelay,
+} from './http';
 
 /** A stand-in for the browser's WebSocket that tests drive by hand. */
 class FakeSocket {
@@ -10,6 +20,7 @@ class FakeSocket {
   onmessage: ((message: { data: unknown }) => void) | null = null;
   onclose: (() => void) | null = null;
   closed = false;
+  readonly sent: unknown[] = [];
 
   constructor(readonly url: URL | string) {
     FakeSocket.instances.push(this);
@@ -19,8 +30,17 @@ class FakeSocket {
     this.closed = true;
   }
 
+  send(data: unknown): void {
+    this.sent.push(data);
+  }
+
   open(): void {
     this.onopen?.();
+  }
+
+  /** What a server sends when nothing else happens. */
+  beat(payload: object = { interval_ms: 5000 }): void {
+    this.receive(JSON.stringify({ topic: 'events.heartbeat', payload, at: 1 }));
   }
 
   receive(data: unknown): void {
@@ -135,33 +155,93 @@ describe('http transport: events', () => {
   let states: ConnectionState[];
   let events: AppEvent[];
 
-  const open = (baseUrl = BASE, token: string | null = 's3cret') =>
-    createHttpTransport({ baseUrl, token }).open({
-      onState: (state) => states.push(state),
+  let transport: Transport;
+  let sinces: (number | undefined)[];
+  let watched: boolean[];
+  let close: (() => void) | undefined;
+
+  const open = (baseUrl = BASE, token: string | null = 's3cret') => {
+    transport = createHttpTransport({ baseUrl, token });
+    close = transport.open({
+      onState: (state, since) => {
+        states.push(state);
+        sinces.push(since);
+      },
       onEvent: (event) => events.push(event),
+      onWatched: (value) => watched.push(value),
     });
+    return close;
+  };
+
+  /** A stream that is open and has shown a sign of life. */
+  const openAlive = (): FakeSocket => {
+    open();
+    FakeSocket.latest.open();
+    FakeSocket.latest.beat();
+    return FakeSocket.latest;
+  };
+
+  /** Lets time pass while the server goes on sending its sign of life. */
+  const live = (ms: number) => {
+    for (let passed = 0; passed < ms; passed += 5_000) {
+      vi.advanceTimersByTime(5_000);
+      FakeSocket.latest.beat();
+    }
+  };
+
+  const hide = (hidden: boolean) => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden);
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  /** A fetch that is never answered, and rejects when it is aborted, as the browser's does. */
+  const silentServer = () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+
+  /** What has become of a call, without waiting for it. */
+  const fate = (call: Promise<unknown>) => {
+    const seen: { error?: RpcError; result?: unknown } = {};
+    call.then(
+      (result) => (seen.result = result),
+      (error: RpcError) => (seen.error = error),
+    );
+    return seen;
+  };
 
   beforeEach(() => {
     vi.useFakeTimers();
     FakeSocket.instances = [];
     vi.stubGlobal('WebSocket', FakeSocket);
     states = [];
+    sinces = [];
+    watched = [];
     events = [];
   });
 
   afterEach(() => {
+    close?.();
+    close = undefined;
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
   it('connects to /api/events with the token in the query', () => {
     open();
-    expect(String(FakeSocket.latest.url)).toBe('ws://127.0.0.1:7878/api/events?token=s3cret');
+    expect(String(FakeSocket.latest.url)).toBe('ws://127.0.0.1:7878/api/events?token=s3cret&heartbeat=1');
     expect(states).toEqual(['connecting']);
   });
 
   it('uses wss when the app is served over https, and no token parameter without a token', () => {
     open('https://noc.example.net/nocturne/', null);
-    expect(String(FakeSocket.latest.url)).toBe('wss://noc.example.net/nocturne/api/events');
+    expect(String(FakeSocket.latest.url)).toBe('wss://noc.example.net/nocturne/api/events?heartbeat=1');
   });
 
   it('goes online when the stream opens and delivers events', () => {
@@ -264,5 +344,240 @@ describe('http transport: events', () => {
     expect(states).toEqual(['connecting', 'offline']);
     vi.advanceTimersByTime(500);
     expect(states).toEqual(['connecting', 'offline', 'offline']);
+  });
+
+  it('keeps the sign of life to itself: no subscriber sees it', () => {
+    const socket = openAlive();
+    socket.receive(JSON.stringify({ topic: 'devices.changed', payload: null, at: 2 }));
+    socket.beat();
+    expect(events.map((event) => event.topic)).toEqual(['devices.changed']);
+    expect(watched).toEqual([false, true]);
+  });
+
+  it('gives a silent stream up within 15 seconds, and connects again at once', () => {
+    const socket = openAlive();
+    live(60_000);
+    expect(states).toEqual(['connecting', 'online']);
+
+    // From here on nothing comes, and nobody closes anything.
+    const died = Date.now();
+    vi.advanceTimersByTime(12_000);
+    expect(states.at(-1)).toBe('online');
+    vi.advanceTimersByTime(3_000);
+    expect(states.at(-1)).toBe('offline');
+    expect(sinces.at(-1)).toBe(died);
+    expect(socket.closed).toBe(true);
+    expect(FakeSocket.instances).toHaveLength(2);
+
+    // Its late farewell changes nothing any more.
+    FakeSocket.latest.open();
+    socket.drop();
+    socket.receive(JSON.stringify({ topic: 'late', payload: null, at: 3 }));
+    expect(states.at(-1)).toBe('online');
+    expect(events).toEqual([]);
+    vi.advanceTimersByTime(5_000);
+    expect(FakeSocket.instances).toHaveLength(2);
+  });
+
+  it('goes back to the back-off when the connection made at once fails', () => {
+    openAlive();
+    vi.advanceTimersByTime(13_000);
+    expect(FakeSocket.instances).toHaveLength(2);
+    FakeSocket.latest.drop();
+    vi.advanceTimersByTime(499);
+    expect(FakeSocket.instances).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(FakeSocket.instances).toHaveLength(3);
+    FakeSocket.latest.drop();
+    vi.advanceTimersByTime(999);
+    expect(FakeSocket.instances).toHaveLength(3);
+  });
+
+  it('has no limit for a server that never sent a sign of life', () => {
+    open();
+    FakeSocket.latest.open();
+    FakeSocket.latest.receive(JSON.stringify({ topic: 'devices.changed', payload: null, at: 1 }));
+    vi.advanceTimersByTime(3_600_000);
+    window.dispatchEvent(new Event('online'));
+    window.dispatchEvent(new Event('offline'));
+    vi.advanceTimersByTime(3_600_000);
+    expect(states).toEqual(['connecting', 'online']);
+    expect(FakeSocket.latest.sent).toEqual([]);
+    expect(watched).toEqual([false]);
+  });
+
+  it('has no limit after an update to a server that sends none, either', () => {
+    openAlive();
+    FakeSocket.latest.drop();
+    vi.advanceTimersByTime(500);
+    FakeSocket.latest.open();
+    vi.advanceTimersByTime(3_600_000);
+    expect(states.at(-1)).toBe('online');
+    expect(watched).toEqual([false, true, false]);
+  });
+
+  it('does not wait two minutes for a connection into nothing', () => {
+    open();
+    vi.advanceTimersByTime(CONNECT_MIN_MS - 1);
+    expect(states).toEqual(['connecting']);
+    vi.advanceTimersByTime(1);
+    expect(states).toEqual(['connecting', 'offline']);
+    expect(FakeSocket.latest.closed).toBe(true);
+    vi.advanceTimersByTime(RECONNECT_MIN_MS);
+    expect(FakeSocket.instances).toHaveLength(2);
+
+    // A slow line gets longer the second time.
+    vi.advanceTimersByTime(CONNECT_MAX_MS - 1);
+    expect(FakeSocket.latest.closed).toBe(false);
+    FakeSocket.latest.open();
+    vi.advanceTimersByTime(60_000);
+    expect(states.at(-1)).toBe('online');
+  });
+
+  it('asks the stream when the browser says that the network went or came, and believes the answer', () => {
+    const socket = openAlive();
+    for (const word of ['offline', 'online']) {
+      window.dispatchEvent(new Event(word));
+      expect(socket.sent.splice(0)).toEqual(['heartbeat']);
+      vi.advanceTimersByTime(4_000);
+      socket.beat();
+      vi.advanceTimersByTime(4_000);
+      socket.beat();
+    }
+    expect(states).toEqual(['connecting', 'online']);
+
+    window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(5_000);
+    expect(states.at(-1)).toBe('offline');
+    expect(FakeSocket.instances).toHaveLength(2);
+  });
+
+  it('connects at once when the network is back, whatever the back-off says', () => {
+    open();
+    for (const wait of [500, 1000, 2000, 4000, 8000]) {
+      FakeSocket.latest.drop();
+      vi.advanceTimersByTime(wait);
+    }
+    FakeSocket.latest.drop();
+    const before = FakeSocket.instances.length;
+    window.dispatchEvent(new Event('online'));
+    expect(FakeSocket.instances).toHaveLength(before + 1);
+
+    // An attempt made into the dead network is not waited for, either.
+    const hanging = FakeSocket.latest;
+    window.dispatchEvent(new Event('online'));
+    expect(hanging.closed).toBe(true);
+    expect(FakeSocket.instances).toHaveLength(before + 2);
+  });
+
+  it('does not wait for the back-off when somebody looks at the page again', () => {
+    open();
+    hide(true);
+    FakeSocket.latest.drop();
+    expect(FakeSocket.instances).toHaveLength(1);
+    hide(false);
+    expect(FakeSocket.instances).toHaveLength(2);
+    hide(true);
+    hide(false);
+    expect(FakeSocket.instances, 'an attempt under way is left alone').toHaveLength(2);
+  });
+
+  it('asks the stream when a call cannot reach the server', async () => {
+    const socket = openAlive();
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    await expect(transport.request('devices.list', {})).rejects.toMatchObject({ code: 'unavailable' });
+    expect(socket.sent).toEqual(['heartbeat']);
+    vi.advanceTimersByTime(5_000);
+    expect(states.at(-1)).toBe('offline');
+  });
+
+  it('stops listening to the browser once it is closed', () => {
+    const shut = open();
+    shut();
+    window.dispatchEvent(new Event('online'));
+    hide(false);
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  it('gives a read up when the connection is found dead, and never sends anything twice', async () => {
+    const fetchMock = silentServer();
+    openAlive();
+    const read = fate(transport.request('devices.list', {}));
+    const change = fate(transport.request('changes.apply', { id: 'c1' }));
+    await vi.advanceTimersByTimeAsync(13_000);
+    expect(states.at(-1)).toBe('offline');
+    expect(read.error).toMatchObject({ name: 'RpcError', code: 'unavailable' });
+    expect(change).toEqual({});
+
+    FakeSocket.latest.open();
+    FakeSocket.latest.beat();
+    for (let passed = 0; passed < CHANGE_AFTER_LOSS_MS - 5_000; passed += 5_000) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      FakeSocket.latest.beat();
+    }
+    expect(change, 'its answer may still come over the connection that came back').toEqual({});
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(change.error).toMatchObject({ name: 'RpcError', code: 'timeout' });
+    expect(change.error?.message).toContain('may have been done or not');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for a change as long as it takes while the connection lives', async () => {
+    silentServer();
+    openAlive();
+    const change = fate(transport.request('config.backup', {}));
+    const slowRead = fate(transport.request('locate.host', {}));
+    for (let minute = 0; minute < 60; minute += 1) {
+      live(60_000);
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(change).toEqual({});
+    expect(slowRead).toEqual({});
+  });
+
+  it('gives up a read of stored data that nobody answers', async () => {
+    silentServer();
+    open();
+    const read = fate(transport.request('devices.list', {}));
+    await vi.advanceTimersByTimeAsync(READ_MS - 1);
+    expect(read).toEqual({});
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read.error).toMatchObject({ code: 'timeout' });
+  });
+
+  it('gives an answer that has begun all the time it needs', async () => {
+    let finish: (() => void) | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"ok":true,'));
+        finish = () => {
+          controller.enqueue(new TextEncoder().encode('"result":7}'));
+          controller.close();
+        };
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body)));
+    open();
+    const read = fate(transport.request('devices.list', {}));
+    await vi.advanceTimersByTimeAsync(10 * READ_MS);
+    expect(read).toEqual({});
+    finish?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toEqual({ result: 7 });
+  });
+
+  it('does not keep anybody waiting long for a call made while there is no connection', async () => {
+    silentServer();
+    openAlive();
+    await vi.advanceTimersByTimeAsync(13_000);
+    expect(states.at(-1)).toBe('offline');
+    const read = fate(transport.request('devices.list', {}));
+    const change = fate(transport.request('devices.create', {}));
+    await vi.advanceTimersByTimeAsync(READ_WHILE_LOST_MS);
+    expect(read.error).toMatchObject({ code: 'unavailable' });
+    expect(change).toEqual({});
+    await vi.advanceTimersByTimeAsync(CHANGE_WHILE_LOST_MS - READ_WHILE_LOST_MS);
+    expect(change.error).toMatchObject({ code: 'timeout' });
   });
 });

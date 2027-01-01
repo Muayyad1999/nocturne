@@ -37,6 +37,7 @@ export function createClient(
   connection: Pick<typeof useConnection, 'setState'> = useConnection,
 ): Client {
   const hub = new EventHub();
+  let state: ConnectionState | undefined;
   let transport: Promise<Transport> | undefined;
 
   const ready = (): Promise<Transport> => {
@@ -45,14 +46,22 @@ export function createClient(
         connection.setState({ transport: loaded.kind });
         loaded.open({
           onEvent: (event) => hub.dispatch(event),
-          onState: (state) => connection.setState({ state }),
+          onState: (next, since = Date.now()) => {
+            // Each failed attempt to reconnect says "offline" once more; it
+            // has been so since the first.
+            if (next === state) return;
+            state = next;
+            connection.setState({ state, since });
+          },
+          onWatched: (watched) => connection.setState({ watched }),
         });
         return loaded;
       },
       (error: unknown) => {
         // Let the next call try again instead of failing forever.
         transport = undefined;
-        connection.setState({ state: 'offline' });
+        state = 'offline';
+        connection.setState({ state, since: Date.now() });
         throw error;
       },
     );

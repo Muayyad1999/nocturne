@@ -20,12 +20,13 @@ function fakeTransport(kind: TransportKind = 'http') {
     transport,
     request,
     emit: (topic: string, payload: unknown = null) => handlers?.onEvent({ topic, payload, at: Date.now() }),
-    setState: (state: ConnectionState) => handlers?.onState(state),
+    setState: (state: ConnectionState, since?: number) => handlers?.onState(state, since),
+    setWatched: (watched: boolean) => handlers?.onWatched?.(watched),
   };
 }
 
 function connectionSpy() {
-  const state: { state?: ConnectionState; transport?: TransportKind | null } = {};
+  const state: { state?: ConnectionState; transport?: TransportKind | null; since?: number | null; watched?: boolean | null } = {};
   return { state, store: { setState: (partial: object) => void Object.assign(state, partial) } };
 }
 
@@ -43,9 +44,29 @@ describe('client', () => {
     await client.connect();
 
     expect(load).toHaveBeenCalledTimes(1);
-    expect(connection.state).toEqual({ transport: 'tauri', state: 'connecting' });
+    expect(connection.state).toMatchObject({ transport: 'tauri', state: 'connecting' });
     fake.setState('online');
     expect(connection.state.state).toBe('online');
+  });
+
+  it('knows since when, and keeps to the first time it was told', async () => {
+    const fake = fakeTransport();
+    const connection = connectionSpy();
+    await createClient(async () => fake.transport, connection.store).connect();
+    fake.setState('online');
+    expect(connection.state.since).toBeGreaterThan(Date.now() - 60_000);
+
+    // A connection that died without a word was dead before that was noticed.
+    fake.setState('offline', 1_000);
+    expect(connection.state).toMatchObject({ state: 'offline', since: 1_000 });
+    // Each attempt that fails says it again.
+    fake.setState('offline');
+    expect(connection.state).toMatchObject({ state: 'offline', since: 1_000 });
+    fake.setState('online', 2_000);
+    expect(connection.state).toMatchObject({ state: 'online', since: 2_000 });
+
+    fake.setWatched(true);
+    expect(connection.state.watched).toBe(true);
   });
 
   it('passes method and params to the transport', async () => {
