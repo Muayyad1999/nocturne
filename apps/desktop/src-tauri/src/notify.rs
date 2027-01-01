@@ -798,7 +798,7 @@ mod tests {
         assert_eq!(window.shown(), [titled]);
         notices.gap_over().await;
         notices.hear(firing("b", [everybody, &night])).await;
-        assert_eq!(window.shown(), [plain.clone()]);
+        assert_eq!(window.shown(), std::slice::from_ref(&plain));
 
         // The first is switched off by now: the next one decides.
         let off = json!({"id": night, "name": "Night shift", "kind": "screen", "enabled": false, "screen": screen});
