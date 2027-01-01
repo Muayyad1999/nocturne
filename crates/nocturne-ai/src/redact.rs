@@ -63,7 +63,7 @@ static TOKEN: LazyLock<Regex> =
 /// a record is found by.
 static SECRET_FIELD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(?:password|passwd|passphrase|secret|psk|community(?:[ _-]?(?:name|string))?|(?:private|preshared|pre[ _-]shared|shared|auth|authentication|encryption)[ _-]?key)$",
+        r"(?i)(?:password|passwd|passphrase|secret|psk|communit(?:y|ies)|community[ _-]?(?:name|string|index)|(?:auth|priv)_?pass|(?:private|preshared|pre[ _-]shared|shared|auth|authentication|priv|privacy|encryption)[ _-]?key)$",
     )
     .expect("the names compile")
 });
@@ -233,7 +233,7 @@ impl Redactor {
         if shown != value || value.trim().is_empty() || !SECRET_FIELD.is_match(name) {
             return shown;
         }
-        let word = if name.to_ascii_lowercase().contains("community") {
+        let word = if name.to_ascii_lowercase().contains("communit") {
             "community"
         } else {
             "password"

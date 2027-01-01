@@ -17,6 +17,7 @@
 //! every line they must leave alone in `tests/secrets/ordinary.txt`. A rule
 //! without a line in the first is a guess; add the line.
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use regex::{Regex, RegexBuilder};
@@ -36,11 +37,15 @@ pub(super) enum Sure {
     /// Somebody wrote it in a sentence: only what nobody would write there
     /// if it were no secret, letters and digits together or a number.
     Told,
+    /// Somebody wrote that it *is* the password, or put a colon or an arrow
+    /// before it: whatever follows, unless it is a word such a sentence goes
+    /// on with ([`GOES_ON`]).
+    Given,
     /// The rest of a line, spaces and all, where nothing but the line's end
     /// closes a password.
     Line,
 }
-use Sure::{Anything, Line, Number, Told, Word};
+use Sure::{Anything, Given, Line, Number, Told, Word};
 
 pub(super) struct Rule {
     pub regex: Regex,
@@ -66,6 +71,16 @@ const TYPES: &str = concat!(
     r"|text|password6?)",
 );
 
+/// What a password is called where somebody writes about one.
+const WRITTEN: &str = r"(?:pass-?(?:word|wd|phrase|code)|passwort|kennwort|pin|pw|pwd|psk|secret)";
+
+/// The same in Arabic, with the article and without. There is no end of a
+/// word to ask for: `والباسورد` is `and the password`, in one.
+const ARABIC: &str = concat!(
+    r"(?:كلم[ةه] ?(?:ال)?(?:مرور|سر|دخول)|با?سو?ورد|باس ?وورد",
+    r"|رمز (?:ال)?(?:سري|سر|دخول|مرور)|رقم (?:ال)?سري)",
+);
+
 /// How an algorithm is called where one may stand before a key.
 const ALGORITHM: &str = concat!(
     r"(?:md5|sha-?\d*(?:-\d+)?|hmac-\S+|aes-?\S*|cmac-?\S*|ietf-md5|mschap\S*|keyed-\S+",
@@ -77,7 +92,7 @@ const ALGORITHM: &str = concat!(
 const NAMES: &str = concat!(
     r"(?:[\w.-]*(?:password\d?|passwd\d?|passphrase|pass-phrase|secrets?|psk|[_-]pass|shared[_-]?key",
     r"|auth-?key|enc-?key|md5-key|key-val|[_-]key|wep[_-]key\d?|static-key-\d",
-    r"|secret[_-]key|access[_-]key|api[_-]?key|token|community|cak)",
+    r"|secret[_-]key(?:[_-]base)?|access[_-]key|api[_-]?key|token|community|cak)",
     r"|\bpass)",
 );
 
@@ -283,6 +298,12 @@ const RULES: &[(Sure, &str)] = &[
     ),
     (Number, r"\buser-pin {T}{V}"),
     (Word, r"\bidtoken {V}"),
+    (Number, r"\battribute type password {T}{V}"),
+    (Number, r"{C}pin {V}{E}"),
+    (Number, r"\bplain-text-password-value {V}"),
+    // What a provisioning server is told, a login among it. In hexadecimal it
+    // is the address of a controller, and somebody will want to read that.
+    (Word, r"\boption (?:43|125) ascii {V}"),
     (Word, r"\blicense keys key {V}"),
     // --- routing, redundancy, time --------------------------------------------------------
     (
@@ -358,6 +379,11 @@ const RULES: &[(Sure, &str)] = &[
         Number,
         r"(?:^|[#>:/] )[ \t]*[+-]? ?(?:[\w-]*(?:secret|password|passphrase|[-_]key|community-string)|key|phash) (?P<secret>[^\s;]+);",
     ),
+    // YAML needs no quotes round a password with blanks in it.
+    (
+        Line,
+        r"(?:^|[#$>/:] )[ \t]*[+-]?[ \t]*(?:- )?[\w.-]*(?:password|passwd|passphrase|psk|secret):[ \t]+(?P<secret>[^\s\x22'!|>&*{\[][^\r\n]*)$",
+    ),
     // --- name=value and name: value ----------------------------------------------------------------
     (Number, r"{N}[ \t]*:?={V}"),
     (Number, r"{N}[ \t]+:?=[ \t]+{V}"),
@@ -393,11 +419,11 @@ const RULES: &[(Sure, &str)] = &[
     ),
     (
         Word,
-        r#""[\w\x20.-]*(?:password|passwd|passphrase|secret|token|api.?key|community(?:.?(?:name|string))?|psk|(?:private|shared).?key|pwd|webhook)"[ \t]*:[ \t]*(?P<secret>"(?:[^"\\\r\n]|\\.)*"?)"#,
+        r#""[\w\x20.-]*(?:password|passwd|passphrase|secret|token|api.?key|community(?:.?(?:name|string))?|psk|(?:private|shared|auth|priv|privacy|encryption).?key|(?:auth|priv)_?pass|pwd|webhook)"[ \t]*:[ \t]*(?P<secret>"(?:[^"\\\r\n]|\\.)*"?)"#,
     ),
     (
         Word,
-        r#"\\"[\w\x20.-]*(?:password|passwd|passphrase|secret|token|api.?key|community(?:.?(?:name|string))?|psk|(?:private|shared).?key|pwd)\\"[ \t]*:[ \t]*(?P<secret>\\"(?:[^"\\\r\n]|\\[^"\r\n])*(?:\\")?)"#,
+        r#"\\"[\w\x20.-]*(?:password|passwd|passphrase|secret|token|api.?key|community(?:.?(?:name|string))?|psk|(?:private|shared|auth|priv|privacy|encryption).?key|(?:auth|priv)_?pass|pwd)\\"[ \t]*:[ \t]*(?P<secret>\\"(?:[^"\\\r\n]|\\[^"\r\n])*(?:\\")?)"#,
     ),
     (
         Word,
@@ -480,7 +506,41 @@ const RULES: &[(Sure, &str)] = &[
     (Word, r"\bnet-snmp-[\w-]+ [^\n]*?(?-i:-X) ?{V}"),
     (Number, r"\b(?:enrollment|proxy) password {T}{V}"),
     (Word, r"\bredis-cli [^\n]*?(?-i:-a) {V}"),
-    (Word, r"\brequirepass {V}"),
+    (Word, r"\b(?:requirepass|masterauth) {V}"),
+    (Word, r"\bssh-keygen (?:[^\n]*? )?(?-i:-N) ?{V}"),
+    (Word, r"\bssh-keygen (?:[^\n]*? )?(?-i:-P) ?{V}"),
+    (Word, r"\bopenssl [^\n]*? (?-i:-[kK]) {V}"),
+    (
+        Word,
+        r#"\bnet use (?:\S+ )?(?:"\\\\[^"\r\n]+"|\\\\\S+) (?:/user:\S+ )?(?P<secret>"[^"\r\n]*"|[^\s/*"]\S*)"#,
+    ),
+    (
+        Word,
+        r#"\bnet user \S+ (?P<secret>"[^"\r\n]*"|[^\s/*"]\S*)"#,
+    ),
+    (Word, r"[ \t]/(?:p|pass|password):{V}"),
+    (
+        Word,
+        r#"\brasdial (?:"[^"\r\n]*"|\S+) [^\s/]\S* (?P<secret>"[^"\r\n]*"|[^\s/*"]\S*)"#,
+    ),
+    (
+        Word,
+        r"\b(?:plink|pscp|psftp|putty)\S* [^\n]*?(?-i:-pw) {V}",
+    ),
+    (
+        Word,
+        r"\b(?:docker|podman|nerdctl|helm|skopeo|oras)\b[^\n]*? login (?:[^\n]*? )?(?-i:-p) ?{V}",
+    ),
+    (Word, r"\bncftp\S* (?:[^\n]*? )?(?-i:-p) ?{V}"),
+    (Word, r"\blftp (?:[^\n]*? )?(?-i:-u) ?[^\s,]+,{V}"),
+    (
+        Word,
+        r#"\becho (?:-\w+ )?(?P<secret>"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'|]+) ?\|[^\n]*?(?:stdin\b|\bsudo (?:-\S+ )*-S\b|\bcryptsetup\b|\bkinit\b)"#,
+    ),
+    (
+        Word,
+        r#"\becho (?:-\w+ )?["']?(?P<secret>[A-Za-z0-9+/]{42,43}=)"#,
+    ),
     (Word, r"\b(?:useradd|usermod) [^\n]*?(?-i:-p) {V}"),
     (
         Word,
@@ -513,16 +573,51 @@ const RULES: &[(Sure, &str)] = &[
     ),
     (Number, r"\bauth type ?: ?\S+ key ?: ?{V}"),
     (Anything, r"\bSNMPv(?:1|2c) (?:\{ )?C={V}"),
-    // --- in a comment, a note, a message ---------------------------------------------------------------------------
     (
-        Told,
-        r"\b(?:password|passwd|passphrase|passcode|pass|pw|pwd|pin|psk|secret)(?: (?:is|was|now|[:=]))+ {V}",
+        Anything,
+        r"[ \t]C={V} (?:\{ ?)?(?:Get|Set|Trap|V2Trap|Inform|Report|Response)",
     ),
+    // --- in a comment, a note, a message ---------------------------------------------------------------------------
+    (Told, r"\b(?:pass|pwd)(?: (?:is|was|now|[:=]))+ {V}"),
+    (
+        Given,
+        r"(?:^|[^\w]){W}(?: (?:for|of|on|at|to)(?: [^\s:=]+){1,3}?)? (?:is|was|ist|war|lautet)(?: (?:now|still|today|jetzt|the|default))*(?: ?:)? {V}",
+    ),
+    (
+        Given,
+        r"(?:^|[^\w]){W}(?: (?:for|of|on|at)(?: [^\s:=]+){1,3}?)? ?(?::|=|[-=]>|→|➜) ?{V}",
+    ),
+    (
+        Given,
+        r"(?:^|[^\w]){W} (?:(?:was|is|has been|now) )?(?:changed|set|reset|geändert) (?:to|auf)(?: ?:)? {V}",
+    ),
+    // The community a note tells. With a colon it may be a route's.
+    (
+        Given,
+        r"\bcommunity(?: string| name)? (?:is|was|[-=]>|→) {V}",
+    ),
+    // `PASS: …` by itself is a test that went well.
+    (
+        Given,
+        r"\b(?:user|username|usr|login|admin|root)\b[^\n]{0,40}?[^\w]pass ?[:=] ?{V}",
+    ),
+    (
+        Given,
+        r"{AR}(?: [^\s:=]+){0,3}?(?: (?:هي|هو|هى)(?: ?:)? | ?(?::|=|[-=]>|[→←]) ?)[\x20\u{200e}\u{200f}\u{2066}-\u{2069}]*{V}",
+    ),
+    (Told, r"{AR} {V}"),
     (Told, r"(?:^|[^\w=-])pw {V}"),
     // What a RouterOS hands out may be anything, a provisioning password too.
     (
         Anything,
         r"/(?:ip|ipv6)[ /]dhcp-(?:server|client)[ /]option[ /][^\n]*? value={V}",
+    ),
+    // --- a table, a list, a command that a person copied --------------------------------------------------------
+    (Number, r"{N}[ \t]?\.{3,}[ \t]*{V}"),
+    (Told, r"{N} ?\| ?{V}"),
+    (
+        Given,
+        r"\b(?:password|passphrase|secret|community(?: string)?) (?P<secret>'[^'\r\n]+')",
     ),
     // --- headers, tokens, hashes, wherever they stand -------------------------------------------------------------
     (
@@ -567,6 +662,8 @@ const WORDS: &str = concat!(
     r"|aaa-server|identity=|mail server|unsupported-transceiver|syscon|mobility-manager",
     r"|security model|event manager env|mail-server|mysql|mariadb|ipmitool|redis-cli|smbclient|useradd|usermod",
     r"|create account|net-snmp-c|mgmtuser|netuser|v3user|enablesecret",
+    r"|kennwort|كلم|ورد|رمز|رقم|\bC=|/p:|echo |plink|pscp|psftp|putty|docker|podman|nerdctl|helm|skopeo|oras|ncftp|lftp",
+    r"|net use|net user|rasdial|ssh-keygen|openssl|option (?:43|125) ascii|\bpin\b",
     r"|common-pw|\bpw\b|md5keys|private|shared|\beap\b|md5 |privacy-mode|session-key|community|xauth|[ \t]\*[ \t]",
 );
 
@@ -603,6 +700,8 @@ fn compile(pattern: &str) -> Result<Regex, regex::Error> {
         .replace("{T}", &format!(r"(?:text[ \t]+)?(?:{TYPES}[ \t]+)?"))
         .replace("{A}", ALGORITHM)
         .replace("{N}", NAMES)
+        .replace("{W}", WRITTEN)
+        .replace("{AR}", ARABIC)
         .replace("{Q}", r#"(?:"[^"\r\n]*"|\S+)"#)
         .replace("{C}", begins)
         .replace("{E}", r"(?:[ \t]*$|[ \t]*\(|[ \t]*<cr>)")
@@ -735,6 +834,7 @@ const NEVER: &[&str] = &[
     "configuration-control",
     "non-plaintext-sha256",
     "(hidden)",
+    "(default)",
     "<cr>",
     "enable",
     "disable",
@@ -748,6 +848,10 @@ const NEVER: &[&str] = &[
     ";",
     "-",
     "--",
+    "->",
+    "-->",
+    "=>",
+    "\u{2192}",
     "\\",
     "yes",
     "no",
@@ -950,6 +1054,16 @@ const PROSE: &[&str] = &[
     "here", "there", "with", "without", "under", "over", "into", "stored", "never",
 ];
 
+/// What a sentence about a password goes on with, in the languages people
+/// here write their notes in.
+static GOES_ON: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    include_str!("notes.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .flat_map(str::split_whitespace)
+        .collect()
+});
+
 /// What stands before a word that is being talked about, not set.
 static TALKED_ABOUT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -1011,6 +1125,9 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
             || looks_like_a_credential(value)
             || looks_made_up(value);
     }
+    if sure == Given {
+        return is_given(before, value, quoted);
+    }
     if sure == Line && !is_a_sentence_of_secrets(before, value) {
         return false;
     }
@@ -1035,7 +1152,9 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
     }
     // `key=DB_PASS value=…`: the name of a setting, whose value is asked for
     // by itself.
-    if (before.ends_with("key=") || before.ends_with("key=\"")) && after.contains(" value=") {
+    if (before.ends_with("key=") || before.ends_with("key=\""))
+        && (after.contains(" value=") || value.contains(";value="))
+    {
         return false;
     }
     if CONTROLLER.is_match(before) && after.starts_with([' ', '\t']) {
@@ -1081,10 +1200,39 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
     value.parse::<std::net::IpAddr>().is_err() && !is_of_a_route(value)
 }
 
-/// `65000:100`, and the large ones of three numbers.
+/// What somebody wrote behind `the password is`: the password, or the rest of
+/// a sentence about it?
+fn is_given(before: &str, value: &str, quoted: bool) -> bool {
+    let word = value
+        .trim_end_matches(|ch: char| !ch.is_alphanumeric())
+        .to_lowercase();
+    // `-`, `***`, `?`: there is nothing here.
+    if word.is_empty() || is_a_variable(value) || is_of_a_route(value) {
+        return false;
+    }
+    // `PWD=/home/joe`: where somebody is.
+    let name = before.trim_end_matches([' ', '\t', '=', ':']);
+    if ends_with_any(name, &["pwd"]) && value.starts_with('/') {
+        return false;
+    }
+    if value.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    if quoted || looks_like_a_credential(value) {
+        return true;
+    }
+    !(GOES_ON.contains(word.as_str())
+        || PROSE.contains(&word.as_str())
+        || NEVER.contains(&word.as_str())
+        || is_an_algorithm(&word)
+        || is_a_type(&word))
+}
+
+/// `65000:100`, and the large ones of three numbers. Of more, it is the digest
+/// of a key that has no letter in it.
 fn is_of_a_route(value: &str) -> bool {
     let value = value.trim_matches(['<', '>', ',']);
-    value.contains(':')
+    (2..=3).contains(&value.split(':').count())
         && value.split(':').all(|number| {
             (1..=10).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit())
         })
@@ -1112,7 +1260,7 @@ fn is_a_sentence_of_secrets(before: &str, value: &str) -> bool {
     !rest.is_empty()
         // `executed the 'enable password …' command.`
         && !value.contains(['"', '\''])
-        && !(NEVER.contains(&first) || PROSE.contains(&first) || WITH_MORE.contains(&first))
+        && !(GOES_ON.contains(first) || NEVER.contains(&first) || PROSE.contains(&first) || WITH_MORE.contains(&first))
         && !is_a_type(first)
         // `key 0a1b 7 …`: its name, how it is written, and then the key.
         && !(rest.len() > 1 && rest[0].len() < 3 && is_a_type(&rest[0]) && ends_with_any(before.trim_end(), &["key"]))

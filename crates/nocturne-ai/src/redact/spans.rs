@@ -114,6 +114,11 @@ fn by_rule(rule: &Regex, sure: Sure, text: &str, found: &mut dyn FnMut(Range<usi
             continue;
         }
         let (mut span, quoted) = inside_quotes(text, start..end);
+        // The full stop is the sentence's.
+        if sure == Sure::Given && !quoted {
+            let value = &text[span.clone()];
+            span.end = span.start + value.trim_end_matches(['.', '،', '؛']).len();
+        }
         span.end -= broken_off(text, &span);
         if span.is_empty() {
             continue;
@@ -305,15 +310,15 @@ fn half_hidden(text: &str, found: &mut Vec<Range<usize>>) {
             if !breaks {
                 continue;
             }
+            // Up to the next placeholder, should there be one.
             let rest = &joined.text[token.end()..];
+            let rest = &rest[..rest.find("<secret:").unwrap_or(rest.len())];
             let before = &joined.text[..token.start()];
             let length = ["\\\\\\\"", "\\\"", "\""]
                 .iter()
                 .find(|quote| before.ends_with(**quote))
                 .map_or_else(|| rest.find([' ', '\t']), |quote| closing(rest, quote))
                 .unwrap_or(rest.len());
-            // Up to the next placeholder, should there be one.
-            let length = rest[..length].find("<secret:").unwrap_or(length);
             if length > 0 {
                 found.push(joined.original(token.end()..token.end() + length));
             }
@@ -512,6 +517,13 @@ mod blocks {
         LazyLock::new(|| regex(r"^(?:ip|ipv6)[ /]dhcp-(?:server|client)[ /]option$"));
     static OPTION_VALUE: LazyLock<Regex> =
         LazyLock::new(|| regex(r#"[ \t]value=(?P<secret>"(?:[^"\\\r\n]|\\.)*"?|[^\s"]\S*)"#));
+    /// An EEM applet that waits for the question after a password, and the
+    /// command that answers it.
+    static ANSWERED: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r#"(?mi)^[ \t+-]*action \S+ cli command [^\r\n]*pattern [^\r\n]*(?:ssword|sscode|secret)[^\r\n]*\r?\n[ \t+-]*action \S+ cli command "(?P<secret>[^"\r\n]+)""#,
+        )
+    });
     static PEER: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r#"^[ \t]*(?:"[^"\r\n]*"|[^\s#"]\S*)[ \t]+(?:"[^"\r\n]*"|\S+)[ \t]+(?P<secret>"[^"\r\n]*"|\S+)(?:[ \t]+[\d.:*/,\t -]+)?[ \t\r\n]*$"#,
@@ -547,11 +559,23 @@ mod blocks {
                 }
             }
         }
-        let made_of_secrets = ["snmp community", "snmp/community", "dhcp-"]
-            .iter()
-            .any(|words| text.contains(words));
+        let made_of_secrets = [
+            "snmp community",
+            "snmp/community",
+            "snmp-community",
+            "dhcp-",
+        ]
+        .iter()
+        .any(|words| text.contains(words));
         if made_of_secrets {
             sections(text, found);
+        }
+        if text.contains("cli command") {
+            for caps in ANSWERED.captures_iter(text) {
+                if let Some(answer) = caps.name("secret") {
+                    push(text, answer.range(), found);
+                }
+            }
         }
         if text.contains("client") && text.contains("secret") {
             peers(text, found);
@@ -632,7 +656,9 @@ mod blocks {
             let line = &text[lines.clone()];
             let words = line.trim();
             let bare = words.rsplit(['#', '>', ']']).next().unwrap_or(words).trim();
-            if bare.ends_with("config system snmp community") {
+            if bare.ends_with("config system snmp community")
+                || bare.ends_with("config switch-controller snmp-community")
+            {
                 depth = 1;
                 continue;
             }
