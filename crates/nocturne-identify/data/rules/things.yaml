@@ -1,0 +1,201 @@
+# Traces of everything that is no camera: printers, telephones, switches, access points, batteries, televisions, computers.
+rules:
+  # ---- what it says over SNMP
+
+  - {id: ups_answers, see: ups.answers, is: true, gives: {kind: ups}, strength: A, from: std, note: RFC 1628, match: [true],
+     reject: [false]}
+  - {id: printer_answers, see: printer.answers, is: true, gives: {kind: printer}, strength: A, from: std,
+     note: 'RFC 3805, asked with a login a person chose', match: [true], reject: [false]}
+  - {id: bridge_ports, see: snmp.bridge_ports, min: 2,
+     gives: {kind: [switch, router, access_point, radio_bridge, wireless_controller]}, strength: B, from: std,
+     note: 'RFC 4188: it switches between ports of its own. A server that carries virtual machines has one such port, its uplink',
+     match: [2, 28], reject: [0, 1]}
+  - {id: bridge_many_ports, see: snmp.bridge_ports, min: 16, gives: {kind: switch}, strength: C, from: known,
+     note: 'nothing else has so many ports to switch between', match: [24, 52], reject: [2, 10]}
+  - {id: bridge_answers, see: snmp.forwards, is: bridge, gives: {kind: [switch, access_point, wireless_controller]}, strength: E,
+     from: std, note: 'it answers its bridge table; how many ports stand in it says more (`bridge_ports`)', match: [bridge],
+     reject: [router, neither]}
+  - {id: router_answers, see: snmp.forwards, is: router,
+     gives: {kind: [router, firewall, switch, server, hypervisor]}, strength: E, from: std,
+     note: 'a habit: every computer that runs containers or virtual machines forwards too', match: [router],
+     reject: [bridge, neither]}
+
+  - {id: apc_card, see: snmp.sys_descr,
+     re_table: {'^APC Web/SNMP Management Card .* AN1:(?:apc_hw[0-9]+_)?(?:sumx|sy|smx|sx|su)[0-9_]*': ups,
+        '^APC Web/SNMP Management Card .* AN1:(?:apc_hw[0-9]+_)?(?:ms|rpdu|rpdu2g)[0-9_]*': pdu,
+        '^APC [A-Za-z ]*Rack PDU ': pdu, '^APC Environmental ': sensor, '^APC NetBotz Rack Access ': access_control},
+     gives: {brand: apc, kind: '${table}'}, strength: B, from: recog,
+     note: "one network card sits in all it makes; the name of the program on it (AN1) tells in what. The number in the text (MN) is the card's",
+     match: [{v: 'APC Web/SNMP Management Card (MB:v3.6.8 PF:v2.6.4 PN:apc_hw02_aos_264.bin AF1:v2.6.1 AN1:apc_hw02_sy_261.bin MN:AP9619 HR:A10 SN: ZA0624022354 MD:06/09/2006) (Embedded PowerNet SNMP Agent SW v2.2 compatible)', kind: ups},
+        {v: 'APC Web/SNMP Management Card (MB:v3.2.0 PF:v3.0.3 PN:aos303.bin AF1:v2.2.0 AN1:ms220.bin MN: AP9606 HR: G9 SN: JA0130009715 MD: 07/26/2001)', kind: pdu}],
+     reject: [APC 16-port IP KVM]}
+  - {id: apc_own_number, see: snmp.sys_descr, re: '^APC (?:[A-Za-z ]*Rack PDU|Environmental) .*MN: ?(?P<model>AP[0-9A-Z]+)',
+     gives: {model: '${model}'}, strength: B, from: recog, note: 'where the card is no part but the thing itself, the number is its own',
+     match: [{v: 'APC Switched Rack PDU (MB:v3.6.4 PF:v2.2.7 PN:apc_hw02_aos_227.bin AF1:v2.2.0 AN1:apc_hw02_rpdu_220.bin MN:AP7900 HR:B2 SN: JA0410012030 MD:03/02/2004)', model: AP7900}],
+     reject: ['APC Web/SNMP Management Card (MB:v3.6.4 PF:v2.5.0 PN:apc_hw02_aos_250.bin AF1:v2.5.1 AN1:apc_hw02_sy_251.bin MN:AP9619 HR:A10 SN: ZA0435001769 MD:08/30/2004)']}
+
+  # Cisco's IOS runs routers, switches and access points, and the word IOS tells nothing. The name of the image in brackets does.
+  - {id: cisco_switch_image, see: snmp.sys_descr,
+     re: '^Cisco (?:Internetwork Operating System|IOS) Software[^(]*(?:\(tm\)[^(]*)?\((?:C2(?:9[4567]|35)[0-9]|C3(?:5[56]|75)[0-9]|C1000|CAT[349])[0-9A-Z_]*-',
+     case: any, gives: {brand: cisco, kind: switch}, strength: C, from: known,
+     note: 'C2900 and C3825 are routers, and CAT9K_IOSXE also runs the controllers of its access points',
+     match: ['Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E3, RELEASE SOFTWARE (fc3)',
+        'Cisco IOS Software, IOS-XE Software, Catalyst L3 Switch Software (CAT3K_CAA-UNIVERSALK9-M), Version 03.06.08E, RELEASE SOFTWARE (fc1)',
+        'Cisco Internetwork Operating System Software IOS (tm) C2950 Software (C2950-I6Q4L2-M), Version 12.1(22)EA4, RELEASE SOFTWARE (fc1)'],
+     reject: ['Cisco IOS Software, C2900 Software (C2900-UNIVERSALK9-M), Version 15.2(4)M3, RELEASE SOFTWARE (fc2)',
+        'Cisco IOS Software, C1240 Software (C1240-K9W7-M), Version 12.4(21a)JA1, RELEASE SOFTWARE (fc1)']}
+
+  - {id: aruba_switch, see: snmp.sys_descr, re: '^Aruba (?P<model>[JRS][0-9A-Z]{3,5}A) .*[Ss]witch, revision (?P<firmware>[A-Z]+\.[0-9.]*[0-9])',
+     gives: {brand: hpe, kind: switch, model: '${model}', firmware: '${firmware}'}, strength: B, from: recog,
+     match: [{v: 'Aruba JL256A 2930F-48G-PoE+-4SFP+ Switch, revision WC.16.11.0004, ROM WC.16.01.0010', model: JL256A, firmware: WC.16.11.0004}],
+     reject: ['ArubaOS (MODEL: 515), Version 8.6.0.4 SSR']}
+  - {id: switch_in_its_words, see: snmp.sys_descr, case: any,
+     re: '\b(?:managed|smart|poe|ethernet)(?: [a-z0-9+/-]+)? switch\b', gives: {kind: switch}, strength: C, from: known,
+     note: 'what the makers of small switches write there, often with no name beside it',
+     match: [JetStream 24-Port Gigabit L2 Managed Switch with 4 SFP Slots, SG300-28 28-Port Gigabit Managed Switch,
+        'GS724Tv4 ProSafe 24-port Gigabit Ethernet Smart Switch, 6.3.1.19, B1.0.0.4', L2+ Managed Industrial PoE Switch],
+     reject: ['Cisco IOS Software [Amsterdam], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.3.5, RELEASE SOFTWARE (fc2)',
+        IP-Console-Switch-1x1x16 03.00.01, Linux web1 5.15.0-91-generic]}
+
+  # A program that anybody may put on any computer. Its maker is the brand; its own name is at least something to call the box by until
+  # it says a better one.
+  - {id: program_in_snmp, see: snmp.sys_descr, re: '^(?P<program>TrueNAS|FreeNAS)-[0-9]', gives: {label: '${program}'}, strength: E,
+     from: recog, match: [{v: 'FreeNAS-11.3-U3.2 (1e9dd3b3e2). Hardware: amd64 Intel(R) Xeon(R) CPU', label: FreeNAS}],
+     reject: ['Linux nas 5.10.0']}
+  - {id: program_in_certificate, see: tls.subject, re: '^CN=(?P<program>pfSense)-|^O=(?P<other>OPNsense)[,.]',
+     gives: {label: '${program}${other}'}, strength: E, from: recog,
+     match: [{v: 'CN=pfSense-58fb5b0b06777,O=pfSense webConfigurator Self-Signed Certificate,L=Locality,ST=State,C=US', label: pfSense},
+        {v: 'O=OPNsense,L=Middelharnis,ST=Zuid-Holland,C=NL', label: OPNsense}],
+     reject: ['CN=shop.example,O=Shop']}
+
+  # ---- what it says to its neighbours
+
+  - {id: lldp_telephone, see: lldp.capabilities, contains: telephone, gives: {kind: [phone, conference, intercom]}, strength: B,
+     from: std, note: 'IEEE 802.1AB; door stations that are called like a telephone say it as well', match: [[bridge, telephone]],
+     reject: [[bridge, router]]}
+  - {id: lldp_access_point, see: lldp.capabilities, contains: access-point, gives: {kind: [access_point, radio_bridge]},
+     strength: B, from: std, match: [[bridge, access-point]], reject: [[bridge]]}
+  - {id: lldp_med_phone, see: lldp.med.class, is: 3, gives: {kind: [phone, conference, intercom]}, strength: B, from: std,
+     note: "ANSI/TIA-1057: class 3 is an end user's communication device, a telephone above all", match: [3], reject: [1, 4]}
+  - {id: cdp_platform, see: cdp.platform,
+     re_table: {'^Cisco IP Phone': phone, '^AXIS ': camera, '^VMware ESX': hypervisor,
+        '^cisco (?:AIR-[A-Z]{0,2}AP|C91[0-9]{2})': access_point, '^cisco (?:AIR-CT|C98[0-9]{2})': wireless_controller,
+        '^cisco (?:WS-C|C1000-|C9[2-6][0-9]{2})|^N[2-9]K-': switch, '^cisco (?:ISR|ASR|CSR)[0-9]': router},
+     gives: {kind: '${table}'}, strength: B, from: known,
+     note: 'of the Catalyst 9000 family C91xx hangs on the ceiling, C98xx looks after those, and the numbers between are switches',
+     match: [{v: Cisco IP Phone 8845, kind: phone}, {v: cisco WS-C2960X-48FPD-L, kind: switch}, {v: cisco C9300-48P, kind: switch},
+        {v: cisco C9200L-24P-4G, kind: switch}, {v: cisco C9120AXI-E, kind: access_point},
+        {v: cisco AIR-CAP2702I-E-K9, kind: access_point}, {v: cisco AIR-CT5508-K9, kind: wireless_controller},
+        {v: cisco C9800-40-K9, kind: wireless_controller}, {v: N9K-C93180YC-EX, kind: switch}, {v: cisco ISR4331/K9, kind: router}],
+     reject: [Linux, MikroTik, cisco C8200-1N-4T]}
+  - {id: cdp_cisco, see: cdp.platform, re: '^cisco (?P<model>(?:WS-C|C[0-9]{4}|AIR-|ISR|ASR|CSR)[^ ]*)$', gives: {brand: cisco, model: '${model}'},
+     strength: B, from: known, match: [{v: cisco C9300-48P, model: C9300-48P}, {v: cisco WS-C2960X-48FPD-L, model: WS-C2960X-48FPD-L}],
+     reject: [Cisco IP Phone 8845, Linux]}
+  - {id: mikrotik_announces, see: mndp.platform, is: MikroTik,
+     gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: B, from: known, match: [MikroTik],
+     reject: [Linux]}
+
+  # What the other makers send over LLDP is their text for SNMP. RouterOS has one of its own.
+  - {id: routeros_lldp, see: lldp.system_descr,
+     re: '^MikroTik RouterOS (?P<firmware>[0-9][^ ]* \([a-z-]+\)(?: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8})?) (?P<model>[A-Za-z].*)$',
+     gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge], model: '${model}', firmware: '${firmware}'},
+     strength: B, from: known, note: 'as two recorded routers show their neighbours, in the captures of nocturne-drivers',
+     match: [{v: MikroTik RouterOS 6.49.14 (stable) RB750UPr2, model: RB750UPr2, firmware: 6.49.14 (stable)},
+        {v: 'MikroTik RouterOS 7.15.1 (stable) 2024-06-07 12:49:11 RB450Gx4', model: RB450Gx4, firmware: '7.15.1 (stable) 2024-06-07 12:49:11'}],
+     reject: [RouterOS CHR, MikroTik]}
+
+  # ---- RouterOS: the same system in routers, switches, access points and radio links, so the board alone tells the kind
+  - {id: routeros_snmp, see: snmp.sys_descr, re: '^RouterOS (?P<model>[A-Za-wyz][^ ].*)$', gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge], model: '${model}'},
+     strength: B, from: chr, match: [{v: RouterOS CHR, model: CHR}, {v: RouterOS RB750Gr3, model: RB750Gr3}],
+     reject: [RouterOS x86, RouterOS, 'Linux r1 5.6.3']}
+  - {id: routeros_title, see: http.title, is: RouterOS,
+     gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: C, from: chr, match: [RouterOS],
+     reject: [RouterOS router configuration page, Router]}
+  - {id: routeros_ftp, see: ftp.banner, re: 'FTP server \(MikroTik [0-9.]+[a-z0-9]*\) ready',
+     gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: C, from: chr,
+     match: ['220 MikroTik FTP server (MikroTik 7.16.2) ready', '220 edge-1 FTP server (MikroTik 6.49.17) ready'],
+     reject: ['220 FTP server (Version 6.00LS) ready']}
+
+  # ---- what it announces
+
+  - {id: mdns_types, see: mdns.type,
+     table: {_axis-video._tcp: [camera, intercom], _axis-nvr._tcp: recorder, _ipp._tcp: printer, _ipps._tcp: printer,
+        _pdl-datastream._tcp: printer, _printer._tcp: printer, _uscan._tcp: [printer, scanner], _googlecast._tcp: [media_player, tv, speaker],
+        _androidtvremote2._tcp: [tv, media_player], _philipstv_rpc._tcp: tv, _philipstv_s_rpc._tcp: tv, _viziocast._tcp: [tv, speaker],
+        _sonos._tcp: speaker, _bangolufsen._tcp: speaker, _soundtouch._tcp: speaker, _devialet-http._tcp: speaker,
+        _heos-audio._tcp: [media_player, speaker], _musc._tcp: [media_player, speaker], _linkplay._tcp: [media_player, speaker],
+        _volumio._tcp: media_player, _stream-magic._tcp: media_player, _xbmc-jsonrpc-h._tcp: [media_player, computer],
+        _lifx._udp: light, _nanoleafapi._tcp: light, _nanoleafms._tcp: light, _wled._tcp: light, _elg._tcp: light,
+        _hue._tcp: small_thing, _shelly._tcp: small_thing, _esphomelib._tcp: small_thing, _plugwise._tcp: small_thing,
+        _lutron._tcp: small_thing, _bond._tcp: small_thing, _slzb-06._tcp: small_thing, _homewizard._tcp: [meter, small_thing],
+        _hwenergy._tcp: [meter, small_thing], _enphase-envoy._tcp: inverter, _technove-stations._tcp: charger,
+        _openevse._tcp: charger, _fbx-api._tcp: router, _nut._tcp: [server, storage, computer, small_thing]},
+     gives: {kind: '${table}'}, strength: B, from: ha,
+     note: 'the door station of another maker announces the service of Axis; a printer that scans announces the one of scanners; a television casts as a stick behind it does',
+     match: [{v: _axis-video._tcp, kind: [camera, intercom]}, {v: _ipp._tcp, kind: printer}, {v: _lifx._udp, kind: light}],
+     reject: [_http._tcp, _ssh._tcp, _hap._tcp]}
+  - {id: ssdp_types, see: ssdp.device_type,
+     re_table: {'^urn:schemas-upnp-org:device:InternetGatewayDevice:': [router, firewall],
+        '^urn:schemas-upnp-org:device:WLANAccessPointDevice:': [access_point, router],
+        '^urn:schemas-upnp-org:device:Printer:': printer, '^urn:schemas-upnp-org:device:DigitalSecurityCamera:': camera,
+        '^urn:schemas-upnp-org:device:ZonePlayer:': speaker, '^urn:schemas-denon-com:device:AiosDevice:': [media_player, speaker],
+        '^urn:samsung\.com:device:MainTVServer2:': tv, '^urn:roku-com:device:player:': [media_player, tv],
+        '^urn:schemas-upnp-org:device:fritzbox:': router},
+     gives: {kind: '${table}'}, strength: B, from: ha,
+     note: 'what plays and shows films (MediaRenderer, MediaServer) is anything from a television to a computer and says nothing here',
+     match: [{v: 'urn:schemas-upnp-org:device:InternetGatewayDevice:1', kind: [firewall, router]},
+        {v: 'urn:schemas-upnp-org:device:ZonePlayer:1', kind: speaker}],
+     reject: ['urn:schemas-upnp-org:device:Basic:1', 'urn:schemas-upnp-org:device:MediaRenderer:1']}
+
+  # ---- printing and telephones
+
+  - {id: ipp_answers, see: ipp.make_and_model, re: '\S', gives: {kind: printer}, strength: B, from: std,
+     note: 'RFC 8011: only printers and print servers have this', match: [HP LaserJet M404dn, Brother HL-L5200DW series],
+     reject: ['']}
+  - {id: phone_user_agent, see: sip.user_agent,
+     re: '^(?P<maker>Yealink|Grandstream|snom|Fanvil)[ /-]?(?P<model>[A-Za-z0-9-]+)?',
+     gives: {brand: '${maker}', kind: [phone, conference, intercom, voice_gateway], model: '${model}'}, strength: B,
+     from: recog, match: [{v: Yealink SIP-T46S 66.86.0.15, brand: yealink, model: SIP-T46S}],
+     reject: [Asterisk PBX 18.9, PolycomVVX-VVX_411-UA/5.9.0.9373]}
+
+  # ---- greetings
+
+  - {id: ssh_maker, see: ssh.banner,
+     re: '^SSH-2\.0-(?:(?P<cisco>Cisco-)|(?P<mikrotik>ROSSSH)|(?P<h3c>Comware-)|(?P<huawei>HUAWEI-))',
+     gives: {brand: '${group}', builder: '${group}'}, strength: C, from: recog,
+     match: [{v: SSH-2.0-ROSSSH, brand: mikrotik}, {v: SSH-2.0-Cisco-1.25, brand: cisco}],
+     reject: [SSH-2.0-OpenSSH_9.6, SSH-2.0-dropbear_2012.55]}
+
+  - {id: building_server, see: http.server, re: '^(?:Niagara Web Server|Loxone Miniserver|Microsoft WinCE Fidelix)\b',
+     gives: {kind: building_controller, careful: true}, strength: C, from: recog,
+     note: 'the collection calls them programs; they are what a building is run by', match: [Niagara Web Server/3.8.111],
+     reject: [Apache/2.4.58 (Debian)]}
+
+  # ---- habits
+
+  - {id: dhcp_class, see: dhcp.class,
+     re_table: {'^MSFT 5\.0': [computer, server], '^android-dhcp': mobile, 'IP Phone|^yealink|^Polycom': phone,
+        '^ArubaAP|^ubnt$': access_point},
+     gives: {kind: '${table}'}, strength: E, from: known, match: [{v: android-dhcp-14, kind: mobile}],
+     reject: [udhcp 1.19.4, dhcpcd-9.4.1]}
+  - {id: port_printing, see: ports.tcp, any: [9100, 515, 631], gives: {kind: [printer, label_printer]}, strength: E,
+     from: known, match: [[80, 9100]], reject: [[80]]}
+  - {id: port_file_sharing, see: ports.tcp, contains: 445, gives: {kind: [computer, server, storage]}, strength: E, from: known,
+     match: [[135, 139, 445]], reject: [[80, 443]]}
+  - {id: port_careful, see: ports.any, any: [102, 502, 20000, 44818, 47808, 104, 11112, 2575], gives: {careful: true},
+     strength: E, from: known, note: nothing more is asked of this device until a person allows it, match: [[502]],
+     reject: [[80, 443]]}
+  - {id: poe_powered, see: port.poe_state, is: delivering,
+     gives: {kind: [camera, phone, access_point, intercom, access_control, radio_bridge, small_thing]}, strength: E, from: std,
+     note: RFC 3621, match: [delivering], reject: [searching]}
+  - {id: many_behind, see: port.behind, table: {virtual: [server, hypervisor], roaming: access_point},
+     gives: {kind: '${table}'}, strength: E, from: idea,
+     note: 'many addresses of virtual machines, or private ones that come and go, on one port',
+     match: [{v: roaming, kind: access_point}], reject: [one]}
+  - {id: name_patterns, see: name.any,
+     re_table: {'^SEP[0-9A-F]{12}$': phone,
+        '^(?:NPI[0-9A-F]{6}|BR[NW][0-9A-F]{12}|RNP[0-9A-F]{12}|XRX[0-9A-F]{12}|EPSON[0-9A-F]{6})$': printer,
+        '^(?:DESKTOP|LAPTOP)-[0-9A-Z]{7,8}$': computer, '^(?:iPhone|iPad|Galaxy-|android-)': mobile,
+        '^axis-[0-9a-f]{12}$': camera},
+     gives: {kind: '${table}'}, strength: E, from: ha,
+     match: [{v: SEP001122334455, kind: phone}, {v: NPI12AB34, kind: printer}], reject: [cam-gate-3, SEPTEMBER]}

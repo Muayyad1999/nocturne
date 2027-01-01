@@ -1,7 +1,10 @@
 //! The one error type that crosses the RPC boundary.
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
+
+/// `details.reason` of what a locked vault refuses.
+const VAULT_LOCKED: &str = "vault_locked";
 
 /// An error as the UI sees it: a stable machine `code`, a message written for
 /// the person at the keyboard, and optional structured details.
@@ -57,6 +60,27 @@ impl AppError {
     /// The vault is locked or a credential is missing.
     pub fn unauthorized(message: impl Into<String>) -> AppError {
         AppError::new("unauthorized", message)
+    }
+
+    /// The vault is locked, so a secret could not be read or written.
+    ///
+    /// The code is the one of every missing or refused credential, which a
+    /// device's own "wrong password" has as well. `details.reason` tells the
+    /// two apart, for whoever may try again once the vault is open and must
+    /// not try a wrong password again.
+    pub fn vault_locked() -> AppError {
+        AppError::unauthorized(
+            "the credential vault is locked; enter the master password to continue",
+        )
+        .with_details(json!({ "reason": VAULT_LOCKED }))
+    }
+
+    /// Whether this is [`vault_locked`](Self::vault_locked): nothing was
+    /// tried, and it goes on once somebody has unlocked the vault.
+    pub fn is_vault_locked(&self) -> bool {
+        self.details
+            .as_ref()
+            .is_some_and(|details| details["reason"] == VAULT_LOCKED)
     }
 
     /// The action was refused by policy (read-only mode, protected device).
