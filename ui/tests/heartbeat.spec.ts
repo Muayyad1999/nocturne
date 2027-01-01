@@ -154,3 +154,49 @@ test('a wire that is cut for a moment goes unmentioned', async ({ page }) => {
   await page.waitForTimeout(8_000);
   expect(await said()).toEqual(['Engine online']);
 });
+
+test('a change is made once, although the browser sends it again when its connection breaks', async ({ page }) => {
+  await openApp(page, '/devices', { backend: { ...backend, url: relay.url } });
+  await expect(online(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Add device' }).first().click();
+  const drawer = page.getByRole('dialog');
+  await drawer.getByRole('textbox', { name: 'Name', exact: true }).fill('once-only');
+  await drawer.getByRole('textbox', { name: 'Address', exact: true }).fill('192.0.2.11');
+
+  const before = await rpc<unknown[]>('audit.list', { limit: 500 });
+  relay.holdAnswers();
+  await drawer.getByRole('button', { name: 'Add device', exact: true }).click();
+  // The engine has done it, and the browser has not heard of it.
+  const devices = () => rpc<{ name: string }[]>('devices.list');
+  await expect.poll(async () => (await devices()).map((device) => device.name)).toEqual(['once-only']);
+  relay.cut();
+
+  // The page gets the answer of the first, whichever request it came back on.
+  await expect(drawer).toBeHidden({ timeout: 20_000 });
+  await expect(page.getByRole('link', { name: 'once-only' })).toBeVisible();
+  await expect(page.getByText(/may have been done or not|already/)).toHaveCount(0);
+  expect((await devices()).map((device) => device.name)).toEqual(['once-only']);
+  const after = await rpc<unknown[]>('audit.list', { limit: 500 });
+  expect(after.length - before.length).toBe(1);
+});
+
+test('a line that is slow and busy is not taken for a dead one', async ({ page }) => {
+  // What a list of alerts weighs after a bad night.
+  const words = (n: number) => Array.from({ length: 700 }, (_, i) => ((i * 7919 + n * 104_729) % 99_991).toString(36)).join(' ');
+  for (let n = 0; n < 25; n += 1) {
+    await rpc('alerts.raise', { rule: 'Night watch', severity: 'low', title: `Port ${n}`, dedup_key: `slow-${n}`, detail: words(n) });
+  }
+  await openApp(page, '/monitoring/alerts', { backend: { ...backend, url: relay.url } });
+  await expect(online(page)).toBeVisible();
+  await expect(page.getByText('Port 24', { exact: true }).first()).toBeVisible();
+  const said = await listenToStatusBar(page);
+
+  // A kilobyte in a second, and the alert makes the page read the whole list again.
+  relay.slow(1_000, 300);
+  await raise('Uplink of AS5 is down');
+  await page.waitForTimeout(80_000);
+  expect(await said()).toEqual(['Engine online']);
+  relay.slow(1_000_000, 20);
+  await expect(page.getByText('Uplink of AS5 is down').first()).toBeVisible();
+  expect(await said()).toEqual(['Engine online']);
+});

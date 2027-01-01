@@ -23,6 +23,16 @@ export interface Relay {
    * firewall that came back without a memory of them.
    */
   forget(): void;
+  /**
+   * From now on the engine's bytes reach the browser at this pace and this much
+   * later, all connections together and in turn, as over one thin line with a
+   * router's buffer in front of it.
+   */
+  slow(bytesPerSecond: number, latencyMs: number): void;
+  /** Questions pass and answers do not. */
+  holdAnswers(): void;
+  /** Breaks the browser's side of every connection there is, and lets new ones through. */
+  cut(): void;
   stop(): Promise<void>;
 }
 
@@ -38,6 +48,31 @@ export async function startRelay(target: string): Promise<Relay> {
   const forgotten = new Set<{ near: Socket; far: Socket }>();
   let frozen = false;
   let connections = 0;
+
+  /** Pairs whose answers stay here. */
+  const held = new Set<{ near: Socket; far: Socket }>();
+  /** The thin line: what waits for its turn, in the order it came. */
+  let line: { pace: number; latencyMs: number; timer: ReturnType<typeof setInterval> } | null = null;
+  const queue: { to: Socket; bytes: Buffer }[] = [];
+  let queued = 0;
+  const ROUTER_BUFFER = 32 * 1024;
+  const TICK_MS = 50;
+  const drain = () => {
+    if (!line) return;
+    let may = Math.max(1, Math.round((line.pace * TICK_MS) / 1_000));
+    while (may > 0 && queue[0]) {
+      const { to, bytes } = queue[0];
+      const part = bytes.subarray(0, may);
+      may -= part.length;
+      queued -= part.length;
+      if (part.length === bytes.length) queue.shift();
+      else queue[0] = { to, bytes: bytes.subarray(part.length) };
+      setTimeout(() => {
+        if (!to.destroyed) to.write(part);
+      }, line.latencyMs);
+    }
+    if (queued < ROUTER_BUFFER && !frozen) for (const { far } of pairs) far.resume();
+  };
 
   const server = createServer((near) => {
     connections += 1;
@@ -60,7 +95,16 @@ export async function startRelay(target: string): Promise<Relay> {
       [near, far],
       [far, near],
     ] as const) {
-      from.on('data', (bytes) => to.write(bytes));
+      from.on('data', (bytes) => {
+        if (from === far && held.has(pair)) return;
+        if (from !== far || !line) {
+          to.write(bytes);
+          return;
+        }
+        queue.push({ to, bytes });
+        queued += bytes.length;
+        if (queued >= ROUTER_BUFFER) for (const other of pairs) other.far.pause();
+      });
       from.on('end', over(to));
       from.on('close', over(to));
       from.on('error', () => undefined);
@@ -93,8 +137,19 @@ export async function startRelay(target: string): Promise<Relay> {
       frozen = false;
       for (const pair of pairs) forgotten.add(pair);
     },
+    slow(bytesPerSecond, latencyMs) {
+      if (line) clearInterval(line.timer);
+      line = { pace: bytesPerSecond, latencyMs, timer: setInterval(drain, TICK_MS) };
+    },
+    holdAnswers() {
+      for (const pair of pairs) held.add(pair);
+    },
+    cut() {
+      for (const pair of pairs) pair.near.resetAndDestroy();
+    },
     async stop() {
       frozen = false;
+      if (line) clearInterval(line.timer);
       for (const { near, far } of pairs) {
         near.destroy();
         far.destroy();

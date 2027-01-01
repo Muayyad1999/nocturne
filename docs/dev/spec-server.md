@@ -37,11 +37,33 @@ fixed.
 
 | Route | Behaviour |
 |---|---|
-| `POST /api/rpc` | Body `{"method": "...", "params": <any JSON, optional>}`. Auth required. Always `200` with `{"ok": true, "result": …}` or `{"ok": false, "error": {"code", "message", "details"?}}` when the request reached the app. Transport-level failures use HTTP status **and** the same error envelope: `400` malformed JSON / missing method (`code: "invalid"`), `401` missing or wrong token (`"unauthorized"`), `403` origin/host check failed (`"forbidden"`), `413` body too large (`"invalid"`), `404` unknown path. |
+| `POST /api/rpc` | Body `{"method": "...", "params": <any JSON, optional>}`. Auth required. Always `200` with `{"ok": true, "result": …}` or `{"ok": false, "error": {"code", "message", "details"?}}` when the request reached the app. A call may carry a name of its own (`X-Nocturne-Call`) and is then carried out once however often it is sent ("Once, and not twice", below). Transport-level failures use HTTP status **and** the same error envelope: `400` malformed JSON / missing method (`code: "invalid"`), `401` missing or wrong token (`"unauthorized"`), `403` origin/host check failed (`"forbidden"`), `413` body too large (`"invalid"`), `404` unknown path. |
 | `GET /api/events` | WebSocket. Auth by `?token=…` query (browsers cannot set headers on WebSocket) **or** `Authorization: Bearer`. Optional `?topics=a.*,b.c` filter (comma list; a trailing `*` matches a prefix; absent = everything). Each text frame is one event `{"topic","payload","at"}`. If the client falls behind and events are dropped, send `{"topic":"events.lagged","payload":{"missed":N},"at":…}` so the UI can refetch. With `?heartbeat=1` the client is also sent a sign of life when nothing else happens ("The heartbeat", below). Server pings every 20 s; a client silent for 60 s is dropped. `503` while the engine does not answer. Close cleanly on shutdown. |
 | `GET /api/health` | No auth. `{"status":"ok","version":"…"}` only — nothing about the data. |
 | `GET /api/info` | Auth required. `{"version","methods": […]}`. |
 | `GET /*` | The embedded UI (`ui/dist`). `index.html` is served for `/` with `Cache-Control: no-cache`; hashed files under `/assets/` get `public, max-age=31536000, immutable`; correct `Content-Type` for every file; an unknown top-level path returns `index.html` (the UI uses a hash router, but a typed link must not 404), a deeper one redirects to `/` because the page's asset URLs are relative, and a path that names a file (an extension, or under `/assets/`) is a plain `404` — a browser that asked for a script cannot use HTML. Never serve files from disk in release builds. |
+
+### Once, and not twice
+
+A browser keeps its connections for the next calls. When one of them breaks
+under a call before the answer has begun, Chromium takes it for a connection
+that had gone stale and sends the request again over a new one, a `POST` like
+any other, and tells the page nothing. The server may have been at work on the
+first for a minute by then. So the interface names every call that may change
+something: `X-Nocturne-Call: <1 to 64 letters, digits, - and _>`, a new random
+name for each.
+
+* The first call of a name is carried out. One that comes with the same name and
+  the same body, during it or within 15 minutes after its end, gets its answer,
+  and the log says that it came twice.
+* The same name with another body is a mistake: `400`.
+* At most 32 MiB of answers are kept, in memory and nowhere else. Beyond that
+  the oldest go and their names stay; a repetition is then refused with `409
+  conflict`, and not carried out.
+* Without the header a call is what it always was. A script that repeats its
+  calls after an error is welcome to name them.
+* The names are forgotten when the server ends. A request repeated to a server
+  that was started again in the meantime is a new one to it.
 
 ### The heartbeat
 
@@ -74,7 +96,7 @@ interface hands it to no subscriber.
   as before.
 * **A large event is announced.** A page sees a frame only when all of it has
   arrived, and over a slow line a large one would pass for silence. An event of
-  more than 64 KiB is preceded by a heartbeat that says how many bytes follow:
+  more than 4 KiB is preceded by a heartbeat that says how many bytes follow:
   `{"interval_ms": 5000, "next_bytes": 812345}`.
 
 **What it proves.** That the path carries bytes to the client; that the

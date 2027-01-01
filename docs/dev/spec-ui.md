@@ -241,16 +241,25 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
     than an interval of silence, and when a call could not reach the server. If
     the page is offline already, the first two make it connect at once.
     Time is taken from `performance.now()`, not from the clock on the wall. An
-    event announced as large gets the time a line of 64 kbit/s needs for it.
+    event announced as large gets the time a line of 8 kbit/s needs for it.
+  * A line that is slow and busy is not a dead one. While an answer to one of
+    the page's own calls has been arriving for more than 5 s, the stream waits
+    behind it in the same line, and is given up only when those bytes stop, too
+    (12.5 s after the last). Only answers asked for before the silence was long
+    enough count, or a page that goes on asking would keep a stream alive that
+    died alone. Meanwhile the page says a word at least every 20 s, because the
+    server hears no pong either and drops a client after a minute. What the
+    page cannot see is a line filled by something else, such as another tab's
+    download: that looks like a dead one, and the page connects again.
   * **No heartbeat heard on a connection means no limit on it**: a server from
     before it existed sends none, and its silence says nothing. The tooltip of
     "Engine online" then says that a dead connection is noticed late. An older
     page does not ask for heartbeats and gets none.
   * Connecting has a limit of 10 s, then 20 s for each further attempt.
-  * **Calls** are told apart by the last word of the method's name, from a list
-    of those that only read; a name that is not on it is taken for a change. A
-    read is given up (`unavailable`) as soon as the connection is found dead
-    (or was closed, and the next attempt met with silence);
+  * **Calls** are told apart by a list of those that only read, each by its
+    full name; whatever is not on it is taken for a change. A read is given up
+    (`unavailable`) as soon as the connection is found dead (or was closed, and
+    the next attempt met with silence);
     one that only reads what the engine has stored also when its answer has not
     begun after 60 s (`timeout`). A change is waited for as long as the
     connection stands, because some take minutes. Once the connection was lost
@@ -261,8 +270,11 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
     before that, so that old keys cannot arrive behind new ones. The terminal
     says that they may be missing; the session stays open. Calls made while the
     connection is known to be dead have 15 s (reads) and 30 s (changes).
-    Nothing that may change something is ever sent again by itself, and giving
-    up ends the waiting, not the work: the server finishes what it was asked.
+    Nothing that may change something is ever sent again by the page, and where
+    a browser does it behind the page's back, the server knows it by the name
+    the call carries and carries it out once (`docs/dev/spec-server.md`, "Once,
+    and not twice"). Giving up ends the waiting, not the work: the server
+    finishes what it was asked.
   * After a break the browser still holds the connections it kept for the next
     calls, and some of them may have died with the stream. Six small questions
     (`GET /api/health`) try them at once; one that is not answered within 3 s
