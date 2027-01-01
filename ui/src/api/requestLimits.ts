@@ -29,6 +29,14 @@ export const READ_WHILE_LOST_MS = 15_000;
  * before it tries again, and then the answer arrives after all.
  */
 export const CHANGE_AFTER_LOSS_MS = 120_000;
+/**
+ * For keys typed into a terminal, after the return, on top of the time the
+ * connection was gone: a network stack doubles its pauses, so what it still
+ * holds goes out within about as long again. Nothing typed afterwards is sent
+ * before that, lest the old keys arrive behind the new; but a terminal that
+ * takes no keys for two minutes after a break of twenty seconds is no help.
+ */
+export const KEYS_AFTER_RETURN_MS = 10_000;
 /** For a change asked while the connection is known to be dead. */
 export const CHANGE_WHILE_LOST_MS = 30_000;
 
@@ -50,6 +58,9 @@ const READS = new Set(
 
 /** Reads whose last word could mean anything. */
 const READ_METHODS = new Set(['terminal.attach', 'vault.state']);
+
+/** Keys on their way to a device: the engine passes them on and answers at once. */
+const KEYS = /^terminal\.input(?:_many)?$/;
 
 /** The last words of reads that the engine answers from its own store, without asking a device or anybody else. */
 const QUICK = new Set(['facets', 'get', 'info', 'list', 'methods', 'query', 'query_many', 'status', 'summary']);
@@ -91,8 +102,8 @@ export interface Flight {
 
 export interface RequestLimits {
   begin(method: string): Flight;
-  /** The connection is dead. */
-  lost(): void;
+  /** The connection is dead, and has been for `silentMs` already. */
+  lost(silentMs?: number): void;
   /** There is a connection again. */
   back(): void;
 }
@@ -100,11 +111,14 @@ export interface RequestLimits {
 export function createRequestLimits(): RequestLimits {
   interface Waiting {
     read: boolean;
+    keys: boolean;
     giveUp(error: RpcError): void;
     limit(ms: number, error: () => RpcError): void;
   }
   const waiting = new Set<Waiting>();
   let isLost = false;
+  /** When the connection died, on the monotonic clock. */
+  let lostAt = 0;
 
   return {
     begin(method) {
@@ -114,6 +128,7 @@ export function createRequestLimits(): RequestLimits {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const entry: Waiting = {
         read: kind !== 'change',
+        keys: KEYS.test(method),
         giveUp(error) {
           givenUp ??= error;
           controller.abort();
@@ -143,9 +158,10 @@ export function createRequestLimits(): RequestLimits {
       };
     },
 
-    lost() {
+    lost(silentMs = 0) {
       if (isLost) return;
       isLost = true;
+      lostAt = performance.now() - silentMs;
       for (const entry of [...waiting]) {
         if (entry.read) entry.giveUp(unreachableError());
         else entry.limit(CHANGE_AFTER_LOSS_MS, unknownOutcomeError);
@@ -155,7 +171,10 @@ export function createRequestLimits(): RequestLimits {
     back() {
       if (!isLost) return;
       isLost = false;
-      for (const entry of waiting) if (!entry.read) entry.limit(CHANGE_AFTER_LOSS_MS, unknownOutcomeError);
+      const keysLimit = Math.min(performance.now() - lostAt + KEYS_AFTER_RETURN_MS, CHANGE_AFTER_LOSS_MS);
+      for (const entry of waiting) {
+        if (!entry.read) entry.limit(entry.keys ? keysLimit : CHANGE_AFTER_LOSS_MS, unknownOutcomeError);
+      }
     },
   };
 }

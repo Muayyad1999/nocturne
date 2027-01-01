@@ -203,7 +203,7 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
             sendQuestion: () => opening.send(HEARTBEAT_QUESTION),
             onDead: (silentMs) => {
               abandon();
-              limits.lost();
+              limits.lost(silentMs);
               onState('offline', Date.now() - silentMs);
               attempt = 0;
               connect();

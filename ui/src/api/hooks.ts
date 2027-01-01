@@ -159,7 +159,9 @@ export function useEventsMissed(handler: () => void): void {
     const stops = [
       subscribe('events.lagged', () => onMissed()),
       useConnection.subscribe((connection, previous) => {
-        if (connection.state === 'online' && previous.state !== 'online') onMissed();
+        // Not at the first connection of a page that has just been opened:
+        // that one comes from `connecting`.
+        if (connection.state === 'online' && previous.state === 'offline') onMissed();
       }),
     ];
     return () => {

@@ -29,9 +29,7 @@ function Tail() {
   return null;
 }
 
-beforeEach(async () => {
-  calls.length = 0;
-  useConnection.setState({ state: 'online' });
+async function show() {
   const root = createRoot(document.createElement('div'));
   unmount = () => act(() => root.unmount());
   await act(async () => {
@@ -41,11 +39,26 @@ beforeEach(async () => {
       </QueryClientProvider>,
     );
   });
+}
+
+beforeEach(async () => {
+  calls.length = 0;
+  useConnection.setState({ state: 'online' });
+  await show();
 });
 
 afterEach(() => {
   unmount();
   queryClient.clear();
+});
+
+it('opens one follow, not two, on a page whose first connection is still being made', async () => {
+  unmount();
+  calls.length = 0;
+  useConnection.setState({ state: 'connecting' });
+  await show();
+  await act(async () => useConnection.setState({ state: 'online' }));
+  expect(calls.filter((call) => call.method === 'logs.follow')).toHaveLength(1);
 });
 
 it('opens its follow again as soon as the connection is back, and then reads the page', async () => {

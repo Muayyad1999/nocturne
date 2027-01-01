@@ -526,6 +526,28 @@ describe('http transport: events', () => {
     expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/rpc'))).toHaveLength(2);
   });
 
+  it('does not hold a terminal up for two minutes after a short break', async () => {
+    silentServer();
+    openAlive();
+    const keys = fate(transport.request('terminal.input', { session_id: 's', data: 'x' }));
+    const change = fate(transport.request('changes.apply', { id: 'c1' }));
+    await vi.advanceTimersByTimeAsync(20_000);
+    FakeSocket.latest.open();
+    FakeSocket.latest.beat();
+    // Twenty seconds gone: what the network still holds comes within as long again.
+    const alive = async (ms: number) => {
+      for (let passed = 0; passed < ms; passed += 5_000) {
+        await vi.advanceTimersByTimeAsync(5_000);
+        FakeSocket.latest.beat();
+      }
+    };
+    await alive(25_000);
+    expect(keys, 'old keys must not arrive behind new ones').toEqual({});
+    await alive(5_000);
+    expect(keys.error).toMatchObject({ code: 'timeout' });
+    expect(change).toEqual({});
+  });
+
   it('gives up what was waiting when the stream was closed and then nobody answers', async () => {
     silentServer();
     openAlive();

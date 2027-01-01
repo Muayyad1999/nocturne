@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RpcError } from '@/api/errors';
 import type { AppEvent } from '@/api/events';
 import type { SessionInfo, TerminalLineClass } from '@/api/types/terminal';
 import { ConfirmHost } from '@/design/Dialog';
@@ -322,6 +323,33 @@ describe('typing', () => {
     await settle();
 
     expect(sentTo(id)).toEqual(['show version\r']);
+  });
+
+  it('does not call a session closed because the connection to the engine was lost', async () => {
+    const id = await adopt();
+    let lose: (error: RpcError) => void = () => undefined;
+    backend.answer = (method) =>
+      method === 'terminal.input'
+        ? new Promise((_resolve, reject) => {
+            lose = reject;
+          })
+        : {};
+    terminals.input(id, 's');
+    terminals.input(id, 'how clock');
+    await settle();
+    lose(new RpcError('timeout', 'The connection was lost.'));
+    await settle();
+
+    expect(terminals.view(id).closed).toBeNull();
+    const term = terminals.terminal(id);
+    await new Promise<void>((resolve) => term?.write('', resolve));
+    const screen = Array.from({ length: 8 }, (_, row) => term?.buffer.active.getLine(row)?.translateToString(true)).join(' ');
+    expect(screen).toContain('The connection was lost. What was typed after it was not sent.');
+    expect(sentTo(id), 'nothing is sent twice, nor behind keys that may be missing').toEqual(['s']);
+    backendAt(0);
+    terminals.input(id, '\r');
+    await settle();
+    expect(sentTo(id)).toEqual(['s', '\r']);
   });
 
   it('follows a paste it was typed after, even when the policy is slow to answer', async () => {

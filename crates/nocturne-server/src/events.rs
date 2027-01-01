@@ -314,6 +314,14 @@ impl Heart<'_> {
         self.due = Instant::now() + self.interval;
     }
 
+    /// The engine does not answer, so nothing may be said now. Looked at again
+    /// sooner than after a whole interval: a computer that wakes from sleep
+    /// finds the last answer old and has the next one a moment later, and a
+    /// page that asked meanwhile waits no longer than an interval.
+    fn hold_back(&mut self) {
+        self.due = Instant::now() + self.interval / 5;
+    }
+
     /// The frame. It carries the interval, so that no client needs a number of
     /// its own, and the size of a large event that follows right behind it.
     fn frame(&self, next_bytes: Option<usize>) -> Message {
@@ -356,7 +364,7 @@ where
                 Some(heart) if heart.pulse.beats() => heart.frame(None),
                 // The engine does not answer. Silence is how the page finds out.
                 Some(heart) => {
-                    heart.postpone();
+                    heart.hold_back();
                     continue;
                 }
                 None => continue,
@@ -945,6 +953,22 @@ mod tests {
         pulse.answered();
         session.heartbeat().await;
         assert!(session.seconds() <= silent + 6, "{}", session.seconds());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_question_put_just_before_the_engine_answers_again_is_not_lost() {
+        // A computer that wakes from sleep: the last answer is old, the page
+        // asks at once and waits 5 s, and the engine answers a moment later.
+        let pulse = Arc::new(Pulse::new(Duration::from_secs(3)));
+        let mut session = Session::start_with(None, 64, 64, Some(pulse.clone()));
+        session.heartbeat().await;
+        tokio::time::sleep(Duration::from_millis(5_500)).await;
+        session.ask();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        pulse.answered();
+        session.heartbeat().await;
+        let waited = session.started.elapsed();
+        assert!(waited < Duration::from_millis(6_700), "{waited:?}");
     }
 
     #[tokio::test(start_paused = true)]

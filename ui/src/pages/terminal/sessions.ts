@@ -557,7 +557,15 @@ class Terminals {
       await rpc('terminal.input', { session_id: id, data });
     } catch (error) {
       const message = error instanceof RpcError ? error.message : 'the session did not take that';
-      this.update(id, { closed: this.view(id).closed ?? message });
+      if (error instanceof RpcError && error.code === 'timeout') {
+        // No answer says nothing about the session, which is as open as it
+        // was. It is said where somebody is typing, and what was typed behind
+        // it is not sent: it was meant for what the first keys would do.
+        const unsent = entry.send.pending === '' ? '' : ' What was typed after it was not sent.';
+        this.notice(id, `${message}${unsent}`);
+      } else {
+        this.update(id, { closed: this.view(id).closed ?? message });
+      }
       entry.send.pending = '';
     }
     const next = entry.send.pending;

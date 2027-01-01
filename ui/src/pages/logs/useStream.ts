@@ -129,8 +129,10 @@ export function useLogStream(filter: LogFilter, tail: boolean, enabled: boolean)
     // After a break the follow may have run out, and until the next renewal
     // nobody would say that lines are missing. So it is opened again at once,
     // and the page is read after that: whatever came before is in the page.
+    // Not at a page's first connection: the follow above is on its way then,
+    // and a second one would leave the engine filtering for nobody.
     const stopListening = useConnection.subscribe((connection, previous) => {
-      if (connection.state !== 'online' || previous.state === 'online') return;
+      if (connection.state !== 'online' || previous.state !== 'offline') return;
       void open().then(() => {
         if (live) readPage();
       });

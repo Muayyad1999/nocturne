@@ -19,12 +19,15 @@ export const SILENT_INTERVALS = 2.5;
 /** How long the server may take to answer a page that asks for a sign of life. */
 export const ANSWER_MS = 5_000;
 
-/** A timer later than this was held up. Hidden pages run theirs once a second. */
-const LATE_MS = 1_500;
+/**
+ * A timer later than this was held up, and with it the frames that came
+ * meanwhile: they may be waiting right behind it.
+ */
+const LATE_MS = 500;
 
 /**
- * Browsers run the timers of a page that has been hidden for a while once a
- * minute. Frames are not held back, so that much delay there is no reason to
+ * Browsers run the timers of a hidden page once a second, and after a while
+ * once a minute. Frames are not held back, so that much delay there is no reason to
  * doubt the silence.
  */
 const HIDDEN_LATE_MS = 65_000;

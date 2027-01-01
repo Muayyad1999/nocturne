@@ -86,7 +86,9 @@ whole server (an empty query behind the lock every feature goes through), not
 once per stream. If the store does not answer for 30 s the heartbeats stop, the
 log says so, and new streams are refused with `503 unavailable`: a page then
 says that the engine is offline, and goes on saying it until the engine
-answers, instead of connecting again to something that will tell it nothing. (A
+answers, instead of connecting again to something that will tell it nothing. A
+question put while the last answer is too old is answered within a second of the
+next one: a computer that wakes from sleep finds itself there for a moment. (A
 feature that waits for a stuck store keeps its thread, and then the whole
 runtime may stand still before the 30 s are over. Nothing is sent then either,
 so the page comes to the same conclusion.)

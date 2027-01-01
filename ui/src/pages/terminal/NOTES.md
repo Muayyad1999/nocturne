@@ -71,7 +71,10 @@ under which output went missing and Paste and links did nothing.
   it is alive), because `terminal.list` is reconciled into the panes on every
   change — a tab that did not close its session would come straight back.
 * Keystrokes are sent per session and chained, so bytes cannot overtake each
-  other; anything typed during a send rides along with the next one.
+  other; anything typed during a send rides along with the next one. When the
+  connection to the engine was lost under a send, nobody knows whether those
+  keys arrived: the terminal says so in a line of its own, and what was typed
+  behind them is not sent. The session is not called closed.
 * **Pasted text has one road**: `terminals.paste` → `pasteFunnel.ts`. The
   registry takes the browser's `paste` event in the capture phase on the
   element xterm lives in, so xterm's own paste handlers never run — they

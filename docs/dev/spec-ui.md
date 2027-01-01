@@ -234,8 +234,9 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
     with the back-off. In a hidden page, whose timers a browser may run only
     once a minute, it takes at most about a minute and a quarter.
   * Silence counts only while the page was there to hear it. A timer that comes
-    late (a sleep, a machine that was too busy) is no proof: the stream is
-    asked, and has 5 s to answer. The same question is put when the browser says
+    more than half a second late (a sleep, a machine that was too busy) is no
+    proof: the stream is asked, and has 5 s to answer, on top of the above. The
+    same question is put when the browser says
     the network came back or went, when the page is looked at again after more
     than an interval of silence, and when a call could not reach the server. If
     the page is offline already, the first two make it connect at once.
@@ -254,7 +255,11 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
     begun after 60 s (`timeout`). A change is waited for as long as the
     connection stands, because some take minutes. Once the connection was lost
     it has two minutes from the loss, and again from the return, and then the
-    person is told that it may have been done or not. Calls made while the
+    person is told that it may have been done or not. Keys typed into a
+    terminal wait only as long again as the connection was gone, and 10 s: by
+    then they have arrived or never will, and nothing typed later is sent
+    before that, so that old keys cannot arrive behind new ones. The terminal
+    says that they may be missing; the session stays open. Calls made while the
     connection is known to be dead have 15 s (reads) and 30 s (changes).
     Nothing that may change something is ever sent again by itself, and giving
     up ends the waiting, not the work: the server finishes what it was asked.

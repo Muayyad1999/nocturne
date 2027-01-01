@@ -272,9 +272,10 @@ describe('useEventsMissed', () => {
   }
 
   it('speaks up after a break and after dropped events, and at no other time', () => {
-    useConnection.setState({ state: 'online' });
+    useConnection.setState({ state: 'connecting' });
     const missed = vi.fn();
     const view = mount(<Keeper onMissed={missed} />);
+    act(() => useConnection.setState({ state: 'online' }));
     act(() => publish('jobs.changed'));
     act(() => useConnection.setState({ watched: true }));
     act(() => useConnection.setState({ state: 'offline' }));

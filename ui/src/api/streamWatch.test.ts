@@ -139,6 +139,18 @@ describe('watchStream', () => {
     expect(sendQuestion).toHaveBeenCalledTimes(1);
   });
 
+  it('asks when it was held up at the very moment the silence was long enough', () => {
+    // What came while the page stood still may be waiting behind this timer.
+    watch.heard(BEAT);
+    standStill(1_000);
+    vi.advanceTimersByTime(12_500);
+    expect(onDead).not.toHaveBeenCalled();
+    expect(sendQuestion).toHaveBeenCalledTimes(1);
+    watch.heard(BEAT);
+    vi.advanceTimersByTime(ANSWER_MS);
+    expect(onDead).not.toHaveBeenCalled();
+  });
+
   it('notices within a minute and a half in a hidden page whose timers run once a minute', () => {
     hidden();
     watch.heard(BEAT);
