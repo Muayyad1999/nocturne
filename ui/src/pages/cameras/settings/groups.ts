@@ -14,5 +14,5 @@ export interface SettingGroup {
 }
 
 export const SETTING_GROUPS: readonly SettingGroup[] = Object.values(
-  import.meta.glob<SettingGroup>('./*.tsx', { eager: true, import: 'group' }),
+  import.meta.glob<SettingGroup>(['./*.tsx', '!./*.test.tsx'], { eager: true, import: 'group' }),
 ).sort((a, b) => a.order - b.order);

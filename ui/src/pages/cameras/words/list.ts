@@ -117,7 +117,7 @@ export function carrierLine(rows: readonly CameraRow[]): string {
     const on = where.switch ? `, on ${portName(where.switch.name, where.switch.port)}` : '';
     const ports = rows.filter((row) => row.where.box?.port).length;
     const known =
-      ports === rows.length ? '' : ports === 0 ? '; no port known' : `; ${formatCount(ports)} ports known`;
+      ports === rows.length ? '' : ports === 0 ? '; no port known' : `; ${plural(ports, 'port')} known`;
     return `cannot be asked itself${on}${known}`;
   }
   return '';

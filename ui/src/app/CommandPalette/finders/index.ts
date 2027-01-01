@@ -20,5 +20,5 @@ export interface Finder {
 }
 
 export const FINDERS: readonly Finder[] = Object.values(
-  import.meta.glob<Finder>('./*.tsx', { eager: true, import: 'finder' }),
+  import.meta.glob<Finder>(['./*.tsx', '!./*.test.tsx'], { eager: true, import: 'finder' }),
 );
