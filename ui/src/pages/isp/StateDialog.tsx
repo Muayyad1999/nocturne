@@ -18,7 +18,13 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import type { Customer, CustomerState, PlanStanding, StateChange } from '@/api/types/isp';
+import type {
+  Customer,
+  CustomerState,
+  PlanStanding,
+  StateChange,
+  SubscriptionRow,
+} from '@/api/types/isp';
 import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
 import { ErrorState } from '@/design/ErrorState';
@@ -27,8 +33,9 @@ import { Input } from '@/design/Input';
 import { Skeleton } from '@/design/Skeleton';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
+import { named } from './bidi';
 import { dayStart, dayText } from './calendar';
-import { endingNote, leftToSettle, sentence } from './closing';
+import { endingNote, leftToSettle, nameOn, sentence } from './closing';
 import { useCalendar, useCustomer, useSetCustomerState } from './data';
 import { PortNote } from './PortNote';
 import { STATE_WORDS } from './records';
@@ -199,6 +206,7 @@ function ChangeState({
             ) : detail.data ? (
               <PlansThatEnd
                 plans={detail.data.billing.plans}
+                rows={detail.data.subscriptions}
                 lastDay={problem === null ? chosen : today}
               />
             ) : (
@@ -226,7 +234,15 @@ function ChangeState({
 }
 
 /** Which plans end with the account, and which days of each are on no bill. */
-function PlansThatEnd({ plans, lastDay }: { plans: readonly PlanStanding[]; lastDay: string }) {
+function PlansThatEnd({
+  plans,
+  rows,
+  lastDay,
+}: {
+  plans: readonly PlanStanding[];
+  rows: readonly SubscriptionRow[];
+  lastDay: string;
+}) {
   const ending = plans.filter((plan) => plan.last_day === null || plan.last_day > lastDay);
   if (ending.length === 0) {
     return <p className={styles.note}>No plan of theirs is running, so none ends with it.</p>;
@@ -235,7 +251,7 @@ function PlansThatEnd({ plans, lastDay }: { plans: readonly PlanStanding[]; last
     <ul className={styles.list}>
       {ending.map((plan) => (
         <li key={plan.subscription_id} className={styles.note}>
-          <strong>{plan.tariff_name}</strong>{' '}
+          <strong>{named(nameOn(plan, rows, lastDay))}</strong>{' '}
           {plan.first_day > lastDay
             ? `was to begin ${plan.first_day} and is taken back`
             : `ends on ${lastDay}. ${endingNote(plan, lastDay)}`}

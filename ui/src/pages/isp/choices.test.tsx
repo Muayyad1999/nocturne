@@ -16,6 +16,7 @@ import type { Closing, Money } from '@/api/types/isp';
 import { DraftDialog } from './DraftDialog';
 import { RunDialog } from './RunDialog';
 import { Settle } from './Settle';
+import { StateDialog } from './StateDialog';
 
 const engine = vi.hoisted(() => ({
   rpc: vi.fn<(method: string, params?: unknown) => Promise<unknown>>(),
@@ -303,4 +304,58 @@ it('a plan sold after its month was billed is drafted from the list that says so
       dry_run: true,
     },
   ]);
+});
+
+it('an account that closes before new terms begin ends the plan they had, by its name', async () => {
+  const terms = { state: 'active', end_reason: '' };
+  answers['isp.customer.get'] = () => ({
+    customer,
+    subscriptions: [
+      {
+        ...terms,
+        id: 'new',
+        amends: 'old',
+        tariff_name: 'Home 50',
+        first_day: '2027-02-01',
+        last_day: null,
+      },
+      {
+        ...terms,
+        id: 'old',
+        amends: null,
+        tariff_name: 'Home 10',
+        first_day: '2026-05-01',
+        last_day: '2027-01-31',
+      },
+    ],
+    invoices: [],
+    billing: {
+      today: '2027-01-01',
+      unbilled: null,
+      plans: [
+        {
+          subscription_id: 'new',
+          tariff_name: 'Home 50',
+          period: 'monthly',
+          first_day: '2026-05-01',
+          last_day: null,
+          billed_to: '2000-01-31',
+          next: null,
+          unbilled: null,
+        },
+      ],
+    },
+  });
+  await show(
+    <StateDialog
+      change={{
+        customer: { ...customer, service: { device_id: null, interface: null } } as never,
+        to: 'cancelled',
+      }}
+      onClose={() => undefined}
+      onOpenInvoice={() => undefined}
+    />,
+  );
+  expect(document.body.textContent).toContain('Home 10 ends on 2027-01-01');
+  expect(document.body.textContent).not.toContain('Home 50');
 });

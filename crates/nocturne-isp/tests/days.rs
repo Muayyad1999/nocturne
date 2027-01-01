@@ -792,6 +792,75 @@ async fn a_rounding_that_is_no_rounding_is_refused_where_it_is_set() {
     assert_eq!(invoice["total"]["minor"], json!(27_097));
 }
 
+/// A bill that replaces another is the same bill again, to be corrected: for
+/// the one plan the first was for, rounded as the first was. One that forgot
+/// either would leave the month's other plan looking billed, or ask for a sum
+/// there are no notes for as soon as a line of it is put right.
+#[tokio::test]
+async fn a_bill_made_again_is_for_the_same_plan_and_rounded_the_same_way() {
+    let isp = Isp::start(false, &[]).await;
+    round_dinars(&isp, 250).await;
+    let first = json!({"first_day": "2025-12-08"});
+    let customer = on_a_plan(&isp, "IQD", 35_000, "monthly", first).await;
+    let other = isp
+        .tariff("Camera line", 10, "flat", 10_000, "IQD", "monthly")
+        .await;
+    isp.ok(
+        "isp.subscription.create",
+        json!({"customer_id": customer, "tariff_id": other, "first_day": "2025-01-01"}),
+    )
+    .await;
+    let plans = isp
+        .ok("isp.subscriptions", json!({"customer_id": customer}))
+        .await;
+    let plan = list(&plans)
+        .into_iter()
+        .find(|row| row["price"]["minor"] == json!(35_000))
+        .expect("the plan")["id"]
+        .clone();
+    let alone = bill(
+        &isp,
+        &customer,
+        json!({"month": "2025-12", "subscription_id": plan}),
+    )
+    .await;
+    isp.ok("isp.invoice.issue", json!({"id": alone["id"]}))
+        .await;
+    // Nobody rounds any more by the time it is made again.
+    round_dinars(&isp, 0).await;
+    let again = isp
+        .ok(
+            "isp.invoice.reissue",
+            json!({"id": alone["id"], "reason": "the cable was left out"}),
+        )
+        .await["draft"]
+        .clone();
+    assert_eq!(
+        (
+            &again["for_subscription"],
+            &again["span"],
+            &again["total"]["minor"]
+        ),
+        (&plan, &json!("monthly"), &json!(27_000)),
+        "{again:#}"
+    );
+    let corrected = isp
+        .ok(
+            "isp.invoice.line.add",
+            json!({"invoice_id": again["id"], "description": "Cable",
+                   "amount": {"currency": "IQD", "minor": 10_100}}),
+        )
+        .await;
+    assert_eq!(corrected["total"]["minor"], json!(37_250));
+    // And the month's other plan is still to be billed.
+    let run = isp.ok("isp.invoice.run", json!({"month": "2025-12"})).await;
+    assert_eq!(
+        run["invoices"][0]["total"]["minor"],
+        json!(10_000),
+        "{run:#}"
+    );
+}
+
 // ------------------------------------------------------------ what exists
 
 /// Bills written before plans were counted in whole days stay as they are,

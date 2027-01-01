@@ -64,6 +64,34 @@ export function runningWords(
       };
 }
 
+/**
+ * What a plan is called on a day: the name of the terms that count on it.
+ *
+ * A plan goes by its latest terms, and those may be agreed for a day still to
+ * come. Whoever leaves before that day leaves the plan they had, and not the
+ * one they never got.
+ */
+export function nameOn(
+  plan: Pick<PlanStanding, 'subscription_id' | 'tariff_name'>,
+  rows: readonly Pick<
+    SubscriptionRow,
+    'id' | 'tariff_name' | 'first_day' | 'last_day' | 'state' | 'amends'
+  >[],
+  day: Day,
+): string {
+  const seen = new Set<string>();
+  let id: string | null = plan.subscription_id;
+  while (id !== null && !seen.has(id)) {
+    seen.add(id);
+    const row = rows.find((known) => known.id === id);
+    if (!row) break;
+    const neverRan = row.state === 'ended' && row.last_day === null;
+    if (!neverRan && row.first_day <= day) return row.tariff_name;
+    id = row.amends;
+  }
+  return plan.tariff_name;
+}
+
 /** How far a plan is billed, for the line under it. */
 export function billedText(plan: Pick<PlanStanding, 'billed_to'> | undefined): string | null {
   if (!plan) return null;

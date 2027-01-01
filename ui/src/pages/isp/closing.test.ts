@@ -5,6 +5,7 @@ import {
   endingNote,
   finalBill,
   leftToSettle,
+  nameOn,
   neverBilled,
   othersGoOn,
   runningWords,
@@ -48,6 +49,37 @@ const billing = (plans: PlanStanding[]): Standing => ({
   today: '2026-12-25',
   plans,
   unbilled: null,
+});
+
+describe('what a plan is called on the day somebody leaves', () => {
+  const terms = (id: string, tariff_name: string, first_day: string, amends: string | null) => ({
+    id,
+    tariff_name,
+    first_day,
+    last_day: null as string | null,
+    state: 'active' as 'active' | 'ended',
+    amends,
+  });
+  const plan = { subscription_id: 'c', tariff_name: 'Home 50' };
+  const rows = [
+    terms('c', 'Home 50', '2027-02-01', 'b'),
+    // Agreed for the 15th and taken back before it came.
+    { ...terms('b', 'Home 30', '2027-01-15', 'a'), state: 'ended' as const },
+    { ...terms('a', 'Home 10', '2026-05-01', null), last_day: '2027-01-31' },
+  ];
+
+  it('is the terms they had, and not the ones agreed for a day after it', () => {
+    expect(nameOn(plan, rows, '2027-01-20')).toBe('Home 10');
+    expect(nameOn(plan, rows, '2027-01-31')).toBe('Home 10');
+    expect(nameOn(plan, rows, '2027-02-01')).toBe('Home 50');
+  });
+
+  it('is the latest terms when none of them had begun, or nothing more is known', () => {
+    expect(nameOn(plan, rows, '2026-04-30')).toBe('Home 50');
+    expect(nameOn(plan, [], '2027-01-20')).toBe('Home 50');
+    const round = [terms('c', 'Home 50', '2027-02-01', 'd'), terms('d', 'Odd', '2027-02-01', 'c')];
+    expect(nameOn(plan, round, '2027-01-20')).toBe('Home 50');
+  });
 });
 
 describe('how the days of a plan are written', () => {
