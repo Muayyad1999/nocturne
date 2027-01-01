@@ -367,7 +367,13 @@ fn is_total(line: &Line) -> bool {
         text.chars()
             .all(|ch| ch.is_numeric() || matches!(ch, '.' | ',' | ' ' | ':' | '='))
     };
+    // `SUM-1` and `Total2` are names: nobody writes a total without a gap.
+    let is_called_so = first.split_whitespace().next().is_some_and(|word| {
+        word.trim_end_matches([':', '=']).contains(|ch: char| ch.is_numeric())
+            && !word.contains([':', '='])
+    });
     starts
+        && !is_called_so
         && first
             .split_whitespace()
             .skip(1)
@@ -664,6 +670,11 @@ mod tests {
                  changes;"
             ),
             "header 1: Name|Ports\n2 rows\n5 Total\n6 Foot"
+        );
+        assert_eq!(
+            seen("Name;Ports\nSUM-1;8\nTotal-2;8\nTotal: 2;16"),
+            "header 1: Name|Ports\n2 rows\n4 Total",
+            "a switch may be called so"
         );
     }
 

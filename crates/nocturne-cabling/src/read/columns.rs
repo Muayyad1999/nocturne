@@ -620,6 +620,7 @@ impl Columns {
             .enumerate()
             .any(|(index, guess)| Some(index) != name && hangs(guess));
         let has_secret = self.all.iter().any(|column| column.secret.is_some());
+        let is_no_switch = self.kind.is_some_and(|kind| !kind.does().forwards);
         for (index, guess) in guesses.iter().enumerate() {
             let Some(guess) = guess.filter(|_| Some(index) != name) else {
                 continue;
@@ -627,6 +628,8 @@ impl Columns {
             let profile = &self.all[index].profile;
             let counts = profile.mostly(profile.usual_ports, 80) && !profile.is_unique()
                 || profile.mostly(profile.sockets, 50);
+            let behind_uplink =
+                index > 0 && Some(index - 1) != name && hangs(&guesses[index - 1]);
             let plain = match guess {
                 Guess::Is(Plain::Login) if !has_secret => Plain::Leave,
                 // *User* beside a password is who logs in.
@@ -656,7 +659,11 @@ impl Columns {
                 Guess::Thing(Some(GearKind::Panel)) => Plain::HangsOn,
                 Guess::Thing(_) => Plain::Leave,
                 Guess::Place(kind, _) => of_kind(kind),
-                Guess::Port if has_uplink && !counts => Plain::HangsOnPort,
+                // `Switch;Port` and a list of cameras: on which port of it,
+                // also where half of them are on the eighth of their switch.
+                Guess::Port if has_uplink && (!counts || behind_uplink || is_no_switch) => {
+                    Plain::HangsOnPort
+                }
                 Guess::Port if counts => Plain::Ports,
                 Guess::Port if has_uplink => Plain::HangsOnPort,
                 Guess::Port => Plain::Leave,

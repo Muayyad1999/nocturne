@@ -898,9 +898,18 @@ impl<'a> Reader<'a> {
                 .all(|cell| cell.problem.is_none() && !cell.held);
         let differs = work.cells.iter().any(ReadCell::stays);
         let writes = !(work.ops.is_empty() && work.after.is_empty() && work.held.is_empty());
+        // `SW-1 Building B password hunter2` in one cell: held back as a whole,
+        // and "nothing new" would say that it had been read.
+        let is_held_whole = work.items.is_empty()
+            && !writes
+            && work.cells.iter().any(|cell| cell.held)
+            && work
+                .cells
+                .iter()
+                .all(|cell| cell.held || cell.text.is_none());
         let status = if work.waits {
             RowStatus::Ask
-        } else if work.problems.iter().any(Problem::stops) {
+        } else if is_held_whole || work.problems.iter().any(Problem::stops) {
             RowStatus::Stopped
         } else if says_nothing {
             RowStatus::Skipped
@@ -919,8 +928,14 @@ impl<'a> Reader<'a> {
                 .problems
                 .iter()
                 .find(|problem| problem.stops())
-                .map(|problem| problem.text.clone())
-                .unwrap_or_default(),
+                .map_or_else(
+                    || {
+                        "It reads like a password or a code, and is not taken. Write it without \
+                         that."
+                            .into()
+                    },
+                    |problem| problem.text.clone(),
+                ),
             RowStatus::Skipped => "Nothing in it is taken".into(),
             RowStatus::Same if work.say.is_empty() => "Nothing new".into(),
             RowStatus::Differs if work.say.is_empty() => "Something else is written".into(),

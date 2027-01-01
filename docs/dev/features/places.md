@@ -105,7 +105,9 @@ the Sites that were filled with it, in the history and in the inventory, and a
 thing's name from the loose ends of the cables that were plugged into it; with a
 place go the names of those that were merged into it. What somebody typed
 themselves, in a note or at the end of a cable of another record, is theirs and
-stays. The database does not scrub the pages it frees, so a file that is copied
+stays. A pasted list that waits to be written and has the text in it is let go,
+whoever pasted it: `lists` says how many, and whoever asks for theirs is told to
+paste it again without the text. The database does not scrub the pages it frees, so a file that is copied
 away at once can still hold the bytes.
 
 ### Forty switches
@@ -192,7 +194,7 @@ Nocturne itself uses are not among them.
 | `places.undo` | `{step, only?, dry_run?, hash?, once?}` → as `apply`, and `title, kept, rest, for_good` | document | thing |
 | `places.set` | `{things, to, create?, fill_site?, dry_run?, hash?, once?}` → as `apply`, and `made, sites_filled, behind?` | document | thing |
 | `places.history` | `{ref?, step?, by?, since?, kinds?, limit?, cursor?}` → `{rows, next?, changes?}` | see | narrow |
-| `places.forget` | `{ref, what: 'name' \| 'notes' \| 'sits' \| 'field:…'}` → `{instead, steps, kept_in?}` | arrange | thing |
+| `places.forget` | `{ref, what: 'name' \| 'notes' \| 'sits' \| 'field:…'}` → `{instead, steps, kept_in?, lists?}` | arrange | thing |
 | `places.list` | `{}` → `{places, without_place, nowhere, rev, unreadable?}`, the whole tree in its order | see | narrow |
 | `places.get` | `{ref}` → a place, or anything else that has a name: record, path, children, what holds here, coverage, state | see | thing |
 | `places.of` | `{refs? \| device_ids? \| macs?}`, 2,000 at most → `{rows, total}` in the order asked; cheap, for a column of another list | see | narrow |
