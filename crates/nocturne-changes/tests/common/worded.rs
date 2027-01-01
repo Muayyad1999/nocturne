@@ -45,7 +45,8 @@ pub const fn word(
     }
 }
 
-/// What the device prints with a `no` in front of it once it is switched off.
+/// What the device prints with a `no` in front of it once it is switched off,
+/// and nothing where it is on.
 const NEGATIVES: &[(&str, &str)] = &[
     ("interface ", "ip address"),
     ("interface ", "ip proxy-arp"),
@@ -60,9 +61,13 @@ const NEGATIVES: &[(&str, &str)] = &[
     ("", "service pad"),
 ];
 
+/// Of these it prints that they are on as well.
+const BOTH_WAYS: &[&str] = &["ip http server", "ip http secure-server"];
+
 /// Settings of which there is one.
 const SLOTS: &[&str] = &[
     "hostname",
+    "ip default-gateway",
     "enable secret",
     "description",
     "ip address",
@@ -77,6 +82,7 @@ const SLOTS: &[&str] = &[
     "name",
     "storm-control broadcast level",
     "ip domain name",
+    "ip domain-name",
     "clock timezone",
     "logging trap",
     "logging buffered",
@@ -220,6 +226,9 @@ impl State {
             .filter(|(_, positive)| *positive != "switchport" || line == "switchport")
         {
             lines.retain(|held| *held != format!("no {positive}"));
+            if line == *positive && !BOTH_WAYS.contains(positive) {
+                return;
+            }
         }
         let slot = SLOTS.iter().find(|slot| begins(line, slot));
         let held = slot.and_then(|slot| lines.iter().position(|held| begins(held, slot)));

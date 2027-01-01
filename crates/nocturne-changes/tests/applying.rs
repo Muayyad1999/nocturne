@@ -492,7 +492,10 @@ async fn a_session_cut_without_a_guard_is_rolled_back_once_the_device_answers_ag
 /// Plans and applies the change of a description while somebody else loads
 /// `theirs` on the device, and gives back the change and its configuration
 /// check.
-async fn with_somebody_else(lab: &nocturne_app::testing::Lab, theirs: impl Fn(&str) -> String) -> (Value, Value) {
+async fn with_somebody_else(
+    lab: &nocturne_app::testing::Lab,
+    theirs: impl Fn(&str) -> String,
+) -> (Value, Value) {
     let app = &lab.app;
     let fake = lab.fake("SW1").clone();
     let running = theirs(&BASE_CONFIG.replace("description desk 12", "description desk 14"));

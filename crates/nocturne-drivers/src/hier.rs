@@ -28,6 +28,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::ifname;
+use crate::vlan_lists;
 use crate::wording;
 
 /// Configuration grammar family.
@@ -424,7 +425,50 @@ impl Grammar {
                     r"^spanning-tree cost ",
                     r"^spanning-tree port-priority ",
                     r"^standby \d+ priority ",
-                    r"^standby \d+ ip ",
+                    r"^(standby \d+ ip) \S+$",
+                    r"^(standby \d+ timers) ",
+                    r"^(standby \d+ name) ",
+                    r"^(power inline) (?:auto|never|static)\b",
+                    r"^(power inline port priority) ",
+                    r"^(power inline consumption) ",
+                    r"^(storm-control \S+ level) ",
+                    r"^(spanning-tree portfast)(?: (?:edge|disable|network|trunk))*$",
+                    r"^(spanning-tree bpduguard) ",
+                    r"^(spanning-tree bpdufilter) ",
+                    r"^(spanning-tree guard) ",
+                    r"^(spanning-tree link-type) ",
+                    r"^(spanning-tree port type) (?:edge|network|normal)\b",
+                    r"^(spanning-tree vlan \S+ (?:cost|port-priority)) ",
+                    r"^(spanning-tree mst \S+ (?:priority|cost|port-priority)) ",
+                    r"^(spanning-tree pathcost method) ",
+                    r"^(load-interval) ",
+                    r"^(carrier-delay)(?: msec)? ",
+                    r"^(keepalive) ",
+                    r"^hold-queue \d+ (in|out)$",
+                    r"^(arp timeout) ",
+                    r"^(ip tcp adjust-mss) ",
+                    r"^(ip verify unicast source) ",
+                    r"^(ip igmp version) ",
+                    r"^(ip pim dr-priority) ",
+                    r"^(ip pim) (?:sparse|dense|sparse-dense)-mode$",
+                    r"^(ip ospf \d+) area ",
+                    r"^(ip ospf authentication-key) ",
+                    r"^(ip ospf message-digest-key \d+) ",
+                    r"^(ip dhcp snooping limit rate) ",
+                    r"^(ip arp inspection limit) ",
+                    r"^(switchport port-security maximum) \d+$",
+                    r"^(switchport port-security violation) ",
+                    r"^(switchport port-security aging (?:time|type)) ",
+                    r"^(authentication (?:host-mode|order|priority|port-control|violation)) ",
+                    r"^(authentication timer \S+) ",
+                    r"^(access-session (?:host-mode|port-control)) ",
+                    r"^(dot1x timeout \S+) ",
+                    r"^(dot1x max-\S+) ",
+                    r"^(lacp (?:rate|timer|port-priority|max-bundle|system-priority)) ",
+                    r"^(flowcontrol (?:receive|send)) ",
+                    r"^(media-type) ",
+                    r"^(tunnel (?:source|destination|mode|key)) ",
+                    r"^(vrrp \d+ priority) ",
                     r"^standby version ",
                     r"^router-id ",
                     r"^enable secret ",
@@ -445,6 +489,40 @@ impl Grammar {
                     r"^name ",
                     r"^banner \S+ ",
                     r"^ntp source ",
+                    r"^(ntp master)(?: |$)",
+                    r"^(logging (?:console|monitor)) ",
+                    r"^(logging facility) ",
+                    r"^(logging source-interface) ",
+                    r"^(logging origin-id) ",
+                    r"^(logging rate-limit) ",
+                    r"^(snmp-server (?:trap-source|chassis-id|engineID local|packetsize|queue-length)) ",
+                    r"^(ip ssh (?:time-out|authentication-retries|source-interface|dh min size)) ",
+                    r"^(ip ssh server algorithm \S+) ",
+                    r"^(ip http (?:port|secure-port|access-class|max-connections|timeout-policy|secure-trustpoint)) ",
+                    r"^(ip http authentication) ",
+                    r"^(ip (?:radius|tacacs|ftp) source-interface) ",
+                    r"^(ip ftp (?:username|password)) ",
+                    r"^(mac[- ]address-table aging-time) ",
+                    r"^(errdisable recovery interval) ",
+                    r"^(port-channel load-balance) ",
+                    r"^(udld message time) ",
+                    r"^((?:cdp|lldp) (?:timer|holdtime|reinit)) ",
+                    r"^(vtp (?:version|password|file|interface)) ",
+                    r"^(login block-for) ",
+                    r"^(login delay) ",
+                    r"^(security passwords min-length) ",
+                    r"^(aaa authentication (?:login|enable|dot1x|ppp) \S+) ",
+                    r"^(aaa authorization (?:exec|network|commands \d+) \S+) ",
+                    r"^(aaa accounting (?:exec|network|system|connection|dot1x|commands \d+) \S+) ",
+                    r"^(session-timeout) ",
+                    r"^(absolute-timeout) ",
+                    r"^(transport (?:output|preferred)) ",
+                    r"^(privilege level) ",
+                    r"^access-class \S+ (in|out)\b",
+                    r"^(length|width|stopbits|databits|parity) ",
+                    r"^(client-identifier|hardware-address|bootfile|next-server) ",
+                    r"^(default-metric) ",
+                    r"^(rd) ",
                     r"^ip ssh version ",
                     r"^service timestamps (?:debug|log) ",
                     r"^default-router ",
@@ -641,6 +719,18 @@ fn diff_level(running: &[Node], intended: &[Node], path: &mut Vec<String>, out: 
         );
         return;
     }
+    let lists = (ios && path.is_empty())
+        .then(|| vlan_lists::diff(running, intended))
+        .flatten();
+    let (running, intended) = match &lists {
+        Some((commands, running, intended)) => {
+            for command in commands {
+                out.emit(path, command.clone());
+            }
+            (running.as_slice(), intended.as_slice())
+        }
+        None => (running, intended),
+    };
     let moved;
     let running = if ios && is_port(path) {
         moved = other_layer(running, intended, path, out);
@@ -1159,6 +1249,17 @@ pub fn is_global(line: &str, syntax: Syntax) -> bool {
     }
 }
 
+/// Whether a line that [`is_global`] is a line of the open `section` all the
+/// same: NX-OS keeps the routes of a VRF inside `vrf context`.
+pub fn belongs_in(line: &str, section: &str) -> bool {
+    let line = line.trim();
+    let line = line.strip_prefix("no ").unwrap_or(line);
+    section.starts_with("vrf context ")
+        && ["ip route ", "ipv6 route ", "ip domain", "ip name-server "]
+            .iter()
+            .any(|start| line.starts_with(start))
+}
+
 /// A section that is opened *inside* another one (`address-family` under
 /// `router bgp`), rather than replacing it.
 pub fn opens_nested(line: &str, syntax: Syntax) -> bool {
@@ -1167,7 +1268,7 @@ pub fn opens_nested(line: &str, syntax: Syntax) -> bool {
 
 static IOS_SECTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^(?:interface \S|router \S|line (?:con|vty|aux|console)\b|vlan \d|ip(?:v6)? access-list \S|class-map \S|policy-map \S|route-map \S|vrf definition \S|vrf context \S|ip vrf \S|key chain \S|ip dhcp pool \S|crypto map \S+ \d|archive$|spanning-tree mst configuration$|control-plane(?: host)?$|monitor session \d+(?: type \S.*)?$|(?:radius|tacacs) server \S|aaa group server \S+ \S|crypto isakmp (?:policy \d|profile \S)|crypto ipsec profile \S|crypto keyring \S|crypto ikev2 (?:proposal|policy|keyring|profile) \S|crypto pki trustpoint \S|ip sla \d+$|event manager applet \S|time-range \S|object-group \S|track \d+ \S|flow (?:record|exporter|monitor) \S|ipv6 router \S|mac access-list extended \S|vpc domain \d|vlan configuration \d|aaa server radius dynamic-author$|controller \S|dial-peer voice \S|l2vpn \S|parameter-map type \S|pseudowire-class \S|redundancy$|telephony-service$|voice service \S|zone security \S|zone-pair security \S|management (?:api|ssh|telnet|console|security)\b)",
+        r"(?i)^(?:interface \S|router \S|line (?:con|vty|aux|console|tty|default$|template \S|\d)|vlan \d|ip(?:v6)? access-list \S|class-map \S|policy-map \S|route-map \S|vrf definition \S|vrf context \S|ip vrf \S|key chain \S|ip dhcp pool \S|crypto map \S+ \d|archive$|spanning-tree mst configuration$|control-plane(?: host)?$|monitor session \d+(?: type \S.*)?$|(?:radius|tacacs) server \S|aaa group server \S+ \S|crypto isakmp (?:policy \d|profile \S)|crypto ipsec profile \S|crypto keyring \S|crypto ikev2 (?:proposal|policy|keyring|profile) \S|crypto pki trustpoint \S|ip sla \d+$|event manager applet \S|time-range \S|object-group \S|track \d+ \S|flow (?:record|exporter|monitor) \S|ipv6 router \S|mac access-list extended \S|vpc domain \d|vlan configuration \d|aaa server radius dynamic-author$|controller \S|dial-peer voice \S|l2vpn \S|parameter-map type \S|pseudowire-class \S|redundancy$|telephony-service$|voice service \S|zone security \S|zone-pair security \S|management (?:api|ssh|telnet|console|security)\b|vlan access-map \S|daemon \S|fex \d+$|mlag(?: configuration)?$|stackwise-virtual$|switch virtual domain \d|call-home$|kron (?:policy-list|occurrence) \S|parser view \S|telemetry ietf subscription \d|aaa common-criteria policy \S|ip igmp profile \d|ipv6 dhcp pool \S|ipv6 nd raguard policy \S|ipv6 snooping policy \S|device-tracking policy \S)",
     )
     .expect("ios section pattern")
 });
@@ -1181,7 +1282,7 @@ static IOS_SETTING: LazyLock<Regex> = LazyLock::new(|| {
 
 static IOS_NESTED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^(?:address-family \S|class \S|template \S|af-interface \S|service-family \S|topology \S|service instance \d)",
+        r"(?i)^(?:address-family \S|class \S|template \S|af-interface \S|service-family \S|topology \S|service instance \d|destination$)",
     )
     .expect("ios nested pattern")
 });
@@ -1254,7 +1355,7 @@ pub fn is_action(line: &str) -> bool {
 /// a sub-command of an interface, a line or a routing process.
 static IOS_GLOBAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^(?:hostname |sysname |ip ospf name-lookup\b|username |enable (?:secret|password)\b|aaa |snmp-server |banner |clock |vtp |access-list |ip route |ipv6 route |ip domain|ip name-server |ip http |ip ssh |ip default-gateway |ip routing\b|ip forward-protocol |spanning-tree mode |spanning-tree vlan |spanning-tree portfast (?:edge |network |normal )?(?:bpduguard |bpdufilter )?default$|lldp run\b|cdp run\b|vlan internal |mac address-table |errdisable |boot system |crypto key |license |service (?:password-encryption|timestamps|compress|sequence|unsupported)\b)",
+        r"(?i)^(?:hostname |sysname |switchport default |ip ospf name-lookup\b|username |enable (?:secret|password)\b|aaa |snmp-server |banner |clock |vtp |access-list |ip route |ipv6 route |ip domain|ip name-server |ip http |ip ssh |ip default-gateway |ip routing\b|ip forward-protocol |spanning-tree mode |spanning-tree vlan |spanning-tree portfast (?:edge |network |normal )?(?:bpduguard |bpdufilter )?default$|lldp run\b|cdp run\b|vlan internal |mac address-table |errdisable |boot system |crypto key |license |service (?:password-encryption|timestamps|compress|sequence|unsupported)\b)",
     )
     .expect("ios global pattern")
 });
@@ -1305,6 +1406,9 @@ fn children_at<'a>(roots: &'a mut Vec<Node>, path: &[String]) -> &'a mut Vec<Nod
 fn set_line(nodes: &mut Vec<Node>, section: &str, line: &str, grammar: &Grammar) -> bool {
     if let Some(rest) = line.strip_prefix(TRUNK_ALLOWED) {
         return set_allowed_vlans(nodes, rest.trim());
+    }
+    if grammar.syntax == Syntax::Ios && section.is_empty() && vlan_lists::set(nodes, line) {
+        return true;
     }
     if grammar.syntax == Syntax::Ios && take_back(nodes, section, line) {
         return true;
@@ -1796,6 +1900,9 @@ impl ConfigTree {
         let nodes = children_at(&mut self.roots, path);
         let text = format!("no {target}");
         let section = path.last().map_or("", String::as_str);
+        if section.is_empty() && vlan_lists::set(nodes, &text) {
+            return;
+        }
         if !says_otherwise(nodes, section, &text) {
             nodes.push(Node {
                 text,
@@ -2470,6 +2577,10 @@ fn remove_line(roots: &mut Vec<Node>, path: &mut Vec<String>, target: &str, synt
         if nodes.len() != before || target == "shutdown" {
             return;
         }
+    }
+    if syntax == Syntax::Ios && vlan_lists::remove(roots, target) {
+        path.clear();
+        return;
     }
     let before = roots.len();
     roots.retain(|node| !matches(&node.text));

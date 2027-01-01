@@ -816,6 +816,27 @@ pub fn goes_with(
         .map(|(_, typed, _)| *typed)
 }
 
+/// Whether two lines say the same of two numbers, `carrier-delay 2` and
+/// `carrier-delay 5`, where the number is a value and no name: two VLANs, two
+/// objects or two lists are two things, and both can be there.
+pub fn other_number(one: &str, other: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "area", "class", "feature", "group", "instance", "key", "list", "member", "object",
+        "process", "profile", "sequence", "track", "vlan", "vni",
+    ];
+    let split = |line: &'_ str| -> Option<(String, u64)> {
+        let (setting, number) = line.trim().rsplit_once(' ')?;
+        Some((setting.to_string(), number.parse().ok()?))
+    };
+    let (Some((one, before)), Some((other, now))) = (split(one), split(other)) else {
+        return false;
+    };
+    one == other
+        && before != now
+        && !one.starts_with("no ")
+        && !NAMES.contains(&one.rsplit(' ').next().unwrap_or_default())
+}
+
 /// What the device made for itself and keeps when what brought it is undone:
 /// the certificate of `ip http secure-server`. Taking it away is a question on
 /// most releases, and no harm is done by it.

@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use nocturne_drivers::hier::{self, ConfigTree, Node, Place, Syntax};
 use nocturne_drivers::ifname;
-use nocturne_drivers::wording;
+use nocturne_drivers::{vlan_lists, wording};
 use nocturne_tools::secrets::cisco7_decode;
 
 use crate::model::{Note, Said};
@@ -101,8 +101,18 @@ fn lines_of(tree: &ConfigTree) -> Lines {
     fn walk(nodes: &[Node], within: &mut Vec<String>, section: &str, out: &mut Lines) {
         let open = within.last().cloned().unwrap_or_default();
         let trunk = allowed_vlans(nodes);
-        for node in nodes {
+        let mut lists = match section {
+            "" => vlan_lists::together(nodes),
+            _ => BTreeMap::new(),
+        };
+        for (at, node) in nodes.iter().enumerate() {
             let mut text = Cow::Borrowed(node.text.trim());
+            match lists.remove(&at) {
+                Some(Some(all)) => text = Cow::Owned(all),
+                // With the first of its kind.
+                Some(None) => continue,
+                None => {}
+            }
             if let Some(whole) = &trunk
                 && text.starts_with(TRUNK_ALLOWED)
             {
@@ -520,6 +530,11 @@ pub(crate) fn nothing_new(
         if matches!(text, "exit" | "end" | "!") {
             return true;
         }
+        if within.is_empty()
+            && let Some(holds) = vlan_lists::holds(base, text)
+        {
+            return holds;
+        }
         if hier::opens_section(text, syntax) {
             within = place.open().to_vec();
             within.pop();
@@ -547,6 +562,16 @@ pub(crate) fn nothing_new(
             .values()
             .any(|held| held.section == section && is_encoded(text, &held.text, true))
     })
+}
+
+/// Which line that was sent, and that the device has, set the same as one that
+/// is gone to another number: there is one of most settings, and no list of
+/// those holds them all.
+fn takes_its_place(gone: &Line, sent: &Lines, found: &Lines) -> Option<String> {
+    sent.iter()
+        .filter(|(key, line)| line.section == gone.section && found.contains_key(*key))
+        .find(|(_, line)| wording::other_number(&gone.text, &line.text))
+        .map(|(_, line)| line.text.clone())
 }
 
 /// The lines a change sends, each with the section it is typed in. Those that
@@ -596,13 +621,25 @@ pub(crate) fn explain(
     commands: &[String],
     syntax: Syntax,
 ) -> Vec<Difference> {
+    let (predicted, roots) = vlan_lists::with_roots(predicted, after);
+    let predicted = &predicted;
     let (old, wanted, found) = (lines_of(before), lines_of(predicted), lines_of(after));
     let sent = sent(commands, syntax);
     let mut extra: Vec<(&String, &Line)> = only_in(&found, &wanted)
         // It was sent and is there, whatever was expected to come of it.
         .filter(|(key, _)| old.contains_key(*key) || !sent.contains_key(*key))
         .collect();
-    let mut out: Vec<Difference> = Vec::new();
+    let mut out: Vec<Difference> = roots
+        .into_iter()
+        .map(|(typed, now)| Difference {
+            said: Said::Worded,
+            line: typed,
+            now: Some(now),
+            why: Some("the device worked the value out".into()),
+            elsewhere: false,
+            ask: None,
+        })
+        .collect();
 
     for (key, line) in only_in(&wanted, &found) {
         let was_there = old.contains_key(key);
@@ -619,9 +656,11 @@ pub(crate) fn explain(
             ask: None,
         };
         // Something else in its place that says the same.
-        let other = extra.iter().position(|(_, other)| {
+        let other = extra.iter().position(|(key, other)| {
             other.section == line.section
-                && (is_encoded(&line.text, &other.text, was_there)
+                // A hash that was there before the change is not the one of what
+                // was sent: the device has not taken it.
+                && (is_encoded(&line.text, &other.text, was_there || old.contains_key(*key))
                     || !was_there && wording::worked_out(&line.text, &other.text))
         });
         if let Some(at) = other {
@@ -634,6 +673,12 @@ pub(crate) fn explain(
         } else if let Some(typed) = wording::goes_with(open, &line.text, typed_here) {
             difference.said = Said::Worded;
             difference.why = Some(format!("it goes with `{typed}`"));
+        } else if let Some(typed) = was_there
+            .then(|| takes_its_place(line, &sent, &found))
+            .flatten()
+        {
+            difference.said = Said::Worded;
+            difference.why = Some(format!("`{typed}` takes its place"));
         } else if !was_there {
             difference.ask = Some(Ask::of(key, line));
             // Switched off, and nothing says that it is on: not every release

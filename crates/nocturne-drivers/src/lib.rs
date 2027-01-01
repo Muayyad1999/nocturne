@@ -44,5 +44,6 @@ pub mod radio;
 pub mod session;
 pub mod term;
 pub mod typed;
+pub mod vlan_lists;
 pub mod web;
 pub mod wording;

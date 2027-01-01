@@ -802,7 +802,7 @@ impl Reader<'_, '_> {
                 None => Ok(()),
             };
         };
-        if !hier::is_global(line, self.device.syntax()) {
+        if !hier::is_global(line, self.device.syntax()) || hier::belongs_in(line, open) {
             return Ok(());
         }
         let exits = match self.place.open().len() {
@@ -1398,7 +1398,7 @@ mod tests {
             .iter()
             .flat_map(|node| {
                 let mut lines = vec![node.text.clone()];
-                if !node.children.is_empty() {
+                if !node.children.is_empty() || hier::opens_section(&node.text, Syntax::Ios) {
                     lines.extend(sent(&node.children));
                     lines.push("exit".into());
                 }
@@ -1410,6 +1410,8 @@ mod tests {
     #[test]
     fn a_line_that_is_written_out_is_never_taken_for_one_cut_short() {
         let hide = Hider::for_patterns(&[]);
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        let ios = registry.get("cisco_ios").unwrap();
         let mut all = 0;
         let mut refusals = Vec::new();
         for (from, text) in [
@@ -1449,6 +1451,15 @@ mod tests {
         ] {
             let printed = sent(&ConfigTree::parse(text, Syntax::Ios).roots);
             all += printed.iter().filter(|line| *line != "exit").count();
+            for line in &printed {
+                let verdict = ios.policy().classify(line);
+                // A wrong image in `boot system` and the switch is gone.
+                if verdict.class == nocturne_drivers::policy::CommandClass::Dangerous
+                    && !line.starts_with("boot system ")
+                {
+                    refusals.push(format!("{from}: `{line}` ({})", verdict.reason));
+                }
+            }
             let mut device = Device {
                 syntax: Some(Syntax::Ios),
                 ..Device::default()

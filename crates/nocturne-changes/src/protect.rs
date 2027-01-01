@@ -946,7 +946,8 @@ fn interface_section_rules(
             ),
         );
     }
-    if !negated && bare == "shutdown" {
+    // Without power a phone or an access point is as gone as with the port off.
+    if !negated && matches!(bare, "shutdown" | "power inline never") {
         interface_hits(survey, interface, item, hits, false);
     }
     if bare.starts_with(TRUNK_ALLOWED.trim_end()) {

@@ -166,7 +166,9 @@ policy:
     - '^(?:rmdir|mkdir)\b'
     - '^conf(?:i(?:g(?:u(?:r(?:e)?)?)?)?)?\s+rep(?:l(?:a(?:c(?:e)?)?)?)?\b'
     - '^boot\s+system\b'
-    - '^(?:test|hw-module|power|redundancy force-switchover|install|request platform software|factory-reset)\b'
+    # What a port gives to the phone behind it (`power inline`) is configuration.
+    - '^(?:no\s+)?power(?:\s*$|\s+(?:cycle|off|on|down|reset|enable)\b)'
+    - '^(?:test|hw-module|redundancy force-switchover|install|request platform software|factory-reset)\b'
     - '^cl(?:e(?:a(?:r)?)?)?\s+(?:line|ip bgp|ip ospf|crypto|vtp)\b'
     - '^deb(?:u(?:g)?)?\s+all\b'
     # Copying onto the device: a file over the configuration, an image onto flash.

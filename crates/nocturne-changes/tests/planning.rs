@@ -375,11 +375,22 @@ async fn shutting_down_a_port_with_a_neighbour_is_protected() {
         "{hits:#?}"
     );
 
+    // Without power, what is behind it is gone as well.
+    let dark = planned(
+        app,
+        &lab.id("SW1"),
+        json!({"type": "lines", "lines": ["interface GigabitEthernet0/1", "power inline never"]}),
+        json!({}),
+    )
+    .await;
+    let hits = &plan(&dark)["protected_hits"];
+    assert_eq!(hits[0]["kind"], "uplink", "{hits:#?}");
+
     // A port with nothing on it is ordinary work.
     let quiet = planned(
         app,
         &lab.id("SW1"),
-        json!({"type": "lines", "lines": ["interface GigabitEthernet0/2", "shutdown", "exit"]}),
+        json!({"type": "lines", "lines": ["interface GigabitEthernet0/2", "shutdown", "power inline never"]}),
         json!({}),
     )
     .await;
@@ -487,6 +498,14 @@ async fn an_intended_configuration_is_refused_where_it_cannot_be_derived() {
 #[tokio::test]
 async fn a_protected_line_cannot_hide_behind_a_section_change_or_a_negation() {
     let lab = lab(&["SW1"]).await;
+    lab.fake("SW1").with(|state| {
+        state
+            .apply(&[
+                "username watcher privilege 1 password 7 0701",
+                "ip route 0.0.0.0 0.0.0.0 10.0.0.1",
+            ])
+            .expect("a user and a route");
+    });
     let app = &lab.app;
     app.rpc(
         "devices.update",
@@ -536,7 +555,7 @@ async fn a_protected_line_cannot_hide_behind_a_section_change_or_a_negation() {
             ],
             "trunk_allowed",
         ),
-        (vec!["no username admin"], "access_user"),
+        (vec!["no username watcher"], "access_user"),
         (
             vec!["no ip route 0.0.0.0 0.0.0.0 10.0.0.1"],
             "default_route",

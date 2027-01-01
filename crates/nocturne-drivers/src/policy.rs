@@ -430,7 +430,9 @@ const IOS_DANGEROUS: &[&str] = &[
     r"^(rmdir|mkdir)\b",
     r"^conf(i(g(u(r(e)?)?)?)?)?\s+rep(l(a(c(e)?)?)?)?\b",
     r"^boot\s+system\b",
-    r"^(test|hw-module|power|redundancy force-switchover|install|request platform software)\b",
+    // What a port gives to the phone behind it is configuration.
+    r"^(no\s+)?power(\s*$|\s+(cycle|off|on|down|reset|enable)\b)",
+    r"^(test|hw-module|redundancy force-switchover|install|request platform software)\b",
     r"^cl(e(a(r)?)?)?\s+(line|ip bgp|ip ospf|crypto|vtp)\b",
     // Copying *onto* the device (a file over the config, an image onto flash).
     // Saving (`copy running-config startup-config`) is an ordinary change.

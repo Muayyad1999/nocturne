@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::worded::{Bench, Section, Word, bench, bench_of, word};
+use common::worded::{Bench, Section, Word, bench, word};
 use common::*;
 use serde_json::{Value, json};
 
@@ -12,6 +12,7 @@ const CONFIG: &str = "\
 hostname SW1
 enable secret 5 $1$mERr$hx5rVt7rPNoS4wqbXKX7m0
 ip domain-name lab.example
+ip http server
 interface GigabitEthernet0/1
  description uplink
  switchport mode trunk
@@ -101,6 +102,90 @@ const DEFAULT: &[&str] = &["default"];
 const ADDED: &[&str] = &["added"];
 
 const ROWS: &[Row] = &[
+    // --- a list of VLANs is one line
+    Row {
+        before: &[(
+            "ip http server",
+            "ip http server\nip dhcp snooping vlan 10,20",
+        )],
+        typed: &["ip dhcp snooping vlan 30"],
+        words: &[
+            Word {
+                takes: &["ip dhcp snooping vlan"],
+                ..word(
+                    "",
+                    "ip dhcp snooping vlan 30",
+                    &["ip dhcp snooping vlan 10,20,30"],
+                )
+            },
+            Word {
+                takes: &["ip dhcp snooping vlan"],
+                ..word(
+                    "",
+                    "no ip dhcp snooping vlan 30",
+                    &["ip dhcp snooping vlan 10,20"],
+                )
+            },
+        ],
+        has: &["ip dhcp snooping vlan 10,20,30"],
+        ..ROW
+    },
+    Row {
+        before: &[(
+            "ip http server",
+            "ip http server\nspanning-tree vlan 1-9 priority 24576",
+        )],
+        typed: &["spanning-tree vlan 10 root primary"],
+        words: &[
+            Word {
+                takes: &["spanning-tree vlan"],
+                ..word(
+                    "",
+                    "spanning-tree vlan 10 root primary",
+                    &["spanning-tree vlan 1-10 priority 24576"],
+                )
+            },
+            Word {
+                takes: &["spanning-tree vlan"],
+                ..word(
+                    "",
+                    "no spanning-tree vlan 10 priority",
+                    &["spanning-tree vlan 1-9 priority 24576"],
+                )
+            },
+        ],
+        said: WORDED,
+        converges: false,
+        ..ROW
+    },
+    // --- a setting there is one of, whether Nocturne's list has it or not
+    Row {
+        before: &[(
+            " description desk 12",
+            " description desk 12\n delay-of-something 5",
+        )],
+        typed: &["interface Gi0/2", "delay-of-something 9"],
+        words: &[
+            Word {
+                takes: &["delay-of-something"],
+                ..word(
+                    "interface ",
+                    "delay-of-something 9",
+                    &["delay-of-something 9"],
+                )
+            },
+            Word {
+                takes: &["delay-of-something"],
+                ..word(
+                    "interface ",
+                    "delay-of-something 5",
+                    &["delay-of-something 5"],
+                )
+            },
+        ],
+        said: WORDED,
+        ..ROW
+    },
     // --- secrets
     Row {
         typed: &["enable secret Winter-27"],
@@ -142,10 +227,7 @@ const ROWS: &[Row] = &[
         ..ROW
     },
     Row {
-        before: &[(
-            "ip default-gateway 10.0.0.1",
-            "ip default-gateway 10.0.0.1\nno ip http server",
-        )],
+        before: &[("ip http server", "no ip http server")],
         typed: &["ip http server"],
         has: &["ip http server"],
         ..ROW
@@ -194,15 +276,20 @@ const ROWS: &[Row] = &[
             "no switchport",
             "ip address 10.4.0.1 255.255.255.0",
         ],
-        words: &[Word {
-            takes: &["switchport"],
-            ..word(
-                "interface ",
-                "no switchport",
-                &["no switchport", "no ip address"],
-            )
-        }],
-        said: &["worded"],
+        words: &[
+            Word {
+                takes: &["switchport"],
+                ..word(
+                    "interface ",
+                    "no switchport",
+                    &["no switchport", "no ip address"],
+                )
+            },
+            Word {
+                takes: &["no switchport", "no ip address", "ip address"],
+                ..word("interface ", "switchport", &[])
+            },
+        ],
         has: &[" no switchport", " ip address 10.4.0.1 255.255.255.0"],
         ..ROW
     },
@@ -518,7 +605,7 @@ async fn there_and_back(row: &'static Row) {
     if after == before {
         return;
     }
-    let undo = undo_of(bench.app(), applied["id"].as_str().unwrap(), Value::Null).await;
+    let undo = undo_of(bench.app(), applied["id"].as_str().unwrap(), json!([])).await;
     let undone = apply(bench.app(), &undo).await;
     assert_eq!(
         target_state(&undone),

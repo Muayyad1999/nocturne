@@ -229,7 +229,7 @@ pub fn way_back(
                 if opens {
                     // What belongs inside it would be typed into whatever
                     // section is open instead.
-                    index += inside(&commands[index..], syntax);
+                    index += inside(command, &commands[index..], syntax);
                 }
             }
         }
@@ -239,7 +239,7 @@ pub fn way_back(
 
 /// How many of the commands after the one that opens a section belong to it,
 /// its `exit` included.
-fn inside(commands: &[String], syntax: Syntax) -> usize {
+fn inside(section: &str, commands: &[String], syntax: Syntax) -> usize {
     let mut depth = 1;
     for (index, command) in commands.iter().enumerate() {
         if matches!(command.trim(), "exit" | "quit") {
@@ -252,7 +252,7 @@ fn inside(commands: &[String], syntax: Syntax) -> usize {
                 return index;
             }
             depth += 1;
-        } else if hier::is_global(command, syntax) {
+        } else if hier::is_global(command, syntax) && !hier::belongs_in(command, section) {
             return index;
         }
     }
