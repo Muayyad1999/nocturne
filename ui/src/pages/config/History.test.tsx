@@ -258,7 +258,7 @@ describe('a version', () => {
     await open('/config/history?device=d1');
     expect(words()).toContain('115 lines; the text cannot be read any more');
     await click(list(3));
-    expect(words()).toContain('115 lines, 4 KiB');
+    expect(words()).toMatch(/115 lines, 4\sKiB/);
   });
 
   it('that could not be asked for is not said to have been deleted', async () => {
