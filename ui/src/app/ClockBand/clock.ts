@@ -6,6 +6,12 @@ import { setAppShift } from '@/lib/appTime';
 
 /** While the clock is in doubt it may be set right, or wrong in another way, at any moment. */
 const IN_DOUBT_MS = 60_000;
+/**
+ * Otherwise this is only about how much longer old records are kept. The day
+ * somebody confirms has to be what the computer says at that moment, give or
+ * take an hour, so a page that is open for a day must not show this morning's.
+ */
+const BELIEVED_MS = 10 * 60_000;
 
 /** What the engine makes of its computer's clock, for the whole interface. */
 export function useClock() {
@@ -13,7 +19,7 @@ export function useClock() {
   const last = queryClient.getQueryData<ClockStatus>(rpcQueryKey('clock.status'));
   return useRpc<ClockStatus>('clock.status', undefined, {
     invalidateOn: ['clock.changed'],
-    refetchInterval: last?.doubt ? IN_DOUBT_MS : undefined,
+    refetchInterval: last?.doubt ? IN_DOUBT_MS : BELIEVED_MS,
   });
 }
 

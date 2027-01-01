@@ -770,7 +770,10 @@ async fn an_arp_sighting_nobody_refreshes_is_forgotten_and_a_configured_one_is_n
     assert!(leased["address"]["mac"].is_string());
 
     // Shorten the window to nothing: every sighting is then out of date the
-    // moment the collection that made it is in the past.
+    // moment the collection that made it is in the past. It is forgotten for
+    // good once it is as old as everything is that is deleted by age, three
+    // days more.
+    campus.arp_was_read_days_ago("DS1", 4);
     campus
         .ok(
             "settings.set",

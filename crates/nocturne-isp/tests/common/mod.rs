@@ -185,7 +185,15 @@ impl Isp {
     /// An ISP whose devices are in the inventory. `monitoring` registers the
     /// monitor stub; `false` is a build with no monitoring at all.
     pub async fn start(monitoring: bool, devices: &[&str]) -> Isp {
-        let mut builder = nocturne_app::testing::builder();
+        Isp::start_with(nocturne_app::testing::builder(), monitoring, devices).await
+    }
+
+    /// The same, on an application somebody else began to put together.
+    pub async fn start_with(
+        mut builder: nocturne_app::AppBuilder,
+        monitoring: bool,
+        devices: &[&str],
+    ) -> Isp {
         nocturne_isp::init(&mut builder);
         if monitoring {
             register_monitor(&mut builder);

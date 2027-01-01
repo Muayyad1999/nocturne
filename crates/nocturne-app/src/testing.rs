@@ -827,6 +827,34 @@ pub fn builder() -> AppBuilder {
     builder
 }
 
+/// A builder on the data directory `dir`, for an application that was closed
+/// for `days` days. Up to sixty the computer's clock is believed, and deleting
+/// by age goes by a time that is almost as many days earlier; beyond that the
+/// clock is in doubt, and the application goes by its own count, `days` days
+/// behind the computer. [`confirm_clock`] settles either.
+///
+/// There is one time in a process. So a test that uses this has a file of its
+/// own under `tests/`, with nothing in it that starts an application before.
+pub fn builder_closed_for(dir: &std::path::Path, days: i64) -> AppBuilder {
+    let store = crate::store::Store::open(&dir.join("nocturne.db")).expect("a new database");
+    crate::clock::closed_for(&store, days);
+    drop(store);
+    let mut builder = AppBuilder::new(AppConfig::at(dir)).expect("an app on disk");
+    crate::init(&mut builder);
+    builder
+}
+
+/// What a person does who finds the computer's date right.
+pub async fn confirm_clock(app: &App) {
+    let seen = app
+        .rpc("clock.status", serde_json::Value::Null)
+        .await
+        .expect("clock.status");
+    app.rpc("clock.confirm", json!({"computer": seen["computer"]}))
+        .await
+        .expect("the computer's date is taken");
+}
+
 /// A running app with fake devices in its inventory.
 pub struct Lab {
     pub app: App,
