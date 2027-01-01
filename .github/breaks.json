@@ -1,0 +1,9 @@
+[
+ {
+  "name": "a notice under the channel's severity is let go for good",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "    if !channel.enabled || alert.severity < channel.min_severity {\n        return Ok(Fate::Unsaid);",
+  "new": "    if alert.severity < channel.min_severity {\n        return Ok(Fate::Moot);\n    }\n    if !channel.enabled {\n        return Ok(Fate::Unsaid);",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ }
+]
