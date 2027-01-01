@@ -468,7 +468,7 @@ const LEASE_COLUMNS: TableColumn<Lease>[] = [
   {
     id: 'mac',
     header: 'MAC address',
-    width: 210,
+    width: 220,
     mono: true,
     sortValue: (row) => row.mac || row.client_id,
     // A client that tells itself by something else has no MAC address here,
