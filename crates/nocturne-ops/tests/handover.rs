@@ -257,29 +257,174 @@ async fn a_reload_that_takes_a_change_away_is_not_told_as_somebody_on_the_consol
             .map(|line| words(line, &utc()))
             .collect()
     };
-    let armed = "SW1 was changed (+1 −0 lines) by Add VLAN 20, whose dead-man switch was left \
-                 armed and takes it back"
+    let armed = "SW1 was changed (+1 −0 lines) by Add VLAN 20, and its dead-man switch \
+                 takes it back"
         .to_string();
     let read = told().await;
     assert!(
-        read.contains(&armed) && read.contains(&"Add VLAN 20 failed".to_string()),
+        read.contains(&armed) && read.contains(&"Add VLAN 20 failed (CHG-42)".to_string()),
         "the change is listed, and that it will go away is said as well: {read:#?}"
     );
 
     // The timer fired, and the next backup finds what was there before.
     backup_at(app, &one, "hostname SW1\n", "scheduled", ago(5));
     let read = told().await;
-    assert!(read.contains(&armed), "{read:#?}");
     assert!(
-        !read.iter().any(|line| line.contains("by hand")),
-        "nobody was on the console: {read:#?}"
+        !read
+            .iter()
+            .any(|line| line.contains("by hand") || line.contains("takes it back")),
+        "nobody was on the console, and it is over: {read:#?}"
     );
+    for line in [
+        "SW1 was changed (+1 −0 lines) by Add VLAN 20, which was taken back since",
+        "SW1 was changed (+0 −1 lines) by Add VLAN 20, whose dead-man switch put back what was \
+         there before",
+    ] {
+        assert!(read.contains(&line.to_string()), "{line}: {read:#?}");
+    }
+}
+
+#[tokio::test]
+async fn a_reload_that_brings_back_something_else_leaves_open_whose_doing_it_was() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let one = lab.id("SW1");
+    let now = now_ms();
+    let ago = |minutes: i64| now - minutes * MINUTE;
+    let before = backup_at(app, &one, "hostname SW1\nvlan 10\n", "scheduled", ago(50));
+    let after = backup_at(
+        app,
+        &one,
+        "hostname SW1\nvlan 10\nvlan 20\n",
+        "post-change",
+        ago(20),
+    );
+    let mut left = wrote(
+        change("c1", "Add VLAN 20", "failed", &one, ago(22), ago(20)),
+        before,
+        Some(after),
+    );
+    left["targets"][0]["result"]["state"] = json!("guard_fired");
+    fixture(app).changes.lock().push(left);
+    // What was running before had never been saved on the device.
+    backup_at(app, &one, "hostname SW1\n", "scheduled", ago(5));
+
+    let handover = rpc(app, "handover.generate", json!({"since": now - HOUR})).await;
+    let read = told(&handover, "changes");
     assert!(
         read.iter().any(|line| line.contains(
             "is not known (the dead-man switch of the change “Add VLAN 20” was left armed and may \
              have put it back)"
         )),
         "{read:#?}"
+    );
+    assert!(
+        !read.iter().any(|line| line.contains("by hand")),
+        "{read:#?}"
+    );
+}
+
+/// A job that ended at `at`, as the core keeps it.
+fn job(app: &App, id: &str, state: &str, at: i64, more: Value) {
+    let mut job = json!({
+        "id": id, "kind": "config.backup", "title": format!("Backup {id}"), "state": state,
+        "origin": "schedule", "started_at": at - MINUTE, "finished_at": at,
+    });
+    for (key, value) in more.as_object().unwrap() {
+        job[key] = value.clone();
+    }
+    app.store().put("jobs", id, &job).unwrap();
+}
+
+#[tokio::test]
+async fn a_job_that_failed_for_some_devices_is_told_in_its_own_words_after_those_that_did_nothing()
+{
+    let lab = lab(&["SW1", "SW2"], With::all()).await;
+    let app = &lab.app;
+    let (one, two) = (lab.id("SW1"), lab.id("SW2"));
+    let now = now_ms();
+    let both = json!([one, two]);
+    job(
+        app,
+        "some",
+        "succeeded",
+        now - 10 * MINUTE,
+        json!({"device_ids": both, "failed": [two], "message": "1 of 2 failed"}),
+    );
+    job(
+        app,
+        "all",
+        "failed",
+        now - 20 * MINUTE,
+        json!({"device_ids": both, "failed": both, "error": "all 2 failed"}),
+    );
+    job(
+        app,
+        "fine",
+        "succeeded",
+        now - 5 * MINUTE,
+        json!({"device_ids": both, "message": "done"}),
+    );
+
+    let handover = rpc(app, "handover.generate", json!({"since": now - HOUR})).await;
+    assert_eq!(
+        told(&handover, "failed"),
+        [
+            "Backup all failed: all 2 failed",
+            "Backup some: 1 of 2 failed"
+        ],
+        "the one that did nothing stands first"
+    );
+    let overview = rpc(app, "overview.get", json!({})).await;
+    assert_eq!(
+        (
+            &overview["jobs"]["failed_24h"],
+            &overview["jobs"]["partly_failed_24h"]
+        ),
+        (&json!(1), &json!(1))
+    );
+}
+
+#[tokio::test]
+async fn jobs_that_were_given_up_for_newer_ones_are_not_told_as_none_failed() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    for index in 0..nocturne_app::jobs::HISTORY as i64 - 1 {
+        job(
+            app,
+            &format!("j{index:03}"),
+            "succeeded",
+            now - (index + 1) * 10_000,
+            json!({}),
+        );
+    }
+    let looked = async || rpc(app, "handover.generate", json!({"since": now - 9 * HOUR})).await;
+    let nothing = |handover: &Value| told(handover, "nothing").join(" ");
+    let all_kept = looked().await;
+    assert!(
+        nothing(&all_kept).contains("failed jobs") && told(&all_kept, "failed").is_empty(),
+        "fewer than are kept are all there ever were"
+    );
+
+    let oldest = now - 2 * HOUR;
+    job(app, "oldest", "succeeded", oldest, json!({}));
+    let cut = looked().await;
+    assert!(!nothing(&cut).contains("failed jobs"), "{}", nothing(&cut));
+    assert_eq!(
+        told(&cut, "failed"),
+        [format!(
+            "The oldest job that is still kept ended at {}: whether one that ended before it \
+             failed is not known",
+            utc().time(oldest)
+        )]
+    );
+    // A shift that began after it has them all.
+    let short = rpc(app, "handover.generate", json!({"since": now - HOUR})).await;
+    assert!(
+        nothing(&short).contains("failed jobs"),
+        "{}",
+        nothing(&short)
     );
 }
 
@@ -2360,6 +2505,44 @@ async fn planned_work_whose_window_was_tidied_away_in_the_morning_is_still_told(
                 utc().time(until + 10 * MINUTE)
             )),
         "{planned:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_weekly_window_that_was_deleted_is_told_for_the_week_it_was_in() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let (since, until) = (now - 9 * HOUR, now - HOUR);
+    let first = since + HOUR - 3 * 7 * 24 * HOUR;
+    audited(
+        app,
+        first - HOUR,
+        "maintenance.save",
+        None,
+        "Saved the maintenance window `Saturday updates`",
+        json!({"id": "w1", "starts_at": first, "ends_at": first + HOUR, "recurring": "weekly"}),
+    );
+    audited(
+        app,
+        until + 10 * MINUTE,
+        "maintenance.delete",
+        None,
+        "Deleted the maintenance window `Saturday updates`",
+        json!({"id": "w1"}),
+    );
+    let handover = rpc(
+        app,
+        "handover.generate",
+        json!({"since": since, "until": until}),
+    )
+    .await;
+    let planned = &handover["planned"];
+    assert_eq!(planned.as_array().unwrap().len(), 1, "{planned}");
+    assert_eq!(
+        (&planned[0]["agreed_from"], &planned[0]["agreed_until"]),
+        (&json!(since + HOUR), &json!(since + 2 * HOUR)),
+        "its hours of this week, not those it was first given"
     );
 }
 

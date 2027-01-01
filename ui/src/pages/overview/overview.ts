@@ -766,6 +766,15 @@ export function jobProgress(job: JobRef): { value?: number; max: number; text: s
   };
 }
 
+/** The jobs of a day that did nothing at all, and then those that left some devices out. */
+export function failedJobs(failed: number, partly: number): string {
+  if (failed === 0 && partly === 0) return 'none failed in 24 h';
+  const some = partly > 0 ? `${failed > 0 ? '' : `${plural(partly, 'job')} `}failed for some devices` : '';
+  if (failed === 0) return `${some} in 24 h`;
+  const all = `${plural(failed, 'job')} failed`;
+  return partly > 0 ? `${all}, ${formatCount(partly)} more ${some} in 24 h` : `${all} in 24 h`;
+}
+
 // --------------------------------------------------------------- freshness
 
 /**

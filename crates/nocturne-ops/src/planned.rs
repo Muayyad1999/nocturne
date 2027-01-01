@@ -105,6 +105,9 @@ struct Saved {
     at: i64,
     starts_at: i64,
     ends_at: i64,
+    /// Every week at that time. A save of an earlier version did not write it
+    /// down and counts as once.
+    weekly: bool,
 }
 
 /// The planned work of a period, and with every event the slot it belongs to.
@@ -130,7 +133,7 @@ pub async fn in_period(
             .filter(|(id, _, _)| *id == window.id)
             .map(|(_, _, saved)| *saved)
             .collect();
-        for (from, until) in slots(window, period) {
+        for (from, until) in slots(window.starts_at, window.ends_at, window.weekly(), period) {
             let mut slot = slot(window, from, until, &history);
             slot.devices = covered.len();
             let among =
@@ -162,22 +165,22 @@ pub async fn in_period(
 
 /// The slots of a window that touch the period: one, or for a weekly one as
 /// many as there are weeks in it.
-fn slots(window: &Window, period: Period) -> Vec<(i64, i64)> {
-    let length = window.ends_at - window.starts_at;
+fn slots(starts_at: i64, ends_at: i64, weekly: bool, period: Period) -> Vec<(i64, i64)> {
+    let length = ends_at - starts_at;
     if length <= 0 {
         return Vec::new();
     }
     let touches = |from: i64| from < period.until && from + length > period.since;
-    if !window.weekly() {
-        return Some((window.starts_at, window.ends_at))
+    if !weekly {
+        return Some((starts_at, ends_at))
             .filter(|(from, _)| touches(*from))
             .into_iter()
             .collect();
     }
     // The first week whose slot can still reach into the period.
-    let first = ((period.since - length - window.starts_at) / WEEK_MS).max(0);
+    let first = ((period.since - length - starts_at) / WEEK_MS).max(0);
     (first..)
-        .map(|week| window.starts_at + week * WEEK_MS)
+        .map(|week| starts_at + week * WEEK_MS)
         .take_while(|from| *from < period.until)
         .filter(|from| touches(*from))
         .map(|from| (from, from + length))
@@ -403,6 +406,12 @@ fn saves(store: &Store) -> AppResult<Vec<(String, String, Saved)>> {
                     at: entry.ts,
                     starts_at: field("starts_at")?,
                     ends_at: field("ends_at")?,
+                    weekly: entry
+                        .body
+                        .as_ref()
+                        .and_then(|body| body.get("recurring"))
+                        .and_then(Value::as_str)
+                        == Some("weekly"),
                 },
             ))
         })
@@ -440,23 +449,25 @@ fn removed(
         let Some((_, name, last)) = saves.iter().rev().find(|(saved, _, _)| *saved == id) else {
             continue;
         };
-        if windows.iter().any(|window| window.id == id)
-            || last.starts_at >= period.until
-            || last.ends_at <= period.since
-            // Called off before it began: there was no work.
-            || entry.ts < last.starts_at
-        {
+        if windows.iter().any(|window| window.id == id) {
             continue;
         }
-        work.push(PlannedWork {
-            id,
-            name: trail::quoted(&entry.message).unwrap_or_else(|| name.clone()),
-            agreed_from: last.starts_at,
-            agreed_until: last.ends_at,
-            until: last.ends_at,
-            deleted_at: Some(entry.ts),
-            ..PlannedWork::default()
-        });
+        let name = trail::quoted(&entry.message).unwrap_or_else(|| name.clone());
+        for (from, until) in slots(last.starts_at, last.ends_at, last.weekly, period) {
+            // Called off before it began: there was no work.
+            if entry.ts < from {
+                continue;
+            }
+            work.push(PlannedWork {
+                id: id.clone(),
+                name: name.clone(),
+                agreed_from: from,
+                agreed_until: until,
+                until,
+                deleted_at: Some(entry.ts),
+                ..PlannedWork::default()
+            });
+        }
     }
     Ok(work)
 }
@@ -485,6 +496,7 @@ mod tests {
             at: at * MINUTE,
             starts_at: from * MINUTE,
             ends_at: to * MINUTE,
+            weekly: false,
         }
     }
 
@@ -513,16 +525,19 @@ mod tests {
                 at: 9 * MINUTE,
                 starts_at: 44 * MINUTE,
                 ends_at: 54 * MINUTE,
+                weekly: false,
             },
             Saved {
                 at: 30 * MINUTE + 15_000,
                 starts_at: 30 * MINUTE,
                 ends_at: 36 * MINUTE,
+                weekly: false,
             },
             Saved {
                 at: 36 * MINUTE + 33_000,
                 starts_at: 30 * MINUTE,
                 ends_at: 56 * MINUTE,
+                weekly: false,
             },
         ];
         let window = window(json!({"ends_at": 56 * MINUTE}));
@@ -547,7 +562,9 @@ mod tests {
     fn a_weekly_window_has_one_slot_for_every_week_of_the_period() {
         let weekly = window(json!({"recurring": "weekly"}));
         let slots = slots(
-            &weekly,
+            weekly.starts_at,
+            weekly.ends_at,
+            weekly.weekly(),
             Period {
                 since: WEEK_MS,
                 until: 3 * WEEK_MS,
@@ -564,7 +581,9 @@ mod tests {
         // one that ended as it began does not, and none lies before the first.
         let running = |since: i64| {
             super::slots(
-                &weekly,
+                weekly.starts_at,
+                weekly.ends_at,
+                weekly.weekly(),
                 Period {
                     since,
                     until: since + MINUTE,

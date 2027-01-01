@@ -156,6 +156,8 @@ export interface JobRef {
   finished_at?: number;
   error?: string;
   device_ids: string[];
+  /** Those of them it did not work for. */
+  failed?: string[];
 }
 
 /** The output formats a document can be rendered in. */
@@ -269,7 +271,8 @@ export interface Overview {
   backups: OverviewBackups | null;
   compliance: OverviewCompliance | null;
   insights: OverviewInsights | null;
-  jobs: { running: JobRef[]; failed_24h: number } | null;
+  /** `partly_failed_24h`: did their work for some of their devices and not for the others. */
+  jobs: { running: JobRef[]; failed_24h: number; partly_failed_24h?: number } | null;
   /** This feature's own records: never `null`. */
   incidents: OverviewIncidents;
   /**
@@ -572,6 +575,8 @@ export interface MadeBy {
   undone?: boolean;
   /** It is in, and its dead-man switch could not be cancelled: that takes it away again. */
   guard_armed?: boolean;
+  /** Not the change itself: its dead-man switch put back what was there before. */
+  put_back?: boolean;
 }
 
 export interface IncidentsSuggestResult {
@@ -840,7 +845,10 @@ export interface Handover {
       last_backup_at: number | null;
     } & Known)[];
   } | null;
+  /** Those that worked for no device, and those that failed for some of them. */
   jobs_failed: (JobRef & Known)[] | null;
+  /** When the oldest job that is kept ended, if that was after the period began. */
+  jobs_kept_from?: number;
   /**
    * What was captured in the period, oldest first: real records with ids and
    * hashes, never their content. `null` when the table could not be read (the

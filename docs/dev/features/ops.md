@@ -28,7 +28,7 @@ independently `null` when its source is unavailable:
   backups: { devices_with_backup, devices_without, nothing_to_back_up,                       // the core's stored snapshots
              changed_24h, oldest_backup_at }?,
   compliance: { score_pct, failing_devices, run_at }?,                                      // compliance.results
-  jobs: { running: [..], failed_24h },
+  jobs: { running: [..], failed_24h, partly_failed_24h },                                   // failed for every device; for some of them
   activity: [ {ts, kind, text, device_id?, ref?} ..20 ],                                    // merged audit + alerts + changes, newest first; never the ISP ledger's audit entries (see Incidents)
   insights: { open, top: [..5] }?,                                                           // insights.list
   handover: { waiting: HandoverHead? },                                                      // see "Shift handover"
@@ -134,14 +134,16 @@ struct Handover {
   incidents: { opened: [..], resolved: [..], open: [..] },                  // IncidentHead + {cause?, known?}
   changes: { applied: [..], failed_or_rolled_back: [..], awaiting_approval: [..], truncated }?,
   config_changes: [ {device, lab?, device_id, version_id, previous_version_id?, at, lines_added?, lines_removed?, lines,
-                     source, note, first, made_by?: {id, title, undone?, guard_armed?}, unplanned, checked, why?, who?} ]?,
+                     source, note, first, made_by?: {id, title, undone?, guard_armed?, put_back?}, unplanned, checked, why?, who?} ]?,
   config_changes_cut?,                                     // there were more versions than one read holds
   devices: { added, removed, went_down: [..], unreachable_now, measured?,   // observed at all in the period; then those of which it is not known whether they went down:
              without_reachability_samples, not_recorded, not_measured }?,   // never watched; watched, and no sample in the period; past `availability_max_devices`
   happened: [Event]?,                                      // `went_down`, one entry for one event
   planned: [PlannedWork]?,                                 // maintenance windows
   log: [LogLine]?,                                         // the shift log, oldest first
-  backups: { failed: [..] }?, jobs_failed: [..]?,
+  backups: { failed: [..] }?,
+  jobs_failed: [JobRef + {known?}]?,                       // those that worked for no device, and those with devices in `failed`
+  jobs_kept_from?,                                         // when the oldest job that is kept ended, if that was after the period began
   evidence: { captured: [Evidence without body ..] }?,     // what was captured in the period, oldest first: real records with ids and hashes, never their content
   last: {id, author, period, saved_at}?,                   // the handover saved before this one
   notes: "", unavailable: [..], generated_at,
@@ -217,7 +219,8 @@ machine or a dispute.
   down while it ran (`also_down`), never that none was. How many of its
   devices nobody watches is said. A window that was deleted since, in the
   shift or the morning after, is told with the times it had, unless it was
-  called off before it began.
+  called off before it began; a weekly one for the weeks it was open in the
+  shift.
   Windows of the next shift are not on the sheet.
 * **Alerts**: those nobody has, one line per kind; those somebody took, one
   line per note, with the note; those that are quiet beyond the end of the
@@ -246,9 +249,12 @@ machine or a dispute.
   so; a change that failed, or whose way back failed, may still be in force and
   is not called taken back. One that is in but whose dead-man switch could not
   be cancelled (`guard_fired`) has `made_by.guard_armed`: the switch takes it
-  away when it fires, and nobody has looked since whether it did. The first
-  version after such a change may be what that reload brought back, so whose
-  doing it was is not known, and no hand is blamed for it. A version no change
+  away when it fires, and nothing was read since that shows it. Once the first
+  version after it is what the device had before, the change is `undone` and
+  that version has `made_by.put_back`. Where the first version after it is
+  something else, it may be what the reload brought back (what was last saved
+  on the device), so whose doing it was is not known, and no hand is blamed. One
+  that was left as it was (`left_as_is`) is not taken back. A version no change
   wrote is `unplanned`: it was changed by hand after the capture before it.
   "By hand" and not "outside Nocturne": the terminal in here is a hand too.
   Every page of `changes.list` is read, up to 5,000 changes: one applied last
@@ -267,6 +273,11 @@ machine or a dispute.
   that could not be read. A version it does not mention, and every version
   when it is absent, slow or broken, is judged as above: nothing is missing
   from the handover because of it.
+* **What failed**: the jobs that worked for no device, with their error, then
+  those that failed for some of theirs, in the job's own words ("6 of 40
+  failed"). The core keeps the last 300 jobs. When older ones of this shift
+  are gone, the section says since when it knows, and "failed jobs" is not
+  among what was looked at and empty.
 * **Empty is a fact, missing is another.** What was looked at and empty is
   one closing line ("Also looked at, and nothing there: …"); what could not
   be read has its section, with the reason. "Nothing went down" is only said

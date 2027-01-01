@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Instant;
 
 use nocturne_app::App;
+use nocturne_app::store::Store;
 use serde::{Deserialize, Serialize};
 
 use crate::configs::ConfigChange;
@@ -48,20 +49,28 @@ pub struct MadeBy {
     #[serde(default, skip_serializing_if = "is_false")]
     pub undone: bool,
     /// The change is in, and the device would not let go of its dead-man
-    /// switch: it takes the change away when it fires. Nobody has looked since
-    /// whether it did, so this is not `undone`.
+    /// switch: it takes the change away when it fires. No version stored since
+    /// shows that it did; then it would be `undone`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub guard_armed: bool,
+    /// Not the change itself, but its dead-man switch: the device has here
+    /// again what it had before.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub put_back: bool,
 }
 
 impl MadeBy {
     /// What became of it on the device, to end a sentence that names it;
     /// empty while it is simply in force.
     pub fn fate(&self) -> &'static str {
-        match (self.undone, self.guard_armed) {
-            (true, _) => ", which was taken back since",
-            (false, true) => ", whose dead-man switch was left armed and takes it back",
-            (false, false) => "",
+        if self.put_back {
+            ", whose dead-man switch put back what was there before"
+        } else if self.undone {
+            ", which was taken back since"
+        } else if self.guard_armed {
+            ", and its dead-man switch takes it back"
+        } else {
+            ""
         }
     }
 }
@@ -189,8 +198,8 @@ impl Judged {
                 // The state of the whole change: one that reached some of its
                 // devices only is still in force on those.
                 undone: by.state.as_deref() == Some("rolled_back"),
-                guard_armed: false,
                 id: by.id,
+                ..MadeBy::default()
             }))
         } else if row.by_hand {
             Some(Verdict::Outside)
@@ -216,6 +225,7 @@ async fn work_out(app: &App, moved: &[&ConfigChange], changes: &Changes<'_>) -> 
                 .collect();
         }
     };
+    let put_back = |device_id: &str, before, after| put_back(app.store(), device_id, before, after);
     let deadline = Instant::now() + sources::BUDGET;
     let mut read: BTreeMap<String, Option<ChangeDetail>> = BTreeMap::new();
     let mut verdicts = Vec::with_capacity(moved.len());
@@ -253,7 +263,7 @@ async fn work_out(app: &App, moved: &[&ConfigChange], changes: &Changes<'_>) -> 
                 )
             });
         }
-        verdicts.push(decide(version, &details, undecided));
+        verdicts.push(decide(version, &details, undecided, &put_back));
     }
     verdicts
 }
@@ -277,9 +287,29 @@ fn may_have_made(change: &ChangeSummary, version: &ConfigChange) -> bool {
 /// fires, and hears nothing of what came of it.
 const GUARD: &str = "guard_fired";
 
+/// The version in which a device has again what version `before` held, when
+/// that is the first one after `after`: what a dead-man switch leaves that
+/// fired. `None` as long as nothing was stored since, or something else was.
+fn put_back(store: &Store, device_id: &str, before: i64, after: i64) -> Option<i64> {
+    let versions = store.config_versions(device_id, Some("running")).ok()?;
+    let was = versions.iter().find(|version| version.id == before)?;
+    versions
+        .iter()
+        .filter(|version| version.id > after)
+        .min_by_key(|version| version.id)
+        .filter(|next| next.sha256 == was.sha256)
+        .map(|next| next.id)
+}
+
 /// The verdict on one version, from the changes that were read. `undecided`
 /// is what could not be read; it only matters when nothing else settles it.
-fn decide(version: &ConfigChange, changes: &[&ChangeDetail], undecided: Option<String>) -> Verdict {
+/// `put_back` is [`put_back`].
+fn decide(
+    version: &ConfigChange,
+    changes: &[&ChangeDetail],
+    undecided: Option<String>,
+    put_back: &dyn Fn(&str, i64, i64) -> Option<i64>,
+) -> Verdict {
     let results = |wanted: &str| -> Vec<(&ChangeDetail, &Target)> {
         changes
             .iter()
@@ -300,7 +330,14 @@ fn decide(version: &ConfigChange, changes: &[&ChangeDetail], undecided: Option<S
         };
         match (result.before_version_id, result.after_version_id) {
             (Some(before), Some(after)) => {
-                if before < version.version_id && version.version_id <= after {
+                let back = (result.state == GUARD)
+                    .then(|| put_back(&version.device_id, before, after))
+                    .flatten();
+                // What its dead-man switch brought back is its work too, and
+                // nobody typed it.
+                if (before < version.version_id && version.version_id <= after)
+                    || back == Some(version.version_id)
+                {
                     return Verdict::Change(MadeBy {
                         id: change.id.clone(),
                         title: change.title.clone(),
@@ -308,12 +345,14 @@ fn decide(version: &ConfigChange, changes: &[&ChangeDetail], undecided: Option<S
                         // had. One that failed, or whose way back failed too,
                         // has left its lines there, and "it was taken back"
                         // would send whoever reads it away from them.
-                        undone: result.state == "rolled_back",
-                        guard_armed: result.state == GUARD,
+                        put_back: back == Some(version.version_id),
+                        undone: result.state == "rolled_back"
+                            || back.is_some_and(|back| back != version.version_id),
+                        guard_armed: result.state == GUARD && back.is_none(),
                     });
                 }
-                // The device came back from its reload with what it had
-                // before, and the next backup stores that: nobody typed it.
+                // The reload may bring back something else than was there
+                // before: what was last saved on the device.
                 if result.state == GUARD
                     && version.version_id > after
                     && version
@@ -415,7 +454,7 @@ mod tests {
     }
 
     fn verdict(version: &ConfigChange, change: &ChangeDetail) -> Verdict {
-        decide(version, &[change], None)
+        decide(version, &[change], None, &|_, _, _| None)
     }
 
     #[test]
@@ -503,6 +542,7 @@ mod tests {
             ("rolled_back", true),
             ("guard_fired", false),
             ("rollback_failed", false),
+            ("left_as_is", false),
             ("failed", false),
             ("applying", false),
         ] {
@@ -530,12 +570,11 @@ mod tests {
             panic!("the version is that change's work");
         };
         assert!(made_by.guard_armed && !made_by.undone, "{made_by:?}");
-        assert_eq!(
-            made_by.fate(),
-            ", whose dead-man switch was left armed and takes it back"
-        );
+        assert_eq!(made_by.fate(), ", and its dead-man switch takes it back");
         assert_eq!(
             verdict(&version(13, 12, 5_000_000), &left),
+            // Something else than was there before is running: what the reload
+            // brought back may be what was saved on the device last.
             Verdict::Unknown(
                 "the dead-man switch of the change “Shut Gi0/3” was left armed and may have put it back"
                     .into()
@@ -626,11 +665,21 @@ mod tests {
         );
         let unread = "the change “X” could not be read".to_string();
         assert!(matches!(
-            decide(&version(12, 10, 1), &[&shut], Some(unread.clone())),
+            decide(
+                &version(12, 10, 1),
+                &[&shut],
+                Some(unread.clone()),
+                &|_, _, _| None
+            ),
             Verdict::Change(_)
         ));
         assert_eq!(
-            decide(&version(13, 12, 1), &[&shut], Some(unread.clone())),
+            decide(
+                &version(13, 12, 1),
+                &[&shut],
+                Some(unread.clone()),
+                &|_, _, _| None
+            ),
             Verdict::Unknown(unread)
         );
     }

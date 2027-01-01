@@ -637,10 +637,12 @@ async fn handover_summary(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
                     format!(
                         "made by the change \"{}\"{} (change {})",
                         shape::one_line(&shape::text_of(made_by, "title"), 160),
-                        if made_by["undone"].as_bool() == Some(true) {
+                        if made_by["put_back"].as_bool() == Some(true) {
+                            ", its dead-man switch put back what was there before"
+                        } else if made_by["undone"].as_bool() == Some(true) {
                             ", taken back since"
                         } else if made_by["guard_armed"].as_bool() == Some(true) {
-                            ", its dead-man switch left armed to take it back"
+                            ", its dead-man switch takes it back"
                         } else {
                             ""
                         },
@@ -728,7 +730,15 @@ async fn handover_summary(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
                 "  {} ({}): {} (job {})",
                 shape::one_line(&shape::text_of(job, "title"), 120),
                 shape::text_of(job, "kind"),
-                shape::one_line(&shape::text_of(job, "error"), 200),
+                shape::one_line(
+                    &match shape::text_of(job, "error") {
+                        // One that failed for some of its devices only ended
+                        // without an error, and says how many.
+                        none if none.is_empty() => shape::text_of(job, "message"),
+                        error => error,
+                    },
+                    200
+                ),
                 shape::text_of(job, "id"),
             )
         })

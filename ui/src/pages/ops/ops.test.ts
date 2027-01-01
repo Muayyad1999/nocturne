@@ -292,7 +292,10 @@ describe('whose doing a configuration was', () => {
     ).toBe('made by the change “Add VLAN 20”, which was taken back since');
     expect(
       whoseDoing({ first: false, made_by: { id: 'c1', title: 'Add VLAN 20', guard_armed: true } }).text,
-    ).toBe('made by the change “Add VLAN 20”, whose dead-man switch was left armed and takes it back');
+    ).toBe('made by the change “Add VLAN 20”, and its dead-man switch takes it back');
+    expect(
+      whoseDoing({ first: false, made_by: { id: 'c1', title: 'Add VLAN 20', put_back: true } }).text,
+    ).toBe('made by the change “Add VLAN 20”, whose dead-man switch put back what was there before');
     expect(whoseDoing({ first: false })).toEqual({
       text: 'changed by hand: no change made here did it',
       byHand: true,
