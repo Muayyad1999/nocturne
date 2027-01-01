@@ -1,0 +1,30 @@
+[
+ {
+  "name": "o6-remaining-is-a-unit: `bandwidth remaining` beside another unit is refused at planning",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "    let plain = |unit: &Unit| *unit != Unit::Remaining;\n",
+  "new": "    let plain = |_: &Unit| true;\n",
+  "test": "cargo test -p nocturne-drivers --lib hier"
+ },
+ {
+  "name": "o8-percent-given-up-never-goes-first: a percentage given up for kbit/s never makes room for another",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "        &[&[Turn::MakesRoom], &[Turn::MakesRoom, Turn::GivesUpPercent]]\n",
+  "new": "        &[&[Turn::MakesRoom]]\n",
+  "test": "cargo test -p nocturne-drivers --lib hier"
+ },
+ {
+  "name": "o19-the-edit-is-not-checked-again: typed lines put in another order are not held to the refusals again",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            && qos_refusal(running, &reordered).is_none()\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib hier"
+ },
+ {
+  "name": "o20-goes-over-on-the-new-way-too: typed lines are put in another order that is no better",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "            && goes_over_on_the_way(&start, &end, &reordered, !certain).is_none()\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib hier"
+ }
+]
