@@ -1,0 +1,30 @@
+[
+ {
+  "name": "10 a cancelled collection reads succeeded",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "entry.cut_short = true;",
+  "new": "entry.cut_short = false;",
+  "test": "cargo test -p nocturne-app --lib -- collect"
+ },
+ {
+  "name": "10 who was not asked is left out",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "not_asked.push(id.clone());",
+  "new": "let _ = id;",
+  "test": "cargo test -p nocturne-app --lib -- collect"
+ },
+ {
+  "name": "10 one in the middle of it counts as not asked",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "noted.lock().insert(id.clone());",
+  "new": "noted.lock().insert(format!(\"-{id}\"));",
+  "test": "cargo test -p nocturne-app --lib -- collect"
+ },
+ {
+  "name": "10 a cancelled poll counts as failed devices",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "Err(error) if error.code == \"cancelled\" =>",
+  "new": "Err(error) if error.code == \"never\" =>",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::rpc"
+ }
+]
