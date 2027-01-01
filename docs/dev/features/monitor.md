@@ -145,7 +145,9 @@ rather than lasting for the size of the step.)
   Such a poll writes no `up`, counts as neither a failure nor a success,
   raises, repeats and resolves no alert, and publishes `monitor.polled` with
   `ok: null`. Behind a locked vault `reachable` is then `null`, unless the
-  device was down, which it stays. A poll nothing was due in leaves the
+  device was down, which it stays; and it stays `null` after an opening until
+  the device has answered or is down: one failure is not "down" yet, and not
+  "up" either. A poll nothing was due in leaves the
   device's state, and what `sources.cli` says with its own time, as the last
   login left them.
 * **A login that failed is tried again at the very next poll**, where a
