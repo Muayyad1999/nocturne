@@ -554,6 +554,10 @@ that is not counted as a difference.
 * an item that is the same in all but its name, or holds what only one may hold
   (the VLAN number on a port), is renamed and stays itself: whatever names it
   goes on naming it, and nothing goes down;
+* what belongs to the action of a rule (`new-mss`, `reject-with`, a list to add
+  to) goes with the action and is not taken off by itself, which the router
+  refuses; one that comes with a new action and is not mentioned is said with
+  its default, because the router keeps the value of an earlier time unseen;
 * text is written so that both versions keep it: `?` as `\3F`, `$` as `\$`,
   what is not ASCII byte by byte.
 
