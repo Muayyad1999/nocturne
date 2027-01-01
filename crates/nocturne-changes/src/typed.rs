@@ -392,6 +392,7 @@ mod tests {
     fn a_section_that_cannot_be_opened_takes_what_belongs_in_it_along() {
         let (registry, _) = nocturne_drivers::profile::Registry::builtin();
         let platform = registry.get("cisco_ios").unwrap();
+        let config = &platform.profile.config;
         let hide = Hider::for_patterns(&[]);
         // What nobody can open is left out with its lines, which would be
         // typed into the section before it. What stands beside it is kept.
@@ -410,14 +411,14 @@ interface GigabitEthernet0/2
  description till 4
 ntp server 192.0.2.1
 ";
-        let commands = hier::remediate(now, before, Syntax::Ios).commands;
+        let commands = config.remediate(now, before).commands;
         let (kept, lost) = way_back(commands.clone(), &platform, &hide);
         let without = before
             .replace("class-map match-any caf\u{e9}\n match dscp ef\n", "")
             .replace(" class caf\u{e9}\n  bandwidth percent 10\n", "");
         assert_eq!(
             kept,
-            hier::remediate(now, &without, Syntax::Ios).commands,
+            config.remediate(now, &without).commands,
             "of {commands:#?}"
         );
         assert_eq!(lost.len(), 2, "{lost:?}");

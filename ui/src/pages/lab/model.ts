@@ -22,7 +22,16 @@ import {
   Wifi,
 } from 'lucide-react';
 import type { LucideIcon } from '@/design/Icon';
-import type { IfView, LinkView, Light, NodeKind, NodeView, NoteSpec } from '@/api/types/lab';
+import type {
+  IfView,
+  LabView,
+  LinkView,
+  Light,
+  NodeKind,
+  NodePorts,
+  NodeView,
+  NoteSpec,
+} from '@/api/types/lab';
 
 /** The drawn size of a node's body, in world units. */
 export const NODE_W = 76;
@@ -242,9 +251,15 @@ export function interfaceState(port: IfView): string {
   return port.oper_up ? 'up' : 'down';
 }
 
-/** Interfaces with nothing cabled to them. */
-export function freeInterfaces(node: NodeView): IfView[] {
-  return node.interfaces.filter((port) => port.link == null);
+const NO_PORTS: NodePorts = { free: [], total: 0, console: null };
+
+/**
+ * What a cable can be put into at this node, as the backend has it. It is not
+ * read off the node's interfaces: a VLAN interface and a port channel are
+ * interfaces too, and nothing can be plugged into either.
+ */
+export function portsOf(lab: Pick<LabView, 'ports'>, node: string): NodePorts {
+  return lab.ports[node] ?? NO_PORTS;
 }
 
 /** An index from node id to node, for the many link → node lookups a draw does. */
@@ -297,6 +312,28 @@ export function simClock(microseconds: number): string {
   const seconds = total % 60;
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${hours}:${pad(minutes)}:${pad(seconds)}`;
+}
+
+/** The time of a running lab as the last `labs.tick` told it, and when it did. */
+export interface ClockTick {
+  simTime: number;
+  at: number;
+}
+
+/**
+ * What the clock shows: the tick, until the lab has been read again after it.
+ * A reading and a tick can overtake each other on the way here, so a reading
+ * that is only a moment behind does not turn the clock back; one that is far
+ * behind does, because then the lab was reset.
+ */
+export function clockNow(
+  lab: Pick<LabView, 'sim_time' | 'speed'>,
+  readAt: number,
+  tick: ClockTick | null,
+): number {
+  if (!tick || tick.simTime <= lab.sim_time) return lab.sim_time;
+  const moment = 2_000_000 * Math.max(1, lab.speed);
+  return tick.at >= readAt || tick.simTime - lab.sim_time < moment ? tick.simTime : lab.sim_time;
 }
 
 /** Link ids, lights and rates as the last `labs.tick` reported them. */

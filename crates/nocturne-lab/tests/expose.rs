@@ -4,8 +4,8 @@
 mod common;
 
 use common::*;
-use nocturne_app::connect::{self, CliOptions};
-use nocturne_app::{App, AppBuilder, AppConfig};
+use nocturne_app::connect::{self, CliOptions, OpenOptions};
+use nocturne_app::{App, AppBuilder, AppConfig, inventory};
 use serde_json::{Value, json};
 
 /// A device that reaches the exposed port the way any other client would.
@@ -167,4 +167,70 @@ async fn a_server_cannot_open_a_port_to_the_network() {
     app.rpc("labs.unexpose", json!({"id": local["id"]}))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn an_open_port_says_that_it_checks_no_password_and_whether_the_device_does() {
+    let app = app();
+    fast_ticks(&app).await;
+    let lab = start_example(&app, "basic_switching", "Doors").await;
+    let id = lab["id"].as_str().unwrap().to_string();
+    let open = async |node: &str| {
+        app.rpc(
+            "labs.expose",
+            json!({"lab_id": id, "node": node, "protocol": "ssh"}),
+        )
+        .await
+        .unwrap()
+    };
+
+    // A device without a login: whoever reaches the port works on it.
+    let sw1 = open("SW1").await;
+    assert_eq!(sw1["asks_login"], false, "{sw1}");
+
+    // An SSH client is told so before it asks its user for a password.
+    let device = client_device(&app, "client", "ssh", sw1["address"].as_str().unwrap()).await;
+    let device = inventory::get(&app, &device).unwrap();
+    let connection = connect::open(&app, &device, &OpenOptions::default())
+        .await
+        .unwrap();
+    let said = connection.info().server_banner.clone().expect("a banner");
+    assert!(
+        said.contains("the console of SW1")
+            && said.contains("takes any user name and any password"),
+        "{said}"
+    );
+    drop(connection);
+
+    // Once the device has a login, the port says that it asks for one.
+    let config = app
+        .rpc(
+            "labs.node.config",
+            json!({"lab_id": id, "node": "SW1", "kind": "running", "redact": false}),
+        )
+        .await
+        .unwrap();
+    let with_login = config["text"].as_str().unwrap().replace(
+        "line con 0",
+        "username admin secret Winter-2027\nline con 0\n login local",
+    );
+    assert!(with_login.contains("login local"), "{with_login}");
+    app.rpc(
+        "labs.node.config_set",
+        json!({"lab_id": id, "node": "SW1", "startup": with_login}),
+    )
+    .await
+    .unwrap();
+    let listed = app.rpc("labs.exposed", Value::Null).await.unwrap();
+    assert_eq!(listed[0]["asks_login"], true, "{listed}");
+
+    // A device that is switched off cannot be asked, and nothing is guessed.
+    app.rpc(
+        "labs.node.update",
+        json!({"lab_id": id, "node": "SW1", "powered": false}),
+    )
+    .await
+    .unwrap();
+    let listed = app.rpc("labs.exposed", Value::Null).await.unwrap();
+    assert_eq!(listed[0]["asks_login"], Value::Null, "{listed}");
 }

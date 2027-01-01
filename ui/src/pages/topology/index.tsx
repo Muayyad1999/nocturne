@@ -36,7 +36,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type { DeviceInput, DeviceRow, Job, JobStarted } from '@/api/types/core';
 import type { LabView } from '@/api/types/lab';
@@ -175,10 +175,17 @@ export default function TopologyPage() {
   const wanted = useRef<string | null>(null);
   const [naming, setNaming] = useState(false);
 
-  const [panel, setPanel] = useState<Panel>('selection');
+  // `/topology?find=10.10.10.101&lab=…` arrives with that host looked for, in
+  // that lab when one is named: a lab can have the addresses of the real network.
+  const [asked] = useSearchParams();
+  const wantedHost = asked.get('find')?.trim() ?? '';
+  const wantedLab = asked.get('lab');
+  const [panel, setPanel] = useState<Panel>(wantedHost ? 'host' : 'selection');
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [search, setSearch] = useState('');
-  const [hostQuery, setHostQuery] = useState<LocateParams | null>(null);
+  const [search, setSearch] = useState(wantedHost);
+  const [hostQuery, setHostQuery] = useState<LocateParams | null>(
+    wantedHost ? { query: wantedHost, ...(wantedLab ? { lab_id: wantedLab } : {}) } : null,
+  );
   const [pathFrom, setPathFrom] = useState('');
   const [pathTo, setPathTo] = useState('');
   /**
