@@ -1,0 +1,9 @@
+[
+ {
+  "name": "the old refusal stands under the new question",
+  "file": "ui/src/pages/topology/HostPanel.tsx",
+  "old": "{error && !pending && (",
+  "new": "{error && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ }
+]
