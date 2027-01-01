@@ -179,7 +179,7 @@ dedup key = insight id, rule `insight: <check>`), what is too much is cleared
 | It is dismissed | ends at once, with the end date and the note: somebody has looked and decided. Reopened, or its dismissal run out while the problem is still there, it raises a new one |
 | Its check is switched off | ends at once |
 | `raise_alerts_from` is raised above it | ends at once; lowered, it raises alerts for the findings already open |
-| Its severity falls below `raise_alerts_from` | ends at the second scan in a row that sees it so: one that sits at a boundary would ring at every other scan |
+| Its severity falls below `raise_alerts_from` | ends with the second reading in a row that says so, counted as for the end of a finding (two scans where samples or the log decide): one that sits at a boundary would ring at every other reading |
 | Its device, or the lab it is in, is deleted, or labs are left out of the scans | ends at once |
 | A person resolved the alert by hand | is not raised again by the same unbroken finding. A finding that ended and comes back is news, and raises a new one |
 | A raise or a clear fails | is tried again at the next scan |

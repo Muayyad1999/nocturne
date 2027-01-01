@@ -705,6 +705,7 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
             .iter()
             .map(|data| data.id().to_string())
             .collect();
+        let read_at = readings::of(&world);
         let void: Vec<&'static str> = catalogue::CHECKS
             .iter()
             .filter(|check| {
@@ -722,7 +723,7 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
                 now,
                 targets: &targets,
                 known: &known,
-                read_at: &readings::of(&world),
+                read_at: &read_at,
                 outcomes: &outcomes,
                 void: &void,
             },
@@ -739,9 +740,17 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
             },
         )?;
         let findings: usize = outcomes.iter().map(|outcome| outcome.found.len()).sum();
-        Ok::<_, AppError>((now, changed, coverage, findings, outcomes.len(), device_ids))
+        Ok::<_, AppError>((
+            now,
+            changed,
+            coverage,
+            findings,
+            outcomes.len(),
+            device_ids,
+            read_at,
+        ))
     });
-    let (now, changed, coverage, findings, checks_run, device_ids) = worker
+    let (now, changed, coverage, findings, checks_run, device_ids, read_at) = worker
         .await
         .map_err(|err| AppError::internal(format!("the scan did not finish: {err}")))??;
 
@@ -768,7 +777,7 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
             "resolved": changed.resolved.len(),
         }),
     );
-    alerts::settle(app, After::Scan(now)).await;
+    alerts::settle(app, After::Scan(now, &read_at)).await;
     Ok(summary)
 }
 

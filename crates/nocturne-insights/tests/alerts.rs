@@ -281,7 +281,7 @@ fn address(app: &App, id: &str, address: &str) {
 }
 
 #[tokio::test]
-async fn a_finding_that_became_less_severe_keeps_its_alert_for_one_more_scan() {
+async fn a_finding_that_became_less_severe_keeps_its_alert_for_one_more_reading() {
     let lab = clashing().await;
     let (app, two) = (&lab.app, lab.id("SW2"));
     scan(app, json!({})).await;
@@ -294,7 +294,7 @@ async fn a_finding_that_became_less_severe_keeps_its_alert_for_one_more_scan() {
             .expect("the configuration is gone");
     };
     // Without the configuration of one of them nobody can tell a clash from
-    // a redundancy group: less severe, for one scan. Then it is back.
+    // a redundancy group: less severe, for one reading. Then it is back.
     forget();
     scan(app, json!({})).await;
     assert_eq!(finding(app, "duplicate_ip").await["severity"], "medium");
@@ -302,9 +302,17 @@ async fn a_finding_that_became_less_severe_keeps_its_alert_for_one_more_scan() {
     config(app.store(), &two, "running", &tidy("SW2"));
     scan(app, json!({})).await;
     forget();
+    read_again(app).await;
     scan(app, json!({})).await;
     assert_eq!(open(app).len(), 1, "never twice in a row");
+    // Every collection starts a scan, and so does a line in the log. What the
+    // devices said is no truer for being looked at again.
+    for _ in 0..3 {
+        scan(app, json!({})).await;
+        assert_eq!(open(app).len(), 1, "the same reading, scanned again");
+    }
     // A scan of other checks has not looked at it.
+    read_again(app).await;
     scan(app, json!({"checks": ["duplex_mismatch"]})).await;
     assert_eq!(open(app).len(), 1);
 

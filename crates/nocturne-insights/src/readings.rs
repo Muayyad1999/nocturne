@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::catalogue;
+use crate::model::Insight;
 use crate::world::{DeviceData, World};
 
 /// A document a check goes by.
@@ -103,6 +105,16 @@ impl Reading {
             }
         }
         Reading(reading)
+    }
+
+    /// What a finding was judged from. Of one about two devices, both: a port
+    /// that was read again proves nothing while what the far one was read to be
+    /// is from before.
+    pub fn behind(insight: &Insight, read_at: &ReadAt) -> Reading {
+        let sources = catalogue::get(&insight.check).map_or(&[][..], |check| check.judges);
+        let related = insight.related.iter().map(|other| other.device_id.as_str());
+        let devices = std::iter::once(insight.device_id.as_str()).chain(related);
+        Reading::new(read_at, sources, devices)
     }
 
     pub fn is_empty(&self) -> bool {

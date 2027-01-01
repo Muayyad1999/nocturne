@@ -15,9 +15,10 @@
 //!   switched off ends its alert, and the alert says which it was.
 //! * `raise_alerts_from` moved up ends the alerts below it at once; moved
 //!   down, it raises them for the findings already open.
-//! * A finding that became less severe keeps its alert for one more scan. Its
-//!   severity is computed anew each time, and one that sits at a boundary
-//!   would otherwise ring at every other scan.
+//! * A finding that became less severe keeps its alert for one more reading.
+//!   Its severity is computed anew each time, and one that sits at a boundary
+//!   would otherwise ring at every other one. Scanning the same reading twice
+//!   says it no louder, as with the end of a finding ([`crate::readings`]).
 //! * An alert a person resolved by hand stays resolved for as long as the
 //!   finding is unbroken, because the finding is still on the first list. One
 //!   that ends and comes back is a new occurrence, and raises a new alert.
@@ -32,6 +33,7 @@ use serde_json::{Value, json};
 use crate::catalogue;
 use crate::db::{self, Told};
 use crate::model::{Insight, State};
+use crate::readings::{ReadAt, Reading};
 use crate::settings::{self, Settings};
 use crate::words;
 
@@ -40,9 +42,6 @@ const RULE: &str = "insight: ";
 /// The mark that the alerts of versions that kept no list were taken over.
 const TAKEN_OVER: &str = "insights.alerts_taken_over";
 const DEVICE_GONE: &str = "The device it was about is not in the inventory any more.";
-/// Consecutive scans a finding has to stay below the level before its alert
-/// ends.
-const SCANS_BELOW: u32 = 2;
 /// How many alerts are asked for at a time…
 const PAGE: usize = 500;
 /// …and more pages than there are alerts: what is still full after them does
@@ -63,11 +62,11 @@ pub(crate) struct Alerts {
 }
 
 /// What made the lists worth comparing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum After {
-    /// The scan of this time: the one thing that says anew how severe a
-    /// finding is, for the findings it saw.
-    Scan(i64),
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum After<'a> {
+    /// The scan of this time, and when what it went by was read: the one thing
+    /// that says anew how severe a finding is, for the findings it saw.
+    Scan(i64, &'a ReadAt),
     /// A person or a setting.
     Decision,
 }
@@ -93,16 +92,16 @@ fn take_over_now(app: &App) -> AppResult<()> {
     for insight in db::open_from(app.store(), settings.raise_alerts_from)? {
         let told = Told {
             severity: insight.severity,
-            below: 0,
+            below: None,
         };
-        db::tell(app.store(), &insight.id, told)?;
+        db::tell(app.store(), &insight.id, &told)?;
     }
     app.store().kv_set(TAKEN_OVER, &true)
 }
 
 /// Bring the alerts in line with the findings. What goes wrong is logged and
 /// tried again next time; it never fails what the caller was doing.
-pub(crate) async fn settle(app: &App, after: After) {
+pub(crate) async fn settle(app: &App, after: After<'_>) {
     if !app.methods().contains(&"alerts.raise") {
         return;
     }
@@ -113,7 +112,7 @@ pub(crate) async fn settle(app: &App, after: After) {
     }
 }
 
-async fn compare(app: &App, state: &Alerts, after: After) -> AppResult<()> {
+async fn compare(app: &App, state: &Alerts, after: After<'_>) -> AppResult<()> {
     take_over_now(app)?;
     let settings = settings::load(app)?;
     let devices: BTreeSet<String> = inventory::list(app, &Default::default())?
@@ -148,7 +147,11 @@ async fn compare(app: &App, state: &Alerts, after: After) -> AppResult<()> {
                     // Nobody kept a record of this one: written down, it is
                     // ended below if nothing stands behind it any more.
                     let severity = wanted.get(&id).map_or(severity, |insight| insight.severity);
-                    db::tell(app.store(), &id, Told { severity, below: 0 })?;
+                    let told = Told {
+                        severity,
+                        below: None,
+                    };
+                    db::tell(app.store(), &id, &told)?;
                 }
                 state.looked_through.store(true, Ordering::Release);
             }
@@ -159,18 +162,23 @@ async fn compare(app: &App, state: &Alerts, after: After) -> AppResult<()> {
     let told = db::told(app.store())?;
     for (id, insight) in &wanted {
         match told.get(id) {
-            Some(Told { below: 0, .. }) => {}
+            Some(Told { below: None, .. }) => {}
             // It was on its way below the level, and is back above it.
-            Some(told) => db::tell(app.store(), id, Told { below: 0, ..*told })?,
+            Some(Told { severity, .. }) => {
+                let told = Told {
+                    severity: *severity,
+                    below: None,
+                };
+                db::tell(app.store(), id, &told)?;
+            }
             None => match raise(app, insight).await {
-                Ok(()) => db::tell(
-                    app.store(),
-                    id,
-                    Told {
+                Ok(()) => {
+                    let told = Told {
                         severity: insight.severity,
-                        below: 0,
-                    },
-                )?,
+                        below: None,
+                    };
+                    db::tell(app.store(), id, &told)?;
+                }
                 Err(err) => note_failure(err),
             },
         }
@@ -191,11 +199,27 @@ async fn compare(app: &App, state: &Alerts, after: After) -> AppResult<()> {
             Some(insight) => match why_not(&settings, &insight, told) {
                 Why::Ended(why) => why,
                 Why::LessSevere(why) => {
-                    let judged = matches!(after, After::Scan(at) if insight.last_seen >= at);
-                    let below = told.below + u32::from(judged);
-                    if below < SCANS_BELOW {
-                        db::tell(app.store(), id, Told { below, ..*told })?;
+                    let After::Scan(at, read_at) = after else {
                         continue;
+                    };
+                    if insight.last_seen < at {
+                        continue;
+                    }
+                    let reading = Reading::behind(&insight, read_at);
+                    match &told.below {
+                        None => {
+                            let told = Told {
+                                severity: told.severity,
+                                below: Some(reading),
+                            };
+                            db::tell(app.store(), id, &told)?;
+                            continue;
+                        }
+                        // Samples and log lines are about now: nothing has to
+                        // be read again for the second look.
+                        Some(first) if first.is_empty() && reading.is_empty() => {}
+                        Some(first) if reading.is_after(first) => {}
+                        Some(_) => continue,
                     }
                     why
                 }
@@ -377,7 +401,7 @@ mod tests {
             .insert("duplex_mismatch".into(), false);
         let told = Told {
             severity: high,
-            below: 0,
+            below: None,
         };
         let Why::Ended(why) = why_not(&settings, &insight, &told) else {
             panic!("it is not about how severe the finding is");

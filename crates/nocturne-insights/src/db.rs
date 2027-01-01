@@ -13,7 +13,6 @@ use nocturne_app::{AppError, AppResult};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
-use crate::catalogue;
 use crate::model::{Category, Insight, Severity, State};
 use crate::readings::{ReadAt, Reading};
 use crate::scan::Coverage;
@@ -69,8 +68,9 @@ CREATE TABLE IF NOT EXISTS insight_alerts (
     insight_id TEXT PRIMARY KEY,
     -- The severity it was raised with.
     severity   INTEGER NOT NULL,
-    -- Consecutive scans that found it less severe than an alert needs.
-    below      INTEGER NOT NULL DEFAULT 0
+    -- What the first scan went by that found it less severe than an alert
+    -- needs: when each document of it was read. NULL while it is not.
+    below      TEXT
 ) WITHOUT ROWID;
 -- What each check could say about each device, the last time a scan asked.
 CREATE TABLE IF NOT EXISTS insight_coverage (
@@ -88,6 +88,11 @@ CREATE TABLE IF NOT EXISTS insight_coverage (
 /// short enough that the list does not fill with things nobody can say
 /// anything about.
 const UNJUDGED_FOR_MS: i64 = 7 * 86_400_000;
+/// The most that the time between two scans counts of it. Nobody tried while
+/// Nocturne was closed for a fortnight, and the first scan after that, which
+/// comes before most devices were read again, would end what it finds again a
+/// minute later — and the alert with it.
+const PAUSE_MS: i64 = 86_400_000;
 
 /// Why a finding that was simply not there any more is over: one that goes by
 /// samples or log lines…
@@ -304,17 +309,12 @@ fn fate(insight: &Insight, outcome: &Outcome, scan: &Scan<'_>) -> Fate {
     )
 }
 
-/// What the verdict on a finding was reached from. Of a finding about two
-/// devices, both: a port that was read again proves nothing while what the far
-/// one was read to be is from before.
+/// What the verdict on a finding was reached from.
 fn reading_of(insight: &Insight, outcome: &Outcome, scan: &Scan<'_>) -> Reading {
-    let sources = match catalogue::get(outcome.check) {
-        Some(check) if !outcome.proven.contains(&insight.id) => check.judges,
-        _ => &[],
-    };
-    let related = insight.related.iter().map(|other| other.device_id.as_str());
-    let devices = std::iter::once(insight.device_id.as_str()).chain(related);
-    Reading::new(scan.read_at, sources, devices)
+    if outcome.proven.contains(&insight.id) {
+        return Reading::default();
+    }
+    Reading::behind(insight, scan.read_at)
 }
 
 /// What the first scan without the finding went by, if that is known.
@@ -393,6 +393,7 @@ pub(crate) fn reconcile(
     let now = scan.now;
     let mut changed = Changed::default();
     let coverage = store.transaction(|tx| {
+        leave_out_the_pause(tx, now)?;
         for outcome in scan.outcomes {
             let found_ids: BTreeSet<&str> = outcome
                 .found
@@ -554,6 +555,29 @@ pub(crate) fn reconcile(
         rows.collect()
     })?;
     Ok((changed, coverage))
+}
+
+/// Take the time in which no scan ran, beyond [`PAUSE_MS`], out of the week an
+/// open finding has to be judged in.
+fn leave_out_the_pause(tx: &Connection, now: i64) -> rusqlite::Result<()> {
+    let coverage: Option<String> = tx
+        .query_row(
+            "SELECT value FROM kv WHERE key = 'insights.coverage'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let last = coverage
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|coverage| coverage["scanned_at"].as_i64());
+    let pause = last.map_or(0, |last| now - last - PAUSE_MS);
+    if pause > 0 {
+        tx.execute(
+            "UPDATE insight_unjudged SET since = since + ?1",
+            params![pause],
+        )?;
+    }
+    Ok(())
 }
 
 /// Keep what every check said about the devices of this scan, and nothing
@@ -1041,21 +1065,24 @@ pub(crate) fn open_from(store: &Store, severity: Severity) -> AppResult<Vec<Insi
 }
 
 /// A finding that was said to somebody.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Told {
     pub severity: Severity,
-    pub below: u32,
+    /// What the first scan went by that found it less severe than an alert
+    /// needs, if the last one that judged it did.
+    pub below: Option<Reading>,
 }
 
 pub(crate) fn told(store: &Store) -> AppResult<BTreeMap<String, Told>> {
     store.with(|conn| {
         conn.prepare_cached("SELECT insight_id, severity, below FROM insight_alerts")?
             .query_map([], |row| {
+                let below: Option<String> = row.get(2)?;
                 Ok((
                     row.get(0)?,
                     Told {
                         severity: Severity::from_rank(row.get(1)?),
-                        below: row.get(2)?,
+                        below: below.and_then(|text| serde_json::from_str(&text).ok()),
                     },
                 ))
             })?
@@ -1063,13 +1090,14 @@ pub(crate) fn told(store: &Store) -> AppResult<BTreeMap<String, Told>> {
     })
 }
 
-pub(crate) fn tell(store: &Store, id: &str, told: Told) -> AppResult<()> {
+pub(crate) fn tell(store: &Store, id: &str, told: &Told) -> AppResult<()> {
+    let below = told.below.as_ref().map(serde_json::to_string).transpose()?;
     store.with(|conn| {
         conn.execute(
             "INSERT INTO insight_alerts (insight_id, severity, below) VALUES (?1, ?2, ?3)
              ON CONFLICT (insight_id) DO UPDATE SET
                  severity = excluded.severity, below = excluded.below",
-            params![id, told.severity.rank(), told.below],
+            params![id, told.severity.rank(), below],
         )
     })?;
     Ok(())
@@ -1623,14 +1651,16 @@ mod tests {
         let mut dismissed = scan(day, Vec::new());
         dismissed.state = State::Dismissed;
         save(&store, &dismissed).unwrap();
-        assert_eq!(scan(9 * day, Vec::new()).state, State::Dismissed);
+        for at in 2..=9 {
+            assert_eq!(scan(at * day, Vec::new()).state, State::Dismissed);
+        }
         let mut reopened = dismissed;
         reopened.state = State::Open;
         save(&store, &reopened).unwrap();
-        for at in [9, 12, 15] {
+        for at in 9..=15 {
             assert_eq!(scan(at * day + 1, Vec::new()).state, State::Open, "{at}");
         }
-        assert_eq!(scan(17 * day, Vec::new()).state, State::Resolved);
+        assert_eq!(scan(16 * day + 1, Vec::new()).state, State::Resolved);
     }
 
     /// What the next scan is told about a port that was missing: since which
@@ -1748,12 +1778,14 @@ mod tests {
         save(&store, &decided).unwrap();
 
         // Unjudged for six days, then judged once, and the days count anew.
-        reconcile(&store, 2 * day, &[outcome(false)]).unwrap();
-        reconcile(&store, 8 * day, &[outcome(false)]).unwrap();
+        for now in 2..=8 {
+            reconcile(&store, now * day, &[outcome(false)]).unwrap();
+        }
         assert_eq!(get(&store, &found.id).unwrap().state, State::Open);
         reconcile(&store, 9 * day, &[outcome(true)]).unwrap();
-        reconcile(&store, 10 * day, &[outcome(false)]).unwrap();
-        reconcile(&store, 16 * day, &[outcome(false)]).unwrap();
+        for now in 10..=16 {
+            reconcile(&store, now * day, &[outcome(false)]).unwrap();
+        }
         assert_eq!(get(&store, &found.id).unwrap().state, State::Open);
 
         let changed = reconcile(&store, 17 * day, &[outcome(false)]).unwrap();
@@ -1770,6 +1802,31 @@ mod tests {
             State::Dismissed,
             "what somebody decided is not undone by a device that does not answer"
         );
+    }
+
+    /// Nocturne was closed over the holidays. The first scan afterwards comes
+    /// before the device was read again, and may not take the fortnight in
+    /// which nobody looked for one in which nobody could tell.
+    #[test]
+    fn a_week_in_which_nocturne_was_closed_ends_no_finding() {
+        let (day, store) = (86_400_000, store());
+        let found = insight("high_cpu", "a", "CPU", Severity::High);
+        let outcome = |found: Vec<Insight>| Outcome {
+            check: "high_cpu",
+            found,
+            skipped: [("a".to_string(), "no samples")].into(),
+            ..Outcome::default()
+        };
+        reconcile(&store, day, &[outcome(vec![found.clone()])]).unwrap();
+        reconcile(&store, 2 * day, &[outcome(Vec::new())]).unwrap();
+        // Day 20 counts as the second day without an answer, day 24 as the
+        // sixth, and only the one after that as the seventh.
+        for now in 20..=25 {
+            reconcile(&store, now * day, &[outcome(Vec::new())]).unwrap();
+            assert_eq!(get(&store, &found.id).unwrap().state, State::Open, "{now}");
+        }
+        reconcile(&store, 26 * day, &[outcome(Vec::new())]).unwrap();
+        assert_eq!(get(&store, &found.id).unwrap().state, State::Resolved);
     }
 
     #[test]
@@ -2045,7 +2102,7 @@ mod tests {
         };
         let day = 86_400_000;
         looked(&store, day, [day, day], seen);
-        for now in [2, 3, 9] {
+        for now in 2..=9 {
             assert!(looked(&store, now * day, [2 * day, 2 * day], Outcome::default()).is_empty());
         }
         let ended = looked(&store, 10 * day, [2 * day, 2 * day], Outcome::default());
