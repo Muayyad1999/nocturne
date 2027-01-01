@@ -137,11 +137,12 @@ test('the first-run door really builds a network, and the screen fills itself', 
     await expect(page.locator('[data-tile="devices"]')).toContainText(
       `${after.devices.lab} simulated`,
     );
+    // Read while the engine is there: the page asks again within seconds, and
+    // once it is stopped every question is an error of this test's making.
+    expect(console.messages).toEqual([]);
   } finally {
     await engine.stop();
   }
-
-  expect(console.messages).toEqual([]);
 });
 
 // --------------------------------------------- quiet is not absent
