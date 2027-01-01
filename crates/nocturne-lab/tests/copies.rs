@@ -496,6 +496,75 @@ async fn what_a_copy_does_not_have_is_said_with_the_lines_it_took() {
 }
 
 #[tokio::test]
+async fn a_router_has_no_vlans_to_be_missing_and_a_mikrotik_says_that_it_was_not_understood() {
+    let app = builder_with_backups().build();
+    fast_ticks(&app).await;
+    let port = |name: &str, ip: &str| json!({"name": name, "admin_up": true, "oper_up": true, "ipv4": [ip]});
+    let router = unreachable(
+        &app,
+        "BRANCH",
+        "hostname BRANCH\ninterface GigabitEthernet0/0\n ip address 192.0.2.1 255.255.255.0\n \
+         no shutdown\nend\n",
+        vec![
+            (
+                Kind::Interfaces,
+                vec![port("GigabitEthernet0/0", "192.0.2.1/24")],
+            ),
+            (Kind::Neighbors, vec![]),
+        ],
+    )
+    .await;
+    // The configuration is what `/export terse` of a Cloud Hosted Router
+    // 7.16.2 printed on 1 January 2027, with its address changed.
+    let mikrotik = unreachable(
+        &app,
+        "MikroTik",
+        "# 2027-01-01 04:33:49 by RouterOS 7.16.2\n# software id = \n#\n\
+         /port set 0 name=serial0\n\
+         /ip address add address=192.0.2.2/24 interface=ether1 network=192.0.2.0\n\
+         /ip dhcp-client add interface=ether1\n/snmp set enabled=yes\n",
+        vec![
+            (Kind::Interfaces, vec![port("ether1", "192.0.2.2/24")]),
+            (Kind::Neighbors, vec![]),
+        ],
+    )
+    .await;
+    app.rpc(
+        "devices.update",
+        json!({"id": mikrotik, "profile": "mikrotik_routeros"}),
+    )
+    .await
+    .unwrap();
+    let result = twin(&app, &[&router, &mikrotik], "Routers").await;
+
+    // The simulated router refuses `show vlan`, and that is no gap.
+    let copied = node(&result, "BRANCH");
+    assert_eq!(copied["missing"], json!([]));
+    assert_eq!(copied["copy"]["problems"], json!([]), "{copied:#}");
+    let commands: Vec<&str> = copied["copy"]["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|table| table["command"].as_str().unwrap())
+        .collect();
+    assert_eq!(commands, ["show ip interface brief", "show ip route"]);
+
+    let copied = node(&result, "MikroTik");
+    assert_eq!(
+        (&copied["accepted"], &copied["config_lines"]),
+        (&json!(0), &json!(4)),
+        "a comment is no line of the configuration: {copied:#}"
+    );
+    assert_eq!(
+        copied["missing"],
+        json!([
+            "its configuration, of which the simulator, speaking Cisco IOS, understands no line",
+            "the simulated model has no port ether1"
+        ])
+    );
+}
+
+#[tokio::test]
 async fn a_device_that_cannot_be_copied_says_why_in_a_persons_words() {
     let app = builder_with_backups().build();
     fast_ticks(&app).await;

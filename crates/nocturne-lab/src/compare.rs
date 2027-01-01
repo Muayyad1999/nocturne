@@ -632,7 +632,12 @@ pub fn compare(app: &App, lab_id: &str, node: &str) -> AppResult<Comparison> {
         ports: crate::ports::of_model(&view.model),
         vlans: active_vlans(&copy_read),
     };
-    let tables = tables(&device_read, &copy_read, &lab);
+    let mut tables = tables(&device_read, &copy_read, &lab);
+    // A router has no VLANs to hold side by side, unless its device had some.
+    let had = |read: &Stored| !read.typed::<Vlan>().is_empty();
+    if !devices::is_switch(&view.model) && !device_read.get(&Kind::Vlans).is_some_and(had) {
+        tables.retain(|table| table.kind != Kind::Vlans);
+    }
     Ok(Comparison {
         lab_id: record.id,
         node: view.name,

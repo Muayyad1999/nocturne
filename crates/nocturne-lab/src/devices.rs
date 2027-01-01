@@ -144,6 +144,13 @@ pub fn node_profile(model: &str) -> Option<(&'static str, String)> {
     }
 }
 
+/// Whether a node of this model keeps VLANs.
+pub fn is_switch(model: &str) -> bool {
+    nocturne_netsim::catalog()
+        .iter()
+        .any(|info| info.id == model && matches!(info.kind, NodeKind::Switch | NodeKind::L3Switch))
+}
+
 fn role_of(kind: NodeKind) -> String {
     match kind {
         NodeKind::Router => "router",

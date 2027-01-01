@@ -208,7 +208,10 @@ it in the list, and its copies are read when it is started.
 
 **How true a copy is.** `missing` names, in words, what the device has and the
 copy does not beside its lines: a VLAN, a VLAN's name, VLANs or cables nobody
-could read, ports the simulated model does not have. "207 of 207 lines" is
+could read, ports the simulated model does not have, and, of a device that does
+not speak Cisco IOS, its configuration altogether: the simulator understands no
+other language, so the copy of a MikroTik is a router of its name and nothing
+more, and says so. Comments (`!`, `#`) are no lines. "207 of 207 lines" is
 never said without it, in no answer and on no screen. Then the three tables:
 a row is `same`; or `explained`, when it differs because this is a lab
 (nothing is cabled to the port in the lab, the simulated model does not have

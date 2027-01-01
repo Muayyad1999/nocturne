@@ -17,6 +17,7 @@ use nocturne_app::connect::{self, Cli, CliOptions};
 use nocturne_app::jobs::{self, JobCtx, JobSpec, JobState};
 use nocturne_app::model::Device;
 use nocturne_app::{App, AppError, AppResult};
+use nocturne_drivers::model::Kind;
 use nocturne_drivers::session::Mode;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -39,6 +40,8 @@ pub struct Target {
     pub device_id: String,
     /// It has a configuration: a router or a switch, not a PC.
     pub network: bool,
+    /// It keeps VLANs and a table of MAC addresses.
+    pub switch: bool,
 }
 
 /// The devices of a lab, in the order of its nodes.
@@ -54,6 +57,7 @@ pub fn targets(app: &App, record: &LabRecord) -> AppResult<Vec<Target>> {
                 device_id: ids.remove(&node.name)?,
                 node: node.name.clone(),
                 network: profile == devices::NETWORK_PROFILE,
+                switch: devices::is_switch(&node.model),
             })
         })
         .collect())
@@ -172,12 +176,15 @@ async fn read_one(app: &App, lab_id: &str, target: Target) -> Reading {
         Ok(snapshot) => {
             // A kind the device has no command for is no failure: it has
             // nothing of the sort. Nor is one that was read all but a detail
-            // the simulated device does not print.
+            // the simulated device does not print, nor that a router refuses
+            // to speak of VLANs: one profile serves routers and switches.
             reading.problems = snapshot
                 .problems
                 .iter()
                 .filter(|problem| {
-                    problem.code != ProblemCode::Unsupported && !snapshot.has(problem.kind)
+                    problem.code != ProblemCode::Unsupported
+                        && !snapshot.has(problem.kind)
+                        && (target.switch || !matches!(problem.kind, Kind::Vlans | Kind::MacTable))
                 })
                 .map(|problem| format!("{}: {}", problem.kind, problem.message))
                 .collect();

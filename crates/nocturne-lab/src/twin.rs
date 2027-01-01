@@ -468,6 +468,11 @@ fn missing(planned: &Planned, copy: &[nocturne_netsim::VlanRow], alone: bool) ->
     missing
 }
 
+/// Cisco IOS begins a comment with one of these, RouterOS with the other.
+fn is_comment(line: &str) -> bool {
+    line.trim_start().starts_with(['!', '#'])
+}
+
 /// The lab, and what became of each device. The lab holds the devices'
 /// configurations as they are; what is said about them goes through
 /// `redaction`, because it is kept in the job record and shown to people.
@@ -563,7 +568,7 @@ fn build(
             .node_by_name(&planned.node)
             .ok_or_else(|| AppError::internal("the simulator lost a device"))?;
         let copied = sim.node_tables(id).map_err(model::sim_error)?;
-        let missing = missing(&planned, &copied.vlans, alone);
+        let mut missing = missing(&planned, &copied.vlans, alone);
         let Planned {
             node,
             source,
@@ -574,6 +579,7 @@ fn build(
         let refused: Vec<(String, String)> = sim
             .startup_errors(id)
             .into_iter()
+            .filter(|(line, _)| !is_comment(line))
             .map(|(line, error)| (line, error.trim().to_string()))
             .collect();
         let rejected = redaction.refused(&source.config.text, refused);
@@ -581,9 +587,16 @@ fn build(
             .config
             .text
             .lines()
-            .filter(|line| !line.trim().is_empty() && !line.trim().starts_with('!'))
+            .filter(|line| !line.trim().is_empty() && !is_comment(line))
             .count();
         let accepted = config_lines.saturating_sub(rejected.len());
+        if config_lines > 0 && accepted == 0 {
+            missing.insert(
+                0,
+                "its configuration, of which the simulator, speaking Cisco IOS, understands no line"
+                    .into(),
+            );
+        }
         record.copies.insert(
             node.clone(),
             CopyOf {
