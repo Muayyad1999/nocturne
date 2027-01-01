@@ -902,8 +902,7 @@ async fn what_was_asked_for_before_the_jump_is_known_by_its_number() {
 }
 
 /// The film is ten seconds long and arrives in none; what is live after it
-/// must not wait until ten seconds have passed. The film had no sound: what
-/// is heard after it has to be in step with what is seen.
+/// must not wait until ten seconds have passed.
 #[tokio::test(start_paused = true)]
 async fn what_is_live_after_a_film_is_seen_at_once() {
     let at = |seconds: i64| noon() + TimeDelta::seconds(seconds);
@@ -940,6 +939,42 @@ async fn what_is_live_after_a_film_is_seen_at_once() {
         } else {
             seen += 1;
         }
+    }
+}
+
+/// A film of ten seconds had one track, and what is live after it has two: they
+/// have to be in step all the same.
+#[tokio::test(start_paused = true)]
+async fn a_track_that_was_not_in_the_film_is_in_step_with_the_one_that_was() {
+    let announced = Announcement::read(b"m=audio 0 RTP/AVP 0\n").unwrap();
+    let section = &announced.sections[0];
+    let format = &section.formats[0];
+    let mut readers = [0, 1].map(|track| {
+        let unpacker = Unpacker::new(section, format).unwrap();
+        Reader::new(track, (2 * track, 2 * track + 1), section, format, unpacker)
+    });
+    let (mut line, mut out) = (Line::new(false), VecDeque::new());
+    let mut takes = |reader: &mut Reader, line: &mut Line, second: u16| {
+        let bytes = crate::testkit::packet(0, second, u32::from(second) * 8000, &[1]);
+        let packet = Packet::read(&bytes).unwrap();
+        let read = reader.packet(&packet, Instant::now(), line, &mut out);
+        read.unwrap();
+        out.pop_back().unwrap().stream_us
+    };
+    for second in 0..=10 {
+        takes(&mut readers[0], &mut line, second);
+    }
+    line.jump(true);
+    for second in 0..3 {
+        let places = [0, 1].map(|track: usize| {
+            let reader = &mut readers[track];
+            if second == 0 {
+                reader.jump(1);
+            }
+            takes(reader, &mut line, second)
+        });
+        assert_eq!(places, [10_000_000 + i64::from(second) * 1_000_000; 2]);
+        tokio::time::advance(Duration::from_secs(1)).await;
     }
 }
 
